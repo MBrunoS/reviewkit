@@ -79,11 +79,19 @@ mkdirSync(outDir, { recursive: true })
 // ── what changed ────────────────────────────────────────────────────────────
 const changed = git(['diff', '--no-renames', '--name-only', base, head]).split('\n').filter(Boolean)
 const sourcePaths = changed.filter((p) => classifyPath(p, cfg) === 'source')
-const testFiles = changed.filter((p) => classifyPath(p, cfg) === 'test' && isVitestFile(p) && existsAt(head, p))
-// Changed test files vitest can't run: another runner's (`_test.go`,
-// `test_x.py`, a jest config) or helpers. Only listed, never run.
-const otherTests = changed.filter((p) => classifyPath(p, cfg) === 'test' && !isVitestFile(p) && /(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p) && existsAt(head, p))
+// Each changed test file goes to vitest only when vitest is what runs it: the
+// nearest runner config above it is vitest's or vite's, or there is none and
+// the repo uses vitest. A jest package in a vitest monorepo, or a jest repo,
+// gets listed instead of crashing vitest.
+const headFiles = new Set(git(['ls-tree', '-r', '--name-only', head]).split('\n'))
 const vitestInRepo = usesVitest()
+const isTestFile = (p: string) => classifyPath(p, cfg) === 'test' && existsAt(head, p)
+const testFiles = changed.filter((p) => isTestFile(p) && isVitestFile(p) && runnerFor(p) === 'vitest')
+// Changed test files vitest won't run: another runner's (`_test.go`,
+// `test_x.py`, jest) or helpers. Only listed, never run.
+const otherTests = changed.filter(
+  (p) => isTestFile(p) && !testFiles.includes(p) && /(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p) && !/(^|\/)e2e\//.test(p),
+)
 const runnable = testFiles
 // e2e suites need a running app started from the temp tree. Never run here.
 const e2eTests = changed.filter((p) => /(^|\/)e2e\//.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p))
@@ -106,11 +114,22 @@ function defaultBaseRef(): string {
 
 /** Does the repo at the PR head use vitest at all (a dependency or a config)? */
 function usesVitest(): boolean {
-  const files = git(['ls-tree', '-r', '--name-only', head]).split('\n')
-  if (files.some((f) => /(^|\/)vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/.test(f) || /(^|\/)vitest\.workspace\.[cm]?[jt]s$/.test(f))) return true
-  return files
+  if ([...headFiles].some((f) => /(^|\/)vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/.test(f) || /(^|\/)vitest\.workspace\.[cm]?[jt]s$/.test(f))) return true
+  return [...headFiles]
     .filter((f) => /(^|\/)package\.json$/.test(f) && !f.includes('node_modules/'))
     .some((f) => /"vitest"\s*:/.test(git(['show', `${head}:${f}`])))
+}
+
+/** Which runner owns a test file: the nearest runner config above it, else the repo's. */
+function runnerFor(path: string): 'vitest' | 'other' {
+  const parts = path.split('/').slice(0, -1)
+  for (let i = parts.length; i >= 0; i--) {
+    const dir = parts.slice(0, i).join('/')
+    const inDir = (re: RegExp) => [...headFiles].some((f) => f.startsWith(dir ? `${dir}/` : '') && !f.slice(dir ? dir.length + 1 : 0).includes('/') && re.test(f))
+    if (inDir(/(^|\/)(vitest|vite)(\.[\w-]+)?\.config\.[cm]?[jt]s$/)) return 'vitest'
+    if (inDir(/(^|\/)jest\.config\.[cm]?[jt]s(on)?$/)) return 'other'
+  }
+  return vitestInRepo ? 'vitest' : 'other'
 }
 
 /** Install command from the lockfile at the PR head. */
@@ -130,9 +149,8 @@ if (sourcePaths.length === 0 || runnable.length === 0) {
     sourcePaths.length === 0
       ? 'the PR changes no source files'
       : testFiles.length === 0 && otherTests.length
-        ? `its changed tests aren't vitest (${otherTests.slice(0, 3).join(', ')}${otherTests.length > 3 ? ', …' : ''}); the revert check only runs vitest`
-        : testFiles.length && !vitestInRepo
-          ? 'the repo does not use vitest; the revert check only runs vitest'
+        ? `its changed tests aren't vitest (${otherTests.slice(0, 3).join(', ')}${otherTests.length > 3 ? ', …' : ''})` +
+          `${vitestInRepo ? '' : ' and the repo does not use vitest'}; the revert check only runs vitest`
           : 'the PR changes no vitest files the review can run'
   const report = { base, head, applicable: false, reason: why, e2eTests, otherTests, cases: [] }
   writeFileSync(join(outDir, 'revert-check.json'), JSON.stringify(report, null, 2) + '\n')

@@ -28,6 +28,9 @@
   ],
   "mobileRoot": "apps/mobile/",
   "revert": {
-    "vitestConfigs": [{ "match": "^\\.github/scripts/", "config": "vitest.scripts.config.ts" }]
+    "vitestConfigs": [
+      { "match": "^\\.github/scripts/", "config": "vitest.scripts.config.ts" },
+      { "match": ".", "config": "vitest.config.ts" }
+    ]
   }
 }

@@ -56,7 +56,8 @@ describe('isVitestFile / vitestConfigFor', () => {
   })
 
   it('routes merge-queue script tests to their own config', () => {
-    const exists = (p: string) => p === 'vitest.config.ts'
+    // packages/client has its own vite.config.ts; the project runs every test with the root config.
+    const exists = (p: string) => p === 'vitest.config.ts' || p === 'apps/web/vite.config.ts'
     expect(vitestConfigFor('.github/scripts/__tests__/stack.test.mjs', exists, PP)).toBe('vitest.scripts.config.ts')
     expect(vitestConfigFor('apps/web/tests/lib/x.test.ts', exists, PP)).toBe('vitest.config.ts')
   })
