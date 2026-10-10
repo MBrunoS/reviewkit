@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyPlan, readManifest, uninstall, type Result } from './apply'
-import { AGENTS, defaultChoices, envFrom, plan, SKILLS, skillsInRepo, type Choices, type SkillName } from './plan'
+import { AGENTS, envFrom, plan, SKILLS, skillsInRepo, startingChoices, type Choices, type SkillName } from './plan'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -162,7 +162,7 @@ async function main() {
   if (unknown.length) throw new Error(`skills/ has folders the installer doesn't know: ${unknown.join(', ')}. Add them to SKILLS in scripts/install/plan.ts.`)
 
   const saved = readManifest(env)?.choices
-  const start = saved ?? defaultChoices(env, detected)
+  const start = startingChoices(saved, env, detected)
   if (saved && !interactive) p.log.info('Using your previous answers.')
   const choices = interactive ? await ask(start) : start
 

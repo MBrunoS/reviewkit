@@ -3,10 +3,10 @@
 // records it in a manifest, so a re-run removes what's no longer chosen and
 // --uninstall removes exactly what was installed. Unit-tested
 // (tests/unit/install/plan.test.ts).
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { configDir, DEFAULT_SETTINGS, type UserSettings } from '../review/settings'
+import { configDir, DEFAULT_SETTINGS, loadSettings, settingsPath, type UserSettings } from '../review/settings'
 
 /** Skills the user can expose as commands. `review-pr` is always installed. */
 export const SKILLS = {
@@ -66,6 +66,17 @@ export function defaultChoices(env: Env, detected: { claude: boolean; codex: boo
     settings: DEFAULT_SETTINGS,
     models: { claude: { 'review-explainer': '', 'review-scout': '' }, codex: { 'review-explainer': '', 'review-scout': '' } },
   }
+}
+
+/**
+ * Where the installer starts: the last install's answers, else the defaults.
+ * The stage settings come from settings.json when it exists, because the user
+ * may have edited it by hand since, and a re-run must not undo that.
+ */
+export function startingChoices(saved: Choices | undefined, env: Env, detected: { claude: boolean; codex: boolean }, e: NodeJS.ProcessEnv = process.env): Choices {
+  const base = saved ?? defaultChoices(env, detected, e)
+  const inForce = { PR_REVIEW_CONFIG_DIR: env.configDir }
+  return existsSync(settingsPath(inForce)) ? { ...base, settings: loadSettings(inForce) } : base
 }
 
 export type Action =

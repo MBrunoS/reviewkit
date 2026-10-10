@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlan, uninstall } from '../../../scripts/install/apply'
-import { defaultChoices, plan, renderAgent, type Choices, type Env } from '../../../scripts/install/plan'
+import { defaultChoices, plan, renderAgent, startingChoices, type Choices, type Env } from '../../../scripts/install/plan'
+import { readManifest } from '../../../scripts/install/apply'
 
 const root = resolve(__dirname, '../../..')
 const dirs: string[] = []
@@ -107,6 +108,16 @@ describe('apply and uninstall', () => {
     writeFileSync(copy, 'edited')
     expect(uninstall(env).find((r) => r.path === copy)).toMatchObject({ outcome: 'skipped' })
     expect(readFileSync(copy, 'utf8')).toBe('edited')
+  })
+
+  it('keeps a hand edit to settings.json across a --yes re-run', () => {
+    const { env, choices } = sandbox()
+    applyPlan(plan(choices, env), choices, env)
+    const file = join(env.configDir, 'settings.json')
+    writeFileSync(file, JSON.stringify({ ...choices.settings, stages: { ...choices.settings.stages, nearby: false } }))
+    const again = startingChoices(readManifest(env)?.choices, env, { claude: true, codex: true })
+    applyPlan(plan(again, env), again, env)
+    expect(JSON.parse(readFileSync(file, 'utf8')).stages.nearby).toBe(false)
   })
 
   it('changes nothing in a dry run', () => {
