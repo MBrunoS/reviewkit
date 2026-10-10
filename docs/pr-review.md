@@ -12,6 +12,20 @@ The review tooling prepares a PR review for a person. An agent plans the tests t
 
 The review is only as good as the PR's intent. The planner works from the PR body and the linked issue: their acceptance criteria and decisions. A PR template that asks for them helps (`.github/pull_request_template.md` in this repository is one). A vague PR gets a vague plan, and the report says so.
 
+## Your settings
+
+The installer asks which optional stages a full review runs, and stores the answers in `~/.config/pr-review/settings.json` (`$XDG_CONFIG_HOME/pr-review`, or `$PR_REVIEW_CONFIG_DIR`). Edit the file, or re-run `./install.sh`.
+
+```json
+{ "subagents": true, "stages": { "nearby": true, "revertCheck": true, "execute": true, "handoff": true } }
+```
+
+- **Always on:** plan, explain, audit and the report. The report needs the explanation, and the audit needs the plan.
+- **Execute and hand-off** run only in projects whose notes say how to run the app (a `## Running the app` section in `.pr-review/project.md`), whatever the setting.
+- **`subagents: false`** runs explain and nearby inline, in the main session.
+
+`pr-review settings` prints what a review in the current repository will run. `/review-pr` reads it first, and lists every skipped stage, with the reason, under the report's header.
+
 ## Project setup
 
 Nothing is required: with no setup, a repository gets plan, explain, nearby, audit (with the revert check, for vitest tests) and the report. Two optional files in `.pr-review/`, committed so the whole team shares them, make the review fit the project:
@@ -27,6 +41,13 @@ Nothing is required: with no setup, a repository gets plan, explain, nearby, aud
 | `signals` | Project rules for `signals.md`: `{ title, files, added?, unlessFiles?, unlessLines?, note? }`. A file regex alone reports changed files; `added` reports matching added lines; the note prints when the `unless…` condition doesn't show up in the diff |
 | `mobileRoot` | The mobile app's root, which turns on device-platform requirements |
 | `revert.vitestConfigs` | `{ match, config }`: run matching tests with this config instead of the nearest one |
+
+**`/review-init`** drafts both files from the repository, and writes them only once you approve. **`pr-review check-config`** validates a config:
+- it fails on invalid JSON, a field of the wrong type, or a regex that doesn't compile. In JSON, a backslash is written twice;
+- it shows how every tracked file is classified, with a count and samples per kind;
+- it warns about patterns that match nothing, test helpers classed as source, and files hidden as generated.
+
+Pass `--config <file>` to check a draft, or `--json` for agents.
 
 ## Running a review
 
@@ -169,8 +190,12 @@ The app stops when the review finishes. To stop it sooner: `pr-review cleanup <N
 | `<root>/skills/review-{plan,explain,nearby,audit,execute,handoff}/` | One stage each; `agents/openai.yaml` makes them invocable in Codex |
 | `<root>/agents/claude/review-*.md`, `<root>/agents/codex/review-*.toml` | The subagent each background stage runs in, with its model; they point at the skills |
 | `<root>/bin/pr-review` | The command every skill runs; it runs the scripts below with the tool's own dependencies |
-| `install.sh` | Links the command, skills and agents into your user config; `--uninstall` removes them |
+| `install.sh` | Checks prerequisites, installs dependencies, starts the installer |
 | `scripts/review/config.ts` | Reads `.pr-review/config.json` |
+| `scripts/review/settings.ts` | Your stage settings (`pr-review settings`) |
+| `scripts/review/check-config.ts` | Validates a project config (`pr-review check-config`) |
+| `<root>/skills/review-init/` | Drafts `.pr-review/` for a repository |
+| `scripts/install/` | The installer: prompts (`main.ts`), choices to files (`plan.ts`), files and manifest (`apply.ts`) |
 | `scripts/review/context.ts` | Builds the workspace; removes workspaces of closed PRs |
 | `scripts/review/signals.ts` | Facts from the diff (env vars, changed symbols, removed behaviour, the project's rules) |
 | `scripts/review/paths.ts` | What counts as test, source, docs, config or generated; mobile platform rules |
