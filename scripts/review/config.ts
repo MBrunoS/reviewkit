@@ -1,8 +1,8 @@
 // Per-project settings for the review tooling, read from the target repo's
-// `.pr-review/config.json`. Every field is optional: with no file at all, the
+// `.reviewkit/config.json`. Every field is optional: with no file at all, the
 // defaults below review a typical repo. Project-specific knowledge in prose
 // (risk areas, conventions, what counts as a Blocker there) goes in
-// `.pr-review/project.md`, which the skills read; this file holds only what
+// `.reviewkit/project.md`, which the skills read; this file holds only what
 // the scripts need.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -49,13 +49,13 @@ export const DEFAULT_CONFIG: ReviewConfig = {
   revert: { vitestConfigs: [] },
 }
 
-export const CONFIG_PATH = join('.pr-review', 'config.json')
-export const PROJECT_NOTES_PATH = join('.pr-review', 'project.md')
+export const CONFIG_PATH = join('.reviewkit', 'config.json')
+export const PROJECT_NOTES_PATH = join('.reviewkit', 'project.md')
 
 /**
  * Do the project's notes say how to run the app? Execute and the hand-off
  * start the PR head locally, and only a `## Running the app` section in
- * `.pr-review/project.md` tells them how.
+ * `.reviewkit/project.md` tells them how.
  */
 export function projectRunsApp(root: string): boolean {
   const file = join(root, PROJECT_NOTES_PATH)
@@ -90,5 +90,5 @@ export function ensureReviewDirExcluded(root: string): void {
   const excludeFile = join(isAbsolute(commonDir) ? commonDir : join(root, commonDir), 'info', 'exclude')
   if (existsSync(excludeFile) && /^\/?\.review\/?$/m.test(readFileSync(excludeFile, 'utf8'))) return
   mkdirSync(join(excludeFile, '..'), { recursive: true })
-  appendFileSync(excludeFile, '\n# PR review workspaces (pr-review)\n.review/\n')
+  appendFileSync(excludeFile, '\n# PR review workspaces (reviewkit)\n.review/\n')
 }

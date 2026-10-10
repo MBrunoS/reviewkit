@@ -2,7 +2,7 @@
 /**
  * Build the review workspace for a PR: `.review/pr-<N>/`.
  *
- *   pr-review context <pr-number>
+ *   reviewkit context <pr-number>
  *
  * Fetches the PR head into `refs/review/pr-<N>` (your checkout is never
  * touched) and writes:
@@ -41,7 +41,7 @@ const sh = (cmd: string, args: string[], opts: { maxBuffer?: number } = {}) =>
 
 const pr = process.argv[2]
 if (!pr || !/^\d+$/.test(pr)) {
-  console.error('usage: pr-review context <pr-number>')
+  console.error('usage: reviewkit context <pr-number>')
   process.exit(2)
 }
 

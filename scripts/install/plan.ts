@@ -11,7 +11,7 @@ import { configDir, DEFAULT_SETTINGS, loadSettings, settingsPath, type UserSetti
 /** Skills the user can expose as commands. `review-pr` is always installed. */
 export const SKILLS = {
   'review-pr': { label: '/review-pr', hint: 'the full review (always installed)' },
-  'review-init': { label: '/review-init', hint: 'drafts .pr-review/ for a repository' },
+  'review-init': { label: '/review-init', hint: 'drafts .reviewkit/ for a repository' },
   'review-plan': { label: '/review-plan', hint: 'stage on its own: the blind test plan' },
   'review-explain': { label: '/review-explain', hint: 'stage on its own: explain the diff' },
   'review-nearby': { label: '/review-nearby', hint: 'stage on its own: bugs near the change' },
@@ -52,7 +52,7 @@ export function envFrom(root: string, e: NodeJS.ProcessEnv = process.env): Env {
     home,
     claudeDir: e.CLAUDE_CONFIG_DIR || join(home, '.claude'),
     codexDir: e.CODEX_HOME || join(home, '.codex'),
-    agentsSkillsDir: e.PR_REVIEW_AGENTS_SKILLS_DIR || join(home, '.agents', 'skills'),
+    agentsSkillsDir: e.REVIEWKIT_AGENTS_SKILLS_DIR || join(home, '.agents', 'skills'),
     configDir: configDir(e),
   }
 }
@@ -62,7 +62,7 @@ export function defaultChoices(env: Env, detected: { claude: boolean; codex: boo
     claude: detected.claude || !detected.codex,
     codex: detected.codex,
     skills: ['review-pr', 'review-init', 'review-plan', 'review-explain', 'review-nearby', 'review-audit'],
-    binDir: e.PR_REVIEW_BIN_DIR || join(env.home, '.local', 'bin'),
+    binDir: e.REVIEWKIT_BIN_DIR || join(env.home, '.local', 'bin'),
     settings: DEFAULT_SETTINGS,
     models: { claude: { 'review-explainer': '', 'review-scout': '' }, codex: { 'review-explainer': '', 'review-scout': '' } },
   }
@@ -75,7 +75,7 @@ export function defaultChoices(env: Env, detected: { claude: boolean; codex: boo
  */
 export function startingChoices(saved: Choices | undefined, env: Env, detected: { claude: boolean; codex: boolean }, e: NodeJS.ProcessEnv = process.env): Choices {
   const base = saved ?? defaultChoices(env, detected, e)
-  const inForce = { PR_REVIEW_CONFIG_DIR: env.configDir }
+  const inForce = { REVIEWKIT_CONFIG_DIR: env.configDir }
   return existsSync(settingsPath(inForce)) ? { ...base, settings: loadSettings(inForce) } : base
 }
 
@@ -94,7 +94,7 @@ export function renderAgent(source: string, format: 'claude' | 'codex', model: s
 export function plan(choices: Choices, env: Env, read: (p: string) => string = (p) => readFileSync(p, 'utf8')): Action[] {
   const actions: Action[] = []
   const skills = [...new Set<SkillName>(['review-pr', ...choices.skills])]
-  actions.push({ kind: 'link', path: join(choices.binDir, 'pr-review'), target: join(env.root, 'bin', 'pr-review') })
+  actions.push({ kind: 'link', path: join(choices.binDir, 'reviewkit'), target: join(env.root, 'bin', 'reviewkit') })
 
   const targets: { on: boolean; format: 'claude' | 'codex'; skillsDir: string; agentsDir: string; ext: string }[] = [
     { on: choices.claude, format: 'claude', skillsDir: join(env.claudeDir, 'skills'), agentsDir: join(env.claudeDir, 'agents'), ext: 'md' },

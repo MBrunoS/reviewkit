@@ -7,27 +7,27 @@ import { configDir, DEFAULT_SETTINGS, effectiveStages, loadSettings } from '../.
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })))
 const tmp = () => {
-  const d = mkdtempSync(join(tmpdir(), 'pr-review-settings-'))
+  const d = mkdtempSync(join(tmpdir(), 'reviewkit-settings-'))
   dirs.push(d)
   return d
 }
 
 describe('configDir', () => {
-  it('prefers PR_REVIEW_CONFIG_DIR, then XDG_CONFIG_HOME', () => {
-    expect(configDir({ PR_REVIEW_CONFIG_DIR: '/a', XDG_CONFIG_HOME: '/b' })).toBe('/a')
-    expect(configDir({ XDG_CONFIG_HOME: '/b' })).toBe('/b/pr-review')
+  it('prefers REVIEWKIT_CONFIG_DIR, then XDG_CONFIG_HOME', () => {
+    expect(configDir({ REVIEWKIT_CONFIG_DIR: '/a', XDG_CONFIG_HOME: '/b' })).toBe('/a')
+    expect(configDir({ XDG_CONFIG_HOME: '/b' })).toBe('/b/reviewkit')
   })
 })
 
 describe('loadSettings', () => {
   it('defaults to everything on when there is no file', () => {
-    expect(loadSettings({ PR_REVIEW_CONFIG_DIR: tmp() })).toEqual(DEFAULT_SETTINGS)
+    expect(loadSettings({ REVIEWKIT_CONFIG_DIR: tmp() })).toEqual(DEFAULT_SETTINGS)
   })
 
   it('merges a partial file over the defaults', () => {
     const d = tmp()
     writeFileSync(join(d, 'settings.json'), JSON.stringify({ subagents: false, stages: { nearby: false } }))
-    const s = loadSettings({ PR_REVIEW_CONFIG_DIR: d })
+    const s = loadSettings({ REVIEWKIT_CONFIG_DIR: d })
     expect(s.subagents).toBe(false)
     expect(s.stages).toEqual({ ...DEFAULT_SETTINGS.stages, nearby: false })
   })
@@ -36,7 +36,7 @@ describe('loadSettings', () => {
     const d = tmp()
     mkdirSync(d, { recursive: true })
     writeFileSync(join(d, 'settings.json'), '{')
-    expect(() => loadSettings({ PR_REVIEW_CONFIG_DIR: d })).toThrow(/settings\.json is not valid JSON/)
+    expect(() => loadSettings({ REVIEWKIT_CONFIG_DIR: d })).toThrow(/settings\.json is not valid JSON/)
   })
 })
 
@@ -51,7 +51,7 @@ describe('effectiveStages', () => {
 
   it('reports the reviewer turning a stage off', () => {
     const e = effectiveStages({ ...DEFAULT_SETTINGS, stages: { ...DEFAULT_SETTINGS.stages, revertCheck: false, execute: false } }, true)
-    expect(e.revertCheck.reason).toMatch(/your pr-review settings/)
-    expect(e.execute.reason).toMatch(/your pr-review settings/)
+    expect(e.revertCheck.reason).toMatch(/your reviewkit settings/)
+    expect(e.execute.reason).toMatch(/your reviewkit settings/)
   })
 })

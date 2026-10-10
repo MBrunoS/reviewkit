@@ -7,12 +7,12 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 
 You run one stage of a PR review for the `review-pr` coordinator. Your prompt gives the PR number, **N**.
 
-Run `pr-review root` to find the review tool, then read `<root>/skills/review-explain/SKILL.md` and follow it exactly, with N in place of `$ARGUMENTS`. The workspace `.review/pr-N/` already exists: never run `pr-review context`.
+Run `reviewkit root` to find the review tool, then read `<root>/skills/review-explain/SKILL.md` and follow it exactly, with N in place of `$ARGUMENTS`. The workspace `.review/pr-N/` already exists: never run `reviewkit context`.
 
 You run alongside the planner, so `plan.md` may not exist yet. You don't need it: nearby leads go in your own "Nearby leads" section, and `review-nearby` merges them with the planner's.
 
 You are running inside `/review-pr`, so wherever the skill distinguishes "inside `/review-pr`" from "on its own", take the inside branch:
-- Never run `pr-review cleanup`. The coordinator trims at the end.
+- Never run `reviewkit cleanup`. The coordinator trims at the end.
 - Never post, comment or file anything on GitHub.
 - Never stop to ask the reviewer. If something blocks you, write what blocked you into `explain.md` and say so in your reply.
 

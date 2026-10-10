@@ -9,7 +9,7 @@ argument-hint: <pr-number>
 
 The planner and the explainer each noted problems in code they read that look older than this PR. They are leads, not findings. You decide which ones are real, prove each one at the merge base, and draft an issue for the ones nobody filed yet. None of them counts against the author.
 
-`pr-review` is the review tool's command; `<root>` is where it's installed (`pr-review root` prints it).
+`reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root` prints it).
 
 ## 0. Preconditions
 
