@@ -13,5 +13,8 @@
     "tsx": "^4.20.5",
     "typescript": "5.9.3",
     "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.8.1"
   }
 }
