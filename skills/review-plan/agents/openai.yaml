@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: test plan"
+  short_description: "Plan the tests a PR needs from its intent and code, blind to its own tests"
+  default_prompt: "Run the review-plan skill for PR <number>."
+policy:
+  allow_implicit_invocation: false

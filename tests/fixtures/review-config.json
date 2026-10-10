@@ -1,0 +1,33 @@
+{
+  "paths": {
+    "test": ["^apps/mobile/flows/"],
+    "generated": ["^migrations/"],
+    "config": ["^orm\\.config\\.ts$"]
+  },
+  "neverTrivial": ["^apps/(api|jobs)/src/|^libs/core/src/", "db-schema\\.ts$"],
+  "signals": [
+    {
+      "title": "Schema",
+      "files": "db-schema\\.ts$",
+      "note": "`db-schema.ts` changed: check that existing rows still read and write, and whether a backfill or deploy ordering is needed."
+    },
+    {
+      "title": "Server routes added",
+      "files": "^apps/api/src/routes/",
+      "added": "\\bapp\\.(get|post|put|patch|delete)\\(\\s*['\"`]",
+      "unlessFiles": "config/permissions\\.ts$",
+      "note": "**`config/permissions.ts` is unchanged.** Permissions fail closed, so new routes 403 for everyone unless an existing wildcard covers them."
+    },
+    {
+      "title": "Outbound messages added",
+      "files": "\\.[cm]?[jt]sx?$",
+      "added": "\\b(sendEmail|sendSms|sendPush)\\s*\\(",
+      "unlessLines": "messagingEnabled",
+      "note": "The diff never mentions `messagingEnabled`. Check that each send is behind the messaging gate."
+    }
+  ],
+  "mobileRoot": "apps/mobile/",
+  "revert": {
+    "vitestConfigs": [{ "match": "^\\.github/scripts/", "config": "vitest.scripts.config.ts" }]
+  }
+}
