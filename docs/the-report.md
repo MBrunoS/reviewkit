@@ -1,0 +1,71 @@
+# Reading the Report (`report.md`)
+
+> **Audience:** the reviewer, before acting on a report. It explains the verdict line, what each finding category asks of you, and every section the report can have.
+
+**`report.md`** is the one file a review leaves behind, in `.review/pr-<N>/`. It's about a screen long and stands on its own: it never points at the stage files the review deletes at the end. The agent prints it in full as its last message.
+
+## The header
+
+```
+# Review: PR #42, Archive old projects from the dashboard
+**0 blockers · 2 should fix · 1 test improvement · 0 follow-ups**: nothing blocks; **2 asks** before approving
+Intent: clear · Plan: 11 cases (H: 4) · Tests: 3 verified by revert, 1 weak, 2 missing · Executed: 2 confirmed, 0 defect · Not run here: e2e 1
+Removed behaviour: 1 not fully replaced
+Skipped: nearby (turned off in your reviewkit settings)
+```
+
+- **The verdict line** answers "can this merge?" at a glance. With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
+- **Intent** is how clear the PR's description and linked issue were. A vague intent gives a vague plan, and the report says so.
+- **Plan, Tests, Executed and Not run here** count what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
+- **Removed behaviour** counts removed behaviour that nothing fully replaces. Each one is also a finding.
+- **Skipped** lists stages that didn't run, and why. The line only appears when a stage was skipped.
+
+## Finding categories
+
+Every finding is in exactly one category. The category says what **you** do. Risk (H, M or L) only orders findings within a category.
+
+| Category | Means | What you do |
+| --- | --- | --- |
+| **Blocker** | Proof that the change is wrong or unsafe: a failing scenario at `path:line`, a test result, or a probe | Request changes |
+| **Should fix** | Not proven right, or a claim that isn't true ("verify X") | Ask before approving. The author may waive it with a reason |
+| **Test improvement** | Tests exist and cover the risk, but could be stronger | The author's call; non-blocking |
+| **Follow-up** | Real, but not this PR's job | File it separately; the agent offers its draft |
+
+- A Blocker without proof is demoted to Should fix. Crying wolf is the fastest way to lose a reviewer's trust.
+- Every Blocker and Should fix has four fields: **What happens**, **Evidence**, why it's in that category, and **Fix**. So it can be pasted into a PR comment as it is.
+- Caps keep the report short: 5 Should fix, 3 Test improvements, 3 Follow-ups, and no cap on Blockers. A finding over its cap moves to **Also noted**; it's never dropped.
+
+The full definitions, examples and caps: `skills/review-pr/categories.md`.
+
+## The sections
+
+| Section | Always? | What it holds |
+| --- | --- | --- |
+| What this PR does | yes | At most five bullets, in product terms |
+| How it's built | yes | The change map: each logical change, linked to the code at the reviewed commit, and what explains it (an acceptance criterion, a decision) |
+| Focus | yes | Where the real risk is, in one or two sentences |
+| Blockers, Should fix, Test improvements, Follow-ups | when any | The findings |
+| Verified | when any | What the PR's tests, the revert check or a probe proved |
+| Checked by hand | after a hand-off | Your results, in words |
+| Check manually, On device | when any | What only a person can observe and nobody checked yet |
+| Also noted | when any | Findings over their cap, one line each |
+
+Code locations in "How it's built" and in findings are GitHub links pinned to the reviewed commit, so they still point at the right line after the PR changes.
+
+## How the report is checked
+
+Before finishing, the agent runs `reviewkit check-report <N>` and fixes the report until it passes. The check fails when:
+- the verdict line, "What this PR does" or "How it's built" is missing, or template placeholders are left;
+- a code location isn't a GitHub link pinned to a commit, with the matching `path:line` as its label;
+- a Blocker or Should fix is missing one of its four fields;
+- the report points at a file the review deletes, or at a plan case ID;
+- the removed-behaviour count disagrees with what the explainer found, or there are gaps but no Blocker or Should fix;
+- with `--final`, the hand-off is still pending.
+
+It checks the shape, not whether the evidence is convincing. That part is still your call.
+
+## After the review
+
+- **Issue drafts** for Follow-ups are offered one at a time. Each is filed only on your yes; declined drafts stay next to the report.
+- **`--post`** offers to post the report as a PR comment, after showing it to you.
+- **The workspace is trimmed** to `report.md` and any unfiled drafts. The next review in the repository removes the workspaces of PRs that have closed.

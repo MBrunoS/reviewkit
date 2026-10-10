@@ -1,0 +1,105 @@
+# How It Works
+
+> **Audience:** anyone who wants to know what a review does before trusting its report, or before changing a stage. It explains the idea, the flow, each stage, and the rules that decide what becomes a finding.
+
+## The idea
+
+A PR's own tests are written by the person who wrote the change. They test what the author thought of. A reviewer who reads those tests first starts thinking the same way, and misses the same cases.
+
+ReviewKit splits the question in two:
+1. **What should be tested?** A planner answers this from the PR's stated intent and its source diff, **without ever reading the PR's tests**.
+2. **Is it tested?** An auditor maps the PR's tests to that plan. The **revert check** then proves each test actually depends on the change: it runs the tests again with the change taken away (`revert-check.md`).
+
+Around that core, other stages:
+- explain each part of the diff and check the PR's claims;
+- account for behaviour the PR removed;
+- prove pre-existing bugs found nearby;
+- when the project's notes say how to run the app, probe untested cases against a running copy of it.
+
+Everything lands in one short report for the reviewer, who decides.
+
+## The two phases
+
+**Phase A** (`/review-pr <N>`) is the agent's work: every stage, then a draft `report.md`. It then lists what only a person can check. In a project whose notes say how to run the app, it **offers** to prepare those checks (web, device, both or none), and waits for the answer. Nothing heavy starts before you answer.
+
+**Phase B** starts when you say "done" in the same session, or run `/review-pr <N> --finish` later from any session. It merges your results into the final report and cleans up. Without anything to hand off, Phase B follows Phase A straight away.
+
+Everything Phase B needs is on disk in `.review/pr-<N>/`, so the two phases don't have to share a session.
+
+## The flow
+
+```
+context ─┬─ revert check (background) ──────────────┐
+         ├─ plan ─────────────────── audit ── execute ┬── report ── hand-off?
+         └─ explain (subagent) ── nearby (subagent) ──┘
+```
+
+- **Main session:** context, plan, audit, execute, the report and the hand-off run in the coordinator's own session. They read mostly the same diff and code, so one warm context reads it once.
+- **Background subagents:** explain and nearby run here, each on its own model. Nothing on the main path needs them before the report.
+- **The plan stays blind by ordering.** It comes first in the main session, and the PR's tests are first opened by the audit.
+- **No polling.** The coordinator learns that a subagent finished from the runtime. It checks only at stage boundaries, and waits for both subagents just before the report.
+
+Which optional stages run, and whether subagents are used, comes from your settings (`configuration.md`). The report's header lists every stage that was skipped, and why.
+
+## What each stage does
+
+| Stage | Question it answers | Reads | Writes |
+| --- | --- | --- | --- |
+| Context (`reviewkit context`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `meta.json` |
+| Plan (`review-plan`) | What should be tested? | intent, source diff, signals, non-test source | `plan.md` |
+| Explain (`review-explain`) | What does each part of the diff do, why, and what did the PR remove? | intent, source diff, signals, source at head and base | `explain.md` |
+| Nearby (`review-nearby`) | Which bugs near the change are older than it, and are they filed? | the plan's and explainer's leads, source at the merge base, GitHub issues | `nearby.md`, `issues/*.md` drafts |
+| Audit (`review-audit`) | Do the PR's tests cover the plan, and do they fail without the change? | plan, `tests.diff`, the revert check | `audit.md` |
+| Execute (`review-execute`) | For high-risk cases no test proves: what does the real API answer? | audit | `execute.md`, `probes/` |
+| Hand-off (`review-handoff`) | What can only a person check, and how do they check it quickly? | draft report, audit, execute | `checklist.md` |
+
+- **Context** is a script, not an agent. It splits the diff mechanically: the planner gets `source.diff`, and `tests.diff` is kept for the auditor. Generated files (lockfiles, snapshots) are left out of both. What counts as a test or generated file: `configuration.md`, "Path kinds".
+- **`signals.md`** lists facts pulled from the diff:
+  - new and removed env vars;
+  - changed functions and their callers;
+  - removed behaviour;
+  - hits from the project's own rules.
+
+  The explainer checks the PR's claims against these.
+- **Execute and hand-off** need a `## Running the app` section in the project's notes (`running-the-app.md`).
+
+Each stage also runs on its own (`/review-plan <N>`, `/review-audit <N>`, …), in the order of the table. The audit refuses to run without a plan.
+
+## Rules that shape the findings
+
+These came from real misses. Each one closes a way a review used to go wrong.
+
+- **The planner never reads the PR's tests.** A plan written after reading them only repeats what the author already thought of.
+- **Test our code, not the libraries'.** The plan tests our configuration, our wrappers, and how we handle results and errors. It never tests what a framework, ORM or SDK does on its own, and a missing test for library behaviour is never a gap.
+- **Removed behaviour gets the same scrutiny as added behaviour.** A PR breaks things as often by what it stops doing.
+  - `signals.md` lists removed code that wasn't just rewritten in place.
+  - The planner adds a case for each removed block a user or the system could notice.
+  - The explainer compares **effects, not calls**. It follows a removed call into the helper it called, lists each effect separately, and says what takes over each one, and in which situations.
+  - Each row gets a fixed verdict: Replaced, Fewer situations, Dropped on purpose, Dropped and not explained, or Mechanical.
+- **High-risk cases are planned under broken conditions too.** For each high-risk case, the planner asks what it silently depends on: the screen open, the connection up, one session, fresh data, the role, the time, a background job. Where the code could behave differently, the broken variant becomes its own case.
+- **The PR's claims are checked against the diff:**
+  - a schema change without a stated backfill;
+  - a new env var;
+  - a new route without the permission check its siblings have;
+  - a send without the project's gate;
+  - a caller the PR didn't name.
+- **A gap is a finding, not a manual check.** "Check manually" holds only what a person has to observe: a screen, a device, staging. When the code or a test already shows something isn't handled, that's a Should fix or a Blocker.
+- **A Blocker needs proof.** A failing scenario at `path:line`, a test result, or a probe. A suspicion is a Should fix, worded "verify X".
+- **Pre-existing bugs are kept apart from the PR's.** A bug found nearby needs proof that it already existed at the merge base. It then becomes a Follow-up with an issue draft, at most three per PR, and never counts against the author.
+
+## Models and parallelism
+
+| Stage | Claude | Codex | Why |
+| --- | --- | --- | --- |
+| Coordinator: context, plan, audit, execute, report, hand-off | your session's model | your session's model | one context, read once |
+| Explain | Opus | `gpt-6.1-sol`, medium effort | the slowest stage and the subtlest: removed-behaviour analysis |
+| Nearby | Haiku | `gpt-6-luna`, low effort | lookups at the merge base and `gh` searches |
+
+These are the defaults. The installer lets you pick other models, or turn subagents off so the coordinator runs explain and nearby itself.
+
+**Why not one subagent per stage?** It was tried on a real PR in Codex (decided 2026-10-09):
+- Each stage cold-started and re-read the PR.
+- The main session polled with `sleep` while it waited.
+- The run used about three times the input tokens of a single-session run (9.35M against 3.05M), and took longer (13 min against 10.5).
+
+Only stages that are off the main path, and need their own reading anyway, are worth splitting off.

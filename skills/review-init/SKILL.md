@@ -12,7 +12,7 @@ You write the two optional files every review reads, so the review knows this pr
 - **`.reviewkit/project.md`**: prose for the agents. Covers where things live, this project's risk checklist rows, its test levels, claims to check, what counts as a Blocker here, which libraries are third-party, and how to run the app for execute and the hand-off.
 - **`.reviewkit/config.json`**: what the scripts need. Covers extra test and generated path patterns, diff-signal rules, a mobile root and vitest overrides.
 
-`reviewkit` is the review tool's command. `<root>` is where it's installed: `reviewkit root` prints it. `<root>/docs/reviewkit.md` "Project setup" defines every config field.
+`reviewkit` is the review tool's command. `<root>` is where it's installed: `reviewkit root` prints it. `<root>/docs/configuration.md` defines every config field.
 
 **Never write either file until the user approves the draft. Never commit.** You may write drafts to `.review/init/`, which git ignores.
 
