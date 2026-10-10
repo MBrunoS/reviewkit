@@ -1,0 +1,49 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { inspect, validateShape } from '../../../scripts/review/check-config'
+import { DEFAULT_CONFIG, mergeConfig } from '../../../scripts/review/config'
+
+describe('validateShape', () => {
+  it('accepts the sample config and an empty config', () => {
+    const pp = JSON.parse(readFileSync(join(__dirname, '../../fixtures/review-config.json'), 'utf8'))
+    expect(validateShape(pp)).toEqual([])
+    expect(validateShape({})).toEqual([])
+  })
+
+  it('names each broken regex and wrong type', () => {
+    expect(validateShape({ paths: { test: ['('] }, signals: [{ title: 'x', files: '[' }], mobileRoot: 5, nope: 1 })).toEqual([
+      'unknown field "nope"',
+      expect.stringMatching(/^paths\.test\[0\] is not a valid regex/),
+      expect.stringMatching(/^signals\[0\]\.files is not a valid regex/),
+      'mobileRoot must be a string',
+    ])
+  })
+
+  it('rejects an unknown path kind', () => {
+    expect(validateShape({ paths: { tests: [] } })).toEqual(['paths.tests: unknown kind (test, generated, docs, config)'])
+  })
+})
+
+describe('inspect', () => {
+  const files = ['src/app.ts', 'src/test-utils.ts', 'src/app.test.ts', 'db/migrations/001.sql', 'README.md', 'package-lock.json']
+
+  it('counts files per kind and flags test helpers classed as source', () => {
+    const r = inspect(files, DEFAULT_CONFIG, null)
+    expect(r.kinds.source.count).toBe(3)
+    expect(r.kinds.test.samples).toEqual(['src/app.test.ts'])
+    expect(r.warnings).toEqual([expect.stringContaining('src/test-utils.ts')])
+  })
+
+  it('warns about patterns that match nothing and hand-written files hidden as generated', () => {
+    const raw: Record<string, any> = { paths: { test: ['^nowhere/'], generated: ['^db/migrations/'] }, signals: [{ title: 'Routes', files: '^api/' }] }
+    const r = inspect(files, mergeConfig(raw), raw)
+    expect(r.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('db/migrations/001.sql'),
+        expect.stringContaining('paths.test pattern "^nowhere/" matches no file'),
+        expect.stringContaining('signal "Routes"'),
+      ]),
+    )
+  })
+})
