@@ -12,7 +12,7 @@ root="$(cd -P "$(dirname "$src")/.." && pwd)"
 
 cmd="${1:-}"
 case "$cmd" in
-  context|revert-check|check-report|cleanup|purge) shift ;;
+  context|revert-check|check-report|cleanup|purge|settings|check-config) shift ;;
   root) echo "$root"; exit 0 ;;
   ""|-h|--help|help)
     cat <<USAGE
@@ -22,6 +22,8 @@ usage: pr-review <command> [args]
   check-report <pr>     validate .review/pr-<pr>/report.md [--final]
   cleanup [<pr>…]       remove review workspaces (--trim, --all, --dry-run)
   purge                 remove everything the tool ever created
+  settings              which optional stages run here (your settings)
+  check-config          validate .pr-review/config.json against this repo
   root                  print where the tool is installed
 USAGE
     exit 0 ;;

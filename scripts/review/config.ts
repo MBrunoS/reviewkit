@@ -51,6 +51,16 @@ export const DEFAULT_CONFIG: ReviewConfig = {
 export const CONFIG_PATH = join('.pr-review', 'config.json')
 export const PROJECT_NOTES_PATH = join('.pr-review', 'project.md')
 
+/**
+ * Do the project's notes say how to run the app? Execute and the hand-off
+ * start the PR head locally, and only a `## Running the app` section in
+ * `.pr-review/project.md` tells them how.
+ */
+export function projectRunsApp(root: string): boolean {
+  const file = join(root, PROJECT_NOTES_PATH)
+  return existsSync(file) && /^##\s+Running the app\s*$/m.test(readFileSync(file, 'utf8'))
+}
+
 export function mergeConfig(partial: Partial<ReviewConfig> & { paths?: Partial<ReviewConfig['paths']>; revert?: Partial<ReviewConfig['revert']> }): ReviewConfig {
   return {
     ...DEFAULT_CONFIG,

@@ -15,7 +15,18 @@ This is advisory. Never approve, request changes, or merge.
 
 **Paths.** `pr-review` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: run `pr-review root` once and use its output wherever a path below starts with `<root>`. If `.pr-review/project.md` exists in the repository, every stage reads it: it holds the project's own risk areas and conventions.
 
-**With or without a runnable app.** Execute (4b) and the hand-off (6) start the PR head locally, which needs the project to say how: a `## Running the app` section in `.pr-review/project.md`. Without it, the review is plan, explain, nearby, audit and the report: skip 4b, put what a person has to check under "Check manually" / "On device" without offering to prepare it, and go straight from the report to Phase B.
+**Which stages run.** Before anything else, run:
+
+```bash
+pr-review settings
+```
+
+It prints, for this repository, whether to use subagents and whether each optional stage runs (`nearby`, `revertCheck`, `execute`, `handoff`), each with `run` and, when off, a `reason`. Plan, explain, audit and the report always run. Follow it exactly:
+- **`subagents: false`:** run explain and nearby yourself, inline (see "No subagents?" below).
+- **A stage with `run: false`:** skip it, and add one line under the report's header: `Skipped: <stage> (<reason>)`, one entry per skipped stage, comma-separated. The reasons are the reviewer's own choice or that the project's notes don't say how to run its app.
+  - `nearby` off: no scout, no `nearby.md`; leads from plan and explain go to the report's Also noted, unproven, marked "not checked at the merge base".
+  - `revertCheck` off: the audit maps tests to the plan without it. No test counts as "verified by revert".
+  - `execute` / `handoff` off: Execute (4b) and the hand-off (6) start the PR head locally, which needs a `## Running the app` section in `.pr-review/project.md`. Without them, skip 4b, put what a person has to check under "Check manually" / "On device" without offering to prepare it, and go straight from the report to Phase B.
 
 **Two phases.** Phase A (stages 1–6) is the agent's work. It ends by **offering** the reviewer a running copy of the PR with the data in place and a checklist. That costs CPU and memory, a mobile bundler and a device most of all, so the reviewer chooses what to start, or declines and finishes at once. Phase B (stage 7) starts when the reviewer says they're done, in this session, or later with `/review-pr N --finish` from any session. Everything Phase B needs is on disk in `.review/pr-N/`. If Phase A finds nothing for a person to check, go straight on to Phase B without waiting.
 
@@ -25,12 +36,12 @@ You run plan, audit, execute, the report and the hand-off **yourself, in this se
 
 Two stages go to background subagents, because they don't feed the inline chain until the report and need their own reads anyway:
 
-| Stage | Skill | Agent (Claude / Codex) | Model (Claude / Codex) | Needs | Writes |
+| Stage | Skill | Agent (Claude / Codex) | Default model (Claude / Codex) | Needs | Writes |
 |---|---|---|---|---|---|
 | explain | `review-explain` | `review-explainer` / `review_explainer` | Opus / gpt-6.1-sol | workspace | `explain.md` |
 | nearby | `review-nearby` | `review-scout` / `review_scout` | Haiku / gpt-6-luna | plan, explain | `nearby.md`, `issues/*.md` |
 
-The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/review-*.toml`) only point at the skill, so the skill stays the one source of truth.
+The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/review-*.toml`, installed with the model the reviewer picked) only point at the skill, so the skill stays the one source of truth. If the runtime can't find an agent by that name, it wasn't installed: run that stage inline.
 
 **Rules for the subagents:**
 - Give each one the PR number and nothing else from your context. Its reply is one line; read its file when you write the report.
@@ -39,7 +50,7 @@ The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/
 
 **The plan is written blind.** Nothing in this session may read the PR's tests before `plan.md` exists: you can't un-read a test, and a plan written after seeing them only repeats what the author thought of. So plan comes first, and you open `tests.diff` only in the audit.
 
-**No subagents?** Run explain and nearby yourself too: plan, explain, nearby, audit, execute.
+**No subagents?** (`subagents: false`, or a runtime without them.) Run explain and nearby yourself too: plan, explain, nearby, audit, execute. Explain still comes before you read any test.
 
 ## Phase A
 
@@ -51,7 +62,7 @@ pr-review context N
 
 If `.review/pr-N/meta.json` has `"trivialTicked": true` and `intent.md` has no "Marked trivial, but touches runtime code" line, run only the plan stage. Its trivial fast path decides. If it confirms trivial, copy that one line to `report.md`, run `pr-review cleanup N --trim`, then print the one-line report and stop. The non-trivial report validator does not apply to this fast path.
 
-Otherwise, start the revert check now, **in the background** if your tool can; it takes 1–3 min and needs nothing from the plan or explain stages:
+Otherwise, unless `revertCheck` is off, start the revert check now, **in the background** if your tool can; it takes 1–3 min and needs nothing from the plan or explain stages:
 
 ```bash
 pr-review revert-check N
@@ -67,7 +78,7 @@ Spawn the explainer now, in the background, and don't wait for it. It's the slow
 
 Follow `<root>/skills/review-plan/SKILL.md` with N in place of `$ARGUMENTS`. Its step 1 is already done. Obey its reading rules exactly, then write `plan.md`.
 
-If the explainer has returned by now, spawn the scout in the background. Otherwise spawn it as soon as you hear the explainer finished, or at the next stage boundary.
+Skip the scout when `nearby` is off. If the explainer has returned by now, spawn the scout in the background. Otherwise spawn it as soon as you hear the explainer finished, or at the next stage boundary.
 
 ### 4. Audit
 
@@ -75,7 +86,7 @@ Follow `<root>/skills/review-audit/SKILL.md`. Reuse the revert check from step 1
 
 ### 4b. Execute (projects with a runnable app)
 
-Without a `## Running the app` section in the project notes, skip this stage and write `Executed: skipped` in the report's header. Otherwise follow `<root>/skills/review-execute/SKILL.md`, then write `execute.md`. It probes at most 6 cases and stops by itself when none qualifies. It stops the app when done, so nothing runs while the reviewer reads the draft and decides. If the app won't start, say so in the report's header: nothing was executed, and no hand-off is offered either.
+When `execute` is off, skip this stage and write `Executed: skipped` in the report's header (the `Skipped:` line says why). Otherwise follow `<root>/skills/review-execute/SKILL.md`, then write `execute.md`. It probes at most 6 cases and stops by itself when none qualifies. It stops the app when done, so nothing runs while the reviewer reads the draft and decides. If the app won't start, say so in the report's header: nothing was executed, and no hand-off is offered either.
 
 If `execute.md` has "Nearby leads", put each through `review-nearby`'s rules yourself before the report. They're rare, and a Follow-up needs its base proof whoever finds it.
 
@@ -123,6 +134,7 @@ It's advisory, never an approval or a rejection.
 **n blockers · n should fix · n test improvements · n follow-ups**: <verdict wording>
 Intent: clear | vague | missing · Plan: X cases (H: n) · Tests: n verified by revert, n weak, n missing · Executed: n confirmed, n defect · Not run here: <needs DB n / e2e n / devices>
 Removed behaviour: n not fully replaced
+Skipped: <stage> (<reason>), … (only when a stage was skipped)
 
 ## What this PR does
 - <at most 5 bullets in product terms, from explain.md "What it does">
@@ -185,7 +197,7 @@ It fails when the verdict or explanation is missing, a Where location lacks a ma
 
 ### 6. Offer the hand-off, then run what the reviewer picks (projects with a runnable app)
 
-Without a runnable app, skip to Phase B: the report already lists the manual checks.
+When `handoff` is off, skip to Phase B: the report already lists the manual checks.
 
 **6.1 List the checks** a person would do, following steps 1 and the kinds in `<root>/skills/review-handoff/SKILL.md` (web, device by platform, staging only), without starting or seeding anything. If there are none, say so in one line and go straight to Phase B.
 
