@@ -134,6 +134,20 @@ describe('reportProblems', () => {
   })
 })
 
+describe('reportProblems: project without a runnable app', () => {
+  // No execute stage and no hand-off: the header says so, manual checks are listed, nothing is pending.
+  const noApp = good.replace(
+    /^(\*\*\d+ blockers.*)$/m,
+    '$1\nIntent: clear · Plan: 6 cases (H: 2) · Tests: 2 verified by revert, 0 weak, 1 missing · Executed: skipped · Not run here: e2e 1\nRemoved behaviour: 0 not fully replaced',
+  ) + shouldFix + '\n## Check manually\n- The empty-program screen shows the saved task: open a program with no tasks and add one.\n'
+
+  it('passes as a draft and as the final report', () => {
+    const report = noApp.replace('**0 blockers · 1 should fix · 0 test improvements · 1 follow-up**', '**0 blockers · 1 should fix · 0 test improvements · 0 follow-ups**')
+    expect(reportProblems(report)).toEqual([])
+    expect(reportProblems(report, () => true, { final: true })).toEqual([])
+  })
+})
+
 describe('reportProblems: hand-off', () => {
   const draft = good.replace(/^(\*\*\d+ blockers.*)$/m, '$1\n**Hand-off:** pending, 3 checks for the reviewer')
 
