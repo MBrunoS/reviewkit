@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: found nearby"
+  short_description: "Prove the pre-existing bugs noticed near a PR at its merge base, and draft issues for them"
+  default_prompt: "Run the review-nearby skill for PR <number>."
+policy:
+  allow_implicit_invocation: false

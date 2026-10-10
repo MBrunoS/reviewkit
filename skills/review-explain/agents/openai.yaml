@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: explain"
+  short_description: "Map a PR's diff to its intent, check its claims, and account for what it removed"
+  default_prompt: "Run the review-explain skill for PR <number>."
+policy:
+  allow_implicit_invocation: false

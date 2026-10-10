@@ -1,0 +1,17 @@
+{
+  "name": "pr-review",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.29.2",
+  "scripts": {
+    "test": "vitest run tests",
+    "typecheck": "tsc --noEmit",
+    "review:purge": "tsx scripts/review/purge.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "tsx": "^4.20.5",
+    "typescript": "5.9.3",
+    "vitest": "^2.1.8"
+  }
+}

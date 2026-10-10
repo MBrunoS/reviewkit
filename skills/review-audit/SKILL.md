@@ -1,0 +1,145 @@
+---
+name: review-audit
+description: Reviewer-side test auditor for a PR. Maps the PR's tests to the review-plan cases, flags weak tests, and runs the revert check (reverts the source, keeps the tests, sees what still passes). Produces the short report the reviewer reads. Requires review-plan to have run first.
+disable-model-invocation: true
+argument-hint: <pr-number>
+---
+
+# Review: test audit for PR $ARGUMENTS
+
+You judge whether the PR's tests prove the change works. The output is the one short report the reviewer reads, so keep the noise down.
+
+`pr-review` is the review tool's command; `<root>` is where it's installed (`pr-review root` prints it). If `.pr-review/project.md` exists in the repository, read it: it names this project's test levels, its first-party packages, and anything its CI runs that a plain test run doesn't.
+
+## 0. Preconditions
+
+- `.review/pr-$ARGUMENTS/plan.md` must exist. If it doesn't, stop and tell the reviewer to run `/review-plan $ARGUMENTS` first. Never write the plan yourself here: it would be built after seeing the tests.
+- Read the plan **before** anything in step 2.
+
+## 1. Start the revert check (in the background, ~1–3 min)
+
+If `.review/pr-$ARGUMENTS/revert-check.json` exists and its `head` equals `head` in `meta.json`, reuse it; `/review-pr` may already have started it. Wait for it if it's still running. Otherwise:
+
+```bash
+pr-review revert-check $ARGUMENTS
+```
+
+It works in a throwaway worktree in the system temp dir and never touches the reviewer's checkout, `.env`, or the git stash. It installs dependencies with the repo's own package manager, then runs the PR's changed vitest files twice: once at the PR head, and once after rolling back every non-test source file to the merge base. It writes `.review/pr-$ARGUMENTS/revert-check.{md,json}`.
+
+**Only vitest runs.** When the PR's tests are another runner's (jest, pytest, `go test`, RSpec…), the report says "not applicable" and lists them. Then do the revert reasoning by hand for each H case: read the test and the diff, and say whether the test's assertions would fail without the change, and why. Label that **"reasoned, not run"**, never as verified. If running the project's own test command on the PR head is cheap and safe, you may run it once and quote the result.
+
+- **Tests that need a database** skip themselves and come back `not-run`; say they're unverified. Never point the check at the dev `.env` database with `--database-url`: the script refuses it.
+- **e2e suites** are never run here; they're listed as *e2e*.
+- **Tests that need a third-party key** the local environment lacks fail at head and show as `broken-at-head`. Mention that once; it's the environment, not the PR.
+- **Author-run reverts.** If the PR description shows the author's own revert run (tests failing on the base code), cite it as "reported, not reproduced". It's still evidence.
+
+Do steps 2–3 while it runs.
+
+## 2. Map tests to the plan
+
+Read `.review/pr-$ARGUMENTS/tests.diff`. For every test case the PR adds or edits:
+
+- Assign the plan ID(s) it covers, or `none`. A test with no plan case is either testing something the planner missed (add it as a new plan case and say so) or testing nothing that matters.
+- Note the level it runs at.
+
+**Third-party behavior is never a gap.** Don't report a missing test for what a library or framework does on its own: the UI framework, the ORM, the auth library, the payment provider's SDK, the job queue, the data-fetching or form library. If the plan contains such a case, drop it and say so in one line.
+
+Only *our* use of the library counts:
+- our configuration and wrappers;
+- how we handle its results and errors;
+- behavior changed by a file in `patches/`.
+
+First-party packages and native modules in this repository are ours, even when imported like a library; the project notes may name them.
+
+Then list the plan cases with **no** covering test, or covered only at the wrong level. Start with risk H. **Every uncovered or partly covered H case becomes a numbered Should fix in "Findings"**, written in full. A line in a coverage summary or a "Check manually" entry is not enough: those get dropped when the report is merged. Example: a server validation rule covered only by a component test that mocks the API.
+
+## 3. Flag weak tests
+
+Read each PR test against this list. Report only real hits, with `file:line`.
+
+- **Not a weakness: mocking a library at our boundary.** For example, mocking a location API to feed a denied permission into our code is how those tests should work. Don't flag it, and don't ask for the real library to be exercised.
+- **Mocks the unit under test.** The test mocks the module it claims to test. Or it mocks the HTTP client and asserts the request, when the behaviour lives server-side.
+- **Asserts the mock, not the outcome.** It checks only `toHaveBeenCalledWith` on a stub where a return value, DB row, or rendered text was observable.
+- **No real assertion.** No `expect`; only `toBeDefined()` / `toBeTruthy()` on something always truthy; or `expect(fn).not.toThrow()` as the only check.
+- **Tautology.** The expected value is computed by the same function under test, or copied from its output.
+- **Implementation detail.** It asserts call counts, internal state, CSS classes, or query shape where a behavioural assertion was possible.
+- **Snapshot spam.** A large `toMatchSnapshot` / `toMatchInlineSnapshot` standing in for specific assertions.
+- **Never runs.** `.skip`, `.todo`, `.only`, `xit`, `@pytest.mark.skip`, `t.Skip()`, or a block that skips itself without a database or an env var the plan relies on. Check whether CI provides that condition (the workflows under `.github/workflows/`, or the project notes); if no CI job does, the test never runs.
+- **Timing.** Fixed sleeps (`waitForTimeout`, `sleep`) as synchronisation.
+
+## 4. Read the revert check
+
+Once `revert-check.md` exists, interpret each verdict for the PR's cases:
+
+| Verdict | What it means | Report as |
+| --- | --- | --- |
+| `detects-change` | An expectation failed once the source was reverted. | Verified. Cite it as evidence. |
+| `crashed` | It failed only because an export or function didn't exist yet. | Weak evidence: it proves the code is called, not that it behaves. Flag it only when it's the **only** test for an H-risk plan case. |
+| `still-passes`, new case | Judge each one (see below). | Depends on the judgement. |
+| `still-passes`, edited case | Expected: an existing guard updated for the new behaviour. | Don't report. |
+| `not-run` | Usually DB-gated with no DB. | Say it's unverified. Don't call it passing. |
+| `broken-at-head` | It fails before any revert. | Mention once (env or flake), then move on. |
+| e2e | An e2e suite: never run here. | Unverified. The execute stage may probe the case; otherwise "check manually" unless CI covers it. |
+
+For a new case that still passes, decide which kind it is:
+
+- **A deliberate negative control** that pins behaviour the PR must *not* change, e.g. "the edit rule is unchanged". That's fine. Note it only if it's the sole test of its plan case.
+- **A test that claims to test the change but doesn't.** That's a finding. Say why it passes without the change: usually it mocks the layer where the change lives.
+
+## 4b. Mobile platform coverage
+
+Only when `intent.md` has a `> **Mobile:**` line (projects that set `mobileRoot`). Then compare the platforms the plan requires against the ticked boxes and the PR's Mobile section. These can't be verified from code, so it's the author's claim against the requirement.
+
+A required platform nobody ran is a **High** finding, whatever the tests say.
+
+If the line says platform testing is **unknown**, the PR predates the template. Look in the description for screenshots, videos, or a device or simulator named in its testing notes.
+- Evidence covers the required platform(s): treat it as tested.
+- No evidence: a **Medium** finding, "No device evidence on <platform>". Don't call it "not run". Phrase it so it can be routed: "Not run on Android: needs a reviewer with an Android emulator or device". Only Macs run the iOS simulator, while the Android emulator runs on any OS. So a Mac reviewer can usually cover both; a reviewer without a Mac can't cover iOS.
+
+## 5. Write `.review/pr-$ARGUMENTS/audit.md`
+
+Keep it to about 40 lines. Never paste whole test files.
+
+Tag every finding with one category from `<root>/skills/review-pr/categories.md`, and rank by risk within it. In practice the audit mostly produces **Should fix** (H cases untested or only partly tested, tests that pass with the fix reverted, platforms nobody ran) and **Test improvement** (weak patterns, M/L gaps).
+
+It produces a **Blocker** only when a test exposes a defect. For example, a test that fails at the PR head for a reason that's the PR's bug, not the environment. Then cite the failure.
+
+```markdown
+# PR #N: test audit
+Intent: clear | vague | missing · Plan: X cases (H: n) · Covered: n · Revert-verified: n
+
+## Verified
+- **[H] <case described in words>:** <GitHub test location> › test name. Fails on revert: "<first line of the failure>"
+
+## Findings
+1. **Should fix [H]: <behavior to verify>**
+   **What happens:** <trigger and behavior the tests do not prove>
+   **Evidence:** <linked test location or revert result, and why it misses the behavior>
+   **Why ask before approving:** <specific consequence if the behavior is wrong; say when unverified>
+   **Fix:** <test or check to add, with the expected result>
+2. **Test improvement [M]: <behavior the assertion misses>**: <scenario, linked evidence, consequence, and assertion to add; explain why optional>.
+
+## Check manually
+- <plan case>: <exact steps>. These are cases only the running app can show.
+
+## On device (omit if no mobile change)
+- **iOS:** <case>: <steps or device flow>
+- **Android:** <case>: <steps or device flow>
+- **Either:** <case>: <steps>
+```
+
+Follow `categories.md` "Write findings as comments a developer can copy", including for a Blocker exposed by a test. Don't use plan IDs or phrases like "passes with the fix reverted" as the whole explanation: name what the test fails to detect and why it matters. Leave out style comments. Leave out praise. Leave out findings below M risk unless there are no others.
+
+## 5. Finish and cleanup
+
+When running as a stage of `/review-pr`, leave the workspace intact: the coordinator still needs these inputs and handles cleanup after writing `report.md`.
+
+When running on its own, make `audit.md` stand alone before finishing. Describe verified cases in words, never only plan IDs. Include the relevant evidence and results directly; don't point to `plan.md`, test maps, diffs, or revert-check files that cleanup will remove. Then run:
+
+```bash
+pr-review cleanup $ARGUMENTS --trim --keep-audit
+```
+
+This keeps `audit.md`, any existing `report.md`, and unfiled issue drafts. It deletes the inputs and the review ref. A GitHub or git cleanup error is not success: report it, and use the environment's network/git escalation when it is needed. Don't skip cleanup silently.
+
+Print the audit path and the full audit. **Do not post anything to GitHub** unless the reviewer explicitly asks in this session.
