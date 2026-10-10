@@ -18,6 +18,8 @@ You judge whether the PR's tests prove the change works. The output is the one s
 
 ## 1. Start the revert check (in the background, ~1–3 min)
 
+Run `pr-review settings` first. If `revertCheck` has `run: false`, skip this section and step 4: say in `audit.md`'s header that the revert check was skipped and why, and count no test as verified by revert.
+
 If `.review/pr-$ARGUMENTS/revert-check.json` exists and its `head` equals `head` in `meta.json`, reuse it; `/review-pr` may already have started it. Wait for it if it's still running. Otherwise:
 
 ```bash
