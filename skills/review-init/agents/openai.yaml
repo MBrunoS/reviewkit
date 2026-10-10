@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: set up this repo"
+  short_description: "Draft .pr-review/project.md and config.json from the repository, for the reviewer to approve"
+  default_prompt: "Run the review-init skill for this repository."
+policy:
+  allow_implicit_invocation: false
