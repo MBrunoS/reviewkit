@@ -270,6 +270,6 @@ pr-review check-report N --final
 - Don't replace it with a path.
 - Don't add a summary that leaves the explanation out. Long sessions lose this easily, so check it before you finish.
 
-End with one line giving the folder path, for the details.
+End with one line giving the folder path, for the details. If the repository has no `.pr-review/` folder, add one more line: `/review-init` drafts project notes that tailor future reviews to this repository.
 
 Nobody cleans up by hand. The next review in this checkout removes the workspaces of PRs that have closed since (`pr-review context` does it), and leftover revert worktrees over an hour old are pruned the same way. `pr-review cleanup` stays available for manual use (`--all`, `--dry-run`). If GitHub can't be reached, the script reports that cleanup was skipped and preserves the reviews. Git write failures stop cleanup instead of claiming success; use the environment's network/git escalation when needed, and never silently treat a failed cleanup as finished.

@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CONFIG_PATH, DEFAULT_CONFIG, mergeConfig, type ReviewConfig } from './config'
+import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, type ReviewConfig } from './config'
 import { classifyPath, type PathKind } from './paths'
 
 export interface ConfigReport {
@@ -123,6 +123,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const asJson = argv.includes('--json')
   const i = argv.indexOf('--config')
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
+  // review-init drafts into .review/init/ before any review has run here.
+  ensureReviewDirExcluded(root)
   const file = i >= 0 ? argv[i + 1] : join(root, CONFIG_PATH)
   const report: ConfigReport = { configFile: existsSync(file) ? file : null, errors: [], warnings: [], kinds: {} as ConfigReport['kinds'] }
 

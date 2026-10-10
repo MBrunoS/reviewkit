@@ -21,9 +21,9 @@
  * to look) is what keeps the plan from anchoring on the author's tests.
  */
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
-import { loadConfig } from './config'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ensureReviewDirExcluded, loadConfig } from './config'
 import {
   classifyPath,
   hasMobileSection,
@@ -48,14 +48,7 @@ if (!pr || !/^\d+$/.test(pr)) {
 const root = sh('git', ['rev-parse', '--show-toplevel'])
 const outDir = join(root, '.review', `pr-${pr}`)
 const cfg = loadConfig(root)
-// Keep the workspaces out of `git status` without touching tracked files: the
-// repo's own exclude list (shared by every worktree), not its .gitignore.
-const commonDir = sh('git', ['rev-parse', '--git-common-dir'])
-const excludeFile = join(isAbsolute(commonDir) ? commonDir : join(root, commonDir), 'info', 'exclude')
-if (!existsSync(excludeFile) || !/^\/?\.review\/?$/m.test(readFileSync(excludeFile, 'utf8'))) {
-  mkdirSync(join(excludeFile, '..'), { recursive: true })
-  appendFileSync(excludeFile, '\n# PR review workspaces (pr-review)\n.review/\n')
-}
+ensureReviewDirExcluded(root)
 // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
 // for PRs that have closed since they were reviewed.
 pruneRevertWorktrees()

@@ -4,8 +4,9 @@
 // (risk areas, conventions, what counts as a Blocker there) goes in
 // `.pr-review/project.md`, which the skills read; this file holds only what
 // the scripts need.
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 
 /**
  * A fact to pull from the diff for the explainer: "this file changed", or
@@ -78,4 +79,16 @@ export function loadConfig(root: string): ReviewConfig {
   } catch (e) {
     throw new Error(`${file} is not valid JSON: ${(e as Error).message}`)
   }
+}
+
+/**
+ * Keep `.review/` out of `git status` without touching tracked files: the
+ * repo's own exclude list (shared by every worktree), not its .gitignore.
+ */
+export function ensureReviewDirExcluded(root: string): void {
+  const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()
+  const excludeFile = join(isAbsolute(commonDir) ? commonDir : join(root, commonDir), 'info', 'exclude')
+  if (existsSync(excludeFile) && /^\/?\.review\/?$/m.test(readFileSync(excludeFile, 'utf8'))) return
+  mkdirSync(join(excludeFile, '..'), { recursive: true })
+  appendFileSync(excludeFile, '\n# PR review workspaces (pr-review)\n.review/\n')
 }
