@@ -1,0 +1,119 @@
+# Configuration
+
+> **Audience:** anyone choosing which stages their reviews run, or fitting ReviewKit to a repository. There are two layers, and no setting lives in both: **your settings**, personal and kept in your config folder, and **a project's files**, shared and committed in the repository.
+
+| Layer | File | Decides | Written by |
+| --- | --- | --- | --- |
+| Your settings | `~/.config/reviewkit/settings.json` | Which optional stages run, and whether subagents are used | The installer; you can edit it |
+| Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `/review-init`, then whoever maintains it |
+| Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `/review-init`, then whoever maintains it |
+
+All three are optional.
+
+## Your settings
+
+```json
+{ "subagents": true, "stages": { "nearby": true, "revertCheck": true, "execute": true, "handoff": true } }
+```
+
+| Field | Off means |
+| --- | --- |
+| `subagents` | Explain and nearby run in the main session, one after the other |
+| `stages.nearby` | No search for pre-existing bugs. The planner's and explainer's leads go to "Also noted", unproven |
+| `stages.revertCheck` | No revert check. The audit maps tests to the plan, and no test counts as verified by revert |
+| `stages.execute`, `stages.handoff` | No probes on a running app, and no prepared hand-off. These run only in projects whose notes say how to run the app anyway |
+
+Plan, explain, audit and the report always run: the report needs the explanation, and the audit needs the plan.
+
+- **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
+- **Changing it:** edit the file, or re-run `install.sh`. A re-run keeps your hand edits.
+- **What's in force here:** `reviewkit settings` prints what a review in the current repository will run, each optional stage with a reason when it's off. `/review-pr` reads it first.
+
+## Project notes (`project.md`)
+
+Prose that every stage reads on every review, so it's kept short: about 80 lines. It adds to the generic rules in the skills; it never replaces them.
+
+| Section | Read by | Holds |
+| --- | --- | --- |
+| Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema, first-party code that's imported like a library |
+| Risk checklist | plan | Rows for the planner's table, in this project's terms, naming the helper or rule: "a query" becomes "a query not scoped with `organizationId`" |
+| Test levels | plan, audit | The names the project uses for its kinds of test, and which ones CI runs |
+| Claim checks | explain | Claims to verify that are specific to this project |
+| Blockers specific to the project | explain, audit, report | Defects that always warrant requesting changes here |
+| Third-party code | plan, audit | Libraries whose own behaviour is never a test gap |
+| Running the app | execute, hand-off | How to start the app from a fresh checkout on a throwaway database, sign in as each role and turn on a flag; where web routes are defined (`running-the-app.md`) |
+| Open questions | the maintainer | What `/review-init` couldn't tell from the code |
+
+Every rule cites the file or doc it comes from.
+
+## Project config (`config.json`)
+
+Every field is optional, and regexes are JSON strings: a backslash is written twice (`"\\.gen\\.ts$"`). The type is `ReviewConfig` in `scripts/review/config.ts`.
+
+| Field | What it does |
+| --- | --- |
+| `paths.test`, `paths.generated`, `paths.docs`, `paths.config` | Extra path regexes per kind, added to the built-in ones. See "Path kinds" |
+| `signals` | Rules for `signals.md`. See "Signal rules" |
+| `neverTrivial` | Paths that make a PR ticked "trivial" not trivial, however small |
+| `trivialCheckbox` | Regex for the PR template's "trivial change" box. `""` turns the trivial fast path off |
+| `mobileRoot` | The mobile app's folder (`"packages/mobile/"`). Turns on device-platform requirements: which of iOS and Android a change must be run on |
+| `revert.vitestConfigs` | `[{ "match": "<regex>", "config": "<path>" }]`: run matching test files with this config instead of the nearest one. The first match wins |
+
+### Path kinds
+
+Every changed file is one of five kinds. The kind decides who sees the file and what the revert check does with it:
+
+| Kind | The planner sees it | The revert check |
+| --- | --- | --- |
+| `test` | never (it's in `tests.diff`, for the auditor) | keeps it at the head |
+| `generated` | never (left out of every diff) | keeps it at the head |
+| `docs` | yes | keeps it at the head |
+| `config` | yes | keeps it at the head |
+| `source` | yes | reverts it to the base |
+
+The built-in patterns are in `scripts/review/paths.ts`. They cover common test layouts in JS/TS, Python, Go, Ruby and Java, lockfiles, snapshots and `*.gen.ts` files, and manifests and CI workflows.
+
+Migrations are **source** by default: in most repositories they're written by hand and they're risky, so the planner must see them. A repository whose CI generates its migrations adds them to `paths.generated`.
+
+### Signal rules
+
+```json
+{
+  "title": "Server routes added",
+  "files": "^packages/server/src/routes/",
+  "added": "\\bapp\\.(get|post|put|patch|delete)\\(",
+  "unlessFiles": "config/permissions\\.ts$",
+  "note": "**`config/permissions.ts` is unchanged.** New routes 403 for everyone unless a wildcard covers them."
+}
+```
+
+- **`files`** alone reports every changed file that matches.
+- **`added`** reports the matching added lines, in those files, instead. A rule sees one line at a time.
+- **`note`** is printed under the hits as a warning, unless `unlessFiles` matches a changed file or `unlessLines` matches a changed line. Use these for the "and the other half changed too" case: the policy file, the gate.
+
+Each rule becomes a section of `signals.md`, which the explainer checks the PR's claims against.
+
+## `/review-init`
+
+Drafts both project files for the repository it runs in:
+1. Reads the agent and contributor guides, the layout, the test setup and CI, and how auth, data access, the schema and outbound sends are done, and how the app is started.
+2. Drafts `config.json` and validates it with `reviewkit check-config`.
+3. Drafts `project.md`. Every rule cites a path; anything it couldn't tell goes under Open questions.
+4. Shows you both, and writes them to `.reviewkit/` only after your yes. It never commits.
+
+Run it again with `--update` to revise existing files; it proposes changes as a diff.
+
+## `reviewkit check-config`
+
+```bash
+reviewkit check-config                       # the repository's .reviewkit/config.json
+reviewkit check-config --config draft.json   # a draft
+reviewkit check-config --json                # for agents
+```
+
+- **Errors** (exit 1): invalid JSON, an unknown field, a field of the wrong type, a regex that doesn't compile.
+- **The classification:** how every tracked file is classified, with a count and samples per kind. With no config, this shows what the defaults make of the repository.
+- **Warnings:**
+  - patterns that match no file;
+  - files that look like tests or test helpers but are classed as source;
+  - files the config hides as generated.

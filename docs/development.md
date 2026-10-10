@@ -1,0 +1,76 @@
+# Development
+
+> **Audience:** anyone changing ReviewKit itself. It covers the tests, how to change a skill safely, what to do with a review that missed a bug, the house style for these docs, and the known gaps.
+
+## Setup and tests
+
+```bash
+pnpm install
+pnpm test        # vitest: everything under tests/
+pnpm typecheck
+```
+
+| Tests | Cover |
+| --- | --- |
+| `tests/unit/review/paths.test.ts` | Path kinds with no config and with a sample monorepo's config, the vitest config lookup, mobile platforms |
+| `tests/unit/review/signals.test.ts` | Diff parsing, env vars across languages, changed symbols, removed behaviour, signal rules |
+| `tests/unit/review/check-report.test.ts` | The report validator, including a report from a project without a runnable app, and the hand-off |
+| `tests/unit/review/check-config.test.ts` | Config validation and classification warnings |
+| `tests/unit/review/settings.test.ts` | Settings location, merging, and which stages run |
+| `tests/unit/review/cleanup.test.ts` | Cleanup selection, trimming, stopping a local app, and leftover worktrees |
+| `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
+
+The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and vitest config overrides.
+
+**Never test against the real home folder.** Anything that installs points every target at a temp folder, through the variables in `architecture.md`, "Installer". A test command once pointed the installer at the real folders instead.
+
+**Scripts that need a repository** (`context`, `revert-check`, `check-config`) are checked by running them on a real repository, and cleaning up afterwards with `reviewkit cleanup <N>`. Use an open PR: in a repository that merges with merge commits, a merged PR's head is already in the base, so its diff is empty.
+
+## Changing a skill
+
+The skills are prose, so the only real test is a review.
+- **One source of truth.** A stage's logic lives in its `SKILL.md`. The agent files only point at it. `categories.md` is the single definition of the finding categories.
+- **Mechanical rules beat prose rules.** Agents reliably downgrade findings to softer buckets late in a long session. When a rule matters, make a script check it, as `check-report` does for the removed-behaviour count.
+- **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session.
+- **Project-specific knowledge goes in `.reviewkit/project.md`,** never in a skill. The skills stay generic, with defaults that work when the file is missing.
+- **A new skill folder** must be added to `SKILLS` in `scripts/install/plan.ts`, and given an `agents/openai.yaml`.
+
+## Reporting a miss
+
+When a bug the review should have caught turns up later, record it:
+- the PR;
+- the bug;
+- which stage should have seen it;
+- why it didn't.
+
+Misses are what tune the planner and explainer. A rule specific to one library or pattern is only added once misses like it recur; otherwise the skills overfit.
+
+## House style for these docs
+
+These docs follow the same rules throughout:
+- **One topic per file.** kebab-case filenames, flat under `docs/`, each listed once in `docs/README.md` with a one-line hook.
+- **Open with who it's for.** One H1, then a short paragraph or a `> **Audience:**` blockquote saying what the doc covers and who should read it.
+- **Section order,** keeping only what applies:
+  1. what it is;
+  2. the pieces;
+  3. how it works;
+  4. rules;
+  5. how to change it;
+  6. not covered yet;
+  7. tests.
+- **Prose:**
+  - Short declarative sentences.
+  - Bold a term the first time it's defined.
+  - Paths in backticks.
+  - Tables for matrices, bullets for lists.
+- **No copied lists.** Link the source file instead: the built-in path patterns live in `scripts/review/paths.ts`, the config type in `scripts/review/config.ts`.
+- **Date decisions,** and say where they came from.
+- **Fix docs in the same change.** A change to a script, a skill or the installer updates the doc that describes it, in the same commit.
+
+## Not covered yet
+
+- **The revert check runs vitest only.** Other runners get "not applicable", and the auditor reasons about those tests by hand (`revert-check.md`).
+- **Execute and the hand-off** follow each project's `## Running the app` notes (`running-the-app.md`); they haven't been run end to end in this form yet.
+- **The installer's prompts** have only been exercised through `--yes` and `--dry-run`, not interactively.
+- **`/review-init`** has been followed by hand on one repository. It hasn't been run as a skill yet.
+- **`/review-pr` with the installed skills** hasn't been run end to end yet.
