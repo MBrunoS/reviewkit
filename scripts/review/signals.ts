@@ -4,7 +4,7 @@
 // in, facts out — so it's unit-tested directly (tests/unit/review/signals.test.ts).
 // The built-in signals (env vars, changed symbols, removed behaviour) work on
 // any JS/TS codebase; project-specific ones come from `signals` rules in
-// `.pr-review/config.json`. A miss means "no signal", never "proven absent".
+// `.reviewkit/config.json`. A miss means "no signal", never "proven absent".
 import type { SignalRule } from './config'
 
 export interface FileDiff {

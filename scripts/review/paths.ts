@@ -15,7 +15,7 @@ import { DEFAULT_CONFIG, type ReviewConfig } from './config'
 export type PathKind = 'test' | 'generated' | 'docs' | 'config' | 'source'
 
 // Common layouts across languages. A project adds its own in
-// `.pr-review/config.json` (`paths.test`, …); it can't remove these.
+// `.reviewkit/config.json` (`paths.test`, …); it can't remove these.
 const TEST_PATTERNS = [
   /(^|\/)tests?\//, // tests/**, test/**, packages/*/tests/** (incl. fixtures and helpers)
   /(^|\/)__tests__\//,
@@ -52,7 +52,7 @@ const CONFIG_PATTERNS = [
   /^\.(nvmrc|node-version|npmrc|tool-versions|gitignore|gitattributes|editorconfig)$/,
   /^\.github\/(workflows|actions)\//,
   /^\.github\/[^/]+\.ya?ml$/,
-  /^\.(claude|codex|agents|pr-review)\//,
+  /^\.(claude|codex|agents|reviewkit)\//,
   /(^|\/)(go\.mod|Cargo\.toml|pyproject\.toml|requirements[^/]*\.txt|Gemfile|composer\.json)$/,
 ]
 

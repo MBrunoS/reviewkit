@@ -5,7 +5,7 @@
  * session (a Codex run once shipped a report with no explanation), so
  * the coordinator runs this and fixes the report until it passes.
  *
- *   pr-review check-report <pr-number>
+ *   reviewkit check-report <pr-number>
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

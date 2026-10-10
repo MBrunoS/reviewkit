@@ -5,7 +5,7 @@ disable-model-invocation: true
 argument-hint: <pr-number>
 ---
 
-> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.pr-review/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role. Without it, stop and say so: the cases stay in the report as unverified. `pr-review` is the review tool's command; `<root>` is where it's installed (`pr-review root`). Read all of `.pr-review/project.md` first.
+> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role. Without it, stop and say so: the cases stay in the report as unverified. `reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root`). Read all of `.reviewkit/project.md` first.
 
 # Review: execute PR $ARGUMENTS
 
@@ -44,11 +44,11 @@ If no case qualifies, write `execute.md` with one line saying so and stop. Never
 Check the PR head out into its own temp worktree, so the reviewer's checkout is never touched:
 
 ```bash
-app="${TMPDIR:-/tmp}/pr-review-app-$ARGUMENTS"
+app="${TMPDIR:-/tmp}/reviewkit-app-$ARGUMENTS"
 git worktree add --detach "$app" refs/review/pr-$ARGUMENTS
 ```
 
-Then follow the project's "Running the app" section, from `$app`: install, create and migrate the throwaway database, and start the server (and worker, if there is one) on free ports. Start each process in the background and append its PID to `.review/pr-$ARGUMENTS/app.pids`, one per line, so `pr-review cleanup` can stop it if you can't. Write each process's output to a log file in `$app`. Wait until the server answers before probing.
+Then follow the project's "Running the app" section, from `$app`: install, create and migrate the throwaway database, and start the server (and worker, if there is one) on free ports. Start each process in the background and append its PID to `.review/pr-$ARGUMENTS/app.pids`, one per line, so `reviewkit cleanup` can stop it if you can't. Write each process's output to a log file in `$app`. Wait until the server answers before probing.
 
 Get signed-in users the way the notes say: a seed script, a signup endpoint, or a test helper. You need a session (a cookie or a token) for each role a case involves.
 - For a **tenancy** case, create two separate tenants (orgs, workspaces, accounts). Create the resource in one, then request it from the other.
@@ -109,4 +109,4 @@ Stop every process in `app.pids`, then delete the file. Leave the worktree: the 
 
 When running inside `/review-pr`, leave the workspace as it is: the coordinator merges `execute.md` into the report and trims everything at the end.
 
-When running on its own, print `execute.md` in full, then run `pr-review cleanup $ARGUMENTS --trim --keep-audit --keep-execute`. It keeps `audit.md` and `execute.md`, stops anything still listed in `app.pids`, and removes the app's worktree. **Do not post anything to GitHub.**
+When running on its own, print `execute.md` in full, then run `reviewkit cleanup $ARGUMENTS --trim --keep-audit --keep-execute`. It keeps `audit.md` and `execute.md`, stops anything still listed in `app.pids`, and removes the app's worktree. **Do not post anything to GitHub.**

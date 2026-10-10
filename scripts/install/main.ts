@@ -8,8 +8,8 @@
  *   ./install.sh --uninstall     remove everything the installer wrote
  *
  * Without a terminal (CI, a script, an agent), it behaves as --yes.
- * Target folders follow CLAUDE_CONFIG_DIR, CODEX_HOME, PR_REVIEW_BIN_DIR,
- * PR_REVIEW_AGENTS_SKILLS_DIR and PR_REVIEW_CONFIG_DIR (else XDG_CONFIG_HOME).
+ * Target folders follow CLAUDE_CONFIG_DIR, CODEX_HOME, REVIEWKIT_BIN_DIR,
+ * REVIEWKIT_AGENTS_SKILLS_DIR and REVIEWKIT_CONFIG_DIR (else XDG_CONFIG_HOME).
  */
 import * as p from '@clack/prompts'
 import { execFileSync } from 'node:child_process'
@@ -125,7 +125,7 @@ async function ask(start: Choices): Promise<Choices> {
     }
   }
 
-  const binDir = bail(await p.text({ message: 'Where should the pr-review command go?', initialValue: tilde(start.binDir) }))
+  const binDir = bail(await p.text({ message: 'Where should the reviewkit command go?', initialValue: tilde(start.binDir) }))
 
   return {
     claude: targets.includes('claude'),
@@ -146,13 +146,13 @@ async function ask(start: Choices): Promise<Choices> {
 }
 
 async function main() {
-  p.intro(`pr-review installer${dryRun ? ' (dry run)' : ''}`)
+  p.intro(`reviewkit installer${dryRun ? ' (dry run)' : ''}`)
 
   if (argv.includes('--uninstall')) {
     const results = uninstall(env, { dryRun })
     if (!results.length) p.log.info('Nothing to remove: no install manifest found.')
     else report(results)
-    p.outro('Review workspaces inside repositories stay; `pr-review purge` in a repo removes them.')
+    p.outro('Review workspaces inside repositories stay; `reviewkit purge` in a repo removes them.')
     return
   }
 
@@ -173,7 +173,7 @@ async function main() {
       `Commands:  ${choices.skills.map((s) => SKILLS[s].label).join(' ')}`,
       `Stages:    plan, explain, audit, report${Object.entries(choices.settings.stages).filter(([, on]) => on).map(([k]) => `, ${k}`).join('')}`,
       `Subagents: ${choices.settings.subagents ? 'yes' : 'no, everything in the main session'}`,
-      `Command:   ${tilde(join(choices.binDir, 'pr-review'))}`,
+      `Command:   ${tilde(join(choices.binDir, 'reviewkit'))}`,
       `Settings:  ${tilde(join(env.configDir, 'settings.json'))}`,
     ].join('\n')
     p.note(summary, 'About to install')
@@ -186,7 +186,7 @@ async function main() {
 
   report(applyPlan(actions, choices, env, { dryRun }))
   if (!(process.env.PATH ?? '').split(':').includes(choices.binDir))
-    p.log.warn(`${tilde(choices.binDir)} is not on your PATH. Add it, or the skills can't run \`pr-review\`.`)
+    p.log.warn(`${tilde(choices.binDir)} is not on your PATH. Add it, or the skills can't run \`reviewkit\`.`)
   if (Object.values(choices.models).some((m) => Object.values(m).some(Boolean)))
     p.log.info('Agents with a chosen model are copies: after `git pull`, re-run ./install.sh --yes to refresh them.')
   p.outro(`Done. In a repository: /review-pr <N>${choices.codex ? ' (Codex: $review-pr <N>)' : ''}. To tailor it to the repo first: /review-init.`)

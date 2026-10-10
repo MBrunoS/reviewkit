@@ -1,4 +1,4 @@
-# pr-review
+# ReviewKit
 
 AI-assisted PR review for Claude Code and Codex. An agent:
 
@@ -16,8 +16,8 @@ It's advisory: it never approves, merges, comments or files anything without the
 Needs git, Node 20+, and the `gh` CLI logged in.
 
 ```bash
-git clone <this repo> ~/pr-review
-~/pr-review/install.sh
+git clone <this repo> ~/reviewkit
+~/reviewkit/install.sh
 ```
 
 The installer asks:
@@ -25,7 +25,7 @@ The installer asks:
 - which commands to add: `/review-pr` is always installed, plus `/review-init` and each stage on its own;
 - which optional stages a full review runs: nearby bugs, the revert check, and execute and hand-off;
 - whether explain and nearby run in background subagents, and on which models;
-- where to put the `pr-review` command (default `~/.local/bin`).
+- where to put the `reviewkit` command (default `~/.local/bin`).
 
 | Flag | What it does |
 | --- | --- |
@@ -33,11 +33,11 @@ The installer asks:
 | `--dry-run` | Shows what would change, and changes nothing. |
 | `--uninstall` | Removes everything the installer wrote. |
 
-Re-running the installer starts from your last answers. What the installer writes is recorded in `~/.config/pr-review/install.json`, so a re-run removes whatever you deselected. It never replaces or deletes a file it didn't write.
+Re-running the installer starts from your last answers. What the installer writes is recorded in `~/.config/reviewkit/install.json`, so a re-run removes whatever you deselected. It never replaces or deletes a file it didn't write.
 
 Skills, and agents left on their default model, are links into the clone, so `git pull` updates them. An agent with a chosen model is a copy: re-run `./install.sh --yes` after pulling.
 
-Your stage choices live in `~/.config/pr-review/settings.json`. `pr-review settings` shows what a review in the current repository will run.
+Your stage choices live in `~/.config/reviewkit/settings.json`. `reviewkit settings` shows what a review in the current repository will run.
 
 ## Review a PR
 
@@ -58,18 +58,18 @@ With no setup, any GitHub repository gets the plan, explain, nearby and audit st
 To teach the review about a project, run **`/review-init`** in it. The agent:
 1. reads the repository: its docs, test setup, CI, auth, data access and schema;
 2. drafts two files:
-   - `.pr-review/project.md`: the project's risk areas, test levels, conventions, and what counts as a Blocker there. Every stage reads it.
-   - `.pr-review/config.json`: extra test or generated path patterns, diff-signal rules, a mobile root, vitest config overrides;
-3. validates the config with `pr-review check-config`;
+   - `.reviewkit/project.md`: the project's risk areas, test levels, conventions, and what counts as a Blocker there. Every stage reads it.
+   - `.reviewkit/config.json`: extra test or generated path patterns, diff-signal rules, a mobile root, vitest config overrides;
+3. validates the config with `reviewkit check-config`;
 4. shows you both drafts, and writes them only after you approve.
 
 You commit them, so the whole team's reviews use them.
 
-[`docs/pr-review.md`](docs/pr-review.md) explains every stage, the report, and each config field.
+[`docs/reviewkit.md`](docs/reviewkit.md) explains every stage, the report, and each config field.
 
 ## Execute and hand-off (optional)
 
-Two more stages run the PR head locally: probing untested cases with real API requests, and handing the reviewer a running app with seeded data and a checklist. They run when the project's `.pr-review/project.md` has a `## Running the app` section saying how to start the app on a throwaway database and how to sign in. `/review-init` drafts one. Otherwise they're skipped, and the report lists the manual checks.
+Two more stages run the PR head locally: probing untested cases with real API requests, and handing the reviewer a running app with seeded data and a checklist. They run when the project's `.reviewkit/project.md` has a `## Running the app` section saying how to start the app on a throwaway database and how to sign in. `/review-init` drafts one. Otherwise they're skipped, and the report lists the manual checks.
 
 ## Develop
 

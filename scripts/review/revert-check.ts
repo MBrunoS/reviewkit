@@ -2,8 +2,8 @@
 /**
  * Revert check: do the PR's tests actually test the PR's change?
  *
- *   pr-review revert-check <pr-number>      # after `pr-review context`
- *   pr-review revert-check --base <rev> --head <rev>
+ *   reviewkit revert-check <pr-number>      # after `reviewkit context`
+ *   reviewkit revert-check --base <rev> --head <rev>
  *   options: --keep            leave the temp worktree for inspection
  *            --database-url U  run DB-gated tests (describe.skipIf(!hasDb)) against
  *                              U. Use a local throwaway DB, never your dev/staging copy.
@@ -64,7 +64,7 @@ if (pr) {
   outDir = join(root, '.review', `pr-${pr}`)
   const metaPath = join(outDir, 'meta.json')
   if (!existsSync(metaPath)) {
-    console.error(`no ${metaPath} — run: pr-review context ${pr}`)
+    console.error(`no ${metaPath} — run: reviewkit context ${pr}`)
     process.exit(2)
   }
   ;({ base, head } = JSON.parse(readFileSync(metaPath, 'utf8')))
@@ -267,7 +267,7 @@ function runVitest(label: string): FileResult[] {
     // vitest. Say so, or it would vanish from the report.
     for (const f of files) {
       if (!results.some((r) => r.file === f)) {
-        results.push({ file: f, cases: [], loadError: `not collected: ${config || 'the default vitest config'} does not include this file (set revert.vitestConfigs in .pr-review/config.json)` })
+        results.push({ file: f, cases: [], loadError: `not collected: ${config || 'the default vitest config'} does not include this file (set revert.vitestConfigs in .reviewkit/config.json)` })
       }
     }
   }

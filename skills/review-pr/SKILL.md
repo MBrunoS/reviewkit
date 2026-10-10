@@ -13,12 +13,12 @@ The first number in `$ARGUMENTS` is the PR (**N** below). The optional flags:
 
 This is advisory. Never approve, request changes, or merge.
 
-**Paths.** `pr-review` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: run `pr-review root` once and use its output wherever a path below starts with `<root>`. If `.pr-review/project.md` exists in the repository, every stage reads it: it holds the project's own risk areas and conventions.
+**Paths.** `reviewkit` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: run `reviewkit root` once and use its output wherever a path below starts with `<root>`. If `.reviewkit/project.md` exists in the repository, every stage reads it: it holds the project's own risk areas and conventions.
 
 **Which stages run.** Before anything else, run:
 
 ```bash
-pr-review settings
+reviewkit settings
 ```
 
 It prints, for this repository, whether to use subagents and whether each optional stage runs (`nearby`, `revertCheck`, `execute`, `handoff`), each with `run` and, when off, a `reason`. Plan, explain, audit and the report always run. Follow it exactly:
@@ -26,7 +26,7 @@ It prints, for this repository, whether to use subagents and whether each option
 - **A stage with `run: false`:** skip it, and add one line under the report's header: `Skipped: <stage> (<reason>)`, one entry per skipped stage, comma-separated. The reasons are the reviewer's own choice or that the project's notes don't say how to run its app.
   - `nearby` off: no scout, no `nearby.md`; leads from plan and explain go to the report's Also noted, unproven, marked "not checked at the merge base".
   - `revertCheck` off: the audit maps tests to the plan without it. No test counts as "verified by revert".
-  - `execute` / `handoff` off: Execute (4b) and the hand-off (6) start the PR head locally, which needs a `## Running the app` section in `.pr-review/project.md`. Without them, skip 4b, put what a person has to check under "Check manually" / "On device" without offering to prepare it, and go straight from the report to Phase B.
+  - `execute` / `handoff` off: Execute (4b) and the hand-off (6) start the PR head locally, which needs a `## Running the app` section in `.reviewkit/project.md`. Without them, skip 4b, put what a person has to check under "Check manually" / "On device" without offering to prepare it, and go straight from the report to Phase B.
 
 **Two phases.** Phase A (stages 1–6) is the agent's work. It ends by **offering** the reviewer a running copy of the PR with the data in place and a checklist. That costs CPU and memory, a mobile bundler and a device most of all, so the reviewer chooses what to start, or declines and finishes at once. Phase B (stage 7) starts when the reviewer says they're done, in this session, or later with `/review-pr N --finish` from any session. Everything Phase B needs is on disk in `.review/pr-N/`. If Phase A finds nothing for a person to check, go straight on to Phase B without waiting.
 
@@ -57,15 +57,15 @@ The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/
 ### 1. Workspace and revert check
 
 ```bash
-pr-review context N
+reviewkit context N
 ```
 
-If `.review/pr-N/meta.json` has `"trivialTicked": true` and `intent.md` has no "Marked trivial, but touches runtime code" line, run only the plan stage. Its trivial fast path decides. If it confirms trivial, copy that one line to `report.md`, run `pr-review cleanup N --trim`, then print the one-line report and stop. The non-trivial report validator does not apply to this fast path.
+If `.review/pr-N/meta.json` has `"trivialTicked": true` and `intent.md` has no "Marked trivial, but touches runtime code" line, run only the plan stage. Its trivial fast path decides. If it confirms trivial, copy that one line to `report.md`, run `reviewkit cleanup N --trim`, then print the one-line report and stop. The non-trivial report validator does not apply to this fast path.
 
 Otherwise, unless `revertCheck` is off, start the revert check now, **in the background** if your tool can; it takes 1–3 min and needs nothing from the plan or explain stages:
 
 ```bash
-pr-review revert-check N
+reviewkit revert-check N
 ```
 
 If you can't background it, the audit runs it.
@@ -100,7 +100,7 @@ The reviewer reads this file and nothing else, unless they choose to dig in. **A
 
 Read `<root>/skills/review-pr/categories.md` first. Every finding goes in exactly one of the four categories it defines. The explain, nearby, audit and execute stages already tag theirs; re-check each tag against the evidence bar before you keep it.
 
-**Stage findings stay findings.** Every Blocker and Should fix from `explain.md` and `audit.md`, and every Follow-up from `nearby.md`, reaches the report as a finding: kept, merged with a duplicate (cite both), or moved to Also noted by the caps. It is never turned into a "Check manually" item, and never dropped for being hard to test (`categories.md`, "Check manually is not a category"). In particular, every `explain.md` "Removed behaviour" row whose verdict is **Fewer situations** or **Dropped, not explained** is covered by a finding. The header line `Removed behaviour: n not fully replaced` gives their count. `pr-review check-report` checks that count against `explain.md`, refuses free-text verdicts there, and refuses a report with gaps but no Blocker or Should fix.
+**Stage findings stay findings.** Every Blocker and Should fix from `explain.md` and `audit.md`, and every Follow-up from `nearby.md`, reaches the report as a finding: kept, merged with a duplicate (cite both), or moved to Also noted by the caps. It is never turned into a "Check manually" item, and never dropped for being hard to test (`categories.md`, "Check manually is not a category"). In particular, every `explain.md` "Removed behaviour" row whose verdict is **Fewer situations** or **Dropped, not explained** is covered by a finding. The header line `Removed behaviour: n not fully replaced` gives their count. `reviewkit check-report` checks that count against `explain.md`, refuses free-text verdicts there, and refuses a report with gaps but no Blocker or Should fix.
 
 **Merging the execute stage:**
 - A **confirmed** case answers the audit finding for that case. Drop the finding if the probe covers it fully. If a test would still be worth adding, downgrade it to a Test improvement. List the case under Verified as "exercised on the local app".
@@ -190,7 +190,7 @@ Leave out any section with nothing in it, including Also noted. "Checked by hand
 Then run:
 
 ```bash
-pr-review check-report N
+reviewkit check-report N
 ```
 
 It fails when the verdict or explanation is missing, a Where location lacks a matching GitHub commit/line link, a Blocker or Should fix lacks a required field, or template placeholders remain. It checks structure, not whether the prose or evidence is convincing: re-read each finding for clarity and category justification. Fix `report.md` and rerun until it prints `report.md ok`.
@@ -241,7 +241,7 @@ The report still stands alone: never mention `checklist.md`, the seeded ids or t
 Run, and fix until it prints `report.md ok`:
 
 ```bash
-pr-review check-report N --final
+reviewkit check-report N --final
 ```
 
 **7.3 Close out.** Do these in order. Anything posted to GitHub is visible to the whole team, so it happens only after the reviewer says yes in this session, having seen exactly what will be sent.
@@ -259,10 +259,10 @@ pr-review check-report N --final
 3. **Trim the workspace:**
 
    ```bash
-   pr-review cleanup N --trim
+   reviewkit cleanup N --trim
    ```
 
-   Then run `pr-review check-report N --final` again. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file.
+   Then run `reviewkit check-report N --final` again. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file.
 
    The trim keeps `report.md` and any unfiled drafts. It deletes everything else: diffs, plan, explain, nearby, audit, execute, checklist, signals, revert-check output, your probe files, and the git ref. It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them.
 4. **Final message.** **Your final message to the reviewer is the report itself: paste the whole of `report.md`.**
@@ -270,6 +270,6 @@ pr-review check-report N --final
 - Don't replace it with a path.
 - Don't add a summary that leaves the explanation out. Long sessions lose this easily, so check it before you finish.
 
-End with one line giving the folder path, for the details. If the repository has no `.pr-review/` folder, add one more line: `/review-init` drafts project notes that tailor future reviews to this repository.
+End with one line giving the folder path, for the details. If the repository has no `.reviewkit/` folder, add one more line: `/review-init` drafts project notes that tailor future reviews to this repository.
 
-Nobody cleans up by hand. The next review in this checkout removes the workspaces of PRs that have closed since (`pr-review context` does it), and leftover revert worktrees over an hour old are pruned the same way. `pr-review cleanup` stays available for manual use (`--all`, `--dry-run`). If GitHub can't be reached, the script reports that cleanup was skipped and preserves the reviews. Git write failures stop cleanup instead of claiming success; use the environment's network/git escalation when needed, and never silently treat a failed cleanup as finished.
+Nobody cleans up by hand. The next review in this checkout removes the workspaces of PRs that have closed since (`reviewkit context` does it), and leftover revert worktrees over an hour old are pruned the same way. `reviewkit cleanup` stays available for manual use (`--all`, `--dry-run`). If GitHub can't be reached, the script reports that cleanup was skipped and preserves the reviews. Git write failures stop cleanup instead of claiming success; use the environment's network/git escalation when needed, and never silently treat a failed cleanup as finished.

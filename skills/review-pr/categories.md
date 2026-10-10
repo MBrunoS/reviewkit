@@ -19,7 +19,7 @@ A Blocker needs **proof**: a concrete failing scenario tied to `path:line`, a re
 - A tenancy or permission hole: a query not scoped to the caller's tenant or user, or a permission check missing.
 - An outbound send (email, SMS, webhook) that skips the project's opt-out or gate.
 - Existing rows break after a schema change, or a needed backfill is missing.
-- A rule the project notes (`.pr-review/project.md`) name as a Blocker.
+- A rule the project notes (`.reviewkit/project.md`) name as a Blocker.
 - An acceptance criterion the code demonstrably doesn't meet.
 
 **A suspicion is never a Blocker.** "This might double-charge", without a proven path, is a **Should fix** phrased as "verify X". Crying wolf is the fastest way to lose reviewers' trust.

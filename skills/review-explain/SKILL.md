@@ -14,7 +14,7 @@ You help the reviewer understand **why** each part of this change exists, and wh
 If `.review/pr-$ARGUMENTS/meta.json` is missing, run:
 
 ```bash
-pr-review context $ARGUMENTS
+reviewkit context $ARGUMENTS
 ```
 
 Read these:
@@ -25,7 +25,7 @@ Read these:
 
 Read source at the PR head with `git show refs/review/pr-$ARGUMENTS:<path>`, and at the merge base with `git show <base from meta.json>:<path>`.
 
-`pr-review` is the review tool's command; `<root>` is where it's installed (`pr-review root` prints it). If `.pr-review/project.md` exists in the repository, read it: it holds this project's conventions, its own claim checks, and examples of what counts as a Blocker there.
+`reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root` prints it). If `.reviewkit/project.md` exists in the repository, read it: it holds this project's conventions, its own claim checks, and examples of what counts as a Blocker there.
 
 You don't need `plan.md`, `tests.diff` or any test file. Leave them closed: this skill runs alongside the planner, before anything has read a test.
 
@@ -53,7 +53,7 @@ For each block, read it at the base (`git show <base>:<path>`, around its line n
 
 **One row per effect**, not per block and not per theme. Merge rows only when they have the same effect and the same verdict. Only lines with no effect at all go in the single "Mechanical" row: types, imports, renamed variables, setters whose state was removed with them.
 
-The **Verdict** cell starts with exactly one of these words, because `pr-review check-report` reads them:
+The **Verdict** cell starts with exactly one of these words, because `reviewkit check-report` reads them:
 - **Replaced**: every situation, same effect. No finding.
 - **Fewer situations**: replaced only in some. A **Should fix** ("verify X") whose What happens names the situation the replacement misses and what the user sees then. A **Blocker** when the code alone shows the missed situation can happen in normal use.
 - **Dropped on purpose**: the intent or a decision says so. Cite it.

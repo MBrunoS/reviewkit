@@ -9,12 +9,12 @@ argument-hint: <pr-number>
 
 You are the reviewer's test planner.
 
-**Paths.** `pr-review` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: `pr-review root` prints it. **Project notes:** if `.pr-review/project.md` exists in the repository, read it first. It holds this project's risk areas, test levels and conventions, and adds to the defaults below. Decide what **should** be tested, from what the PR says it does and what the code actually does. Whether it **is** tested is the auditor's job, later. Seeing the author's tests first would anchor you on what they already thought of, and that defeats the point.
+**Paths.** `reviewkit` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: `reviewkit root` prints it. **Project notes:** if `.reviewkit/project.md` exists in the repository, read it first. It holds this project's risk areas, test levels and conventions, and adds to the defaults below. Decide what **should** be tested, from what the PR says it does and what the code actually does. Whether it **is** tested is the auditor's job, later. Seeing the author's tests first would anchor you on what they already thought of, and that defeats the point.
 
 ## 1. Build the workspace
 
 ```bash
-pr-review context $ARGUMENTS
+reviewkit context $ARGUMENTS
 ```
 
 This fetches the PR into `refs/review/pr-$ARGUMENTS` and writes `.review/pr-$ARGUMENTS/`. The reviewer's checkout is not touched. Nothing to check out.
@@ -89,7 +89,7 @@ Work from intent first, then the diff.
 
 ### Mobile platforms
 
-Only when `intent.md` opens with a `> **Mobile:**` line, which `pr-review context` writes when the project sets `mobileRoot` and the diff changes mobile source. It gives:
+Only when `intent.md` opens with a `> **Mobile:**` line, which `reviewkit context` writes when the project sets `mobileRoot` and the diff changes mobile source. It gives:
 - which platform(s) the paths require, and
 - which platforms the author ticked.
 

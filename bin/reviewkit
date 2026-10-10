@@ -16,23 +16,23 @@ case "$cmd" in
   root) echo "$root"; exit 0 ;;
   ""|-h|--help|help)
     cat <<USAGE
-usage: pr-review <command> [args]
+usage: reviewkit <command> [args]
   context <pr>          build .review/pr-<pr>/ (diffs, intent, signals)
   revert-check <pr>     do the PR's tests fail with its source reverted?
   check-report <pr>     validate .review/pr-<pr>/report.md [--final]
   cleanup [<pr>…]       remove review workspaces (--trim, --all, --dry-run)
   purge                 remove everything the tool ever created
   settings              which optional stages run here (your settings)
-  check-config          validate .pr-review/config.json against this repo
+  check-config          validate .reviewkit/config.json against this repo
   root                  print where the tool is installed
 USAGE
     exit 0 ;;
-  *) echo "pr-review: unknown command '$cmd' (pr-review help)" >&2; exit 2 ;;
+  *) echo "reviewkit: unknown command '$cmd' (reviewkit help)" >&2; exit 2 ;;
 esac
 
 tsx="$root/node_modules/.bin/tsx"
 if [ ! -x "$tsx" ]; then
-  echo "pr-review: dependencies missing; run ./install.sh in $root" >&2
+  echo "reviewkit: dependencies missing; run ./install.sh in $root" >&2
   exit 2
 fi
 exec "$tsx" "$root/scripts/review/$cmd.ts" "$@"

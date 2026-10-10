@@ -5,19 +5,19 @@
  * run removes workspaces for PRs that have since closed. It's here for manual
  * use.
  *
- *   pr-review cleanup            # PRs that are no longer open
- *   pr-review cleanup 3355 3368  # these PRs, open or not
- *   pr-review cleanup --all      # every review workspace
- *   pr-review cleanup 3355 --trim  # keep only report.md + unfiled drafts
- *   pr-review cleanup 3355 --trim --keep-audit  # standalone audit result
- *   pr-review cleanup 3355 --trim --keep-audit --keep-execute  # standalone execute result
+ *   reviewkit cleanup            # PRs that are no longer open
+ *   reviewkit cleanup 3355 3368  # these PRs, open or not
+ *   reviewkit cleanup --all      # every review workspace
+ *   reviewkit cleanup 3355 --trim  # keep only report.md + unfiled drafts
+ *   reviewkit cleanup 3355 --trim --keep-audit  # standalone audit result
+ *   reviewkit cleanup 3355 --trim --keep-audit --keep-execute  # standalone execute result
  *   add --dry-run to list what would be removed, without removing it
  *
  * Removing a PR deletes `.review/pr-<N>/` (in this checkout) and
  * `refs/review/pr-<N>`, and stops that PR's local app if execute or the
  * hand-off started one. Every run also prunes revert-check worktrees that a
  * crashed or killed run left in the temp dir, if they're over an hour old. To
- * remove everything at once: `pr-review purge` (scripts/review/purge.ts).
+ * remove everything at once: `reviewkit purge` (scripts/review/purge.ts).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -25,9 +25,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const REVERT_WORKTREE_PREFIX = 'pr-review-revert-'
+export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the PR head out to run it: `<tmp>/<prefix><N>`. */
-export const APP_WORKTREE_PREFIX = 'pr-review-app-'
+export const APP_WORKTREE_PREFIX = 'reviewkit-app-'
 
 /** Issue drafts (`issues/*.md` contents by name) that were never filed. */
 export function unfiledDrafts(drafts: Record<string, string>): string[] {

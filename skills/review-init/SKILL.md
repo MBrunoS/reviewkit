@@ -1,6 +1,6 @@
 ---
 name: review-init
-description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.pr-review/project.md` and `.pr-review/config.json`, validates the config, then writes them only after the user approves. Use when asked to set up, initialise or tune the PR review for a repository, or when /review-pr suggests it.
+description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.reviewkit/project.md` and `.reviewkit/config.json`, validates the config, then writes them only after the user approves. Use when asked to set up, initialise or tune the PR review for a repository, or when /review-pr suggests it.
 disable-model-invocation: true
 argument-hint: "[--update]"
 ---
@@ -9,10 +9,10 @@ argument-hint: "[--update]"
 
 You write the two optional files every review reads, so the review knows this project:
 
-- **`.pr-review/project.md`**: prose for the agents. Covers where things live, this project's risk checklist rows, its test levels, claims to check, what counts as a Blocker here, which libraries are third-party, and how to run the app for execute and the hand-off.
-- **`.pr-review/config.json`**: what the scripts need. Covers extra test and generated path patterns, diff-signal rules, a mobile root and vitest overrides.
+- **`.reviewkit/project.md`**: prose for the agents. Covers where things live, this project's risk checklist rows, its test levels, claims to check, what counts as a Blocker here, which libraries are third-party, and how to run the app for execute and the hand-off.
+- **`.reviewkit/config.json`**: what the scripts need. Covers extra test and generated path patterns, diff-signal rules, a mobile root and vitest overrides.
 
-`pr-review` is the review tool's command. `<root>` is where it's installed: `pr-review root` prints it. `<root>/docs/pr-review.md` "Project setup" defines every config field.
+`reviewkit` is the review tool's command. `<root>` is where it's installed: `reviewkit root` prints it. `<root>/docs/reviewkit.md` "Project setup" defines every config field.
 
 **Never write either file until the user approves the draft. Never commit.** You may write drafts to `.review/init/`, which git ignores.
 
@@ -21,7 +21,7 @@ With `--update`, or when the files already exist, read them first and propose ch
 ## 1. What the defaults already make of the repo
 
 ```bash
-pr-review check-config --json
+reviewkit check-config --json
 ```
 
 With no config, this shows how the built-in rules classify every tracked file: counts and samples per kind (source, test, generated, docs, config), plus warnings. The config only needs to fix what the defaults get wrong. An empty config is a fine outcome.
@@ -67,7 +67,7 @@ Add a field only when the repo needs it. Every regex is a JSON string, so a back
 Write it to `.review/init/config.json` and validate it:
 
 ```bash
-pr-review check-config --config .review/init/config.json
+reviewkit check-config --config .review/init/config.json
 ```
 
 Fix every error. For each warning, either fix it or say in the summary why it's fine. Rerun until it's clean.
@@ -130,8 +130,8 @@ Show the user:
 2. What `check-config` makes of the repo with the draft config: counts per kind, and each warning with what you did about it.
 3. The Open questions.
 
-Then ask whether to write them. On yes, copy both to `.pr-review/` and run `pr-review check-config` once more on the real file. Then tell the user:
-- To commit `.pr-review/`, so the whole team's reviews use it. Don't commit it yourself.
+Then ask whether to write them. On yes, copy both to `.reviewkit/` and run `reviewkit check-config` once more on the real file. Then tell the user:
+- To commit `.reviewkit/`, so the whole team's reviews use it. Don't commit it yourself.
 - That they can try it with `/review-pr <N>` on an open PR.
 
 On no, or on requested changes, revise the drafts and show them again. When you're done, delete `.review/init/` either way.
