@@ -2,13 +2,13 @@
 /**
  * The reviewer's own choices about which optional stages a review runs.
  *
- *   pr-review settings          # print the settings in force here, as JSON
+ *   reviewkit settings          # print the settings in force here, as JSON
  *
  * Personal, not per project: they live in the user's config dir
- * (`$PR_REVIEW_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pr-review`, else
- * `~/.config/pr-review`), written by the installer. What a project *supports*
- * (its paths and signals in `.pr-review/config.json`, how to run its app in
- * `.pr-review/project.md`) stays in the project;
+ * (`$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else
+ * `~/.config/reviewkit`), written by the installer. What a project *supports*
+ * (its paths and signals in `.reviewkit/config.json`, how to run its app in
+ * `.reviewkit/project.md`) stays in the project;
  * no key lives in both files, so there is nothing to override.
  *
  * Plan, explain, audit and the report always run: the report needs the
@@ -39,8 +39,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
 }
 
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.PR_REVIEW_CONFIG_DIR) return env.PR_REVIEW_CONFIG_DIR
-  return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'pr-review')
+  if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR
+  return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'reviewkit')
 }
 
 export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(configDir(env), 'settings.json')
@@ -70,9 +70,9 @@ export interface EffectiveStage {
 
 /** What a review in this repository runs: the user's choices, limited by what the project supports. */
 export function effectiveStages(settings: UserSettings, projectRunsApp: boolean): Record<keyof UserSettings['stages'], EffectiveStage> & { subagents: boolean } {
-  const off = 'turned off in your pr-review settings'
+  const off = 'turned off in your reviewkit settings'
   const appOnly = (on: boolean): EffectiveStage =>
-    !projectRunsApp ? { run: false, reason: 'no "Running the app" section in .pr-review/project.md' } : on ? { run: true } : { run: false, reason: off }
+    !projectRunsApp ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off }
   return {
     subagents: settings.subagents,
     nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },

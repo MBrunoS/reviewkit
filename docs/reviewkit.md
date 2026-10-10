@@ -1,12 +1,12 @@
-# AI-Assisted PR Review
+# ReviewKit: AI-assisted PR review
 
-> **Audience:** anyone reviewing a PR with the agent tooling (Claude Code or Codex), or changing that tooling (`scripts/review/`, `skills/review-*`). `<root>` below is where the tool is installed (`pr-review root`). It explains how to run a review, what each stage checks, how to read the report, and what the review can't see.
+> **Audience:** anyone reviewing a PR with the agent tooling (Claude Code or Codex), or changing that tooling (`scripts/review/`, `skills/review-*`). `<root>` below is where the tool is installed (`reviewkit root`). It explains how to run a review, what each stage checks, how to read the report, and what the review can't see.
 
 The review tooling prepares a PR review for a person. An agent plans the tests the change needs, explains the diff against its stated intent, checks whether the PR's tests actually depend on the change, probes untested cases against a local copy of the app, and writes one short report. In a project whose notes say how to run the app, it can then set up the PR locally, with data and logins, for the checks only a person can do. **It is advisory.** It never approves, requests changes, merges, comments, or files issues on its own. The reviewer decides, and nothing reaches GitHub without their confirmation in the session.
 
 ## Before you start
 
-- **The tool is installed:** `./install.sh` in this repository (see the README). It puts `pr-review` on your PATH and links the skills and subagents into Claude Code and Codex.
+- **The tool is installed:** `./install.sh` in this repository (see the README). It puts `reviewkit` on your PATH and links the skills and subagents into Claude Code and Codex.
 - **The `gh` CLI** is logged in. The tooling reads PRs and issues with it.
 - **The repository has an `origin` remote on GitHub.** Reviews run from inside it.
 
@@ -14,21 +14,21 @@ The review is only as good as the PR's intent. The planner works from the PR bod
 
 ## Your settings
 
-The installer asks which optional stages a full review runs, and stores the answers in `~/.config/pr-review/settings.json` (`$XDG_CONFIG_HOME/pr-review`, or `$PR_REVIEW_CONFIG_DIR`). Edit the file, or re-run `./install.sh`.
+The installer asks which optional stages a full review runs, and stores the answers in `~/.config/reviewkit/settings.json` (`$XDG_CONFIG_HOME/reviewkit`, or `$REVIEWKIT_CONFIG_DIR`). Edit the file, or re-run `./install.sh`.
 
 ```json
 { "subagents": true, "stages": { "nearby": true, "revertCheck": true, "execute": true, "handoff": true } }
 ```
 
 - **Always on:** plan, explain, audit and the report. The report needs the explanation, and the audit needs the plan.
-- **Execute and hand-off** run only in projects whose notes say how to run the app (a `## Running the app` section in `.pr-review/project.md`), whatever the setting.
+- **Execute and hand-off** run only in projects whose notes say how to run the app (a `## Running the app` section in `.reviewkit/project.md`), whatever the setting.
 - **`subagents: false`** runs explain and nearby inline, in the main session.
 
-`pr-review settings` prints what a review in the current repository will run. `/review-pr` reads it first, and lists every skipped stage, with the reason, under the report's header.
+`reviewkit settings` prints what a review in the current repository will run. `/review-pr` reads it first, and lists every skipped stage, with the reason, under the report's header.
 
 ## Project setup
 
-Nothing is required: with no setup, a repository gets plan, explain, nearby, audit (with the revert check, for vitest tests) and the report. Two optional files in `.pr-review/`, committed so the whole team shares them, make the review fit the project:
+Nothing is required: with no setup, a repository gets plan, explain, nearby, audit (with the revert check, for vitest tests) and the report. Two optional files in `.reviewkit/`, committed so the whole team shares them, make the review fit the project:
 
 - **`project.md`**, prose every stage reads: where things live, the project's risk checklist rows, its test levels, claim checks, what counts as a Blocker there, and which libraries are third-party. A `## Running the app` section turns on execute and the hand-off (see "The hand-off").
 - **`config.json`**, what the scripts need:
@@ -42,7 +42,7 @@ Nothing is required: with no setup, a repository gets plan, explain, nearby, aud
 | `mobileRoot` | The mobile app's root, which turns on device-platform requirements |
 | `revert.vitestConfigs` | `{ match, config }`: run matching tests with this config instead of the nearest one |
 
-**`/review-init`** drafts both files from the repository, and writes them only once you approve. **`pr-review check-config`** validates a config:
+**`/review-init`** drafts both files from the repository, and writes them only once you approve. **`reviewkit check-config`** validates a config:
 - it fails on invalid JSON, a field of the wrong type, or a regex that doesn't compile. In JSON, a backslash is written twice;
 - it shows how every tracked file is classified, with a count and samples per kind;
 - it warns about patterns that match nothing, test helpers classed as source, and files hidden as generated.
@@ -73,7 +73,7 @@ It then lists what only a person can check and **asks** whether to prepare it: w
 
 | Stage | Question it answers | Reads | Writes |
 | --- | --- | --- | --- |
-| Context (`pr-review context`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `meta.json` |
+| Context (`reviewkit context`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `meta.json` |
 | Plan (`review-plan`) | What should be tested? | intent, source diff, signals, non-test source | `plan.md` |
 | Explain (`review-explain`) | What does each part of the diff do, why, and what did the PR remove? | intent, source diff, signals, source at head and base | `explain.md` |
 | Nearby (`review-nearby`) | Which bugs near the change are older than it, and are they filed? | the plan's and explainer's leads, source at base, GitHub issues | `nearby.md`, `issues/*.md` drafts |
@@ -84,7 +84,7 @@ It then lists what only a person can check and **asks** whether to prepare it: w
 Rules that shape the results:
 
 - **The planner never reads the PR's tests.** It writes the plan before anything opens `tests.diff` or a test file. A plan written after reading the tests only repeats what the author already thought of.
-- **Removed behaviour gets the same scrutiny as added behaviour.** `signals.md` lists removed code that wasn't just rewritten in place: base line numbers, the enclosing function, and where the same line reappears. The planner adds a case for each block that did something a user or the system could notice. The explainer compares **effects, not calls**: it follows a removed call into the helper it called, lists each effect separately, and says what takes over each one and in which situations. Each row's verdict is one of Replaced, Fewer situations, Dropped on purpose, Dropped, not explained, or Mechanical. The report header says how many weren't fully replaced, and `pr-review check-report` holds it to that.
+- **Removed behaviour gets the same scrutiny as added behaviour.** `signals.md` lists removed code that wasn't just rewritten in place: base line numbers, the enclosing function, and where the same line reappears. The planner adds a case for each block that did something a user or the system could notice. The explainer compares **effects, not calls**: it follows a removed call into the helper it called, lists each effect separately, and says what takes over each one and in which situations. Each row's verdict is one of Replaced, Fewer situations, Dropped on purpose, Dropped, not explained, or Mechanical. The report header says how many weren't fully replaced, and `reviewkit check-report` holds it to that.
 - **High-risk cases are also planned under broken conditions.** For each H case, the planner asks what it silently depends on: the screen open, the connection up, one session, fresh data, the role, the time, a background job. Where the code could behave differently, it adds that variant. Every hand-off check gets a "break a condition" step.
 - **The PR's claims are checked against facts from the diff:**
   - Schema or migrations changed?
@@ -164,7 +164,7 @@ The report also always has "What this PR does" and "How it's built" (links to th
 
 ## The hand-off
 
-Execute and the hand-off need the project's notes to say how to run the app: a `## Running the app` section in `.pr-review/project.md`. It covers how to start the app from a fresh checkout on a throwaway database, how to sign in as each role, how to turn on a feature flag, and where the web app's routes are defined. `/review-init` drafts it when the repository shows how. Without it, both stages are skipped and the report lists the manual checks.
+Execute and the hand-off need the project's notes to say how to run the app: a `## Running the app` section in `.reviewkit/project.md`. It covers how to start the app from a fresh checkout on a throwaway database, how to sign in as each role, how to turn on a feature flag, and where the web app's routes are defined. `/review-init` drafts it when the repository shows how. Without it, both stages are skipped and the report lists the manual checks.
 
 When you accept the hand-off, the agent:
 
@@ -180,7 +180,7 @@ Record each result as pass, fail or skip, in `checklist.md` or by telling the ag
 
 **Staging only.** Checks that need a real third-party call (payments, email or SMS delivery, maps) can't run locally, where the app has no live keys. They're listed as "check on staging after deploy".
 
-The app stops when the review finishes. To stop it sooner: `pr-review cleanup <N>`, which also removes the workspace.
+The app stops when the review finishes. To stop it sooner: `reviewkit cleanup <N>`, which also removes the workspace.
 
 ## The pieces
 
@@ -189,19 +189,19 @@ The app stops when the review finishes. To stop it sooner: `pr-review cleanup <N
 | `<root>/skills/review-pr/` | The coordinator (`SKILL.md`) and the finding categories (`categories.md`) |
 | `<root>/skills/review-{plan,explain,nearby,audit,execute,handoff}/` | One stage each; `agents/openai.yaml` makes them invocable in Codex |
 | `<root>/agents/claude/review-*.md`, `<root>/agents/codex/review-*.toml` | The subagent each background stage runs in, with its model; they point at the skills |
-| `<root>/bin/pr-review` | The command every skill runs; it runs the scripts below with the tool's own dependencies |
+| `<root>/bin/reviewkit` | The command every skill runs; it runs the scripts below with the tool's own dependencies |
 | `install.sh` | Checks prerequisites, installs dependencies, starts the installer |
-| `scripts/review/config.ts` | Reads `.pr-review/config.json` |
-| `scripts/review/settings.ts` | Your stage settings (`pr-review settings`) |
-| `scripts/review/check-config.ts` | Validates a project config (`pr-review check-config`) |
-| `<root>/skills/review-init/` | Drafts `.pr-review/` for a repository |
+| `scripts/review/config.ts` | Reads `.reviewkit/config.json` |
+| `scripts/review/settings.ts` | Your stage settings (`reviewkit settings`) |
+| `scripts/review/check-config.ts` | Validates a project config (`reviewkit check-config`) |
+| `<root>/skills/review-init/` | Drafts `.reviewkit/` for a repository |
 | `scripts/install/` | The installer: prompts (`main.ts`), choices to files (`plan.ts`), files and manifest (`apply.ts`) |
 | `scripts/review/context.ts` | Builds the workspace; removes workspaces of closed PRs |
 | `scripts/review/signals.ts` | Facts from the diff (env vars, changed symbols, removed behaviour, the project's rules) |
 | `scripts/review/paths.ts` | What counts as test, source, docs, config or generated; mobile platform rules |
 | `scripts/review/revert-check.ts` | The revert check |
 | `scripts/review/check-report.ts` | Validates `report.md`: structure, links, the removed-behaviour count against `explain.md`; `--final` refuses a report whose hand-off is still pending |
-| `scripts/review/cleanup.ts`, `pr-review purge` | Cleanup (below) |
+| `scripts/review/cleanup.ts`, `reviewkit purge` | Cleanup (below) |
 | `.review/pr-<N>/` | The workspace of one review, in the reviewed repository; listed in its `.git/info/exclude`, not its `.gitignore` |
 
 ## Isolation and safety
@@ -220,8 +220,8 @@ Cleanup is automatic. A finished review keeps only `report.md` and any issue dra
 To remove everything the tooling ever created, in every worktree of the repo (local app processes, temp worktrees, `.review/` and `refs/review/*`):
 
 ```bash
-pr-review purge --dry-run   # list only
-pr-review purge             # remove
+reviewkit purge --dry-run   # list only
+reviewkit purge             # remove
 ```
 
 A review running in another session breaks if you purge.
@@ -233,7 +233,7 @@ A review running in another session breaks if you purge.
 - **e2e suites** never run in the review.
 - **Mobile** is checked by a person on their own device.
 - **The hybrid flow is untested end to end.** The per-stage version ran once in Codex (see "Models and parallelism"); the hybrid hasn't run yet. Codex's model slugs change between releases, and `codex debug models` doesn't list them all: probe one with `codex exec -m <slug> "reply ok"`.
-- **Codex** hasn't run execute or the hand-off yet. They need long-running processes, which Codex's sandbox may require escalation for. Codex keeps `.git` read-only, so approve the escalation `pr-review context` and the revert check ask for. An approval can come from a background subagent's thread (the scout's `gh issue list`): the CLI labels it with its source, and `o` opens that thread.
+- **Codex** hasn't run execute or the hand-off yet. They need long-running processes, which Codex's sandbox may require escalation for. Codex keeps `.git` read-only, so approve the escalation `reviewkit context` and the revert check ask for. An approval can come from a background subagent's thread (the scout's `gh issue list`): the CLI labels it with its source, and `o` opens that thread.
 - **Never a merge gate.** A CI check on the PR template's mobile platforms was discussed and not built.
 
 ## Reporting a miss

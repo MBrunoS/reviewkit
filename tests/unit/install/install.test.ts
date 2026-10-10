@@ -12,7 +12,7 @@ afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force
 
 // Every target lives under one temp folder: nothing here may touch the real home.
 function sandbox(): { env: Env; base: string; choices: Choices } {
-  const base = mkdtempSync(join(tmpdir(), 'pr-review-install-'))
+  const base = mkdtempSync(join(tmpdir(), 'reviewkit-install-'))
   dirs.push(base)
   const env: Env = {
     root,
@@ -33,7 +33,7 @@ describe('plan', () => {
   it('always installs review-pr, the command and the settings', () => {
     const { env, choices } = sandbox()
     const paths = plan({ ...choices, skills: [] }, env).map((a) => a.path)
-    expect(paths).toContain(join(choices.binDir, 'pr-review'))
+    expect(paths).toContain(join(choices.binDir, 'reviewkit'))
     expect(paths).toContain(join(env.claudeDir, 'skills', 'review-pr'))
     expect(paths).toContain(join(env.agentsSkillsDir, 'review-pr'))
     expect(paths).toContain(join(env.configDir, 'settings.json'))

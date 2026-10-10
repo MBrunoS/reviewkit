@@ -138,7 +138,7 @@ describe('trivialClaimConflicts', () => {
   })
 })
 
-// A repo with no .pr-review/config.json at all.
+// A repo with no .reviewkit/config.json at all.
 describe('with no project config', () => {
   it.each([
     ['src/x.test.ts', 'test'],

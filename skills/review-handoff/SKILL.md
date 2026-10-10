@@ -5,7 +5,7 @@ disable-model-invocation: true
 argument-hint: <pr-number>
 ---
 
-> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.pr-review/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role, and where the web app's routes are defined. Without it, stop and say so: the checks stay in the report's "Check manually" / "On device". `pr-review` is the review tool's command; `<root>` is where it's installed (`pr-review root`). Read all of `.pr-review/project.md` first.
+> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role, and where the web app's routes are defined. Without it, stop and say so: the checks stay in the report's "Check manually" / "On device". `reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root`). Read all of `.reviewkit/project.md` first.
 
 # Review: hand-off for PR $ARGUMENTS
 
@@ -42,7 +42,7 @@ Sort each check into one of three kinds:
 Reuse the worktree `review-execute` left, or create it:
 
 ```bash
-app="${TMPDIR:-/tmp}/pr-review-app-$ARGUMENTS"
+app="${TMPDIR:-/tmp}/reviewkit-app-$ARGUMENTS"
 [ -d "$app" ] || git worktree add --detach "$app" refs/review/pr-$ARGUMENTS
 ```
 
@@ -105,11 +105,11 @@ Under the verdict line of `report.md`, add exactly:
 **Hand-off:** pending, <n> checks for the reviewer
 ```
 
-Then run `pr-review check-report $ARGUMENTS` (not `--final`).
+Then run `reviewkit check-report $ARGUMENTS` (not `--final`).
 
 Your message to the reviewer is the whole checklist, followed by:
 - how to record results: in the file, or by telling you in this session;
 - how to finish: say "done" here, or run `/review-pr $ARGUMENTS --finish` later, from any session. The workspace keeps everything until then;
-- that the app stops when the review finishes, and that `pr-review cleanup $ARGUMENTS` stops it sooner (it also removes the workspace).
+- that the app stops when the review finishes, and that `reviewkit cleanup $ARGUMENTS` stops it sooner (it also removes the workspace).
 
 Then stop and wait. Do not trim the workspace and do not stop the app.

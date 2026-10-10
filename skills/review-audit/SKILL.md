@@ -9,7 +9,7 @@ argument-hint: <pr-number>
 
 You judge whether the PR's tests prove the change works. The output is the one short report the reviewer reads, so keep the noise down.
 
-`pr-review` is the review tool's command; `<root>` is where it's installed (`pr-review root` prints it). If `.pr-review/project.md` exists in the repository, read it: it names this project's test levels, its first-party packages, and anything its CI runs that a plain test run doesn't.
+`reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root` prints it). If `.reviewkit/project.md` exists in the repository, read it: it names this project's test levels, its first-party packages, and anything its CI runs that a plain test run doesn't.
 
 ## 0. Preconditions
 
@@ -18,12 +18,12 @@ You judge whether the PR's tests prove the change works. The output is the one s
 
 ## 1. Start the revert check (in the background, ~1–3 min)
 
-Run `pr-review settings` first. If `revertCheck` has `run: false`, skip this section and step 4: say in `audit.md`'s header that the revert check was skipped and why, and count no test as verified by revert.
+Run `reviewkit settings` first. If `revertCheck` has `run: false`, skip this section and step 4: say in `audit.md`'s header that the revert check was skipped and why, and count no test as verified by revert.
 
 If `.review/pr-$ARGUMENTS/revert-check.json` exists and its `head` equals `head` in `meta.json`, reuse it; `/review-pr` may already have started it. Wait for it if it's still running. Otherwise:
 
 ```bash
-pr-review revert-check $ARGUMENTS
+reviewkit revert-check $ARGUMENTS
 ```
 
 It works in a throwaway worktree in the system temp dir and never touches the reviewer's checkout, `.env`, or the git stash. It installs dependencies with the repo's own package manager, then runs the PR's changed vitest files twice: once at the PR head, and once after rolling back every non-test source file to the merge base. It writes `.review/pr-$ARGUMENTS/revert-check.{md,json}`.
@@ -139,7 +139,7 @@ When running as a stage of `/review-pr`, leave the workspace intact: the coordin
 When running on its own, make `audit.md` stand alone before finishing. Describe verified cases in words, never only plan IDs. Include the relevant evidence and results directly; don't point to `plan.md`, test maps, diffs, or revert-check files that cleanup will remove. Then run:
 
 ```bash
-pr-review cleanup $ARGUMENTS --trim --keep-audit
+reviewkit cleanup $ARGUMENTS --trim --keep-audit
 ```
 
 This keeps `audit.md`, any existing `report.md`, and unfiled issue drafts. It deletes the inputs and the review ref. A GitHub or git cleanup error is not success: report it, and use the environment's network/git escalation when it is needed. Don't skip cleanup silently.

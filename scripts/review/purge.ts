@@ -4,8 +4,8 @@
  * this repo. Nothing review-related survives it, so a running review in
  * another session breaks: run it when no review is in progress.
  *
- *   pr-review purge              # remove it all
- *   pr-review purge --dry-run    # only list what would go
+ *   reviewkit purge              # remove it all
+ *   reviewkit purge --dry-run    # only list what would go
  *
  * What goes:
  * - every revert-check and local-app worktree in the temp dir, whatever its
