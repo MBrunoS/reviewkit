@@ -1,0 +1,155 @@
+#!/usr/bin/env tsx
+/**
+ * Validate `.pr-review/config.json` against the repository it sits in.
+ *
+ *   pr-review check-config            # human-readable
+ *   pr-review check-config --json     # for agents (review-init)
+ *   pr-review check-config --config <file>   # check a draft before writing it
+ *
+ * Errors (exit 1): invalid JSON, a field of the wrong type, a regex that
+ * doesn't compile (double escaping in JSON is the usual cause).
+ * Warnings (exit 0): a path or signal rule that matches nothing, a file that
+ * looks like a test but is classed as source, or that looks hand-written but
+ * is classed as generated. With no config file, it reports what the defaults
+ * make of the repository, which is how review-init decides what to add.
+ */
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { CONFIG_PATH, DEFAULT_CONFIG, mergeConfig, type ReviewConfig } from './config'
+import { classifyPath, type PathKind } from './paths'
+
+export interface ConfigReport {
+  configFile: string | null
+  errors: string[]
+  warnings: string[]
+  kinds: Record<PathKind, { count: number; samples: string[] }>
+}
+
+const isStringArray = (x: unknown) => Array.isArray(x) && x.every((v) => typeof v === 'string')
+
+/** Field types and regexes. Returns errors; a config with errors must not be used. */
+export function validateShape(raw: unknown): string[] {
+  const errors: string[] = []
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return ['the config must be a JSON object']
+  const c = raw as Record<string, any>
+  const regex = (where: string, value: unknown) => {
+    if (typeof value !== 'string') return errors.push(`${where} must be a string (a regex)`)
+    try {
+      new RegExp(value)
+    } catch (e) {
+      errors.push(`${where} is not a valid regex: ${(e as Error).message}`)
+    }
+  }
+  const known = new Set(['$schema', 'paths', 'neverTrivial', 'trivialCheckbox', 'signals', 'mobileRoot', 'revert'])
+  for (const k of Object.keys(c)) if (!known.has(k)) errors.push(`unknown field "${k}"`)
+  if (c.paths !== undefined) {
+    if (typeof c.paths !== 'object' || c.paths === null) errors.push('paths must be an object')
+    else
+      for (const [k, v] of Object.entries(c.paths)) {
+        if (!['test', 'generated', 'docs', 'config'].includes(k)) errors.push(`paths.${k}: unknown kind (test, generated, docs, config)`)
+        else if (!isStringArray(v)) errors.push(`paths.${k} must be an array of regex strings`)
+        else (v as string[]).forEach((r, i) => regex(`paths.${k}[${i}]`, r))
+      }
+  }
+  if (c.neverTrivial !== undefined) {
+    if (!isStringArray(c.neverTrivial)) errors.push('neverTrivial must be an array of regex strings')
+    else c.neverTrivial.forEach((r: string, i: number) => regex(`neverTrivial[${i}]`, r))
+  }
+  if (c.trivialCheckbox !== undefined && c.trivialCheckbox !== '') regex('trivialCheckbox', c.trivialCheckbox)
+  if (c.signals !== undefined) {
+    if (!Array.isArray(c.signals)) errors.push('signals must be an array')
+    else
+      c.signals.forEach((s: any, i: number) => {
+        if (typeof s?.title !== 'string') errors.push(`signals[${i}].title must be a string`)
+        regex(`signals[${i}].files`, s?.files)
+        for (const k of ['added', 'unlessFiles', 'unlessLines'] as const) if (s?.[k] !== undefined) regex(`signals[${i}].${k}`, s[k])
+        if (s?.note !== undefined && typeof s.note !== 'string') errors.push(`signals[${i}].note must be a string`)
+      })
+  }
+  if (c.mobileRoot !== undefined && typeof c.mobileRoot !== 'string') errors.push('mobileRoot must be a string')
+  if (c.revert !== undefined) {
+    const r = c.revert
+    if (r.vitestConfigs !== undefined) {
+      if (!Array.isArray(r.vitestConfigs)) errors.push('revert.vitestConfigs must be an array')
+      else
+        r.vitestConfigs.forEach((v: any, i: number) => {
+          regex(`revert.vitestConfigs[${i}].match`, v?.match)
+          if (typeof v?.config !== 'string') errors.push(`revert.vitestConfigs[${i}].config must be a string`)
+        })
+    }
+  }
+  return errors
+}
+
+const LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i
+const LOOKS_GENERATED_BY_DEFAULT = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|go\.sum|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock)$|\.snap$|__snapshots__\/|\.(gen|generated)\.[cm]?[jt]sx?$/
+
+/** Classify the repository's files and look for likely mistakes. Pure: files and config in, report out. */
+export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, any> | null): Omit<ConfigReport, 'configFile' | 'errors'> {
+  const kinds = Object.fromEntries((['source', 'test', 'generated', 'docs', 'config'] as PathKind[]).map((k) => [k, { count: 0, samples: [] as string[] }])) as ConfigReport['kinds']
+  const warnings: string[] = []
+  const testLikeSource: string[] = []
+  const handWrittenGenerated: string[] = []
+  for (const f of files) {
+    const kind = classifyPath(f, cfg)
+    kinds[kind].count++
+    if (kinds[kind].samples.length < 5) kinds[kind].samples.push(f)
+    if (kind === 'source' && LOOKS_LIKE_TEST.test(f)) testLikeSource.push(f)
+    if (kind === 'generated' && !LOOKS_GENERATED_BY_DEFAULT.test(f)) handWrittenGenerated.push(f)
+  }
+  const list = (xs: string[]) => xs.slice(0, 8).join(', ') + (xs.length > 8 ? `, +${xs.length - 8} more` : '')
+  if (testLikeSource.length)
+    warnings.push(`${testLikeSource.length} file(s) look like tests or test helpers but are classed as source, so the planner reads them and the revert check reverts them: ${list(testLikeSource)}. If they are, add a pattern to paths.test.`)
+  if (handWrittenGenerated.length)
+    warnings.push(`${handWrittenGenerated.length} file(s) are classed as generated by the config, so no stage sees their diff: ${list(handWrittenGenerated)}. Make sure nobody writes them by hand.`)
+
+  if (raw) {
+    for (const k of ['test', 'generated', 'docs', 'config'] as const)
+      for (const r of raw.paths?.[k] ?? []) if (!files.some((f) => new RegExp(r).test(f))) warnings.push(`paths.${k} pattern ${JSON.stringify(r)} matches no file in the repository`)
+    for (const r of raw.neverTrivial ?? []) if (!files.some((f) => new RegExp(r).test(f))) warnings.push(`neverTrivial pattern ${JSON.stringify(r)} matches no file`)
+    for (const s of raw.signals ?? []) if (!files.some((f) => new RegExp(s.files).test(f))) warnings.push(`signal "${s.title}": files ${JSON.stringify(s.files)} matches no file`)
+    for (const s of raw.signals ?? [])
+      if (s.unlessFiles && !files.some((f) => new RegExp(s.unlessFiles).test(f))) warnings.push(`signal "${s.title}": unlessFiles ${JSON.stringify(s.unlessFiles)} matches no file, so its note always shows`)
+    if (raw.mobileRoot && !files.some((f) => f.startsWith(raw.mobileRoot))) warnings.push(`mobileRoot "${raw.mobileRoot}" has no files`)
+    for (const v of raw.revert?.vitestConfigs ?? []) if (!files.includes(v.config)) warnings.push(`revert.vitestConfigs: ${v.config} does not exist`)
+  }
+  return { kinds, warnings }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const argv = process.argv.slice(2)
+  const asJson = argv.includes('--json')
+  const i = argv.indexOf('--config')
+  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
+  const file = i >= 0 ? argv[i + 1] : join(root, CONFIG_PATH)
+  const report: ConfigReport = { configFile: existsSync(file) ? file : null, errors: [], warnings: [], kinds: {} as ConfigReport['kinds'] }
+
+  let raw: Record<string, any> | null = null
+  if (report.configFile) {
+    try {
+      raw = JSON.parse(readFileSync(file, 'utf8'))
+      report.errors = validateShape(raw)
+    } catch (e) {
+      report.errors = [`not valid JSON: ${(e as Error).message}`]
+    }
+  }
+  if (!report.errors.length) {
+    const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\n').filter(Boolean)
+    const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG
+    Object.assign(report, inspect(files, cfg, raw))
+  }
+
+  if (asJson) console.log(JSON.stringify(report, null, 2))
+  else {
+    console.log(report.configFile ? `config: ${report.configFile}` : `no ${CONFIG_PATH}: showing what the defaults make of this repository`)
+    for (const e of report.errors) console.log(`error: ${e}`)
+    if (!report.errors.length) {
+      for (const [k, v] of Object.entries(report.kinds)) console.log(`${k.padEnd(9)} ${String(v.count).padStart(6)}  ${v.samples.join(', ')}`)
+      for (const w of report.warnings) console.log(`warning: ${w}`)
+      if (!report.warnings.length) console.log('no warnings')
+    }
+  }
+  process.exit(report.errors.length ? 1 : 0)
+}
