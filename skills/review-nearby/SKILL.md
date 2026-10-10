@@ -1,0 +1,60 @@
+---
+name: review-nearby
+description: Reviewer-side triage of pre-existing bugs near a PR. Takes the leads the planner and explainer noticed, keeps only those proven at the merge base, searches for existing issues, and drafts the rest. Requires review-plan and review-explain to have run first.
+disable-model-invocation: true
+argument-hint: <pr-number>
+---
+
+# Review: bugs found near PR $ARGUMENTS
+
+The planner and the explainer each noted problems in code they read that look older than this PR. They are leads, not findings. You decide which ones are real, prove each one at the merge base, and draft an issue for the ones nobody filed yet. None of them counts against the author.
+
+`pr-review` is the review tool's command; `<root>` is where it's installed (`pr-review root` prints it).
+
+## 0. Preconditions
+
+- `.review/pr-$ARGUMENTS/plan.md` and `explain.md` must exist. If either is missing, stop and say which stage to run first.
+- Read only these: `plan.md` "Noticed nearby (not this PR)", `explain.md` "Nearby leads", and `meta.json` for `base`. You don't need the diffs or any test file.
+
+If both sections are empty or say "none", write `nearby.md` with one line saying so and stop.
+
+## 1. Keep only proven leads
+
+Keep a lead only if **all** of these hold:
+
+- **It predates the PR.** Show it at the merge base: `git show <base>:<path>` with the line, or `git blame <base> -- <path>` dating it before the PR. No proof, no finding.
+- **It's in the blast radius:** code the PR touches, calls, or is called by. Don't crawl the repo.
+- **It's a real bug or risk with a concrete failure scenario.** "Old code has no tests" counts only for high-risk paths. Style and refactor wishes never count.
+- **It's our code.** A library bug counts only when our code fails to guard against it, or a file in `patches/` is wrong.
+
+When the two stages noted the same lead, it's one lead.
+
+## 2. Draft
+
+Keep at most **3**, ranked by risk. For each one:
+
+1. Search for an existing issue: `gh issue list --state all --search "<key terms>" --limit 5`. If one matches, link it and write no draft.
+2. Otherwise write `.review/pr-$ARGUMENTS/issues/<short-slug>.md`. The first line is `# <issue title>`, then:
+   - **What fails:** a scenario
+   - **Evidence:** base-revision `path:line`, quoted
+   - **Suggested fix:** one paragraph
+   - **Found while reviewing #$ARGUMENTS**
+3. If the bug sits inside a function this PR already modifies, say "cheaper to fix in this PR", and let the reviewer choose.
+
+Never create issues yourself. `/review-pr` offers to file them at the end, one by one, with confirmation.
+
+## 3. Write `.review/pr-$ARGUMENTS/nearby.md`
+
+Every kept lead is a **Follow-up** (`<root>/skills/review-pr/categories.md`), written as that file's "Write findings as comments a developer can copy" asks:
+
+```markdown
+# PR #N: found nearby, not introduced by this PR
+- **Follow-up [H]: <failure, in words>**: <scenario, base-revision GitHub link, consequence, suggested fix>. Draft: `issues/<slug>.md` (or "already #1234"). <"Cheaper to fix in this PR." when it applies>
+
+## Dropped leads
+- <lead, in a few words>: <why: no base proof, outside the blast radius, library behaviour, not a real failure>
+```
+
+Keep dropped leads to one line each, so the coordinator can see nothing was lost.
+
+When run on its own, print `nearby.md` in full. **Do not post or file anything.**

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: execute"
+  short_description: "Run a PR's code locally, the way the project's notes say, and probe the high-risk cases its tests leave unverified"
+  default_prompt: "Run the review-execute skill for PR <number>."
+policy:
+  allow_implicit_invocation: false

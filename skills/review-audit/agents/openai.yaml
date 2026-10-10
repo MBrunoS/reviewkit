@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: test audit"
+  short_description: "Audit a PR's tests against the plan and run the revert check"
+  default_prompt: "Run the review-audit skill for PR <number>."
+policy:
+  allow_implicit_invocation: false

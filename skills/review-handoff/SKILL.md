@@ -1,0 +1,115 @@
+---
+name: review-handoff
+description: Reviewer-side hand-off for a PR. Leaves the PR head running locally, the way the project's notes say, seeds the data each remaining manual check needs, and writes a checklist the reviewer clicks through (web, device, and what only staging can show). Requires the plan, audit and a draft report; normally run by review-pr.
+disable-model-invocation: true
+argument-hint: <pr-number>
+---
+
+> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.pr-review/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role, and where the web app's routes are defined. Without it, stop and say so: the checks stay in the report's "Check manually" / "On device". `pr-review` is the review tool's command; `<root>` is where it's installed (`pr-review root`). Read all of `.pr-review/project.md` first.
+
+# Review: hand-off for PR $ARGUMENTS
+
+Everything an agent could prove has been proved. What's left needs a person: how a screen looks and behaves, a flow across pages, a device. Your job is to make those checks take minutes. You prepare a running app with the data already in place, plus a checklist that says exactly where to click and what to expect. Then you hand over.
+
+## 0. Preconditions
+
+- `.review/pr-$ARGUMENTS/plan.md` and `audit.md` must exist. `report.md` should exist as a draft; inside `/review-pr` it always does.
+- Read `report.md` (draft), `audit.md` and `execute.md` if present, and the `> **Mobile:**` line of `intent.md`.
+- **The reviewer chose what to prepare: web, device, both, or nothing.** Inside `/review-pr` the coordinator has already asked. Run on its own, list the checks by kind (step 1) and ask the same question before starting anything. Prepare only the kinds they picked; the rest stay in the report's "Check manually" / "On device" as not checked in this review. On "nothing", stop here.
+
+## 1. Collect the checks (at most 8)
+
+Take, H risk first:
+- the draft report's "Check manually" and "On device" items;
+- execute's **inconclusive** cases that a screen can show;
+- explain's uncertainty items that need eyes on the UI.
+
+Never include something already proved by a test, the revert check or a probe. If nothing is left, write no checklist, tell the coordinator there's nothing to hand off, and stop.
+
+Sort each check into one of three kinds:
+- **Web:** done in the browser against the local app.
+- **Device:** a mobile behaviour, with its platform (`ios`, `android`, `either`, `both`) from the plan.
+- **Staging only:** needs a real third-party call (payments, email or SMS delivery, maps). The local app has no live keys. Say what to check on staging after deploy, and don't seed anything for it.
+
+## 2. Hard rules
+
+- **Never drive a browser** (in-app browser, Claude in Chrome, Playwright), not even to check that a link works. Verify data through the API instead. The person opens the links.
+- **Only the app you start, its throwaway database, and no live keys**, as in `review-execute`. Never the reviewer's dev server, staging or `.env`.
+- **Never change the code under review.**
+
+## 3. Start the app
+
+Reuse the worktree `review-execute` left, or create it:
+
+```bash
+app="${TMPDIR:-/tmp}/pr-review-app-$ARGUMENTS"
+[ -d "$app" ] || git worktree add --detach "$app" refs/review/pr-$ARGUMENTS
+```
+
+Follow the project's "Running the app" section from `$app`, as `review-execute` does: the throwaway database, then the server and worker on free ports, and the web app too if web was picked. Start each process in the background and append its PID to `.review/pr-$ARGUMENTS/app.pids`. Note the web URL. For device checks, work out from the notes how to point the mobile app at this server (an env var for the API URL, set on the command that starts the bundler), using this machine's LAN address so a phone can reach it.
+
+## 4. Logins, flags and data
+
+- **Logins:** create the users each check needs, the way the notes say, with a password you print in the checklist. One tenant for the whole checklist unless a check is about tenancy.
+- **Feature flags:** if the diff gates the change behind a flag, turn it on for the review user or tenant only, the way the notes say. Never globally.
+- **Data:** create what each check needs through the API, the way `review-execute` does. Seed the state the check starts from (an overdue invoice, a list with three items, a skipped step), not just an empty record. Keep each seeding script in `.review/pr-$ARGUMENTS/probes/handoff-<slug>.sh` so a failure can be rerun.
+- **Links:** for each check, find the page's route where the notes say routes are defined, and build a deep link on the web URL with the seeded ids. Confirm every id with a GET on the API that the page loads its data from: 200 and the expected fields. A link to data you didn't confirm is worse than no link.
+
+## 5. Device checks
+
+- Name the platform for each check. Remember who can run what: only a Mac runs the iOS simulator; the Android emulator runs anywhere.
+- Shared JS: give the reviewer the command that starts the bundler from `$app`, on its own port, pointed at this server's LAN address. It must never read the reviewer's own mobile `.env`. The bundler is the reviewer's process: the checklist tells them to stop it (Ctrl-C) when they're done, because ending the review deletes the worktree it runs from.
+- Native changes (native modules, app config, new native dependencies) need a development build made from `$app` first: say so, with the command from the notes.
+- The phone must be on the same network as this machine, and the server must listen on an address it can reach. Say so in the checklist.
+- Seed device checks with the same logins and data.
+
+## 6. Write `.review/pr-$ARGUMENTS/checklist.md`
+
+```markdown
+# Hand-off: PR #N, <title>
+Web: <web URL> · Mobile: `<the bundler command>` (only if there are device checks)
+Logins (password `<password>`): <role> <email> · <role> <email>
+The app runs until the review finishes. Anyone on this network may reach it while it's up: test data only, no live keys.
+If you started the bundler for the device checks, stop it (Ctrl-C) before finishing.
+
+For each check, set **Result:** to pass, fail or skip, and write what you saw under Notes. You can also just tell the agent.
+
+## 1. [H] Web: <what to verify, in words>
+Open: <deep link> as **<role>**
+Steps:
+1. <exact click or input>
+2. …
+Expect: <what should be on screen, specifically>
+Then break a condition: <one step that takes away what this behaviour depends on: the screen closed when the event arrives, a second session or tab acting, the network offline then back, a lesser role>
+Expect: <what should still be true>
+Why: <the risk, in one line: what goes wrong if this is broken>
+Result:
+Notes:
+
+## 2. [H] Device (android): <what to verify>
+…
+
+## Staging only
+- **[M] <what to verify>:** needs <payments/email/…>. After deploy to staging: <steps>.
+```
+
+Steps are exact: which button, which field, which value. "Check that it works" is not a step.
+
+**Every check gets a "break a condition" step.** A check done only under ideal conditions (one tab, connection up, the screen open the whole time) proves the happy path, and that is usually the part the tests already cover. Take the condition from the plan's `condition` cases, or ask what the behaviour silently depends on. For a second session, create another login in the same tenant and say to use a private window. For the network, say: DevTools → Network → Offline, act, then back online. Leave the step out only when nothing about the behaviour depends on anything beyond the click itself.
+
+## 7. Mark the draft report and hand over
+
+Under the verdict line of `report.md`, add exactly:
+
+```markdown
+**Hand-off:** pending, <n> checks for the reviewer
+```
+
+Then run `pr-review check-report $ARGUMENTS` (not `--final`).
+
+Your message to the reviewer is the whole checklist, followed by:
+- how to record results: in the file, or by telling you in this session;
+- how to finish: say "done" here, or run `/review-pr $ARGUMENTS --finish` later, from any session. The workspace keeps everything until then;
+- that the app stops when the review finishes, and that `pr-review cleanup $ARGUMENTS` stops it sooner (it also removes the workspace).
+
+Then stop and wait. Do not trim the workspace and do not stop the app.

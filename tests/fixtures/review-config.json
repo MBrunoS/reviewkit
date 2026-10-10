@@ -1,0 +1,33 @@
+{
+  "paths": {
+    "test": ["^packages/mobile/maestro/"],
+    "generated": ["^migrations/"],
+    "config": ["^drizzle\\.config\\.ts$"]
+  },
+  "neverTrivial": ["^packages/(server|shared|worker)/src/", "schema-generated\\.ts$"],
+  "signals": [
+    {
+      "title": "Schema",
+      "files": "schema-generated\\.ts$",
+      "note": "`schema-generated.ts` changed: check that existing rows still read and write, and whether a backfill or deploy ordering is needed."
+    },
+    {
+      "title": "Server routes added",
+      "files": "^packages/server/src/routes/",
+      "added": "\\bapp\\.(get|post|put|patch|delete)\\(\\s*['\"`]",
+      "unlessFiles": "config/permissions\\.ts$",
+      "note": "**`config/permissions.ts` is unchanged.** Permissions fail closed, so new routes 403 for everyone unless an existing wildcard covers them."
+    },
+    {
+      "title": "Outbound messages added",
+      "files": "\\.[cm]?[jt]sx?$",
+      "added": "\\b(sendTemplateEmail|sendNotificationSms|sendReceiptEmail|sendSms\\w*|messages\\.create)\\s*\\(",
+      "unlessLines": "isMessagingEnabled|enable_messaging",
+      "note": "The diff never mentions `isMessagingEnabled` / `enable_messaging`. Check that each send is behind the messaging gate."
+    }
+  ],
+  "mobileRoot": "packages/mobile/",
+  "revert": {
+    "vitestConfigs": [{ "match": "^\\.github/scripts/", "config": "vitest.scripts.config.ts" }]
+  }
+}

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: hand-off"
+  short_description: "Leave the PR running locally with seeded data and a checklist for the reviewer to click through"
+  default_prompt: "Run the review-handoff skill for PR <number>."
+policy:
+  allow_implicit_invocation: false

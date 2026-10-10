@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Entry point for the review scripts. Runs from the target repo (cwd) with
+# this tool's own node_modules, so the target needs neither tsx nor pnpm.
+set -euo pipefail
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  [[ "$src" != /* ]] && src="$dir/$src"
+done
+root="$(cd -P "$(dirname "$src")/.." && pwd)"
+
+cmd="${1:-}"
+case "$cmd" in
+  context|revert-check|check-report|cleanup|purge) shift ;;
+  root) echo "$root"; exit 0 ;;
+  ""|-h|--help|help)
+    cat <<USAGE
+usage: pr-review <command> [args]
+  context <pr>          build .review/pr-<pr>/ (diffs, intent, signals)
+  revert-check <pr>     do the PR's tests fail with its source reverted?
+  check-report <pr>     validate .review/pr-<pr>/report.md [--final]
+  cleanup [<pr>…]       remove review workspaces (--trim, --all, --dry-run)
+  purge                 remove everything the tool ever created
+  root                  print where the tool is installed
+USAGE
+    exit 0 ;;
+  *) echo "pr-review: unknown command '$cmd' (pr-review help)" >&2; exit 2 ;;
+esac
+
+tsx="$root/node_modules/.bin/tsx"
+if [ ! -x "$tsx" ]; then
+  echo "pr-review: dependencies missing; run ./install.sh in $root" >&2
+  exit 2
+fi
+exec "$tsx" "$root/scripts/review/$cmd.ts" "$@"

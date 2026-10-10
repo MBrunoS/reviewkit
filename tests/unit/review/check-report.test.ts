@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest'
+import { removedBehaviourVerdicts, reportProblems } from '../../../scripts/review/check-report'
+
+const where = `[packages/server/src/lib/storage/order-storage.ts:998](https://github.com/acme/app/blob/${'a'.repeat(40)}/packages/server/src/lib/storage/order-storage.ts#L998)`
+
+const good = `# Review: PR #1, x
+**0 blockers · 1 should fix · 0 test improvements · 1 follow-up**: nothing blocks; **1 ask** before approving
+
+## What this PR does
+- Saves the task on an empty program.
+
+## How it's built
+| Change | Where | Why (AC / decision) |
+|---|---|---|
+| Guard the cursor insert | ${where} | AC1 |
+
+## Focus
+Low risk.
+`
+
+const blocker = `
+## Blockers
+1. **[H] A user can delete another organization's task.**
+   **What happens:** A user submits a task ID belonging to another organization, and that task is deleted instead of the request being rejected.
+   **Evidence:** The delete query at ${where} filters by task ID only.
+   **Why this is a blocker:** This permits one organization to destroy another organization's data.
+   **Fix:** Filter by both task ID and organization ID, and add a test proving a foreign task remains unchanged.
+`
+
+const shouldFix = `
+## Should fix
+1. **[H] Verify that a repeated request cannot create two tasks.**
+   **What happens:** A client can retry after losing the response; the tests do not show whether this creates a duplicate task.
+   **Evidence:** The test at ${where} calls the endpoint only once.
+   **Why ask before approving:** Duplicate tasks could cause a worker to repeat a job. This is an unverified risk, not a reproduced defect.
+   **Fix:** Send the same request twice in an integration test and assert that only one task exists.
+`
+
+describe('reportProblems', () => {
+  it('accepts a complete report', () => {
+    expect(reportProblems(good)).toEqual([])
+  })
+
+  it.each([
+    '\`packages/server/src/lib/storage/order-storage.ts:998\`',
+    where.replace(/https:\/\/[^)]+/, '/packages/server/src/lib/storage/order-storage.ts:998'),
+    where.replace('github.com', 'example.com'),
+    where.replace('a'.repeat(40), 'main'),
+    where.replace('#L998', ''),
+    where.replace('#L998', '#L999'),
+    where.replace('#L998', '#L0'),
+    where.replace('packages/server/src/lib/storage/order-storage.ts#', 'wrong-file.ts#'),
+    where.replace('packages/server/src/lib/storage/order-storage.ts#', 'bad%XX.ts#'),
+    `${where}, \`other.ts:12\``,
+  ])('rejects a Where cell without matching GitHub line permalinks: %s', (location) => {
+    expect(reportProblems(good.replace(where, location))).toContain(
+      '"## How it\'s built" row 1: every Where location must be a GitHub commit permalink labelled with the matching full path:line',
+    )
+  })
+
+  it('accepts multiple locations, encoded paths, and line ranges', () => {
+    const range = `[packages/shared/src/a file.ts:12-14](https://github.com/acme/app/blob/${'b'.repeat(40)}/packages/shared/src/a%20file.ts#L12-L14)`
+    expect(reportProblems(good.replace(where, `${where}, ${range}`))).toEqual([])
+    expect(reportProblems(good.replace(where, `${where}<br>${range}`))).toEqual([])
+    expect(reportProblems(good.replace(where, range.replace(':12-14]', ':14-12]').replace('#L12-L14', '#L14-L12')))).not.toEqual([])
+  })
+
+  it('accepts self-contained blocker and approval-question comments', () => {
+    expect(reportProblems(good + blocker + shouldFix)).toEqual([])
+  })
+
+  it('rejects an approval section written as prose instead of separate findings', () => {
+    expect(reportProblems(good + '\n## Should fix\nThe tests are weak.\n')).toContain(
+      '"## Should fix" has no finding list',
+    )
+  })
+
+  it.each([
+    ['What happens', blocker],
+    ['Evidence', blocker],
+    ['Why this is a blocker', blocker],
+    ['Fix', blocker],
+    ['Why ask before approving', shouldFix],
+  ])('rejects a finding missing %s', (field, finding) => {
+    const bad = finding.replace(new RegExp(`^.*\\*\\*${field}:\\*\\*.*\\n`, 'm'), '')
+    expect(reportProblems(good + bad).some((p) => p.includes(`missing or empty "${field}:"`))).toBe(true)
+  })
+
+  it('checks each finding, including empty fields', () => {
+    const bad = blocker.replace('1. **[H]', '2. **[H]').replace(/^.*\*\*Evidence:\*\*.*$/m, '   **Evidence:**')
+    expect(reportProblems(good + blocker + bad.replace('\n## Blockers\n', '\n'))).toEqual([
+      '"## Blockers" finding 2: missing or empty "Evidence:". Each finding must stand alone as a PR comment',
+    ])
+  })
+
+  it('catches a report that dropped the explanation (the missing-explanation failure)', () => {
+    const noExplain = good.replace(/## What this PR does[\s\S]*?(?=## Focus)/, '')
+    expect(reportProblems(noExplain)).toEqual([
+      'missing "## What this PR does"',
+      `missing "## How it's built"`,
+    ])
+  })
+
+  it('catches an empty change table and a missing verdict', () => {
+    const bad = good
+      .replace(/^\*\*0 blockers.*$/m, 'Recommend requesting changes')
+      .replace(/\| Guard the cursor insert.*\n/, '')
+    expect(reportProblems(bad)).toEqual([
+      'missing the verdict line ("**n blockers · n should fix · n test improvements · n follow-ups**: …")',
+      `"## How it's built" has no table rows`,
+    ])
+  })
+
+  it('catches leftover template placeholders', () => {
+    expect(reportProblems(good.replace('Low risk.', '<1–2 sentences>'))).toEqual([
+      'still contains template placeholders like <finding>',
+    ])
+  })
+
+  it('rejects pointers to files the trim deletes, and plan IDs', () => {
+    const bad = good.replace('Low risk.', 'See `audit.md` and `nearby.md`; covers P3 and P4/P6.')
+    expect(reportProblems(bad)).toEqual([
+      'points at files the trim deletes: audit.md, nearby.md. Put what matters in the report itself',
+      'uses plan case IDs like "P3", which mean nothing once plan.md is gone. Describe the case',
+    ])
+  })
+
+  it('accepts an unfiled draft that exists, rejects one that does not', () => {
+    const withDraft = good + '\n## Follow-ups\n- [M] Race: `issues/race.md`\n'
+    expect(reportProblems(withDraft, (n) => n === 'race.md')).toEqual([])
+    expect(reportProblems(withDraft, () => false)).toEqual([
+      "names issues/race.md, which doesn't exist. Use the filed issue's URL",
+    ])
+  })
+})
+
+describe('reportProblems: hand-off', () => {
+  const draft = good.replace(/^(\*\*\d+ blockers.*)$/m, '$1\n**Hand-off:** pending, 3 checks for the reviewer')
+
+  it('accepts a pending hand-off in the draft', () => {
+    expect(reportProblems(draft)).toEqual([])
+  })
+
+  it('rejects a pending hand-off in the final report', () => {
+    expect(reportProblems(draft, () => true, { final: true })).toEqual([
+      'the hand-off is still pending: merge the reviewer\'s checklist results ("## Checked by hand") and remove the "Hand-off: pending" line',
+    ])
+    expect(reportProblems(good, () => true, { final: true })).toEqual([])
+  })
+
+  it('never lets the report point at the checklist', () => {
+    expect(reportProblems(good + '\nSee checklist.md\n').join()).toContain('checklist.md')
+  })
+})
+
+describe('reportProblems: removed behaviour from explain.md', () => {
+  const explain = (verdicts: string[]) =>
+    `# PR #1: explanation\n## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n` +
+    verdicts.map((v, i) => `| effect ${i} | x | y | ${v} |`).join('\n') +
+    '\n## Claims vs. diff\n'
+  const withHeader = (n: number, report = good) => report.replace(/^(\*\*\d+ blockers.*)$/m, `$1\nRemoved behaviour: ${n} not fully replaced`)
+
+  it('reads the verdict column and flags free-text verdicts', () => {
+    expect(removedBehaviourVerdicts(explain(['Replaced', 'Fewer situations: not while offline', 'Verify X']))).toEqual([
+      { verdict: 'Replaced', known: true },
+      { verdict: 'Fewer situations', known: true },
+      { verdict: 'Verify X', known: false },
+    ])
+    expect(reportProblems(withHeader(1), () => true, { explain: explain(['Fewer situations', 'Verify X']) }).join()).toContain('"Verify X"')
+  })
+
+  it('requires the header count to match explain.md', () => {
+    const e = explain(['Fewer situations', 'Dropped, not explained', 'Replaced', 'Mechanical'])
+    expect(reportProblems(good, () => true, { explain: e }).join()).toContain('Removed behaviour: 2 not fully replaced')
+    expect(reportProblems(withHeader(1), () => true, { explain: e }).join()).toContain('header says 1')
+    expect(reportProblems(withHeader(2), () => true, { explain: e })).toEqual([])
+  })
+
+  it('refuses a report with gaps but no Blocker or Should fix', () => {
+    const clean = withHeader(1, good.replace(/\*\*0 blockers · 1 should fix/, '**0 blockers · 0 should fix').replace(/## Should fix[\s\S]*?(?=^## )/m, ''))
+    expect(reportProblems(clean, () => true, { explain: explain(['Fewer situations']) }).join()).toContain('no Blocker or Should fix')
+  })
+
+  it('needs nothing when explain.md has no removed behaviour, or is gone', () => {
+    expect(reportProblems(good, () => true, { explain: '# PR #1: explanation\n## Change map\n' })).toEqual([])
+    expect(reportProblems(good)).toEqual([])
+  })
+})

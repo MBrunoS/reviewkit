@@ -1,0 +1,71 @@
+// Per-project settings for the review tooling, read from the target repo's
+// `.pr-review/config.json`. Every field is optional: with no file at all, the
+// defaults below review a typical repo. Project-specific knowledge in prose
+// (risk areas, conventions, what counts as a Blocker there) goes in
+// `.pr-review/project.md`, which the skills read; this file holds only what
+// the scripts need.
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/**
+ * A fact to pull from the diff for the explainer: "this file changed", or
+ * "these added lines match". `unlessFiles` / `unlessLines` say what would
+ * make it fine (a policy file changed too, a gate is mentioned); when neither
+ * shows up in the diff, `note` is printed under the hits.
+ */
+export interface SignalRule {
+  title: string
+  /** Regex on the changed file's path. Without `added`, a changed match is the signal. */
+  files: string
+  /** Regex on added lines in matching files. */
+  added?: string
+  unlessFiles?: string
+  unlessLines?: string
+  note?: string
+}
+
+export interface ReviewConfig {
+  /** Regexes (strings) added to the defaults, per path kind. */
+  paths: { test: string[]; generated: string[]; docs: string[]; config: string[] }
+  /** Changed paths that make a PR ticked "trivial" not trivial, however small. */
+  neverTrivial: string[]
+  /** The PR template checkbox that marks a PR trivial; regex on the body. Empty = no fast path. */
+  trivialCheckbox: string
+  signals: SignalRule[]
+  /** Mobile app root (e.g. `packages/mobile/`). Unset = no device-platform logic. */
+  mobileRoot?: string
+  revert: {
+    /** `{ match, config }`: run test files whose path matches with this vitest config, instead of the nearest one. */
+    vitestConfigs: { match: string; config: string }[]
+  }
+}
+
+export const DEFAULT_CONFIG: ReviewConfig = {
+  paths: { test: [], generated: [], docs: [], config: [] },
+  neverTrivial: [],
+  trivialCheckbox: '- \\[x\\] \\*\\*Trivial change\\*\\*',
+  signals: [],
+  revert: { vitestConfigs: [] },
+}
+
+export const CONFIG_PATH = join('.pr-review', 'config.json')
+export const PROJECT_NOTES_PATH = join('.pr-review', 'project.md')
+
+export function mergeConfig(partial: Partial<ReviewConfig> & { paths?: Partial<ReviewConfig['paths']>; revert?: Partial<ReviewConfig['revert']> }): ReviewConfig {
+  return {
+    ...DEFAULT_CONFIG,
+    ...partial,
+    paths: { ...DEFAULT_CONFIG.paths, ...partial.paths },
+    revert: { ...DEFAULT_CONFIG.revert, ...partial.revert },
+  }
+}
+
+export function loadConfig(root: string): ReviewConfig {
+  const file = join(root, CONFIG_PATH)
+  if (!existsSync(file)) return DEFAULT_CONFIG
+  try {
+    return mergeConfig(JSON.parse(readFileSync(file, 'utf8')))
+  } catch (e) {
+    throw new Error(`${file} is not valid JSON: ${(e as Error).message}`)
+  }
+}
