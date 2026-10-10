@@ -263,6 +263,13 @@ function runVitest(label: string): FileResult[] {
       }))
       results.push({ file, cases, loadError: cases.length === 0 && tr.status === 'failed' ? String(tr.message).slice(0, 600) : undefined })
     }
+    // A file the config's `include` doesn't cover is silently skipped by
+    // vitest. Say so, or it would vanish from the report.
+    for (const f of files) {
+      if (!results.some((r) => r.file === f)) {
+        results.push({ file: f, cases: [], loadError: `not collected: ${config || 'the default vitest config'} does not include this file (set revert.vitestConfigs in .pr-review/config.json)` })
+      }
+    }
   }
   return results
 }
