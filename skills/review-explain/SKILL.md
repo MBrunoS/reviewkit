@@ -17,6 +17,8 @@ If `.review/pr-$ARGUMENTS/meta.json` is missing, run:
 reviewkit context $ARGUMENTS
 ```
 
+Run `reviewkit stage $ARGUMENTS explain` before reading the PR evidence, whether you are the coordinator or a background explainer.
+
 Read these:
 - `intent.md`
 - `files.md`
