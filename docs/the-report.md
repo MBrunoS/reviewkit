@@ -60,7 +60,9 @@ Before finishing, the agent runs `reviewkit check-report <N>` and fixes the repo
 - a Blocker or Should fix is missing one of its four fields;
 - the report points at a file the review deletes, or at a plan case ID;
 - the removed-behaviour count disagrees with what the explainer found, or there are gaps but no Blocker or Should fix;
-- with `--final`, the hand-off is still pending.
+- with `--final`, the hand-off is still pending, or the draft was written for an earlier head.
+
+A draft that passes is tied to the head the workspace was built at. If `reviewkit context <N>` runs again for new commits, the old report no longer matches: the finish starts with `check-report <N> --head`, which stops before anything is filed or posted, `--final` refuses it, and the trim doesn't save it as the new head's completed review, so a later `--since-last` can't skip those commits.
 
 It checks the shape, not whether the evidence is convincing. That part is still your call.
 
@@ -68,7 +70,13 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 
 - **Issue drafts** for Follow-ups are offered one at a time. Each is filed only on your yes; declined drafts stay next to the report.
 - **`--post`** offers to post the report as a PR comment, after showing it to you.
-- **What it cost** goes on the report's last line, `Usage: …`: input and output tokens, how much of the input was a cache read, the number of model calls, and the stages that read the most. It's never posted to the PR. See "What a review costs" below.
+- **What it cost** goes on the report's last line, `Usage: …`: how the review compares with your usual one at the same level, whether the PR was big enough to explain the cost, and the stages that read the most. It's never posted to the PR. See "What a review costs" below.
+
+  ```
+  Usage: 1.1× your usual Deep review here (~5.86M tokens read) · a big PR (308 KB of diff, 4× the usual size here), so it took more tokens · heaviest: explain 38%, audit 27%, plan 18%. Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  ```
+
+  The first review at a level has nothing to compare with, so it says it sets the baseline.
 - **The workspace is trimmed** to `report.md` and any unfiled drafts. The next review in the repository removes the workspaces of PRs that have closed.
 
 ## What a review costs
@@ -90,4 +98,4 @@ total                          10   815k     94%      2k
 - **Stages are approximate.** A call counts toward the stage whose instructions the agent last opened. Work before the first stage, such as fetching the PR, is `setup`.
 - `--line` prints the report's footer line; `--json` prints everything.
 
-Tokens, not money: prices change, and many people pay by subscription.
+Tokens, not money: prices change, and many people pay by subscription. That's also why the footer leads with a comparison: "1.1× your usual Deep review" means something on any plan, and a raw count like 5.86M mostly measures the same context sent again on each call.

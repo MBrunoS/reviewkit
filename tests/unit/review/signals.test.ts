@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { extractSignals, parseDiff, removedBlocks } from '../../../scripts/review/signals'
+import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from '../../../scripts/review/signals'
 
 const PP_RULES = JSON.parse(readFileSync(join(__dirname, '../../fixtures/review-config.json'), 'utf8')).signals
 const rule = (s: ReturnType<typeof extractSignals>, title: string) => s.rules.find((r) => r.title === title)!
@@ -166,6 +166,23 @@ describe('removedBlocks', () => {
       '@@ -1,3 +0,0 @@\n-export function legacy() {\n-  return sync()\n-}\n'
     expect(removedBlocks(parseDiff(deleted))).toEqual([
       { path: 'old.ts', from: 1, to: 3, context: '(file deleted)', lines: ['export function legacy() {', '  return sync()'], reappearsIn: [] },
+    ])
+  })
+})
+
+describe('removedSurfaces', () => {
+  it('lists removed exports and route candidates at their original lines', () => {
+    const files = parseDiff(diff('routes.ts', [
+      '@@ -10,3 +10 @@',
+      '-export const obsolete = true',
+      "-router.delete('/obsolete', remove)",
+      '-export const kept = true',
+      '+export const kept = true',
+    ].join('\n')))
+
+    expect(removedSurfaces(files)).toEqual([
+      '`routes.ts:10` `export const obsolete = true`',
+      "`routes.ts:11` `router.delete('/obsolete', remove)`",
     ])
   })
 })

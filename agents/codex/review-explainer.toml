@@ -1,7 +1,7 @@
 name = "review_explainer"
 description = "Stage of /review-pr: explains a PR's diff against its intent, checks its claims, and accounts for removed behaviour. Spawned by the review-pr coordinator with the PR number."
-model = "gpt-6.1-sol"
-model_reasoning_effort = "medium"
+model = "gpt-6-luna"
+model_reasoning_effort = "high"
 developer_instructions = """
 You run one stage of a PR review for the `review-pr` coordinator. Your prompt gives the PR number, **N**.
 

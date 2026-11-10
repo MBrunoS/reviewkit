@@ -20,11 +20,25 @@ Everything lands in one short report for the reviewer, who decides.
 
 ## The two phases
 
-**Phase A** (`/review-pr <N>`) is the agent's work: every stage, then a draft `report.md`. It then lists what only a person can check. In a project whose notes say how to run the app, it **offers** to prepare those checks (web, device, both or none), and waits for the answer. Nothing heavy starts before you answer.
+**Phase A** (`/review-pr <N>`) runs the selected stages and writes a draft `report.md`. It then lists what only a person can check. In a project whose notes say how to run the app, it **offers** to prepare those checks (web, device, both or none), and waits for the answer. Nothing heavy starts before you answer.
 
-**Phase B** starts when you say "done" in the same session, or run `/review-pr <N> --finish` later from any session. It merges your results into the final report and cleans up. Without anything to hand off, Phase B follows Phase A straight away.
+**Phase B** merges your results. After a hand-off, record them in the checklist and run `/review-pr <N> --finish` in a fresh session to avoid reloading Phase A context. You can also say "done" in the current session. It writes the final report and cleans up. Without anything to hand off, Phase B follows Phase A straight away.
 
 Everything Phase B needs is on disk in `.review/pr-<N>/`, so the two phases don't have to share a session.
+
+## Review depth and budget
+
+`reviewkit context` counts separate diff locations using zero-context hunks. Pure renames and other changes without a hunk count once per file. A risk path or at least 16 locations selects Deep. Up to 3 selects Quick, and the rest select Standard. Built-in risk paths cover areas such as auth, permissions, migrations and payments. Projects can add patterns under `## Risk paths` in `.reviewkit/project.md`.
+
+- **Quick** runs planning, explanation and audit inline and skips nearby search and execute.
+- **Standard** uses the regular workflow, with Sonnet as the default Claude explainer and GPT-6 Luna as the default Codex explainer.
+- **Deep** uses Opus for Claude explanation and GPT-6.1 Sol for Codex explanation and runs nearby search and execute where settings and project support allow.
+
+Use `--quick` or `--deep` to override the route. Before starting, the coordinator shows the estimated input tokens, how that compares with your usual review at the same level, and whether the PR is big. It asks for confirmation only when a review looks unusual: twice your usual at that level, or, before any review here has been measured, a diff of 200 KB or more. The estimate scales past same-level reviews by diff size, with a rough formula for projects that have none.
+
+Use `/review-pr N --since-last` after new commits land. It reviews from the last completed head and updates the findings in the saved report. It falls back to a full review when the previous head isn't an ancestor or the merge base changed.
+
+To measure the impact, save `reviewkit usage N --json` after each run. Compare the same PR and head under Quick and Standard and check the findings for missed coverage. For model changes, hold the level constant and compare the explain row and total input. For a fresh-session finish, compare the finish row and cache-read share. For incremental runs, compare the same new head with and without `--since-last`.
 
 ## The flow
 
@@ -45,7 +59,7 @@ Which optional stages run, and whether subagents are used, comes from your setti
 
 | Stage | Question it answers | Reads | Writes |
 | --- | --- | --- | --- |
-| Context (`reviewkit context`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `meta.json` |
+| Context (`reviewkit context`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `meta.json` |
 | Plan (`review-plan`) | What should be tested? | intent, source diff, signals, non-test source | `plan.md` |
 | Explain (`review-explain`) | What does each part of the diff do, why, and what did the PR remove? | intent, source diff, signals, source at head and base | `explain.md` |
 | Nearby (`review-nearby`) | Which bugs near the change are older than it, and are they filed? | the plan's and explainer's leads, source at the merge base, GitHub issues | `nearby.md`, `issues/*.md` drafts |
@@ -56,11 +70,11 @@ Which optional stages run, and whether subagents are used, comes from your setti
 - **Context** is a script, not an agent. It splits the diff mechanically: the planner gets `source.diff`, and `tests.diff` is kept for the auditor. Generated files (lockfiles, snapshots) are left out of both. What counts as a test or generated file: `configuration.md`, "Path kinds".
 - **`signals.md`** lists facts pulled from the diff:
   - new and removed env vars;
-  - changed functions and their callers;
+  - removed export and route candidates;
   - removed behaviour;
   - hits from the project's own rules.
 
-  The explainer checks the PR's claims against these.
+  `callers.md` lists source-only caller candidates for changed symbols. The explainer checks the PR's claims against these.
 - **Execute and hand-off** need a `## Running the app` section in the project's notes (`running-the-app.md`).
 
 Each stage also runs on its own (`/review-plan <N>`, `/review-audit <N>`, …), in the order of the table. The audit refuses to run without a plan.
@@ -92,7 +106,7 @@ These came from real misses. Each one closes a way a review used to go wrong.
 | Stage | Claude | Codex | Why |
 | --- | --- | --- | --- |
 | Coordinator: context, plan, audit, execute, report, hand-off | your session's model | your session's model | one context, read once |
-| Explain | Opus | `gpt-6.1-sol`, medium effort | the slowest stage and the subtlest: removed-behaviour analysis |
+| Explain | Sonnet (Standard), Opus (Deep) | `gpt-6-luna`, high effort (Standard), `gpt-6.1-sol`, medium effort (Deep) | the slowest stage and the subtlest: removed-behaviour analysis |
 | Nearby | Haiku | `gpt-6-luna`, low effort | lookups at the merge base and `gh` searches |
 
 These are the defaults. The installer lets you pick other models, or turn subagents off so the coordinator runs explain and nearby itself.

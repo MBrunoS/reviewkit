@@ -14,7 +14,7 @@ The planner and the explainer each noted problems in code they read that look ol
 ## 0. Preconditions
 
 - `.review/pr-$ARGUMENTS/plan.md` and `explain.md` must exist. If either is missing, stop and say which stage to run first.
-- Read only these: `plan.md` "Noticed nearby (not this PR)", `explain.md` "Nearby leads", and `meta.json` for `base`. You don't need the diffs or any test file.
+- Read only these: `plan.md` "Noticed nearby (not this PR)", `explain.md` "Nearby leads", and `meta.json` for `mergeBase` (fall back to `base` for older workspaces). You don't need the diffs or any test file.
 
 If both sections are empty or say "none", write `nearby.md` with one line saying so and stop.
 

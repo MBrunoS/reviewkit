@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -63,6 +63,56 @@ describe('stopPids', () => {
 })
 
 describe('trimPr', () => {
+  it('preserves a completed review for incremental runs, including after a standalone trim', () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+    try {
+      const ws = join(root, '.review', 'pr-999999')
+      mkdirSync(ws, { recursive: true })
+      const usage = { level: 'standard', diffBytes: 2000, inputTokens: 1500000 }
+      writeFileSync(join(ws, 'meta.json'), JSON.stringify({ base: 'previous', mergeBase: 'base', head: 'head' }))
+      writeFileSync(join(ws, 'usage-current.json'), JSON.stringify(usage))
+      writeFileSync(join(ws, 'plan.md'), 'plan')
+      writeFileSync(join(ws, 'explain.md'), 'explanation')
+      writeFileSync(join(ws, 'report.md'), 'report')
+      writeFileSync(join(ws, 'report-head.json'), JSON.stringify({ head: 'head' }))
+      trimPr(root, 999999, () => {}, { keepReview: true })
+      trimPr(root, 999999, () => {})
+      expect(readdirSync(ws).sort()).toEqual(['last-review.json', 'report.md'])
+      expect(JSON.parse(readFileSync(join(ws, 'last-review.json'), 'utf8'))).toEqual({
+        base: 'base', head: 'head', plan: 'plan', explanation: 'explanation', report: 'report', usage,
+      })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("doesn't save a report left from an earlier head as the new head's review", () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+    try {
+      const ws = join(root, '.review', 'pr-999999')
+      mkdirSync(ws, { recursive: true })
+      const earlier = { base: 'base', head: 'commit-a', plan: 'plan a', explanation: '', report: 'report a' }
+      writeFileSync(join(ws, 'last-review.json'), JSON.stringify(earlier))
+      // context ran again at B and the planner wrote a new plan; report.md is still A's
+      writeFileSync(join(ws, 'meta.json'), JSON.stringify({ base: 'commit-a', mergeBase: 'base', head: 'commit-b' }))
+      writeFileSync(join(ws, 'plan.md'), 'plan b')
+      writeFileSync(join(ws, 'report.md'), 'report a')
+      writeFileSync(join(ws, 'report-head.json'), JSON.stringify({ head: 'commit-a' }))
+      const log: string[] = []
+      trimPr(root, 999999, (m) => log.push(m), { keepReview: true })
+      expect(JSON.parse(readFileSync(join(ws, 'last-review.json'), 'utf8'))).toEqual(earlier)
+      expect(log.join('\n')).toMatch(/not saving pr-999999 as a completed review: report\.md was drafted for commit-a, but the workspace is now at commit-b/)
+      // with no binding at all, it isn't saved either
+      writeFileSync(join(ws, 'meta.json'), JSON.stringify({ base: 'commit-a', mergeBase: 'base', head: 'commit-b' }))
+      writeFileSync(join(ws, 'plan.md'), 'plan b')
+      trimPr(root, 999999, (m) => log.push(m), { keepReview: true })
+      expect(JSON.parse(readFileSync(join(ws, 'last-review.json'), 'utf8'))).toEqual(earlier)
+      expect(log.at(-2)).toMatch(/was never checked as a draft at commit-b/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('keeps a standalone audit and unfiled drafts when requested', () => {
     const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
     try {
