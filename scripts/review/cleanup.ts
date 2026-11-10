@@ -186,7 +186,7 @@ export function trimRun(
   if (!run) throw new Error(`no run ${id} in this repository`)
   const ws = join(run.root, run.workspace)
   const results = ['report.md', ...(opts.keepAudit ? ['audit.md'] : []), ...(opts.keepExecute ? ['execute.md'] : [])]
-  const kept = [...results, ...(opts.keepReview ? ['plan.md', 'explain.md'] : [])]
+  const kept = [...results, 'review.json', ...(opts.keepReview ? ['plan.md', 'explain.md'] : [])]
   if (opts.dryRun) {
     log(`would trim run ${id} to ${kept.join(' / ')} + unfiled issue drafts`)
     return

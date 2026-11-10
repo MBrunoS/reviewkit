@@ -41,6 +41,8 @@ Skills and agents refer to scripts as `reviewkit <command>`, and to each other a
 | `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs and their stages: active, stale, finished, abandoned |
 | `reviewkit finding add <run> --json` | `findings.ts` | Records one finding from standard input and returns its stored data with a `findingId` |
 | `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
+| `reviewkit report <run> [--final]` | `report.ts` | Renders the Markdown and versioned JSON from the run's findings |
+| `reviewkit check-review <run\|file>` | `check-review.ts` | Validates the review spec and checks the rendered pair for a run |
 | `reviewkit check-report <run> [--final\|--trivial]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
 | `reviewkit settings` | `settings.ts` | Prints which optional stages run here |
 | `reviewkit check-config` | `check-config.ts` | Validates a project config |
@@ -140,9 +142,11 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 | `execute.md`, `probes/` | execute | report |
 | `checklist.md` | hand-off | Phase B |
 | `app.pids` | execute, hand-off | cleanup: the local app's processes, stopped by the trim (`running-the-app.md`) |
-| `report.md` | coordinator | you; the next `--since-last` run |
+| `report-prose.json` | coordinator | the report renderer |
+| `report.md` | report renderer | you and the next `--since-last` run |
+| `review.json` | report renderer | consumers of the [review spec](review-spec.md) |
 
-At the end, `cleanup --trim <run> --keep-review` keeps `report.md`, `plan.md`, `explain.md` and any unfiled issue drafts: a `--since-last` run reads them from the finished run's folder as its baseline. A rerun rebuilds the other inputs. Files from before runs had their own folders (`.review/pr-<N>/*.json`, `*.md`) are never read, and go when the PR's folder is removed.
+At the end, `cleanup --trim <run> --keep-review` keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled issue drafts: a `--since-last` run reads them from the finished run's folder as its baseline. A rerun rebuilds the other inputs. Files from before runs had their own folders (`.review/pr-<N>/*.json`, `*.md`) are never read, and go when the PR's folder is removed.
 
 ## Installer
 
@@ -180,7 +184,7 @@ Target folders and the variables that redirect them (used by the tests, and for 
 ## Cleanup
 
 Cleanup is automatic:
-- A finished review keeps `report.md`, `plan.md`, `explain.md` and unfiled drafts in its run's folder, and stops the local app if one was started.
+- A finished review keeps `report.md`, `review.json`, `plan.md`, `explain.md` and unfiled drafts in its run's folder, and stops the local app if one was started.
 - The next review in the repository removes the workspaces and recorded runs of closed PRs, and revert-check worktrees over an hour old.
 - `reviewkit cleanup <N>` removes a PR's folder, ref and recorded runs together. `reviewkit purge` also deletes the database.
 

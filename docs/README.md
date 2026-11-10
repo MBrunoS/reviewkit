@@ -5,6 +5,7 @@ Every `.md` under `docs/` (other than this index) is listed here exactly once. N
 ## Using ReviewKit
 - `getting-started.md` — Prerequisites, installing, your first review, tailoring a repository, updating and uninstalling
 - `how-it-works.md` — The idea behind the review, the two phases, what each stage does, and the rules that shape the findings
+- [`review-spec.md`](review-spec.md) — the versioned JSON contract for review consumers.
 - `the-report.md` — How to read `report.md`: the verdict line, the four finding categories, and every section
 - `revert-check.md` — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports
 - `configuration.md` — Your settings (which stages run), a project's `.reviewkit/` files, `/review-init` and `reviewkit check-config`
