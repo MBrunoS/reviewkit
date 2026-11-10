@@ -46,8 +46,8 @@ export const COMMANDS: Record<string, Command> = {
     load: async () => ({ main: (await import('./stage')).status }),
   },
   finding: {
-    usage: 'finding add <run> --json',
-    summary: 'record a finding from JSON on stdin',
+    usage: 'finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id>',
+    summary: 'record or revise a finding from JSON on stdin, or remove it',
     options: { json: flag },
     load: () => import('./findings'),
   },
@@ -56,6 +56,17 @@ export const COMMANDS: Record<string, Command> = {
     summary: "do the PR's tests fail with its source reverted?",
     options: { base: value, head: value, keep: flag, 'database-url': value },
     load: () => import('./revert-check'),
+  },
+  report: {
+    usage: 'report <run> [--final]',
+    summary: 'render report.md and review.json from the run findings',
+    options: { final: flag },
+    load: () => import('./report'),
+  },
+  'check-review': {
+    usage: 'check-review <run|file>',
+    summary: 'validate review.json against the public review schema',
+    load: () => import('./check-review'),
   },
   'check-report': {
     usage: 'check-report <run> [--final|--trivial]',

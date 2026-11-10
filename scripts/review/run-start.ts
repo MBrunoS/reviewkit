@@ -358,7 +358,8 @@ export function main({ positionals, values }: Args): void {
       JSON.stringify({ run: run.id, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }, null, 2) + '\n',
     )
 
-    recordArtifacts(db, run, ['meta.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md', 'callers.md', 'signals.md'])
+    writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
+    recordArtifacts(db, run, ['report-prose.json', 'meta.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md', 'callers.md', 'signals.md'])
   }
 
   const skipped = stagesOf(db, run.id).filter((st) => st.state === 'skipped')

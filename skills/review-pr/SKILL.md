@@ -79,12 +79,12 @@ Show the printed level, reason, explanation routing, and estimate lines before s
 
 If `meta.json` says `incremental: true`, its `base` is the last reviewed head and `mergeBase` is the PR's actual merge base. `run start` printed the run this one builds on: `Previous review: run <id>, workspace <prev>`. The diffs, plan, explanation, audit and revert check focus on that delta. The nearby stage still uses `mergeBase` to prove that something predates the PR. Reuse the relevant cases from the last plan before writing the new plan. Read **only** `<prev>/plan.md` before the plan exists. That run is finished, so its folder never changes: read it, never write to it.
 
-After audit, read `<prev>/explain.md` and `<prev>/report.md` to update the PR-level summary and findings. Revalidate prior findings whose scenario, code or evidence the delta affects, including new tests that address them. Carry forward unaffected open findings with their original evidence, and remove resolved findings only when the new evidence supports it. Describe the reviewed commit range and distinguish earlier verification from results reproduced in this round. Preserve unresolved findings about earlier removals as findings, while the removed-behaviour count describes the removals examined in this round. Keep the updated plan, explanation and report cumulative enough to serve as the baseline for the next round.
+After audit, read `<prev>/explain.md` and `<prev>/report.md` to update the PR-level summary and findings. When present, use `<prev>/review.json` for the prior findings’ paths, rules and quotes. Revalidate prior findings whose scenario, code or evidence the delta affects, including new tests that address them. Carry forward unaffected open findings with their original evidence, and remove resolved findings only when the new evidence supports it. Describe the reviewed commit range and distinguish earlier verification from results reproduced in this round. Preserve unresolved findings about earlier removals as findings, while the removed-behaviour count describes the removals examined in this round. Keep the updated plan, explanation and report cumulative enough to serve as the baseline for the next round.
 
 If `<ws>/meta.json` has `"trivialTicked": true` and `intent.md` has no "Marked trivial, but touches runtime code" line, run only the plan stage. Its trivial fast path decides. If it confirms trivial:
 1. `reviewkit stage skip R explain audit execute nearby handoff --reason trivial`
-2. `reviewkit stage begin R report`, copy that one line to `report.md`, run `reviewkit check-report R --trivial`, then `reviewkit stage done R report`.
-3. `reviewkit stage begin R finish`, record usage with `reviewkit usage R --line --record` if available, run `reviewkit cleanup --trim R --keep-review`, then `reviewkit stage done R finish`.
+2. `reviewkit stage begin R report`, put that one line in the `trivial` field of `report-prose.json`, run `reviewkit report R` and `reviewkit check-review R`, then `reviewkit stage done R report`.
+3. `reviewkit stage begin R finish`, record usage with `reviewkit usage R --line --record` if available, run `reviewkit report R --final` and `reviewkit check-review R`, trim with `reviewkit cleanup --trim R --keep-review`, then `reviewkit stage done R finish`.
 4. Print the one-line report and stop.
 
 The non-trivial report validator does not apply to this fast path.
@@ -123,7 +123,7 @@ Wait for the background explanation if it is still running. Use its existing fin
 
 Only after the audit is done for this run and execute has finished or been skipped, triage nearby leads when enabled for this review level. Look only at the lead sections of the plan, explanation, and execution notes. Start with the highest-risk concrete failure that can be checked in a focused merge-base read. If there is no such lead, run `reviewkit stage begin R nearby`, record that in `nearby.md`, run `reviewkit stage done R nearby`, and skip the scout. Otherwise run the nearby skill inline when subagents are off or the explanation ran inline. For a background scout, pass R and wait. In either case the agent doing the work must successfully run `reviewkit stage begin R nearby` before investigating any lead. Apply the nearby skill's investigation limit in either case.
 
-### 5. Draft `<ws>/report.md`
+### 5. Record findings and render the draft
 
 Run `reviewkit stage begin R report` immediately before drafting the report, after investigation and verification. It refuses while an earlier stage, such as a background explainer, hasn't finished: wait for it, then run it again. Reading `categories.md` earlier is fine and does not mark the start of report writing.
 
@@ -142,89 +142,25 @@ Read `<root>/skills/review-pr/categories.md` first. Read stage results only for 
 - **Group by category, then rank by risk.** Within a category, order H then M, then by blast radius.
 - **Dedupe.** The same plan case, or the same `path:line`, from two stages is one finding. Keep the most severe category the evidence supports, and cite both sources in one line.
 - **Demote unproven Blockers.** A Blocker without proof (`path:line` and a failing scenario, or a revert-check result) becomes Should fix, phrased "verify X".
-- **Caps, without losing anything.** Should fix 5, Test improvement 3, Follow-up 3; Blockers have no cap, because the evidence bar limits them. A finding over its cap goes to **Also noted**: one line with its category, risk, a few words and `path:line`. Keep that list to about 8 lines. Only L-risk items beyond it may be collapsed into "+n more low-risk test gaps", and nothing above L ever is.
+- **Caps, without losing anything.** Should fix 5, Test improvement 3, Follow-up 3; Blockers have no cap, because the evidence bar limits them. A finding over its cap goes to **Also noted**: one line with its category, risk, a few words and `path:line`. The renderer lists each overflow item individually.
 - **The report stands alone.** The reviewer-facing report survives the finish, so the report must never point at the files the stages wrote (`plan.md`, `explain.md`, `nearby.md`, `audit.md`, `execute.md`, `revert-check.*`, `signals.md`, `callers.md`, probe files, diffs). It also must not use plan case IDs like "P3", which mean nothing without `plan.md`: describe the case in words. Say which stage found a finding only in plain words, if at all ("from the revert check"). The only file it may name is an unfiled draft, `issues/<slug>.md`, which survives the trim. A filed draft is referenced by its issue URL.
 - **Evidence.** Every finding has a `path:line`, a revert-check verdict, or a command. Findings without evidence get dropped.
-- **GitHub locations.** Every Where cell in "How it's built" uses the commit links defined in `categories.md` "Source links". Convert any bare locations from the explainer, using the PR repository from `intent.md` and the reviewed `head` (or `base` for removed code) from `meta.json`. Verify each line. The label is the full `path:line`, and every location in a cell is linked.
+- **GitHub locations.** Every Where cell in "How it's built" uses the commit links defined in `categories.md` "Source links". Convert any bare locations from the explainer, using the PR origin and repository from `intent.md` and the reviewed `head` (or `base` for removed code) from `meta.json`. Verify each line. The label is the full `path:line`, and every location in a cell is linked.
 - **Copyable findings.** Follow `categories.md` "Write findings as comments a developer can copy". Blockers and Should fix each include What happens, Evidence, the category-specific reason, and Fix. Explain why this particular failure warrants the category; don't substitute a severity label for the consequence. Preserve uncertainty when proof is missing.
 - **Tone.** No praise and no style comments. Don't repeat the plan.
 - **The explanation is mandatory.** Every report carries "What this PR does" and "How it's built", taken from `explain.md`, even when there are blockers. A reviewer who's told to request changes still needs to know what the PR is. If `explain.md` is missing, go back and run the explain stage; never ship a report without it.
 
-**The verdict line** sits under the title and answers "can this merge?" in one glance:
+For each consolidated finding, pipe one JSON object into `reviewkit finding add R --json`. Use the category and risk, `path`, inclusive `startLine` and `endLine`, a short verbatim `quote` from that range at the reviewed head, the `rule` that applies, and the `evidence` in words. The command returns the `findingId`. For removed code or a nearby defect, use a relevant surviving site at the head and describe the evidence from the base in `evidence`. Check that excerpts and evidence are safe to share.
 
-| Situation | Wording |
-|---|---|
-| Any Blocker | "**n blockers**: recommend requesting changes" |
-| Otherwise, any Should fix | "nothing blocks; **n asks** before approving" |
-| Otherwise | "nothing blocks; no asks" |
-
-It's advisory, never an approval or a rejection.
-
-```markdown
-# Review: PR #N, <title>
-**n blockers · n should fix · n test improvements · n follow-ups**: <verdict wording>
-Intent: clear | vague | missing · Plan: X cases (H: n) · Tests: n verified by revert, n weak, n missing · Executed: n confirmed, n defect · Not run here: <needs DB n / e2e n / devices>
-Removed behaviour: n not fully replaced
-Skipped: <stage> (<reason>), … (only when a stage was skipped)
-
-## What this PR does
-- <at most 5 bullets in product terms, from explain.md "What it does">
-
-## How it's built
-| Change | Where | Why (AC / decision) |
-|---|---|---|
-| <at most 6 rows: the explainer's change map, merged into logical changes> | [full/path:line](https://github.com/OWNER/REPO/blob/HEAD_SHA/full/path#Lline) | AC1 |
-
-## Focus
-<1–2 sentences: where this PR's real risk is, and what to spend review time on.>
-
-## Blockers
-1. **[H] <behavior or consequence>**
-   **What happens:** <trigger, expected behavior, actual failure>
-   **Evidence:** <GitHub source link and what it shows, or command/test result>
-   **Why this is a blocker:** <concrete consequence that warrants requesting changes>
-   **Fix:** <smallest change and expected result>
-
-## Should fix
-1. **[H] <behavior to verify>**
-   **What happens:** <scenario and what remains unknown>
-   **Evidence:** <GitHub source link or observed result and what it does or doesn't prove>
-   **Why ask before approving:** <consequence of leaving this uncertainty unresolved>
-   **Fix:** <cheapest check or change, with the expected result>
-
-## Test improvements
-- **[M] <behavior the assertion misses>**: <scenario, linked evidence, consequence, and assertion to add; explain why optional>
-
-## Follow-ups
-- **[M] <failure>**: <scenario, linked base evidence, consequence, and suggested fix; explain why separate>. Draft: `issues/<slug>.md` (or "already #1234").
-
-## Verified
-- **[H] <the case, in words>**: `<test file>` › <test name> fails on revert: "<first line of the failure>"
-- **[H] <the case, in words>**: exercised on the local app: `POST /api/…` as <role> → 403, no row written
-
-## Checked by hand
-- **[H] <the check, in words>**: checked by the reviewer on the local app: <what they saw> _(added in Phase B)_
-
-## Check manually
-- <case>: <exact steps in the web UI> _(only what a person has to observe; never a gap the code already shows)_
-
-## On device
-- **iOS:** … · **Android:** … · **Either:** …
-
-## Also noted
-- Test improvement [M]: <consequence and action in a complete sentence, with a GitHub source link>
-- +n more low-risk test gaps
-```
-
-Leave out any section with nothing in it, including Also noted. "Checked by hand" only exists after Phase B. The verdict line, "What this PR does" and "How it's built" are always there.
-
-Then run:
+Write `<ws>/report-prose.json` as described in `<root>/docs/the-report.md`. Include the explanation and write finding prose keyed by the returned IDs. Keep the report self-contained. Run:
 
 ```bash
-reviewkit check-report R
+reviewkit report R
+reviewkit check-review R
+reviewkit stage done R report
 ```
 
-It fails when the verdict or explanation is missing, a Where location lacks a matching GitHub commit/line link, a Blocker or Should fix lacks a required field, or template placeholders remain. It checks structure, not whether the prose or evidence is convincing: re-read each finding for clarity and category justification. Fix `report.md` and rerun until it prints `report.md ok`. Then run `reviewkit stage done R report`.
+Fix the inputs if either check fails, then rerender. The renderer owns the verdict, counts, finding sections and source links. Read the draft for clarity and verify that each finding meets its category's evidence bar.
 
 ### 6. Offer the hand-off, then run what the reviewer picks (projects with a runnable app)
 
@@ -260,32 +196,32 @@ Then **stop and wait**. Don't trim, don't stop the app, don't file or post anyth
 
 **Find the run.** In this session R is already known. In a fresh session run `reviewkit status N`: the run to finish is the newest `active` run whose next stage is `finish`. If there is none, stop and say what `status` shows. A report is in its own run's folder, so it always belongs to that run's head. If a newer run of the PR exists (status marks the older one `stale`), tell the reviewer: finishing R records the review of R's head, not of the newer one. Go on only if they say so.
 
-Then run `reviewkit stage begin R finish`.
+Then run `reviewkit stage begin R finish`. Before checking for a hand-off, identify the draft format. A pre-upgrade draft has `report.md` and neither `report-prose.json` nor `review.json`. Keep that draft in Markdown throughout finish. Apply the edits below directly to `report.md` for a pre-upgrade draft and use `reviewkit report R --final` to validate it. Run `reviewkit check-review R` only for a structured draft.
+
+If `report.md` is a single `Trivial: …` line, keep it as a one-line report through closeout. Record usage if available and leave it out of the Markdown.
 
 If `report.md` has no `**Hand-off:** pending` line, there was nothing to hand off: go to step 7.3.
 
 **7.1 Collect the results.** Read `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
 
-**7.2 Merge them into `report.md`:**
+**7.2 Merge the results into the draft.**
+
 - **Pass:** goes under a `## Checked by hand` section: "**[H] <the check, in words>:** checked by the reviewer on the local app: <what they saw>". It answers the "Check manually" or "On device" item it came from, so remove that item. If it answered a Should fix ("verify X"), drop that finding, or downgrade it to a Test improvement if a test is still worth adding.
 - **Fail:** a finding, with the reviewer's steps and what they saw as its **Evidence**. If the failing behaviour is the PR's own (an AC not met, or a regression on a path the diff changed), it meets the Blocker bar: the steps are the failing scenario. Otherwise it's a Should fix, phrased "verify X", or a Follow-up when it's older than the PR (the base-proof rules in `review-nearby` apply before drafting an issue).
 - **Not done or skipped:** stays in "Check manually" / "On device", marked "not checked in this review".
 - **Staging only:** stays in "Check manually", headed "On staging after deploy".
-- Recompute the verdict line and the counts from the final findings. Remove the `**Hand-off:** pending` line.
+- For a structured draft, use `reviewkit finding remove R ID` for a resolved finding and `reviewkit finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. When the reviewer supplies results and is identified, set `confirmedBy` in the structured prose.
+- Remove the pending line from the prose header or legacy Markdown. If you edited legacy findings, update the Markdown verdict and counts.
 
 The report still stands alone: never mention `checklist.md`, the seeded ids or the app's URLs, which all go away with the trim. Describe what was checked in words.
 
-Run, and fix until it prints `report.md ok`:
-
-```bash
-reviewkit check-report R --final
-```
+Run `reviewkit report R --final`, then `reviewkit check-review R` for a structured draft.
 
 **7.3 Close out.** Do these in order. Anything posted to GitHub is visible to the whole team, so it happens only after the reviewer says yes in this session, having seen exactly what will be sent.
 
 1. **Issue drafts.** If `issues/` has drafts, always offer to file them; no flag is needed. Go one at a time: show the title and first lines, and ask.
    - Check the label first: `gh label list --search found-in-review`. Add `--label found-in-review` only if it exists. If it doesn't, tell the reviewer, and don't create it.
-   - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Write the URL into `report.md`, and append `Filed: <url>` as the draft's last line.
+   - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding, and append `Filed: <url>` as the draft's last line.
    - A declined draft stays next to the report until the PR closes, then goes with it.
 2. **What the review cost.** Run once:
 
@@ -293,8 +229,10 @@ reviewkit check-report R --final
    reviewkit usage R --line --record
    ```
 
-   It reads the agent's session logs and prints one `Usage: …` line. Add it as the last line of `report.md`, after a blank line. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
+   It reads the agent's session logs and prints one `Usage: …` line. For a standard report, put it in the `usage` field of `report-prose.json` or at the end of the legacy Markdown. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
 For a requested same-head benchmark, compare the completed findings against the earlier run's `report.md` only after recording the new usage. Verify with `reviewkit status N` that the earlier run has the same head, and call out earlier blockers that the new review omitted or downgraded. Keep this comparison separate from the review's findings and usage.
+
+Rerun `reviewkit report R --final` after updating the prose. For a structured draft, also rerun `reviewkit check-review R`.
 
 3. **`--post`** (only if passed): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
 
@@ -308,13 +246,13 @@ For a requested same-head benchmark, compare the completed findings against the 
    reviewkit cleanup --trim R --keep-review
    ```
 
-   Then run `reviewkit check-report R --final` again. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file. Then mark the review finished:
+   Then run `reviewkit check-review R` again for a structured draft. Run `reviewkit check-report R --final` for all drafts. It recognizes a single `Trivial: …` line and checks standard reports for surviving issue drafts and references to deleted files. Then mark the review finished:
 
    ```bash
    reviewkit stage done R finish
    ```
 
-   The trim keeps `report.md`, `plan.md`, `explain.md` and any unfiled drafts: a later `--since-last` run starts from them. It deletes everything else: diffs, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once `finish` is done the run is frozen: later reviews read its folder and never change it.
+   The trim keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled drafts: a later `--since-last` run starts from them. It deletes everything else: diffs, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once `finish` is done the run is frozen: later reviews read its folder and never change it.
 5. **Final message.** Paste the whole of `report.md`. If the reviewer requested a benchmark, append the comparison separately in chat.
 - Don't shorten it to the verdict.
 - Don't replace it with a path.

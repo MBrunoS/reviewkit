@@ -101,13 +101,13 @@ Steps are exact: which button, which field, which value. "Check that it works" i
 
 ## 7. Mark the draft report and hand over
 
-Under the verdict line of `report.md`, add exactly:
+Append this line to the `header` string of `report-prose.json`:
 
 ```markdown
 **Hand-off:** pending, <n> checks for the reviewer
 ```
 
-Then run `reviewkit check-report <run>` (not `--final`), and `reviewkit stage done <run> handoff`.
+Then run `reviewkit report <run>`, `reviewkit check-review <run>`, and `reviewkit stage done <run> handoff`.
 
 Your message to the reviewer is the whole checklist, followed by:
 - how to record results: in the file, or by telling you in this session;

@@ -15,24 +15,35 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
-import { openRun } from './stage'
+import { openRun } from './run-context'
 
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
 const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
 
+export const GITHUB_ORIGIN = 'https://github.com'
+
+export function pullRequestFromIntent(intent: string) {
+  const [heading, urlLine] = intent.split(/\r?\n/, 2)
+  const url = URL.parse(urlLine?.split(/\s+/, 1)[0] ?? '')
+  if (!url || url.protocol !== 'https:' || url.username || url.password) return
+  const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url.pathname)
+  if (match) return { heading, origin: url.origin, repository: match[1], number: Number(match[2]) }
+}
+
 // A Where cell contains only links, separated by commas, semicolons or <br>.
 // Compare the visible location with the URL so a clickable but misleading
 // path/line doesn't pass. Commit SHAs keep links useful after the PR moves.
-function hasGithubLocations(cell: string): boolean {
+function hasGithubLocations(cell: string, origin: string): boolean {
   const linkPattern = /\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g
   const links = [...cell.matchAll(linkPattern)]
   const remainder = cell.replace(linkPattern, '').replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
   if (!links.length || remainder) return false
   return links.every(([, label, href]) => {
     const location = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
-    const target = /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href)
+    if (!href.startsWith(origin + '/')) return false
+    const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length))
     if (!location || !target) return false
     try {
       return location[1] === decodeURIComponent(target[1]) && location[2] === target[2] && location[3] === target[3]
@@ -76,7 +87,7 @@ const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not exp
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string } = {},
+  opts: { final?: boolean; explain?: string; origin?: string } = {},
 ): string[] {
   const problems: string[] = []
   // Removed behaviour the explainer found not fully replaced must reach the
@@ -125,7 +136,7 @@ export function reportProblems(
     const rows = how.split('\n').filter((line) => /^\|/.test(line)).slice(2)
     if (!rows.length) problems.push(`"## How it's built" has no table rows`)
     rows.forEach((row, i) => {
-      if (!hasGithubLocations(row.split('|')[2]?.trim() ?? '')) {
+      if (!hasGithubLocations(row.split('|')[2]?.trim() ?? '', opts.origin ?? GITHUB_ORIGIN)) {
         problems.push(`"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`)
       }
     })
@@ -158,6 +169,18 @@ export function reportProblems(
   return problems
 }
 
+export const isTrivialReport = (report: string): boolean => /^Trivial: [^\r\n]+$/.test(report.trim())
+
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string }): string[] {
+  if (opts.final && isTrivialReport(report)) return []
+  const explainFile = join(ws, 'explain.md')
+  return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
+    ...opts,
+    // explain.md may be deleted by the trim, after the check has already run.
+    explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
+  })
+}
+
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
   if (positionals.length !== 1) {
@@ -171,15 +194,15 @@ export function main({ positionals, values }: Args): void {
     console.error(`no report at ${file}`)
     process.exit(2)
   }
-  const final = values.final === true
-  const explainFile = join(ws, 'explain.md')
+  const report = readFileSync(file, 'utf8')
+  const intentFile = join(ws, 'intent.md')
+  const exportFile = join(ws, 'review.json')
+  const origin = existsSync(intentFile)
+    ? pullRequestFromIntent(readFileSync(intentFile, 'utf8'))?.origin
+    : existsSync(exportFile) ? JSON.parse(readFileSync(exportFile, 'utf8')).subject?.origin : undefined
   const problems = values.trivial
-    ? readFileSync(file, 'utf8').trim() ? [] : ['report.md is empty']
-    : reportProblems(readFileSync(file, 'utf8'), (name) => existsSync(join(ws, 'issues', name)), {
-        final,
-        // explain.md is deleted by the trim; once it's gone, the check has already run.
-        explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
-      })
+    ? report.trim() ? [] : ['report.md is empty']
+    : markdownProblems(ws, report, { final: values.final === true, origin })
   if (problems.length) {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
     process.exit(1)
