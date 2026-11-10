@@ -45,6 +45,12 @@ export const COMMANDS: Record<string, Command> = {
     options: { json: flag },
     load: async () => ({ main: (await import('./stage')).status }),
   },
+  finding: {
+    usage: 'finding add <run> --json',
+    summary: 'record a finding from JSON on stdin',
+    options: { json: flag },
+    load: () => import('./findings'),
+  },
   'revert-check': {
     usage: 'revert-check <run> | --base <rev> --head <rev> [--keep] [--database-url <url>]',
     summary: "do the PR's tests fail with its source reverted?",
