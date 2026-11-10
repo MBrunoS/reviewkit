@@ -1,0 +1,136 @@
+/**
+ * Move a review run through its stages, and show where runs stand.
+ *
+ *   reviewkit stage begin <run> <stage>                → refuses a step out of order
+ *   reviewkit stage done|fail <run> <stage>
+ *   reviewkit stage skip <run> <stage>… --reason <why>
+ *   reviewkit next <run> [--json]                      → the stages that can begin now, or "done"
+ *   reviewkit status <pr|run> [--json]                 → a PR's runs and their stages
+ *
+ * The rules live in runs.ts, and the records in state.ts. `stage done` needs
+ * the stage's file (plan.md, audit.md…) in the run's workspace, and records
+ * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
+ * session logs to split a review's tokens by stage.
+ */
+import { execFileSync } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { usageError, type Args } from './args'
+import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
+import { dbPath, getRun, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
+
+const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
+
+const repoRoot = () => execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
+
+/** Open the database and find a run by id, or exit with why not. */
+export function openRun(id: string): { db: Db; run: Run; root: string } {
+  if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1; \`reviewkit status <pr>\` lists them`)
+  const root = repoRoot()
+  const db = openDb(dbPath(root))
+  const run = getRun(db, id)
+  if (!run) {
+    console.error(`reviewkit: no run ${id} in this repository. \`reviewkit status ${parseRunId(id)!.pr}\` lists that PR's runs`)
+    process.exit(1)
+  }
+  return { db, run, root }
+}
+
+function refuse(why: string): never {
+  console.error(`reviewkit stage refused: ${why}`)
+  process.exit(1)
+}
+
+export function main({ positionals, values }: Args): void {
+  const [action, id, ...names] = positionals
+  const reason = typeof values.reason === 'string' ? values.reason.trim() : undefined
+  const usage = 'usage: reviewkit stage begin|done|fail <run> <stage>, or reviewkit stage skip <run> <stage>… --reason <why>'
+  if (!ACTIONS.includes(action as StageAction) || !id || !names.length) usageError(usage)
+  if (action !== 'skip' && names.length !== 1) usageError(usage)
+  if (action === 'skip' && !reason) usageError('reviewkit stage skip needs --reason: the report\'s "Skipped:" line gives it')
+  const bad = names.find((n) => !isStage(n))
+  if (bad !== undefined) usageError(`not a stage: ${bad}. The stages: plan, explain, audit, execute, nearby, report, handoff, finish`)
+  const stages = names as Stage[]
+
+  const { db, run, root } = openRun(id)
+  const ws = join(run.root, run.workspace)
+  if (action === 'done') {
+    const file = OUTPUT[stages[0]]
+    if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
+      refuse(`${stages[0]} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
+    }
+  }
+  let after = run
+  for (const stage of stages) {
+    try {
+      after = stageStep(db, id, action as StageAction, stage, reason)
+    } catch (error) {
+      if (error instanceof Refused) refuse(error.message)
+      throw error
+    }
+  }
+  if (action === 'done' && OUTPUT[stages[0]]) recordArtifacts(db, run, [OUTPUT[stages[0]]!])
+  if (action === 'done' && stages[0] === 'finish') recordArtifacts(db, run, Object.values(OUTPUT))
+
+  const next = nextStages(after.state, stagesOf(db, id))
+  const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
+  const what = action === 'begin' ? `${stages[0]} stage` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
+  console.log(`PR #${run.pr}: ${what} (run ${id}; ${then})`)
+}
+
+const AFTER_WORD: Record<StageAction, string> = { begin: 'begun', done: 'done', fail: 'failed', skip: 'skipped' }
+
+export function next({ positionals, values }: Args): void {
+  if (positionals.length !== 1) usageError('usage: reviewkit next <run> [--json]')
+  const { db, run } = openRun(positionals[0])
+  const result = nextStages(run.state, stagesOf(db, run.id))
+  if (values.json) {
+    console.log(JSON.stringify({ run: run.id, state: run.state, ...result }, null, 2))
+    return
+  }
+  if (run.state !== 'active') console.log(`run ${run.id} is ${run.state}`)
+  else if (result.done) console.log('done')
+  else if (!result.ready.length) console.log(`wait for ${result.running.join(', ')}`)
+  else console.log(`${result.ready.join(', ')}${result.running.length ? ` (running: ${result.running.join(', ')})` : ''}`)
+}
+
+/** A PR's runs, newest first. Stale: an active run that a newer run of the PR has overtaken. */
+export function status({ positionals, values }: Args): void {
+  const target = positionals[0]
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError('usage: reviewkit status <pr|run> [--json]')
+  const root = repoRoot()
+  const db = openDb(dbPath(root))
+  const pr = parseRunId(target)?.pr ?? Number(target)
+  const all = runsOf(db, pr)
+  const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all
+  const rows = runs.map((run) => {
+    const stages = stagesOf(db, run.id)
+    const newest = all[0].id === run.id
+    return {
+      run: run.id,
+      state: run.state === 'active' && !newest ? 'stale' : run.state,
+      head: run.head,
+      base: run.base,
+      level: run.level,
+      incremental: run.incremental,
+      previous: run.previous,
+      workspace: workspaceFrom(run, root),
+      createdAt: run.createdAt,
+      next: nextStages(run.state, stages),
+      stages: stages.map(({ stage, state, reason }) => ({ stage, state, ...(reason ? { reason } : {}) })),
+    }
+  })
+  if (values.json) {
+    console.log(JSON.stringify({ pr, runs: rows }, null, 2))
+    return
+  }
+  if (!rows.length) {
+    console.log(`no review runs of PR #${pr} here`)
+    return
+  }
+  for (const r of rows) {
+    const next = r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
+    console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}`)
+    console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}`).join(' · ')}`)
+  }
+}

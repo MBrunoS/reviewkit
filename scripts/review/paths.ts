@@ -1,4 +1,4 @@
-// Path classification shared by the PR review tooling (`context.ts`,
+// Path classification shared by the PR review tooling (`run-start.ts`,
 // `revert-check.ts`). Pure — no git, no fs — so it's unit-tested directly
 // (tests/unit/review/paths.test.ts).
 //

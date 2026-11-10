@@ -1,0 +1,196 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  deletePrs,
+  getRun,
+  lastFinished,
+  openDb,
+  recordUsage,
+  Refused,
+  runsOf,
+  stagesOf,
+  stageStep,
+  startRun,
+  usageHistory,
+  type Db,
+  type StartRun,
+} from '../../../scripts/review/state'
+
+let dir: string
+let path: string
+let db: Db
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'reviewkit-state-'))
+  path = join(dir, 'state.db')
+  db = openDb(path)
+})
+afterEach(() => {
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const start = (over: Partial<StartRun> = {}): StartRun => ({
+  pr: 42,
+  root: '/repo',
+  base: 'b'.repeat(40),
+  mergeBase: 'b'.repeat(40),
+  head: 'h'.repeat(40),
+  level: 'standard',
+  incremental: false,
+  previous: null,
+  skip: {},
+  ...over,
+})
+
+const started = (result: ReturnType<typeof startRun>) => {
+  if (!('started' in result)) throw new Error(`expected a new run, got active ${result.active.id}`)
+  return result.started
+}
+
+function finish(id: string) {
+  for (const stage of ['plan', 'explain', 'audit'] as const) {
+    stageStep(db, id, 'begin', stage)
+    stageStep(db, id, 'done', stage)
+  }
+  stageStep(db, id, 'skip', 'execute', 'off')
+  stageStep(db, id, 'skip', 'nearby', 'off')
+  for (const stage of ['report'] as const) {
+    stageStep(db, id, 'begin', stage)
+    stageStep(db, id, 'done', stage)
+  }
+  stageStep(db, id, 'skip', 'handoff', 'off')
+  stageStep(db, id, 'begin', 'finish')
+  return stageStep(db, id, 'done', 'finish')
+}
+
+describe('runs', () => {
+  it('numbers runs per PR and gives each its own workspace', () => {
+    const a = started(startRun(db, start()))
+    const b = started(startRun(db, start({ head: 'i'.repeat(40) })))
+    const other = started(startRun(db, start({ pr: 7 })))
+    expect([a.id, b.id, other.id]).toEqual(['42-1', '42-2', '7-1'])
+    expect([a.workspace, b.workspace]).toEqual(['.review/pr-42/runs/1', '.review/pr-42/runs/2'])
+    expect(runsOf(db, 42).map((r) => r.id)).toEqual(['42-2', '42-1'])
+  })
+
+  it('records the stages it skips up front, with their reasons', () => {
+    const run = started(startRun(db, start({ skip: { nearby: 'Quick', execute: 'Quick' } })))
+    const stages = stagesOf(db, run.id)
+    expect(stages.find((s) => s.stage === 'nearby')).toMatchObject({ state: 'skipped', reason: 'Quick' })
+    expect(stages.find((s) => s.stage === 'plan')).toMatchObject({ state: 'pending' })
+  })
+
+  it('returns the active run for the same PR, base and head instead of starting another', () => {
+    const first = started(startRun(db, start()))
+    expect(startRun(db, start())).toEqual({ active: first })
+  })
+
+  it('abandons the active run when asked to replace it', () => {
+    const first = started(startRun(db, start()))
+    const second = started(startRun(db, start(), { replace: true }))
+    expect(second.id).toBe('42-2')
+    expect(getRun(db, first.id)?.state).toBe('abandoned')
+    expect(() => stageStep(db, first.id, 'begin', 'plan')).toThrow(/replaced/)
+  })
+
+  it('starts a new run of the same head once the earlier one finished', () => {
+    const first = started(startRun(db, start()))
+    expect(finish(first.id).state).toBe('finished')
+    expect(started(startRun(db, start())).id).toBe('42-2')
+    expect(lastFinished(db, 42)?.id).toBe('42-1')
+  })
+
+  it('keeps the first reason when a skipped stage is skipped again', () => {
+    const run = started(startRun(db, start({ skip: { nearby: 'Quick' } })))
+    stageStep(db, run.id, 'skip', 'nearby', 'trivial')
+    expect(stagesOf(db, run.id).find((s) => s.stage === 'nearby')).toMatchObject({ state: 'skipped', reason: 'Quick' })
+  })
+
+  it('refuses a stage step out of order, and leaves the stage as it was', () => {
+    const run = started(startRun(db, start()))
+    expect(() => stageStep(db, run.id, 'begin', 'audit')).toThrow(Refused)
+    expect(stagesOf(db, run.id).find((s) => s.stage === 'audit')?.state).toBe('pending')
+    expect(() => stageStep(db, '42-9', 'begin', 'plan')).toThrow(/no run 42-9/)
+  })
+})
+
+describe('two sessions on one database', () => {
+  it("can't both start a run for the same PR and head", () => {
+    const other = openDb(path)
+    try {
+      const mine = startRun(db, start())
+      const theirs = startRun(other, start())
+      expect('started' in mine).toBe(true)
+      expect(theirs).toEqual({ active: started(mine) })
+      expect(runsOf(db, 42)).toHaveLength(1)
+    } finally {
+      other.close()
+    }
+  })
+
+  it('see each other’s stage steps, so neither overwrites the other', () => {
+    const other = openDb(path)
+    try {
+      const run = started(startRun(db, start()))
+      stageStep(db, run.id, 'begin', 'explain')
+      expect(() => stageStep(other, run.id, 'begin', 'explain')).toThrow(/already running/)
+      stageStep(other, run.id, 'begin', 'plan')
+      expect(stagesOf(db, run.id).filter((s) => s.state === 'running').map((s) => s.stage)).toEqual(['plan', 'explain'])
+    } finally {
+      other.close()
+    }
+  })
+})
+
+describe('usage and deletion', () => {
+  it('compares against the newest finished review of each other PR', () => {
+    const older = started(startRun(db, start({ pr: 1 })))
+    recordUsage(db, older.id, { level: 'standard', diffBytes: 100, inputTokens: 1000 })
+    finish(older.id)
+    const newer = started(startRun(db, start({ pr: 1, head: 'i'.repeat(40) })))
+    recordUsage(db, newer.id, { level: 'standard', diffBytes: 200, inputTokens: 2000 })
+    finish(newer.id)
+    const unfinished = started(startRun(db, start({ pr: 2 })))
+    recordUsage(db, unfinished.id, { level: 'deep', diffBytes: 5, inputTokens: 5 })
+    const own = started(startRun(db, start({ pr: 3 })))
+    recordUsage(db, own.id, { level: 'quick', diffBytes: 5, inputTokens: 5 })
+    finish(own.id)
+    expect(usageHistory(db, 3)).toEqual([{ level: 'standard', diffBytes: 200, inputTokens: 2000 }])
+  })
+
+  it('deletes a PR with its stages and usage', () => {
+    const run = started(startRun(db, start()))
+    stageStep(db, run.id, 'begin', 'plan')
+    recordUsage(db, run.id, { level: 'standard', diffBytes: 1, inputTokens: 1 })
+    started(startRun(db, start({ pr: 7 })))
+    expect(deletePrs(db, '/repo', [42])).toBe(1)
+    expect(runsOf(db, 42)).toEqual([])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM stages WHERE run = ?').get(run.id)).toEqual({ n: 0 })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM usage').get()).toEqual({ n: 0 })
+    expect(runsOf(db, 7)).toHaveLength(1)
+  })
+})
+
+describe('two processes racing to start a run', () => {
+  it('start exactly one run between them', async () => {
+    const { spawn } = await import('node:child_process')
+    const tsx = join(__dirname, '..', '..', '..', 'node_modules', '.bin', 'tsx')
+    const state = join(__dirname, '..', '..', '..', 'scripts', 'review', 'state.ts')
+    const script = `
+      import { openDb, startRun } from ${JSON.stringify(state)}
+      const db = openDb(${JSON.stringify(path)})
+      const r = startRun(db, { pr: 42, root: '/repo', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
+      console.log('started' in r ? 'started ' + r.started.id : 'active ' + r.active.id)`
+    const race = () =>
+      new Promise<string>((resolve, reject) => {
+        const child = spawn(tsx, ['--eval', script], { stdio: ['ignore', 'pipe', 'inherit'] })
+        let out = ''
+        child.stdout.on('data', (d) => (out += d))
+        child.on('close', (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`exit ${code}`))))
+      })
+    const results = (await Promise.all([race(), race(), race()])).sort()
+    expect(results).toEqual(['active 42-1', 'active 42-1', 'started 42-1'])
+    expect(runsOf(db, 42)).toHaveLength(1)
+  }, 30000)
+})

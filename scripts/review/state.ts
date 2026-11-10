@@ -1,0 +1,335 @@
+/**
+ * ReviewKit's own records: review runs, their stages, the files they wrote, and
+ * what each review cost. One SQLite file per repository, shared by all its
+ * worktrees: `<git common dir>/reviewkit/state.db`. Nothing tracked changes.
+ *
+ * Internal: the schema can change between versions. Only `review.json` (the
+ * review spec, #1) is a contract for other tools.
+ *
+ * `node:sqlite` is loaded when a database opens, not at import, so commands
+ * that never touch it don't load it.
+ */
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import type { UsageSample } from './depth'
+import {
+  AFTER,
+  refusal,
+  runId,
+  STAGES,
+  workspaceOf,
+  type RunState,
+  type Stage,
+  type StageAction,
+  type StageRow,
+  type StageState,
+} from './runs'
+
+export type Db = DatabaseSync
+
+const SCHEMA_VERSION = 1
+const SCHEMA = `
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY,
+  pr INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  root TEXT NOT NULL,
+  base TEXT NOT NULL,
+  merge_base TEXT NOT NULL,
+  head TEXT NOT NULL,
+  level TEXT NOT NULL,
+  incremental INTEGER NOT NULL,
+  previous TEXT,
+  state TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  UNIQUE (pr, seq)
+);
+CREATE UNIQUE INDEX one_active_run ON runs (pr, base, head) WHERE state = 'active';
+CREATE TABLE stages (
+  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  state TEXT NOT NULL,
+  reason TEXT,
+  started_at TEXT,
+  ended_at TEXT,
+  PRIMARY KEY (run, stage)
+);
+CREATE TABLE artifacts (
+  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  PRIMARY KEY (run, path)
+);
+CREATE TABLE usage (
+  run TEXT PRIMARY KEY REFERENCES runs (id) ON DELETE CASCADE,
+  level TEXT NOT NULL,
+  diff_bytes INTEGER NOT NULL,
+  input_tokens INTEGER NOT NULL
+);
+`
+
+/** The database for the repository at `root`. `REVIEWKIT_STATE_DB` overrides it, for tests. */
+export function dbPath(root: string): string {
+  if (process.env.REVIEWKIT_STATE_DB) return process.env.REVIEWKIT_STATE_DB
+  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()
+  return join(common, 'reviewkit', 'state.db')
+}
+
+export function openDb(path: string): Db {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
+  mkdirSync(dirname(path), { recursive: true })
+  const db = new DatabaseSync(path)
+  // A subagent and the coordinator write at the same time: wait for the lock instead of failing.
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+  const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
+  if (version === 0) {
+    transaction(db, () => {
+      // Another process may have created it while we waited for the lock.
+      const again = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+      if (again === 0) db.exec(`${SCHEMA}\nPRAGMA user_version = ${SCHEMA_VERSION};`)
+    })
+  } else if (version > SCHEMA_VERSION) {
+    throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`)
+  }
+  return db
+}
+
+/** Run `fn` holding the write lock, so a check and the write it guards can't interleave with another session. */
+export function transaction<T>(db: Db, fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = fn()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+const now = () => new Date().toISOString()
+
+export interface Run {
+  id: string
+  pr: number
+  seq: number
+  /** The worktree the run was started in: its workspace is under it. */
+  root: string
+  base: string
+  mergeBase: string
+  head: string
+  level: string
+  incremental: boolean
+  previous: string | null
+  state: RunState
+  createdAt: string
+  finishedAt: string | null
+  /** The run's folder, relative to `root`. */
+  workspace: string
+}
+
+interface RunRow {
+  id: string
+  pr: number
+  seq: number
+  root: string
+  base: string
+  merge_base: string
+  head: string
+  level: string
+  incremental: number
+  previous: string | null
+  state: RunState
+  created_at: string
+  finished_at: string | null
+}
+
+const toRun = (r: RunRow): Run => ({
+  id: r.id,
+  pr: r.pr,
+  seq: r.seq,
+  root: r.root,
+  base: r.base,
+  mergeBase: r.merge_base,
+  head: r.head,
+  level: r.level,
+  incremental: r.incremental === 1,
+  previous: r.previous,
+  state: r.state,
+  createdAt: r.created_at,
+  finishedAt: r.finished_at,
+  workspace: workspaceOf(r.pr, r.seq),
+})
+
+export function getRun(db: Db, id: string): Run | undefined {
+  const row = db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as RunRow | undefined
+  return row && toRun(row)
+}
+
+/** A PR's runs, newest first. */
+export function runsOf(db: Db, pr: number): Run[] {
+  return (db.prepare('SELECT * FROM runs WHERE pr = ? ORDER BY seq DESC').all(pr) as unknown as RunRow[]).map(toRun)
+}
+
+export function stagesOf(db: Db, id: string): (StageRow & { startedAt: string | null; endedAt: string | null })[] {
+  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at FROM stages WHERE run = ?').all(id) as unknown as {
+    stage: Stage
+    state: StageState
+    reason: string | null
+    started_at: string | null
+    ended_at: string | null
+  }[]
+  return STAGES.map((stage) => {
+    const r = rows.find((row) => row.stage === stage)
+    return { stage, state: r?.state ?? 'pending', reason: r?.reason ?? null, startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null }
+  })
+}
+
+export interface StartRun {
+  pr: number
+  root: string
+  base: string
+  mergeBase: string
+  head: string
+  level: string
+  incremental: boolean
+  previous: string | null
+  /** Stages this run won't do, decided up front from the level and the reviewer's settings. */
+  skip: Partial<Record<Stage, string>>
+}
+
+export type StartResult = { started: Run } | { active: Run }
+
+/**
+ * Start a run, unless one is already active for this PR, base and head: then
+ * return it untouched. `replace` abandons that run first (its session is gone).
+ * The check and the insert hold one write lock, so two sessions can't both start.
+ */
+export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = {}): StartResult {
+  return transaction(db, () => {
+    const active = db
+      .prepare("SELECT * FROM runs WHERE pr = ? AND base = ? AND head = ? AND state = 'active'")
+      .get(start.pr, start.base, start.head) as RunRow | undefined
+    if (active && !opts.replace) return { active: toRun(active) }
+    if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ?").run(now(), active.id)
+    const { seq } = db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM runs WHERE pr = ?').get(start.pr) as { seq: number }
+    const id = runId(start.pr, seq)
+    db.prepare(
+      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)",
+    ).run(id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now())
+    for (const [stage, reason] of Object.entries(start.skip)) {
+      db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(id, stage, reason ?? null, now())
+    }
+    return { started: getRun(db, id)! }
+  })
+}
+
+/** Mark a run that failed to build its workspace, so it doesn't hold the lock on its head. */
+export function abandonRun(db: Db, id: string): void {
+  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ? AND state = 'active'").run(now(), id)
+}
+
+export class Refused extends Error {}
+
+/**
+ * Apply one stage step. Throws `Refused` with the reason when the step isn't
+ * allowed (see runs.ts). Finishing the `finish` stage finishes the run.
+ */
+export function stageStep(db: Db, id: string, action: StageAction, stage: Stage, reason?: string): Run {
+  return transaction(db, () => {
+    const run = getRun(db, id)
+    if (!run) throw new Refused(`no run ${id}. \`reviewkit status <pr>\` lists a PR's runs`)
+    const stages = stagesOf(db, id)
+    const why = refusal(run.state, stages, action, stage)
+    if (why) throw new Refused(why)
+    if (action === 'skip' && stages.find((s) => s.stage === stage)?.state === 'skipped') return run // keeps its first reason
+    const state = AFTER[action]
+    const at = now()
+    db.prepare(
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
+         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at`,
+    ).run(id, stage, state, reason ?? null, action === 'begin' ? at : null, action === 'begin' ? null : at)
+    if (action === 'done' && stage === 'finish') {
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ?").run(at, id)
+    }
+    return getRun(db, id)!
+  })
+}
+
+const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
+
+/** Record the hash of files in a run's workspace (paths relative to it), replacing earlier records of the same file. */
+export function recordArtifacts(db: Db, run: Run, files: string[]): void {
+  const ws = join(run.root, run.workspace)
+  for (const file of files) {
+    const path = join(ws, file)
+    if (!existsSync(path)) continue
+    db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256').run(
+      run.id,
+      file,
+      sha256(path),
+    )
+  }
+}
+
+export function artifactsOf(db: Db, id: string): { path: string; sha256: string }[] {
+  return db.prepare('SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path').all(id) as unknown as { path: string; sha256: string }[]
+}
+
+/**
+ * The finished run a `--since-last` run builds on: the PR's newest finished
+ * run. The caller checks that its merge base still matches and its head is an
+ * ancestor of the new head.
+ */
+export function lastFinished(db: Db, pr: number): Run | undefined {
+  const row = db.prepare("SELECT * FROM runs WHERE pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(pr) as RunRow | undefined
+  return row && toRun(row)
+}
+
+export function recordUsage(db: Db, id: string, sample: UsageSample): void {
+  db.prepare(
+    'INSERT INTO usage (run, level, diff_bytes, input_tokens) VALUES (?, ?, ?, ?) ON CONFLICT (run) DO UPDATE SET level = excluded.level, diff_bytes = excluded.diff_bytes, input_tokens = excluded.input_tokens',
+  ).run(id, sample.level, sample.diffBytes, sample.inputTokens)
+}
+
+export function usageOf(db: Db, id: string): UsageSample | undefined {
+  const row = db.prepare('SELECT level, diff_bytes, input_tokens FROM usage WHERE run = ?').get(id) as
+    | { level: UsageSample['level']; diff_bytes: number; input_tokens: number }
+    | undefined
+  return row && { level: row.level, diffBytes: row.diff_bytes, inputTokens: row.input_tokens }
+}
+
+/** The cost of past reviews here: one sample per PR, from its newest finished run that recorded one. `except` leaves a PR out. */
+export function usageHistory(db: Db, except?: number): UsageSample[] {
+  const rows = db
+    .prepare(
+      `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.id = u.run
+       WHERE r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
+         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.id WHERE r2.pr = r.pr AND r2.state = 'finished')`,
+    )
+    .all(except ?? null) as unknown as { level: UsageSample['level']; diff_bytes: number; input_tokens: number }[]
+  return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }))
+}
+
+/** Delete the records of these PRs' runs in the worktree at `root`, with their stages, files and usage. Returns how many runs went. */
+export function deletePrs(db: Db, root: string, prs: number[]): number {
+  if (!prs.length) return 0
+  return transaction(db, () => {
+    let n = 0
+    for (const pr of prs) n += Number(db.prepare('DELETE FROM runs WHERE pr = ? AND root = ?').run(pr, root).changes)
+    return n
+  })
+}
+
+/** Every PR with a run recorded in the worktree at `root`. */
+export function recordedPrs(db: Db, root: string): number[] {
+  return (db.prepare('SELECT DISTINCT pr FROM runs WHERE root = ? ORDER BY pr').all(root) as unknown as { pr: number }[]).map((r) => r.pr)
+}
+
+/** Where a run's files are, as the current worktree should name them: relative when it's this worktree, else absolute. */
+export const workspaceFrom = (run: Run, root: string) => (run.root === root ? run.workspace : join(run.root, run.workspace))

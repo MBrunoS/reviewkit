@@ -24,11 +24,11 @@ Everything lands in one short report for the reviewer, who decides.
 
 **Phase B** merges your results. After a hand-off, record them in the checklist and run `/review-pr <N> --finish` in a fresh session to avoid reloading Phase A context. You can also say "done" in the current session. It writes the final report and cleans up. Without anything to hand off, Phase B follows Phase A straight away.
 
-Everything Phase B needs is on disk in `.review/pr-<N>/`, so the two phases don't have to share a session.
+Everything Phase B needs is on disk in the run's folder, `.review/pr-<N>/runs/<seq>/`, and the run's record says where it stands, so the two phases don't have to share a session.
 
 ## Review depth and budget
 
-`reviewkit context` counts separate diff locations using zero-context hunks. Pure renames and other changes without a hunk count once per file. A risk path or at least 16 locations selects Deep. Up to 3 selects Quick, and the rest select Standard. Built-in risk paths cover areas such as auth, permissions, migrations and payments. Projects can add patterns under `## Risk paths` in `.reviewkit/project.md`.
+`reviewkit run start` counts separate diff locations using zero-context hunks. Pure renames and other changes without a hunk count once per file. A risk path or at least 16 locations selects Deep. Up to 3 selects Quick, and the rest select Standard. Built-in risk paths cover areas such as auth, permissions, migrations and payments. Projects can add patterns under `## Risk paths` in `.reviewkit/project.md`.
 
 - **Quick** runs planning, explanation and audit inline and skips nearby search and execute.
 - **Standard** uses the regular workflow, with Sonnet as the default Claude explainer and GPT-6 Luna as the default Codex explainer.
@@ -38,7 +38,7 @@ Use `--quick` or `--deep` to override the route. Before starting, the coordinato
 
 Use `/review-pr N --since-last` after new commits land. It reviews from the last completed head and updates the findings in the saved report. It falls back to a full review when the previous head isn't an ancestor or the merge base changed.
 
-To measure the impact, save `reviewkit usage N --json` after each run. Compare the same PR and head under Quick and Standard and check the findings for missed coverage. For model changes, hold the level constant and compare the explain row and total input. For a fresh-session finish, compare the finish row and cache-read share. For incremental runs, compare the same new head with and without `--since-last`.
+To measure the impact, save `reviewkit usage <run> --json` after each run. Compare the same PR and head under Quick and Standard and check the findings for missed coverage. For model changes, hold the level constant and compare the explain row and total input. For a fresh-session finish, compare the finish row and cache-read share. For incremental runs, compare the same new head with and without `--since-last`.
 
 ## The flow
 
@@ -59,7 +59,7 @@ Which optional stages run, and whether subagents are used, comes from your setti
 
 | Stage | Question it answers | Reads | Writes |
 | --- | --- | --- | --- |
-| Context (`reviewkit context`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `meta.json` |
+| Start the run (`reviewkit run start`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `meta.json` |
 | Plan (`review-plan`) | What should be tested? | intent, source diff, signals, non-test source | `plan.md` |
 | Explain (`review-explain`) | What does each part of the diff do, why, and what did the PR remove? | intent, source diff, signals, source at head and base | `explain.md` |
 | Nearby (`review-nearby`) | Which bugs near the change are older than it, and are they filed? | the plan's and explainer's leads, source at the merge base, GitHub issues | `nearby.md`, `issues/*.md` drafts |
@@ -67,7 +67,7 @@ Which optional stages run, and whether subagents are used, comes from your setti
 | Execute (`review-execute`) | For high-risk cases no test proves: what does the real API answer? | audit | `execute.md`, `probes/` |
 | Hand-off (`review-handoff`) | What can only a person check, and how do they check it quickly? | draft report, audit, execute | `checklist.md` |
 
-- **Context** is a script, not an agent. It splits the diff mechanically: the planner gets `source.diff`, and `tests.diff` is kept for the auditor. Generated files (lockfiles, snapshots) are left out of both. What counts as a test or generated file: `configuration.md`, "Path kinds".
+- **Starting the run** is a script, not an agent. It splits the diff mechanically: the planner gets `source.diff`, and `tests.diff` is kept for the auditor. Generated files (lockfiles, snapshots) are left out of both. What counts as a test or generated file: `configuration.md`, "Path kinds".
 - **`signals.md`** lists facts pulled from the diff:
   - new and removed env vars;
   - removed export and route candidates;

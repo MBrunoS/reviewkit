@@ -426,3 +426,64 @@ describe('findLogs', () => {
     expect(claudeLogCwd('{"type":"summary"}')).toBeNull()
   })
 })
+
+describe('the run commands (reviewkit run start, stage begin N-<seq>)', () => {
+  it('reads stages from stage begin, not from done or skip, and stops at the trim', () => {
+    const streams = parseClaudeLog(jsonl([
+      prompt('/review-pr 7'),
+      reply('reviewkit run start 7', { in: 1 }),
+      reply('reviewkit stage begin 7-2 plan', { in: 2 }),
+      reply('reviewkit stage done 7-2 plan', { in: 3 }),
+      reply('reviewkit stage begin 7-2 explain', { in: 4 }),
+      reply('reviewkit stage skip 7-2 nearby execute --reason Quick', { in: 5 }),
+      reply('reviewkit stage begin 7-2 audit', { in: 6 }),
+      reply('reviewkit stage begin 7-2 report', { in: 7 }),
+      reply('reviewkit check-report 7-2', { in: 8 }),
+      reply('reviewkit stage begin 7-2 finish', { in: 9 }),
+      reply('reviewkit check-report 7-2 --final', { in: 10 }),
+      reply('reviewkit cleanup --trim 7-2 --keep-review', { in: 11 }),
+      reply(null, { in: 12 }), // the reply with the report still counts
+      prompt('thanks'),
+      reply(null, { in: 500 }),
+    ]), 'runs.jsonl')
+    expect(inputByStage(summarize(streams, 7)!.rows)).toEqual({
+      setup: 1, plan: 2 + 3, explain: 4 + 5, audit: 6, report: 7 + 8, finish: 9 + 10 + 11 + 12,
+    })
+    expect(stageMarker('reviewkit stage begin 7-2 audit', 7)).toBe('audit')
+    expect(stageMarker('reviewkit stage begin 70-2 audit', 7)).toBeNull()
+    expect(stageMarker('reviewkit stage done 7-2 audit', 7)).toBeNull()
+    expect(stageMarker('reviewkit cleanup --trim 7-2', 7)).toBe('finish')
+  })
+
+  it('starts at the run that built the workspace, not at a refused start or a --join, and counts the joining session', () => {
+    const review = parseClaudeLog(jsonl([prompt('/review-pr 7'), reply('reviewkit run start 7', { in: 100 }), reply('cat .review/pr-7/runs/1/plan.md', { in: 100 })]), 'review.jsonl')
+    const refused = reply('reviewkit run start 7', { in: 10 })
+    const second = parseClaudeLog(jsonl([prompt('/review-pr 7'), refused, reply('reviewkit run start 7 --join', { in: 20 }), reply('reviewkit stage begin 7-1 audit', { in: 30 })]), 'second.jsonl')
+    const call = second[0].events.find((e) => e.kind === 'call' && e.text.includes('run start 7"'))
+    if (call?.kind === 'call') call.result = 'reviewkit run refused: run 7-1 is already reviewing this head'
+    const joined = second[0].events.find((e) => e.kind === 'call' && e.text.includes('--join'))
+    if (joined?.kind === 'call') joined.result = 'PR #7 → joined run 7-1, workspace .review/pr-7/runs/1'
+    const s = summarize([...review, ...second], 7)!
+    // The joining session counts from the prompt that led to its join, so its refused try counts too.
+    expect(s.total.tokens.input).toBe(100 + 100 + 10 + 20 + 30)
+    expect(s.sessions.claude).toBe(2)
+  })
+
+  it('stops at a run start for another PR', () => {
+    const streams = parseClaudeLog(jsonl([
+      prompt('/review-pr 7'), reply('reviewkit run start 7', { in: 1 }), prompt('now 8'), reply('reviewkit run start 8', { in: 500 }),
+    ]), 'two.jsonl')
+    expect(summarize(streams, 7)!.total.tokens.input).toBe(1)
+  })
+
+  it("measures an older run from its own start, not a newer run's", () => {
+    const first = reply('reviewkit run start 7', { in: 1 })
+    const created = new Date(Date.parse(first.timestamp) + 500).toISOString() // the run is recorded just after its call
+    const streams = parseClaudeLog(jsonl([
+      prompt('/review-pr 7'), first, reply('cat .review/pr-7/runs/1/plan.md', { in: 2 }),
+      prompt('/review-pr 7 again'), reply('reviewkit run start 7', { in: 500 }),
+    ]), 'two-runs.jsonl')
+    expect(summarize(streams, 7, created)!.total.tokens.input).toBe(1 + 2)
+    expect(summarize(streams, 7)!.total.tokens.input).toBe(500)
+  })
+})

@@ -35,54 +35,90 @@ Skills and agents refer to scripts as `reviewkit <command>`, and to each other a
 
 | Command | Script | What it does |
 | --- | --- | --- |
-| `reviewkit context <N> [--quick\|--deep] [--since-last]` | `context.ts` | Fetches the PR into `refs/review/pr-<N>` and writes the workspace's inputs. Removes the workspaces of closed PRs |
-| `reviewkit revert-check <N>` | `revert-check.ts` | The revert check (`revert-check.md`) |
-| `reviewkit check-report <N> [--final\|--trivial\|--head]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
+| `reviewkit run start <N> [--quick\|--deep] [--since-last] [--join\|--replace]` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Removes the workspaces and runs of closed PRs |
+| `reviewkit next <run> [--json]` | `stage.ts` | The stages that can begin now, or `done` |
+| `reviewkit stage begin\|done\|fail <run> <stage>`, `stage skip <run> <stage>… --reason <why>` | `stage.ts` | Moves a run through its stages. Refuses a step out of order, or on a finished or replaced run |
+| `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs and their stages: active, stale, finished, abandoned |
+| `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
+| `reviewkit check-report <run> [--final\|--trivial]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
 | `reviewkit settings` | `settings.ts` | Prints which optional stages run here |
 | `reviewkit check-config` | `check-config.ts` | Validates a project config |
-| `reviewkit usage <N> [--line\|--json]` | `usage.ts` | Tokens the latest review of a PR used, per stage and model, from Claude Code's and Codex's session logs (`the-report.md`, "What a review costs") |
-| `reviewkit cleanup [<N>…] [--trim] [--all] [--dry-run]` | `cleanup.ts` | Removes review workspaces, refs, local apps and temp worktrees |
-| `reviewkit purge [--dry-run]` | `purge.ts` | Removes everything ReviewKit ever created for this repository, local apps included |
-| `reviewkit root` | (in `bin/reviewkit`) | Prints where ReviewKit is installed |
+| `reviewkit usage <run\|N> [--line\|--json] [--record]` | `usage.ts` | Tokens a review run used, per stage and model, from Claude Code's and Codex's session logs (`the-report.md`, "What a review costs"). `--record` saves the total as the run's cost |
+| `reviewkit cleanup [<N>…] [--all] [--dry-run]`, `cleanup --trim <run> [--keep-review\|--keep-audit [--keep-execute]]` | `cleanup.ts` | Removes PRs' workspaces, refs, recorded runs, local apps and temp worktrees; `--trim` trims one run's folder |
+| `reviewkit purge [--dry-run]` | `purge.ts` | Removes everything ReviewKit ever created for this repository: local apps, workspaces, refs and the state database |
+| `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
+| `reviewkit help [<command>]` | `cli.ts` | Lists the commands, or one command's options |
 
 Library modules, without a command:
 - `paths.ts` classifies a path into its kind.
 - `signals.ts` pulls facts out of a diff.
 - `config.ts` reads `.reviewkit/config.json`.
+- `runs.ts` is the run model: the stages, what each needs first, and which steps are allowed. Pure.
+- `state.ts` keeps the records, in SQLite (below).
 
 The modules that decide things are pure (data in, data out), so they're unit-tested directly.
 
 ### How a command runs
 
-- `bin/reviewkit` answers `help`, `root` and `stage` itself, in bash. Every other command goes to `node dist/reviewkit.mjs <command> …`.
+- `bin/reviewkit` only finds the clone and runs `node dist/reviewkit.mjs "$@"`. Every command, `help`, `root` and `stage` included, lives in Node.
 - `dist/reviewkit.mjs` is `scripts/review/cli.ts` bundled with esbuild, and only Node's built-in modules stay outside it. It's committed, so the clone needs no `node_modules` or `tsx` to run a review. Only the installer still does.
-- `cli.ts` imports only the command it runs. esbuild delays each dynamically imported module's top-level code until that import, so `context`, `purge` and `revert-check` stay plain top-level scripts. The other commands export `main()`.
-- **No `import.meta.url` entry checks.** In one bundle every module has the same `import.meta.url`, so such a check is true for all of them: `cleanup`'s command would run inside `context`. A command module exports `main()` instead.
+- **One table of commands.** `COMMANDS` in `cli.ts` holds each command's usage line, summary and options. `reviewkit help` is generated from it. Flags are parsed there with `node:util` `parseArgs`, strictly, so every command refuses an unknown flag the same way, with exit code 2.
+- **Each command is a module exporting `main(args)`**, which gets its positionals and flags already parsed. `cli.ts` imports only the command it runs.
+- **No `import.meta.url` entry checks.** In one bundle every module has the same `import.meta.url`, so such a check is true for all of them, and `cleanup`'s command would run inside `run start`.
 - Bundled, a command starts in about 40 ms, against about 130 ms through `tsx` (`reviewkit settings`, measured 2026-11-10).
+
+## Review runs
+
+Each review of a PR is a **run**, recorded in a database rather than inferred from which files exist. Its id is `<N>-<seq>`, such as `42-3`: PR 42, its third run. The PR stays readable in the agents' logs, which `reviewkit usage` matches on.
+
+- **A run is keyed by PR, base and head.** `run start` records it before writing anything, and the run writes only into its own folder. A rerun for a new head starts a new run and never reads or changes an earlier run's files.
+- **One run per head at a time.** If an active run already has this PR, base and head, `run start` refuses and names it. `--join` continues that run in this session, and `--replace` abandons it when its session is gone. The check and the insert hold one write lock (`BEGIN IMMEDIATE`), and a unique index on active runs backs it up, so two sessions can't both start.
+- **Stages.** Each run has the eight stages plan, explain, audit, execute, nearby, report, handoff and finish, each `pending`, `running`, `done`, `failed` or `skipped`. `runs.ts` holds what each needs first:
+
+  | Stage | Needs done or skipped first |
+  | --- | --- |
+  | plan, explain | nothing: a background explainer starts beside the plan |
+  | audit | plan, which is written before anyone reads the PR's tests |
+  | execute | audit |
+  | nearby | audit, execute |
+  | report | plan, explain, audit, execute, nearby |
+  | handoff | report |
+  | finish | report, handoff |
+
+  `stage done` needs the stage's file (`plan.md`, `audit.md`…) in the run's folder, and records its hash. Plan, report and finish can't be skipped. `run start` skips, with their reasons, the stages the review level and the reviewer's settings turn off. Marking `finish` done finishes the run: it's frozen from then on, and a later `--since-last` run builds on it.
+- **Stale.** `status` calls an active run stale once a newer run of the PR exists. Finishing it still records the review of its own head, never of the newer one.
+
+### The database
+
+- **Where:** `<git common dir>/reviewkit/state.db`, from `git rev-parse --path-format=absolute --git-common-dir`. All worktrees share it, and nothing tracked changes. `REVIEWKIT_STATE_DB` points it elsewhere, which the tests do.
+- **Driver:** Node's built-in `node:sqlite`, which needs no flag from Node 22.13, so ReviewKit needs Node 22.13 or newer. No native build at install. It's still marked experimental, so `bin/reviewkit` hides Node's ExperimentalWarning. `state.ts` loads it with `process.getBuiltinModule` when a database opens: commands that don't use it never load it, and vitest can run it.
+- **Concurrency:** WAL mode and a 5-second busy timeout, since a background explainer and the coordinator write at the same time.
+- **Tables:** `runs` (PR, worktree, base, merge base, head, level, the run it builds on, state), `stages` (state, skip reason, start and end), `artifacts` (each recorded file's path and hash), `usage` (a finished review's level, diff size and input tokens, which later estimates compare against). Each run records the worktree it started in, since its folder is there.
+- **Internal.** The schema can change between versions (`PRAGMA user_version`). Nothing outside ReviewKit should read it: the public contract is `review.json`, the review spec (#1).
 
 ## The review workspace
 
-A review writes to `.review/pr-<N>/` in the reviewed repository. The folder is listed in that repository's `.git/info/exclude`, not its `.gitignore`, so no tracked file changes.
+Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed repository. `.review/` is listed in that repository's `.git/info/exclude`, not its `.gitignore`, so no tracked file changes.
 
 | File | Written by | Read by |
 | --- | --- | --- |
-| `meta.json` | context | everything: base and head commits, trivial flag, mobile platforms |
-| `intent.md` | context | plan, explain: the PR body (bot summaries and template comments stripped) and the linked or referenced issues |
-| `files.md` | context | plan, explain: changed files by kind, with line counts |
-| `source.diff` | context | plan, explain: everything except tests and generated files |
-| `tests.diff` | context | audit only |
-| `signals.md`, `callers.md` | context | plan, explain |
-| `plan.md` | plan | audit, nearby, report |
-| `explain.md` | explain | nearby, report, `check-report` |
+| `meta.json` | run start | everything: the run id, base and head commits, the run it builds on, trivial flag, mobile platforms |
+| `intent.md` | run start | plan, explain: the PR body (bot summaries and template comments stripped) and the linked or referenced issues |
+| `files.md` | run start | plan, explain: changed files by kind, with line counts |
+| `source.diff` | run start | plan, explain: everything except tests and generated files |
+| `tests.diff` | run start | audit only |
+| `signals.md`, `callers.md` | run start | plan, explain |
+| `plan.md` | plan | audit, nearby, report; the next `--since-last` run |
+| `explain.md` | explain | nearby, report, `check-report`; the next `--since-last` run |
 | `nearby.md`, `issues/*.md` | nearby | report; drafts are offered for filing |
 | `revert-check.md`, `.json` | revert check | audit |
 | `audit.md` | audit | execute, report |
 | `execute.md`, `probes/` | execute | report |
 | `checklist.md` | hand-off | Phase B |
 | `app.pids` | execute, hand-off | cleanup: the local app's processes, stopped by the trim (`running-the-app.md`) |
-| `report.md` | coordinator | you |
+| `report.md` | coordinator | you; the next `--since-last` run |
 
-At the end, the workspace keeps `report.md`, any unfiled issue drafts, and `last-review.json`. The snapshot holds the previous head and merge base, plan, explanation, findings and a usage sample when available. It's saved only when `report.md` was drafted for the head in `meta.json` (`report-head.json`, written by `check-report`). A rerun rebuilds the other inputs.
+At the end, `cleanup --trim <run> --keep-review` keeps `report.md`, `plan.md`, `explain.md` and any unfiled issue drafts: a `--since-last` run reads them from the finished run's folder as its baseline. A rerun rebuilds the other inputs. Files from before runs had their own folders (`.review/pr-<N>/*.json`, `*.md`) are never read, and go when the PR's folder is removed.
 
 ## Installer
 
@@ -120,8 +156,9 @@ Target folders and the variables that redirect them (used by the tests, and for 
 ## Cleanup
 
 Cleanup is automatic:
-- A finished review keeps `report.md`, the last-review snapshot and unfiled drafts, and stops the local app if one was started.
-- The next review in the repository removes the workspaces of closed PRs and revert-check worktrees over an hour old.
+- A finished review keeps `report.md`, `plan.md`, `explain.md` and unfiled drafts in its run's folder, and stops the local app if one was started.
+- The next review in the repository removes the workspaces and recorded runs of closed PRs, and revert-check worktrees over an hour old.
+- `reviewkit cleanup <N>` removes a PR's folder, ref and recorded runs together. `reviewkit purge` also deletes the database.
 
 To remove everything at once, in every worktree of the repository:
 

@@ -17,8 +17,9 @@ root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for tool in git gh node; do
   command -v "$tool" >/dev/null || { echo "reviewkit needs $tool on PATH"; exit 1; }
 done
-node_major="$(node -p 'process.versions.node.split(".")[0]')"
-[ "$node_major" -ge 20 ] || { echo "reviewkit needs Node 20 or newer (found $(node --version))"; exit 1; }
+# node:sqlite, which holds the review runs, needs no flag from Node 22.13.
+node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=13)?0:1)' ||
+  { echo "reviewkit needs Node 22.13 or newer (found $(node --version))"; exit 1; }
 
 if [ "${1:-}" != "--uninstall" ] || [ ! -x "$root/node_modules/.bin/tsx" ]; then
   echo "→ installing reviewkit's dependencies"
