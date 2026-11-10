@@ -279,15 +279,23 @@ function openDb(path) {
   mkdirSync2(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
-  const { user_version: version } = db.prepare("PRAGMA user_version").get();
-  if (version === 0) {
-    transaction(db, () => {
-      const again = db.prepare("PRAGMA user_version").get().user_version;
-      if (again === 0) db.exec(`${SCHEMA}
-PRAGMA user_version = ${SCHEMA_VERSION};`);
-    });
-  } else if (version > SCHEMA_VERSION) {
-    throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`);
+  const schemaVersion = () => db.prepare("PRAGMA user_version").get().user_version;
+  try {
+    const version = schemaVersion();
+    if (version > SCHEMA_VERSION) {
+      throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`);
+    }
+    if (version < SCHEMA_VERSION) {
+      transaction(db, () => {
+        for (let v = schemaVersion(); v < SCHEMA_VERSION; v++) {
+          db.exec(`${MIGRATIONS[v]}
+PRAGMA user_version = ${v + 1};`);
+        }
+      });
+    }
+  } catch (error) {
+    db.close();
+    throw error;
   }
   return db;
 }
@@ -400,13 +408,12 @@ function deletePrs(db, root, prs) {
 function recordedPrs(db, root) {
   return db.prepare("SELECT DISTINCT pr FROM runs WHERE root = ? ORDER BY pr").all(root).map((r) => r.pr);
 }
-var SCHEMA_VERSION, SCHEMA, now, toRun, Refused, sha256, workspaceFrom;
+var MIGRATIONS, SCHEMA_VERSION, now, toRun, Refused, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
     init_runs();
-    SCHEMA_VERSION = 1;
-    SCHEMA = `
+    MIGRATIONS = [`
 CREATE TABLE runs (
   id TEXT PRIMARY KEY,
   pr INTEGER NOT NULL,
@@ -445,7 +452,22 @@ CREATE TABLE usage (
   diff_bytes INTEGER NOT NULL,
   input_tokens INTEGER NOT NULL
 );
-`;
+`, `
+CREATE TABLE findings (
+  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  finding_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  risk TEXT NOT NULL,
+  path TEXT NOT NULL,
+  start_line INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  quote TEXT NOT NULL,
+  rule TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  PRIMARY KEY (run, finding_id)
+);
+`];
+    SCHEMA_VERSION = MIGRATIONS.length;
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
       id: r.id,
@@ -1374,16 +1396,106 @@ var init_stage = __esm({
   }
 });
 
+// scripts/review/findings.ts
+var findings_exports = {};
+__export(findings_exports, {
+  addFinding: () => addFinding,
+  findingsOf: () => findingsOf,
+  main: () => main5
+});
+import { randomUUID } from "node:crypto";
+import { readFileSync as readFileSync6 } from "node:fs";
+function parseFinding(input) {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new Error("expected one finding object");
+  }
+  const { category, risk, path, startLine, endLine, quote, rule, evidence, ...extra2 } = input;
+  if (Object.keys(extra2).length) throw new Error(`unknown finding field: ${Object.keys(extra2)[0]}`);
+  if (!CATEGORIES.includes(category)) throw new Error(`category must be one of ${CATEGORIES.join(", ")}`);
+  if (!RISKS.includes(risk)) throw new Error("risk must be H, M or L");
+  if (typeof path !== "string" || path.includes("\0") || path.split("/").some((part) => !part || part === "." || part === "..")) {
+    throw new Error("path must be a repository-relative file path");
+  }
+  if (typeof startLine !== "number" || typeof endLine !== "number" || !Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
+    throw new Error("line range must be positive integers with startLine <= endLine");
+  }
+  if (typeof quote !== "string" || !quote.trim() || typeof rule !== "string" || !rule.trim() || typeof evidence !== "string" || !evidence.trim()) {
+    throw new Error("quote, rule and evidence must be non-empty strings");
+  }
+  return { category, risk, path, startLine, endLine, quote, rule, evidence };
+}
+function findingsOf(db, run2) {
+  return db.prepare(
+    `SELECT finding_id AS findingId, category, risk, path, start_line AS startLine, end_line AS endLine, quote, rule, evidence
+     FROM findings WHERE run = ? ORDER BY rowid`
+  ).all(run2);
+}
+function addFinding(db, id, input) {
+  return transaction(db, () => {
+    const run2 = getRun(db, id);
+    if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; findings require an active run`);
+    const current = findingsOf(db, id);
+    const retry = current.find(
+      (f) => sameCode(f, input) && sameRange(f, input) && f.category === input.category && f.risk === input.risk && f.evidence === input.evidence
+    );
+    if (retry) return retry;
+    const baseline = run2.incremental && run2.previous ? getRun(db, run2.previous) : void 0;
+    const candidates = baseline?.state === "finished" && baseline.pr === run2.pr && baseline.seq < run2.seq ? findingsOf(db, baseline.id).filter((f) => sameCode(f, input)) : [];
+    const exact = candidates.filter((f) => sameRange(f, input));
+    const match = exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : void 0;
+    const findingId = match && !current.some((f) => f.findingId === match.findingId) ? match.findingId : randomUUID();
+    db.prepare(
+      "INSERT INTO findings (run, finding_id, category, risk, path, start_line, end_line, quote, rule, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run(id, findingId, input.category, input.risk, input.path, input.startLine, input.endLine, input.quote, input.rule, input.evidence);
+    return { findingId, ...input };
+  });
+}
+function main5({ positionals, values }) {
+  const [action, id] = positionals;
+  if (action !== "add" || positionals.length !== 2 || !values.json) {
+    usageError("usage: reviewkit finding add <run> --json (one finding on stdin)");
+  }
+  let input;
+  try {
+    input = parseFinding(JSON.parse(readFileSync6(0, "utf8")));
+  } catch (error) {
+    usageError(`reviewkit finding: ${error.message}`);
+  }
+  const { db } = openRun(id);
+  try {
+    console.log(JSON.stringify(addFinding(db, id, input)));
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    console.error(`reviewkit finding refused: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    db.close();
+  }
+}
+var CATEGORIES, RISKS, sameCode, sameRange;
+var init_findings = __esm({
+  "scripts/review/findings.ts"() {
+    "use strict";
+    init_args();
+    init_stage();
+    init_state();
+    CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
+    RISKS = ["H", "M", "L"];
+    sameCode = (a, b) => a.path === b.path && a.rule === b.rule && a.quote === b.quote;
+    sameRange = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
+  }
+});
+
 // scripts/review/revert-check.ts
 var revert_check_exports = {};
 __export(revert_check_exports, {
-  main: () => main5
+  main: () => main6
 });
 import { execFileSync as execFileSync7, spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync6, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync7, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join7 } from "node:path";
-function main5({ positionals, values }) {
+function main6({ positionals, values }) {
   const flag2 = (name) => {
     const v = values[name];
     return typeof v === "string" ? v : void 0;
@@ -1411,7 +1523,7 @@ function main5({ positionals, values }) {
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync6(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync7(metaPath, "utf8")));
   } else {
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
@@ -1505,7 +1617,7 @@ Not applicable: ${why}.
     }
     const envFile = join7(root, ".env");
     if (existsSync7(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync6(envFile, "utf8"))?.[1];
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync7(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
@@ -1552,7 +1664,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
         maxBuffer: 256 * 1024 * 1024
       });
       if (!existsSync7(out)) throw new Error(`vitest (${label}) produced no report \u2014 try --keep and run it by hand in ${wt}`);
-      const json = JSON.parse(readFileSync6(out, "utf8"));
+      const json = JSON.parse(readFileSync7(out, "utf8"));
       for (const tr of json.testResults ?? []) {
         const file = String(tr.name).slice(wt.length + 1);
         const cases = (tr.assertionResults ?? []).map((a) => ({
@@ -1705,11 +1817,11 @@ var init_revert_check = __esm({
 var check_report_exports = {};
 __export(check_report_exports, {
   REMOVED_VERDICTS: () => REMOVED_VERDICTS,
-  main: () => main6,
+  main: () => main7,
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems
 });
-import { existsSync as existsSync8, readFileSync as readFileSync7 } from "node:fs";
+import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
 import { join as join8 } from "node:path";
 function hasGithubLocations(cell) {
   const linkPattern = /\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g;
@@ -1812,7 +1924,7 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   }
   return problems;
 }
-function main6({ positionals, values }) {
+function main7({ positionals, values }) {
   if (positionals.length !== 1) {
     console.error("usage: reviewkit check-report <run> [--final|--trivial]");
     process.exit(2);
@@ -1826,10 +1938,10 @@ function main6({ positionals, values }) {
   }
   const final = values.final === true;
   const explainFile = join8(ws, "explain.md");
-  const problems = values.trivial ? readFileSync7(file, "utf8").trim() ? [] : ["report.md is empty"] : reportProblems(readFileSync7(file, "utf8"), (name) => existsSync8(join8(ws, "issues", name)), {
+  const problems = values.trivial ? readFileSync8(file, "utf8").trim() ? [] : ["report.md is empty"] : reportProblems(readFileSync8(file, "utf8"), (name) => existsSync8(join8(ws, "issues", name)), {
     final,
     // explain.md is deleted by the trim; once it's gone, the check has already run.
-    explain: existsSync8(explainFile) ? readFileSync7(explainFile, "utf8") : void 0
+    explain: existsSync8(explainFile) ? readFileSync8(explainFile, "utf8") : void 0
   });
   if (problems.length) {
     console.error(`report.md is incomplete:
@@ -1853,13 +1965,13 @@ var init_check_report = __esm({
 // scripts/review/purge.ts
 var purge_exports = {};
 __export(purge_exports, {
-  main: () => main7
+  main: () => main8
 });
 import { execFileSync as execFileSync8, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync9, readdirSync as readdirSync2, readFileSync as readFileSync8, rmSync as rmSync3 } from "node:fs";
+import { existsSync as existsSync9, readdirSync as readdirSync2, readFileSync as readFileSync9, rmSync as rmSync3 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join9 } from "node:path";
-function main7({ values }) {
+function main8({ values }) {
   const dryRun = values["dry-run"] === true;
   const git2 = (args, cwd) => execFileSync8("git", args, { cwd, encoding: "utf8" }).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
@@ -1880,7 +1992,7 @@ function main7({ values }) {
   const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
   const unfiled = folders.filter(({ ws, f }) => existsSync9(join9(ws, f, "issues"))).flatMap(({ ws, f }) => {
     const dir = join9(ws, f, "issues");
-    const drafts = Object.fromEntries(readdirSync2(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync8(join9(dir, n), "utf8")]));
+    const drafts = Object.fromEntries(readdirSync2(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync9(join9(dir, n), "utf8")]));
     return unfiledDrafts(drafts).map((n) => `${f}/issues/${n}`);
   });
   const plan = [
@@ -1938,11 +2050,11 @@ var init_purge = __esm({
 var check_config_exports = {};
 __export(check_config_exports, {
   inspect: () => inspect,
-  main: () => main8,
+  main: () => main9,
   validateShape: () => validateShape
 });
 import { execFileSync as execFileSync9 } from "node:child_process";
-import { existsSync as existsSync10, readFileSync as readFileSync9 } from "node:fs";
+import { existsSync as existsSync10, readFileSync as readFileSync10 } from "node:fs";
 import { join as join10 } from "node:path";
 function validateShape(raw) {
   const errors = [];
@@ -2025,7 +2137,7 @@ function inspect(files, cfg, raw) {
   }
   return { kinds, warnings };
 }
-function main8({ positionals, values }) {
+function main9({ positionals, values }) {
   const asJson = values.json === true;
   const root = execFileSync9("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   ensureReviewDirExcluded(root);
@@ -2034,7 +2146,7 @@ function main8({ positionals, values }) {
   let raw = null;
   if (report.configFile) {
     try {
-      raw = JSON.parse(readFileSync9(file, "utf8"));
+      raw = JSON.parse(readFileSync10(file, "utf8"));
       report.errors = validateShape(raw);
     } catch (e) {
       report.errors = [`not valid JSON: ${e.message}`];
@@ -2046,7 +2158,7 @@ function main8({ positionals, values }) {
     Object.assign(report, inspect(files, cfg, raw));
   }
   const notes = typeof values.notes === "string" ? values.notes : join10(root, PROJECT_NOTES_PATH);
-  if (existsSync10(notes)) report.errors.push(...riskPathRules(readFileSync9(notes, "utf8")).errors.map((e) => `${notes} ${e}`));
+  if (existsSync10(notes)) report.errors.push(...riskPathRules(readFileSync10(notes, "utf8")).errors.map((e) => `${notes} ${e}`));
   if (asJson) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(report.configFile ? `config: ${report.configFile}` : `no ${CONFIG_PATH}: showing what the defaults make of this repository`);
@@ -2073,10 +2185,10 @@ var init_check_config = __esm({
 });
 
 // scripts/review/json.ts
-import { readFileSync as readFileSync10 } from "node:fs";
+import { readFileSync as readFileSync11 } from "node:fs";
 function readJson(path) {
   try {
-    return JSON.parse(readFileSync10(path, "utf8"));
+    return JSON.parse(readFileSync11(path, "utf8"));
   } catch (error) {
     if (error.code === "ENOENT" || error instanceof SyntaxError) return void 0;
     throw error;
@@ -2100,14 +2212,14 @@ __export(usage_exports, {
   formatTable: () => formatTable,
   formatTokens: () => formatTokens,
   inputOf: () => inputOf,
-  main: () => main9,
+  main: () => main10,
   parseClaudeLog: () => parseClaudeLog,
   parseCodexLog: () => parseCodexLog,
   stageMarker: () => stageMarker,
   summarize: () => summarize
 });
 import { execFileSync as execFileSync10 } from "node:child_process";
-import { existsSync as existsSync11, readdirSync as readdirSync3, readFileSync as readFileSync11, statSync as statSync3 } from "node:fs";
+import { existsSync as existsSync11, readdirSync as readdirSync3, readFileSync as readFileSync12, statSync as statSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join11 } from "node:path";
 function parseJsonl(text) {
@@ -2309,8 +2421,8 @@ function summarize(streams, pr, startedBy) {
         }
       }
     }
-    const main10 = s.events.some((e) => e.kind === "call" && isContext.test(e.text, e) && e.ts === start);
-    let stage = main10 ? "setup" : null;
+    const main11 = s.events.some((e) => e.kind === "call" && isContext.test(e.text, e) && e.ts === start);
+    let stage = main11 ? "setup" : null;
     let rank = stage === null ? -1 : RANK[stage];
     const before = [];
     let used = false;
@@ -2463,10 +2575,10 @@ function findLogs(repoRoot2, since, env = process.env) {
       if (name === prefix || name.startsWith(`${prefix}-`)) walk(join11(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
     }
   }
-  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync11(p, "utf8")), repoRoot2));
+  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync12(p, "utf8")), repoRoot2));
   const codexRoot = join11(env.CODEX_HOME || join11(homedir2(), ".codex"), "sessions");
   const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
-    const first = readFileSync11(p, "utf8").split("\n", 1)[0];
+    const first = readFileSync12(p, "utf8").split("\n", 1)[0];
     try {
       return inRepo(JSON.parse(first)?.payload?.cwd, repoRoot2);
     } catch {
@@ -2475,7 +2587,7 @@ function findLogs(repoRoot2, since, env = process.env) {
   });
   return { claude, codex };
 }
-function main9({ positionals, values }) {
+function main10({ positionals, values }) {
   const target = positionals[0];
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
     usageError("usage: reviewkit usage <run|pr> [--line | --json] [--record]");
@@ -2492,8 +2604,8 @@ function main9({ positionals, values }) {
   const since = run2 ? Date.parse(run2.createdAt) - DAY : Date.now() - 30 * DAY;
   const logs = findLogs(root, since);
   const streams = [
-    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync11(p, "utf8"), p)),
-    ...logs.codex.map((p) => parseCodexLog(readFileSync11(p, "utf8"), p))
+    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync12(p, "utf8"), p)),
+    ...logs.codex.map((p) => parseCodexLog(readFileSync12(p, "utf8"), p))
   ];
   const summary = summarize(streams, pr, run2?.createdAt);
   if (!summary) {
@@ -2581,6 +2693,12 @@ var COMMANDS = {
     summary: "a PR's runs and their stages: done, stale, failed",
     options: { json: flag },
     load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).status })
+  },
+  finding: {
+    usage: "finding add <run> --json",
+    summary: "record a finding from JSON on stdin",
+    options: { json: flag },
+    load: () => Promise.resolve().then(() => (init_findings(), findings_exports))
   },
   "revert-check": {
     usage: "revert-check <run> | --base <rev> --head <rev> [--keep] [--database-url <url>]",
@@ -2671,8 +2789,8 @@ async function run(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main10 } = await command.load();
-  main10(args);
+  const { main: main11 } = await command.load();
+  main11(args);
 }
 if (process.argv[1] && /(?:reviewkit\.mjs|cli\.ts)$/.test(process.argv[1])) {
   run(process.argv.slice(2)).catch((error) => {

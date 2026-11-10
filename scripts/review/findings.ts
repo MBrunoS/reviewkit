@@ -1,0 +1,104 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { usageError, type Args } from './args'
+import { openRun } from './stage'
+import { getRun, Refused, transaction, type Db } from './state'
+
+const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
+const RISKS = ['H', 'M', 'L'] as const
+
+export interface FindingInput {
+  category: (typeof CATEGORIES)[number]
+  risk: (typeof RISKS)[number]
+  path: string
+  startLine: number
+  endLine: number
+  quote: string
+  rule: string
+  evidence: string
+}
+
+export interface Finding extends FindingInput {
+  findingId: string
+}
+
+function parseFinding(input: unknown): FindingInput {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new Error('expected one finding object')
+  }
+  const { category, risk, path, startLine, endLine, quote, rule, evidence, ...extra } = input as Record<string, unknown>
+  if (Object.keys(extra).length) throw new Error(`unknown finding field: ${Object.keys(extra)[0]}`)
+  if (!CATEGORIES.includes(category as FindingInput['category'])) throw new Error(`category must be one of ${CATEGORIES.join(', ')}`)
+  if (!RISKS.includes(risk as FindingInput['risk'])) throw new Error('risk must be H, M or L')
+  if (typeof path !== 'string' || path.includes('\0') || path.split('/').some((part) => !part || part === '.' || part === '..')) {
+    throw new Error('path must be a repository-relative file path')
+  }
+  if (typeof startLine !== 'number' || typeof endLine !== 'number' ||
+      !Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
+    throw new Error('line range must be positive integers with startLine <= endLine')
+  }
+  if (typeof quote !== 'string' || !quote.trim() || typeof rule !== 'string' || !rule.trim() ||
+      typeof evidence !== 'string' || !evidence.trim()) {
+    throw new Error('quote, rule and evidence must be non-empty strings')
+  }
+  return { category: category as FindingInput['category'], risk: risk as FindingInput['risk'], path, startLine, endLine, quote, rule, evidence }
+}
+
+export function findingsOf(db: Db, run: string): Finding[] {
+  return db.prepare(
+    `SELECT finding_id AS findingId, category, risk, path, start_line AS startLine, end_line AS endLine, quote, rule, evidence
+     FROM findings WHERE run = ? ORDER BY rowid`,
+  ).all(run) as unknown as Finding[]
+}
+
+const sameCode = (a: FindingInput, b: FindingInput) => a.path === b.path && a.rule === b.rule && a.quote === b.quote
+const sameRange = (a: FindingInput, b: FindingInput) => a.startLine === b.startLine && a.endLine === b.endLine
+
+export function addFinding(db: Db, id: string, input: FindingInput): Finding {
+  return transaction(db, () => {
+    const run = getRun(db, id)
+    if (!run || run.state !== 'active') throw new Refused(`run ${id} is ${run?.state ?? 'missing'}; findings require an active run`)
+    const current = findingsOf(db, id)
+    const retry = current.find((f) =>
+      sameCode(f, input) && sameRange(f, input) && f.category === input.category && f.risk === input.risk && f.evidence === input.evidence,
+    )
+    if (retry) return retry
+
+    const baseline = run.incremental && run.previous ? getRun(db, run.previous) : undefined
+    const candidates = baseline?.state === 'finished' && baseline.pr === run.pr && baseline.seq < run.seq
+      ? findingsOf(db, baseline.id).filter((f) => sameCode(f, input))
+      : []
+    const exact = candidates.filter((f) => sameRange(f, input))
+    // A repeated excerpt is ambiguous unless exactly one candidate has the same range.
+    const match = exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : undefined
+    const findingId = match && !current.some((f) => f.findingId === match.findingId) ? match.findingId : randomUUID()
+    db.prepare(
+      'INSERT INTO findings (run, finding_id, category, risk, path, start_line, end_line, quote, rule, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, findingId, input.category, input.risk, input.path, input.startLine, input.endLine, input.quote, input.rule, input.evidence)
+    return { findingId, ...input }
+  })
+}
+
+export function main({ positionals, values }: Args): void {
+  const [action, id] = positionals
+  if (action !== 'add' || positionals.length !== 2 || !values.json) {
+    usageError('usage: reviewkit finding add <run> --json (one finding on stdin)')
+  }
+  let input: FindingInput
+  try {
+    input = parseFinding(JSON.parse(readFileSync(0, 'utf8')))
+  } catch (error) {
+    usageError(`reviewkit finding: ${(error as Error).message}`)
+  }
+
+  const { db } = openRun(id)
+  try {
+    console.log(JSON.stringify(addFinding(db, id, input)))
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error
+    console.error(`reviewkit finding refused: ${error.message}`)
+    process.exitCode = 1
+  } finally {
+    db.close()
+  }
+}
