@@ -34,7 +34,6 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { CURRENT_USAGE, readJson, REVIEW_SNAPSHOT, usageHistory, writeJson, type ReviewSnapshot } from './history'
 import { compareToUsual, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
@@ -551,7 +550,8 @@ export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv
   return { claude, codex }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/** The command, run by cli.ts. Reads its arguments from process.argv. */
+export function main(): void {
   const args = process.argv.slice(2)
   const pr = Number(args.find((a) => /^\d+$/.test(a)))
   if (!pr) {

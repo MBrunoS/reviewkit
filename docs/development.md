@@ -8,7 +8,10 @@
 pnpm install
 pnpm test        # vitest: everything under tests/
 pnpm typecheck
+pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 ```
+
+**Rebuild after changing `scripts/review/`, and commit `dist/reviewkit.mjs` with it.** `reviewkit` runs the bundle, not the sources, so until you rebuild it runs the old code. CI (`.github/workflows/ci.yml`) rebuilds and fails when the committed bundle differs. `esbuild` is pinned to an exact version, because its output can change between versions. To run a command from the sources instead, use `pnpm exec tsx scripts/review/cli.ts <command> …`.
 
 | Tests | Cover |
 | --- | --- |
@@ -18,6 +21,7 @@ pnpm typecheck
 | `tests/unit/review/check-config.test.ts` | Config validation and classification warnings |
 | `tests/unit/review/settings.test.ts` | Settings location, merging, and which stages run |
 | `tests/unit/review/cleanup.test.ts` | Cleanup selection, trimming, stopping a local app, and leftover worktrees |
+| `tests/unit/review/cli.test.ts` | The committed bundle: runs only the command it's given, passes its arguments, refuses unknown commands |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
 The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and vitest config overrides.
