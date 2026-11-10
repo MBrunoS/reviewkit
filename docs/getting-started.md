@@ -16,6 +16,7 @@ It's advisory: it never approves, requests changes, merges, comments or files an
 - **The `gh` CLI**, logged in (`gh auth login`). ReviewKit reads PRs and issues with it.
 - **Claude Code or Codex**, or both.
 - A repository whose `origin` is on GitHub. Reviews run from inside it.
+- **A JavaScript or TypeScript repository.** ReviewKit supports only these for now. The revert check runs vitest; with jest or another runner, or in a repository in another language, it reports "not applicable" and the audit reasons about those tests by hand (`revert-check.md`).
 
 ## Install
 

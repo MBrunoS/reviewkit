@@ -39,6 +39,7 @@ Skills and agents refer to scripts as `reviewkit <command>`, and to each other a
 | `reviewkit check-report <N> [--final]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
 | `reviewkit settings` | `settings.ts` | Prints which optional stages run here |
 | `reviewkit check-config` | `check-config.ts` | Validates a project config |
+| `reviewkit usage <N> [--line\|--json]` | `usage.ts` | Tokens the latest review of a PR used, per stage and model, from Claude Code's and Codex's session logs (`the-report.md`, "What a review costs") |
 | `reviewkit cleanup [<N>…] [--trim] [--all] [--dry-run]` | `cleanup.ts` | Removes review workspaces, refs, local apps and temp worktrees |
 | `reviewkit purge [--dry-run]` | `purge.ts` | Removes everything ReviewKit ever created for this repository, local apps included |
 | `reviewkit root` | (in `bin/reviewkit`) | Prints where ReviewKit is installed |
