@@ -34,19 +34,19 @@ It prints, for this repository, whether to use subagents and whether each option
 
 ## Who runs what
 
-You run plan, audit, execute, the report and the hand-off **yourself, in this session**, in that order. They read mostly the same diff and code, so one warm context reads it once. Splitting them into subagents was tried on a real PR: each one cold-started and re-read the PR, and the run cost about three times the tokens with no gain in time.
+You run plan, audit, execute, the report and the hand-off **yourself, in this session**, in that order. Reuse the diff and code already in context. When the explanation is inline, reuse its caller and removal evidence during the audit. Splitting them into subagents was tried on a real PR: each one cold-started and re-read the PR, and the run cost about three times the tokens with no gain in time.
 
-Two stages go to background subagents, because they don't feed the inline chain until the report and need their own reads anyway:
+Two stages can use background subagents:
 
 | Stage | Skill | Agent (Claude / Codex) | Default model (Claude / Codex) | Needs | Writes |
 |---|---|---|---|---|---|
 | explain | `review-explain` | `review-explainer` / `review_explainer` | Sonnet (Opus for Deep) / gpt-6-luna (gpt-6.1-sol for Deep) | workspace | `explain.md` |
 | nearby | `review-nearby` | `review-scout` / `review_scout` | Haiku / gpt-6-luna | plan, explain | `nearby.md`, `issues/*.md` |
 
-For Deep reviews use `review-explainer-deep` on Claude and `review_explainer_deep` on Codex. For Quick reviews run the explanation inline after planning. The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/review-*.toml`, installed with the model the reviewer picked) only point at the skill, so the skill stays the one source of truth. If the runtime can't find an agent by that name, it wasn't installed: run that stage inline.
+Use the `Explanation:` line from `reviewkit context` to route the explanation. Quick reviews and Deep reviews with up to 64 KiB of visible source and test diff run inline after planning. When the line says the background explainer is eligible and subagents are enabled, use `review-explainer-deep` on Claude or `review_explainer_deep` on Codex for Deep. For a small Deep review, a separate second opinion is justified only for a specific unresolved high-risk question after the inline pass. Ask that agent to check only the named question in the relevant paths. Update the existing explanation with any new evidence. The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/review-*.toml`, installed with the model the reviewer picked) only point at the skill, so the skill stays the one source of truth. If the runtime can't find an agent by that name, it wasn't installed: run that stage inline.
 
 **Rules for the subagents:**
-- Give each one the PR number and nothing else from your context. Its reply is one line; read its file when you write the report.
+- Give each stage agent only the PR number. Read the stage file when you need its evidence. For the optional focused second opinion, ask for only the evidence that resolves the question.
 - **Never poll.** No `sleep`, no repeated status or file checks: every check is a full model turn over your whole context. Rely on the runtime telling you an agent finished, or, where it can't, check once at the stage boundaries named below, and block on the runtime's wait only before the report.
 - Never message a running agent. If its file is wrong, fix that in the report.
 
@@ -64,11 +64,13 @@ reviewkit context N
 
 Pass the requested `--quick`, `--deep` or `--since-last` flags to the command. Stop if it fails. If it reports that there are no new commits, surface the `report` field from `last-review.json` and stop. If it falls back to a full review, tell the reviewer why.
 
-Show the printed level, reason and estimate lines before starting any review stage or background task, including the line about how token counts are estimated: copy them, don't restate the numbers. When confirmation is required, say why in the printed words, then ask whether to continue, use Quick (show its estimate), or stop. Wait for an explicit choice. If the reviewer chooses Quick, rerun context with `--quick` replacing `--deep` and retaining `--since-last` if requested. That choice authorizes the displayed Quick estimate. If Quick is already selected, offer continue or stop.
+When `context` builds a workspace, run every stage required for this review and write a fresh report. A matching head and merge base only let you reuse the completed report when `--since-last` reports no new commits. A full rerun of the same head is useful for comparing review workflows and token usage.
+
+Show the printed level, reason, explanation routing, and estimate lines before starting any review stage or background task, including the line about how token counts are estimated: copy them, don't restate the numbers. When confirmation is required, say why in the printed words, then ask whether to continue, use Quick (show its estimate), or stop. Wait for an explicit choice. If the reviewer chooses Quick, rerun context with `--quick` replacing `--deep` and retaining `--since-last` if requested. That choice authorizes the displayed Quick estimate. If Quick is already selected, offer continue or stop.
 
 - **Quick:** plan, explain and audit inline. Skip nearby and execute and record Quick as their skip reason when they would otherwise run.
 - **Standard:** use the normal stages and settings.
-- **Deep:** run the Deep explainer with Opus on Claude or GPT-6.1 Sol on Codex, plus nearby and execute when enabled and supported. Respect stage and subagent opt-outs at every level.
+- **Deep:** follow the explanation routing above. Run nearby and execute when enabled and supported. Respect stage and subagent opt-outs at every level.
 
 If `meta.json` says `incremental: true`, its `base` is the last reviewed head and `mergeBase` is the PR's actual merge base. The diffs, plan, explanation, audit and revert check focus on that delta. The nearby stage still uses `mergeBase` to prove that something predates the PR. Reuse the relevant cases from the last plan before writing the new plan. Read **only** that field before the plan exists:
 
@@ -90,29 +92,33 @@ If you can't background it, the audit runs it.
 
 ### 2. Explain, in the background
 
-If the selected level and settings use an explainer agent, spawn it now in the background. Otherwise run the explanation inline immediately after the plan.
+If the selected level, explanation routing, and settings call for a background explainer, spawn it now. Otherwise run the explanation inline immediately after the plan and before opening the PR tests.
 
 ### 3. Plan
 
-Follow `<root>/skills/review-plan/SKILL.md` with N in place of `$ARGUMENTS`. Its step 1 is already done. Obey its reading rules exactly, then write `plan.md`.
-
-When nearby is enabled, run it inline if subagents are off. Otherwise spawn the scout when the explainer finishes, or at the next stage boundary.
+Run `reviewkit stage N plan` before opening the planning skill. Follow `<root>/skills/review-plan/SKILL.md` with N in place of `$ARGUMENTS`. Its step 1 is already done. Obey its reading rules exactly, then write `plan.md`.
 
 ### 4. Audit
 
-Follow `<root>/skills/review-audit/SKILL.md`. Reuse the revert check from step 1 rather than running it again. If it's still running, wait for it. Then write `audit.md`.
+Run `reviewkit stage N audit` before opening the audit skill or reading the PR tests. All test inspection, revert-check polling, and focused PR probes belong here, unless the probe uses the running app during execute.
+
+Follow `<root>/skills/review-audit/SKILL.md`. Reuse the revert check from step 1 rather than running it again. If it's still running, wait for it here. Before writing `audit.md`, record a result or a specific blocker for every high-risk audit check. For app checks reserved for execute, record that assignment. Finish any remaining focused PR probes before leaving the audit.
 
 ### 4b. Execute (projects with a runnable app)
 
-When `execute` is off, skip this stage and write `Executed: skipped` in the report's header (the `Skipped:` line says why). Otherwise follow `<root>/skills/review-execute/SKILL.md`, then write `execute.md`. It probes at most 6 cases and stops by itself when none qualifies. It stops the app when done, so nothing runs while the reviewer reads the draft and decides. If the app won't start, say so in the report's header: nothing was executed, and no hand-off is offered either.
+When `execute` is off, skip this stage and write `Executed: skipped` in the report's header (the `Skipped:` line says why). Otherwise run `reviewkit stage N execute`, then follow `<root>/skills/review-execute/SKILL.md`, then write `execute.md`. It probes at most 6 cases and stops by itself when none qualifies. It stops the app when done, so nothing runs while the reviewer reads the draft and decides. If the app won't start, say so in the report's header: nothing was executed, and no hand-off is offered either.
 
-If nearby is enabled and `execute.md` has "Nearby leads", put each through `review-nearby`'s rules yourself before the report. They're rare, and a Follow-up needs its base proof whoever finds it.
+If nearby is enabled, include concrete leads from `execute.md` in the nearby stage. A Follow-up needs base proof.
 
-### 4c. Collect the background stages
+### 4c. Collect the explanation and triage nearby leads
 
-Wait for the background stages that were enabled. If nearby is enabled and its scout has not started, start it after the explainer finishes, then wait.
+Wait for the background explanation if it is still running. Use its existing findings and caller evidence before doing another code read. Batch independent evidence reads into one tool call and return only the needed excerpts.
+
+Only after `audit.md` exists for this run and execute has finished or been skipped, triage nearby leads when enabled for this review level. Look only at the lead sections of the plan, explanation, and execution notes. Start with the highest-risk concrete failure that can be checked in a focused merge-base read. If there is no such lead, record that in `nearby.md` and skip the scout. Otherwise run the nearby skill inline when subagents are off or the explanation ran inline. For a background scout, pass the PR number and wait. In either case the agent doing the work must successfully run `reviewkit stage N nearby` before investigating any lead. Apply the nearby skill's investigation limit in either case.
 
 ### 5. Draft `.review/pr-N/report.md`
+
+Run `reviewkit stage N report` immediately before drafting the report, after investigation and verification. Reading `categories.md` earlier is fine and does not mark the start of report writing.
 
 The reviewer reads this file and nothing else, unless they choose to dig in. **Aim for around 60 lines.** Use more space when needed to explain a finding; don't compress away its scenario, consequence, or fix to meet the target.
 
@@ -215,7 +221,7 @@ It fails when the verdict or explanation is missing, a Where location lacks a ma
 
 ### 6. Offer the hand-off, then run what the reviewer picks (projects with a runnable app)
 
-When `handoff` is off, skip to Phase B: the report already lists the manual checks.
+When `handoff` is off, skip to Phase B: the report already lists the manual checks. Otherwise run `reviewkit stage N handoff` before preparing the hand-off.
 
 **6.1 List the checks** a person would do, following steps 1 and the kinds in `<root>/skills/review-handoff/SKILL.md` (web, device by platform, staging only), without starting or seeding anything. If there are none, say so in one line and go straight to Phase B.
 
@@ -243,7 +249,7 @@ Then **stop and wait**. Don't trim, don't stop the app, don't file or post anyth
 
 ### 7. Finish (`--finish`, or the reviewer says they're done)
 
-First, always, whichever path follows:
+First run `reviewkit stage N finish`, then check the report head:
 
 ```bash
 reviewkit check-report N --head
@@ -283,6 +289,8 @@ reviewkit check-report N --final
    ```
 
    It reads the agent's session logs and prints one `Usage: …` line. Add it as the last line of `report.md`, after a blank line. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
+For a requested same-head benchmark, compare the completed findings against the prior snapshot only after recording the new usage. Verify the prior snapshot has the same head and call out earlier blockers that the new review omitted or downgraded. Keep this comparison separate from the review's findings and usage.
+
 3. **`--post`** (only if passed): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
 
    ```bash
@@ -298,7 +306,7 @@ reviewkit check-report N --final
    Then run `reviewkit check-report N --final` again. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file.
 
    The trim keeps `report.md`, any unfiled drafts, and a private `last-review.json` snapshot for the next review. It deletes everything else: diffs, plan, explain, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref. It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them.
-5. **Final message.** **Your final message to the reviewer is the report itself: paste the whole of `report.md`.**
+5. **Final message.** Paste the whole of `report.md`. If the reviewer requested a benchmark, append the comparison separately in chat.
 - Don't shorten it to the verdict.
 - Don't replace it with a path.
 - Don't add a summary that leaves the explanation out. Long sessions lose this easily, so check it before you finish.
