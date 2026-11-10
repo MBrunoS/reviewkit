@@ -1,7 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { addFinding, findingsOf, type FindingInput } from '../../../scripts/review/findings'
 import {
+  artifactsOf,
   deletePrs,
   getRun,
   lastFinished,
@@ -13,6 +15,7 @@ import {
   stageStep,
   startRun,
   usageHistory,
+  usageOf,
   type Db,
   type StartRun,
 } from '../../../scripts/review/state'
@@ -112,6 +115,73 @@ describe('runs', () => {
     expect(() => stageStep(db, run.id, 'begin', 'audit')).toThrow(Refused)
     expect(stagesOf(db, run.id).find((s) => s.stage === 'audit')?.state).toBe('pending')
     expect(() => stageStep(db, '42-9', 'begin', 'plan')).toThrow(/no run 42-9/)
+  })
+})
+
+describe('findings', () => {
+  const input: FindingInput = {
+    category: 'Should fix',
+    risk: 'M',
+    path: 'src/task.ts',
+    startLine: 3,
+    endLine: 4,
+    quote: 'task.save()',
+    rule: 'Retry safety',
+    evidence: 'Verify that retries do not create extra tasks.',
+  }
+
+  it('reuses the previous finding ID after a line shift and severity change on an incremental run', () => {
+    const first = started(startRun(db, start()))
+    const saved = addFinding(db, first.id, input)
+    finish(first.id)
+    expect(() => addFinding(db, first.id, input)).toThrow(/active run/)
+
+    const next = started(startRun(db, start({ head: 'next', incremental: true, previous: first.id })))
+    const moved = { ...input, startLine: 18, endLine: 19, category: 'Blocker' as const, risk: 'H' as const }
+    expect(addFinding(db, next.id, moved)).toEqual({ findingId: saved.findingId, ...moved })
+    expect(addFinding(db, next.id, { ...input, quote: 'other.save()' }).findingId).not.toBe(saved.findingId)
+    expect(findingsOf(db, first.id)).toEqual([saved])
+
+    const full = started(startRun(db, start({ head: 'full', previous: first.id })))
+    expect(addFinding(db, full.id, input).findingId).not.toBe(saved.findingId)
+  })
+
+  it('assigns fresh IDs when a moved excerpt has multiple possible predecessors', () => {
+    const first = started(startRun(db, start()))
+    const one = addFinding(db, first.id, input)
+    const two = addFinding(db, first.id, { ...input, startLine: 12, endLine: 13 })
+    finish(first.id)
+
+    const next = started(startRun(db, start({ head: 'next', incremental: true, previous: first.id })))
+    const ambiguous = addFinding(db, next.id, { ...input, startLine: 24, endLine: 25 })
+    expect([one.findingId, two.findingId]).not.toContain(ambiguous.findingId)
+    expect(addFinding(db, next.id, input).findingId).toBe(one.findingId)
+    const distinct = { ...input, evidence: 'A second observation at the same source range.' }
+    const added = addFinding(db, next.id, distinct)
+    expect([one.findingId, two.findingId, ambiguous.findingId]).not.toContain(added.findingId)
+    expect(findingsOf(db, next.id)).toContainEqual({ findingId: added.findingId, ...distinct })
+  })
+
+  it('preserves v1 runs, stages, artifacts and usage after migration and reopen', () => {
+    const before = started(startRun(db, start()))
+    stageStep(db, before.id, 'begin', 'plan')
+    db.exec('DROP TABLE findings; PRAGMA user_version = 1')
+    const artifact = { path: 'meta.json', sha256: 'a'.repeat(64) }
+    db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?)').run(before.id, artifact.path, artifact.sha256)
+    const usage = { level: 'standard' as const, diffBytes: 321, inputTokens: 654 }
+    recordUsage(db, before.id, usage)
+    db.close()
+
+    db = openDb(path)
+    const saved = addFinding(db, before.id, input)
+    db.close()
+
+    db = openDb(path)
+    expect(getRun(db, before.id)).toEqual(before)
+    expect(stagesOf(db, before.id)[0]).toMatchObject({ stage: 'plan', state: 'running' })
+    expect(artifactsOf(db, before.id)).toEqual([artifact])
+    expect(usageOf(db, before.id)).toEqual(usage)
+    expect(findingsOf(db, before.id)).toEqual([{ ...input, findingId: saved.findingId }])
   })
 })
 

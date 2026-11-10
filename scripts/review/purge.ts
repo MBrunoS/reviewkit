@@ -13,7 +13,7 @@
  * - `.review/` in every worktree of the repo: reports, and issue drafts that
  *   were never filed (named in the output);
  * - every `refs/review/*` ref;
- * - the state database: every run, stage and usage record (state.ts).
+ * - the state database: every run, stage, finding and usage record (state.ts).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
