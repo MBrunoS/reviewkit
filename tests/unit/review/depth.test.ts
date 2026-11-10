@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BIG_DIFF_BYTES, chooseDepth, compareToUsual, estimateInput, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
+import { BIG_DIFF_BYTES, chooseDepth, compareToUsual, estimateInput, inlineExplanation, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
 
 describe('review depth', () => {
   it('routes a one-hunk authentication change to Deep, and supports an override', () => {
@@ -60,4 +60,16 @@ describe('review input estimate', () => {
     expect(compareToUsual(500, 'quick', [{ level: 'deep', diffBytes: 1, inputTokens: 100 }])).toBeNull()
     expect(compareToUsual(50, 'deep', [{ level: 'deep', diffBytes: 1, inputTokens: 100 }])?.text).toBe('0.5× your usual Deep review here')
   })
+})
+
+it('shares context for small Deep reviews and keeps a separate pass for larger ones', () => {
+  expect(inlineExplanation('deep', 48_303)).toBe(true)
+  expect(inlineExplanation('deep', 65_537)).toBe(false)
+  expect(inlineExplanation('quick', 100_000)).toBe(true)
+  expect(inlineExplanation('standard', 48_303)).toBe(false)
+})
+
+it('keeps a fixed Deep review cost when forecasting from a larger PR', () => {
+  const estimate = estimateInput('deep', 48_303, [{ level: 'deep', diffBytes: 307_581, inputTokens: 5_855_721 }])
+  expect(estimate.inputTokens).toBe(2_370_000)
 })

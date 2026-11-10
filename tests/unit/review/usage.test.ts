@@ -107,7 +107,10 @@ describe('parseCodexLog', () => {
 describe('stageMarker', () => {
   it('reads the stage from the skill being opened', () => {
     expect(stageMarker('{"file_path":"/x/skills/review-audit/SKILL.md"}', 7)).toBe('audit')
-    expect(stageMarker('cat skills/review-pr/categories.md', 7)).toBe('report')
+    expect(stageMarker('cat skills/review-pr/categories.md', 7)).toBeNull()
+    expect(stageMarker('reviewkit stage 7 report', 7)).toBe('report')
+    expect(stageMarker('reviewkit stage 70 report', 7)).toBeNull()
+    expect(stageMarker('reviewkit check-report 7 --head', 7)).toBeNull()
     expect(stageMarker('reviewkit check-report 7', 7)).toBe('report')
     expect(stageMarker('reviewkit check-report 7 --final', 7)).toBe('finish')
     expect(stageMarker('reviewkit cleanup 7 --trim', 7)).toBe('finish')
@@ -128,8 +131,9 @@ function mainSession(): LogStream[] {
       reply(read('skills/review-plan/SKILL.md'), { in: 3 }),
       reply('cat .review/pr-7/source.diff', { in: 4 }),
       reply(read('skills/review-audit/SKILL.md'), { in: 5 }),
-      reply(read('skills/review-plan/SKILL.md'), { in: 6 }), // re-reading an earlier stage stays in audit
-      reply(read('skills/review-pr/categories.md'), { in: 7 }),
+      reply(read('skills/review-pr/categories.md'), { in: 6 }), // consulting categories stays in audit
+      reply('reviewkit stage 7 nearby', { in: 1, read: 0, out: 0 }),
+      reply('reviewkit stage 7 report', { in: 7 }),
       reply(read('skills/review-handoff/SKILL.md'), { in: 8 }),
       reply('reviewkit check-report 7', { in: 9 }), // the hand-off validates the draft: stays in handoff
       prompt('done, all passed'),
@@ -164,12 +168,36 @@ describe('summarize', () => {
       plan: 3 + 4,
       explain: 20 + 21 + 22, // the subagent's first call goes to the stage it then opens
       audit: 5 + 6,
+      nearby: 1,
       report: 7,
       handoff: 8 + 9,
       finish: 10 + 11,
     })
-    expect(s.total.calls).toBe(14)
+    expect(s.total.calls).toBe(15)
     expect(s.sessions).toEqual({ claude: 2, codex: 0 })
+  })
+
+  it('uses explicit stages even if the reviewer opens other stage skills early', () => {
+    const streams = parseClaudeLog(jsonl([
+      prompt('/review-pr 7'),
+      reply('reviewkit context 7', { in: 1 }),
+      reply('reviewkit stage 7 plan', { in: 2 }),
+      reply(read('skills/review-explain/SKILL.md'), { in: 3 }),
+      reply('reviewkit stage 7 explain', { in: 4 }),
+      reply('reviewkit stage 7 audit', { in: 5 }),
+      reply(read('skills/review-nearby/SKILL.md'), { in: 6 }),
+      reply('reviewkit stage 7 nearby', { in: 7 }),
+      reply('reviewkit stage 7 report', { in: 8 }),
+    ]), 'explicit.jsonl')
+    const rejected = streams[0].events.find((e) => e.kind === 'call' && e.text.includes('stage 7 nearby'))
+    if (rejected?.kind === 'call') rejected.result = 'reviewkit stage refused: complete audit.md first'
+    expect(inputByStage(summarize(streams, 7)!.rows)).toEqual({
+      setup: 1, plan: 5, explain: 4, audit: 18, report: 8,
+    })
+    if (rejected?.kind === 'call') rejected.result = 'PR #7: nearby stage'
+    expect(inputByStage(summarize(streams, 7)!.rows)).toEqual({
+      setup: 1, plan: 5, explain: 4, audit: 11, nearby: 7, report: 8,
+    })
   })
 
   it('counts a later --finish session, and ignores logs that never touch the PR', () => {
@@ -187,7 +215,7 @@ describe('summarize', () => {
   it('measures only the latest review of the PR', () => {
     const older = parseClaudeLog(jsonl([prompt('/review-pr 7'), reply('reviewkit context 7', { in: 70 }), reply('cat .review/pr-7/plan.md', { in: 71 })]), 'old.jsonl')
     const s = summarize([...older, ...mainSession()], 7)!
-    expect(s.total.tokens.input).toBe(1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11)
+    expect(s.total.tokens.input).toBe(1 + 2 + 3 + 4 + 5 + 6 + 1 + 7 + 8 + 9 + 10 + 11)
   })
 
   it('finds a Codex review whose commands are logged as argument arrays', () => {
@@ -339,11 +367,14 @@ describe('formatting', () => {
   it('writes one footer line and a table', () => {
     const s = summarize([...mainSession(), ...explainer()], 7)!
     const line = formatLine(s)
-    expect(line).toMatch(/^Usage: ~[\d.]+[kM]? tokens read · heaviest: explain \d+%, [a-z]+ \d+%, [a-z]+ \d+%\. Token counts are estimates/)
+    expect(line).toMatch(/^Usage: ~[\d.]+[kM]? tokens read · heaviest: explain \d+%, [a-z]+ \d+%, [a-z]+ \d+% · 15 calls, .*\. Token counts are estimates/)
     const table = formatTable(s)
     expect(table).toContain('PR #7 review since')
-    expect(table).toMatch(/^total\s+14/m)
+    expect(table).toMatch(/^total\s+15/m)
     expect(table).toContain('cached re-reads at full size')
+    expect(table).toMatch(/input +uncached +cache write +cache read +output/)
+    expect(formatLine(s, { level: 'deep', diffBytes: 48_303, history: [], estimate: { inputTokens: 2_370_000, samples: 1 } }))
+      .toContain('vs ~2.37M estimated (provisional, 1 prior review)')
   })
 
   it('compares the review with past ones at its level, and says when the PR is big', () => {

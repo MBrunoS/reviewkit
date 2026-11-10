@@ -13,6 +13,19 @@ root="$(cd -P "$(dirname "$src")/.." && pwd)"
 cmd="${1:-}"
 case "$cmd" in
   context|revert-check|check-report|cleanup|purge|settings|check-config|usage) shift ;;
+  stage)
+    if [[ "${2:-}" =~ ^[0-9]+$ && "${3:-}" =~ ^(plan|explain|audit|execute|nearby|report|handoff|finish)$ && "$#" == 3 ]]; then
+      workspace=".review/pr-$2"
+      if [[ "$3" == nearby ]] &&
+         [[ ! -s "$workspace/audit.md" || ! -f "$workspace/meta.json" || "$workspace/audit.md" -ot "$workspace/meta.json" ]]; then
+        echo "reviewkit stage refused: complete audit.md for this run before starting nearby" >&2
+        exit 1
+      fi
+      echo "PR #$2: $3 stage"
+      exit 0
+    fi
+    echo "usage: reviewkit stage <pr> <stage>" >&2
+    exit 2 ;;
   root) echo "$root"; exit 0 ;;
   ""|-h|--help|help)
     cat <<USAGE
@@ -25,6 +38,7 @@ usage: reviewkit <command> [args]
   settings              which optional stages run here (your settings)
   check-config          validate .reviewkit/config.json against this repo
   usage <pr>            tokens a review used, per stage and model [--line|--json] [--record]
+  stage <pr> <stage>  mark a stage start for usage
   root                  print where the tool is installed
 USAGE
     exit 0 ;;

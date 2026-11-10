@@ -34,6 +34,16 @@ export function chooseDepth(places: number, paths: string[], patterns: RegExp[],
   return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})` } : { level, reason }
 }
 
+/** A small patch can still warrant Deep checks while sharing one context. */
+export function inlineExplanation(level: ReviewLevel, diffBytes: number): boolean {
+  return level === 'quick' || (level === 'deep' && diffBytes <= 64 * 1024)
+}
+
+export interface InputEstimate {
+  inputTokens: number
+  samples: number
+}
+
 export interface UsageSample {
   level: ReviewLevel
   diffBytes: number
@@ -74,9 +84,11 @@ export function compareToUsual(inputTokens: number, level: ReviewLevel, history:
 
 export function estimateInput(level: ReviewLevel, diffBytes: number, history: UsageSample[]) {
   const baseline = { quick: 150_000, standard: 650_000, deep: 1_500_000 }
-  const comparable = history.filter((sample) => sample.level === level).map((sample) =>
-    sample.inputTokens * (diffBytes + 16_384) / (sample.diffBytes + 16_384),
-  ).sort((a, b) => a - b)
+  const comparable = history.filter((sample) => sample.level === level).map((sample) => {
+    // Planning, setup and validation have a cost even when the patch is small.
+    const fixed = Math.min(baseline[level], sample.inputTokens)
+    return fixed + (sample.inputTokens - fixed) * (diffBytes + 16_384) / (sample.diffBytes + 16_384)
+  }).sort((a, b) => a - b)
   const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : baseline[level] + 12 * diffBytes
   const inputTokens = Math.ceil(predicted / 1_000) * 1_000
   // Ask only when this review is unusual: twice the usual at its level, or,
