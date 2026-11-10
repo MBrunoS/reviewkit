@@ -2,13 +2,15 @@
 name: review-pr
 description: Full reviewer-side PR review in two phases. First the agent plans tests blind to the PR's tests while a background subagent explains the change, audits the tests with a revert check, probes unverified cases on a locally running copy of the PR, drafts the report, and can hand the reviewer a running app with seeded data and a checklist. Then, with --finish, it merges the reviewer's results into the final report. Use when asked to review a PR by number.
 disable-model-invocation: true
-argument-hint: <pr-number> [--finish] [--post]
+argument-hint: <pr-number> [--finish] [--quick | --deep] [--since-last] [--post]
 ---
 
 # Review PR: $ARGUMENTS
 
 The first number in `$ARGUMENTS` is the PR (**N** below). The optional flags:
 - `--finish`: skip to **Phase B**. The reviewer has done the hand-off checks.
+- `--quick` / `--deep`: override the automatic review level. They are mutually exclusive.
+- `--since-last`: review commits added since the last completed review, when it can be reused.
 - `--post`: offer to post the report as a PR comment, at the end of Phase B.
 
 This is advisory. Never approve, request changes, or merge.
@@ -28,7 +30,7 @@ It prints, for this repository, whether to use subagents and whether each option
   - `revertCheck` off: the audit maps tests to the plan without it. No test counts as "verified by revert".
   - `execute` / `handoff` off: Execute (4b) and the hand-off (6) start the PR head locally, which needs a `## Running the app` section in `.reviewkit/project.md`. Without them, skip 4b, put what a person has to check under "Check manually" / "On device" without offering to prepare it, and go straight from the report to Phase B.
 
-**Two phases.** Phase A (stages 1–6) is the agent's work. It ends by **offering** the reviewer a running copy of the PR with the data in place and a checklist. That costs CPU and memory, a mobile bundler and a device most of all, so the reviewer chooses what to start, or declines and finishes at once. Phase B (stage 7) starts when the reviewer says they're done, in this session, or later with `/review-pr N --finish` from any session. Everything Phase B needs is on disk in `.review/pr-N/`. If Phase A finds nothing for a person to check, go straight on to Phase B without waiting.
+**Two phases.** Phase A (stages 1–6) is the agent's work. It ends by **offering** the reviewer a running copy of the PR with the data in place and a checklist. That costs CPU and memory, a mobile bundler and a device most of all, so the reviewer chooses what to start, or declines and finishes at once. After a hand-off, recommend recording results on disk and starting Phase B with `/review-pr N --finish` in a fresh session to avoid reloading Phase A context. A reviewer who says they are done here can still finish here. Everything Phase B needs is on disk in `.review/pr-N/`. If Phase A finds nothing for a person to check, go straight on to Phase B without waiting.
 
 ## Who runs what
 
@@ -38,10 +40,10 @@ Two stages go to background subagents, because they don't feed the inline chain 
 
 | Stage | Skill | Agent (Claude / Codex) | Default model (Claude / Codex) | Needs | Writes |
 |---|---|---|---|---|---|
-| explain | `review-explain` | `review-explainer` / `review_explainer` | Opus / gpt-6.1-sol | workspace | `explain.md` |
+| explain | `review-explain` | `review-explainer` / `review_explainer` | Sonnet (Opus for Deep) / gpt-6-luna (gpt-6.1-sol for Deep) | workspace | `explain.md` |
 | nearby | `review-nearby` | `review-scout` / `review_scout` | Haiku / gpt-6-luna | plan, explain | `nearby.md`, `issues/*.md` |
 
-The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/review-*.toml`, installed with the model the reviewer picked) only point at the skill, so the skill stays the one source of truth. If the runtime can't find an agent by that name, it wasn't installed: run that stage inline.
+For Deep reviews use `review-explainer-deep` on Claude and `review_explainer_deep` on Codex. For Quick reviews run the explanation inline after planning. The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/review-*.toml`, installed with the model the reviewer picked) only point at the skill, so the skill stays the one source of truth. If the runtime can't find an agent by that name, it wasn't installed: run that stage inline.
 
 **Rules for the subagents:**
 - Give each one the PR number and nothing else from your context. Its reply is one line; read its file when you write the report.
@@ -60,7 +62,23 @@ The agent definitions (`<root>/agents/claude/review-*.md`, `<root>/agents/codex/
 reviewkit context N
 ```
 
-If `.review/pr-N/meta.json` has `"trivialTicked": true` and `intent.md` has no "Marked trivial, but touches runtime code" line, run only the plan stage. Its trivial fast path decides. If it confirms trivial, copy that one line to `report.md`, run `reviewkit cleanup N --trim`, then print the one-line report and stop. The non-trivial report validator does not apply to this fast path.
+Pass the requested `--quick`, `--deep` or `--since-last` flags to the command. Stop if it fails. If it reports that there are no new commits, surface the `report` field from `last-review.json` and stop. If it falls back to a full review, tell the reviewer why.
+
+Show the printed level, reason and estimate lines before starting any review stage or background task, including the line about how token counts are estimated: copy them, don't restate the numbers. When confirmation is required, say why in the printed words, then ask whether to continue, use Quick (show its estimate), or stop. Wait for an explicit choice. If the reviewer chooses Quick, rerun context with `--quick` replacing `--deep` and retaining `--since-last` if requested. That choice authorizes the displayed Quick estimate. If Quick is already selected, offer continue or stop.
+
+- **Quick:** plan, explain and audit inline. Skip nearby and execute and record Quick as their skip reason when they would otherwise run.
+- **Standard:** use the normal stages and settings.
+- **Deep:** run the Deep explainer with Opus on Claude or GPT-6.1 Sol on Codex, plus nearby and execute when enabled and supported. Respect stage and subagent opt-outs at every level.
+
+If `meta.json` says `incremental: true`, its `base` is the last reviewed head and `mergeBase` is the PR's actual merge base. The diffs, plan, explanation, audit and revert check focus on that delta. The nearby stage still uses `mergeBase` to prove that something predates the PR. Reuse the relevant cases from the last plan before writing the new plan. Read **only** that field before the plan exists:
+
+```bash
+node -p 'require("./.review/pr-N/last-review.json").plan'
+```
+
+After audit, read the saved explanation and report to update the PR-level summary and findings. Revalidate prior findings whose scenario, code or evidence the delta affects, including new tests that address them. Carry forward unaffected open findings with their original evidence, and remove resolved findings only when the new evidence supports it. Describe the reviewed commit range and distinguish earlier verification from results reproduced in this round. Preserve unresolved findings about earlier removals as findings, while the removed-behaviour count describes the removals examined in this round. Keep the updated plan, explanation and report cumulative enough to serve as the baseline for the next round.
+
+If `.review/pr-N/meta.json` has `"trivialTicked": true` and `intent.md` has no "Marked trivial, but touches runtime code" line, run only the plan stage. Its trivial fast path decides. If it confirms trivial, copy that one line to `report.md`, run `reviewkit check-report N --trivial` (it ties the line to this head), record usage with `reviewkit usage N --line --record` if available, run `reviewkit cleanup N --trim --keep-review`, then print the one-line report and stop. The non-trivial report validator does not apply to this fast path.
 
 Otherwise, unless `revertCheck` is off, start the revert check now, **in the background** if your tool can; it takes 1–3 min and needs nothing from the plan or explain stages:
 
@@ -72,13 +90,13 @@ If you can't background it, the audit runs it.
 
 ### 2. Explain, in the background
 
-Spawn the explainer now, in the background, and don't wait for it. It's the slowest stage and needs nothing from the plan.
+If the selected level and settings use an explainer agent, spawn it now in the background. Otherwise run the explanation inline immediately after the plan.
 
 ### 3. Plan
 
 Follow `<root>/skills/review-plan/SKILL.md` with N in place of `$ARGUMENTS`. Its step 1 is already done. Obey its reading rules exactly, then write `plan.md`.
 
-Skip the scout when `nearby` is off. If the explainer has returned by now, spawn the scout in the background. Otherwise spawn it as soon as you hear the explainer finished, or at the next stage boundary.
+When nearby is enabled, run it inline if subagents are off. Otherwise spawn the scout when the explainer finishes, or at the next stage boundary.
 
 ### 4. Audit
 
@@ -88,17 +106,17 @@ Follow `<root>/skills/review-audit/SKILL.md`. Reuse the revert check from step 1
 
 When `execute` is off, skip this stage and write `Executed: skipped` in the report's header (the `Skipped:` line says why). Otherwise follow `<root>/skills/review-execute/SKILL.md`, then write `execute.md`. It probes at most 6 cases and stops by itself when none qualifies. It stops the app when done, so nothing runs while the reviewer reads the draft and decides. If the app won't start, say so in the report's header: nothing was executed, and no hand-off is offered either.
 
-If `execute.md` has "Nearby leads", put each through `review-nearby`'s rules yourself before the report. They're rare, and a Follow-up needs its base proof whoever finds it.
+If nearby is enabled and `execute.md` has "Nearby leads", put each through `review-nearby`'s rules yourself before the report. They're rare, and a Follow-up needs its base proof whoever finds it.
 
 ### 4c. Collect the background stages
 
-Now block on the runtime's wait for the explainer, then the scout (spawn it first if you haven't). Both must have returned before the report.
+Wait for the background stages that were enabled. If nearby is enabled and its scout has not started, start it after the explainer finishes, then wait.
 
 ### 5. Draft `.review/pr-N/report.md`
 
 The reviewer reads this file and nothing else, unless they choose to dig in. **Aim for around 60 lines.** Use more space when needed to explain a finding; don't compress away its scenario, consequence, or fix to meet the target.
 
-Read `<root>/skills/review-pr/categories.md` first. Every finding goes in exactly one of the four categories it defines. The explain, nearby, audit and execute stages already tag theirs; re-check each tag against the evidence bar before you keep it.
+Read `<root>/skills/review-pr/categories.md` first. Read stage results only for stages that ran in this review. Every finding goes in exactly one of the four categories it defines. The explain, nearby, audit and execute stages already tag theirs; re-check each tag against the evidence bar before you keep it.
 
 **Stage findings stay findings.** Every Blocker and Should fix from `explain.md` and `audit.md`, and every Follow-up from `nearby.md`, reaches the report as a finding: kept, merged with a duplicate (cite both), or moved to Also noted by the caps. It is never turned into a "Check manually" item, and never dropped for being hard to test (`categories.md`, "Check manually is not a category"). In particular, every `explain.md` "Removed behaviour" row whose verdict is **Fewer situations** or **Dropped, not explained** is covered by a finding. The header line `Removed behaviour: n not fully replaced` gives their count. `reviewkit check-report` checks that count against `explain.md`, refuses free-text verdicts there, and refuses a report with gaps but no Blocker or Should fix.
 
@@ -112,7 +130,7 @@ Read `<root>/skills/review-pr/categories.md` first. Every finding goes in exactl
 - **Dedupe.** The same plan case, or the same `path:line`, from two stages is one finding. Keep the most severe category the evidence supports, and cite both sources in one line.
 - **Demote unproven Blockers.** A Blocker without proof (`path:line` and a failing scenario, or a revert-check result) becomes Should fix, phrased "verify X".
 - **Caps, without losing anything.** Should fix 5, Test improvement 3, Follow-up 3; Blockers have no cap, because the evidence bar limits them. A finding over its cap goes to **Also noted**: one line with its category, risk, a few words and `path:line`. Keep that list to about 8 lines. Only L-risk items beyond it may be collapsed into "+n more low-risk test gaps", and nothing above L ever is.
-- **The report stands alone.** After the finish only `report.md` survives, so the report must never point at the files the stages wrote (`plan.md`, `explain.md`, `nearby.md`, `audit.md`, `execute.md`, `revert-check.*`, `signals.md`, probe files, diffs). It also must not use plan case IDs like "P3", which mean nothing without `plan.md`: describe the case in words. Say which stage found a finding only in plain words, if at all ("from the revert check"). The only file it may name is an unfiled draft, `issues/<slug>.md`, which survives the trim. A filed draft is referenced by its issue URL.
+- **The report stands alone.** The reviewer-facing report survives the finish, so the report must never point at the files the stages wrote (`plan.md`, `explain.md`, `nearby.md`, `audit.md`, `execute.md`, `revert-check.*`, `signals.md`, `callers.md`, probe files, diffs). It also must not use plan case IDs like "P3", which mean nothing without `plan.md`: describe the case in words. Say which stage found a finding only in plain words, if at all ("from the revert check"). The only file it may name is an unfiled draft, `issues/<slug>.md`, which survives the trim. A filed draft is referenced by its issue URL.
 - **Evidence.** Every finding has a `path:line`, a revert-check verdict, or a command. Findings without evidence get dropped.
 - **GitHub locations.** Every Where cell in "How it's built" uses the commit links defined in `categories.md` "Source links". Convert any bare locations from the explainer, using the PR repository from `intent.md` and the reviewed `head` (or `base` for removed code) from `meta.json`. Verify each line. The label is the full `path:line`, and every location in a cell is linked.
 - **Copyable findings.** Follow `categories.md` "Write findings as comments a developer can copy". Blockers and Should fix each include What happens, Evidence, the category-specific reason, and Fix. Explain why this particular failure warrants the category; don't substitute a severity label for the consequence. Preserve uncertainty when proof is missing.
@@ -216,7 +234,7 @@ Offer only the options that have checks. Staging-only checks are never prepared;
 Your message at the end of Phase A, in this order:
 1. The whole draft `report.md`, so the reviewer knows what the PR is and what's already established before they start clicking.
 2. The checklist, with the web URL, the logins and the mobile command.
-3. How to record results and finish: in `checklist.md` or here in chat, then "done" here or `/review-pr N --finish` later.
+3. Recommend recording results in `checklist.md` and running `/review-pr N --finish` in a fresh session. A reviewer can also provide their results and say "done" here.
 
 Then **stop and wait**. Don't trim, don't stop the app, don't file or post anything yet.
 
@@ -224,6 +242,14 @@ Then **stop and wait**. Don't trim, don't stop the app, don't file or post anyth
 ## Phase B
 
 ### 7. Finish (`--finish`, or the reviewer says they're done)
+
+First, always, whichever path follows:
+
+```bash
+reviewkit check-report N --head
+```
+
+If it says the report is stale, **stop**. Don't merge results, file issues, record usage or post. Tell the reviewer the report was written for an earlier head of the PR, and that `/review-pr N` (with `--since-last` if they want only the new commits) reviews the current one. Never fix this by running `check-report N` without a flag, which would tie the old report to the new head.
 
 If `report.md` has no `**Hand-off:** pending` line, there was nothing to hand off: go to step 7.3.
 
@@ -253,7 +279,7 @@ reviewkit check-report N --final
 2. **What the review cost.** Run once:
 
    ```bash
-   reviewkit usage N --line
+   reviewkit usage N --line --record
    ```
 
    It reads the agent's session logs and prints one `Usage: …` line. Add it as the last line of `report.md`, after a blank line. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
@@ -266,12 +292,12 @@ reviewkit check-report N --final
 4. **Trim the workspace:**
 
    ```bash
-   reviewkit cleanup N --trim
+   reviewkit cleanup N --trim --keep-review
    ```
 
    Then run `reviewkit check-report N --final` again. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file.
 
-   The trim keeps `report.md` and any unfiled drafts. It deletes everything else: diffs, plan, explain, nearby, audit, execute, checklist, signals, revert-check output, your probe files, and the git ref. It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them.
+   The trim keeps `report.md`, any unfiled drafts, and a private `last-review.json` snapshot for the next review. It deletes everything else: diffs, plan, explain, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref. It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them.
 5. **Final message.** **Your final message to the reviewer is the report itself: paste the whole of `report.md`.**
 - Don't shorten it to the verdict.
 - Don't replace it with a path.

@@ -34,9 +34,9 @@ Skills and agents refer to scripts as `reviewkit <command>`, and to each other a
 
 | Command | Script | What it does |
 | --- | --- | --- |
-| `reviewkit context <N>` | `context.ts` | Fetches the PR into `refs/review/pr-<N>` and writes the workspace's inputs. Removes the workspaces of closed PRs |
+| `reviewkit context <N> [--quick\|--deep] [--since-last]` | `context.ts` | Fetches the PR into `refs/review/pr-<N>` and writes the workspace's inputs. Removes the workspaces of closed PRs |
 | `reviewkit revert-check <N>` | `revert-check.ts` | The revert check (`revert-check.md`) |
-| `reviewkit check-report <N> [--final]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
+| `reviewkit check-report <N> [--final\|--trivial\|--head]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
 | `reviewkit settings` | `settings.ts` | Prints which optional stages run here |
 | `reviewkit check-config` | `check-config.ts` | Validates a project config |
 | `reviewkit usage <N> [--line\|--json]` | `usage.ts` | Tokens the latest review of a PR used, per stage and model, from Claude Code's and Codex's session logs (`the-report.md`, "What a review costs") |
@@ -62,7 +62,7 @@ A review writes to `.review/pr-<N>/` in the reviewed repository. The folder is l
 | `files.md` | context | plan, explain: changed files by kind, with line counts |
 | `source.diff` | context | plan, explain: everything except tests and generated files |
 | `tests.diff` | context | audit only |
-| `signals.md` | context | plan, explain |
+| `signals.md`, `callers.md` | context | plan, explain |
 | `plan.md` | plan | audit, nearby, report |
 | `explain.md` | explain | nearby, report, `check-report` |
 | `nearby.md`, `issues/*.md` | nearby | report; drafts are offered for filing |
@@ -73,7 +73,7 @@ A review writes to `.review/pr-<N>/` in the reviewed repository. The folder is l
 | `app.pids` | execute, hand-off | cleanup: the local app's processes, stopped by the trim (`running-the-app.md`) |
 | `report.md` | coordinator | you |
 
-At the end, the workspace is trimmed to `report.md` and any unfiled issue drafts. The rest were inputs, and a rerun rebuilds them.
+At the end, the workspace keeps `report.md`, any unfiled issue drafts, and `last-review.json`. The snapshot holds the previous head and merge base, plan, explanation, findings and a usage sample when available. It's saved only when `report.md` was drafted for the head in `meta.json` (`report-head.json`, written by `check-report`). A rerun rebuilds the other inputs.
 
 ## Installer
 
@@ -111,7 +111,7 @@ Target folders and the variables that redirect them (used by the tests, and for 
 ## Cleanup
 
 Cleanup is automatic:
-- A finished review keeps only `report.md` and unfiled drafts, and stops the local app if one was started.
+- A finished review keeps `report.md`, the last-review snapshot and unfiled drafts, and stops the local app if one was started.
 - The next review in the repository removes the workspaces of closed PRs and revert-check worktrees over an hour old.
 
 To remove everything at once, in every worktree of the repository:

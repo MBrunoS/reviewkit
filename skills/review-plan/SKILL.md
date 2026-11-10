@@ -33,7 +33,8 @@ If the trivial claim doesn't hold up, or the conflict line is present, put that 
 - `.review/pr-$ARGUMENTS/files.md`
 - `.review/pr-$ARGUMENTS/source.diff`
 - `.review/pr-$ARGUMENTS/signals.md`, above all its "Removed behaviour" section
-- Any **non-test** source in the repo, to trace callers and existing behaviour. Read it at the PR head with `git show refs/review/pr-$ARGUMENTS:<path>`, since the working tree may be on another branch. Find callers with `git grep <symbol> refs/review/pr-$ARGUMENTS`.
+- Read `callers.md` for source-only caller candidates. Follow the relevant entries at the PR head with `git show refs/review/pr-$ARGUMENTS:<path>`.
+- For leads the diff and callers list cannot answer, open at most five additional non-test source files. Record any material coverage limits in the plan. Keep tests closed, including during searches.
 
 **Do not open** `tests.diff`, `revert-check.*`, or any test file: paths under `tests/`, `test/`, `spec/`, `e2e/`, `__tests__/`, files matching `*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py`, `*_spec.rb`, and any test path the project notes add. That rule holds until `plan.md` is written. If a grep hit lands in a test file, ignore it.
 

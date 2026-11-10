@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest'
+import { BIG_DIFF_BYTES, chooseDepth, compareToUsual, estimateInput, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
+
+describe('review depth', () => {
+  it('routes a one-hunk authentication change to Deep, and supports an override', () => {
+    const paths = ['src/auth/session.ts']
+    expect(chooseDepth(1, paths, []).level).toBe('deep')
+    expect(chooseDepth(1, paths, [], 'quick')).toMatchObject({ level: 'quick', reason: expect.stringContaining('auth') })
+  })
+
+  it('honours project risk paths and counts separate edits', () => {
+    const patterns = riskPatterns('## Risk paths\n- `^src/sends/`\n\n## Other\n- `.*`')
+    expect(chooseDepth(1, ['src/sends/mail.ts'], patterns).level).toBe('deep')
+    expect(chooseDepth(1, ['src/view.ts'], patterns).level).toBe('quick')
+    expect(chooseDepth(5, ['src/view.ts'], patterns).level).toBe('standard')
+    expect(chooseDepth(16, ['src/view.ts'], patterns).level).toBe('deep')
+  })
+})
+
+describe('risk paths', () => {
+  it('skips a bullet that is not a valid regex and says which line it is on', () => {
+    const notes = '# Project\n\n## Risk paths\n- `^src/sends/`\n- `[`\n\n## Other\n- `(`\n'
+    const { patterns, errors } = riskPathRules(notes)
+    expect(patterns.map(String)).toEqual(['/^src\\/sends\\//'])
+    expect(errors).toEqual([expect.stringMatching(/^line 5: Risk paths bullet `\[` is not a valid regex/)])
+    expect(() => riskPatterns(notes)).not.toThrow()
+  })
+})
+
+describe('review input estimate', () => {
+  it('uses comparable history and falls back when no sample matches', () => {
+    const samples = [
+      { level: 'standard' as const, diffBytes: 1000, inputTokens: 2_000_000 },
+      { level: 'quick' as const, diffBytes: 1000, inputTokens: 50_000 },
+    ]
+    expect(estimateInput('standard', 1000, samples)).toMatchObject({ inputTokens: 2_000_000, samples: 1, usual: 'about your usual Standard review here' })
+    expect(estimateInput('deep', 1000, samples)).toMatchObject({ samples: 0, usual: null })
+  })
+
+  it('asks for confirmation only when a review looks unusual', () => {
+    const samples = [
+      { level: 'deep' as const, diffBytes: 100_000, inputTokens: 5_000_000 },
+      { level: 'deep' as const, diffBytes: 120_000, inputTokens: 6_000_000 },
+    ]
+    // a normal Deep review, millions of tokens and all: no question
+    expect(estimateInput('deep', 110_000, samples)).toMatchObject({ confirm: false, why: null })
+    // three times the usual diff: about 3× the usual cost, and the size says why
+    const big = estimateInput('deep', 360_000, samples)
+    expect(big.confirm).toBe(true)
+    expect(big.why).toMatch(/^[\d.]+× your usual Deep review here, because it's a big PR \(360 KB of diff, 3× the usual size here\)$/)
+    // nothing to compare with: only a big diff asks
+    expect(estimateInput('standard', 50_000, [])).toMatchObject({ confirm: false })
+    expect(estimateInput('standard', BIG_DIFF_BYTES, [])).toMatchObject({ confirm: true, why: 'a big PR (200 KB of diff), with no past Standard review here to compare' })
+  })
+
+  it('describes size and comparison in plain words', () => {
+    expect(sizeNote(50_000, [])).toBeNull()
+    expect(sizeNote(1_500_000, [])).toBe('a big PR (1.5 MB of diff)')
+    expect(sizeNote(150_000, [{ level: 'quick', diffBytes: 100_000, inputTokens: 1 }])).toBeNull()
+    expect(compareToUsual(500, 'quick', [{ level: 'deep', diffBytes: 1, inputTokens: 100 }])).toBeNull()
+    expect(compareToUsual(50, 'deep', [{ level: 'deep', diffBytes: 1, inputTokens: 100 }])?.text).toBe('0.5× your usual Deep review here')
+  })
+})

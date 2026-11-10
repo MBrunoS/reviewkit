@@ -44,7 +44,9 @@ describe('plan', () => {
     const agents = (c: Choices) => plan(c, env).filter((a) => a.path.includes('/agents/')).map((a) => a.path.split('/').pop())
     expect(agents({ ...choices, settings: { ...choices.settings, subagents: false } })).toEqual([])
     expect(agents({ ...choices, settings: { ...choices.settings, stages: { ...choices.settings.stages, nearby: false } } })).toEqual([
+      'review-explainer-deep.md',
       'review-explainer.md',
+      'review-explainer-deep.toml',
       'review-explainer.toml',
     ])
   })
@@ -54,9 +56,21 @@ describe('plan', () => {
     const c = { ...choices, models: { ...choices.models, claude: { 'review-explainer': 'sonnet', 'review-scout': '' } } }
     const actions = plan(c, env)
     const explainer = actions.find((a) => a.path.endsWith('review-explainer.md'))!
+    const deep = actions.find((a) => a.path.endsWith('review-explainer-deep.md'))!
+    expect(deep.kind === 'write' && deep.content).toMatch(/^model: opus$/m)
     expect(explainer.kind).toBe('write')
     expect(explainer.kind === 'write' && explainer.content).toMatch(/^model: sonnet$/m)
     expect(actions.find((a) => a.path.endsWith('review-scout.md'))!.kind).toBe('link')
+  })
+
+  it('installs Luna for Standard and Sol for Deep in Codex', () => {
+    const { env, choices } = sandbox()
+    const actions = plan(choices, env)
+    const standard = actions.find((a) => a.path.endsWith('review-explainer.toml'))!
+    const deep = actions.find((a) => a.path.endsWith('review-explainer-deep.toml'))!
+    expect(standard.kind === 'link' && readFileSync(standard.target, 'utf8')).toMatch(/^model = "gpt-6-luna"$/m)
+    expect(deep.kind === 'write' && deep.content).toMatch(/^name = "review_explainer_deep"$/m)
+    expect(deep.kind === 'write' && deep.content).toMatch(/^model = "gpt-6.1-sol"$/m)
   })
 
   it('renders a Codex model', () => {

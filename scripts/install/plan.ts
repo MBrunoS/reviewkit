@@ -107,6 +107,20 @@ export function plan(choices: Choices, env: Env, read: (p: string) => string = (
       if (a === 'review-scout' && !choices.settings.stages.nearby) continue
       const source = join(env.root, 'agents', t.format, `${a}.${t.ext}`)
       const model = choices.models[t.format][a]
+      if (a === 'review-explainer') {
+        const definition = read(source)
+        const deepDefinition = t.format === 'claude'
+          ? renderAgent(definition, 'claude', 'opus')
+              .replace(/^name: review-explainer$/m, 'name: review-explainer-deep')
+          : renderAgent(definition, 'codex', 'gpt-6.1-sol')
+              .replace(/^name = "review_explainer"$/m, 'name = "review_explainer_deep"')
+              .replace(/^model_reasoning_effort = ".*"$/m, 'model_reasoning_effort = "medium"')
+        actions.push({
+          kind: 'write',
+          path: join(t.agentsDir, `review-explainer-deep.${t.ext}`),
+          content: deepDefinition,
+        })
+      }
       // A link keeps following `git pull`; a chosen model needs a real copy.
       actions.push(
         model
