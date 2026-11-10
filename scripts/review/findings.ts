@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
-import { openRun } from './stage'
+import { openRun } from './run-context'
 import { getRun, Refused, transaction, type Db } from './state'
 
-const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
-const RISKS = ['H', 'M', 'L'] as const
+export const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
+export const RISKS = ['H', 'M', 'L'] as const
 
 export interface FindingInput {
   category: (typeof CATEGORIES)[number]
@@ -84,21 +84,43 @@ export function addFinding(db: Db, id: string, input: FindingInput): Finding {
   })
 }
 
+function reviseFinding(db: Db, run: string, id: string, input?: FindingInput): Finding | undefined {
+  return transaction(db, () => {
+    const current = getRun(db, run)
+    if (current?.state !== 'active') throw new Refused(`run ${run} is ${current?.state ?? 'missing'}; findings require an active run`)
+    if (!input) {
+      db.prepare('DELETE FROM findings WHERE run = ? AND finding_id = ?').run(run, id)
+      return
+    }
+    const { changes } = db.prepare(
+      'UPDATE findings SET category = ?, risk = ?, path = ?, start_line = ?, end_line = ?, quote = ?, rule = ?, evidence = ? WHERE run = ? AND finding_id = ?',
+    ).run(input.category, input.risk, input.path, input.startLine, input.endLine, input.quote, input.rule, input.evidence, run, id)
+    if (!changes) throw new Refused(`no finding ${id} in run ${run}`)
+    return { findingId: id, ...input }
+  })
+}
+
 export function main({ positionals, values }: Args): void {
-  const [action, id] = positionals
-  if (action !== 'add' || positionals.length !== 2 || !values.json) {
-    usageError('usage: reviewkit finding add <run> --json (one finding on stdin)')
+  const [action, run, id] = positionals
+  const add = action === 'add' && positionals.length === 2 && values.json
+  const update = action === 'update' && positionals.length === 3 && values.json
+  const remove = action === 'remove' && positionals.length === 3 && !values.json
+  if (!add && !update && !remove) {
+    usageError('usage: reviewkit finding add <run> --json | update <run> <finding-id> --json | remove <run> <finding-id>')
   }
-  let input: FindingInput
-  try {
-    input = parseFinding(JSON.parse(readFileSync(0, 'utf8')))
-  } catch (error) {
-    usageError(`reviewkit finding: ${(error as Error).message}`)
+  let input: FindingInput | undefined
+  if (!remove) {
+    try {
+      input = parseFinding(JSON.parse(readFileSync(0, 'utf8')))
+    } catch (error) {
+      usageError(`reviewkit finding: ${(error as Error).message}`)
+    }
   }
 
-  const { db } = openRun(id)
+  const { db } = openRun(run)
   try {
-    console.log(JSON.stringify(addFinding(db, id, input)))
+    const saved = add ? addFinding(db, run, input!) : reviseFinding(db, run, id, input)
+    if (saved) console.log(JSON.stringify(saved))
   } catch (error) {
     if (!(error instanceof Refused)) throw error
     console.error(`reviewkit finding refused: ${error.message}`)

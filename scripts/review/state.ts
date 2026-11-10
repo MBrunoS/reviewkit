@@ -261,7 +261,7 @@ export class Refused extends Error {}
  * Apply one stage step. Throws `Refused` with the reason when the step isn't
  * allowed (see runs.ts). Finishing the `finish` stage finishes the run.
  */
-export function stageStep(db: Db, id: string, action: StageAction, stage: Stage, reason?: string): Run {
+export function stageStep(db: Db, id: string, action: StageAction, stage: Stage, reason?: string, beforeDone?: (run: Run) => void): Run {
   return transaction(db, () => {
     const run = getRun(db, id)
     if (!run) throw new Refused(`no run ${id}. \`reviewkit status <pr>\` lists a PR's runs`)
@@ -269,6 +269,7 @@ export function stageStep(db: Db, id: string, action: StageAction, stage: Stage,
     const why = refusal(run.state, stages, action, stage)
     if (why) throw new Refused(why)
     if (action === 'skip' && stages.find((s) => s.stage === stage)?.state === 'skipped') return run // keeps its first reason
+    if (action === 'done') beforeDone?.(run)
     const state = AFTER[action]
     const at = now()
     db.prepare(
@@ -283,7 +284,7 @@ export function stageStep(db: Db, id: string, action: StageAction, stage: Stage,
   })
 }
 
-const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
+export const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
 /** Record the hash of files in a run's workspace (paths relative to it), replacing earlier records of the same file. */
 export function recordArtifacts(db: Db, run: Run, files: string[]): void {

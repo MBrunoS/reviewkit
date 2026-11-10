@@ -2,7 +2,7 @@
 
 > **Audience:** the reviewer, before acting on a report. It explains the verdict line, what each finding category asks of you, and every section the report can have.
 
-**`report.md`** is the one file a review leaves behind for you, in its run's folder, `.review/pr-<N>/runs/<seq>/`. It's about a screen long and stands on its own: it never points at the stage files the review deletes at the end. The agent prints it in full as its last message.
+**`report.md`** is the review you read, in its run's folder, `.review/pr-<N>/runs/<seq>/`. It's about a screen long and stands on its own: it never points at the stage files the review deletes at the end. The agent prints it in full as its last message.
 
 ## The header
 
@@ -52,9 +52,25 @@ The full definitions, examples and caps: `skills/review-pr/categories.md`.
 
 Code locations in "How it's built" and in findings are GitHub links pinned to the reviewed commit, so they still point at the right line after the PR changes.
 
+## How the CLI renders the report
+
+The coordinator records each finding with `reviewkit finding add <run> --json` and writes the explanatory prose to `report-prose.json` in the run workspace. The file has these fields.
+
+| Field | Content |
+| --- | --- |
+| `summary` | Markdown bullets for What this PR does, followed by the How it's built table and the Focus section |
+| `header` | Optional intent, plan, tests and execution summary, plus the pending hand-off line when applicable |
+| `notes` | Optional Markdown sections for Verified, Checked by hand, Check manually and On device |
+| `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, or `evidenceKind` (`claim`, `proof` or `red-green`) |
+| `usage` | Optional last line from `reviewkit usage --line` |
+| `confirmedBy`, `models`, `provenance` | Optional structured attribution for the export |
+| `trivial` | For the trivial fast path, the single `Trivial: …` line instead of the regular report prose |
+
+`reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Phase B updates the findings and prose, then reruns the renderer with `--final`. Both files survive trim. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
+
 ## How the report is checked
 
-Before finishing, the agent runs `reviewkit check-report <run>` and fixes the report until it passes. The check fails when:
+The renderer applies the same checks as `reviewkit check-report <run>`. Fix the prose or findings and rerender if a check fails. The check fails when:
 - the verdict line, "What this PR does" or "How it's built" is missing, or template placeholders are left;
 - a code location isn't a GitHub link pinned to a commit, with the matching `path:line` as its label;
 - a Blocker or Should fix is missing one of its four fields;
@@ -77,7 +93,7 @@ It checks the shape, not whether the evidence is convincing. That part is still 
   ```
 
   The first review at a level has nothing to compare with, so it says it sets the baseline.
-- **The workspace is trimmed** to `report.md` and any unfiled drafts. The next review in the repository removes the workspaces of PRs that have closed.
+- **The workspace is trimmed** to `report.md`, `review.json` and any unfiled drafts. The next review in the repository removes the workspaces of PRs that have closed.
 
 ## What a review costs
 
