@@ -12,7 +12,7 @@ It's advisory: it never approves, requests changes, merges, comments or files an
 
 ## What you need
 
-- **git**, and **Node 20** or newer.
+- **git**, and **Node 22.13** or newer. ReviewKit keeps its records of review runs in SQLite, through Node's built-in `node:sqlite`.
 - **The `gh` CLI**, logged in (`gh auth login`). ReviewKit reads PRs and issues with it.
 - **Claude Code or Codex**, or both.
 - A repository whose `origin` is on GitHub. Reviews run from inside it.
@@ -65,7 +65,7 @@ From inside the repository the PR belongs to:
 | `/review-pr <N> --finish` | `$review-pr <N> --finish` | After the hand-off: merges your results into the final report, from any session |
 | `/review-pr <N> --post` | `$review-pr <N> --post` | Same, and at the end offers to post the report as a PR comment |
 
-A review takes a few minutes. The report lands in `.review/pr-<N>/report.md`, and the agent prints it in full at the end. The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
+A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent prints it in full at the end. The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
 
 What happens during a review: `how-it-works.md`. How to read the result: `the-report.md`.
 

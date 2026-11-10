@@ -1,30 +1,163 @@
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { COMMANDS, helpText } from '../../../scripts/review/cli'
+import { openDb, runsOf, startRun, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
-const bundle = join(__dirname, '..', '..', '..', 'dist', 'reviewkit.mjs')
-const run = (...args: string[]) => spawnSync(process.execPath, [bundle, ...args], { encoding: 'utf8' })
+const clone = join(__dirname, '..', '..', '..')
+const bundle = join(clone, 'dist', 'reviewkit.mjs')
+
+// A throwaway repository and state database, so nothing touches this checkout's .git.
+let repo: string
+let env: NodeJS.ProcessEnv
+beforeEach(() => {
+  repo = mkdtempSync(join(tmpdir(), 'reviewkit-cli-'))
+  execFileSync('git', ['init', '--quiet', repo])
+  env = { ...process.env, REVIEWKIT_STATE_DB: join(repo, 'state.db') }
+})
+afterEach(() => rmSync(repo, { recursive: true, force: true }))
+
+const run = (...args: string[]) =>
+  spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { encoding: 'utf8', cwd: repo, env })
+
+const seed = (over: Partial<StartRun> = {}) => {
+  const db = openDb(env.REVIEWKIT_STATE_DB!)
+  try {
+    const result = startRun(db, { pr: 7, root: repo, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {}, ...over })
+    if (!('started' in result)) throw new Error('expected a new run')
+    mkdirSync(join(repo, result.started.workspace), { recursive: true })
+    return result.started
+  } finally {
+    db.close()
+  }
+}
+const write = (id: string, file: string, text = 'x') => writeFileSync(join(repo, '.review', 'pr-7', 'runs', id.split('-')[1], file), text)
 
 describe('the bundled CLI', () => {
   it('runs only the command it was given', () => {
     const result = run('usage')
     expect(result.status).toBe(2)
     expect(result.stdout).toBe('')
-    expect(result.stderr).toBe('usage: reviewkit usage <pr> [--line | --json] [--record]\n')
+    expect(result.stderr).toBe('usage: reviewkit usage <run|pr> [--line | --json] [--record]\n')
   })
 
-  it('passes the arguments after the command name', () => {
-    const result = run('check-report', '999999')
-    expect(result.status).toBe(2)
-    expect(result.stderr).toMatch(/^no report at .*\/\.review\/pr-999999\/report\.md\n$/)
-  })
-
-  it('refuses an unknown command', () => {
-    for (const name of ['bogus', 'toString']) {
+  it('refuses an unknown command, and an unknown flag naming the command and its usage', () => {
+    for (const name of ['bogus', 'toString', 'context']) {
       const result = run(name)
       expect(result.status).toBe(2)
       expect(result.stderr).toBe(`reviewkit: unknown command '${name}' (reviewkit help)\n`)
     }
+    const flag = run('usage', '5', '--bogus')
+    expect(flag.status).toBe(2)
+    expect(flag.stderr).toBe("reviewkit usage: Unknown option '--bogus'\nusage: reviewkit usage <run|pr> [--line|--json] [--record]\n")
+  })
+
+  it('lists every command in its help, and prints the clone for root', () => {
+    const help = run('help')
+    expect(help.status).toBe(0)
+    expect(help.stdout).toBe(helpText() + '\n')
+    for (const name of Object.keys(COMMANDS)) expect(help.stdout).toContain(`\n  ${name}`)
+    expect(run('root').stdout).toBe(clone + '\n')
+  })
+
+  it('takes run ids where a command works on one run', () => {
+    for (const args of [['check-report', '7'], ['next', '7'], ['stage', 'begin', '7', 'plan'], ['revert-check', '7']]) {
+      const result = run(...args)
+      expect(result.status, args.join(' ')).toBe(2)
+      expect(result.stderr, args.join(' ')).toMatch(/run id|<run>/)
+    }
+    expect(run('next', '7-1').stderr).toMatch(/no run 7-1 in this repository/)
+  })
+})
+
+describe('a run, through the CLI', () => {
+  it('moves through its stages in order, and refuses steps out of order', () => {
+    const r = seed({ skip: { execute: 'Quick', nearby: 'Quick' } })
+    expect(run('next', r.id).stdout).toBe('plan, explain\n')
+    const early = run('stage', 'begin', r.id, 'audit')
+    expect(early.status).toBe(1)
+    expect(early.stderr).toBe('reviewkit stage refused: audit needs plan done or skipped first\n')
+
+    expect(run('stage', 'begin', r.id, 'plan').stdout).toBe('PR #7: plan stage (run 7-1; next: explain)\n')
+    const noFile = run('stage', 'done', r.id, 'plan')
+    expect(noFile.status).toBe(1)
+    expect(noFile.stderr).toMatch(/^reviewkit stage refused: plan has no plan\.md in \.review\/pr-7\/runs\/1/)
+    write(r.id, 'plan.md')
+    expect(run('stage', 'done', r.id, 'plan').status).toBe(0)
+    expect(run('stage', 'begin', r.id, 'explain').status).toBe(0)
+    expect(run('next', r.id).stdout).toBe('audit (running: explain)\n')
+    expect(run('stage', 'skip', r.id, 'handoff').status).toBe(2) // needs --reason
+    expect(run('stage', 'skip', r.id, 'handoff', '--reason', 'declined').stdout).toMatch(/handoff skipped/)
+
+    const status = JSON.parse(run('status', '7', '--json').stdout)
+    expect(status.runs[0]).toMatchObject({ run: '7-1', state: 'active', workspace: '.review/pr-7/runs/1' })
+    expect(status.runs[0].stages.find((s: { stage: string }) => s.stage === 'execute')).toEqual({ stage: 'execute', state: 'skipped', reason: 'Quick' })
+    expect(run('status', '7').stdout).toMatch(/^run 7-1 {2}active {2}standard {2}head h {2}\.review\/pr-7\/runs\/1 · next: audit\n {2}plan done · explain running/)
+  })
+
+  it('marks an older active run stale once a newer run of the PR starts', () => {
+    seed()
+    seed({ head: 'newer' })
+    expect(JSON.parse(run('status', '7', '--json').stdout).runs.map((r: { run: string; state: string }) => `${r.run} ${r.state}`)).toEqual([
+      '7-2 active',
+      '7-1 stale',
+    ])
+  })
+
+  it("never reads or changes an earlier run's files when a later run of the PR is trimmed or checked", () => {
+    const first = seed()
+    for (const f of ['plan.md', 'explain.md', 'report.md', 'meta.json', 'source.diff']) write(first.id, f, `first ${f}`)
+    const hash = (dir: string) =>
+      createHash('sha256').update(readdirSync(dir).sort().map((f) => `${f}\0${readFileSync(join(dir, f), 'utf8')}`).join('\0')).digest('hex')
+    const before = hash(join(repo, first.workspace))
+    const second = seed({ head: 'newer' })
+    for (const f of ['report.md', 'source.diff']) write(second.id, f, `second ${f}`)
+    run('check-report', second.id)
+    expect(run('cleanup', '--trim', second.id).status).toBe(0)
+    expect(readdirSync(join(repo, second.workspace))).toEqual(['report.md'])
+    expect(hash(join(repo, first.workspace))).toBe(before)
+  })
+
+  it("removes a PR's runs from the database with cleanup, and the whole database with purge", () => {
+    seed()
+    seed({ pr: 8 })
+    expect(run('cleanup', '7').stdout).toBe('removed pr-7\n')
+    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      expect(runsOf(db, 7)).toEqual([])
+      expect(runsOf(db, 8)).toHaveLength(1)
+    } finally {
+      db.close()
+    }
+    const purged = run('purge')
+    expect(purged.status).toBe(0)
+    expect(purged.stdout).toMatch(/the state database/)
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
+  })
+})
+
+describe("the coordinator's trivial fast path", () => {
+  it('reaches a finished run with only the plan and a one-line report', () => {
+    const r = seed()
+    const step = (...args: string[]) => {
+      const result = run(...args)
+      expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0)
+    }
+    step('stage', 'begin', r.id, 'plan')
+    write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
+    step('stage', 'done', r.id, 'plan')
+    step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'trivial')
+    step('stage', 'begin', r.id, 'report')
+    write(r.id, 'report.md', 'Trivial: a typo. Nothing to review.')
+    step('check-report', r.id, '--trivial')
+    step('stage', 'done', r.id, 'report')
+    step('stage', 'begin', r.id, 'finish')
+    step('cleanup', '--trim', r.id, '--keep-review')
+    step('stage', 'done', r.id, 'finish')
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
   })
 })

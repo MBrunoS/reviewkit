@@ -2,7 +2,7 @@
 name: review-audit
 description: Reviewer-side test auditor for a PR. Maps the PR's tests to the review-plan cases, flags weak tests, and runs the revert check (reverts the source, keeps the tests, sees what still passes). Produces the short report the reviewer reads. Requires review-plan to have run first.
 disable-model-invocation: true
-argument-hint: <pr-number>
+argument-hint: <run-id | pr-number>
 ---
 
 # Review: test audit for PR $ARGUMENTS
@@ -13,20 +13,22 @@ You judge whether the PR's tests prove the change works. The output is the one s
 
 ## 0. Preconditions
 
-- `.review/pr-$ARGUMENTS/plan.md` must exist. If it doesn't, stop and tell the reviewer to run `/review-plan $ARGUMENTS` first. Never write the plan yourself here: it would be built after seeing the tests.
+- **The run.** From `/review-pr`, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `reviewkit status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and tell the reviewer to run `/review-plan <N>` first.
+- Run `reviewkit stage begin <run> audit` before reading anything in step 2. It refuses until the plan is done.
+- `<ws>/plan.md` must exist. If it doesn't, stop and tell the reviewer to run `/review-plan <N>` first. Never write the plan yourself here: it would be built after seeing the tests.
 - Read the plan **before** anything in step 2.
 
 ## 1. Start the revert check (in the background, ~1–3 min)
 
 Run `reviewkit settings` first. If `revertCheck` has `run: false`, skip this section and step 4: say in `audit.md`'s header that the revert check was skipped and why, and count no test as verified by revert.
 
-If `.review/pr-$ARGUMENTS/revert-check.json` exists and its `head` and `base` match `meta.json`, reuse it; `/review-pr` may already have started it. Wait for it if it's still running. Otherwise:
+If `<ws>/revert-check.json` exists and its `head` and `base` match `meta.json`, reuse it; `/review-pr` may already have started it. Wait for it if it's still running. Otherwise:
 
 ```bash
-reviewkit revert-check $ARGUMENTS
+reviewkit revert-check "<run>"
 ```
 
-It works in a throwaway worktree in the system temp dir and never touches the reviewer's checkout, `.env`, or the git stash. It installs dependencies with the repo's own package manager, then runs the PR's changed vitest files twice: once at the PR head, and once after rolling back changed source files to the comparison base in `meta.json`. It writes `.review/pr-$ARGUMENTS/revert-check.{md,json}`.
+It works in a throwaway worktree in the system temp dir and never touches the reviewer's checkout, `.env`, or the git stash. It installs dependencies with the repo's own package manager, then runs the PR's changed vitest files twice: once at the PR head, and once after rolling back changed source files to the comparison base in `meta.json`. It writes `<ws>/revert-check.{md,json}`.
 
 **Only vitest runs.** When the PR's tests are another runner's (jest, pytest, `go test`, RSpec…), the report says "not applicable" and lists them. Then do the revert reasoning by hand for each H case: read the test and the diff, and say whether the test's assertions would fail without the change, and why. Label that **"reasoned, not run"**, never as verified. If running the project's own test command on the PR head is cheap and safe, you may run it once and quote the result.
 
@@ -39,7 +41,7 @@ Do steps 2–3 while it runs.
 
 ## 2. Map tests to the plan
 
-Read `.review/pr-$ARGUMENTS/tests.diff`. For every test case the PR adds or edits:
+Read `<ws>/tests.diff`. For every test case the PR adds or edits:
 
 - Assign the plan ID(s) it covers, or `none`. A test with no plan case is either testing something the planner missed (add it as a new plan case and say so) or testing nothing that matters.
 - Note the level it runs at.
@@ -98,7 +100,9 @@ If the line says platform testing is **unknown**, the PR predates the template. 
 - Evidence covers the required platform(s): treat it as tested.
 - No evidence: a **Medium** finding, "No device evidence on <platform>". Don't call it "not run". Phrase it so it can be routed: "Not run on Android: needs a reviewer with an Android emulator or device". Only Macs run the iOS simulator, while the Android emulator runs on any OS. So a Mac reviewer can usually cover both; a reviewer without a Mac can't cover iOS.
 
-## 5. Write `.review/pr-$ARGUMENTS/audit.md`
+## 5. Write `<ws>/audit.md`
+
+Once it's written, run `reviewkit stage done <run> audit`.
 
 Keep it to about 40 lines. Never paste whole test files.
 
@@ -139,9 +143,9 @@ When running as a stage of `/review-pr`, leave the workspace intact: the coordin
 When running on its own, make `audit.md` stand alone before finishing. Describe verified cases in words, never only plan IDs. Include the relevant evidence and results directly; don't point to `plan.md`, test maps, diffs, or revert-check files that cleanup will remove. Then run:
 
 ```bash
-reviewkit cleanup $ARGUMENTS --trim --keep-audit
+reviewkit cleanup --trim "<run>" --keep-audit
 ```
 
-This keeps `audit.md`, any existing `report.md`, and unfiled issue drafts. It deletes the inputs and the review ref. A GitHub or git cleanup error is not success: report it, and use the environment's network/git escalation when it is needed. Don't skip cleanup silently.
+This keeps `audit.md`, any existing `report.md`, and unfiled issue drafts. It deletes the inputs, and the review ref unless another run of the PR is active. A GitHub or git cleanup error is not success: report it, and use the environment's network/git escalation when it is needed. Don't skip cleanup silently.
 
 Print the audit path and the full audit. **Do not post anything to GitHub** unless the reviewer explicitly asks in this session.

@@ -3,8 +3,11 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.29.2",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
-    "build": "esbuild scripts/review/cli.ts --bundle --platform=node --format=esm --target=node20 --legal-comments=none --banner:js=\"// Generated from scripts/review by pnpm build. Do not edit.\" --outfile=dist/reviewkit.mjs --log-level=warning",
+    "build": "esbuild scripts/review/cli.ts --bundle --platform=node --format=esm --target=node22 --legal-comments=none --banner:js=\"// Generated from scripts/review by pnpm build. Do not edit.\" --outfile=dist/reviewkit.mjs --log-level=warning",
     "test": "vitest run tests",
     "typecheck": "tsc --noEmit",
     "review:purge": "tsx scripts/review/cli.ts purge"

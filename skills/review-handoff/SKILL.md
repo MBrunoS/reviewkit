@@ -2,7 +2,7 @@
 name: review-handoff
 description: Reviewer-side hand-off for a PR. Leaves the PR head running locally, the way the project's notes say, seeds the data each remaining manual check needs, and writes a checklist the reviewer clicks through (web, device, and what only staging can show). Requires the plan, audit and a draft report; normally run by review-pr.
 disable-model-invocation: true
-argument-hint: <pr-number>
+argument-hint: <run-id | pr-number>
 ---
 
 > **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role, and where the web app's routes are defined. Without it, stop and say so: the checks stay in the report's "Check manually" / "On device". `reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root`). Read all of `.reviewkit/project.md` first.
@@ -13,7 +13,9 @@ Everything an agent could prove has been proved. What's left needs a person: how
 
 ## 0. Preconditions
 
-- `.review/pr-$ARGUMENTS/plan.md` and `audit.md` must exist. `report.md` should exist as a draft; inside `/review-pr` it always does.
+- **The run.** From `/review-pr`, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `reviewkit status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
+- Inside `/review-pr` the coordinator has already run `reviewkit stage begin <run> handoff`. Run on its own, run it yourself before step 1; it refuses until the report is done.
+- `<ws>/plan.md` and `audit.md` must exist. `report.md` should exist as a draft; inside `/review-pr` it always does.
 - Read `report.md` (draft), `audit.md` and `execute.md` if present, and the `> **Mobile:**` line of `intent.md`.
 - **The reviewer chose what to prepare: web, device, both, or nothing.** Inside `/review-pr` the coordinator has already asked. Run on its own, list the checks by kind (step 1) and ask the same question before starting anything. Prepare only the kinds they picked; the rest stay in the report's "Check manually" / "On device" as not checked in this review. On "nothing", stop here.
 
@@ -42,17 +44,17 @@ Sort each check into one of three kinds:
 Reuse the worktree `review-execute` left, or create it:
 
 ```bash
-app="${TMPDIR:-/tmp}/reviewkit-app-$ARGUMENTS"
-[ -d "$app" ] || git worktree add --detach "$app" refs/review/pr-$ARGUMENTS
+app="${TMPDIR:-/tmp}/reviewkit-app-<N>"
+[ -d "$app" ] || git worktree add --detach "$app" "refs/review/pr-<N>"
 ```
 
-Follow the project's "Running the app" section from `$app`, as `review-execute` does: the throwaway database, then the server and worker on free ports, and the web app too if web was picked. Start each process in the background and append its PID to `.review/pr-$ARGUMENTS/app.pids`. Note the web URL. For device checks, work out from the notes how to point the mobile app at this server (an env var for the API URL, set on the command that starts the bundler), using this machine's LAN address so a phone can reach it.
+Follow the project's "Running the app" section from `$app`, as `review-execute` does: the throwaway database, then the server and worker on free ports, and the web app too if web was picked. Start each process in the background and append its PID to `<ws>/app.pids`. Note the web URL. For device checks, work out from the notes how to point the mobile app at this server (an env var for the API URL, set on the command that starts the bundler), using this machine's LAN address so a phone can reach it.
 
 ## 4. Logins, flags and data
 
 - **Logins:** create the users each check needs, the way the notes say, with a password you print in the checklist. One tenant for the whole checklist unless a check is about tenancy.
 - **Feature flags:** if the diff gates the change behind a flag, turn it on for the review user or tenant only, the way the notes say. Never globally.
-- **Data:** create what each check needs through the API, the way `review-execute` does. Seed the state the check starts from (an overdue invoice, a list with three items, a skipped step), not just an empty record. Keep each seeding script in `.review/pr-$ARGUMENTS/probes/handoff-<slug>.sh` so a failure can be rerun.
+- **Data:** create what each check needs through the API, the way `review-execute` does. Seed the state the check starts from (an overdue invoice, a list with three items, a skipped step), not just an empty record. Keep each seeding script in `<ws>/probes/handoff-<slug>.sh` so a failure can be rerun.
 - **Links:** for each check, find the page's route where the notes say routes are defined, and build a deep link on the web URL with the seeded ids. Confirm every id with a GET on the API that the page loads its data from: 200 and the expected fields. A link to data you didn't confirm is worse than no link.
 
 ## 5. Device checks
@@ -63,7 +65,7 @@ Follow the project's "Running the app" section from `$app`, as `review-execute` 
 - The phone must be on the same network as this machine, and the server must listen on an address it can reach. Say so in the checklist.
 - Seed device checks with the same logins and data.
 
-## 6. Write `.review/pr-$ARGUMENTS/checklist.md`
+## 6. Write `<ws>/checklist.md`
 
 ```markdown
 # Hand-off: PR #N, <title>
@@ -105,11 +107,11 @@ Under the verdict line of `report.md`, add exactly:
 **Hand-off:** pending, <n> checks for the reviewer
 ```
 
-Then run `reviewkit check-report $ARGUMENTS` (not `--final`).
+Then run `reviewkit check-report <run>` (not `--final`), and `reviewkit stage done <run> handoff`.
 
 Your message to the reviewer is the whole checklist, followed by:
 - how to record results: in the file, or by telling you in this session;
-- how to finish: say "done" here, or run `/review-pr $ARGUMENTS --finish` later, from any session. The workspace keeps everything until then;
-- that the app stops when the review finishes, and that `reviewkit cleanup $ARGUMENTS` stops it sooner (it also removes the workspace).
+- how to finish: say "done" here, or run `/review-pr <N> --finish` later, from any session, where `<N>` is the PR number. The workspace keeps everything until then;
+- that the app stops when the review finishes, and that `reviewkit cleanup <N>` stops it sooner (it also removes the PR's workspaces).
 
 Then stop and wait. Do not trim the workspace and do not stop the app.

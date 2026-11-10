@@ -81,7 +81,7 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
   }
 }
 
-/** The command, run by cli.ts. Reads its arguments from process.argv. */
+/** The command, run by cli.ts. It takes no arguments. */
 export function main(): void {
   let root: string | undefined
   try {

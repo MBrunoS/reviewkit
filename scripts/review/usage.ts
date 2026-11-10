@@ -2,9 +2,11 @@
 /**
  * What a review cost, in tokens, read from the agent's own session logs.
  *
- *   reviewkit usage 3355          # a table: tokens per stage and model
- *   reviewkit usage 3355 --line   # one line, for the report's footer
- *   reviewkit usage 3355 --json
+ *   reviewkit usage 3355-2        # a table: tokens per stage and model
+ *   reviewkit usage 3355-2 --line # one line, for the report's footer
+ *   reviewkit usage 3355-2 --json
+ *   reviewkit usage 3355          # the PR's newest run
+ *   add --record to save the total as the run's cost, for later estimates
  *
  * Nothing is recorded while the review runs: Claude Code and Codex already log
  * every model call with its token counts, so this reads those logs afterwards
@@ -13,19 +15,21 @@
  *     (else `~/.claude`), subagents included.
  *   - Codex: `$CODEX_HOME/sessions/**\/rollout-*.jsonl` (else `~/.codex`).
  *
- * **Which calls belong to the review.** The latest `reviewkit context N` call
- * that built the workspace marks the start: a `--since-last` run that found no
- * new commits (its output says so) starts nothing. Only conversations that took part count: the one that ran
+ * **Which calls belong to the review.** The latest `reviewkit run start N`
+ * call that built a workspace (`reviewkit context N` in older logs) marks the
+ * start: a `--since-last` run that found no new commits, a refused start and a
+ * `--join` start nothing. A `--join` makes its session take part. Only conversations that took part count: the one that ran
  * it, and a later `/review-pr N --finish` (asked for, or running
- * `check-report N --final`), each with its subagents (linked by the session
+ * `check-report N-<seq> --final`), each with its subagents (linked by the session
  * id they share). A conversation joins at that call or `--finish` prompt, and
  * each of its logs counts from the prompt that led to its first event after
  * that: the joining one, or a subagent's first touch of the PR (`.review/pr-N/`,
- * or a `reviewkit <command> N` call). A log stops counting at the first prompt after the close-out's
- * `reviewkit cleanup N` (the reply that delivers the report still counts), or
- * at a `reviewkit context M` for another PR.
+ * or a `reviewkit <command> N` or `N-<seq>` call). A log stops counting at the first prompt after the close-out's
+ * `reviewkit cleanup --trim N-<seq>` (the reply that delivers the report still counts), or
+ * at a `reviewkit run start M` for another PR.
  *
- * **Stages are approximate.** Explicit stage commands delimit new runs.
+ * **Stages are approximate.** `reviewkit stage begin N-<seq> <stage>` calls
+ * (`reviewkit stage N <stage>` in older logs) delimit the stages.
  * Older logs fall back to skill reads and check-report/cleanup calls.
  * Work before the first marker is "setup" in the main session; in other
  * sessions it goes to the first stage they open.
@@ -35,7 +39,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { CURRENT_USAGE, readJson, REVIEW_SNAPSHOT, usageHistory, writeJson, type ReviewSnapshot } from './history'
+import { readJson } from './json'
+import { usageError, type Args } from './args'
+import { parseRunId } from './runs'
+import { dbPath, getRun, openDb, recordUsage, runsOf, usageHistory, usageOf, type Run } from './state'
 import { compareToUsual, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
 
 export interface Tokens {
@@ -240,8 +247,9 @@ function codexCallText(raw: unknown): string {
 
 const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>
 
+/** A stage's start: `reviewkit stage begin N-<seq> <stage>`, or `reviewkit stage N <stage>` in older logs. */
 function explicitStage(text: string, pr: number): Stage | undefined {
-  return new RegExp(`reviewkit\\s+stage\\s+${pr}\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1] as Stage | undefined
+  return new RegExp(`reviewkit\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1] as Stage | undefined
 }
 
 /** Which stage a tool call moves the review to, if any. */
@@ -252,33 +260,46 @@ export function stageMarker(text: string, pr: number): Stage | null {
   if (skill) return skill[1] as Stage
   const n = `${pr}(?!\\d)`
   if (new RegExp(`check-report\\s+${n}[^"\\n]*--final`).test(text)) return 'finish'
-  if (new RegExp(`cleanup\\s+${n}`).test(text)) return 'finish'
+  if (new RegExp(`cleanup\\s+(?:--trim\\s+)?${n}`).test(text)) return 'finish'
   if (new RegExp(`check-report\\s+${n}(?!\\s+--head)`).test(text)) return 'report'
   return null
 }
 
-/** What `reviewkit context N --since-last` prints when there's nothing new: it built no workspace, so no review started. */
+/** What `reviewkit run start N --since-last` prints when there's nothing new: it built no workspace, so no review started. */
 const NOTHING_NEW = /has no commits since the last completed review/
-const contextCall = (pr: number) => new RegExp(`reviewkit\\s+context\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
-const otherContext = /reviewkit\s+context\s+(\d+)/
+/** A start that built nothing: refused, because another session's run has this head, or a `--join` of that run. */
+const NOT_STARTED = /reviewkit run refused:|joined run /
+const contextCall = (pr: number) =>
+  new RegExp(`reviewkit\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
+const otherContext = /reviewkit\s+(?:context|run\s+start)\s+(\d+)/
 /** A Phase B session: asked for with `--finish`, or running the finish's final check. */
 const finishOf = (pr: number) => ({
   // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
   prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
   call: new RegExp(`reviewkit\\s+check-report\\s+${pr}(?!\\d)[^"\\n]*--final`),
 })
-const touches = (pr: number) => new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+\\s+${pr}(?!\\d)`)
+const touches = (pr: number) =>
+  new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`)
 
-/** Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit context N`. */
-export function summarize(streams: LogStream[], pr: number): UsageSummary | null {
+/**
+ * Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit run start N`.
+ * `startedBy`, a run's creation time, picks that run's start: the latest start call no later than it,
+ * so an older run of the PR isn't measured from a newer run's start.
+ */
+export function summarize(streams: LogStream[], pr: number, startedBy?: string): UsageSummary | null {
   const contextOf = contextCall(pr)
   // Only a run that built the workspace starts a review.
-  const isContext = { test: (text: string, e?: LogEvent) => contextOf.test(text) && !(e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')) }
+  const builtNothing = (e?: LogEvent) => e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')
+  const isContext = { test: (text: string, e?: LogEvent) => contextOf.test(text) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === 'call' && NOT_STARTED.test(e.result ?? '')) }
+  // A `--join` doesn't start the review, but its session takes part from there.
+  const joinsRun = (e: LogEvent) => e.kind === 'call' && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
   const touchesPr = touches(pr)
-  const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+${pr}(?!\\d)`)
+  const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
   let start = ''
   for (const s of streams)
-    for (const e of s.events) if (e.kind === 'call' && isContext.test(e.text, e) && e.ts > start) start = e.ts
+    for (const e of s.events) {
+      if (e.kind === 'call' && isContext.test(e.text, e) && e.ts > start && (startedBy === undefined || e.ts <= startedBy)) start = e.ts
+    }
   if (!start) return null
 
   // Only conversations that took part: the one that started the review, and a
@@ -288,7 +309,7 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
   // before a `--finish` in the same chat, isn't part of the review.
   const isFinish = finishOf(pr)
   const joins = (e: LogEvent) =>
-    e.ts >= start && ((e.kind === 'call' && (isContext.test(e.text, e) || isFinish.call.test(e.text))) || (e.kind === 'prompt' && isFinish.prompt.test(e.text)))
+    e.ts >= start && ((e.kind === 'call' && (isContext.test(e.text, e) || joinsRun(e) || isFinish.call.test(e.text))) || (e.kind === 'prompt' && isFinish.prompt.test(e.text)))
   const joined = new Map<string, string>()
   for (const s of streams) {
     const e = s.events.find(joins)
@@ -326,11 +347,12 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
       const next = s.events.findIndex((e, i) => i > closed && e.kind === 'prompt')
       if (next >= 0) to = next
     }
-    // A review of another PR in the same session ends this one, from the prompt that asked for it.
+    // A review of another PR, or a newer run of this PR, in the same session ends this one, from the prompt that asked for it.
     const other = s.events.findIndex((e, i) => {
       if (i <= anchor || i >= to || e.kind !== 'call' || NOTHING_NEW.test(e.result ?? '')) return false
       const m = e.text.match(otherContext)
-      return m !== null && Number(m[1]) !== pr
+      // Another PR's review, or a newer run of this one (only possible when measuring an older run).
+      return m !== null && (Number(m[1]) !== pr || (isContext.test(e.text, e) && e.ts > start))
     })
     if (other >= 0) {
       to = other
@@ -550,50 +572,50 @@ export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv
   return { claude, codex }
 }
 
-/** The command, run by cli.ts. Reads its arguments from process.argv. */
-export function main(): void {
-  const args = process.argv.slice(2)
-  const pr = Number(args.find((a) => /^\d+$/.test(a)))
-  if (!pr) {
-    console.error('usage: reviewkit usage <pr> [--line | --json] [--record]')
-    process.exit(2)
+/** The command, run by cli.ts with its arguments already parsed. */
+export function main({ positionals, values }: Args): void {
+  const target = positionals[0]
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
+    usageError('usage: reviewkit usage <run|pr> [--line | --json] [--record]')
   }
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
-  // Logs written since the review's workspace was built, with a day's slack.
-  // After the trim there's no meta.json: look back 30 days.
-  const meta = join(root, '.review', `pr-${pr}`, 'meta.json')
+  const db = openDb(dbPath(root))
+  const pr = parseRunId(target)?.pr ?? Number(target)
+  // A PR number means its newest run. Without a recorded run, the logs alone still answer.
+  const run: Run | undefined = parseRunId(target) ? getRun(db, target) : runsOf(db, pr)[0]
+  if (parseRunId(target) && !run) {
+    console.error(`reviewkit usage: no run ${target} in this repository`)
+    process.exit(1)
+  }
+  // Logs written since the run started, with a day's slack; without a run, the last 30 days.
   const DAY = 24 * 60 * 60 * 1000
-  const since = existsSync(meta) ? statSync(meta).mtimeMs - DAY : Date.now() - 30 * DAY
+  const since = run ? Date.parse(run.createdAt) - DAY : Date.now() - 30 * DAY
   const logs = findLogs(root, since)
   const streams = [
     ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync(p, 'utf8'), p)),
     ...logs.codex.map((p) => parseCodexLog(readFileSync(p, 'utf8'), p)),
   ]
-  const summary = summarize(streams, pr)
+  const summary = summarize(streams, pr, run?.createdAt)
   if (!summary) {
     console.error(
-      `reviewkit usage: no session log ran "reviewkit context ${pr}" in ${root} ` +
+      `reviewkit usage: no session log ran "reviewkit run start ${pr}" in ${root} ` +
         `(read ${logs.claude.length} Claude Code and ${logs.codex.length} Codex logs)`,
     )
     process.exit(1)
   }
-  const workspace = readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(meta)
-  if (args.includes('--record')) {
-    if (workspace?.depth && workspace.diffBytes !== undefined && !workspace.incremental) {
-      writeJson(join(root, '.review', `pr-${pr}`, CURRENT_USAGE), {
-        level: workspace.depth.level,
-        diffBytes: workspace.diffBytes,
-        inputTokens: inputOf(summary.total.tokens),
-      })
-    }
+  // meta.json is gone after the trim; the recorded sample still has the run's level and size.
+  const workspace = run
+    ? readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(join(run.root, run.workspace, 'meta.json'))
+    : undefined
+  // An incremental run's cost says nothing about a full review of its size, so it isn't kept for estimates.
+  if (values.record && run && !run.incremental && workspace?.depth && workspace.diffBytes !== undefined) {
+    recordUsage(db, run.id, { level: workspace.depth.level, diffBytes: workspace.diffBytes, inputTokens: inputOf(summary.total.tokens) })
   }
-  // Compare with the other PRs' reviews here. After the trim there's no meta.json,
-  // but the review's own sample in last-review.json still has its level and size.
-  const own = readJson<ReviewSnapshot>(join(root, '.review', `pr-${pr}`, REVIEW_SNAPSHOT))?.usage
+  const own = run ? usageOf(db, run.id) : undefined
   const level = workspace?.depth?.level ?? own?.level
   const diffBytes = workspace?.diffBytes ?? own?.diffBytes
-  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(join(root, '.review'), pr), estimate: workspace?.estimate } : undefined
-  if (args.includes('--json')) console.log(JSON.stringify(summary, null, 2))
-  else if (args.includes('--line')) console.log(formatLine(summary, comparison))
+  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(db, pr), estimate: workspace?.estimate } : undefined
+  if (values.json) console.log(JSON.stringify(summary, null, 2))
+  else if (values.line) console.log(formatLine(summary, comparison))
   else console.log(formatTable(summary, comparison))
 }

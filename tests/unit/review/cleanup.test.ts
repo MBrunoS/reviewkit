@@ -2,14 +2,24 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimPr, unfiledDrafts } from '../../../scripts/review/cleanup'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
+import { openDb, runsOf, startRun } from '../../../scripts/review/state'
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }))
 
+let stateDir: string
 beforeEach(() => {
+  // Never the real .git: every test gets its own state database.
+  stateDir = mkdtempSync(join(tmpdir(), 'review-state-'))
+  process.env.REVIEWKIT_STATE_DB = join(stateDir, 'state.db')
   vi.mocked(execFileSync).mockReset().mockReturnValue('')
   vi.mocked(spawnSync).mockReset().mockReturnValue({ status: 0, stdout: '', stderr: '' } as ReturnType<typeof spawnSync>)
+})
+
+afterEach(() => {
+  delete process.env.REVIEWKIT_STATE_DB
+  rmSync(stateDir, { recursive: true, force: true })
 })
 
 describe('unfiledDrafts', () => {
@@ -62,67 +72,38 @@ describe('stopPids', () => {
   })
 })
 
-describe('trimPr', () => {
-  it('preserves a completed review for incremental runs, including after a standalone trim', () => {
+describe('trimRun', () => {
+  // A run of PR 999999 in a temp checkout, with its folder and database record.
+  function setup(files: string[], opts: { issues?: Record<string, string>; pr?: number } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
-    try {
-      const ws = join(root, '.review', 'pr-999999')
-      mkdirSync(ws, { recursive: true })
-      const usage = { level: 'standard', diffBytes: 2000, inputTokens: 1500000 }
-      writeFileSync(join(ws, 'meta.json'), JSON.stringify({ base: 'previous', mergeBase: 'base', head: 'head' }))
-      writeFileSync(join(ws, 'usage-current.json'), JSON.stringify(usage))
-      writeFileSync(join(ws, 'plan.md'), 'plan')
-      writeFileSync(join(ws, 'explain.md'), 'explanation')
-      writeFileSync(join(ws, 'report.md'), 'report')
-      writeFileSync(join(ws, 'report-head.json'), JSON.stringify({ head: 'head' }))
-      trimPr(root, 999999, () => {}, { keepReview: true })
-      trimPr(root, 999999, () => {})
-      expect(readdirSync(ws).sort()).toEqual(['last-review.json', 'report.md'])
-      expect(JSON.parse(readFileSync(join(ws, 'last-review.json'), 'utf8'))).toEqual({
-        base: 'base', head: 'head', plan: 'plan', explanation: 'explanation', report: 'report', usage,
-      })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    const result = startRun(db, {
+      pr: opts.pr ?? 999999, root, base: 'base', mergeBase: 'base', head: 'head', level: 'standard', incremental: false, previous: null, skip: {},
+    })
+    if (!('started' in result)) throw new Error('expected a new run')
+    const run = result.started
+    const ws = join(root, run.workspace)
+    mkdirSync(join(ws, 'issues'), { recursive: true })
+    for (const f of files) writeFileSync(join(ws, f), 'x')
+    for (const [name, body] of Object.entries(opts.issues ?? {})) writeFileSync(join(ws, 'issues', name), body)
+    if (!opts.issues) rmSync(join(ws, 'issues'), { recursive: true })
+    return { root, ws, run, db }
+  }
 
-  it("doesn't save a report left from an earlier head as the new head's review", () => {
-    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+  it('keeps the plan and explanation for the next --since-last run', () => {
+    const { root, ws, run } = setup(['report.md', 'plan.md', 'explain.md', 'audit.md', 'meta.json', 'source.diff'])
     try {
-      const ws = join(root, '.review', 'pr-999999')
-      mkdirSync(ws, { recursive: true })
-      const earlier = { base: 'base', head: 'commit-a', plan: 'plan a', explanation: '', report: 'report a' }
-      writeFileSync(join(ws, 'last-review.json'), JSON.stringify(earlier))
-      // context ran again at B and the planner wrote a new plan; report.md is still A's
-      writeFileSync(join(ws, 'meta.json'), JSON.stringify({ base: 'commit-a', mergeBase: 'base', head: 'commit-b' }))
-      writeFileSync(join(ws, 'plan.md'), 'plan b')
-      writeFileSync(join(ws, 'report.md'), 'report a')
-      writeFileSync(join(ws, 'report-head.json'), JSON.stringify({ head: 'commit-a' }))
-      const log: string[] = []
-      trimPr(root, 999999, (m) => log.push(m), { keepReview: true })
-      expect(JSON.parse(readFileSync(join(ws, 'last-review.json'), 'utf8'))).toEqual(earlier)
-      expect(log.join('\n')).toMatch(/not saving pr-999999 as a completed review: report\.md was drafted for commit-a, but the workspace is now at commit-b/)
-      // with no binding at all, it isn't saved either
-      writeFileSync(join(ws, 'meta.json'), JSON.stringify({ base: 'commit-a', mergeBase: 'base', head: 'commit-b' }))
-      writeFileSync(join(ws, 'plan.md'), 'plan b')
-      trimPr(root, 999999, (m) => log.push(m), { keepReview: true })
-      expect(JSON.parse(readFileSync(join(ws, 'last-review.json'), 'utf8'))).toEqual(earlier)
-      expect(log.at(-2)).toMatch(/was never checked as a draft at commit-b/)
+      trimRun(root, run.id, () => {}, { keepReview: true })
+      expect(readdirSync(ws).sort()).toEqual(['explain.md', 'plan.md', 'report.md'])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 
   it('keeps a standalone audit and unfiled drafts when requested', () => {
-    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+    const { root, ws, run } = setup(['audit.md', 'plan.md', 'meta.json', 'source.diff'], { issues: { 'open.md': '# Bug' } })
     try {
-      const ws = join(root, '.review', 'pr-999999')
-      mkdirSync(join(ws, 'issues'), { recursive: true })
-      for (const f of ['audit.md', 'plan.md', 'meta.json', 'source.diff']) writeFileSync(join(ws, f), 'x')
-      writeFileSync(join(ws, 'issues', 'open.md'), '# Bug')
-
-      trimPr(root, 999999, () => {}, { keepAudit: true })
-
+      trimRun(root, run.id, () => {}, { keepAudit: true })
       expect(readdirSync(ws).sort()).toEqual(['audit.md', 'issues'])
       expect(readdirSync(join(ws, 'issues'))).toEqual(['open.md'])
     } finally {
@@ -131,32 +112,27 @@ describe('trimPr', () => {
   })
 
   it('refuses to trim before a result has been written', () => {
-    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+    const { root, ws, run } = setup(['plan.md'])
     try {
-      const ws = join(root, '.review', 'pr-999999')
-      mkdirSync(ws, { recursive: true })
-      writeFileSync(join(ws, 'plan.md'), 'x')
-
-      expect(() => trimPr(root, 999999, () => {})).toThrow('no report.md')
-      expect(() => trimPr(root, 999999, () => {}, { keepAudit: true })).toThrow('no report.md or audit.md')
+      expect(() => trimRun(root, run.id, () => {})).toThrow('no report.md')
+      expect(() => trimRun(root, run.id, () => {}, { keepAudit: true })).toThrow('no report.md or audit.md')
       expect(readdirSync(ws)).toEqual(['plan.md'])
       expect(execFileSync).not.toHaveBeenCalled()
+      expect(() => trimRun(root, '999999-9', () => {})).toThrow('no run 999999-9')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 
   it('preserves inputs and reports a ref-deletion failure instead of claiming success', () => {
-    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+    const { root, ws, run } = setup(['report.md', 'plan.md'])
     try {
-      const ws = join(root, '.review', 'pr-999999')
-      mkdirSync(ws, { recursive: true })
-      writeFileSync(join(ws, 'report.md'), 'x')
-      writeFileSync(join(ws, 'plan.md'), 'x')
-      vi.mocked(execFileSync).mockImplementation(() => { throw new Error('git ref is read-only') })
+      vi.mocked(execFileSync).mockImplementation((_, args) => {
+        if (args?.[0] === 'for-each-ref') return 'refs/review/pr-999999\n'
+        throw new Error('git ref is read-only')
+      })
       const log = vi.fn()
-
-      expect(() => trimPr(root, 999999, log)).toThrow('git ref is read-only')
+      expect(() => trimRun(root, run.id, log)).toThrow('git ref is read-only')
       expect(readdirSync(ws).sort()).toEqual(['plan.md', 'report.md'])
       expect(log).not.toHaveBeenCalled()
     } finally {
@@ -164,16 +140,22 @@ describe('trimPr', () => {
     }
   })
 
-  it('honours dry-run when trimming and does not delete files or refs', () => {
-    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+  it("keeps the PR's ref while another run of the PR is still active", () => {
+    const { root, run, db } = setup(['report.md'])
     try {
-      const ws = join(root, '.review', 'pr-999999')
-      mkdirSync(ws, { recursive: true })
-      writeFileSync(join(ws, 'report.md'), 'x')
-      writeFileSync(join(ws, 'plan.md'), 'x')
+      startRun(db, { pr: 999999, root, base: 'base', mergeBase: 'base', head: 'newer', level: 'standard', incremental: false, previous: null, skip: {} })
+      vi.mocked(execFileSync).mockImplementation((_, args) => (args?.[0] === 'for-each-ref' ? 'refs/review/pr-999999\n' : ''))
+      trimRun(root, run.id, () => {})
+      expect(vi.mocked(execFileSync).mock.calls.some(([, args]) => args?.[0] === 'update-ref')).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 
-      trimPr(root, 999999, () => {}, { dryRun: true })
-
+  it('honours dry-run when trimming and does not delete files or refs', () => {
+    const { root, ws, run } = setup(['report.md', 'plan.md'])
+    try {
+      trimRun(root, run.id, () => {}, { dryRun: true })
       expect(readdirSync(ws).sort()).toEqual(['plan.md', 'report.md'])
       expect(execFileSync).not.toHaveBeenCalled()
       expect(spawnSync).not.toHaveBeenCalled()
@@ -183,16 +165,10 @@ describe('trimPr', () => {
   })
 
   it('keeps report.md and unfiled drafts, deletes everything else', () => {
-    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+    const files = ['report.md', 'plan.md', 'audit.md', 'source.diff', 'probe.mjs']
+    const { root, ws, run } = setup(files, { issues: { 'open.md': '# Bug', 'done.md': '# Bug\n\nFiled: https://github.com/o/r/issues/1' } })
     try {
-      const ws = join(root, '.review', 'pr-999999')
-      mkdirSync(join(ws, 'issues'), { recursive: true })
-      for (const f of ['report.md', 'plan.md', 'audit.md', 'source.diff', 'probe.mjs']) writeFileSync(join(ws, f), 'x')
-      writeFileSync(join(ws, 'issues', 'open.md'), '# Bug')
-      writeFileSync(join(ws, 'issues', 'done.md'), '# Bug\n\nFiled: https://github.com/o/r/issues/1')
-
-      trimPr(root, 999999, () => {})
-
+      trimRun(root, run.id, () => {})
       expect(readdirSync(ws).sort()).toEqual(['issues', 'report.md'])
       expect(readdirSync(join(ws, 'issues'))).toEqual(['open.md'])
     } finally {
@@ -201,16 +177,26 @@ describe('trimPr', () => {
   })
 
   it('drops the issues folder when every draft was filed', () => {
-    const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
+    const { root, ws, run } = setup(['report.md'], { issues: { 'done.md': 'Filed: https://github.com/o/r/issues/1' } })
     try {
-      const ws = join(root, '.review', 'pr-999998')
-      mkdirSync(join(ws, 'issues'), { recursive: true })
-      writeFileSync(join(ws, 'report.md'), 'x')
-      writeFileSync(join(ws, 'issues', 'done.md'), 'Filed: https://github.com/o/r/issues/1')
-
-      trimPr(root, 999998, () => {})
-
+      trimRun(root, run.id, () => {})
       expect(readdirSync(ws)).toEqual(['report.md'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("leaves an earlier run's folder alone", () => {
+    const { root, run, db } = setup(['report.md', 'plan.md'])
+    try {
+      const later = startRun(db, { pr: 999999, root, base: 'base', mergeBase: 'base', head: 'newer', level: 'standard', incremental: false, previous: null, skip: {} })
+      if (!('started' in later)) throw new Error('expected a new run')
+      const laterWs = join(root, later.started.workspace)
+      mkdirSync(laterWs, { recursive: true })
+      writeFileSync(join(laterWs, 'report.md'), 'x')
+      writeFileSync(join(laterWs, 'source.diff'), 'x')
+      trimRun(root, later.started.id, () => {})
+      expect(readdirSync(join(root, run.workspace)).sort()).toEqual(['plan.md', 'report.md'])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -267,6 +253,26 @@ describe('removeClosedPrs', () => {
 })
 
 describe('removePr', () => {
+  it("deletes the PR's runs from the database with its folder, and keeps other PRs' runs", () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
+    try {
+      const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+      const run = (pr: number) => startRun(db, { pr, root, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
+      run(999999)
+      run(999998)
+      mkdirSync(join(root, '.review', 'pr-999999', 'runs', '1'), { recursive: true })
+      expect(removePr(root, 999999, () => {})).toBe(true)
+      expect(readdirSync(join(root, '.review'))).toEqual([])
+      expect(runsOf(db, 999999)).toEqual([])
+      expect(runsOf(db, 999998)).toHaveLength(1)
+      // a PR known only to the database is still removed
+      expect(removePr(root, 999998, () => {})).toBe(true)
+      expect(runsOf(db, 999998)).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('preserves the workspace if its ref cannot be deleted', () => {
     const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
     try {
