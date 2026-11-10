@@ -250,13 +250,20 @@ reviewkit check-report N --final
    - Check the label first: `gh label list --search found-in-review`. Add `--label found-in-review` only if it exists. If it doesn't, tell the reviewer, and don't create it.
    - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Write the URL into `report.md`, and append `Filed: <url>` as the draft's last line.
    - A declined draft stays next to the report until the PR closes, then goes with it.
-2. **`--post`** (only if passed): show the report and ask "Post this as a comment on #N?". On yes:
+2. **What the review cost.** Run once:
 
    ```bash
-   gh pr comment N --body-file .review/pr-N/report.md
+   reviewkit usage N --line
    ```
 
-3. **Trim the workspace:**
+   It reads the agent's session logs and prints one `Usage: …` line. Add it as the last line of `report.md`, after a blank line. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
+3. **`--post`** (only if passed): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
+
+   ```bash
+   grep -v '^Usage: ' .review/pr-N/report.md | gh pr comment N --body-file -
+   ```
+
+4. **Trim the workspace:**
 
    ```bash
    reviewkit cleanup N --trim
@@ -265,7 +272,7 @@ reviewkit check-report N --final
    Then run `reviewkit check-report N --final` again. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file.
 
    The trim keeps `report.md` and any unfiled drafts. It deletes everything else: diffs, plan, explain, nearby, audit, execute, checklist, signals, revert-check output, your probe files, and the git ref. It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them.
-4. **Final message.** **Your final message to the reviewer is the report itself: paste the whole of `report.md`.**
+5. **Final message.** **Your final message to the reviewer is the report itself: paste the whole of `report.md`.**
 - Don't shorten it to the verdict.
 - Don't replace it with a path.
 - Don't add a summary that leaves the explanation out. Long sessions lose this easily, so check it before you finish.
