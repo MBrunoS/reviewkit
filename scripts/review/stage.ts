@@ -14,11 +14,11 @@
  */
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { checkRunReview } from './check-review'
+import { checkRunReview, hasStructuredReview } from './check-review'
 import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
-import { artifactsOf, dbPath, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
+import { dbPath, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
 
@@ -52,7 +52,7 @@ export function main({ positionals, values }: Args): void {
       after = stageStep(db, id, action as StageAction, stage, reason, (current) => {
         if (stage !== 'report' && stage !== 'finish') return
         // Runs begun before structured rendering can still finish their Markdown report.
-        if (!existsSync(join(ws, 'report-prose.json')) && !artifactsOf(db, id).some(({ path }) => path === 'review.json' || path === 'report-prose.json')) {
+        if (!hasStructuredReview(db, current)) {
           recordArtifacts(db, current, ['report.md'])
           return
         }

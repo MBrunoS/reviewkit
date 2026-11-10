@@ -145,7 +145,7 @@ Read `<root>/skills/review-pr/categories.md` first. Read stage results only for 
 - **Caps, without losing anything.** Should fix 5, Test improvement 3, Follow-up 3; Blockers have no cap, because the evidence bar limits them. A finding over its cap goes to **Also noted**: one line with its category, risk, a few words and `path:line`. The renderer lists each overflow item individually.
 - **The report stands alone.** The reviewer-facing report survives the finish, so the report must never point at the files the stages wrote (`plan.md`, `explain.md`, `nearby.md`, `audit.md`, `execute.md`, `revert-check.*`, `signals.md`, `callers.md`, probe files, diffs). It also must not use plan case IDs like "P3", which mean nothing without `plan.md`: describe the case in words. Say which stage found a finding only in plain words, if at all ("from the revert check"). The only file it may name is an unfiled draft, `issues/<slug>.md`, which survives the trim. A filed draft is referenced by its issue URL.
 - **Evidence.** Every finding has a `path:line`, a revert-check verdict, or a command. Findings without evidence get dropped.
-- **GitHub locations.** Every Where cell in "How it's built" uses the commit links defined in `categories.md` "Source links". Convert any bare locations from the explainer, using the PR repository from `intent.md` and the reviewed `head` (or `base` for removed code) from `meta.json`. Verify each line. The label is the full `path:line`, and every location in a cell is linked.
+- **GitHub locations.** Every Where cell in "How it's built" uses the commit links defined in `categories.md` "Source links". Convert any bare locations from the explainer, using the PR origin and repository from `intent.md` and the reviewed `head` (or `base` for removed code) from `meta.json`. Verify each line. The label is the full `path:line`, and every location in a cell is linked.
 - **Copyable findings.** Follow `categories.md` "Write findings as comments a developer can copy". Blockers and Should fix each include What happens, Evidence, the category-specific reason, and Fix. Explain why this particular failure warrants the category; don't substitute a severity label for the consequence. Preserve uncertainty when proof is missing.
 - **Tone.** No praise and no style comments. Don't repeat the plan.
 - **The explanation is mandatory.** Every report carries "What this PR does" and "How it's built", taken from `explain.md`, even when there are blockers. A reviewer who's told to request changes still needs to know what the PR is. If `explain.md` is missing, go back and run the explain stage; never ship a report without it.
@@ -196,30 +196,30 @@ Then **stop and wait**. Don't trim, don't stop the app, don't file or post anyth
 
 **Find the run.** In this session R is already known. In a fresh session run `reviewkit status N`: the run to finish is the newest `active` run whose next stage is `finish`. If there is none, stop and say what `status` shows. A report is in its own run's folder, so it always belongs to that run's head. If a newer run of the PR exists (status marks the older one `stale`), tell the reviewer: finishing R records the review of R's head, not of the newer one. Go on only if they say so.
 
-Then run `reviewkit stage begin R finish`.
+Then run `reviewkit stage begin R finish`. Before checking for a hand-off, identify the draft format. A pre-upgrade draft has `report.md` and neither `report-prose.json` nor `review.json`. Keep that draft in Markdown throughout finish. Apply the edits below directly to `report.md` for a pre-upgrade draft and use `reviewkit report R --final` to validate it. Run `reviewkit check-review R` only for a structured draft.
 
 If `report.md` has no `**Hand-off:** pending` line, there was nothing to hand off: go to step 7.3.
 
 **7.1 Collect the results.** Read `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
 
-**7.2 Merge them into the findings and `report-prose.json`:**
+**7.2 Merge the results into the draft.**
 
-For a draft begun before structured reporting, reconstruct the inputs from its Markdown before proceeding.
 - **Pass:** goes under a `## Checked by hand` section: "**[H] <the check, in words>:** checked by the reviewer on the local app: <what they saw>". It answers the "Check manually" or "On device" item it came from, so remove that item. If it answered a Should fix ("verify X"), drop that finding, or downgrade it to a Test improvement if a test is still worth adding.
 - **Fail:** a finding, with the reviewer's steps and what they saw as its **Evidence**. If the failing behaviour is the PR's own (an AC not met, or a regression on a path the diff changed), it meets the Blocker bar: the steps are the failing scenario. Otherwise it's a Should fix, phrased "verify X", or a Follow-up when it's older than the PR (the base-proof rules in `review-nearby` apply before drafting an issue).
 - **Not done or skipped:** stays in "Check manually" / "On device", marked "not checked in this review".
 - **Staging only:** stays in "Check manually", headed "On staging after deploy".
-- Use `reviewkit finding remove R ID` for a resolved finding and `reviewkit finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. Remove the pending line from the prose header. When the reviewer supplies results and is identified, set `confirmedBy`.
+- For a structured draft, use `reviewkit finding remove R ID` for a resolved finding and `reviewkit finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. When the reviewer supplies results and is identified, set `confirmedBy` in the structured prose.
+- Remove the pending line from the prose header or legacy Markdown. If you edited legacy findings, update the Markdown verdict and counts.
 
 The report still stands alone: never mention `checklist.md`, the seeded ids or the app's URLs, which all go away with the trim. Describe what was checked in words.
 
-Run `reviewkit report R --final` and `reviewkit check-review R`.
+Run `reviewkit report R --final`, then `reviewkit check-review R` for a structured draft.
 
 **7.3 Close out.** Do these in order. Anything posted to GitHub is visible to the whole team, so it happens only after the reviewer says yes in this session, having seen exactly what will be sent.
 
 1. **Issue drafts.** If `issues/` has drafts, always offer to file them; no flag is needed. Go one at a time: show the title and first lines, and ask.
    - Check the label first: `gh label list --search found-in-review`. Add `--label found-in-review` only if it exists. If it doesn't, tell the reviewer, and don't create it.
-   - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Put the URL in the finding’s `details[ID].draft` prose field, and append `Filed: <url>` as the draft's last line.
+   - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding, and append `Filed: <url>` as the draft's last line.
    - A declined draft stays next to the report until the PR closes, then goes with it.
 2. **What the review cost.** Run once:
 
@@ -227,10 +227,10 @@ Run `reviewkit report R --final` and `reviewkit check-review R`.
    reviewkit usage R --line --record
    ```
 
-   It reads the agent's session logs and prints one `Usage: …` line. Put it in the `usage` field of `report-prose.json`. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
+   It reads the agent's session logs and prints one `Usage: …` line. Put it in the `usage` field of `report-prose.json` or at the end of the legacy Markdown. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
 For a requested same-head benchmark, compare the completed findings against the earlier run's `report.md` only after recording the new usage. Verify with `reviewkit status N` that the earlier run has the same head, and call out earlier blockers that the new review omitted or downgraded. Keep this comparison separate from the review's findings and usage.
 
-Rerun `reviewkit report R --final` and `reviewkit check-review R` after updating the prose.
+Rerun `reviewkit report R --final` after updating the prose. For a structured draft, also rerun `reviewkit check-review R`.
 
 3. **`--post`** (only if passed): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
 
@@ -244,7 +244,7 @@ Rerun `reviewkit report R --final` and `reviewkit check-review R` after updating
    reviewkit cleanup --trim R --keep-review
    ```
 
-   Then run `reviewkit check-review R` and `reviewkit check-report R --final` again. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file. Then mark the review finished:
+   Then run `reviewkit check-review R` again for a structured draft. Run `reviewkit check-report R --final` again for all drafts. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file. Then mark the review finished:
 
    ```bash
    reviewkit stage done R finish

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Ajv, { type ValidateFunction } from 'ajv'
 import schema from '../../spec/review.schema.json'
@@ -19,7 +19,7 @@ export interface Review {
   phase: 'draft' | 'final'
   mode: 'interactive' | 'headless'
   confirmedBy?: string
-  subject: { repository: string; pullRequest: number; base: string; head: string }
+  subject: { repository: string; origin?: string; pullRequest: number; base: string; head: string }
   verdict: ReturnType<typeof verdictOf> & {
     producedBy: { tool: string; version: string; models?: Record<string, string> }
   }
@@ -86,6 +86,12 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     return Object.entries(row).some(([key, value]) => (key === 'evidence' ? saved.evidence.text : saved[key as keyof typeof saved]) !== value)
   })) problems.push('findings changed after rendering; render the review again')
   return problems
+}
+
+export function hasStructuredReview(db: Db, run: Run): boolean {
+  const ws = join(run.root, run.workspace)
+  return ['report-prose.json', 'review.json'].some((file) => existsSync(join(ws, file))) ||
+    artifactsOf(db, run.id).some(({ path }) => path === 'review.json' || path === 'report-prose.json')
 }
 
 export function checkRunReview(db: Db, run: Run, final = false): string[] {

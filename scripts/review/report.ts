@@ -4,8 +4,8 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { reportProblems, removedBehaviourVerdicts } from './check-report'
-import { reviewProblems, verdictOf, type Review } from './check-review'
+import { GITHUB_ORIGIN, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
+import { hasStructuredReview, reviewProblems, verdictOf, type Review } from './check-review'
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
 import { getRun, recordArtifacts, stagesOf, transaction } from './state'
@@ -75,7 +75,7 @@ function location(review: Review, { path, startLine, endLine }: Finding): string
   const range = startLine === endLine ? '' : `-${endLine}`
   const urlRange = range ? `-L${endLine}` : ''
   const encoded = path.split('/').map((part) => encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
-  return `[${plain(path)}:${startLine}${range}](https://github.com/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`
+  return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`
 }
 
 function render(review: Review, title: string, prose: Prose, findings: Finding[], stageNotes: string[]): string {
@@ -140,13 +140,23 @@ export function main({ positionals, values }: Args): void {
   const [id] = positionals
   const { db } = openRun(id)
   try {
-    transaction(db, () => {
+    const message = transaction(db, () => {
       const run = getRun(db, id)!
       if (run.state !== 'active') throw new Error(`run ${id} is ${run.state}`)
       const ws = join(run.root, run.workspace)
-      const [heading, url] = readFileSync(join(ws, 'intent.md'), 'utf8').split(/\r?\n/, 2)
-      const repository = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)\b/.exec(url ?? '')
-      if (!repository || Number(repository[2]) !== run.pr) throw new Error('intent.md must identify the run’s GitHub pull request')
+      const intentFile = join(ws, 'intent.md')
+      const subject = existsSync(intentFile) ? pullRequestFromIntent(readFileSync(intentFile, 'utf8')) : undefined
+      const reportFile = join(ws, 'report.md')
+      if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
+        const report = readFileSync(reportFile, 'utf8')
+        const issues = /^Trivial: [^\r\n]+$/.test(report.trim())
+          ? []
+          : markdownProblems(ws, report, { final: true, origin: subject?.origin })
+        if (issues.length) throw new Error(issues.join('\n'))
+        return 'validated legacy report.md'
+      }
+      if (!subject || subject.number !== run.pr) throw new Error('intent.md must identify the run’s GitHub pull request')
+      const { heading, origin, repository } = subject
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
       const findings = findingsOf(db, id)
@@ -157,7 +167,10 @@ export function main({ positionals, values }: Args): void {
         phase: values.final ? 'final' : 'draft',
         mode: 'interactive',
         confirmedBy: prose.confirmedBy,
-        subject: { repository: repository[1], pullRequest: run.pr, base: run.base, head: run.head },
+        subject: {
+          repository, pullRequest: run.pr, base: run.base, head: run.head,
+          ...(origin === GITHUB_ORIGIN ? {} : { origin }),
+        },
         verdict: { ...verdictOf(findings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
         findings: findings.map(({ evidence, ...f }) => {
           const kind = prose.details?.[f.findingId]?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
@@ -178,12 +191,13 @@ export function main({ positionals, values }: Args): void {
         skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
       ]
       const report = render(review, title, prose, findings, stageNotes)
-      const issues = prose.trivial ? [] : reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), { final: values.final === true, explain })
+      const issues = prose.trivial ? [] : markdownProblems(ws, report, { final: values.final === true, origin })
       if (issues.length) throw new Error(issues.join('\n'))
       publish(ws, report, review)
       recordArtifacts(db, run, ['report.md', 'review.json'])
+      return 'rendered report.md and review.json'
     })
-    console.log('rendered report.md and review.json')
+    console.log(message)
   } catch (error) {
     console.error(`reviewkit report: ${(error as Error).message}`)
     process.exitCode = 1

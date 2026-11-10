@@ -53,6 +53,26 @@ const seed = (over: Partial<StartRun> = {}) => {
 }
 const write = (id: string, file: string, text = 'x') => writeFileSync(join(repo, '.review', 'pr-7', 'runs', id.split('-')[1], file), text)
 
+const step = (...args: string[]) => {
+  const result = run(...args)
+  expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0)
+}
+const taskCommit = (line: number) => {
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  writeFileSync(join(repo, finding.path), '\n'.repeat(line - 1) + '  return  save(task)\n')
+  git('add', 'src')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Save task')
+  return git('rev-parse', 'HEAD')
+}
+const sourceLink = (head: string, line: number, origin = 'https://github.com') =>
+  `${origin}/example/tasks/blob/${head}/src/task.ts#L${line}`
+const summary = (href: string, line: number) =>
+  `- Save a task.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Save | [src/task.ts:${line}](${href}) | Save the task |\n`
+const details = { what: 'Retry a save.', reason: 'A second task could appear.', fix: 'Verify duplicate submissions.' }
+const intent = (id: string, origin = 'https://github.com') =>
+  write(id, 'intent.md', `# PR #7: Save task\n${origin}/example/tasks/pull/7 — by @test\n`)
+
 describe('the bundled CLI', () => {
   it('runs only the command it was given', () => {
     const result = run('usage')
@@ -196,27 +216,69 @@ describe('a run, through the CLI', () => {
     }
   })
 
-  it('keeps a finding through normal trim for the next incremental run', () => {
-    const first = seed({ skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
-    const step = (...args: string[]) => {
-      const result = run(...args)
-      expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0)
-    }
+  it('carries a moved finding into both incremental artifacts after trim', () => {
+    const head = taskCommit(12)
+    const first = seed({ base: head, head, skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
     const saved = JSON.parse(addFinding(first.id).stdout)
-    for (const stage of ['plan', 'report']) {
-      step('stage', 'begin', first.id, stage)
-      write(first.id, `${stage}.md`)
-      step('stage', 'done', first.id, stage)
-    }
+    step('stage', 'begin', first.id, 'plan')
+    write(first.id, 'plan.md')
+    step('stage', 'done', first.id, 'plan')
+    step('stage', 'begin', first.id, 'report')
+    intent(first.id)
+    write(first.id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: details },
+    }))
+    step('report', first.id)
+    step('stage', 'done', first.id, 'report')
     step('stage', 'begin', first.id, 'finish')
+    step('report', first.id, '--final')
     step('cleanup', '--trim', first.id, '--keep-review')
     step('stage', 'done', first.id, 'finish')
 
-    const next = seed({ head: 'next', incremental: true, previous: first.id })
+    const movedHead = taskCommit(20)
+    const next = seed({ base: head, head: movedHead, incremental: true, previous: first.id })
     const moved = { ...finding, startLine: 20, endLine: 20 }
     const result = addFinding(next.id, moved)
     expect(result.status, result.stderr).toBe(0)
     expect(JSON.parse(result.stdout)).toEqual({ ...moved, findingId: saved.findingId })
+    intent(next.id)
+    write(next.id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(movedHead, 20), 20), details: { [saved.findingId]: details },
+    }))
+    step('report', next.id)
+    step('check-review', next.id)
+    const markdown = readFileSync(join(repo, next.workspace, 'report.md'), 'utf8')
+    expect(markdown).toContain(`**Evidence:** [src/task.ts:20](${sourceLink(movedHead, 20)})`)
+    expect(markdown).not.toContain(head)
+    const review = JSON.parse(readFileSync(join(repo, next.workspace, 'review.json'), 'utf8'))
+    expect(review).toMatchObject({
+      supersedes: first.id,
+      subject: { base: head, head: movedHead },
+      findings: [{ findingId: saved.findingId, path: moved.path, startLine: 20, endLine: 20, quote: moved.quote }],
+    })
+  })
+
+  it('finishes a pre-upgrade Markdown-only draft with no handoff', () => {
+    const head = taskCommit(12)
+    const { id, workspace } = seed({ base: head, head, skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
+    intent(id)
+    step('stage', 'begin', id, 'plan')
+    write(id, 'plan.md')
+    step('stage', 'done', id, 'plan')
+    step('stage', 'begin', id, 'report')
+    const markdown = '**0 blockers · 0 should fix · 0 test improvements · 0 follow-ups**: nothing blocks\n\n' +
+      `## What this PR does\n${summary(sourceLink(head, 12), 12)}`
+    write(id, 'report.md', markdown)
+    step('stage', 'done', id, 'report')
+    step('stage', 'begin', id, 'finish')
+    step('report', id, '--final')
+    step('check-report', id, '--final')
+    step('cleanup', '--trim', id, '--keep-review')
+    step('check-report', id, '--final')
+    step('stage', 'done', id, 'finish')
+    expect(JSON.parse(run('status', id, '--json').stdout).runs[0].state).toBe('finished')
+    expect(readFileSync(join(repo, workspace, 'report.md'), 'utf8')).toBe(markdown)
+    expect(existsSync(join(repo, workspace, 'review.json'))).toBe(false)
   })
 
   it("removes a PR's runs from the database with cleanup, and the whole database with purge", () => {
@@ -244,10 +306,6 @@ describe('a run, through the CLI', () => {
 describe("the coordinator's trivial fast path", () => {
   it('reaches a finished run with only the plan and a one-line report', () => {
     const r = seed()
-    const step = (...args: string[]) => {
-      const result = run(...args)
-      expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0)
-    }
     step('stage', 'begin', r.id, 'plan')
     write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
     step('stage', 'done', r.id, 'plan')
@@ -265,18 +323,10 @@ describe("the coordinator's trivial fast path", () => {
 
 describe('structured reports', () => {
   it('renders and validates a draft and final export from the same pinned findings', () => {
-    const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
-    mkdirSync(join(repo, 'src'))
-    writeFileSync(join(repo, finding.path), '\n'.repeat(11) + '  return  save(task)\n')
-    git('add', 'src')
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Save task')
-    const head = git('rev-parse', 'HEAD')
+    const head = taskCommit(12)
     const r = seed({ base: head, head })
-    write(r.id, 'intent.md', '# PR #7: Save task\nhttps://github.com/example/tasks/pull/7 — by @test\n')
-    write(r.id, 'report-prose.json', JSON.stringify({
-      summary: '- Save a task.\n\n## How it\'s built\n| Change | Where | Why |\n|---|---|---|\n' +
-        `| Save | [src/task.ts:12](https://github.com/example/tasks/blob/${head}/src/task.ts#L12) | Save the task |\n`,
-    }))
+    intent(r.id)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(addFinding(r.id, { ...finding, startLine: 11, endLine: 11 }).status).toBe(0)
     const wrong = run('report', r.id)
     expect(wrong.stderr).toContain('src/task.ts:11')
@@ -288,7 +338,7 @@ describe('structured reports', () => {
     const saved = JSON.parse(addFinding(r.id).stdout)
     const prose = JSON.parse(readFileSync(join(repo, r.workspace, 'report-prose.json'), 'utf8'))
     write(r.id, 'report-prose.json', JSON.stringify({
-      ...prose, details: { [saved.findingId]: { what: 'Retry a save.', reason: 'A second task could appear.', fix: 'Verify duplicate submissions.' } },
+      ...prose, details: { [saved.findingId]: details },
     }))
     writeFileSync(join(repo, finding.path), 'changed in the working tree\n')
     expect(run('report', r.id).status).toBe(0)
@@ -301,10 +351,6 @@ describe('structured reports', () => {
     expect(read('report.md')).toContain(`blob/${head}/src/task.ts#L12`)
     expect(run('check-report', r.id).status).toBe(0)
     expect(run('check-review', r.id).status).toBe(0)
-    const step = (...args: string[]) => {
-      const result = run(...args)
-      expect(result.status, result.stderr).toBe(0)
-    }
     step('stage', 'begin', r.id, 'plan')
     write(r.id, 'plan.md')
     step('stage', 'done', r.id, 'plan')
@@ -321,23 +367,106 @@ describe('structured reports', () => {
     expect(updated.status, updated.stderr).toBe(0)
     expect(run('check-review', r.id).stderr).toContain('findings changed')
     step('report', r.id, '--final')
+    const rendered = read('review.json')
+    write(r.id, 'review.json', JSON.stringify({ ...JSON.parse(rendered), provenance: { agent: 'edited' } }))
+    step('check-review', join(repo, r.workspace, 'review.json'))
+    for (const result of [run('check-review', r.id), run('stage', 'done', r.id, 'finish')]) {
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('review.json differs from the rendered review')
+    }
+    step('report', r.id, '--final')
     step('cleanup', '--trim', r.id, '--keep-review')
     step('stage', 'done', r.id, 'finish')
     step('check-review', r.id)
     const final = JSON.parse(read('review.json'))
     expect(final.phase).toBe('final')
     expect(final.findings[0]).toMatchObject({ findingId: saved.findingId, category: 'Test improvement' })
-    write(r.id, 'review.json', JSON.stringify({ ...review, subject: { ...review.subject, head: 'bad' } }))
-    expect(run('check-review', r.id).status).toBe(1)
+  })
+
+  it.each(['trivial', 'standard'])('renders and finishes a %s Enterprise review', (level) => {
+    const origin = 'https://github.example.test:8443'
+    const head = taskCommit(12)
+    const { id, workspace } = seed({ base: head, head, skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
+    intent(id, origin)
+    const trivial = level === 'trivial'
+    const prose = trivial
+      ? { trivial: 'Trivial: wording only.' }
+      : { summary: summary(sourceLink(head, 12, origin), 12) }
+    if (!trivial) {
+      expect(addFinding(id, { ...finding, category: 'Test improvement' }).status).toBe(0)
+      write(id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
+      expect(run('report', id).stderr).toContain('every Where location must be a GitHub commit permalink')
+    }
+    write(id, 'report-prose.json', JSON.stringify(prose))
+    step('stage', 'begin', id, 'plan')
+    write(id, 'plan.md')
+    step('stage', 'done', id, 'plan')
+    step('stage', 'begin', id, 'report')
+    step('report', id)
+    step('stage', 'done', id, 'report')
+    step('stage', 'begin', id, 'finish')
+    step('report', id, '--final')
+    step('cleanup', '--trim', id, '--keep-review')
+    step('check-report', id, trivial ? '--trivial' : '--final')
+    step('check-review', id)
+    step('stage', 'done', id, 'finish')
+    const markdown = readFileSync(join(repo, workspace, 'report.md'), 'utf8')
+    if (trivial) expect(markdown).toBe(prose.trivial + '\n')
+    else expect(markdown).toContain(`**[M] Retry safety**: [src/task.ts:12](${sourceLink(head, 12, origin)})`)
+    expect(JSON.parse(readFileSync(join(repo, workspace, 'review.json'), 'utf8')).subject)
+      .toMatchObject({ repository: 'example/tasks', origin })
+  })
+
+  it('renders each mixed finding once, including findings beyond the section caps', () => {
+    const head = taskCommit(12)
+    const { id, workspace } = seed({ base: head, head })
+    intent(id)
+    const categories = ['Blocker', ...Array(6).fill('Should fix'), ...Array(4).fill('Test improvement'), ...Array(4).fill('Follow-up')]
+    const saved = categories.map((category, i) => {
+      const result = addFinding(id, { ...finding, category, rule: `Finding ${i} marker` })
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout)
+    })
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: Object.fromEntries(saved.map((f) => [f.findingId, details])),
+    }))
+    step('report', id)
+    const markdown = readFileSync(join(repo, workspace, 'report.md'), 'utf8')
+    const overflow = markdown.split('## Also noted\n')[1]
+    expect(overflow.trim().split('\n').map((line) => line.match(/^- (.+) \[M\]/)?.[1]))
+      .toEqual(['Should fix', 'Test improvement', 'Follow-up'])
+    const review = JSON.parse(readFileSync(join(repo, workspace, 'review.json'), 'utf8'))
+    expect(review.findings).toHaveLength(saved.length)
+    for (const f of saved) {
+      expect(markdown.split(f.rule)).toHaveLength(2)
+      expect(review.findings.filter((row: typeof f) => row.findingId === f.findingId)).toEqual([
+        { ...f, evidence: { kind: f.category === 'Blocker' ? 'proof' : 'claim', text: f.evidence } },
+      ])
+    }
   })
 
   it('validates the public fixture without needing a run', () => {
     const example = join(clone, 'tests', 'fixtures', 'review.json')
     expect(run('check-review', example).status).toBe(0)
     const review = JSON.parse(readFileSync(example, 'utf8'))
-    writeFileSync(join(repo, 'wrong-counts.json'), JSON.stringify({
-      ...review, verdict: { ...review.verdict, blocking: true },
-    }))
-    expect(run('check-review', 'wrong-counts.json').stderr).toContain('verdict does not agree with findings')
+    const [first] = review.findings
+    const fixtures = [
+      ['verdict does not agree with findings', { verdict: { ...review.verdict, blocking: true } }],
+      ['finding ids must be unique', {
+        findings: [first, { ...first }],
+        verdict: { ...review.verdict, counts: { ...review.verdict.counts, 'Follow-up': 2 } },
+      }],
+      ['line range is reversed', { findings: [{ ...first, startLine: first.endLine + 1 }] }],
+      ['red-green evidence must pin the review base and head', {
+        findings: [{ ...first, evidence: { ...first.evidence, kind: 'red-green', base: review.subject.head, head: review.subject.base } }],
+      }],
+    ] as const
+    for (const [problem, patch] of fixtures) {
+      writeFileSync(join(repo, 'invalid-review.json'), JSON.stringify({ ...review, ...patch }))
+      const result = run('check-review', 'invalid-review.json')
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(problem)
+    }
   })
 })

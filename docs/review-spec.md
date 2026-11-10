@@ -6,7 +6,7 @@ A review describes one GitHub pull request at one reviewed commit. The machine-r
 | --- | --- |
 | `specVersion` | Version of this interchange format |
 | `reviewId` | Run ID scoped to the repository and pull request |
-| `subject` | Repository in `owner/name` form, PR number, base SHA and head SHA. An incremental run uses the earlier reviewed head as its base |
+| `subject` | Repository in `owner/name` form, PR number, base SHA and head SHA. The optional HTTPS `origin` defaults to `https://github.com`. An incremental run uses the earlier reviewed head as its base |
 | `phase` | `draft` after Phase A or `final` after Phase B |
 | `mode`, `confirmedBy` | Interactive or headless, and the person who confirmed manual results when known |
 | `supersedes` | ID of the earlier review this incremental review builds on |
