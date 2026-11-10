@@ -14,10 +14,15 @@
  *   - Codex: `$CODEX_HOME/sessions/**\/rollout-*.jsonl` (else `~/.codex`).
  *
  * **Which calls belong to the review.** The latest `reviewkit context N` call
- * marks the start. A log counts if it touches this PR (`.review/pr-N/`, or a
- * `reviewkit <command> N` call) after that, from the prompt that led to it:
- * the main session, its subagents, and a later `/review-pr N --finish`
- * session. A log stops counting at a `reviewkit context M` for another PR.
+ * marks the start. Only conversations that took part count: the one that ran
+ * it, and a later `/review-pr N --finish` (asked for, or running
+ * `check-report N --final`), each with its subagents (linked by the session
+ * id they share). A conversation joins at that call or `--finish` prompt, and
+ * each of its logs counts from the prompt that led to its first event after
+ * that: the joining one, or a subagent's first touch of the PR (`.review/pr-N/`,
+ * or a `reviewkit <command> N` call). A log stops counting at the first prompt after the close-out's
+ * `reviewkit cleanup N` (the reply that delivers the report still counts), or
+ * at a `reviewkit context M` for another PR.
  *
  * **Stages are approximate.** A call is put in the stage whose instructions
  * the agent last opened (`skills/review-<stage>/SKILL.md`, the report's
@@ -41,7 +46,7 @@ export interface Tokens {
 }
 
 export type LogEvent =
-  | { kind: 'prompt'; ts: string }
+  | { kind: 'prompt'; ts: string; text: string }
   | { kind: 'call'; ts: string; text: string; msg?: string }
   | { kind: 'usage'; ts: string; model: string; tokens: Tokens; msg?: string }
 
@@ -49,6 +54,8 @@ export interface LogStream {
   /** File path, plus `#agent` for subagent entries logged inline. */
   id: string
   tool: 'claude' | 'codex'
+  /** The conversation it belongs to: a session and its subagents share it. */
+  session: string
   events: LogEvent[]
 }
 
@@ -94,14 +101,14 @@ function parseJsonl(text: string): Record<string, any>[] {
   return out
 }
 
-/** A real prompt from a person (or a coordinator's spawn prompt), not a tool result or injected text. */
-function isClaudePrompt(d: Record<string, any>): boolean {
-  if (d.type !== 'user' || d.isMeta) return false
+/** A real prompt from a person (or a coordinator's spawn prompt), not a tool result or injected text: its text, else `null`. */
+function claudePrompt(d: Record<string, any>): string | null {
+  if (d.type !== 'user' || d.isMeta) return null
   const c = d.message?.content
-  if (typeof c === 'string') return !c.startsWith('<system-reminder>')
-  if (!Array.isArray(c)) return false
-  if (c.some((b) => b?.type === 'tool_result')) return false
-  return c.some((b) => b?.type === 'text' && typeof b.text === 'string' && !b.text.startsWith('<system-reminder>'))
+  if (typeof c === 'string') return c.startsWith('<system-reminder>') ? null : c
+  if (!Array.isArray(c) || c.some((b) => b?.type === 'tool_result')) return null
+  const texts = c.filter((b) => b?.type === 'text' && typeof b.text === 'string' && !b.text.startsWith('<system-reminder>')).map((b) => b.text)
+  return texts.length ? texts.join('\n') : null
 }
 
 /**
@@ -115,13 +122,18 @@ export function parseClaudeLog(text: string, id: string): LogStream[] {
   const stream = (d: Record<string, any>) => {
     const key = d.isSidechain && !/\/subagents\//.test(id) ? `${id}#${d.agentId ?? 'sidechain'}` : id
     let s = streams.get(key)
-    if (!s) streams.set(key, (s = { id: key, tool: 'claude', events: [] }))
+    if (!s) streams.set(key, (s = { id: key, tool: 'claude', session, events: [] }))
     return s
   }
-  for (const d of parseJsonl(text)) {
+  const entries = parseJsonl(text)
+  // Subagent entries carry their parent's sessionId. Without one, a subagent
+  // file (`<session>/subagents/agent-x.jsonl`) belongs to `<session>.jsonl`.
+  const session = String(entries.find((d) => typeof d.sessionId === 'string')?.sessionId ?? id.replace(/\/subagents\/[^/]*$/, '.jsonl'))
+  for (const d of entries) {
     const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
-    if (isClaudePrompt(d)) {
-      stream(d).events.push({ kind: 'prompt', ts })
+    const said = claudePrompt(d)
+    if (said !== null) {
+      stream(d).events.push({ kind: 'prompt', ts, text: said })
       continue
     }
     if (d.type !== 'assistant' || !d.message) continue
@@ -159,11 +171,14 @@ export function parseCodexLog(text: string, id: string): LogStream {
   const events: LogEvent[] = []
   let model = 'unknown'
   let last = { input: 0, cached: 0, output: 0 }
+  let session = id
   for (const d of parseJsonl(text)) {
     const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
     const p = d.payload ?? {}
-    if (d.type === 'turn_context' && p.model) model = String(p.model)
-    else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts })
+    // A subagent's rollout shares its parent's session_id (and names it in parent_thread_id).
+    if (d.type === 'session_meta' && typeof (p.session_id ?? p.id) === 'string') session = p.session_id ?? p.id
+    else if (d.type === 'turn_context' && p.model) model = String(p.model)
+    else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts, text: typeof p.message === 'string' ? p.message : '' })
     else if (d.type === 'event_msg' && p.type === 'token_count' && p.info?.total_token_usage) {
       const t = p.info.total_token_usage
       const now = { input: num(t.input_tokens), cached: num(t.cached_input_tokens), output: num(t.output_tokens) }
@@ -177,11 +192,27 @@ export function parseCodexLog(text: string, id: string): LogStream {
       const cacheRead = Math.min(step.cached, step.input)
       events.push({ kind: 'usage', ts, model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } })
     } else if (d.type === 'response_item' && /^(function_call|custom_tool_call|local_shell_call)$/.test(p.type ?? '')) {
-      const raw = p.arguments ?? p.input ?? p.action ?? {}
-      events.push({ kind: 'call', ts, text: typeof raw === 'string' ? raw : JSON.stringify(raw) })
+      events.push({ kind: 'call', ts, text: codexCallText(p.arguments ?? p.input ?? p.action ?? {}) })
     }
   }
-  return { id, tool: 'codex', events }
+  return { id, tool: 'codex', session, events }
+}
+
+/**
+ * Codex logs a shell command as an argument array (`{"command":["reviewkit","context","7"]}`).
+ * Join it with spaces, so it reads like the command line the matchers expect.
+ */
+function codexCallText(raw: unknown): string {
+  let args: any = raw
+  if (typeof raw === 'string') {
+    try {
+      args = JSON.parse(raw)
+    } catch {
+      return raw
+    }
+  }
+  if (Array.isArray(args?.command) && args.command.every((a: unknown) => typeof a === 'string')) return args.command.join(' ')
+  return typeof raw === 'string' ? raw : JSON.stringify(raw)
 }
 
 const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>
@@ -199,16 +230,38 @@ export function stageMarker(text: string, pr: number): Stage | null {
 
 const contextCall = (pr: number) => new RegExp(`reviewkit\\s+context\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
 const otherContext = /reviewkit\s+context\s+(\d+)/
+/** A Phase B session: asked for with `--finish`, or running the finish's final check. */
+const finishOf = (pr: number) => ({
+  // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
+  prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
+  call: new RegExp(`reviewkit\\s+check-report\\s+${pr}(?!\\d)[^"\\n]*--final`),
+})
 const touches = (pr: number) => new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+\\s+${pr}(?!\\d)`)
 
 /** Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit context N`. */
 export function summarize(streams: LogStream[], pr: number): UsageSummary | null {
   const isContext = contextCall(pr)
   const touchesPr = touches(pr)
+  const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+${pr}(?!\\d)`)
   let start = ''
   for (const s of streams)
     for (const e of s.events) if (e.kind === 'call' && isContext.test(e.text) && e.ts > start) start = e.ts
   if (!start) return null
+
+  // Only conversations that took part: the one that started the review, and a
+  // later `--finish`. Their subagents come along. Merely naming the PR, like a
+  // later `reviewkit usage N`, doesn't make a session part of the review.
+  // Each one joins at that event: what it did earlier, like a cost lookup
+  // before a `--finish` in the same chat, isn't part of the review.
+  const isFinish = finishOf(pr)
+  const joins = (e: LogEvent) =>
+    e.ts >= start && ((e.kind === 'call' && (isContext.test(e.text) || isFinish.call.test(e.text))) || (e.kind === 'prompt' && isFinish.prompt.test(e.text)))
+  const joined = new Map<string, string>()
+  for (const s of streams) {
+    const e = s.events.find(joins)
+    const was = joined.get(s.session)
+    if (e && (was === undefined || e.ts < was)) joined.set(s.session, e.ts)
+  }
 
   const rows = new Map<string, UsageRow>()
   const sessions = { claude: 0, codex: 0 }
@@ -221,7 +274,10 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
   }
 
   for (const s of streams) {
-    const anchor = s.events.findIndex((e) => e.kind === 'call' && e.ts >= start && touchesPr.test(e.text))
+    const since = joined.get(s.session)
+    if (since === undefined) continue
+    // From the event that joined it, or (a subagent) its first touch of the PR after that.
+    const anchor = s.events.findIndex((e) => e.ts >= since && (joins(e) || (e.kind === 'call' && touchesPr.test(e.text))))
     if (anchor < 0) continue
     let from = 0
     for (let i = anchor; i >= 0; i--) {
@@ -230,10 +286,16 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
         break
       }
     }
-    // A review of another PR in the same session ends this one, from the prompt that asked for it.
     let to = s.events.length
+    // The close-out trims the workspace and then replies with the report: stop at the next prompt.
+    const closed = s.events.findIndex((e, i) => i >= anchor && e.kind === 'call' && closesPr.test(e.text))
+    if (closed >= 0) {
+      const next = s.events.findIndex((e, i) => i > closed && e.kind === 'prompt')
+      if (next >= 0) to = next
+    }
+    // A review of another PR in the same session ends this one, from the prompt that asked for it.
     const other = s.events.findIndex((e, i) => {
-      if (i <= anchor || e.kind !== 'call') return false
+      if (i <= anchor || i >= to || e.kind !== 'call') return false
       const m = e.text.match(otherContext)
       return m !== null && Number(m[1]) !== pr
     })
@@ -371,23 +433,39 @@ function walk(dir: string, keep: (path: string) => boolean, since: number, out: 
 /** Claude Code names a project's log folder after its path, every other character turned into `-`. */
 export const claudeProjectDir = (repoRoot: string) => repoRoot.replace(/[^a-zA-Z0-9]/g, '-')
 
+/** The repository itself, or a folder inside it. */
+const inRepo = (cwd: unknown, repoRoot: string) => typeof cwd === 'string' && (cwd === repoRoot || cwd.startsWith(`${repoRoot}/`))
+
+/** The working directory a Claude Code log records first (every entry carries one), or `null`. */
+export function claudeLogCwd(text: string): string | null {
+  const m = text.match(/"cwd":("(?:[^"\\]|\\.)*")/)
+  if (!m) return null
+  try {
+    return JSON.parse(m[1])
+  } catch {
+    return null
+  }
+}
+
 export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv = process.env): { claude: string[]; codex: string[] } {
   const claudeRoot = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
   const prefix = claudeProjectDir(repoRoot)
-  const claude: string[] = []
+  const candidates: string[] = []
   if (existsSync(claudeRoot)) {
     for (const name of readdirSync(claudeRoot)) {
       // the repo's own folder, and sessions started in a subfolder of it
-      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join(claudeRoot, name), (p) => p.endsWith('.jsonl'), since, claude)
+      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join(claudeRoot, name), (p) => p.endsWith('.jsonl'), since, candidates)
     }
   }
+  // The folder name only narrows it down: a sibling checkout (`/work/repo-next`
+  // next to `/work/repo`) encodes to the same prefix. The logged cwd decides.
+  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync(p, 'utf8')), repoRoot))
   const codexRoot = join(env.CODEX_HOME || join(homedir(), '.codex'), 'sessions')
   const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
     // only sessions run in this repository
     const first = readFileSync(p, 'utf8').split('\n', 1)[0]
     try {
-      const cwd = JSON.parse(first)?.payload?.cwd
-      return typeof cwd === 'string' && (cwd === repoRoot || cwd.startsWith(`${repoRoot}/`))
+      return inRepo(JSON.parse(first)?.payload?.cwd, repoRoot)
     } catch {
       return false
     }

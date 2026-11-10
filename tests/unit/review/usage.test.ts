@@ -1,6 +1,11 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  claudeLogCwd,
   claudeProjectDir,
+  findLogs,
   formatLine,
   formatTable,
   formatTokens,
@@ -84,6 +89,18 @@ describe('parseCodexLog', () => {
     ])
     expect(usage[0]).toMatchObject({ model: 'gpt-test' })
     expect(s.events[0].kind).toBe('prompt')
+  })
+
+  it('reads a command logged as an argument array as a command line', () => {
+    const s = parseCodexLog(
+      jsonl([
+        { timestamp: ts(), type: 'response_item', payload: { type: 'function_call', arguments: '{"command":["reviewkit","context","7"],"workdir":"/r"}' } },
+        { timestamp: ts(), type: 'response_item', payload: { type: 'local_shell_call', action: { type: 'exec', command: ['bash', '-lc', 'cat .review/pr-7/plan.md'] } } },
+        { timestamp: ts(), type: 'response_item', payload: { type: 'custom_tool_call', input: '*** Begin Patch' } },
+      ]),
+      'rollout-x.jsonl',
+    )
+    expect(s.events.map((e) => e.kind === 'call' && e.text)).toEqual(['reviewkit context 7', 'bash -lc cat .review/pr-7/plan.md', '*** Begin Patch'])
   })
 })
 
@@ -173,6 +190,113 @@ describe('summarize', () => {
     expect(s.total.tokens.input).toBe(1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11)
   })
 
+  it('finds a Codex review whose commands are logged as argument arrays', () => {
+    const tc = (input: number) => ({ timestamp: ts(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 1 } } } })
+    const call = (...command: string[]) => ({ timestamp: ts(), type: 'response_item', payload: { type: 'function_call', arguments: JSON.stringify({ command }) } })
+    const codex = parseCodexLog(
+      jsonl([
+        { timestamp: ts(), type: 'turn_context', payload: { model: 'gpt-test' } },
+        { timestamp: ts(), type: 'event_msg', payload: { type: 'user_message', message: '$review-pr 7' } },
+        call('reviewkit', 'context', '7'),
+        tc(100),
+        call('cat', '/opt/reviewkit/skills/review-plan/SKILL.md'),
+        tc(250),
+      ]),
+      'rollout-x.jsonl',
+    )
+    const s = summarize([codex], 7)!
+    expect(s).not.toBeNull()
+    expect(inputByStage(s.rows)).toEqual({ setup: 100, plan: 150 })
+    expect(s.sessions).toEqual({ claude: 0, codex: 1 })
+  })
+
+  it('stops counting after the close-out, keeping the reply with the report', () => {
+    const main = parseClaudeLog(
+      jsonl([
+        prompt('/review-pr 7'),
+        reply('reviewkit context 7', { in: 100 }),
+        reply('reviewkit check-report 7 --final', { in: 100 }),
+        reply('reviewkit cleanup 7 --trim', { in: 50 }),
+        reply(null, { in: 50 }), // the final message: the report
+        prompt('unrelated: fix the README'),
+        reply('ls', { in: 700 }),
+      ]),
+      'main.jsonl',
+    )
+    const s = summarize(main, 7)!
+    expect(s.total.tokens.input).toBe(300)
+    expect(s.total.calls).toBe(4)
+  })
+
+  it('ignores a later chat that only looks the review up', () => {
+    const review = parseClaudeLog(
+      jsonl([prompt('/review-pr 7'), reply('reviewkit context 7', { in: 100 }), reply('reviewkit cleanup 7 --trim', { in: 50 }), reply(null, { in: 50 })]),
+      'review.jsonl',
+    )
+    const lookup = parseClaudeLog(
+      jsonl([prompt('what did that review cost?'), reply('reviewkit usage 7', { in: 300 }), reply('cat .review/pr-7/report.md', { in: 200 }), prompt('now fix the README'), reply('ls', { in: 1000 })]),
+      'later.jsonl',
+    )
+    const s = summarize([...review, ...lookup], 7)!
+    expect(s.total.tokens.input).toBe(200)
+    expect(s.sessions.claude).toBe(1)
+  })
+
+  it('counts a --finish session from its slash command alone', () => {
+    const main = mainSession()
+    const finish = parseClaudeLog(
+      jsonl([prompt('<command-message>review-pr</command-message>\n<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>'), reply('cat .review/pr-7/report.md', { in: 30 })]),
+      'later.jsonl',
+    )
+    const s = summarize([...main, ...finish], 7)!
+    expect(inputByStage(s.rows).other).toBe(30)
+    expect(s.sessions.claude).toBe(2)
+  })
+
+  it('counts a chat that later runs --finish only from its finish prompt', () => {
+    const review = parseClaudeLog(
+      jsonl([prompt('/review-pr 7'), reply('reviewkit context 7', { in: 100 }), reply(read('skills/review-handoff/SKILL.md'), { in: 200 })]),
+      'review.jsonl',
+    )
+    const later = parseClaudeLog(
+      jsonl([
+        prompt('what did review 7 cost so far?'),
+        reply('reviewkit usage 7', { in: 500 }),
+        prompt('fix the README'),
+        reply('ls', { in: 1000 }),
+        prompt('/review-pr 7 --finish'),
+        reply('cat .review/pr-7/report.md', { in: 30 }),
+        reply('reviewkit check-report 7 --final', { in: 31 }),
+      ]),
+      'later.jsonl',
+    )
+    const s = summarize([...review, ...later], 7)!
+    expect(s.total.tokens.input).toBe(100 + 200 + 30 + 31)
+  })
+
+  it('counts a finish found only by its final check from the prompt that led to it', () => {
+    const review = parseClaudeLog(jsonl([prompt('/review-pr 7'), reply('reviewkit context 7', { in: 100 })]), 'review.jsonl')
+    const later = parseClaudeLog(
+      jsonl([prompt('cost?'), reply('reviewkit usage 7', { in: 500 }), prompt('wrap up the review of 7'), reply('cat .review/pr-7/report.md', { in: 30 }), reply('reviewkit check-report 7 --final', { in: 31 })]),
+      'later.jsonl',
+    )
+    const s = summarize([...review, ...later], 7)!
+    expect(s.total.tokens.input).toBe(100 + 30 + 31)
+  })
+
+  it('links subagents to their parent by session id', () => {
+    const meta = (id: string, session: string) => ({ timestamp: ts(), type: 'session_meta', payload: { id, session_id: session, cwd: '/r' } })
+    const tc = (input: number) => ({ timestamp: ts(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 1 } } } })
+    const call = (...command: string[]) => ({ timestamp: ts(), type: 'response_item', payload: { type: 'function_call', arguments: JSON.stringify({ command }) } })
+    const user = (message: string) => ({ timestamp: ts(), type: 'event_msg', payload: { type: 'user_message', message } })
+    const main = parseCodexLog(jsonl([meta('t1', 't1'), user('$review-pr 7'), call('reviewkit', 'context', '7'), tc(100)]), 'rollout-main.jsonl')
+    const sub = parseCodexLog(jsonl([meta('t2', 't1'), user('PR number 7'), call('cat', '.review/pr-7/intent.md'), tc(40)]), 'rollout-sub.jsonl')
+    const stray = parseCodexLog(jsonl([meta('t3', 't3'), user('cost?'), call('reviewkit', 'usage', '7'), tc(900)]), 'rollout-stray.jsonl')
+    const s = summarize([main, sub, stray], 7)!
+    expect(s.total.tokens.input).toBe(140)
+    expect(s.sessions.codex).toBe(2)
+  })
+
   it('returns null when no log built the review workspace', () => {
     expect(summarize(explainer(), 7)).toBeNull()
   })
@@ -196,5 +320,28 @@ describe('formatting', () => {
 describe('claudeProjectDir', () => {
   it('turns every non-alphanumeric character into a dash', () => {
     expect(claudeProjectDir('/home/me/my.repo_x')).toBe('-home-me-my-repo-x')
+  })
+})
+
+describe('findLogs', () => {
+  it('keeps Claude Code logs started in the repo or below it, not in a sibling checkout', () => {
+    const home = mkdtempSync(join(tmpdir(), 'reviewkit-usage-'))
+    const log = (cwd: string, file: string) => {
+      const dir = join(home, 'claude', 'projects', claudeProjectDir(cwd))
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, file), jsonl([{ type: 'user', cwd, timestamp: ts(), message: { role: 'user', content: '/review-pr 11' } }]))
+      return join(dir, file)
+    }
+    const own = log('/work/reviewkit', 'a.jsonl')
+    const sub = log('/work/reviewkit/packages/app', 'b.jsonl')
+    log('/work/reviewkit-next', 'c.jsonl') // same folder prefix, another repository
+    log('/work/reviewkit.next', 'd.jsonl') // encodes to the very same prefix
+    const found = findLogs('/work/reviewkit', 0, { CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex') })
+    expect(found.claude.sort()).toEqual([own, sub].sort())
+  })
+
+  it('reads the first logged cwd', () => {
+    expect(claudeLogCwd(jsonl([{ type: 'summary' }, { cwd: '/a \\"b"' }, { cwd: '/c' }]))).toBe('/a \\"b"')
+    expect(claudeLogCwd('{"type":"summary"}')).toBeNull()
   })
 })

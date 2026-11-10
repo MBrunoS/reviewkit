@@ -85,7 +85,7 @@ total                          10   815k     94%      2k
 ```
 
 - **Read from the agent's own logs.** Claude Code (`~/.claude/projects/`, or `$CLAUDE_CONFIG_DIR`) and Codex (`~/.codex/sessions/`, or `$CODEX_HOME`) already record every model call with its token counts. Nothing is recorded during the review, so measuring costs it no extra turns.
-- **What counts.** Everything from the prompt that started the latest `reviewkit context <N>`: the main session, its subagents, and a later `/review-pr <N> --finish` session. A review of another PR in the same session ends the count.
+- **What counts.** Everything from the prompt that started the latest `reviewkit context <N>`: the main session, its subagents, and a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt. Another chat that only mentions the PR, such as one running `reviewkit usage <N>`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup <N>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
 - **Input** is everything the model read, cache included. **Cached** is the share read from the prompt cache, which costs about a tenth of fresh input. A low share usually means a long pause between turns, after which the whole context is sent again.
 - **Stages are approximate.** A call counts toward the stage whose instructions the agent last opened. Work before the first stage, such as fetching the PR, is `setup`.
 - `--line` prints the report's footer line; `--json` prints everything.
