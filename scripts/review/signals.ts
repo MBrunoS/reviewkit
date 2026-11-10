@@ -216,3 +216,13 @@ export function extractSignals(files: FileDiff[], rules: SignalRule[] = []): Sig
     changedSymbols,
   }
 }
+
+/** Explicit exports and route declarations removed from their original file. */
+export function removedSurfaces(files: FileDiff[]): string[] {
+  const surface = /^\s*(?:export\s|(?:[\w.]+\.)?(?:get|post|put|patch|delete|route|all)\s*\(\s*['"`])/
+  return files.filter((file) => isCode(file.path)).flatMap((file) => {
+    const additions = new Set(file.added.map(normalize))
+    return file.removedAt.filter((line) => surface.test(line.text) && !additions.has(normalize(line.text)))
+      .map((line) => `\`${file.path}:${line.line}\` \`${line.text.trim().slice(0, 160)}\``)
+  })
+}

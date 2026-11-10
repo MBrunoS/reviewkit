@@ -13,17 +13,18 @@
  *                  This is all the test planner may read about the change.
  *   files.md       changed non-test files by kind, with line counts
  *   tests.diff     the PR's test changes — for the auditor only
- *   signals.md     facts from the diff (env vars, changed symbols + their
- *                  callers, removed behaviour, the project's own `signals`
+ *   callers.md     changed symbols and source-only caller candidates
+ *   signals.md     facts from the diff (env vars, removed behaviour and
+ *                  the project's own `signals`
  *                  rules) that the explainer checks the PR's claims against
  *
  * Splitting tests out mechanically (instead of just telling the planner not
  * to look) is what keeps the plan from anchoring on the author's tests.
  */
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ensureReviewDirExcluded, loadConfig } from './config'
+import { ensureReviewDirExcluded, loadConfig, PROJECT_NOTES_PATH } from './config'
 import {
   classifyPath,
   hasMobileSection,
@@ -34,14 +35,23 @@ import {
   type PathKind,
 } from './paths'
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
-import { extractSignals, parseDiff, removedBlocks } from './signals'
+import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
+import { chooseDepth, estimateInput, riskPathRules, TOKEN_NOTE } from './depth'
+import { CURRENT_USAGE, readJson, REVIEW_SNAPSHOT, usageHistory, type ReviewSnapshot } from './history'
 
 const sh = (cmd: string, args: string[], opts: { maxBuffer?: number } = {}) =>
   execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024 }).trim()
 
-const pr = process.argv[2]
-if (!pr || !/^\d+$/.test(pr)) {
-  console.error('usage: reviewkit context <pr-number>')
+const isAncestor = (ancestor: string, head: string) =>
+  spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
+
+const [pr, ...flags] = process.argv.slice(2)
+const quick = flags.includes('--quick')
+const deep = flags.includes('--deep')
+const sinceLast = flags.includes('--since-last')
+if (!pr || !/^[1-9]\d*$/.test(pr) || (quick && deep) ||
+    new Set(flags).size !== flags.length || flags.some((flag) => !['--quick', '--deep', '--since-last'].includes(flag))) {
+  console.error('usage: reviewkit context <pr-number> [--quick | --deep] [--since-last]')
   process.exit(2)
 }
 
@@ -90,25 +100,57 @@ try {
   console.warn(`warning: base branch ${view.baseRefName} is gone; diffing against ${baseBranch}`)
   sh('git', ['fetch', '--quiet', 'origin', baseBranch])
 }
-const base = sh('git', ['merge-base', `origin/${baseBranch}`, head])
+const mergeBase = sh('git', ['merge-base', `origin/${baseBranch}`, head])
+const previous = sinceLast ? readJson<ReviewSnapshot>(join(outDir, REVIEW_SNAPSHOT)) : undefined
+const incremental = Boolean(previous && previous.base === mergeBase &&
+  /^[0-9a-f]{40,64}$/.test(previous.head) &&
+  isAncestor(previous.head, head))
+if (sinceLast && !incremental) {
+  console.warn('No compatible completed review was found. Reviewing from the PR merge base.')
+}
+if (incremental && previous!.head === head) {
+  console.log(`PR #${pr} has no commits since the last completed review (${head}).`)
+  process.exit(0)
+}
+const base = incremental ? previous!.head : mergeBase
+rmSync(join(outDir, CURRENT_USAGE), { force: true })
 
-// --no-renames: a rename becomes delete + add, which is what the revert needs.
-const numstat = sh('git', ['diff', '--no-renames', '--numstat', base, head])
-  .split('\n')
+// Keep both sides of renames for classification, including moves across path kinds.
+const diff = (args: string[]) => sh('git', ['--literal-pathspecs', 'diff', ...args])
+const numstat = diff(['--no-renames', '--numstat', '-z', base, head])
+  .split('\0')
   .filter(Boolean)
   .map((line) => {
-    const [add, del, path] = line.split('\t')
+    const [add, del, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(line)!.slice(1)
     return { path, add, del, kind: classifyPath(path, cfg) }
   })
 
 const byKind = (k: PathKind) => numstat.filter((f) => f.kind === k)
-const diffOf = (paths: string[]) =>
-  paths.length ? sh('git', ['diff', '--no-renames', base, head, '--', ...paths]) : ''
+const diffOf = (paths: string[], renameMode: string) =>
+  paths.length ? diff([renameMode, base, head, '--', ...paths]) : ''
 
 const visible = numstat.filter((f) => f.kind === 'source' || f.kind === 'config' || f.kind === 'docs')
-const sourceDiff = diffOf(visible.map((f) => f.path))
+const sourceDiff = diffOf(visible.map((f) => f.path), '--find-renames=100%')
+const testsDiff = diffOf(byKind('test').map((f) => f.path), '--no-renames')
 writeFileSync(join(outDir, 'source.diff'), sourceDiff + '\n')
-writeFileSync(join(outDir, 'tests.diff'), diffOf(byKind('test').map((f) => f.path)) + '\n')
+writeFileSync(join(outDir, 'tests.diff'), testsDiff + '\n')
+
+// Count locations independently of the full patch so pure renames are cheap.
+const routedPaths = numstat.filter((f) => f.kind !== 'generated').map((f) => f.path)
+const routingDiff = routedPaths.length
+  ? diff(['--find-renames', '--ignore-all-space', '--unified=0', base, head, '--', ...routedPaths])
+  : ''
+const places = routingDiff.split(/^diff --git /m).slice(1)
+  .reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0)
+const notes = join(root, PROJECT_NOTES_PATH)
+const risk = existsSync(notes) ? riskPathRules(readFileSync(notes, 'utf8')) : { patterns: [], errors: [] }
+for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
+const patterns = risk.patterns
+const depth = chooseDepth(places, routedPaths, patterns, quick ? 'quick' : deep ? 'deep' : undefined)
+const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
+const history = usageHistory(join(root, '.review'))
+const estimate = estimateInput(depth.level, diffBytes, history)
+const quickEstimate = estimateInput('quick', diffBytes, history)
 
 const fetchIssue = (n: number): { number: number; title: string; body: string } | null => {
   try {
@@ -145,7 +187,7 @@ const body = (view.body ?? '')
   .replace(/<!--[\s\S]*?-->/g, '')
   .trim()
 
-const trivialTicked = cfg.trivialCheckbox !== '' && new RegExp(cfg.trivialCheckbox, 'i').test(body)
+const trivialTicked = !incremental && !quick && depth.level !== 'deep' && cfg.trivialCheckbox !== '' && new RegExp(cfg.trivialCheckbox, 'i').test(body)
 const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : []
 
 // Devs own either an iOS or an Android setup, rarely both. Say up front which
@@ -177,6 +219,7 @@ writeFileSync(
       ? `\n> **Marked trivial, but touches runtime code:** ${trivialConflicts.join(', ')}`
       : '',
     mobileLine,
+    incremental ? `\n> Incremental review: changes since previously reviewed head \`${base}\`.` : '',
     '\n## PR description\n',
     body || '_(empty — no stated intent; say so in every report)_',
     ...(issues.length ? ['', ...issues] : ['\n_No linked issue._']),
@@ -207,8 +250,8 @@ const removed = removedBlocks(parsedSource)
 const callersOf = (name: string, definedIn: string): string[] => {
   if (name.length < 4) return []
   try {
-    return sh('git', ['grep', '-l', '-w', name, head])
-      .split('\n')
+    return sh('git', ['grep', '--null', '-l', '-w', '-F', '-e', name, head])
+      .split('\0')
       .map((l) => l.slice(head.length + 1))
       .filter((p) => p && p !== definedIn && classifyPath(p, cfg) === 'source')
   } catch {
@@ -218,6 +261,19 @@ const callersOf = (name: string, definedIn: string): string[] => {
 const symbols = signals.changedSymbols.map((s) => ({ ...s, callers: callersOf(s.name, s.path) }))
 
 const bullets = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '_none_')
+writeFileSync(
+  join(outDir, 'callers.md'),
+  [
+    '# Caller candidates at the PR head',
+    'Text matches in source files only. Check whether each match is a call.',
+    bullets(symbols.map((s) => {
+      const listed = s.callers.slice(0, 10).map((path) => `\`${path}\``).join(', ')
+      const more = s.callers.length > 10 ? ` (+${s.callers.length - 10} more)` : ''
+      return `\`${s.name}\` in \`${s.path}\`: ${listed || 'no matches outside its file'}${more}`
+    })),
+  ].join('\n') + '\n',
+)
+
 writeFileSync(
   join(outDir, 'signals.md'),
   [
@@ -229,12 +285,7 @@ writeFileSync(
         `\n## ${r.title}\n${r.hits.length ? bullets(r.hits.slice(0, 20).map((h) => `\`${h}\``)) + (r.hits.length > 20 ? `\n- +${r.hits.length - 20} more` : '') : '_none_'}` +
         (r.warning ? `\n\n> ${r.warning}` : ''),
     ),
-    `\n## Changed symbols and their callers (at PR head, tests excluded)\n` +
-      (symbols.length
-        ? symbols
-            .map((s) => `- \`${s.name}\` in \`${s.path}\`: ${s.callers.length ? s.callers.slice(0, 10).map((c) => `\`${c}\``).join(', ') + (s.callers.length > 10 ? `, +${s.callers.length - 10} more` : '') : 'no callers outside its file'}`)
-            .join('\n')
-        : '_none_'),
+    `\n## Removed export and route candidates\n${bullets(removedSurfaces(parsedSource))}`,
     `\n## Removed behaviour (${removed.length} block(s), line numbers at the base)\n` +
       'Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one ' +
       '(what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.\n' +
@@ -254,12 +305,17 @@ writeFileSync(
 
 writeFileSync(
   join(outDir, 'meta.json'),
-  JSON.stringify({ pr: Number(pr), base, head, headRef, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }, null, 2) + '\n',
+  JSON.stringify({ pr: Number(pr), base, head, headRef, mergeBase, incremental, depth, diffBytes, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }, null, 2) + '\n',
 )
 
 const lines = (k: PathKind) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0)
 console.log(
   `PR #${pr} → ${outDir}\n` +
+    `  Review level: ${depth.level} (${depth.reason})\n` +
+    `  Estimated input: ~${estimate.inputTokens.toLocaleString('en-US')} tokens${estimate.usual ? `, ${estimate.usual}` : ''} (${estimate.samples ? `from ${estimate.samples} past review(s) at this level` : 'rough guess: no past review at this level to compare'})\n` +
+    (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
+    `  ${TOKEN_NOTE}\n` +
+    (estimate.confirm ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
     `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
     `  tests: ${byKind('test').length} files, ${lines('test')} lines\n` +
     `  generated (hidden): ${byKind('generated').length} files, ${lines('generated')} lines`,

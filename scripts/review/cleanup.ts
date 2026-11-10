@@ -8,7 +8,8 @@
  *   reviewkit cleanup            # PRs that are no longer open
  *   reviewkit cleanup 3355 3368  # these PRs, open or not
  *   reviewkit cleanup --all      # every review workspace
- *   reviewkit cleanup 3355 --trim  # keep only report.md + unfiled drafts
+ *   reviewkit cleanup 3355 --trim  # keep report.md, the prior snapshot and unfiled drafts
+ *   reviewkit cleanup 3355 --trim --keep-review  # save this completed review
  *   reviewkit cleanup 3355 --trim --keep-audit  # standalone audit result
  *   reviewkit cleanup 3355 --trim --keep-audit --keep-execute  # standalone execute result
  *   add --dry-run to list what would be removed, without removing it
@@ -24,6 +25,9 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { CURRENT_USAGE, readJson, reportHeadProblem, REVIEW_SNAPSHOT, writeJson, type ReviewSnapshot } from './history'
+import type { UsageSample } from './depth'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the PR head out to run it: `<tmp>/<prefix><N>`. */
@@ -153,7 +157,7 @@ export function removePr(root: string, n: number, log = console.log): boolean {
 }
 
 /**
- * End of `/review-pr`: keep `report.md` and unfiled issue drafts, delete the
+ * End of `/review-pr`: keep the report, completed review snapshot and unfiled drafts, delete the
  * rest (diffs, plan, explain, nearby, audit, execute, checklist, signals,
  * revert-check output, probes) and the git ref, and stop the PR's local app. Everything deleted was input to the report; a rerun rebuilds it.
  */
@@ -161,7 +165,7 @@ export function trimPr(
   root: string,
   n: number,
   log = console.log,
-  opts: { dryRun?: boolean; keepAudit?: boolean; keepExecute?: boolean } = {},
+  opts: { dryRun?: boolean; keepAudit?: boolean; keepExecute?: boolean; keepReview?: boolean } = {},
 ): void {
   const ws = join(root, '.review', `pr-${n}`)
   const results = ['report.md', ...(opts.keepAudit ? ['audit.md'] : []), ...(opts.keepExecute ? ['execute.md'] : [])]
@@ -172,12 +176,16 @@ export function trimPr(
   if (!results.some((file) => existsSync(join(ws, file)))) {
     throw new Error(`refusing to trim pr-${n}: no ${results.join(' or ')} at ${ws}`)
   }
+  const stale = opts.keepReview ? reportHeadProblem(ws) : null
+  if (stale) log(`not saving pr-${n} as a completed review: ${stale}. The next --since-last reviews from the merge base`)
+  const snapshot = opts.keepReview && !stale ? completedReview(ws) : undefined
   stopApp(root, n, log)
   deleteRef(root, n)
+  if (snapshot) writeJson(join(ws, REVIEW_SNAPSHOT), snapshot)
   if (existsSync(ws)) {
     const unfiled = new Set(unfiledDrafts(draftsIn(ws)))
     for (const entry of readdirSync(ws)) {
-      if (results.includes(entry)) continue
+      if (results.includes(entry) || entry === REVIEW_SNAPSHOT) continue
       if (entry === 'issues' && unfiled.size) {
         for (const f of readdirSync(join(ws, 'issues'))) {
           if (!unfiled.has(f)) rmSync(join(ws, 'issues', f), { recursive: true, force: true })
@@ -187,7 +195,25 @@ export function trimPr(
       rmSync(join(ws, entry), { recursive: true, force: true })
     }
   }
+  if (existsSync(join(ws, REVIEW_SNAPSHOT))) results.push(REVIEW_SNAPSHOT)
   log(`trimmed pr-${n} to ${results.filter((file) => existsSync(join(ws, file))).join(' + ')}${existsSync(join(ws, 'issues')) ? ' + unfiled issue drafts' : ''}`)
+}
+
+function completedReview(ws: string): ReviewSnapshot | undefined {
+  const meta = readJson<{ mergeBase?: string; base: string; head: string }>(join(ws, 'meta.json'))
+  const report = join(ws, 'report.md')
+  const plan = join(ws, 'plan.md')
+  if (!meta || !existsSync(report) || !existsSync(plan)) return undefined
+  const explanation = join(ws, 'explain.md')
+  return {
+    base: meta.mergeBase ?? meta.base,
+    head: meta.head,
+    plan: readFileSync(plan, 'utf8'),
+    explanation: existsSync(explanation) ? readFileSync(explanation, 'utf8') : '',
+    report: readFileSync(report, 'utf8'),
+    usage: readJson<UsageSample>(join(ws, CURRENT_USAGE)) ??
+      readJson<ReviewSnapshot>(join(ws, REVIEW_SNAPSHOT))?.usage,
+  }
 }
 
 function openPrs(root: string, log: (message: string) => void): Set<number> | null {
@@ -219,6 +245,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const trim = args.includes('--trim')
   const keepAudit = args.includes('--keep-audit')
   const keepExecute = args.includes('--keep-execute')
+  const keepReview = args.includes('--keep-review')
   const dryRun = args.includes('--dry-run')
   const explicit = args.filter((a) => /^\d+$/.test(a)).map(Number)
   const root = git(['rev-parse', '--show-toplevel'])
@@ -228,7 +255,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       console.error('--trim needs PR numbers')
       process.exit(2)
     }
-    for (const n of explicit) trimPr(root, n, console.log, { dryRun, keepAudit, keepExecute })
+    for (const n of explicit) trimPr(root, n, console.log, { dryRun, keepAudit, keepExecute, keepReview })
     process.exit(0)
   }
 

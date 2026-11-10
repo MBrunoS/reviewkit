@@ -23,7 +23,9 @@ Read these:
 - `signals.md`
 - `source.diff`
 
-Read source at the PR head with `git show refs/review/pr-$ARGUMENTS:<path>`, and at the merge base with `git show <base from meta.json>:<path>`.
+Use `callers.md` for source-only caller leads and the removed export and route candidates in `signals.md` when accounting for removed behaviour. Beyond changed files and listed callers, open at most five additional non-test files and state any resulting coverage limits.
+
+Read source at the PR head with `git show refs/review/pr-$ARGUMENTS:<path>`, and at the comparison base with `git show <base from meta.json>:<path>`.
 
 `reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root` prints it). If `.reviewkit/project.md` exists in the repository, read it: it holds this project's conventions, its own claim checks, and examples of what counts as a Blocker there.
 
@@ -68,7 +70,7 @@ Compare each claim the PR makes, in its template sections if it uses a template,
 
 | Claim | Check against |
 |---|---|
-| **Blast radius:** modules / callers | `signals.md` "Changed symbols and their callers". Are there callers the author didn't name? Does any of them depend on the behaviour that changed? Read those call sites. |
+| **Blast radius:** modules / callers | `callers.md`. Are there callers the author didn't name? Does any of them depend on the behaviour that changed? Read those call sites. |
 | **Schema / migrations** | changed schema or migration files. Was a backfill, deploy ordering, rollback, or null-handling for existing rows needed but not mentioned? |
 | **Config / env / feature flags** | `signals.md` Env vars. Is each new one documented where the project documents them (`.env.example` or similar), and does it have a safe default? |
 | **Routes and permissions** | new routes, handlers or actions in the diff. Does each one check who may call it, the way the project's other routes do? |

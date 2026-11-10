@@ -297,6 +297,35 @@ describe('summarize', () => {
     expect(s.sessions.codex).toBe(2)
   })
 
+  it('ignores a later --since-last run that found no new commits', () => {
+    const review = parseClaudeLog(jsonl([prompt('/review-pr 7'), reply('reviewkit context 7', { in: 1000 }), reply('cat .review/pr-7/plan.md', { in: 1000 })]), 'review.jsonl')
+    const rerun = reply('reviewkit context 7 --since-last', { in: 10 })
+    const nothing = {
+      type: 'user',
+      timestamp: ts(),
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'PR #7 has no commits since the last completed review (abc).' }] },
+    }
+    ;(rerun.message.content[0] as Record<string, unknown>).id = 'toolu_1'
+    const later = parseClaudeLog(jsonl([prompt('/review-pr 7 --since-last'), rerun, nothing, reply(null, { in: 10 })]), 'later.jsonl')
+    const s = summarize([...review, ...later], 7)!
+    expect(s.total.tokens.input).toBe(2000)
+    expect(s.sessions.claude).toBe(1)
+  })
+
+  it('reads a Codex call output to spot a run that built nothing', () => {
+    const s = parseCodexLog(
+      jsonl([
+        { timestamp: ts(), type: 'response_item', payload: { type: 'function_call', call_id: 'c1', arguments: '{"command":["reviewkit","context","7","--since-last"]}' } },
+        { timestamp: ts(), type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: 'PR #7 has no commits since the last completed review (abc).' } },
+        { timestamp: ts(), type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c2', input: 'x' } },
+        { timestamp: ts(), type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'c2', output: [{ type: 'input_text', text: 'done' }] } },
+      ]),
+      'rollout-x.jsonl',
+    )
+    expect(s.events.map((e) => e.kind === 'call' && e.result)).toEqual(['PR #7 has no commits since the last completed review (abc).', 'done'])
+    expect(summarize([s], 7)).toBeNull()
+  })
+
   it('returns null when no log built the review workspace', () => {
     expect(summarize(explainer(), 7)).toBeNull()
   })
@@ -310,10 +339,31 @@ describe('formatting', () => {
   it('writes one footer line and a table', () => {
     const s = summarize([...mainSession(), ...explainer()], 7)!
     const line = formatLine(s)
-    expect(line).toMatch(/^Usage: [\d.]+k input tokens \(\d+% cached\), \d+ output, 14 model calls · explain \d+%/)
+    expect(line).toMatch(/^Usage: ~[\d.]+[kM]? tokens read · heaviest: explain \d+%, [a-z]+ \d+%, [a-z]+ \d+%\. Token counts are estimates/)
     const table = formatTable(s)
     expect(table).toContain('PR #7 review since')
     expect(table).toMatch(/^total\s+14/m)
+    expect(table).toContain('cached re-reads at full size')
+  })
+
+  it('compares the review with past ones at its level, and says when the PR is big', () => {
+    const s = summarize([...mainSession(), ...explainer()], 7)!
+    const all = inputOf(s.total.tokens)
+    const history = [
+      { level: 'deep' as const, diffBytes: 70_000, inputTokens: all / 2 },
+      { level: 'deep' as const, diffBytes: 80_000, inputTokens: all / 2 },
+      { level: 'quick' as const, diffBytes: 5_000, inputTokens: 10 },
+    ]
+    const line = formatLine(s, { level: 'deep', diffBytes: 300_000, history })
+    expect(line).toMatch(/^Usage: 2\.0× your usual Deep review here \(~[\d.]+[kM]? tokens read\) · a big PR \(300 KB of diff, 4× the usual size here\), so it took more tokens · heaviest: /)
+    expect(formatLine(s, { level: 'deep', diffBytes: 70_000, history: history.map((h) => ({ ...h, inputTokens: all })) })).toMatch(
+      /^Usage: about your usual Deep review here \(~[\d.]+[kM]? tokens read\) · heaviest: /,
+    )
+  })
+
+  it('calls the first review at a level the baseline', () => {
+    const s = summarize([...mainSession(), ...explainer()], 7)!
+    expect(formatLine(s, { level: 'standard', diffBytes: 10_000, history: [] })).toMatch(/^Usage: first Standard review measured here, so it sets the baseline \(~[\d.]+[kM]? tokens read\) · heaviest: /)
   })
 })
 

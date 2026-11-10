@@ -36,6 +36,7 @@ Prose that every stage reads on every review, so it's kept short: about 80 lines
 | Section | Read by | Holds |
 | --- | --- | --- |
 | Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema, first-party code that's imported like a library |
+| Risk paths | context | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. A bullet that doesn't compile is skipped with a warning, and `reviewkit check-config` reports it with its line. |
 | Risk checklist | plan | Rows for the planner's table, in this project's terms, naming the helper or rule: "a query" becomes "a query not scoped with `organizationId`" |
 | Test levels | plan, audit | The names the project uses for its kinds of test, and which ones CI runs |
 | Claim checks | explain | Claims to verify that are specific to this project |
