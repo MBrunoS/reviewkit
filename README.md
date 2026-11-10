@@ -9,6 +9,13 @@ AI-assisted PR review for Claude Code and Codex. Run `/review-pr <N>` in a repos
 5. turns pre-existing bugs it finds nearby into issue drafts;
 6. writes one short report, with every finding ready to paste as a PR comment.
 
+If the project's `.reviewkit/project.md` says how to run its app, two optional stages run the PR head locally, in its own worktree with a throwaway database and no live keys:
+
+- **Execute** probes the high-risk cases no test proves, with real API requests, before the report is written.
+- **Hand-off** prepares what only a person can check. It leaves the app running with logins and seeded data, and writes a checklist with deep links, exact steps and expected results, for web, device and staging.
+
+See [Running the app](docs/running-the-app.md).
+
 It's advisory: it never approves, merges, comments or files anything without your yes.
 
 ## Quick start
