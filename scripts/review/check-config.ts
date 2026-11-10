@@ -18,7 +18,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, PROJECT_NOTES_PATH, type ReviewConfig } from './config'
 import { riskPathRules } from './depth'
 import { classifyPath, type PathKind } from './paths'
@@ -121,7 +120,8 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
   return { kinds, warnings }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/** The command, run by cli.ts. Reads its arguments from process.argv. */
+export function main(): void {
   const argv = process.argv.slice(2)
   const asJson = argv.includes('--json')
   const i = argv.indexOf('--config')
