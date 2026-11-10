@@ -17,7 +17,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { projectRunsApp } from './config'
 
@@ -82,7 +81,8 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/** The command, run by cli.ts. Reads its arguments from process.argv. */
+export function main(): void {
   let root: string | undefined
   try {
     root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()

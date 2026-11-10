@@ -4,12 +4,14 @@
   "type": "module",
   "packageManager": "pnpm@10.29.2",
   "scripts": {
+    "build": "esbuild scripts/review/cli.ts --bundle --platform=node --format=esm --target=node20 --legal-comments=none --banner:js=\"// Generated from scripts/review by pnpm build. Do not edit.\" --outfile=dist/reviewkit.mjs --log-level=warning",
     "test": "vitest run tests",
     "typecheck": "tsc --noEmit",
-    "review:purge": "tsx scripts/review/purge.ts"
+    "review:purge": "tsx scripts/review/cli.ts purge"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
+    "esbuild": "0.28.2",
     "tsx": "^4.20.5",
     "typescript": "5.9.3",
     "vitest": "^2.1.8"
