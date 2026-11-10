@@ -19,6 +19,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, PROJECT_NOTES_PATH, type ReviewConfig } from './config'
+import type { Args } from './args'
 import { riskPathRules } from './depth'
 import { classifyPath, type PathKind } from './paths'
 
@@ -120,15 +121,13 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
   return { kinds, warnings }
 }
 
-/** The command, run by cli.ts. Reads its arguments from process.argv. */
-export function main(): void {
-  const argv = process.argv.slice(2)
-  const asJson = argv.includes('--json')
-  const i = argv.indexOf('--config')
+/** The command, run by cli.ts with its arguments already parsed. */
+export function main({ positionals, values }: Args): void {
+  const asJson = values.json === true
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
   // review-init drafts into .review/init/ before any review has run here.
   ensureReviewDirExcluded(root)
-  const file = i >= 0 ? argv[i + 1] : join(root, CONFIG_PATH)
+  const file = typeof values.config === 'string' ? values.config : join(root, CONFIG_PATH)
   const report: ConfigReport = { configFile: existsSync(file) ? file : null, errors: [], warnings: [], kinds: {} as ConfigReport['kinds'] }
 
   let raw: Record<string, any> | null = null
@@ -146,8 +145,7 @@ export function main(): void {
     Object.assign(report, inspect(files, cfg, raw))
   }
   // project.md is prose, but its Risk paths bullets are regexes that `context` compiles.
-  const n = argv.indexOf('--notes')
-  const notes = n >= 0 ? argv[n + 1] : join(root, PROJECT_NOTES_PATH)
+  const notes = typeof values.notes === 'string' ? values.notes : join(root, PROJECT_NOTES_PATH)
   if (existsSync(notes)) report.errors.push(...riskPathRules(readFileSync(notes, 'utf8')).errors.map((e) => `${notes} ${e}`))
 
   if (asJson) console.log(JSON.stringify(report, null, 2))

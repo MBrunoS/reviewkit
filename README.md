@@ -32,7 +32,7 @@ Then, inside any GitHub repository:
 /review-pr 123    # review PR #123
 ```
 
-You need git, Node 20+, and the `gh` CLI logged in.
+You need git, Node 22.13+, and the `gh` CLI logged in.
 
 **JavaScript and TypeScript only, for now.** The revert check runs vitest, and the defaults assume a Node project. In a repository in another language, a review still plans, explains and audits, but no test is proven by revert, so the report is weaker.
 

@@ -1,0 +1,120 @@
+/**
+ * The review run model: which stages a run has, what each one needs before it
+ * may begin, and which steps between stage states are allowed. Pure: data in,
+ * data out. state.ts stores the result, and stage.ts turns it into commands.
+ *
+ * A stage is `pending`, `running`, `done`, `failed` or `skipped`. Done and
+ * skipped both satisfy a later stage's prerequisite; failed does not.
+ */
+export const STAGES = ['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const
+export type Stage = (typeof STAGES)[number]
+export type StageState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
+export type RunState = 'active' | 'finished' | 'abandoned'
+export type StageAction = 'begin' | 'done' | 'fail' | 'skip'
+
+export interface StageRow {
+  stage: Stage
+  state: StageState
+  reason?: string | null
+}
+
+/**
+ * What must be done or skipped before a stage begins. Explain needs nothing, so
+ * a background explainer can start before the plan. The audit needs the plan,
+ * because the plan is written before anyone reads the PR's tests.
+ */
+export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
+  plan: [],
+  explain: [],
+  audit: ['plan'],
+  execute: ['audit'],
+  nearby: ['audit', 'execute'],
+  report: ['plan', 'explain', 'audit', 'execute', 'nearby'],
+  handoff: ['report'],
+  finish: ['report', 'handoff'],
+}
+
+/** The file a stage must leave in the run's workspace before it can be done. */
+export const OUTPUT: Partial<Record<Stage, string>> = {
+  plan: 'plan.md',
+  explain: 'explain.md',
+  audit: 'audit.md',
+  execute: 'execute.md',
+  nearby: 'nearby.md',
+  report: 'report.md',
+}
+
+/** Stages a review can't do without. Every other stage can be skipped, with a reason. */
+export const REQUIRED: readonly Stage[] = ['plan', 'report', 'finish']
+
+export const isStage = (name: string): name is Stage => (STAGES as readonly string[]).includes(name)
+const satisfied = (s: StageState | undefined) => s === 'done' || s === 'skipped'
+
+/**
+ * Why `action` on `stage` is refused, or null when it's allowed.
+ * `stages` is every stage of the run; `run` is the run's own state.
+ */
+export function refusal(run: RunState, stages: StageRow[], action: StageAction, stage: Stage): string | null {
+  if (run === 'finished') return 'this run is finished. Start a new run to review again'
+  if (run === 'abandoned') return 'this run was replaced by a newer one. Use the run that replaced it'
+  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state
+  const current = state(stage) ?? 'pending'
+  switch (action) {
+    case 'begin': {
+      if (current === 'running') return `${stage} is already running`
+      if (current === 'done') return `${stage} is already done. Start a new run to redo it`
+      if (current === 'skipped') return `${stage} was skipped in this run`
+      const missing = PREREQUISITES[stage].filter((s) => !satisfied(state(s)))
+      return missing.length ? `${stage} needs ${missing.join(', ')} done or skipped first` : null
+    }
+    case 'done':
+    case 'fail':
+      return current === 'running' ? null : `${stage} is ${current}, not running. Run \`reviewkit stage begin\` first`
+    case 'skip':
+      if (REQUIRED.includes(stage)) return `${stage} can't be skipped`
+      // Skipping a skipped stage changes nothing, so "skip the rest" needn't know what's already skipped.
+      return current === 'pending' || current === 'failed' || current === 'skipped' ? null : `${stage} is ${current}; only a pending or failed stage can be skipped`
+  }
+}
+
+export const AFTER: Record<StageAction, StageState> = { begin: 'running', done: 'done', fail: 'failed', skip: 'skipped' }
+
+/** The stages that may begin now, in review order. Empty with `done: true` once every stage is done or skipped. */
+export function nextStages(run: RunState, stages: StageRow[]): { ready: Stage[]; running: Stage[]; done: boolean } {
+  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state ?? 'pending'
+  const done = STAGES.every((s) => satisfied(state(s)))
+  if (run !== 'active') return { ready: [], running: [], done }
+  return {
+    ready: STAGES.filter((s) => refusal(run, stages, 'begin', s) === null),
+    running: STAGES.filter((s) => state(s) === 'running'),
+    done,
+  }
+}
+
+/** A run's id is `<pr>-<seq>`: the PR stays readable in logs, which `reviewkit usage` matches on. */
+export const runId = (pr: number, seq: number) => `${pr}-${seq}`
+export function parseRunId(id: string): { pr: number; seq: number } | null {
+  const m = /^([1-9]\d*)-([1-9]\d*)$/.exec(id)
+  return m ? { pr: Number(m[1]), seq: Number(m[2]) } : null
+}
+/** Where a run's files live, relative to the repository root. Derived from the id, so any session can find it. */
+export const workspaceOf = (pr: number, seq: number) => `.review/pr-${pr}/runs/${seq}`
+
+/**
+ * The stages a new run skips from the start, with the reason the report's
+ * `Skipped:` line gives. `settings` is `effectiveStages` from settings.ts: the
+ * reviewer's choices limited by what the project supports. Quick skips nearby
+ * and execute on top of that.
+ */
+export function plannedSkips(
+  level: 'quick' | 'standard' | 'deep',
+  settings: Record<'nearby' | 'execute' | 'handoff', { run: boolean; reason?: string }>,
+): Partial<Record<Stage, string>> {
+  const skips: Partial<Record<Stage, string>> = {}
+  for (const stage of ['nearby', 'execute', 'handoff'] as const) {
+    const s = settings[stage]
+    if (!s.run) skips[stage] = s.reason ?? 'turned off'
+    else if (level === 'quick' && stage !== 'handoff') skips[stage] = 'Quick'
+  }
+  return skips
+}
