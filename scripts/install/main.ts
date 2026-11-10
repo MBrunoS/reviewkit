@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyPlan, readManifest, uninstall, type Result } from './apply'
-import { AGENTS, envFrom, plan, SKILLS, skillsInRepo, startingChoices, type Choices, type SkillName } from './plan'
+import { envFrom, plan, SKILLS, skillsInRepo, startingChoices, type Choices, type SkillName } from './plan'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -68,17 +68,8 @@ async function ask(start: Choices): Promise<Choices> {
     required: true,
   }))
 
-  const skills = bail(await p.multiselect({
-    message: 'Which commands should appear? /review-pr is always installed and runs every stage it needs either way.',
-    options: (Object.keys(SKILLS) as SkillName[])
-      .filter((s) => s !== 'review-pr')
-      .map((s) => ({ value: s, label: SKILLS[s].label, hint: SKILLS[s].hint })),
-    initialValues: start.skills.filter((s) => s !== 'review-pr'),
-    required: false,
-  }))
-
   const stages = bail(await p.multiselect({
-    message: 'Which optional stages should /review-pr run? Plan, explain, audit and the report always run.',
+    message: 'Which optional stages should /review run? Plan, explain, audit and the report always run.',
     options: [
       { value: 'nearby', label: 'Nearby bugs', hint: 'proves pre-existing bugs near the change, drafts issues' },
       { value: 'revertCheck', label: 'Revert check', hint: 'reruns the PR’s tests with the change reverted (installs deps in a temp tree, 1–3 min)' },
@@ -94,33 +85,12 @@ async function ask(start: Choices): Promise<Choices> {
     initialValue: start.settings.subagents,
   }))
 
-  const models = structuredClone(start.models)
+  const models = structuredClone(start.settings.models)
   if (subagents) {
-    const agents = AGENTS.filter((a) => a !== 'review-scout' || stages.includes('nearby'))
-    if (targets.includes('claude')) {
-      for (const a of agents) {
-        const m = bail(await p.select({
-          message: `Claude model for ${a}`,
-          options: [
-            { value: '', label: 'Default', hint: a === 'review-explainer' ? 'sonnet' : 'haiku' },
-            { value: 'opus', label: 'Opus' },
-            { value: 'sonnet', label: 'Sonnet' },
-            { value: 'haiku', label: 'Haiku' },
-            { value: 'inherit', label: 'Same as the main session' },
-          ],
-          initialValue: models.claude[a],
-        }))
-        models.claude[a] = m
-      }
-    }
-    if (targets.includes('codex')) {
-      for (const a of agents) {
-        const m = bail(await p.text({
-          message: `Codex model for ${a} (empty = the agent file's default)`,
-          initialValue: models.codex[a],
-          placeholder: 'gpt-6-luna',
-        }))
-        models.codex[a] = m.trim()
+    for (const host of targets as ('claude' | 'codex')[]) {
+      for (const role of ['explain', 'explainDeep', 'nearby'] as const) {
+        const model = bail(await p.text({ message: `${host} model for ${role}`, initialValue: models[host][role], validate: (v) => v?.trim() ? undefined : 'Enter a model name, or inherit.' }))
+        models[host][role] = model.trim()
       }
     }
   }
@@ -130,9 +100,10 @@ async function ask(start: Choices): Promise<Choices> {
   return {
     claude: targets.includes('claude'),
     codex: targets.includes('codex'),
-    skills: ['review-pr', ...(skills as SkillName[])],
+    skills: Object.keys(SKILLS) as SkillName[],
     binDir: binDir.trim().replace(/^~(?=\/|$)/, env.home),
     settings: {
+      models,
       subagents,
       stages: {
         nearby: stages.includes('nearby'),
@@ -141,7 +112,6 @@ async function ask(start: Choices): Promise<Choices> {
         handoff: stages.includes('handoff'),
       },
     },
-    models,
   }
 }
 
@@ -186,13 +156,12 @@ async function main() {
 
   report(applyPlan(actions, choices, env, { dryRun }))
   if (!(process.env.PATH ?? '').split(':').includes(choices.binDir))
-    p.log.warn(`${tilde(choices.binDir)} is not on your PATH. Add it, or the skills can't run \`reviewkit\`.`)
-  if (Object.values(choices.models).some((m) => Object.values(m).some(Boolean)))
-    p.log.info('Agents with a chosen model are copies: after `git pull`, re-run ./install.sh --yes to refresh them.')
-  p.outro(`Done. In a repository: /review-pr <N>${choices.codex ? ' (Codex: $review-pr <N>)' : ''}. To tailor it to the repo first: /review-init.`)
+    p.log.warn(`${tilde(choices.binDir)} is not on your PATH. Add it to run \`reviewkit\` directly; /review resolves its installed CLI path.`)
+  p.outro(`Done. In a repository: /review <N>${choices.codex ? ' (Codex: $review <N>)' : ''}. To tailor it to the repo first: /review init.`)
 }
 
 main().catch((e) => {
   p.log.error(e instanceof Error ? e.message : String(e))
   process.exit(1)
 })
+

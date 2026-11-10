@@ -35,11 +35,11 @@ The sample config in `tests/fixtures/review-config.json` exercises every config 
 ## Changing a skill
 
 The skills are prose, so the only real test is a review.
-- **One source of truth.** A stage's logic lives in its `SKILL.md`. The agent files only point at it. `categories.md` is the single definition of the finding categories.
+- **One source of truth.** A stage's logic lives in its `SKILL.md`. The CLI stage spec points at it; workers are generic. `categories.md` is the single definition of the finding categories.
 - **Mechanical rules beat prose rules.** Agents reliably downgrade findings to softer buckets late in a long session. When a rule matters, make a script check it, as `check-report` does for the removed-behaviour count.
 - **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session.
 - **Project-specific knowledge goes in `.reviewkit/project.md`,** never in a skill. The skills stay generic, with defaults that work when the file is missing.
-- **A new skill folder** must be added to `SKILLS` in `scripts/install/plan.ts`, and given an `agents/openai.yaml`.
+- **A new skill folder** must be added to `SKILLS` in `scripts/install/plan.ts`, and, for a public entry point, given an `agents/openai.yaml`.
 
 ## Reporting a miss
 
@@ -80,5 +80,10 @@ These docs follow the same rules throughout:
 - **Execute and the hand-off** follow each project's `## Running the app` notes (`running-the-app.md`); they haven't been run end to end in this form yet.
 - **The installer's prompts** have only been exercised through `--yes` and `--dry-run`, not interactively.
 - **`/review-init`** has been followed by hand on one repository. It hasn't been run as a skill yet.
-- **`/review-pr` with the installed skills** hasn't been run end to end yet.
+- **Live plugin-host reviews** still need a manual smoke test in Claude Code and Codex; automated checks exercise the committed bundle, both host specs, installer migration, package paths and quiet hook behavior.
 - **`reviewkit usage`** has been checked against a real Claude Code log and against synthetic review logs. Its Codex reader follows Codex's rollout format (cumulative `token_count` events) but hasn't been run on a real Codex review yet.
+
+
+## Plugin releases
+
+Keep `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and the Claude marketplace entry on the same version. Rebuild the committed bundle. Validate in Claude Code with `claude plugin validate .`, then run a review through `/reviewkit:review`. In Codex, install from the repo marketplace in the desktop app and run `$review`. Check a generic explainer/scout, edit its host model in settings, and verify that the next spec selects it without reinstalling. Exercise handoff/resume and confirm a declined post sends nothing.

@@ -245,7 +245,6 @@ describe('usage and deletion', () => {
 describe('two processes racing to start a run', () => {
   it('start exactly one run between them', async () => {
     const { spawn } = await import('node:child_process')
-    const tsx = join(__dirname, '..', '..', '..', 'node_modules', '.bin', 'tsx')
     const state = join(__dirname, '..', '..', '..', 'scripts', 'review', 'state.ts')
     const script = `
       import { openDb, startRun } from ${JSON.stringify(state)}
@@ -254,7 +253,7 @@ describe('two processes racing to start a run', () => {
       console.log('started' in r ? 'started ' + r.started.id : 'active ' + r.active.id)`
     const race = () =>
       new Promise<string>((resolve, reject) => {
-        const child = spawn(tsx, ['--eval', script], { stdio: ['ignore', 'pipe', 'inherit'] })
+        const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', script], { stdio: ['ignore', 'pipe', 'inherit'] })
         let out = ''
         child.stdout.on('data', (d) => (out += d))
         child.on('close', (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`exit ${code}`))))
@@ -264,3 +263,4 @@ describe('two processes racing to start a run', () => {
     expect(runsOf(db, 42)).toHaveLength(1)
   }, 30000)
 })
+

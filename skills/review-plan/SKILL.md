@@ -1,6 +1,7 @@
 ---
 name: review-plan
 description: Reviewer-side test planner for a PR. Derives the test cases a change needs from its stated intent and its source diff, without looking at the PR's own tests. Run before review-audit. Use when asked to plan tests for, or start reviewing, a PR by number.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
@@ -142,3 +143,4 @@ End with two sections:
 - **Noticed nearby (not this PR)**: problems in code you read while tracing callers that look older than this PR. For example, a sibling schema that still enforces the old rule, or a caller that never handles the new error. One line each, with `path:line`. These are leads, not findings: `review-nearby` checks each against the merge base before anything is drafted. Leave out third-party library behavior.
 
 Then stop. Tell the reviewer the next step is `/review-explain <N>`, `/review-nearby <N>` and `/review-audit <N>`, or that `/review-pr <N>` runs all of it.
+

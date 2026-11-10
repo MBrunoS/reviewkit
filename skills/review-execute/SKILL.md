@@ -1,6 +1,7 @@
 ---
 name: review-execute
 description: Reviewer-side executor for a PR. Starts the PR head locally, the way the project's notes say, and exercises, with real API requests, the high-risk plan cases that the PR's tests leave unverified. Requires review-plan and review-audit to have run first.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
@@ -114,3 +115,4 @@ Stop every process in `app.pids`, then delete the file. Leave the worktree: the 
 When running inside `/review-pr`, leave the workspace as it is: the coordinator merges `execute.md` into the report and trims everything at the end.
 
 When running on its own, print `execute.md` in full, then run `reviewkit cleanup --trim <run> --keep-audit --keep-execute`. It keeps `audit.md` and `execute.md`, stops anything still listed in `app.pids`, and removes the app's worktree. **Do not post anything to GitHub.**
+

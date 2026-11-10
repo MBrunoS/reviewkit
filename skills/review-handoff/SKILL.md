@@ -1,6 +1,7 @@
 ---
 name: review-handoff
 description: Reviewer-side hand-off for a PR. Leaves the PR head running locally, the way the project's notes say, seeds the data each remaining manual check needs, and writes a checklist the reviewer clicks through (web, device, and what only staging can show). Requires the plan, audit and a draft report; normally run by review-pr.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
@@ -17,7 +18,8 @@ Everything an agent could prove has been proved. What's left needs a person: how
 - Inside `/review-pr` the coordinator has already run `reviewkit stage begin <run> handoff`. Run on its own, run it yourself before step 1; it refuses until the report is done.
 - `<ws>/plan.md` and `audit.md` must exist. `report.md` should exist as a draft; inside `/review-pr` it always does.
 - Read `report.md` (draft), `audit.md` and `execute.md` if present, and the `> **Mobile:**` line of `intent.md`.
-- **The reviewer chose what to prepare: web, device, both, or nothing.** Inside `/review-pr` the coordinator has already asked. Run on its own, list the checks by kind (step 1) and ask the same question before starting anything. Prepare only the kinds they picked; the rest stay in the report's "Check manually" / "On device" as not checked in this review. On "nothing", stop here.
+- **Ask what to prepare.** After collecting the checks in step 1, show the whole draft report and the checks grouped by web, device and staging, with counts. Offer only applicable choices: web, device, both or nothing. Say that a device needs a bundler and simulator/emulator. Never start or seed before the reviewer chooses. Prepare only the chosen kinds. With no checks or on "nothing", return without a hand-off. Staging-only checks remain for after deploy.
+- After writing the checklist, show the whole draft report followed by the checklist, URL, logins and mobile command. Recommend recording results in checklist.md and resuming with `/review N --finish`. Return **pause for reviewer** to the coordinator: it marks this stage done, then stops without trimming or running finish. Resume only when the reviewer supplies results or asks to finish.
 
 ## 1. Collect the checks (at most 8)
 
@@ -115,3 +117,4 @@ Your message to the reviewer is the whole checklist, followed by:
 - that the app stops when the review finishes, and that `reviewkit cleanup <N>` stops it sooner (it also removes the PR's workspaces).
 
 Then stop and wait. Do not trim the workspace and do not stop the app.
+

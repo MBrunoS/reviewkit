@@ -1,0 +1,47 @@
+---
+name: review-report
+description: Consolidate structured findings and render the review report for an existing run.
+user-invocable: false
+disable-model-invocation: true
+---
+
+### 5. Record findings and render the draft
+
+The coordinator has begun the report stage. R is the supplied run id and <ws> is its workspace. Read `reviewkit status R --json` for skipped stages and reasons. Include those reasons in the report header. Read prior explanation, report and review.json only now for an incremental run: revalidate affected findings and carry forward unaffected open findings with their evidence. The earlier run is read-only.
+
+**Trivial run:** if status says the explanation was skipped for `trivial` and plan.md is a single `Trivial: …` line, use that line as the `trivial` field of report-prose.json, render with `reviewkit report R`, run `reviewkit check-review R`, and return. Do not require an explanation for this fast path.
+
+The reviewer reads this file and nothing else, unless they choose to dig in. **Aim for around 60 lines.** Use more space when needed to explain a finding; don't compress away its scenario, consequence, or fix to meet the target.
+
+Read `<root>/skills/review-pr/categories.md` first. Read stage results only for stages that ran in this review. Every finding goes in exactly one of the four categories it defines. The explain, nearby, audit and execute stages already tag theirs; re-check each tag against the evidence bar before you keep it.
+
+**Stage findings stay findings.** Every Blocker and Should fix from `explain.md` and `audit.md`, and every Follow-up from `nearby.md`, reaches the report as a finding: kept, merged with a duplicate (cite both), or moved to Also noted by the caps. It is never turned into a "Check manually" item, and never dropped for being hard to test (`categories.md`, "Check manually is not a category"). In particular, every `explain.md` "Removed behaviour" row whose verdict is **Fewer situations** or **Dropped, not explained** is covered by a finding. The header line `Removed behaviour: n not fully replaced` gives their count. `reviewkit check-report` checks that count against `explain.md`, refuses free-text verdicts there, and refuses a report with gaps but no Blocker or Should fix.
+
+**Merging the execute stage:**
+- A **confirmed** case answers the audit finding for that case. Drop the finding if the probe covers it fully. If a test would still be worth adding, downgrade it to a Test improvement. List the case under Verified as "exercised on the local app".
+- A **defect** is a finding in its own right, with the probe's request and response as its evidence. Merge it with an audit finding for the same case.
+- An **inconclusive** case stays where the audit put it, with what blocked the probe.
+
+**Rules**
+- **Group by category, then rank by risk.** Within a category, order H then M, then by blast radius.
+- **Dedupe.** The same plan case, or the same `path:line`, from two stages is one finding. Keep the most severe category the evidence supports, and cite both sources in one line.
+- **Demote unproven Blockers.** A Blocker without proof (`path:line` and a failing scenario, or a revert-check result) becomes Should fix, phrased "verify X".
+- **Caps, without losing anything.** Should fix 5, Test improvement 3, Follow-up 3; Blockers have no cap, because the evidence bar limits them. A finding over its cap goes to **Also noted**: one line with its category, risk, a few words and `path:line`. The renderer lists each overflow item individually.
+- **The report stands alone.** The reviewer-facing report survives the finish, so the report must never point at the files the stages wrote (`plan.md`, `explain.md`, `nearby.md`, `audit.md`, `execute.md`, `revert-check.*`, `signals.md`, `callers.md`, probe files, diffs). It also must not use plan case IDs like "P3", which mean nothing without `plan.md`: describe the case in words. Say which stage found a finding only in plain words, if at all ("from the revert check"). The only file it may name is an unfiled draft, `issues/<slug>.md`, which survives the trim. A filed draft is referenced by its issue URL.
+- **Evidence.** Every finding has a `path:line`, a revert-check verdict, or a command. Findings without evidence get dropped.
+- **GitHub locations.** Every Where cell in "How it's built" uses the commit links defined in `categories.md` "Source links". Convert any bare locations from the explainer, using the PR origin and repository from `intent.md` and the reviewed `head` (or `base` for removed code) from `meta.json`. Verify each line. The label is the full `path:line`, and every location in a cell is linked.
+- **Copyable findings.** Follow `categories.md` "Write findings as comments a developer can copy". Blockers and Should fix each include What happens, Evidence, the category-specific reason, and Fix. Explain why this particular failure warrants the category; don't substitute a severity label for the consequence. Preserve uncertainty when proof is missing.
+- **Tone.** No praise and no style comments. Don't repeat the plan.
+- **The explanation is mandatory.** Every report carries "What this PR does" and "How it's built", taken from `explain.md`, even when there are blockers. A reviewer who's told to request changes still needs to know what the PR is. If `explain.md` is missing, go back and run the explain stage; never ship a report without it.
+
+For each consolidated finding, pipe one JSON object into `reviewkit finding add R --json`. Use the category and risk, `path`, inclusive `startLine` and `endLine`, a short verbatim `quote` from that range at the reviewed head, the `rule` that applies, and the `evidence` in words. The command returns the `findingId`. For removed code or a nearby defect, use a relevant surviving site at the head and describe the evidence from the base in `evidence`. Check that excerpts and evidence are safe to share.
+
+Write `<ws>/report-prose.json` as described in `<root>/docs/the-report.md`. Include the explanation and write finding prose keyed by the returned IDs. Keep the report self-contained. Run:
+
+```bash
+reviewkit report R
+reviewkit check-review R
+```
+
+Fix the inputs if either check fails, then rerender. The renderer owns the verdict, counts, finding sections and source links. Read the draft for clarity and verify that each finding meets its category's evidence bar.
+

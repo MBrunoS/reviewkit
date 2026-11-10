@@ -1,6 +1,7 @@
 ---
 name: review-nearby
 description: Reviewer-side triage of pre-existing bugs near a PR. Takes the leads the planner and explainer noticed, keeps only those proven at the merge base, searches for existing issues, and drafts the rest. Requires review-plan and review-explain to have run first.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
@@ -62,3 +63,4 @@ Every kept lead is a **Follow-up** (`<root>/skills/review-pr/categories.md`), wr
 Keep dropped leads to one line each, so the coordinator can see nothing was lost.
 
 When run on its own, print `nearby.md` in full. **Do not post or file anything.**
+

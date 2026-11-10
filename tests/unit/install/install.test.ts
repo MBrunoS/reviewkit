@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlan, uninstall } from '../../../scripts/install/apply'
-import { defaultChoices, plan, renderAgent, startingChoices, type Choices, type Env } from '../../../scripts/install/plan'
+import { defaultChoices, plan, startingChoices, type Choices, type Env } from '../../../scripts/install/plan'
 import { readManifest } from '../../../scripts/install/apply'
 
 const root = resolve(__dirname, '../../..')
@@ -39,43 +39,35 @@ describe('plan', () => {
     expect(paths).toContain(join(env.configDir, 'settings.json'))
   })
 
-  it('installs no agents without subagents, and no scout without nearby', () => {
-    const { env, choices } = sandbox()
-    const agents = (c: Choices) => plan(c, env).filter((a) => a.path.includes('/agents/')).map((a) => a.path.split('/').pop())
-    expect(agents({ ...choices, settings: { ...choices.settings, subagents: false } })).toEqual([])
-    expect(agents({ ...choices, settings: { ...choices.settings, stages: { ...choices.settings.stages, nearby: false } } })).toEqual([
-      'review-explainer-deep.md',
-      'review-explainer.md',
-      'review-explainer-deep.toml',
-      'review-explainer.toml',
-    ])
-  })
-
-  it('links agents on the default model and copies them with a chosen one', () => {
-    const { env, choices } = sandbox()
-    const c = { ...choices, models: { ...choices.models, claude: { 'review-explainer': 'sonnet', 'review-scout': '' } } }
-    const actions = plan(c, env)
-    const explainer = actions.find((a) => a.path.endsWith('review-explainer.md'))!
-    const deep = actions.find((a) => a.path.endsWith('review-explainer-deep.md'))!
-    expect(deep.kind === 'write' && deep.content).toMatch(/^model: opus$/m)
-    expect(explainer.kind).toBe('write')
-    expect(explainer.kind === 'write' && explainer.content).toMatch(/^model: sonnet$/m)
-    expect(actions.find((a) => a.path.endsWith('review-scout.md'))!.kind).toBe('link')
-  })
-
-  it('installs Luna for Standard and Sol for Deep in Codex', () => {
+  it('never installs named agents; model choices stay in settings', () => {
     const { env, choices } = sandbox()
     const actions = plan(choices, env)
-    const standard = actions.find((a) => a.path.endsWith('review-explainer.toml'))!
-    const deep = actions.find((a) => a.path.endsWith('review-explainer-deep.toml'))!
-    expect(standard.kind === 'link' && readFileSync(standard.target, 'utf8')).toMatch(/^model = "gpt-6-luna"$/m)
-    expect(deep.kind === 'write' && deep.content).toMatch(/^name = "review_explainer_deep"$/m)
-    expect(deep.kind === 'write' && deep.content).toMatch(/^model = "gpt-6.1-sol"$/m)
+    expect(actions.filter((a) => a.path.includes('/agents/'))).toEqual([])
+    expect(actions).toContainEqual({ kind: 'link', path: join(env.claudeDir, 'skills/review'), target: join(root, 'skills/review') })
+    expect(actions).toContainEqual({ kind: 'link', path: join(env.agentsSkillsDir, 'review'), target: join(root, 'skills/review') })
   })
 
-  it('renders a Codex model', () => {
-    expect(renderAgent('name = "x"\nmodel = "old"\n', 'codex', 'gpt-x')).toBe('name = "x"\nmodel = "gpt-x"\n')
+  it('migrates recorded agent model choices and removes only untouched old copies', () => {
+    const { env, choices } = sandbox()
+    const copy = join(env.claudeDir, 'agents/review-explainer.md')
+    const edited = join(env.codexDir, 'agents/review-scout.toml')
+    const legacy: Choices = { ...choices, models: { claude: { 'review-explainer': 'custom', 'review-scout': '' }, codex: { 'review-explainer': '', 'review-scout': 'other' } } }
+    const { models, ...oldSettings } = choices.settings
+    applyPlan([{ kind: 'write', path: copy, content: 'old' }, { kind: 'write', path: edited, content: 'old' }, { kind: 'write', path: join(env.configDir, 'settings.json'), content: JSON.stringify(oldSettings) }], legacy, env)
+    writeFileSync(edited, 'user edit')
+    const migrated = startingChoices(readManifest(env)?.choices, env, { claude: true, codex: true })
+    expect(migrated.settings.models.claude.explain).toBe('custom')
+    expect(migrated.settings.models.codex.nearby).toBe('other')
+    expect(migrated.models).toBeUndefined()
+    const result = applyPlan(plan(migrated, env), migrated, env)
+    expect(result.find((x) => x.path === copy)?.outcome).toBe('removed')
+    expect(result.find((x) => x.path === edited)?.outcome).toBe('skipped')
+    expect(readFileSync(edited, 'utf8')).toBe('user edit')
+    // Later explicit hand edits beat the legacy manifest.
+    writeFileSync(join(env.configDir, 'settings.json'), JSON.stringify({ models: { claude: { explain: 'new' } } }))
+    expect(startingChoices(legacy, env, { claude: true, codex: true }).settings.models.claude.explain).toBe('new')
   })
+
 })
 
 describe('apply and uninstall', () => {
@@ -114,16 +106,6 @@ describe('apply and uninstall', () => {
     expect(readFileSync(join(theirs, 'SKILL.md'), 'utf8')).toBe('mine')
   })
 
-  it('leaves an installed agent copy alone once the user edits it', () => {
-    const { env, choices } = sandbox()
-    const c = { ...choices, models: { ...choices.models, claude: { 'review-explainer': 'sonnet', 'review-scout': '' } } }
-    applyPlan(plan(c, env), c, env)
-    const copy = join(env.claudeDir, 'agents', 'review-explainer.md')
-    writeFileSync(copy, 'edited')
-    expect(uninstall(env).find((r) => r.path === copy)).toMatchObject({ outcome: 'skipped' })
-    expect(readFileSync(copy, 'utf8')).toBe('edited')
-  })
-
   it('keeps a hand edit to settings.json across a --yes re-run', () => {
     const { env, choices } = sandbox()
     applyPlan(plan(choices, env), choices, env)
@@ -141,3 +123,4 @@ describe('apply and uninstall', () => {
     expect(readdirSync(base)).toEqual([])
   })
 })
+

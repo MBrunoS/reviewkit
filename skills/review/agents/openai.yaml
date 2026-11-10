@@ -1,0 +1,6 @@
+interface:
+  display_name: "ReviewKit"
+  short_description: "Review PRs and manage ReviewKit"
+  default_prompt: "Use $review to review a pull request."
+policy:
+  allow_implicit_invocation: false

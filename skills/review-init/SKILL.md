@@ -1,6 +1,7 @@
 ---
 name: review-init
 description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.reviewkit/project.md` and `.reviewkit/config.json`, validates the config, then writes them only after the user approves. Use when asked to set up, initialise or tune the PR review for a repository, or when /review-pr suggests it.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: "[--update]"
 ---
@@ -144,3 +145,4 @@ Then ask whether to write them. On yes, copy both to `.reviewkit/` and run `revi
 - That they can try it with `/review-pr <N>` on an open PR.
 
 On no, or on requested changes, revise the drafts and show them again. When you're done, delete `.review/init/` either way.
+

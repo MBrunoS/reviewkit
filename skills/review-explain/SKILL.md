@@ -1,6 +1,7 @@
 ---
 name: review-explain
 description: Reviewer-side explainer for a PR. Summarizes the change, maps each part of the diff to the stated intent, flags code the intent doesn't explain, checks the PR template's claims against facts pulled from the diff, and notes leads on pre-existing bugs nearby for review-nearby. Use when asked to explain, or start reviewing, a PR by number.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
@@ -127,3 +128,4 @@ The summary, the change map and the nearby leads aren't findings and get no tag.
 Keep it short; the reviewer reads it next to the diff.
 
 When run on its own, your final message is "What it does" and "Change map", pasted in full, followed by the findings and the path. Don't reply with the path alone. Then, if `plan.md` exists or there are nearby leads, the next step is `/review-nearby <N>`.
+

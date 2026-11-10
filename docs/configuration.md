@@ -4,7 +4,7 @@
 
 | Layer | File | Decides | Written by |
 | --- | --- | --- | --- |
-| Your settings | `~/.config/reviewkit/settings.json` | Which optional stages run, and whether subagents are used | The installer; you can edit it |
+| Your settings | `~/.config/reviewkit/settings.json` | Which optional stages run, subagent use, and models per host | The installer; you can edit it |
 | Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `/review-init`, then whoever maintains it |
 | Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `/review-init`, then whoever maintains it |
 
@@ -26,8 +26,16 @@ All three are optional.
 Plan, explain, audit and the report always run: the report needs the explanation, and the audit needs the plan.
 
 - **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
-- **Changing it:** edit the file, or re-run `install.sh`. A re-run keeps your hand edits.
-- **What's in force here:** `reviewkit settings` prints what a review in the current repository will run, each optional stage with a reason when it's off. `/review-pr` reads it first.
+- **Changing it:** use `review settings` conversationally, edit the file, or pipe a patch into `reviewkit settings set --json`. Unspecified values are preserved and malformed values are refused before writing. A fallback installer re-run keeps your hand edits.
+- **Models:** `models.claude` and `models.codex` each have `explain`, `explainDeep` and `nearby`. Defaults preserve the previous agent definitions: Sonnet/Opus/Haiku for Claude, gpt-6-luna/gpt-6.1-sol/gpt-6-luna for Codex. `inherit` uses the current session model. An eligible generic worker receives its model from a fresh stage spec, so edits take effect without copying files. Quick and small Deep reviews stay inline, as does any review with `subagents: false`.
+
+For example:
+
+```bash
+printf '%s' '{"models":{"claude":{"explain":"opus"}},"stages":{"nearby":false}}' | reviewkit settings set --json
+```
+
+- **What's in force here:** `reviewkit settings` prints what a review in the current repository will run, each optional stage with a reason when it's off. The `review` entry point reads it first.
 
 ## Project notes (`project.md`)
 
@@ -118,3 +126,4 @@ reviewkit check-config --json                # for agents
   - patterns that match no file;
   - files that look like tests or test helpers but are classed as source;
   - files the config hides as generated.
+

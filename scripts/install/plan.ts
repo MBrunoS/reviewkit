@@ -6,10 +6,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { configDir, DEFAULT_SETTINGS, loadSettings, settingsPath, type UserSettings } from '../review/settings'
+import { configDir, DEFAULT_SETTINGS, loadSettings, mergeSettings, settingsPath, type UserSettings } from '../review/settings'
 
-/** Skills the user can expose as commands. `review-pr` is always installed. */
+/** Shipped skills. review and its alias are entry points; stage skills are hidden. */
 export const SKILLS = {
+  review: { label: '/review', hint: 'the ReviewKit entry point (always installed)' },
+  'review-report': { label: 'report', hint: 'internal report stage' },
+  'review-finish': { label: 'finish', hint: 'internal finish stage' },
   'review-pr': { label: '/review-pr', hint: 'the full review (always installed)' },
   'review-init': { label: '/review-init', hint: 'drafts .reviewkit/ for a repository' },
   'review-plan': { label: '/review-plan', hint: 'stage on its own: the blind test plan' },
@@ -31,8 +34,8 @@ export interface Choices {
   skills: SkillName[]
   binDir: string
   settings: UserSettings
-  /** Per target, per agent. Empty string = the agent file's own default. */
-  models: { claude: Record<AgentName, string>; codex: Record<AgentName, string> }
+  /** Legacy install.json choices, read only for migration. New installs keep models in settings. */
+  models?: { claude: Record<AgentName, string>; codex: Record<AgentName, string> }
 }
 
 export interface Env {
@@ -61,10 +64,9 @@ export function defaultChoices(env: Env, detected: { claude: boolean; codex: boo
   return {
     claude: detected.claude || !detected.codex,
     codex: detected.codex,
-    skills: ['review-pr', 'review-init', 'review-plan', 'review-explain', 'review-nearby', 'review-audit'],
+    skills: ['review', 'review-pr', 'review-init', 'review-plan', 'review-explain', 'review-nearby', 'review-audit', 'review-execute', 'review-handoff', 'review-report', 'review-finish'],
     binDir: e.REVIEWKIT_BIN_DIR || join(env.home, '.local', 'bin'),
     settings: DEFAULT_SETTINGS,
-    models: { claude: { 'review-explainer': '', 'review-scout': '' }, codex: { 'review-explainer': '', 'review-scout': '' } },
   }
 }
 
@@ -76,58 +78,35 @@ export function defaultChoices(env: Env, detected: { claude: boolean; codex: boo
 export function startingChoices(saved: Choices | undefined, env: Env, detected: { claude: boolean; codex: boolean }, e: NodeJS.ProcessEnv = process.env): Choices {
   const base = saved ?? defaultChoices(env, detected, e)
   const inForce = { REVIEWKIT_CONFIG_DIR: env.configDir }
-  return existsSync(settingsPath(inForce)) ? { ...base, settings: loadSettings(inForce) } : base
+  const settings = existsSync(settingsPath(inForce)) ? loadSettings(inForce) : mergeSettings(base.settings)
+  // Migrate old installer model choices once. Explicit settings always win.
+  const raw = existsSync(settingsPath(inForce)) ? JSON.parse(readFileSync(settingsPath(inForce), 'utf8')) : base.settings
+  for (const host of ['claude', 'codex'] as const) {
+    for (const [agent, role] of [['review-explainer', 'explain'], ['review-scout', 'nearby']] as const) {
+      const model = base.models?.[host]?.[agent]
+      if (model && !raw.models?.[host]?.[role]) settings.models[host][role] = model
+    }
+  }
+  const { models: legacy, ...current } = base
+  return { ...current, settings }
 }
 
 export type Action =
   | { kind: 'link'; path: string; target: string }
   | { kind: 'write'; path: string; content: string }
 
-/** Read an agent definition and set its model (Claude front matter or Codex TOML). */
-export function renderAgent(source: string, format: 'claude' | 'codex', model: string): string {
-  if (!model) return source
-  if (format === 'claude') return source.replace(/^model:.*$/m, `model: ${model}`)
-  return source.replace(/^model = ".*"$/m, `model = ${JSON.stringify(model)}`)
-}
-
 /** Everything the installer writes, for these choices. Files only: the caller creates parent folders. */
-export function plan(choices: Choices, env: Env, read: (p: string) => string = (p) => readFileSync(p, 'utf8')): Action[] {
+export function plan(choices: Choices, env: Env): Action[] {
   const actions: Action[] = []
-  const skills = [...new Set<SkillName>(['review-pr', ...choices.skills])]
+  const skills = [...new Set<SkillName>(['review', 'review-pr', 'review-report', 'review-finish', ...choices.skills])]
   actions.push({ kind: 'link', path: join(choices.binDir, 'reviewkit'), target: join(env.root, 'bin', 'reviewkit') })
 
-  const targets: { on: boolean; format: 'claude' | 'codex'; skillsDir: string; agentsDir: string; ext: string }[] = [
-    { on: choices.claude, format: 'claude', skillsDir: join(env.claudeDir, 'skills'), agentsDir: join(env.claudeDir, 'agents'), ext: 'md' },
-    { on: choices.codex, format: 'codex', skillsDir: env.agentsSkillsDir, agentsDir: join(env.codexDir, 'agents'), ext: 'toml' },
+  const targets = [
+    { on: choices.claude, skillsDir: join(env.claudeDir, 'skills') },
+    { on: choices.codex, skillsDir: env.agentsSkillsDir },
   ]
-  for (const t of targets.filter((t) => t.on)) {
-    for (const s of skills) actions.push({ kind: 'link', path: join(t.skillsDir, s), target: join(env.root, 'skills', s) })
-    if (!choices.settings.subagents) continue
-    for (const a of AGENTS) {
-      if (a === 'review-scout' && !choices.settings.stages.nearby) continue
-      const source = join(env.root, 'agents', t.format, `${a}.${t.ext}`)
-      const model = choices.models[t.format][a]
-      if (a === 'review-explainer') {
-        const definition = read(source)
-        const deepDefinition = t.format === 'claude'
-          ? renderAgent(definition, 'claude', 'opus')
-              .replace(/^name: review-explainer$/m, 'name: review-explainer-deep')
-          : renderAgent(definition, 'codex', 'gpt-6.1-sol')
-              .replace(/^name = "review_explainer"$/m, 'name = "review_explainer_deep"')
-              .replace(/^model_reasoning_effort = ".*"$/m, 'model_reasoning_effort = "medium"')
-        actions.push({
-          kind: 'write',
-          path: join(t.agentsDir, `review-explainer-deep.${t.ext}`),
-          content: deepDefinition,
-        })
-      }
-      // A link keeps following `git pull`; a chosen model needs a real copy.
-      actions.push(
-        model
-          ? { kind: 'write', path: join(t.agentsDir, `${a}.${t.ext}`), content: renderAgent(read(source), t.format, model) }
-          : { kind: 'link', path: join(t.agentsDir, `${a}.${t.ext}`), target: source },
-      )
-    }
+  for (const target of targets.filter((target) => target.on)) {
+    for (const skill of skills) actions.push({ kind: 'link', path: join(target.skillsDir, skill), target: join(env.root, 'skills', skill) })
   }
   actions.push({ kind: 'write', path: join(env.configDir, 'settings.json'), content: JSON.stringify(choices.settings, null, 2) + '\n' })
   return actions
@@ -140,3 +119,4 @@ export function skillsInRepo(root: string): string[] {
     .map((d) => d.name)
     .sort()
 }
+

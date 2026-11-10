@@ -1,6 +1,7 @@
 ---
 name: review-audit
 description: Reviewer-side test auditor for a PR. Maps the PR's tests to the review-plan cases, flags weak tests, and runs the revert check (reverts the source, keeps the tests, sees what still passes). Produces the short report the reviewer reads. Requires review-plan to have run first.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
@@ -149,3 +150,4 @@ reviewkit cleanup --trim "<run>" --keep-audit
 This keeps `audit.md`, any existing `report.md`, and unfiled issue drafts. It deletes the inputs, and the review ref unless another run of the PR is active. A GitHub or git cleanup error is not success: report it, and use the environment's network/git escalation when it is needed. Don't skip cleanup silently.
 
 Print the audit path and the full audit. **Do not post anything to GitHub** unless the reviewer explicitly asks in this session.
+
