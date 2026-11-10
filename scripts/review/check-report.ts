@@ -169,7 +169,10 @@ export function reportProblems(
   return problems
 }
 
+export const isTrivialReport = (report: string): boolean => /^Trivial: [^\r\n]+$/.test(report.trim())
+
 export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string }): string[] {
+  if (opts.final && isTrivialReport(report)) return []
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
     ...opts,

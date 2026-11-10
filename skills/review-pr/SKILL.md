@@ -198,6 +198,8 @@ Then **stop and wait**. Don't trim, don't stop the app, don't file or post anyth
 
 Then run `reviewkit stage begin R finish`. Before checking for a hand-off, identify the draft format. A pre-upgrade draft has `report.md` and neither `report-prose.json` nor `review.json`. Keep that draft in Markdown throughout finish. Apply the edits below directly to `report.md` for a pre-upgrade draft and use `reviewkit report R --final` to validate it. Run `reviewkit check-review R` only for a structured draft.
 
+If `report.md` is a single `Trivial: …` line, keep it as a one-line report through closeout. Record usage if available and leave it out of the Markdown.
+
 If `report.md` has no `**Hand-off:** pending` line, there was nothing to hand off: go to step 7.3.
 
 **7.1 Collect the results.** Read `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
@@ -227,7 +229,7 @@ Run `reviewkit report R --final`, then `reviewkit check-review R` for a structur
    reviewkit usage R --line --record
    ```
 
-   It reads the agent's session logs and prints one `Usage: …` line. Put it in the `usage` field of `report-prose.json` or at the end of the legacy Markdown. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
+   It reads the agent's session logs and prints one `Usage: …` line. For a standard report, put it in the `usage` field of `report-prose.json` or at the end of the legacy Markdown. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
 For a requested same-head benchmark, compare the completed findings against the earlier run's `report.md` only after recording the new usage. Verify with `reviewkit status N` that the earlier run has the same head, and call out earlier blockers that the new review omitted or downgraded. Keep this comparison separate from the review's findings and usage.
 
 Rerun `reviewkit report R --final` after updating the prose. For a structured draft, also rerun `reviewkit check-review R`.
@@ -244,7 +246,7 @@ Rerun `reviewkit report R --final` after updating the prose. For a structured dr
    reviewkit cleanup --trim R --keep-review
    ```
 
-   Then run `reviewkit check-review R` again for a structured draft. Run `reviewkit check-report R --final` again for all drafts. It confirms every `issues/…` the report names still exists, and that nothing points at a deleted file. Then mark the review finished:
+   Then run `reviewkit check-review R` again for a structured draft. Run `reviewkit check-report R --final` for all drafts. It recognizes a single `Trivial: …` line and checks standard reports for surviving issue drafts and references to deleted files. Then mark the review finished:
 
    ```bash
    reviewkit stage done R finish

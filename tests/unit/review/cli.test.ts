@@ -258,7 +258,7 @@ describe('a run, through the CLI', () => {
     })
   })
 
-  it('finishes a pre-upgrade Markdown-only draft with no handoff', () => {
+  it.each(['standard', 'trivial'])('resumes a pre-upgrade %s Markdown draft with no handoff', (kind) => {
     const head = taskCommit(12)
     const { id, workspace } = seed({ base: head, head, skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
     intent(id)
@@ -266,13 +266,14 @@ describe('a run, through the CLI', () => {
     write(id, 'plan.md')
     step('stage', 'done', id, 'plan')
     step('stage', 'begin', id, 'report')
-    const markdown = '**0 blockers · 0 should fix · 0 test improvements · 0 follow-ups**: nothing blocks\n\n' +
-      `## What this PR does\n${summary(sourceLink(head, 12), 12)}`
+    const markdown = kind === 'trivial'
+      ? 'Trivial: wording only.\n'
+      : '**0 blockers · 0 should fix · 0 test improvements · 0 follow-ups**: nothing blocks\n\n' +
+        `## What this PR does\n${summary(sourceLink(head, 12), 12)}`
     write(id, 'report.md', markdown)
     step('stage', 'done', id, 'report')
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
-    step('check-report', id, '--final')
     step('cleanup', '--trim', id, '--keep-review')
     step('check-report', id, '--final')
     step('stage', 'done', id, 'finish')
@@ -407,7 +408,7 @@ describe('structured reports', () => {
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
     step('cleanup', '--trim', id, '--keep-review')
-    step('check-report', id, trivial ? '--trivial' : '--final')
+    step('check-report', id, '--final')
     step('check-review', id)
     step('stage', 'done', id, 'finish')
     const markdown = readFileSync(join(repo, workspace, 'report.md'), 'utf8')

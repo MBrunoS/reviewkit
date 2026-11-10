@@ -9307,6 +9307,7 @@ var check_report_exports = {};
 __export(check_report_exports, {
   GITHUB_ORIGIN: () => GITHUB_ORIGIN,
   REMOVED_VERDICTS: () => REMOVED_VERDICTS,
+  isTrivialReport: () => isTrivialReport,
   main: () => main8,
   markdownProblems: () => markdownProblems,
   pullRequestFromIntent: () => pullRequestFromIntent,
@@ -9425,6 +9426,7 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   return problems;
 }
 function markdownProblems(ws, report, opts) {
+  if (opts.final && isTrivialReport(report)) return [];
   const explainFile = join9(ws, "explain.md");
   return reportProblems(report, (name) => existsSync9(join9(ws, "issues", name)), {
     ...opts,
@@ -9456,7 +9458,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`);
   }
   console.log("report.md ok");
 }
-var DELETED_FILES, PLAN_ID, GITHUB_ORIGIN, REMOVED_VERDICTS, isGap;
+var DELETED_FILES, PLAN_ID, GITHUB_ORIGIN, REMOVED_VERDICTS, isGap, isTrivialReport;
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
@@ -9466,6 +9468,7 @@ var init_check_report = __esm({
     GITHUB_ORIGIN = "https://github.com";
     REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
     isGap = (v) => v === "Fewer situations" || v === "Dropped, not explained";
+    isTrivialReport = (report) => /^Trivial: [^\r\n]+$/.test(report.trim());
   }
 });
 
@@ -9488,7 +9491,7 @@ function readProse(ws) {
     if (typeof text !== "string" || !text.trim()) throw new Error(`report-prose.json: ${field} must be non-empty text`);
     if (generatedHeading.test(text)) throw new Error(`report-prose.json: ${field} contains a generated report heading or verdict`);
   }
-  if (prose.trivial && !/^Trivial: [^\r\n]+$/.test(prose.trivial.trim())) throw new Error("the trivial report must be one Trivial: line");
+  if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error("the trivial report must be one Trivial: line");
   return prose;
 }
 function checkCitations(root, head, findings) {
@@ -9590,7 +9593,7 @@ function main9({ positionals, values }) {
       const reportFile = join10(ws, "report.md");
       if (values.final && existsSync10(reportFile) && !hasStructuredReview(db, run2)) {
         const report2 = readFileSync10(reportFile, "utf8");
-        const issues2 = /^Trivial: [^\r\n]+$/.test(report2.trim()) ? [] : markdownProblems(ws, report2, { final: true, origin: subject?.origin });
+        const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin });
         if (issues2.length) throw new Error(issues2.join("\n"));
         return "validated legacy report.md";
       }

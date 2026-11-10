@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { GITHUB_ORIGIN, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
+import { GITHUB_ORIGIN, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
 import { hasStructuredReview, reviewProblems, verdictOf, type Review } from './check-review'
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
@@ -46,7 +46,7 @@ function readProse(ws: string): Prose {
     if (typeof text !== 'string' || !text.trim()) throw new Error(`report-prose.json: ${field} must be non-empty text`)
     if (generatedHeading.test(text)) throw new Error(`report-prose.json: ${field} contains a generated report heading or verdict`)
   }
-  if (prose.trivial && !/^Trivial: [^\r\n]+$/.test(prose.trivial.trim())) throw new Error('the trivial report must be one Trivial: line')
+  if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error('the trivial report must be one Trivial: line')
   return prose
 }
 
@@ -149,9 +149,7 @@ export function main({ positionals, values }: Args): void {
       const reportFile = join(ws, 'report.md')
       if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
         const report = readFileSync(reportFile, 'utf8')
-        const issues = /^Trivial: [^\r\n]+$/.test(report.trim())
-          ? []
-          : markdownProblems(ws, report, { final: true, origin: subject?.origin })
+        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin })
         if (issues.length) throw new Error(issues.join('\n'))
         return 'validated legacy report.md'
       }
