@@ -1,0 +1,427 @@
+#!/usr/bin/env tsx
+/**
+ * What a review cost, in tokens, read from the agent's own session logs.
+ *
+ *   reviewkit usage 3355          # a table: tokens per stage and model
+ *   reviewkit usage 3355 --line   # one line, for the report's footer
+ *   reviewkit usage 3355 --json
+ *
+ * Nothing is recorded while the review runs: Claude Code and Codex already log
+ * every model call with its token counts, so this reads those logs afterwards
+ * and costs the review no extra turns.
+ *   - Claude Code: `$CLAUDE_CONFIG_DIR/projects/<repo path>/**.jsonl`
+ *     (else `~/.claude`), subagents included.
+ *   - Codex: `$CODEX_HOME/sessions/**\/rollout-*.jsonl` (else `~/.codex`).
+ *
+ * **Which calls belong to the review.** The latest `reviewkit context N` call
+ * marks the start. A log counts if it touches this PR (`.review/pr-N/`, or a
+ * `reviewkit <command> N` call) after that, from the prompt that led to it:
+ * the main session, its subagents, and a later `/review-pr N --finish`
+ * session. A log stops counting at a `reviewkit context M` for another PR.
+ *
+ * **Stages are approximate.** A call is put in the stage whose instructions
+ * the agent last opened (`skills/review-<stage>/SKILL.md`, the report's
+ * `categories.md`, `check-report N --final` for the finish). Stages only move
+ * forward, so re-reading an earlier stage's skill doesn't move the count back.
+ * Work before the first marker is "setup" in the main session; in other
+ * sessions it goes to the first stage they open.
+ */
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export interface Tokens {
+  /** Input sent at full price (not read from or written to the cache). */
+  input: number
+  cacheWrite: number
+  cacheRead: number
+  output: number
+}
+
+export type LogEvent =
+  | { kind: 'prompt'; ts: string }
+  | { kind: 'call'; ts: string; text: string; msg?: string }
+  | { kind: 'usage'; ts: string; model: string; tokens: Tokens; msg?: string }
+
+export interface LogStream {
+  /** File path, plus `#agent` for subagent entries logged inline. */
+  id: string
+  tool: 'claude' | 'codex'
+  events: LogEvent[]
+}
+
+export const STAGES = ['setup', 'plan', 'explain', 'nearby', 'audit', 'execute', 'report', 'handoff', 'finish', 'other'] as const
+export type Stage = (typeof STAGES)[number]
+
+export interface UsageRow {
+  stage: Stage
+  model: string
+  calls: number
+  tokens: Tokens
+}
+
+export interface UsageSummary {
+  pr: number
+  start: string
+  sessions: { claude: number; codex: number }
+  rows: UsageRow[]
+  total: { calls: number; tokens: Tokens }
+}
+
+const zero = (): Tokens => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 })
+const add = (a: Tokens, b: Tokens) => {
+  a.input += b.input
+  a.cacheWrite += b.cacheWrite
+  a.cacheRead += b.cacheRead
+  a.output += b.output
+}
+/** Everything the model read: full-price input plus cache writes and reads. */
+export const inputOf = (t: Tokens) => t.input + t.cacheWrite + t.cacheRead
+const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0)
+
+function parseJsonl(text: string): Record<string, any>[] {
+  const out: Record<string, any>[] = []
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      out.push(JSON.parse(line))
+    } catch {
+      // a line still being written, or not ours: skip it
+    }
+  }
+  return out
+}
+
+/** A real prompt from a person (or a coordinator's spawn prompt), not a tool result or injected text. */
+function isClaudePrompt(d: Record<string, any>): boolean {
+  if (d.type !== 'user' || d.isMeta) return false
+  const c = d.message?.content
+  if (typeof c === 'string') return !c.startsWith('<system-reminder>')
+  if (!Array.isArray(c)) return false
+  if (c.some((b) => b?.type === 'tool_result')) return false
+  return c.some((b) => b?.type === 'text' && typeof b.text === 'string' && !b.text.startsWith('<system-reminder>'))
+}
+
+/**
+ * One Claude Code log. Subagent entries logged inline (`isSidechain`) become
+ * their own stream. A streamed reply is logged as several lines that share a
+ * message id and repeat its usage: it's counted once, with the last usage seen.
+ */
+export function parseClaudeLog(text: string, id: string): LogStream[] {
+  const streams = new Map<string, LogStream>()
+  const usageById = new Map<string, Extract<LogEvent, { kind: 'usage' }>>()
+  const stream = (d: Record<string, any>) => {
+    const key = d.isSidechain && !/\/subagents\//.test(id) ? `${id}#${d.agentId ?? 'sidechain'}` : id
+    let s = streams.get(key)
+    if (!s) streams.set(key, (s = { id: key, tool: 'claude', events: [] }))
+    return s
+  }
+  for (const d of parseJsonl(text)) {
+    const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
+    if (isClaudePrompt(d)) {
+      stream(d).events.push({ kind: 'prompt', ts })
+      continue
+    }
+    if (d.type !== 'assistant' || !d.message) continue
+    const m = d.message
+    const u = m.usage
+    if (u) {
+      const tokens: Tokens = {
+        input: num(u.input_tokens),
+        cacheWrite: num(u.cache_creation_input_tokens),
+        cacheRead: num(u.cache_read_input_tokens),
+        output: num(u.output_tokens),
+      }
+      const key = m.id ?? d.requestId ?? d.uuid
+      const seen = key ? usageById.get(key) : undefined
+      if (seen) seen.tokens = tokens
+      else {
+        const ev = { kind: 'usage' as const, ts, model: String(m.model ?? 'unknown'), tokens, msg: key }
+        if (key) usageById.set(key, ev)
+        stream(d).events.push(ev)
+      }
+    }
+    for (const b of Array.isArray(m.content) ? m.content : []) {
+      if (b?.type === 'tool_use') stream(d).events.push({ kind: 'call', ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid })
+    }
+  }
+  return [...streams.values()].filter((s) => s.events.length)
+}
+
+/**
+ * One Codex rollout. Token counts are cumulative per session, so each call's
+ * usage is the step from the previous count; repeated counts add nothing.
+ * Codex's input count includes the cached part.
+ */
+export function parseCodexLog(text: string, id: string): LogStream {
+  const events: LogEvent[] = []
+  let model = 'unknown'
+  let last = { input: 0, cached: 0, output: 0 }
+  for (const d of parseJsonl(text)) {
+    const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
+    const p = d.payload ?? {}
+    if (d.type === 'turn_context' && p.model) model = String(p.model)
+    else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts })
+    else if (d.type === 'event_msg' && p.type === 'token_count' && p.info?.total_token_usage) {
+      const t = p.info.total_token_usage
+      const now = { input: num(t.input_tokens), cached: num(t.cached_input_tokens), output: num(t.output_tokens) }
+      const step = {
+        input: Math.max(0, now.input - last.input),
+        cached: Math.max(0, now.cached - last.cached),
+        output: Math.max(0, now.output - last.output),
+      }
+      last = now
+      if (!step.input && !step.output) continue
+      const cacheRead = Math.min(step.cached, step.input)
+      events.push({ kind: 'usage', ts, model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } })
+    } else if (d.type === 'response_item' && /^(function_call|custom_tool_call|local_shell_call)$/.test(p.type ?? '')) {
+      const raw = p.arguments ?? p.input ?? p.action ?? {}
+      events.push({ kind: 'call', ts, text: typeof raw === 'string' ? raw : JSON.stringify(raw) })
+    }
+  }
+  return { id, tool: 'codex', events }
+}
+
+const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>
+
+/** Which stage a tool call moves the review to, if any. */
+export function stageMarker(text: string, pr: number): Stage | null {
+  const skill = text.match(/skills\/review-(plan|explain|nearby|audit|execute|handoff)\/SKILL\.md/)
+  if (skill) return skill[1] as Stage
+  const n = `${pr}(?!\\d)`
+  if (new RegExp(`check-report\\s+${n}[^"\\n]*--final`).test(text)) return 'finish'
+  if (new RegExp(`cleanup\\s+${n}`).test(text)) return 'finish'
+  if (/skills\/review-pr\/categories\.md/.test(text) || new RegExp(`check-report\\s+${n}`).test(text)) return 'report'
+  return null
+}
+
+const contextCall = (pr: number) => new RegExp(`reviewkit\\s+context\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
+const otherContext = /reviewkit\s+context\s+(\d+)/
+const touches = (pr: number) => new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+\\s+${pr}(?!\\d)`)
+
+/** Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit context N`. */
+export function summarize(streams: LogStream[], pr: number): UsageSummary | null {
+  const isContext = contextCall(pr)
+  const touchesPr = touches(pr)
+  let start = ''
+  for (const s of streams)
+    for (const e of s.events) if (e.kind === 'call' && isContext.test(e.text) && e.ts > start) start = e.ts
+  if (!start) return null
+
+  const rows = new Map<string, UsageRow>()
+  const sessions = { claude: 0, codex: 0 }
+  const count = (stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>) => {
+    const key = `${stage}\u0000${e.model}`
+    let r = rows.get(key)
+    if (!r) rows.set(key, (r = { stage, model: e.model, calls: 0, tokens: zero() }))
+    r.calls++
+    add(r.tokens, e.tokens)
+  }
+
+  for (const s of streams) {
+    const anchor = s.events.findIndex((e) => e.kind === 'call' && e.ts >= start && touchesPr.test(e.text))
+    if (anchor < 0) continue
+    let from = 0
+    for (let i = anchor; i >= 0; i--) {
+      if (s.events[i].kind === 'prompt') {
+        from = i
+        break
+      }
+    }
+    // A review of another PR in the same session ends this one, from the prompt that asked for it.
+    let to = s.events.length
+    const other = s.events.findIndex((e, i) => {
+      if (i <= anchor || e.kind !== 'call') return false
+      const m = e.text.match(otherContext)
+      return m !== null && Number(m[1]) !== pr
+    })
+    if (other >= 0) {
+      to = other
+      for (let i = other; i > anchor; i--) {
+        if (s.events[i].kind === 'prompt') {
+          to = i
+          break
+        }
+      }
+    }
+    const main = s.events.some((e) => e.kind === 'call' && isContext.test(e.text) && e.ts === start)
+    let stage = (main ? 'setup' : null) as Stage | null // widened: `move` changes it
+    const before: Extract<LogEvent, { kind: 'usage' }>[] = []
+    let used = false
+    const events = s.events.slice(from, to)
+    const move = (text: string) => {
+      const next = stageMarker(text, pr)
+      if (next && (stage === null || RANK[next] > RANK[stage])) {
+        if (stage === null) before.splice(0).forEach((u) => count(next, u))
+        stage = next
+      }
+    }
+    // A reply that opens a stage's instructions is that stage's work: apply its
+    // calls before counting it (a streamed reply logs its usage before its calls).
+    const callsOf = new Map<string, Extract<LogEvent, { kind: 'call' }>[]>()
+    for (const e of events) if (e.kind === 'call' && e.msg) callsOf.set(e.msg, [...(callsOf.get(e.msg) ?? []), e])
+    const applied = new Set<LogEvent>()
+    for (const e of events) {
+      if (e.kind === 'call') {
+        if (!applied.has(e)) move(e.text)
+      } else if (e.kind === 'prompt') {
+        if (stage === 'handoff') stage = 'finish' // the reviewer is back from the checklist
+      } else {
+        for (const c of (e.msg && callsOf.get(e.msg)) || []) {
+          if (applied.has(c)) continue
+          applied.add(c)
+          move(c.text)
+        }
+        used = true
+        if (stage === null) before.push(e)
+        else count(stage, e)
+      }
+    }
+    before.forEach((u) => count('other', u))
+    if (used) sessions[s.tool]++
+  }
+
+  const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || a.model.localeCompare(b.model))
+  const total = { calls: 0, tokens: zero() }
+  for (const r of list) {
+    total.calls += r.calls
+    add(total.tokens, r.tokens)
+  }
+  return { pr, start, sessions, rows: list, total }
+}
+
+export function formatTokens(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M`
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`
+  return String(n)
+}
+
+const pct = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : '0%')
+
+/** Input per stage, all models together, largest first. */
+function byStage(s: UsageSummary): [Stage, number][] {
+  const m = new Map<Stage, number>()
+  for (const r of s.rows) m.set(r.stage, (m.get(r.stage) ?? 0) + inputOf(r.tokens))
+  return [...m.entries()].sort((a, b) => b[1] - a[1])
+}
+
+/** One line for the report's footer. */
+export function formatLine(s: UsageSummary): string {
+  const t = s.total.tokens
+  const all = inputOf(t)
+  const stages = byStage(s)
+    .slice(0, 4)
+    .map(([stage, n]) => `${stage} ${pct(n, all)}`)
+    .join(', ')
+  return `Usage: ${formatTokens(all)} input tokens (${pct(t.cacheRead, all)} cached), ${formatTokens(t.output)} output, ${s.total.calls} model calls · ${stages}`
+}
+
+export function formatTable(s: UsageSummary): string {
+  const head = ['stage', 'model', 'calls', 'input', 'cached', 'output']
+  const row = (stage: string, model: string, calls: number, t: Tokens) => [
+    stage,
+    model,
+    String(calls),
+    formatTokens(inputOf(t)),
+    pct(t.cacheRead, inputOf(t)),
+    formatTokens(t.output),
+  ]
+  const body = s.rows.map((r) => row(r.stage, r.model, r.calls, r.tokens))
+  const total = row('total', '', s.total.calls, s.total.tokens)
+  const all = [head, ...body, total]
+  const width = head.map((_, i) => Math.max(...all.map((r) => r[i].length)))
+  const fmt = (r: string[]) => r.map((c, i) => (i >= 2 ? c.padStart(width[i]) : c.padEnd(width[i]))).join('  ').trimEnd()
+  const who = [s.sessions.claude && `${s.sessions.claude} Claude Code`, s.sessions.codex && `${s.sessions.codex} Codex`].filter(Boolean).join(', ')
+  return [
+    `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex === 1 ? '' : 's'})`,
+    '',
+    fmt(head),
+    ...body.map(fmt),
+    fmt(total),
+    '',
+    'input = everything the model read, cached included. Stages are approximate: a call counts toward the stage whose instructions were opened last.',
+  ].join('\n')
+}
+
+// ---- finding the logs ----
+
+function walk(dir: string, keep: (path: string) => boolean, since: number, out: string[] = []): string[] {
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return out
+  }
+  for (const name of names) {
+    const p = join(dir, name)
+    let st
+    try {
+      st = statSync(p)
+    } catch {
+      continue
+    }
+    if (st.isDirectory()) walk(p, keep, since, out)
+    else if (keep(p) && st.mtimeMs >= since) out.push(p)
+  }
+  return out
+}
+
+/** Claude Code names a project's log folder after its path, every other character turned into `-`. */
+export const claudeProjectDir = (repoRoot: string) => repoRoot.replace(/[^a-zA-Z0-9]/g, '-')
+
+export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv = process.env): { claude: string[]; codex: string[] } {
+  const claudeRoot = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
+  const prefix = claudeProjectDir(repoRoot)
+  const claude: string[] = []
+  if (existsSync(claudeRoot)) {
+    for (const name of readdirSync(claudeRoot)) {
+      // the repo's own folder, and sessions started in a subfolder of it
+      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join(claudeRoot, name), (p) => p.endsWith('.jsonl'), since, claude)
+    }
+  }
+  const codexRoot = join(env.CODEX_HOME || join(homedir(), '.codex'), 'sessions')
+  const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
+    // only sessions run in this repository
+    const first = readFileSync(p, 'utf8').split('\n', 1)[0]
+    try {
+      const cwd = JSON.parse(first)?.payload?.cwd
+      return typeof cwd === 'string' && (cwd === repoRoot || cwd.startsWith(`${repoRoot}/`))
+    } catch {
+      return false
+    }
+  })
+  return { claude, codex }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const args = process.argv.slice(2)
+  const pr = Number(args.find((a) => /^\d+$/.test(a)))
+  if (!pr) {
+    console.error('usage: reviewkit usage <pr> [--line | --json]')
+    process.exit(2)
+  }
+  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
+  // Logs written since the review's workspace was built, with a day's slack.
+  // After the trim there's no meta.json: look back 30 days.
+  const meta = join(root, '.review', `pr-${pr}`, 'meta.json')
+  const DAY = 24 * 60 * 60 * 1000
+  const since = existsSync(meta) ? statSync(meta).mtimeMs - DAY : Date.now() - 30 * DAY
+  const logs = findLogs(root, since)
+  const streams = [
+    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync(p, 'utf8'), p)),
+    ...logs.codex.map((p) => parseCodexLog(readFileSync(p, 'utf8'), p)),
+  ]
+  const summary = summarize(streams, pr)
+  if (!summary) {
+    console.error(
+      `reviewkit usage: no session log ran "reviewkit context ${pr}" in ${root} ` +
+        `(read ${logs.claude.length} Claude Code and ${logs.codex.length} Codex logs)`,
+    )
+    process.exit(1)
+  }
+  if (args.includes('--json')) console.log(JSON.stringify(summary, null, 2))
+  else if (args.includes('--line')) console.log(formatLine(summary))
+  else console.log(formatTable(summary))
+}

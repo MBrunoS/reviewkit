@@ -74,3 +74,4 @@ These docs follow the same rules throughout:
 - **The installer's prompts** have only been exercised through `--yes` and `--dry-run`, not interactively.
 - **`/review-init`** has been followed by hand on one repository. It hasn't been run as a skill yet.
 - **`/review-pr` with the installed skills** hasn't been run end to end yet.
+- **`reviewkit usage`** has been checked against a real Claude Code log and against synthetic review logs. Its Codex reader follows Codex's rollout format (cumulative `token_count` events) but hasn't been run on a real Codex review yet.
