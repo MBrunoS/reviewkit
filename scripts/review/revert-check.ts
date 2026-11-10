@@ -41,7 +41,7 @@ import { REVERT_WORKTREE_PREFIX } from './cleanup'
 import type { Args } from './args'
 import { loadConfig } from './config'
 import { parseRunId } from './runs'
-import { openRun } from './stage'
+import { openRun } from './run-context'
 import { classifyPath, isVitestFile, vitestConfigFor } from './paths'
 
 /** The command, run by cli.ts with its arguments already parsed. */

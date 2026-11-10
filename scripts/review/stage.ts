@@ -12,29 +12,15 @@
  * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
  * session logs to split a review's tokens by stage.
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { checkRunReview } from './check-review'
 import { usageError, type Args } from './args'
+import { openRun, repoRoot } from './run-context'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
-import { dbPath, getRun, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
+import { artifactsOf, dbPath, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
-
-const repoRoot = () => execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
-
-/** Open the database and find a run by id, or exit with why not. */
-export function openRun(id: string): { db: Db; run: Run; root: string } {
-  if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1; \`reviewkit status <pr>\` lists them`)
-  const root = repoRoot()
-  const db = openDb(dbPath(root))
-  const run = getRun(db, id)
-  if (!run) {
-    console.error(`reviewkit: no run ${id} in this repository. \`reviewkit status ${parseRunId(id)!.pr}\` lists that PR's runs`)
-    process.exit(1)
-  }
-  return { db, run, root }
-}
 
 function refuse(why: string): never {
   console.error(`reviewkit stage refused: ${why}`)
@@ -63,14 +49,27 @@ export function main({ positionals, values }: Args): void {
   let after = run
   for (const stage of stages) {
     try {
-      after = stageStep(db, id, action as StageAction, stage, reason)
+      after = stageStep(db, id, action as StageAction, stage, reason, (current) => {
+        if (stage !== 'report' && stage !== 'finish') return
+        // Runs begun before structured rendering can still finish their Markdown report.
+        if (!existsSync(join(ws, 'report-prose.json')) && !artifactsOf(db, id).some(({ path }) => path === 'review.json' || path === 'report-prose.json')) {
+          recordArtifacts(db, current, ['report.md'])
+          return
+        }
+        try {
+          const problems = checkRunReview(db, current, stage === 'finish')
+          if (problems.length) throw new Refused(problems.join('\n'))
+        } catch (error) {
+          throw new Refused((error as Error).message)
+        }
+      })
     } catch (error) {
       if (error instanceof Refused) refuse(error.message)
       throw error
     }
   }
-  if (action === 'done' && OUTPUT[stages[0]]) recordArtifacts(db, run, [OUTPUT[stages[0]]!])
-  if (action === 'done' && stages[0] === 'finish') recordArtifacts(db, run, Object.values(OUTPUT))
+  if (action === 'done' && OUTPUT[stages[0]] && stages[0] !== 'report') recordArtifacts(db, run, [OUTPUT[stages[0]]!])
+  if (action === 'done' && stages[0] === 'finish') recordArtifacts(db, run, Object.values(OUTPUT).filter((file) => file !== 'report.md'))
 
   const next = nextStages(after.state, stagesOf(db, id))
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
