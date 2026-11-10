@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFinding, findingsOf, type FindingInput } from '../../../scripts/review/findings'
 import {
+  artifactsOf,
   deletePrs,
   getRun,
   lastFinished,
@@ -14,6 +15,7 @@ import {
   stageStep,
   startRun,
   usageHistory,
+  usageOf,
   type Db,
   type StartRun,
 } from '../../../scripts/review/state'
@@ -154,20 +156,32 @@ describe('findings', () => {
     const ambiguous = addFinding(db, next.id, { ...input, startLine: 24, endLine: 25 })
     expect([one.findingId, two.findingId]).not.toContain(ambiguous.findingId)
     expect(addFinding(db, next.id, input).findingId).toBe(one.findingId)
+    const distinct = { ...input, evidence: 'A second observation at the same source range.' }
+    const added = addFinding(db, next.id, distinct)
+    expect([one.findingId, two.findingId, ambiguous.findingId]).not.toContain(added.findingId)
+    expect(findingsOf(db, next.id)).toContainEqual({ findingId: added.findingId, ...distinct })
   })
 
-  it('upgrades a version 1 database without losing its runs and stages', () => {
+  it('preserves v1 runs, stages, artifacts and usage after migration and reopen', () => {
     const before = started(startRun(db, start()))
     stageStep(db, before.id, 'begin', 'plan')
     db.exec('DROP TABLE findings; PRAGMA user_version = 1')
-    const migrated = openDb(path)
-    try {
-      expect(getRun(migrated, before.id)).toEqual(before)
-      expect(stagesOf(migrated, before.id)[0]).toMatchObject({ stage: 'plan', state: 'running' })
-      expect(addFinding(migrated, before.id, input)).toMatchObject(input)
-    } finally {
-      migrated.close()
-    }
+    const artifact = { path: 'meta.json', sha256: 'a'.repeat(64) }
+    db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?)').run(before.id, artifact.path, artifact.sha256)
+    const usage = { level: 'standard' as const, diffBytes: 321, inputTokens: 654 }
+    recordUsage(db, before.id, usage)
+    db.close()
+
+    db = openDb(path)
+    const saved = addFinding(db, before.id, input)
+    db.close()
+
+    db = openDb(path)
+    expect(getRun(db, before.id)).toEqual(before)
+    expect(stagesOf(db, before.id)[0]).toMatchObject({ stage: 'plan', state: 'running' })
+    expect(artifactsOf(db, before.id)).toEqual([artifact])
+    expect(usageOf(db, before.id)).toEqual(usage)
+    expect(findingsOf(db, before.id)).toEqual([{ ...input, findingId: saved.findingId }])
   })
 })
 

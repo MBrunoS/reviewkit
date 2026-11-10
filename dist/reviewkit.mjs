@@ -1405,6 +1405,7 @@ __export(findings_exports, {
 });
 import { randomUUID } from "node:crypto";
 import { readFileSync as readFileSync6 } from "node:fs";
+import { toUSVString } from "node:util";
 function parseFinding(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new Error("expected one finding object");
@@ -1421,6 +1422,9 @@ function parseFinding(input) {
   }
   if (typeof quote !== "string" || !quote.trim() || typeof rule !== "string" || !rule.trim() || typeof evidence !== "string" || !evidence.trim()) {
     throw new Error("quote, rule and evidence must be non-empty strings");
+  }
+  for (const [field, text] of Object.entries({ path, quote, rule, evidence })) {
+    if (text !== toUSVString(text)) throw new Error(`${field} must contain well-formed Unicode`);
   }
   return { category, risk, path, startLine, endLine, quote, rule, evidence };
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
 import { openRun } from './stage'
 import { getRun, Refused, transaction, type Db } from './state'
@@ -40,6 +41,10 @@ function parseFinding(input: unknown): FindingInput {
   if (typeof quote !== 'string' || !quote.trim() || typeof rule !== 'string' || !rule.trim() ||
       typeof evidence !== 'string' || !evidence.trim()) {
     throw new Error('quote, rule and evidence must be non-empty strings')
+  }
+  // SQLite binds UTF-8 text, which would replace an unpaired surrogate.
+  for (const [field, text] of Object.entries({ path, quote, rule, evidence })) {
+    if (text !== toUSVString(text)) throw new Error(`${field} must contain well-formed Unicode`)
   }
   return { category: category as FindingInput['category'], risk: risk as FindingInput['risk'], path, startLine, endLine, quote, rule, evidence }
 }
