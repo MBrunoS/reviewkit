@@ -12,7 +12,6 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { bindReport, reportHeadProblem } from './history'
 
 // Files the review stages write and the end-of-review trim deletes: the report
@@ -156,7 +155,8 @@ export function reportProblems(
   return problems
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/** The command, run by cli.ts. Reads its arguments from process.argv. */
+export function main(): void {
   const pr = process.argv[2]
   const file = join(process.cwd(), '.review', `pr-${pr}`, 'report.md')
   if (!pr || !existsSync(file)) {

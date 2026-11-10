@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Entry point for the review scripts. Runs from the target repo (cwd) with
-# this tool's own node_modules, so the target needs neither tsx nor pnpm.
+# the bundled CLI in dist/, so neither needs node_modules, tsx or pnpm.
 set -euo pipefail
 src="${BASH_SOURCE[0]}"
 while [ -L "$src" ]; do
@@ -12,7 +12,7 @@ root="$(cd -P "$(dirname "$src")/.." && pwd)"
 
 cmd="${1:-}"
 case "$cmd" in
-  context|revert-check|check-report|cleanup|purge|settings|check-config|usage) shift ;;
+  context|revert-check|check-report|cleanup|purge|settings|check-config|usage) ;;
   stage)
     if [[ "${2:-}" =~ ^[0-9]+$ && "${3:-}" =~ ^(plan|explain|audit|execute|nearby|report|handoff|finish)$ && "$#" == 3 ]]; then
       workspace=".review/pr-$2"
@@ -45,9 +45,4 @@ USAGE
   *) echo "reviewkit: unknown command '$cmd' (reviewkit help)" >&2; exit 2 ;;
 esac
 
-tsx="$root/node_modules/.bin/tsx"
-if [ ! -x "$tsx" ]; then
-  echo "reviewkit: dependencies missing; run ./install.sh in $root" >&2
-  exit 2
-fi
-exec "$tsx" "$root/scripts/review/$cmd.ts" "$@"
+exec node "$root/dist/reviewkit.mjs" "$@"

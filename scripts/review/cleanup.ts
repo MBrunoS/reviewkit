@@ -24,7 +24,6 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { CURRENT_USAGE, readJson, reportHeadProblem, REVIEW_SNAPSHOT, writeJson, type ReviewSnapshot } from './history'
 import type { UsageSample } from './depth'
@@ -239,7 +238,8 @@ export function removeClosedPrs(root: string, except?: number, log = console.log
   for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log)
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/** The command, run by cli.ts. Reads its arguments from process.argv. */
+export function main(): void {
   const args = process.argv.slice(2)
   const all = args.includes('--all')
   const trim = args.includes('--trim')

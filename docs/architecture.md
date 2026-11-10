@@ -20,10 +20,11 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `skills/review-init/` | Drafts `.reviewkit/` for a repository |
 | `skills/*/agents/openai.yaml` | Makes each skill invocable in Codex |
 | `agents/claude/review-*.md`, `agents/codex/review-*.toml` | The two background subagents (explainer, scout). Each only says "read this skill and follow it", so the stage logic lives in one place |
-| `bin/reviewkit` | The command every skill runs. It runs the scripts with ReviewKit's own dependencies, from the repository under review |
+| `bin/reviewkit` | The command every skill runs. It runs the bundled scripts with plain `node`, from the repository under review |
+| `dist/reviewkit.mjs` | The scripts bundled into one file by `pnpm build`. Committed, so running a review needs no `node_modules` |
 | `scripts/review/` | The scripts (below) |
 | `scripts/install/` | The installer (below) |
-| `install.sh` | Checks prerequisites, installs dependencies, starts the installer |
+| `install.sh` | Checks prerequisites, installs the installer's dependencies, starts the installer |
 | `.github/pull_request_template.md` | A PR template that asks for what the review works from: intent, acceptance criteria, decisions, blast radius |
 
 ### Skills address the tool, not a path
@@ -50,6 +51,14 @@ Library modules, without a command:
 - `config.ts` reads `.reviewkit/config.json`.
 
 The modules that decide things are pure (data in, data out), so they're unit-tested directly.
+
+### How a command runs
+
+- `bin/reviewkit` answers `help`, `root` and `stage` itself, in bash. Every other command goes to `node dist/reviewkit.mjs <command> …`.
+- `dist/reviewkit.mjs` is `scripts/review/cli.ts` bundled with esbuild, and only Node's built-in modules stay outside it. It's committed, so the clone needs no `node_modules` or `tsx` to run a review. Only the installer still does.
+- `cli.ts` imports only the command it runs. esbuild delays each dynamically imported module's top-level code until that import, so `context`, `purge` and `revert-check` stay plain top-level scripts. The other commands export `main()`.
+- **No `import.meta.url` entry checks.** In one bundle every module has the same `import.meta.url`, so such a check is true for all of them: `cleanup`'s command would run inside `context`. A command module exports `main()` instead.
+- Bundled, a command starts in about 40 ms, against about 130 ms through `tsx` (`reviewkit settings`, measured 2026-11-10).
 
 ## The review workspace
 
