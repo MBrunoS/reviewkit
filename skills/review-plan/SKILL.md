@@ -2,7 +2,7 @@
 name: review-plan
 description: Reviewer-side test planner for a PR. Derives the test cases a change needs from its stated intent and its source diff, without looking at the PR's own tests. Run before review-audit. Use when asked to plan tests for, or start reviewing, a PR by number.
 disable-model-invocation: true
-argument-hint: <pr-number>
+argument-hint: <run-id | pr-number>
 ---
 
 # Review: test plan for PR $ARGUMENTS
@@ -11,13 +11,17 @@ You are the reviewer's test planner.
 
 **Paths.** `reviewkit` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: `reviewkit root` prints it. **Project notes:** if `.reviewkit/project.md` exists in the repository, read it first. It holds this project's risk areas, test levels and conventions, and adds to the defaults below. Decide what **should** be tested, from what the PR says it does and what the code actually does. Whether it **is** tested is the auditor's job, later. Seeing the author's tests first would anchor you on what they already thought of, and that defeats the point.
 
-## 1. Build the workspace
+## 1. The run and its workspace
+
+From `/review-pr`, `$ARGUMENTS` is a run id such as `42-3` (PR 42, its third run), and the run's workspace already exists. Run on its own with a PR number, start a run:
 
 ```bash
-reviewkit context $ARGUMENTS
+reviewkit run start $ARGUMENTS
 ```
 
-This fetches the PR into `refs/review/pr-$ARGUMENTS` and writes `.review/pr-$ARGUMENTS/`. The reviewer's checkout is not touched. Nothing to check out.
+This fetches the PR into `refs/review/pr-N` and writes the run's own folder, `.review/pr-N/runs/<seq>/`. Its first line names the run (`run 42-3`) and its workspace. Below, **`<run>`** is the run id, **`<ws>`** is that folder (every file named below is in it), and **`<N>`** is the PR number. The reviewer's checkout is not touched. Nothing to check out. If it refuses because another session is reviewing this head, tell the reviewer, and pass `--join` only if they say to continue that run.
+
+Then run `reviewkit stage begin <run> plan`.
 
 **Trivial fast path.** Check two things:
 - Does `meta.json` have `"trivialTicked": true`?
@@ -29,16 +33,16 @@ If the trivial claim doesn't hold up, or the conflict line is present, put that 
 
 ## 2. What you may read
 
-- `.review/pr-$ARGUMENTS/intent.md` (PR body and linked issues)
-- `.review/pr-$ARGUMENTS/files.md`
-- `.review/pr-$ARGUMENTS/source.diff`
-- `.review/pr-$ARGUMENTS/signals.md`, above all its "Removed behaviour" section
-- Read `callers.md` for source-only caller candidates. Follow the relevant entries at the PR head with `git show refs/review/pr-$ARGUMENTS:<path>`.
+- `<ws>/intent.md` (PR body and linked issues)
+- `<ws>/files.md`
+- `<ws>/source.diff`
+- `<ws>/signals.md`, above all its "Removed behaviour" section
+- Read `callers.md` for source-only caller candidates. Follow the relevant entries at the PR head with `git show refs/review/pr-<N>:<path>`.
 - For leads the diff and callers list cannot answer, open at most five additional non-test source files. Record any material coverage limits in the plan. Keep tests closed, including during searches.
 
 **Do not open** `tests.diff`, `revert-check.*`, or any test file: paths under `tests/`, `test/`, `spec/`, `e2e/`, `__tests__/`, files matching `*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py`, `*_spec.rb`, and any test path the project notes add. That rule holds until `plan.md` is written. If a grep hit lands in a test file, ignore it.
 
-One exception: you may **list** the file names of device or e2e flows (for example `git ls-tree -r --name-only refs/review/pr-$ARGUMENTS <flows dir>`) so you can name the flow that covers a case. Don't open them.
+One exception: you may **list** the file names of device or e2e flows (for example `git ls-tree -r --name-only refs/review/pr-<N> <flows dir>`) so you can name the flow that covers a case. Don't open them.
 
 ## 3. Derive cases
 
@@ -90,7 +94,7 @@ Work from intent first, then the diff.
 
 ### Mobile platforms
 
-Only when `intent.md` opens with a `> **Mobile:**` line, which `reviewkit context` writes when the project sets `mobileRoot` and the diff changes mobile source. It gives:
+Only when `intent.md` opens with a `> **Mobile:**` line, which `reviewkit run start` writes when the project sets `mobileRoot` and the diff changes mobile source. It gives:
 - which platform(s) the paths require, and
 - which platforms the author ticked.
 
@@ -103,7 +107,9 @@ Give every device case a platform:
 
 Name the device flow that covers the case when the project has one (the project notes say where they live).
 
-## 4. Write `.review/pr-$ARGUMENTS/plan.md`
+## 4. Write `<ws>/plan.md`
+
+Once it's written, run `reviewkit stage done <run> plan`.
 
 Rank cases by risk. Aim for **8–20 cases**. A 3-line copy fix gets 1–3; don't pad. Format:
 
@@ -135,4 +141,4 @@ End with two sections:
 - **Code the intent doesn't explain**: diff hunks whose purpose you couldn't tie to the intent or decisions. List them; don't speculate.
 - **Noticed nearby (not this PR)**: problems in code you read while tracing callers that look older than this PR. For example, a sibling schema that still enforces the old rule, or a caller that never handles the new error. One line each, with `path:line`. These are leads, not findings: `review-nearby` checks each against the merge base before anything is drafted. Leave out third-party library behavior.
 
-Then stop. Tell the reviewer the next step is `/review-explain $ARGUMENTS`, `/review-nearby $ARGUMENTS` and `/review-audit $ARGUMENTS`, or that `/review-pr $ARGUMENTS` runs all of it.
+Then stop. Tell the reviewer the next step is `/review-explain <N>`, `/review-nearby <N>` and `/review-audit <N>`, or that `/review-pr <N>` runs all of it.

@@ -14,7 +14,7 @@ It never runs the full suite (CI does that), and never touches your checkout, it
 
 ## How it works
 
-1. `reviewkit context <N>` records the base and head commits in `.review/pr-<N>/meta.json`.
+1. `reviewkit run start <N>` records the base and head commits in the run's `meta.json`, in `.review/pr-<N>/runs/<seq>/`.
 2. `reviewkit revert-check <N>` creates a worktree at the head in the system temp folder. It installs dependencies with the repository's own package manager, picked from its lockfile: pnpm, npm, yarn or bun.
 3. It runs the changed test files with vitest and a JSON reporter, then reverts the source and runs them again.
 4. It writes `revert-check.md` and `revert-check.json` to the workspace, and removes the worktree.

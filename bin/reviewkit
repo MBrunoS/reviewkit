@@ -9,4 +9,5 @@ while [ -L "$src" ]; do
   [[ "$src" != /* ]] && src="$dir/$src"
 done
 root="$(cd -P "$(dirname "$src")/.." && pwd)"
-exec node "$root/dist/reviewkit.mjs" "$@"
+# node:sqlite still prints an ExperimentalWarning on Node 22; it is not news to the reader.
+exec node --disable-warning=ExperimentalWarning "$root/dist/reviewkit.mjs" "$@"

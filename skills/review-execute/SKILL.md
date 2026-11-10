@@ -2,7 +2,7 @@
 name: review-execute
 description: Reviewer-side executor for a PR. Starts the PR head locally, the way the project's notes say, and exercises, with real API requests, the high-risk plan cases that the PR's tests leave unverified. Requires review-plan and review-audit to have run first.
 disable-model-invocation: true
-argument-hint: <pr-number>
+argument-hint: <run-id | pr-number>
 ---
 
 > **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role. Without it, stop and say so: the cases stay in the report as unverified. `reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root`). Read all of `.reviewkit/project.md` first.
@@ -13,7 +13,9 @@ The audit says which plan cases nobody proved. You prove or disprove a few of th
 
 ## 0. Preconditions
 
-- `.review/pr-$ARGUMENTS/plan.md` and `audit.md` must exist. If either is missing, stop and say which stage to run first. Inside `/review-pr`, both already exist.
+- **The run.** From `/review-pr`, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `reviewkit status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
+- Run `reviewkit stage begin <run> execute` first. It refuses until the audit is done.
+- `<ws>/plan.md` and `audit.md` must exist. If either is missing, stop and say which stage to run first. Inside `/review-pr`, both already exist.
 - Read both before choosing cases, and read the project's "Running the app" section.
 
 ## 1. Choose the cases (at most 6)
@@ -44,11 +46,11 @@ If no case qualifies, write `execute.md` with one line saying so and stop. Never
 Check the PR head out into its own temp worktree, so the reviewer's checkout is never touched:
 
 ```bash
-app="${TMPDIR:-/tmp}/reviewkit-app-$ARGUMENTS"
-git worktree add --detach "$app" refs/review/pr-$ARGUMENTS
+app="${TMPDIR:-/tmp}/reviewkit-app-<N>"
+git worktree add --detach "$app" refs/review/pr-<N>
 ```
 
-Then follow the project's "Running the app" section, from `$app`: install, create and migrate the throwaway database, and start the server (and worker, if there is one) on free ports. Start each process in the background and append its PID to `.review/pr-$ARGUMENTS/app.pids`, one per line, so `reviewkit cleanup` can stop it if you can't. Write each process's output to a log file in `$app`. Wait until the server answers before probing.
+Then follow the project's "Running the app" section, from `$app`: install, create and migrate the throwaway database, and start the server (and worker, if there is one) on free ports. Start each process in the background and append its PID to `<ws>/app.pids`, one per line, so `reviewkit cleanup` can stop it if you can't. Write each process's output to a log file in `$app`. Wait until the server answers before probing.
 
 Get signed-in users the way the notes say: a seed script, a signup endpoint, or a test helper. You need a session (a cookie or a token) for each role a case involves.
 - For a **tenancy** case, create two separate tenants (orgs, workspaces, accounts). Create the resource in one, then request it from the other.
@@ -57,7 +59,7 @@ Get signed-in users the way the notes say: a seed script, a signup endpoint, or 
 
 ## 4. Probe
 
-Write each probe as a small script, `.review/pr-$ARGUMENTS/probes/<case-slug>.sh`. Use `curl -sS -w '\n%{http_code}\n'` with the session, and set up the data it needs through the API, the way a user would. Run it, and save what it printed next to it as `<case-slug>.out`.
+Write each probe as a small script, `<ws>/probes/<case-slug>.sh`. Use `curl -sS -w '\n%{http_code}\n'` with the session, and set up the data it needs through the API, the way a user would. Run it, and save what it printed next to it as `<case-slug>.out`.
 
 - **Read rows back when the response can't show the outcome:** "no row written", "status unchanged", "the job ran". Use `SELECT` only, on the throwaway database, filtered to the probe's own user or tenant.
 - **Background jobs** run on the app's worker, if it has one. Poll for their effect for up to about 30 s. For a send path, prove that the gate was reached or skipped, from rows or from the worker log, never by a delivery.
@@ -73,7 +75,9 @@ Judge each case:
 
 A **defect** is the PR's only when the failing path runs through code the diff changed. Otherwise it's a lead: list it under `## Nearby leads` in `execute.md`, one line with `path:line`. The base-proof rules in `review-nearby` apply before anything is drafted.
 
-## 5. Write `.review/pr-$ARGUMENTS/execute.md`
+## 5. Write `<ws>/execute.md`
+
+Once it's written, run `reviewkit stage done <run> execute`. If the app wouldn't start, still write `execute.md` saying so, and mark the stage done.
 
 Keep it to about 30 lines. It must stand alone: the probe files get deleted when the review is trimmed.
 
@@ -109,4 +113,4 @@ Stop every process in `app.pids`, then delete the file. Leave the worktree: the 
 
 When running inside `/review-pr`, leave the workspace as it is: the coordinator merges `execute.md` into the report and trims everything at the end.
 
-When running on its own, print `execute.md` in full, then run `reviewkit cleanup $ARGUMENTS --trim --keep-audit --keep-execute`. It keeps `audit.md` and `execute.md`, stops anything still listed in `app.pids`, and removes the app's worktree. **Do not post anything to GitHub.**
+When running on its own, print `execute.md` in full, then run `reviewkit cleanup --trim <run> --keep-audit --keep-execute`. It keeps `audit.md` and `execute.md`, stops anything still listed in `app.pids`, and removes the app's worktree. **Do not post anything to GitHub.**

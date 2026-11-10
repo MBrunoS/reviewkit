@@ -1,0 +1,96 @@
+import { nextStages, parseRunId, plannedSkips, refusal, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+
+const run = (states: Partial<Record<Stage, StageState>>): StageRow[] =>
+  STAGES.map((stage) => ({ stage, state: states[stage] ?? 'pending' }))
+
+const allDone = Object.fromEntries(STAGES.map((s) => [s, 'done'])) as Record<Stage, StageState>
+
+describe('stage transitions', () => {
+  // [stage states, action, stage, refused?] — every allowed and refused step.
+  const cases: [string, Partial<Record<Stage, StageState>>, Parameters<typeof refusal>[2], Stage, RegExp | null][] = [
+    ['plan begins first', {}, 'begin', 'plan', null],
+    ['explain begins before the plan, for a background explainer', {}, 'begin', 'explain', null],
+    ['the audit waits for the plan', {}, 'begin', 'audit', /needs plan/],
+    ['the audit begins once the plan is done', { plan: 'done' }, 'begin', 'audit', null],
+    ['a failed plan does not satisfy the audit', { plan: 'failed' }, 'begin', 'audit', /needs plan/],
+    ['execute waits for the audit', { plan: 'done' }, 'begin', 'execute', /needs audit/],
+    ['nearby waits for the audit', { plan: 'done', execute: 'skipped' }, 'begin', 'nearby', /needs audit/],
+    ['nearby waits for execute', { plan: 'done', audit: 'done' }, 'begin', 'nearby', /needs execute/],
+    ['nearby begins when execute was skipped', { plan: 'done', audit: 'done', execute: 'skipped' }, 'begin', 'nearby', null],
+    ['the report waits for the explanation', { plan: 'done', audit: 'done', execute: 'done', nearby: 'done' }, 'begin', 'report', /needs explain/],
+    ['the report waits for a running stage', { plan: 'done', explain: 'running', audit: 'done', execute: 'skipped', nearby: 'skipped' }, 'begin', 'report', /needs explain/],
+    ['the report begins once every earlier stage is settled', { plan: 'done', explain: 'done', audit: 'done', execute: 'skipped', nearby: 'done' }, 'begin', 'report', null],
+    ['handoff waits for the report', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done' }, 'begin', 'handoff', /needs report/],
+    ['finish waits for the hand-off', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done', report: 'done' }, 'begin', 'finish', /needs handoff/],
+    ['finish begins when the hand-off was skipped', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done', report: 'done', handoff: 'skipped' }, 'begin', 'finish', null],
+    ['a running stage can not begin again', { plan: 'running' }, 'begin', 'plan', /already running/],
+    ['a done stage can not begin again', { plan: 'done' }, 'begin', 'plan', /already done/],
+    ['a skipped stage can not begin', { plan: 'done', audit: 'done', execute: 'skipped' }, 'begin', 'execute', /was skipped/],
+    ['a failed stage can begin again', { plan: 'failed' }, 'begin', 'plan', null],
+    ['a running stage can be done', { plan: 'running' }, 'done', 'plan', null],
+    ['a pending stage can not be done', {}, 'done', 'plan', /pending, not running/],
+    ['a done stage can not be done again', { plan: 'done' }, 'done', 'plan', /done, not running/],
+    ['a running stage can fail', { plan: 'running' }, 'fail', 'plan', null],
+    ['a pending stage can not fail', {}, 'fail', 'plan', /pending, not running/],
+    ['a pending optional stage can be skipped', {}, 'skip', 'nearby', null],
+    ['a failed optional stage can be skipped', { execute: 'failed' }, 'skip', 'execute', null],
+    ['a running stage can not be skipped', { explain: 'running' }, 'skip', 'explain', /only a pending or failed/],
+    ['a done stage can not be skipped', { audit: 'done' }, 'skip', 'audit', /only a pending or failed/],
+    ['a skipped stage can be skipped again, which changes nothing', { nearby: 'skipped' }, 'skip', 'nearby', null],
+    ['the plan can not be skipped', {}, 'skip', 'plan', /can't be skipped/],
+    ['the report can not be skipped', {}, 'skip', 'report', /can't be skipped/],
+    ['finish can not be skipped', {}, 'skip', 'finish', /can't be skipped/],
+  ]
+  it.each(cases)('%s', (_, states, action, stage, refused) => {
+    const why = refusal('active', run(states), action, stage)
+    if (refused) expect(why).toMatch(refused)
+    else expect(why).toBeNull()
+  })
+
+  it.each(['begin', 'done', 'fail', 'skip'] as const)('refuses %s on a finished or replaced run', (action) => {
+    expect(refusal('finished', run({}), action, 'plan')).toMatch(/finished/)
+    expect(refusal('abandoned', run({}), action, 'plan')).toMatch(/replaced/)
+  })
+})
+
+describe('the next stage', () => {
+  it('offers the plan and the explanation first', () => {
+    expect(nextStages('active', run({}))).toEqual({ ready: ['plan', 'explain'], running: [], done: false })
+  })
+
+  it('names what is running and what can start beside it', () => {
+    expect(nextStages('active', run({ plan: 'done', explain: 'running' }))).toEqual({ ready: ['audit'], running: ['explain'], done: false })
+  })
+
+  it('is done once every stage is done or skipped', () => {
+    expect(nextStages('finished', run({ ...allDone, handoff: 'skipped' }))).toEqual({ ready: [], running: [], done: true })
+  })
+})
+
+describe('run ids', () => {
+  it('carry the PR, and name the workspace', () => {
+    expect(parseRunId('42-3')).toEqual({ pr: 42, seq: 3 })
+    expect(workspaceOf(42, 3)).toBe('.review/pr-42/runs/3')
+    for (const bad of ['42', '42-0', '0-1', '42-3-1', 'pr-42', '']) expect(parseRunId(bad)).toBeNull()
+  })
+})
+
+describe('stages skipped up front', () => {
+  const on = { run: true }
+  const all = { nearby: on, execute: on, handoff: on }
+  it('skips nothing at Standard or Deep with everything on', () => {
+    expect(plannedSkips('standard', all)).toEqual({})
+    expect(plannedSkips('deep', all)).toEqual({})
+  })
+  it('skips nearby and execute at Quick, but not the hand-off', () => {
+    expect(plannedSkips('quick', all)).toEqual({ nearby: 'Quick', execute: 'Quick' })
+  })
+  it("gives the settings' reason before Quick's", () => {
+    const noApp = { run: false, reason: 'no "Running the app" section' }
+    expect(plannedSkips('quick', { nearby: on, execute: noApp, handoff: noApp })).toEqual({
+      nearby: 'Quick',
+      execute: 'no "Running the app" section',
+      handoff: 'no "Running the app" section',
+    })
+  })
+})

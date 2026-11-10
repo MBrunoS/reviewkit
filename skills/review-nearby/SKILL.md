@@ -2,7 +2,7 @@
 name: review-nearby
 description: Reviewer-side triage of pre-existing bugs near a PR. Takes the leads the planner and explainer noticed, keeps only those proven at the merge base, searches for existing issues, and drafts the rest. Requires review-plan and review-explain to have run first.
 disable-model-invocation: true
-argument-hint: <pr-number>
+argument-hint: <run-id | pr-number>
 ---
 
 # Review: bugs found near PR $ARGUMENTS
@@ -13,11 +13,12 @@ The planner and the explainer each noted problems in code they read that look ol
 
 ## 0. Preconditions
 
-- When called from `/review-pr`, run `reviewkit stage $ARGUMENTS nearby` before reading leads. If it refuses, stop and report that the current audit must finish first.
-- `.review/pr-$ARGUMENTS/plan.md` and `explain.md` must exist. If either is missing, stop and say which stage to run first.
+- **The run.** From `/review-pr`, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `reviewkit status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
+- Run `reviewkit stage begin <run> nearby` before reading leads. If it refuses, stop and report why: it waits for this run's audit, and for execute to finish or be skipped.
+- `<ws>/plan.md` and `explain.md` must exist. If either is missing, stop and say which stage to run first.
 - Read only these: `plan.md` "Noticed nearby (not this PR)", `explain.md` "Nearby leads", `execute.md` "Nearby leads" if present, and `meta.json` for `mergeBase` (fall back to `base` for older workspaces). You don't need the diffs or any test file.
 
-If all available lead sections are empty or say "none", write `nearby.md` with one line saying so and stop.
+If all available lead sections are empty or say "none", write `nearby.md` with one line saying so, run `reviewkit stage done <run> nearby`, and stop.
 
 ## 1. Keep only proven leads
 
@@ -35,16 +36,18 @@ Deduplicate leads and rank by risk. Investigate at most two concrete leads. For 
 For each proven lead:
 
 1. Search for an existing issue: `gh issue list --state all --search "<key terms>" --limit 5`. If one matches, link it and write no draft.
-2. Otherwise write `.review/pr-$ARGUMENTS/issues/<short-slug>.md`. The first line is `# <issue title>`, then:
+2. Otherwise write `<ws>/issues/<short-slug>.md`. The first line is `# <issue title>`, then:
    - **What fails:** a scenario
    - **Evidence:** base-revision `path:line`, quoted
    - **Suggested fix:** one paragraph
-   - **Found while reviewing #$ARGUMENTS**
+   - **Found while reviewing #<N>**
 3. If the bug sits inside a function this PR already modifies, say "cheaper to fix in this PR", and let the reviewer choose.
 
 Never create issues yourself. `/review-pr` offers to file them at the end, one by one, with confirmation.
 
-## 3. Write `.review/pr-$ARGUMENTS/nearby.md`
+## 3. Write `<ws>/nearby.md`
+
+Once it's written, run `reviewkit stage done <run> nearby`.
 
 Every kept lead is a **Follow-up** (`<root>/skills/review-pr/categories.md`), written as that file's "Write findings as comments a developer can copy" asks:
 

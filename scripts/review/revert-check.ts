@@ -2,7 +2,7 @@
 /**
  * Revert check: do the PR's tests actually test the PR's change?
  *
- *   reviewkit revert-check <pr-number>      # after `reviewkit context`
+ *   reviewkit revert-check <run>            # after `reviewkit run start`, into the run's folder
  *   reviewkit revert-check --base <rev> --head <rev>
  *   options: --keep            leave the temp worktree for inspection
  *            --database-url U  run DB-gated tests (describe.skipIf(!hasDb)) against
@@ -40,6 +40,8 @@ import { join } from 'node:path'
 import { REVERT_WORKTREE_PREFIX } from './cleanup'
 import type { Args } from './args'
 import { loadConfig } from './config'
+import { parseRunId } from './runs'
+import { openRun } from './stage'
 import { classifyPath, isVitestFile, vitestConfigFor } from './paths'
 
 /** The command, run by cli.ts with its arguments already parsed. */
@@ -61,12 +63,17 @@ export function main({ positionals, values }: Args): void {
   let base: string
   let head: string
   let outDir: string
-  const pr = positionals[0] && /^\d+$/.test(positionals[0]) ? positionals[0] : undefined
-  if (pr) {
-    outDir = join(root, '.review', `pr-${pr}`)
+  const id = positionals[0]
+  if (positionals.length > 1 || (id !== undefined && !parseRunId(id))) {
+    console.error('usage: reviewkit revert-check <run> | --base <rev> --head <rev>')
+    process.exit(2)
+  }
+  if (id) {
+    const { run } = openRun(id)
+    outDir = join(run.root, run.workspace)
     const metaPath = join(outDir, 'meta.json')
     if (!existsSync(metaPath)) {
-      console.error(`no ${metaPath} — run: reviewkit context ${pr}`)
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run.pr}`)
       process.exit(2)
     }
     ;({ base, head } = JSON.parse(readFileSync(metaPath, 'utf8')))

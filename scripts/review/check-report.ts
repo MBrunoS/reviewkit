@@ -5,15 +5,17 @@
  * session (a Codex run once shipped a report with no explanation), so
  * the coordinator runs this and fixes the report until it passes.
  *
- *   reviewkit check-report <pr-number>            # the draft: also binds it to the workspace's head
- *   reviewkit check-report <pr-number> --final    # the finish: also checks the draft was for this head
- *   reviewkit check-report <pr-number> --trivial  # the trivial fast path's one line: only binds it
- *   reviewkit check-report <pr-number> --head     # Phase B's first step: only checks the draft is for this head
+ *   reviewkit check-report <run>            # the draft
+ *   reviewkit check-report <run> --final    # the finish, after the reviewer's results are merged
+ *   reviewkit check-report <run> --trivial  # the trivial fast path's one line: only that it's there
+ *
+ * The report is in the run's own folder, so it belongs to the run's head by
+ * construction: no check of which head it was drafted for is needed.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
-import { bindReport, reportHeadProblem } from './history'
+import { openRun } from './stage'
 
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
@@ -158,44 +160,28 @@ export function reportProblems(
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
-  const [pr] = positionals
-  const file = join(process.cwd(), '.review', `pr-${pr}`, 'report.md')
-  if (!pr || !existsSync(file)) {
+  if (positionals.length !== 1) {
+    console.error('usage: reviewkit check-report <run> [--final|--trivial]')
+    process.exit(2)
+  }
+  const { run } = openRun(positionals[0])
+  const ws = join(run.root, run.workspace)
+  const file = join(ws, 'report.md')
+  if (!existsSync(file)) {
     console.error(`no report at ${file}`)
     process.exit(2)
   }
-  const ws = join(file, '..')
-  if (values.head) {
-    // Before Phase B files or posts anything, whichever path it takes.
-    const stale = reportHeadProblem(ws)
-    if (stale) {
-      console.error(`report.md is stale: ${stale}`)
-      process.exit(1)
-    }
-    console.log('report.md is for this head')
-    process.exit(0)
-  }
   const final = values.final === true
-  const trivial = values.trivial === true
   const explainFile = join(ws, 'explain.md')
-  const problems = trivial
+  const problems = values.trivial
     ? readFileSync(file, 'utf8').trim() ? [] : ['report.md is empty']
     : reportProblems(readFileSync(file, 'utf8'), (name) => existsSync(join(ws, 'issues', name)), {
         final,
         // explain.md is deleted by the trim; once it's gone, the check has already run.
         explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
       })
-  // The finish works on the draft: it must be the draft of this head. (After the trim
-  // there's no meta.json, and the snapshot was already checked the same way.)
-  const stale = final ? reportHeadProblem(ws) : null
-  if (stale) problems.unshift(stale)
   if (problems.length) {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
-    process.exit(1)
-  }
-  const refused = final ? null : bindReport(ws)
-  if (refused) {
-    console.error(`report.md is stale: ${refused}`)
     process.exit(1)
   }
   console.log('report.md ok')

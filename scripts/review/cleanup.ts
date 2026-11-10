@@ -1,22 +1,23 @@
 #!/usr/bin/env tsx
 /**
  * Remove what the PR review tooling leaves behind. Nobody needs to run this:
- * `/review-pr` and standalone `/review-audit` trim when they finish, and every `context.ts`
+ * `/review-pr` and standalone `/review-audit` trim when they finish, and every `reviewkit run start`
  * run removes workspaces for PRs that have since closed. It's here for manual
  * use.
  *
  *   reviewkit cleanup            # PRs that are no longer open
  *   reviewkit cleanup 3355 3368  # these PRs, open or not
  *   reviewkit cleanup --all      # every review workspace
- *   reviewkit cleanup 3355 --trim  # keep report.md, the prior snapshot and unfiled drafts
- *   reviewkit cleanup 3355 --trim --keep-review  # save this completed review
- *   reviewkit cleanup 3355 --trim --keep-audit  # standalone audit result
- *   reviewkit cleanup 3355 --trim --keep-audit --keep-execute  # standalone execute result
+ *   reviewkit cleanup --trim 3355-2  # one run: keep report.md and unfiled drafts
+ *   reviewkit cleanup --trim 3355-2 --keep-review  # also plan.md and explain.md, for --since-last
+ *   reviewkit cleanup --trim 3355-2 --keep-audit  # standalone audit result
+ *   reviewkit cleanup --trim 3355-2 --keep-audit --keep-execute  # standalone execute result
  *   add --dry-run to list what would be removed, without removing it
  *
- * Removing a PR deletes `.review/pr-<N>/` (in this checkout) and
- * `refs/review/pr-<N>`, and stops that PR's local app if execute or the
- * hand-off started one. Every run also prunes revert-check worktrees that a
+ * Removing a PR deletes `.review/pr-<N>/` (in this checkout: every run, and
+ * files from before runs had their own folders), `refs/review/pr-<N>`, and
+ * the PR's runs in the state database, and stops that PR's local app if
+ * execute or the hand-off started one. Every run also prunes revert-check worktrees that a
  * crashed or killed run left in the temp dir, if they're over an hour old. To
  * remove everything at once: `reviewkit purge` (scripts/review/purge.ts).
  */
@@ -25,9 +26,9 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { CURRENT_USAGE, readJson, reportHeadProblem, REVIEW_SNAPSHOT, writeJson, type ReviewSnapshot } from './history'
 import { usageError, type Args } from './args'
-import type { UsageSample } from './depth'
+import { parseRunId } from './runs'
+import { dbPath, deletePrs, getRun, openDb, recordedPrs, runsOf } from './state'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the PR head out to run it: `<tmp>/<prefix><N>`. */
@@ -96,7 +97,15 @@ function localPrs(root: string): { refs: number[]; all: number[] } {
   const refs = git(['for-each-ref', '--format=%(refname)', 'refs/review/'], root)
     .split('\n')
     .flatMap((r) => (/^refs\/review\/pr-\d+$/.test(r) ? [Number(r.slice('refs/review/pr-'.length))] : []))
-  return { refs, all: [...new Set([...workspaces, ...refs])].sort((a, b) => a - b) }
+  const recorded = recordedPrs(openDb(dbPath(root)), root)
+  return { refs, all: [...new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) }
+}
+
+/** A PR's run folders in this checkout, plus the PR folder itself for files from before runs had folders. */
+function runFolders(root: string, n: number): string[] {
+  const pr = join(root, '.review', `pr-${n}`)
+  const runs = join(pr, 'runs')
+  return [pr, ...(existsSync(runs) ? readdirSync(runs).map((d) => join(runs, d)) : [])]
 }
 
 function draftsIn(ws: string): Record<string, string> {
@@ -136,84 +145,70 @@ export function stopPids(file: string, log = console.log): void {
  * processes (`app.pids` in the workspace) and remove its temp worktree.
  */
 export function stopApp(root: string, n: number, log = console.log): void {
-  stopPids(join(root, '.review', `pr-${n}`, 'app.pids'), log)
+  for (const folder of runFolders(root, n)) stopPids(join(folder, 'app.pids'), log)
   const wt = join(tmpdir(), `${APP_WORKTREE_PREFIX}${n}`)
   if (!existsSync(wt)) return
   spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
   rmSync(wt, { recursive: true, force: true })
 }
 
-/** Remove a PR's workspace and ref. Names any unfiled drafts that went with it, so there's a trace. */
+/** Remove a PR's workspace, ref and recorded runs. Names any unfiled drafts that went with it, so there's a trace. */
 export function removePr(root: string, n: number, log = console.log): boolean {
   const ws = join(root, '.review', `pr-${n}`)
-  const hadRef = localPrs(root).refs.includes(n)
-  if (!existsSync(ws) && !hadRef) return false
-  const unfiled = existsSync(ws) ? unfiledDrafts(draftsIn(ws)) : []
+  const local = localPrs(root)
+  const hadRef = local.refs.includes(n)
+  if (!local.all.includes(n)) return false
+  const unfiled = existsSync(ws) ? runFolders(root, n).flatMap((f) => unfiledDrafts(draftsIn(f))) : []
   stopApp(root, n, log)
   if (hadRef) deleteRef(root, n)
   rmSync(ws, { recursive: true, force: true })
+  deletePrs(openDb(dbPath(root)), root, [n])
   log(`removed pr-${n}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(', ')})` : ''}`)
   return true
 }
 
 /**
- * End of `/review-pr`: keep the report, completed review snapshot and unfiled drafts, delete the
- * rest (diffs, plan, explain, nearby, audit, execute, checklist, signals,
- * revert-check output, probes) and the git ref, and stop the PR's local app. Everything deleted was input to the report; a rerun rebuilds it.
+ * End of a run: keep the report and unfiled drafts, delete the rest (diffs,
+ * plan, explain, nearby, audit, execute, checklist, signals, revert-check
+ * output, probes), and stop the PR's local app. Everything deleted was input
+ * to the report; a rerun rebuilds it. `keepReview` also keeps plan.md and
+ * explain.md: a `--since-last` run reads them, with the report, as its baseline.
+ * The PR's ref goes too, unless another active run of the PR still needs it.
  */
-export function trimPr(
+export function trimRun(
   root: string,
-  n: number,
+  id: string,
   log = console.log,
   opts: { dryRun?: boolean; keepAudit?: boolean; keepExecute?: boolean; keepReview?: boolean } = {},
 ): void {
-  const ws = join(root, '.review', `pr-${n}`)
+  const db = openDb(dbPath(root))
+  const run = getRun(db, id)
+  if (!run) throw new Error(`no run ${id} in this repository`)
+  const ws = join(run.root, run.workspace)
   const results = ['report.md', ...(opts.keepAudit ? ['audit.md'] : []), ...(opts.keepExecute ? ['execute.md'] : [])]
+  const kept = [...results, ...(opts.keepReview ? ['plan.md', 'explain.md'] : [])]
   if (opts.dryRun) {
-    log(`would trim pr-${n} to ${results.join(' / ')} + unfiled issue drafts and delete its review ref`)
+    log(`would trim run ${id} to ${kept.join(' / ')} + unfiled issue drafts`)
     return
   }
   if (!results.some((file) => existsSync(join(ws, file)))) {
-    throw new Error(`refusing to trim pr-${n}: no ${results.join(' or ')} at ${ws}`)
+    throw new Error(`refusing to trim run ${id}: no ${results.join(' or ')} at ${ws}`)
   }
-  const stale = opts.keepReview ? reportHeadProblem(ws) : null
-  if (stale) log(`not saving pr-${n} as a completed review: ${stale}. The next --since-last reviews from the merge base`)
-  const snapshot = opts.keepReview && !stale ? completedReview(ws) : undefined
-  stopApp(root, n, log)
-  deleteRef(root, n)
-  if (snapshot) writeJson(join(ws, REVIEW_SNAPSHOT), snapshot)
-  if (existsSync(ws)) {
-    const unfiled = new Set(unfiledDrafts(draftsIn(ws)))
-    for (const entry of readdirSync(ws)) {
-      if (results.includes(entry) || entry === REVIEW_SNAPSHOT) continue
-      if (entry === 'issues' && unfiled.size) {
-        for (const f of readdirSync(join(ws, 'issues'))) {
-          if (!unfiled.has(f)) rmSync(join(ws, 'issues', f), { recursive: true, force: true })
-        }
-        continue
+  const othersActive = runsOf(db, run.pr).some((r) => r.id !== id && r.state === 'active')
+  stopApp(run.root, run.pr, log)
+  if (!othersActive && localPrs(run.root).refs.includes(run.pr)) deleteRef(run.root, run.pr)
+  const unfiled = new Set(unfiledDrafts(draftsIn(ws)))
+  for (const entry of existsSync(ws) ? readdirSync(ws) : []) {
+    if (kept.includes(entry)) continue
+    if (entry === 'issues' && unfiled.size) {
+      for (const f of readdirSync(join(ws, 'issues'))) {
+        if (!unfiled.has(f)) rmSync(join(ws, 'issues', f), { recursive: true, force: true })
       }
-      rmSync(join(ws, entry), { recursive: true, force: true })
+      continue
     }
+    rmSync(join(ws, entry), { recursive: true, force: true })
   }
-  if (existsSync(join(ws, REVIEW_SNAPSHOT))) results.push(REVIEW_SNAPSHOT)
-  log(`trimmed pr-${n} to ${results.filter((file) => existsSync(join(ws, file))).join(' + ')}${existsSync(join(ws, 'issues')) ? ' + unfiled issue drafts' : ''}`)
-}
-
-function completedReview(ws: string): ReviewSnapshot | undefined {
-  const meta = readJson<{ mergeBase?: string; base: string; head: string }>(join(ws, 'meta.json'))
-  const report = join(ws, 'report.md')
-  const plan = join(ws, 'plan.md')
-  if (!meta || !existsSync(report) || !existsSync(plan)) return undefined
-  const explanation = join(ws, 'explain.md')
-  return {
-    base: meta.mergeBase ?? meta.base,
-    head: meta.head,
-    plan: readFileSync(plan, 'utf8'),
-    explanation: existsSync(explanation) ? readFileSync(explanation, 'utf8') : '',
-    report: readFileSync(report, 'utf8'),
-    usage: readJson<UsageSample>(join(ws, CURRENT_USAGE)) ??
-      readJson<ReviewSnapshot>(join(ws, REVIEW_SNAPSHOT))?.usage,
-  }
+  log(`trimmed run ${id} to ${kept.filter((file) => existsSync(join(ws, file))).join(' + ')}${existsSync(join(ws, 'issues')) ? ' + unfiled issue drafts' : ''}`)
 }
 
 function openPrs(root: string, log: (message: string) => void): Set<number> | null {
@@ -247,19 +242,18 @@ export function main({ positionals, values }: Args): void {
   const keepExecute = values['keep-execute'] === true
   const keepReview = values['keep-review'] === true
   const dryRun = values['dry-run'] === true
-  const notPr = positionals.find((a) => !/^\d+$/.test(a))
-  if (notPr !== undefined) usageError(`reviewkit cleanup: not a PR number: ${notPr}`)
-  const explicit = positionals.map(Number)
   const root = git(['rev-parse', '--show-toplevel'])
 
   if (trim) {
-    if (!explicit.length) {
-      console.error('--trim needs PR numbers')
-      process.exit(2)
-    }
-    for (const n of explicit) trimPr(root, n, console.log, { dryRun, keepAudit, keepExecute, keepReview })
+    const notRun = positionals.find((a) => !parseRunId(a))
+    if (!positionals.length || notRun !== undefined) usageError(`reviewkit cleanup --trim needs run ids, like 42-1${notRun ? `; not a run id: ${notRun}` : ''}`)
+    for (const id of positionals) trimRun(root, id, console.log, { dryRun, keepAudit, keepExecute, keepReview })
     process.exit(0)
   }
+  if (keepAudit || keepExecute || keepReview) usageError('reviewkit cleanup: --keep-* only go with --trim')
+  const notPr = positionals.find((a) => !/^\d+$/.test(a))
+  if (notPr !== undefined) usageError(`reviewkit cleanup: not a PR number: ${notPr}`)
+  const explicit = positionals.map(Number)
 
   const local = localPrs(root).all
   let open: Set<number> | null = null

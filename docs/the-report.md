@@ -2,7 +2,7 @@
 
 > **Audience:** the reviewer, before acting on a report. It explains the verdict line, what each finding category asks of you, and every section the report can have.
 
-**`report.md`** is the one file a review leaves behind, in `.review/pr-<N>/`. It's about a screen long and stands on its own: it never points at the stage files the review deletes at the end. The agent prints it in full as its last message.
+**`report.md`** is the one file a review leaves behind for you, in its run's folder, `.review/pr-<N>/runs/<seq>/`. It's about a screen long and stands on its own: it never points at the stage files the review deletes at the end. The agent prints it in full as its last message.
 
 ## The header
 
@@ -54,15 +54,15 @@ Code locations in "How it's built" and in findings are GitHub links pinned to th
 
 ## How the report is checked
 
-Before finishing, the agent runs `reviewkit check-report <N>` and fixes the report until it passes. The check fails when:
+Before finishing, the agent runs `reviewkit check-report <run>` and fixes the report until it passes. The check fails when:
 - the verdict line, "What this PR does" or "How it's built" is missing, or template placeholders are left;
 - a code location isn't a GitHub link pinned to a commit, with the matching `path:line` as its label;
 - a Blocker or Should fix is missing one of its four fields;
 - the report points at a file the review deletes, or at a plan case ID;
 - the removed-behaviour count disagrees with what the explainer found, or there are gaps but no Blocker or Should fix;
-- with `--final`, the hand-off is still pending, or the draft was written for an earlier head.
+- with `--final`, the hand-off is still pending.
 
-A draft that passes is tied to the head the workspace was built at. If `reviewkit context <N>` runs again for new commits, the old report no longer matches: the finish starts with `check-report <N> --head`, which stops before anything is filed or posted, `--final` refuses it, and the trim doesn't save it as the new head's completed review, so a later `--since-last` can't skip those commits.
+A report can't be confused with another head's. It lives in its own run's folder, and a run has one head, so a rerun for new commits writes a new report next to the old one instead of over it.
 
 It checks the shape, not whether the evidence is convincing. That part is still your call.
 
@@ -81,7 +81,7 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 
 ## What a review costs
 
-`reviewkit usage <N>` shows what the latest review of a PR used, per stage and model:
+`reviewkit usage <run>` shows what a review run used, per stage and model (`reviewkit usage <N>` takes the PR's newest run):
 
 ```
 stage    model              calls  input  cached  output
@@ -93,7 +93,7 @@ total                          10   815k     94%      2k
 ```
 
 - **Read from the agent's own logs.** Claude Code (`~/.claude/projects/`, or `$CLAUDE_CONFIG_DIR`) and Codex (`~/.codex/sessions/`, or `$CODEX_HOME`) already record every model call with its token counts. Nothing is recorded during the review, so measuring costs it no extra turns.
-- **What counts.** Everything from the prompt that started the latest `reviewkit context <N>`: the main session, its subagents, and a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt. Another chat that only mentions the PR, such as one running `reviewkit usage <N>`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup <N>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
+- **What counts.** Everything from the prompt that started the latest `reviewkit run start <N>` (`reviewkit context <N>` in logs from before review runs): the main session, its subagents, and a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt. Another chat that only mentions the PR, such as one running `reviewkit usage <N>`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup --trim <run>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
 - **Input** is everything the model read, cache included. **Cached** is the share read from the prompt cache, which costs about a tenth of fresh input. A low share usually means a long pause between turns, after which the whole context is sent again.
 - **Stages are approximate.** A call counts toward the stage whose instructions the agent last opened. Work before the first stage, such as fetching the PR, is `setup`.
 - `--line` prints the report's footer line; `--json` prints everything.

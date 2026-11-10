@@ -21,26 +21,44 @@ const flag = { type: 'boolean' } as const
 const value = { type: 'string' } as const
 
 export const COMMANDS: Record<string, Command> = {
-  context: {
-    usage: 'context <pr> [--quick|--deep] [--since-last]',
-    summary: 'build .review/pr-<pr>/ and estimate input',
-    options: { quick: flag, deep: flag, 'since-last': flag },
-    load: () => import('./context'),
+  run: {
+    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace]',
+    summary: "start a review run: build its workspace, estimate input",
+    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag },
+    load: () => import('./run-start'),
+  },
+  next: {
+    usage: 'next <run> [--json]',
+    summary: 'the stages that can begin now, or "done"',
+    options: { json: flag },
+    load: async () => ({ main: (await import('./stage')).next }),
+  },
+  stage: {
+    usage: 'stage begin|done|fail <run> <stage> | stage skip <run> <stage>… --reason <why>',
+    summary: 'move a run through its stages; refuses steps out of order',
+    options: { reason: value },
+    load: () => import('./stage'),
+  },
+  status: {
+    usage: 'status <pr|run> [--json]',
+    summary: "a PR's runs and their stages: done, stale, failed",
+    options: { json: flag },
+    load: async () => ({ main: (await import('./stage')).status }),
   },
   'revert-check': {
-    usage: 'revert-check <pr> | --base <rev> --head <rev> [--keep] [--database-url <url>]',
+    usage: 'revert-check <run> | --base <rev> --head <rev> [--keep] [--database-url <url>]',
     summary: "do the PR's tests fail with its source reverted?",
     options: { base: value, head: value, keep: flag, 'database-url': value },
     load: () => import('./revert-check'),
   },
   'check-report': {
-    usage: 'check-report <pr> [--final|--trivial|--head]',
-    summary: 'validate .review/pr-<pr>/report.md',
-    options: { final: flag, trivial: flag, head: flag },
+    usage: 'check-report <run> [--final|--trivial]',
+    summary: "validate the run's report.md",
+    options: { final: flag, trivial: flag },
     load: () => import('./check-report'),
   },
   cleanup: {
-    usage: 'cleanup [<pr>…] [--trim [--keep-review|--keep-audit [--keep-execute]]] [--all] [--dry-run]',
+    usage: 'cleanup [<pr>…] [--all] [--dry-run] | cleanup --trim <run> [--keep-review|--keep-audit [--keep-execute]] [--dry-run]',
     summary: 'remove review workspaces',
     options: { all: flag, trim: flag, 'keep-audit': flag, 'keep-execute': flag, 'keep-review': flag, 'dry-run': flag },
     load: () => import('./cleanup'),
@@ -63,15 +81,10 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./check-config'),
   },
   usage: {
-    usage: 'usage <pr> [--line|--json] [--record]',
+    usage: 'usage <run|pr> [--line|--json] [--record]',
     summary: 'tokens a review used, per stage and model',
     options: { line: flag, json: flag, record: flag },
     load: () => import('./usage'),
-  },
-  stage: {
-    usage: 'stage <pr> <stage>',
-    summary: 'mark a stage start for usage',
-    load: () => import('./stage'),
   },
   root: {
     usage: 'root',
@@ -101,6 +114,11 @@ export function parseCommand(command: Command, argv: string[]): Args {
 }
 
 async function run(argv: string[]): Promise<void> {
+  const [major, minor] = process.versions.node.split('.').map(Number)
+  if (major < 22 || (major === 22 && minor < 13)) {
+    console.error(`reviewkit needs Node 22.13 or newer, for node:sqlite (found ${process.version})`)
+    process.exit(2)
+  }
   const [name, ...rest] = argv
   if (name === undefined || name === 'help' || name === '-h' || name === '--help') {
     const about = rest[0] !== undefined && Object.hasOwn(COMMANDS, rest[0]) ? COMMANDS[rest[0]] : undefined

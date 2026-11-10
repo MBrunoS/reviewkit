@@ -176,71 +176,6 @@ var init_paths = __esm({
   }
 });
 
-// scripts/review/history.ts
-import { readFileSync as readFileSync2, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
-import { join as join2 } from "node:path";
-function readJson(path) {
-  try {
-    return JSON.parse(readFileSync2(path, "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT" || error instanceof SyntaxError) return void 0;
-    throw error;
-  }
-}
-function writeJson(path, data) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, JSON.stringify(data, null, 2) + "\n");
-  renameSync(temporary, path);
-}
-function bindReport(ws) {
-  const head = readJson(join2(ws, "meta.json"))?.head;
-  if (!head) return null;
-  const bound = readJson(join2(ws, REPORT_HEAD));
-  const sha256 = reportHash(ws);
-  if (bound?.head && bound.head !== head && bound.sha256 && bound.sha256 === sha256) {
-    return `report.md is unchanged since it was drafted for ${bound.head.slice(0, 12)}; the workspace is now at ${head.slice(0, 12)}. Review this head instead of re-checking the old report`;
-  }
-  writeJson(join2(ws, REPORT_HEAD), { head, sha256 });
-  return null;
-}
-function reportHeadProblem(ws) {
-  const head = readJson(join2(ws, "meta.json"))?.head;
-  if (!head) return null;
-  const bound = readJson(join2(ws, REPORT_HEAD))?.head;
-  if (bound === head) return null;
-  return bound ? `report.md was drafted for ${bound.slice(0, 12)}, but the workspace is now at ${head.slice(0, 12)} (reviewkit context ran again). Review this head again instead of finishing the old report` : `report.md was never checked as a draft at ${head.slice(0, 12)}, so it may be left from an earlier head. Review this head again instead of finishing the old report`;
-}
-function usageHistory(reviewDir, except) {
-  let entries;
-  try {
-    entries = readdirSync(reviewDir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  return entries.flatMap((entry) => {
-    if (!entry.isDirectory() || !/^pr-\d+$/.test(entry.name) || entry.name === `pr-${except}`) return [];
-    const sample = readJson(join2(reviewDir, entry.name, REVIEW_SNAPSHOT))?.usage;
-    return sample && sample.diffBytes >= 0 && sample.inputTokens > 0 ? [sample] : [];
-  });
-}
-var REVIEW_SNAPSHOT, CURRENT_USAGE, REPORT_HEAD, reportHash;
-var init_history = __esm({
-  "scripts/review/history.ts"() {
-    "use strict";
-    REVIEW_SNAPSHOT = "last-review.json";
-    CURRENT_USAGE = "usage-current.json";
-    REPORT_HEAD = "report-head.json";
-    reportHash = (ws) => {
-      try {
-        return createHash("sha256").update(readFileSync2(join2(ws, "report.md"))).digest("hex");
-      } catch {
-        return void 0;
-      }
-    };
-  }
-});
-
 // scripts/review/args.ts
 function usageError(message) {
   console.error(message);
@@ -249,6 +184,289 @@ function usageError(message) {
 var init_args = __esm({
   "scripts/review/args.ts"() {
     "use strict";
+  }
+});
+
+// scripts/review/runs.ts
+function refusal(run2, stages, action, stage) {
+  if (run2 === "finished") return "this run is finished. Start a new run to review again";
+  if (run2 === "abandoned") return "this run was replaced by a newer one. Use the run that replaced it";
+  const state = (s) => stages.find((row) => row.stage === s)?.state;
+  const current = state(stage) ?? "pending";
+  switch (action) {
+    case "begin": {
+      if (current === "running") return `${stage} is already running`;
+      if (current === "done") return `${stage} is already done. Start a new run to redo it`;
+      if (current === "skipped") return `${stage} was skipped in this run`;
+      const missing = PREREQUISITES[stage].filter((s) => !satisfied(state(s)));
+      return missing.length ? `${stage} needs ${missing.join(", ")} done or skipped first` : null;
+    }
+    case "done":
+    case "fail":
+      return current === "running" ? null : `${stage} is ${current}, not running. Run \`reviewkit stage begin\` first`;
+    case "skip":
+      if (REQUIRED.includes(stage)) return `${stage} can't be skipped`;
+      return current === "pending" || current === "failed" || current === "skipped" ? null : `${stage} is ${current}; only a pending or failed stage can be skipped`;
+  }
+}
+function nextStages(run2, stages) {
+  const state = (s) => stages.find((row) => row.stage === s)?.state ?? "pending";
+  const done = STAGES.every((s) => satisfied(state(s)));
+  if (run2 !== "active") return { ready: [], running: [], done };
+  return {
+    ready: STAGES.filter((s) => refusal(run2, stages, "begin", s) === null),
+    running: STAGES.filter((s) => state(s) === "running"),
+    done
+  };
+}
+function parseRunId(id) {
+  const m = /^([1-9]\d*)-([1-9]\d*)$/.exec(id);
+  return m ? { pr: Number(m[1]), seq: Number(m[2]) } : null;
+}
+function plannedSkips(level, settings) {
+  const skips = {};
+  for (const stage of ["nearby", "execute", "handoff"]) {
+    const s = settings[stage];
+    if (!s.run) skips[stage] = s.reason ?? "turned off";
+    else if (level === "quick" && stage !== "handoff") skips[stage] = "Quick";
+  }
+  return skips;
+}
+var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, satisfied, AFTER, runId, workspaceOf;
+var init_runs = __esm({
+  "scripts/review/runs.ts"() {
+    "use strict";
+    STAGES = ["plan", "explain", "audit", "execute", "nearby", "report", "handoff", "finish"];
+    PREREQUISITES = {
+      plan: [],
+      explain: [],
+      audit: ["plan"],
+      execute: ["audit"],
+      nearby: ["audit", "execute"],
+      report: ["plan", "explain", "audit", "execute", "nearby"],
+      handoff: ["report"],
+      finish: ["report", "handoff"]
+    };
+    OUTPUT = {
+      plan: "plan.md",
+      explain: "explain.md",
+      audit: "audit.md",
+      execute: "execute.md",
+      nearby: "nearby.md",
+      report: "report.md"
+    };
+    REQUIRED = ["plan", "report", "finish"];
+    isStage = (name) => STAGES.includes(name);
+    satisfied = (s) => s === "done" || s === "skipped";
+    AFTER = { begin: "running", done: "done", fail: "failed", skip: "skipped" };
+    runId = (pr, seq) => `${pr}-${seq}`;
+    workspaceOf = (pr, seq) => `.review/pr-${pr}/runs/${seq}`;
+  }
+});
+
+// scripts/review/state.ts
+import { createHash } from "node:crypto";
+import { execFileSync as execFileSync2 } from "node:child_process";
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "node:fs";
+import { dirname, join as join2 } from "node:path";
+function dbPath(root) {
+  if (process.env.REVIEWKIT_STATE_DB) return process.env.REVIEWKIT_STATE_DB;
+  const common = execFileSync2("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: root, encoding: "utf8" }).trim();
+  return join2(common, "reviewkit", "state.db");
+}
+function openDb(path) {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  mkdirSync2(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  const { user_version: version } = db.prepare("PRAGMA user_version").get();
+  if (version === 0) {
+    transaction(db, () => {
+      const again = db.prepare("PRAGMA user_version").get().user_version;
+      if (again === 0) db.exec(`${SCHEMA}
+PRAGMA user_version = ${SCHEMA_VERSION};`);
+    });
+  } else if (version > SCHEMA_VERSION) {
+    throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`);
+  }
+  return db;
+}
+function transaction(db, fn) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+function getRun(db, id) {
+  const row = db.prepare("SELECT * FROM runs WHERE id = ?").get(id);
+  return row && toRun(row);
+}
+function runsOf(db, pr) {
+  return db.prepare("SELECT * FROM runs WHERE pr = ? ORDER BY seq DESC").all(pr).map(toRun);
+}
+function stagesOf(db, id) {
+  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at FROM stages WHERE run = ?").all(id);
+  return STAGES.map((stage) => {
+    const r = rows.find((row) => row.stage === stage);
+    return { stage, state: r?.state ?? "pending", reason: r?.reason ?? null, startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null };
+  });
+}
+function startRun(db, start, opts = {}) {
+  return transaction(db, () => {
+    const active = db.prepare("SELECT * FROM runs WHERE pr = ? AND base = ? AND head = ? AND state = 'active'").get(start.pr, start.base, start.head);
+    if (active && !opts.replace) return { active: toRun(active) };
+    if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ?").run(now(), active.id);
+    const { seq } = db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM runs WHERE pr = ?").get(start.pr);
+    const id = runId(start.pr, seq);
+    db.prepare(
+      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)"
+    ).run(id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now());
+    for (const [stage, reason] of Object.entries(start.skip)) {
+      db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(id, stage, reason ?? null, now());
+    }
+    return { started: getRun(db, id) };
+  });
+}
+function abandonRun(db, id) {
+  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ? AND state = 'active'").run(now(), id);
+}
+function stageStep(db, id, action, stage, reason) {
+  return transaction(db, () => {
+    const run2 = getRun(db, id);
+    if (!run2) throw new Refused(`no run ${id}. \`reviewkit status <pr>\` lists a PR's runs`);
+    const stages = stagesOf(db, id);
+    const why = refusal(run2.state, stages, action, stage);
+    if (why) throw new Refused(why);
+    if (action === "skip" && stages.find((s) => s.stage === stage)?.state === "skipped") return run2;
+    const state = AFTER[action];
+    const at = now();
+    db.prepare(
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
+         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at`
+    ).run(id, stage, state, reason ?? null, action === "begin" ? at : null, action === "begin" ? null : at);
+    if (action === "done" && stage === "finish") {
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ?").run(at, id);
+    }
+    return getRun(db, id);
+  });
+}
+function recordArtifacts(db, run2, files) {
+  const ws = join2(run2.root, run2.workspace);
+  for (const file of files) {
+    const path = join2(ws, file);
+    if (!existsSync2(path)) continue;
+    db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256").run(
+      run2.id,
+      file,
+      sha256(path)
+    );
+  }
+}
+function lastFinished(db, pr) {
+  const row = db.prepare("SELECT * FROM runs WHERE pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(pr);
+  return row && toRun(row);
+}
+function recordUsage(db, id, sample) {
+  db.prepare(
+    "INSERT INTO usage (run, level, diff_bytes, input_tokens) VALUES (?, ?, ?, ?) ON CONFLICT (run) DO UPDATE SET level = excluded.level, diff_bytes = excluded.diff_bytes, input_tokens = excluded.input_tokens"
+  ).run(id, sample.level, sample.diffBytes, sample.inputTokens);
+}
+function usageOf(db, id) {
+  const row = db.prepare("SELECT level, diff_bytes, input_tokens FROM usage WHERE run = ?").get(id);
+  return row && { level: row.level, diffBytes: row.diff_bytes, inputTokens: row.input_tokens };
+}
+function usageHistory(db, except) {
+  const rows = db.prepare(
+    `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.id = u.run
+       WHERE r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
+         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.id WHERE r2.pr = r.pr AND r2.state = 'finished')`
+  ).all(except ?? null);
+  return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
+}
+function deletePrs(db, root, prs) {
+  if (!prs.length) return 0;
+  return transaction(db, () => {
+    let n = 0;
+    for (const pr of prs) n += Number(db.prepare("DELETE FROM runs WHERE pr = ? AND root = ?").run(pr, root).changes);
+    return n;
+  });
+}
+function recordedPrs(db, root) {
+  return db.prepare("SELECT DISTINCT pr FROM runs WHERE root = ? ORDER BY pr").all(root).map((r) => r.pr);
+}
+var SCHEMA_VERSION, SCHEMA, now, toRun, Refused, sha256, workspaceFrom;
+var init_state = __esm({
+  "scripts/review/state.ts"() {
+    "use strict";
+    init_runs();
+    SCHEMA_VERSION = 1;
+    SCHEMA = `
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY,
+  pr INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  root TEXT NOT NULL,
+  base TEXT NOT NULL,
+  merge_base TEXT NOT NULL,
+  head TEXT NOT NULL,
+  level TEXT NOT NULL,
+  incremental INTEGER NOT NULL,
+  previous TEXT,
+  state TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  UNIQUE (pr, seq)
+);
+CREATE UNIQUE INDEX one_active_run ON runs (pr, base, head) WHERE state = 'active';
+CREATE TABLE stages (
+  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  state TEXT NOT NULL,
+  reason TEXT,
+  started_at TEXT,
+  ended_at TEXT,
+  PRIMARY KEY (run, stage)
+);
+CREATE TABLE artifacts (
+  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  PRIMARY KEY (run, path)
+);
+CREATE TABLE usage (
+  run TEXT PRIMARY KEY REFERENCES runs (id) ON DELETE CASCADE,
+  level TEXT NOT NULL,
+  diff_bytes INTEGER NOT NULL,
+  input_tokens INTEGER NOT NULL
+);
+`;
+    now = () => (/* @__PURE__ */ new Date()).toISOString();
+    toRun = (r) => ({
+      id: r.id,
+      pr: r.pr,
+      seq: r.seq,
+      root: r.root,
+      base: r.base,
+      mergeBase: r.merge_base,
+      head: r.head,
+      level: r.level,
+      incremental: r.incremental === 1,
+      previous: r.previous,
+      state: r.state,
+      createdAt: r.created_at,
+      finishedAt: r.finished_at,
+      workspace: workspaceOf(r.pr, r.seq)
+    });
+    Refused = class extends Error {
+    };
+    sha256 = (path) => createHash("sha256").update(readFileSync2(path)).digest("hex");
+    workspaceFrom = (run2, root) => run2.root === root ? run2.workspace : join2(run2.root, run2.workspace);
   }
 });
 
@@ -264,11 +482,11 @@ __export(cleanup_exports, {
   selectPrs: () => selectPrs,
   stopApp: () => stopApp,
   stopPids: () => stopPids,
-  trimPr: () => trimPr,
+  trimRun: () => trimRun,
   unfiledDrafts: () => unfiledDrafts
 });
-import { execFileSync as execFileSync2, spawnSync } from "node:child_process";
-import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, rmSync, statSync } from "node:fs";
+import { execFileSync as execFileSync3, spawnSync } from "node:child_process";
+import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync3, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join3 } from "node:path";
 function unfiledDrafts(drafts) {
@@ -292,11 +510,11 @@ function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
   };
   const listed = git(["worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)).filter((p) => ours(p.slice(p.lastIndexOf("/") + 1)) && stale(p));
   for (const p of listed) {
-    if (existsSync2(p)) git(["worktree", "remove", "--force", p]);
+    if (existsSync3(p)) git(["worktree", "remove", "--force", p]);
     removed++;
   }
   git(["worktree", "prune"]);
-  for (const name of existsSync2(tmpdir()) ? readdirSync2(tmpdir()) : []) {
+  for (const name of existsSync3(tmpdir()) ? readdirSync(tmpdir()) : []) {
     if (!ours(name) || !stale(join3(tmpdir(), name))) continue;
     rmSync(join3(tmpdir(), name), { recursive: true, force: true });
     if (!listed.some((p) => p.endsWith(name))) removed++;
@@ -306,19 +524,25 @@ function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
 }
 function localPrs(root) {
   const reviewDir = join3(root, ".review");
-  const workspaces = existsSync2(reviewDir) ? readdirSync2(reviewDir).flatMap((d) => /^pr-\d+$/.test(d) ? [Number(d.slice(3))] : []) : [];
+  const workspaces = existsSync3(reviewDir) ? readdirSync(reviewDir).flatMap((d) => /^pr-\d+$/.test(d) ? [Number(d.slice(3))] : []) : [];
   const refs = git(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").flatMap((r) => /^refs\/review\/pr-\d+$/.test(r) ? [Number(r.slice("refs/review/pr-".length))] : []);
-  return { refs, all: [.../* @__PURE__ */ new Set([...workspaces, ...refs])].sort((a, b) => a - b) };
+  const recorded = recordedPrs(openDb(dbPath(root)), root);
+  return { refs, all: [.../* @__PURE__ */ new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) };
+}
+function runFolders(root, n) {
+  const pr = join3(root, ".review", `pr-${n}`);
+  const runs = join3(pr, "runs");
+  return [pr, ...existsSync3(runs) ? readdirSync(runs).map((d) => join3(runs, d)) : []];
 }
 function draftsIn(ws) {
   const dir = join3(ws, "issues");
-  if (!existsSync2(dir)) return {};
+  if (!existsSync3(dir)) return {};
   return Object.fromEntries(
-    readdirSync2(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync3(join3(dir, f), "utf8")])
+    readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync3(join3(dir, f), "utf8")])
   );
 }
 function stopPids(file, log = console.log) {
-  if (!existsSync2(file)) return;
+  if (!existsSync3(file)) return;
   const pids = readFileSync3(file, "utf8").split("\n").map(Number).filter((p) => Number.isInteger(p) && p > 0);
   for (const pid of pids) {
     for (const target of [-pid, pid]) {
@@ -333,69 +557,54 @@ function stopPids(file, log = console.log) {
   rmSync(file, { force: true });
 }
 function stopApp(root, n, log = console.log) {
-  stopPids(join3(root, ".review", `pr-${n}`, "app.pids"), log);
+  for (const folder of runFolders(root, n)) stopPids(join3(folder, "app.pids"), log);
   const wt = join3(tmpdir(), `${APP_WORKTREE_PREFIX}${n}`);
-  if (!existsSync2(wt)) return;
+  if (!existsSync3(wt)) return;
   spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
   rmSync(wt, { recursive: true, force: true });
 }
 function removePr(root, n, log = console.log) {
   const ws = join3(root, ".review", `pr-${n}`);
-  const hadRef = localPrs(root).refs.includes(n);
-  if (!existsSync2(ws) && !hadRef) return false;
-  const unfiled = existsSync2(ws) ? unfiledDrafts(draftsIn(ws)) : [];
+  const local = localPrs(root);
+  const hadRef = local.refs.includes(n);
+  if (!local.all.includes(n)) return false;
+  const unfiled = existsSync3(ws) ? runFolders(root, n).flatMap((f) => unfiledDrafts(draftsIn(f))) : [];
   stopApp(root, n, log);
   if (hadRef) deleteRef(root, n);
   rmSync(ws, { recursive: true, force: true });
+  deletePrs(openDb(dbPath(root)), root, [n]);
   log(`removed pr-${n}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(", ")})` : ""}`);
   return true;
 }
-function trimPr(root, n, log = console.log, opts = {}) {
-  const ws = join3(root, ".review", `pr-${n}`);
+function trimRun(root, id, log = console.log, opts = {}) {
+  const db = openDb(dbPath(root));
+  const run2 = getRun(db, id);
+  if (!run2) throw new Error(`no run ${id} in this repository`);
+  const ws = join3(run2.root, run2.workspace);
   const results = ["report.md", ...opts.keepAudit ? ["audit.md"] : [], ...opts.keepExecute ? ["execute.md"] : []];
+  const kept = [...results, ...opts.keepReview ? ["plan.md", "explain.md"] : []];
   if (opts.dryRun) {
-    log(`would trim pr-${n} to ${results.join(" / ")} + unfiled issue drafts and delete its review ref`);
+    log(`would trim run ${id} to ${kept.join(" / ")} + unfiled issue drafts`);
     return;
   }
-  if (!results.some((file) => existsSync2(join3(ws, file)))) {
-    throw new Error(`refusing to trim pr-${n}: no ${results.join(" or ")} at ${ws}`);
+  if (!results.some((file) => existsSync3(join3(ws, file)))) {
+    throw new Error(`refusing to trim run ${id}: no ${results.join(" or ")} at ${ws}`);
   }
-  const stale = opts.keepReview ? reportHeadProblem(ws) : null;
-  if (stale) log(`not saving pr-${n} as a completed review: ${stale}. The next --since-last reviews from the merge base`);
-  const snapshot = opts.keepReview && !stale ? completedReview(ws) : void 0;
-  stopApp(root, n, log);
-  deleteRef(root, n);
-  if (snapshot) writeJson(join3(ws, REVIEW_SNAPSHOT), snapshot);
-  if (existsSync2(ws)) {
-    const unfiled = new Set(unfiledDrafts(draftsIn(ws)));
-    for (const entry of readdirSync2(ws)) {
-      if (results.includes(entry) || entry === REVIEW_SNAPSHOT) continue;
-      if (entry === "issues" && unfiled.size) {
-        for (const f of readdirSync2(join3(ws, "issues"))) {
-          if (!unfiled.has(f)) rmSync(join3(ws, "issues", f), { recursive: true, force: true });
-        }
-        continue;
+  const othersActive = runsOf(db, run2.pr).some((r) => r.id !== id && r.state === "active");
+  stopApp(run2.root, run2.pr, log);
+  if (!othersActive && localPrs(run2.root).refs.includes(run2.pr)) deleteRef(run2.root, run2.pr);
+  const unfiled = new Set(unfiledDrafts(draftsIn(ws)));
+  for (const entry of existsSync3(ws) ? readdirSync(ws) : []) {
+    if (kept.includes(entry)) continue;
+    if (entry === "issues" && unfiled.size) {
+      for (const f of readdirSync(join3(ws, "issues"))) {
+        if (!unfiled.has(f)) rmSync(join3(ws, "issues", f), { recursive: true, force: true });
       }
-      rmSync(join3(ws, entry), { recursive: true, force: true });
+      continue;
     }
+    rmSync(join3(ws, entry), { recursive: true, force: true });
   }
-  if (existsSync2(join3(ws, REVIEW_SNAPSHOT))) results.push(REVIEW_SNAPSHOT);
-  log(`trimmed pr-${n} to ${results.filter((file) => existsSync2(join3(ws, file))).join(" + ")}${existsSync2(join3(ws, "issues")) ? " + unfiled issue drafts" : ""}`);
-}
-function completedReview(ws) {
-  const meta = readJson(join3(ws, "meta.json"));
-  const report = join3(ws, "report.md");
-  const plan = join3(ws, "plan.md");
-  if (!meta || !existsSync2(report) || !existsSync2(plan)) return void 0;
-  const explanation = join3(ws, "explain.md");
-  return {
-    base: meta.mergeBase ?? meta.base,
-    head: meta.head,
-    plan: readFileSync3(plan, "utf8"),
-    explanation: existsSync2(explanation) ? readFileSync3(explanation, "utf8") : "",
-    report: readFileSync3(report, "utf8"),
-    usage: readJson(join3(ws, CURRENT_USAGE)) ?? readJson(join3(ws, REVIEW_SNAPSHOT))?.usage
-  };
+  log(`trimmed run ${id} to ${kept.filter((file) => existsSync3(join3(ws, file))).join(" + ")}${existsSync3(join3(ws, "issues")) ? " + unfiled issue drafts" : ""}`);
 }
 function openPrs(root, log) {
   const r = spawnSync("gh", ["pr", "list", "--state", "open", "--limit", "1000", "--json", "number", "--jq", ".[].number"], {
@@ -424,18 +633,17 @@ function main({ positionals, values }) {
   const keepExecute = values["keep-execute"] === true;
   const keepReview = values["keep-review"] === true;
   const dryRun = values["dry-run"] === true;
+  const root = git(["rev-parse", "--show-toplevel"]);
+  if (trim) {
+    const notRun = positionals.find((a) => !parseRunId(a));
+    if (!positionals.length || notRun !== void 0) usageError(`reviewkit cleanup --trim needs run ids, like 42-1${notRun ? `; not a run id: ${notRun}` : ""}`);
+    for (const id of positionals) trimRun(root, id, console.log, { dryRun, keepAudit, keepExecute, keepReview });
+    process.exit(0);
+  }
+  if (keepAudit || keepExecute || keepReview) usageError("reviewkit cleanup: --keep-* only go with --trim");
   const notPr = positionals.find((a) => !/^\d+$/.test(a));
   if (notPr !== void 0) usageError(`reviewkit cleanup: not a PR number: ${notPr}`);
   const explicit = positionals.map(Number);
-  const root = git(["rev-parse", "--show-toplevel"]);
-  if (trim) {
-    if (!explicit.length) {
-      console.error("--trim needs PR numbers");
-      process.exit(2);
-    }
-    for (const n of explicit) trimPr(root, n, console.log, { dryRun, keepAudit, keepExecute, keepReview });
-    process.exit(0);
-  }
   const local = localPrs(root).all;
   let open = null;
   if (!explicit.length && !all && local.length) {
@@ -454,11 +662,12 @@ var REVERT_WORKTREE_PREFIX, APP_WORKTREE_PREFIX, git, deleteRef;
 var init_cleanup = __esm({
   "scripts/review/cleanup.ts"() {
     "use strict";
-    init_history();
     init_args();
+    init_runs();
+    init_state();
     REVERT_WORKTREE_PREFIX = "reviewkit-revert-";
     APP_WORKTREE_PREFIX = "reviewkit-app-";
-    git = (args, root) => execFileSync2("git", args, { cwd: root, encoding: "utf8" }).trim();
+    git = (args, root) => execFileSync3("git", args, { cwd: root, encoding: "utf8" }).trim();
     deleteRef = (root, n) => git(["update-ref", "-d", `refs/review/pr-${n}`], root);
   }
 });
@@ -677,30 +886,98 @@ var init_depth = __esm({
   }
 });
 
-// scripts/review/context.ts
-var context_exports = {};
-__export(context_exports, {
-  main: () => main2
+// scripts/review/settings.ts
+var settings_exports = {};
+__export(settings_exports, {
+  DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
+  configDir: () => configDir,
+  effectiveStages: () => effectiveStages,
+  loadSettings: () => loadSettings,
+  main: () => main2,
+  mergeSettings: () => mergeSettings,
+  settingsPath: () => settingsPath
 });
-import { execFileSync as execFileSync3, spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync4, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
+import { homedir } from "node:os";
 import { join as join4 } from "node:path";
-function main2({ positionals, values }) {
-  const [pr] = positionals;
+import { execFileSync as execFileSync4 } from "node:child_process";
+function configDir(env = process.env) {
+  if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
+  return join4(env.XDG_CONFIG_HOME || join4(homedir(), ".config"), "reviewkit");
+}
+function mergeSettings(partial) {
+  return {
+    subagents: partial.subagents ?? DEFAULT_SETTINGS.subagents,
+    stages: { ...DEFAULT_SETTINGS.stages, ...partial.stages }
+  };
+}
+function loadSettings(env = process.env) {
+  const file = settingsPath(env);
+  if (!existsSync4(file)) return DEFAULT_SETTINGS;
+  try {
+    return mergeSettings(JSON.parse(readFileSync4(file, "utf8")));
+  } catch (e) {
+    throw new Error(`${file} is not valid JSON: ${e.message}`);
+  }
+}
+function effectiveStages(settings, projectRunsApp2) {
+  const off = "turned off in your reviewkit settings";
+  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
+  return {
+    subagents: settings.subagents,
+    nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
+    revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
+    execute: appOnly(settings.stages.execute),
+    handoff: appOnly(settings.stages.handoff)
+  };
+}
+function main2() {
+  let root;
+  try {
+    root = execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    root = void 0;
+  }
+  console.log(JSON.stringify({ settingsFile: settingsPath(), ...effectiveStages(loadSettings(), root ? projectRunsApp(root) : false) }, null, 2));
+}
+var DEFAULT_SETTINGS, settingsPath;
+var init_settings = __esm({
+  "scripts/review/settings.ts"() {
+    "use strict";
+    init_config();
+    DEFAULT_SETTINGS = {
+      subagents: true,
+      stages: { nearby: true, revertCheck: true, execute: true, handoff: true }
+    };
+    settingsPath = (env = process.env) => join4(configDir(env), "settings.json");
+  }
+});
+
+// scripts/review/run-start.ts
+var run_start_exports = {};
+__export(run_start_exports, {
+  main: () => main3
+});
+import { execFileSync as execFileSync5, spawnSync as spawnSync2 } from "node:child_process";
+import { existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync5, writeFileSync } from "node:fs";
+import { join as join5 } from "node:path";
+function main3({ positionals, values }) {
+  const [sub, pr] = positionals;
   const quick = values.quick === true;
   const deep = values.deep === true;
   const sinceLast = values["since-last"] === true;
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || quick && deep) {
-    console.error("usage: reviewkit context <pr-number> [--quick | --deep] [--since-last]");
+  const join_ = values.join === true;
+  const replace = values.replace === true;
+  if (sub !== "start" || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || quick && deep || join_ && replace) {
+    console.error("usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace]");
     process.exit(2);
   }
   const root = sh("git", ["rev-parse", "--show-toplevel"]);
-  const outDir = join4(root, ".review", `pr-${pr}`);
   const cfg = loadConfig(root);
+  const db = openDb(dbPath(root));
   ensureReviewDirExcluded(root);
   pruneRevertWorktrees();
   removeClosedPrs(root, Number(pr));
-  mkdirSync2(outDir, { recursive: true });
   const view = JSON.parse(
     sh("gh", [
       "pr",
@@ -725,17 +1002,17 @@ function main2({ positionals, values }) {
     sh("git", ["fetch", "--quiet", "origin", baseBranch]);
   }
   const mergeBase = sh("git", ["merge-base", `origin/${baseBranch}`, head]);
-  const previous = sinceLast ? readJson(join4(outDir, REVIEW_SNAPSHOT)) : void 0;
-  const incremental = Boolean(previous && previous.base === mergeBase && /^[0-9a-f]{40,64}$/.test(previous.head) && isAncestor(previous.head, head));
+  const last = sinceLast ? lastFinished(db, Number(pr)) : void 0;
+  const previous = last && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : void 0;
+  const incremental = previous !== void 0;
   if (sinceLast && !incremental) {
     console.warn("No compatible completed review was found. Reviewing from the PR merge base.");
   }
-  if (incremental && previous.head === head) {
-    console.log(`PR #${pr} has no commits since the last completed review (${head}).`);
+  if (previous && previous.head === head) {
+    console.log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${previous.workspace}/report.md`);
     process.exit(0);
   }
-  const base = incremental ? previous.head : mergeBase;
-  rmSync2(join4(outDir, CURRENT_USAGE), { force: true });
+  const base = previous ? previous.head : mergeBase;
   const diff = (args) => sh("git", ["--literal-pathspecs", "diff", ...args]);
   const numstat = diff(["--no-renames", "--numstat", "-z", base, head]).split("\0").filter(Boolean).map((line) => {
     const [add2, del, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(line).slice(1);
@@ -746,164 +1023,205 @@ function main2({ positionals, values }) {
   const visible = numstat.filter((f) => f.kind === "source" || f.kind === "config" || f.kind === "docs");
   const sourceDiff = diffOf(visible.map((f) => f.path), "--find-renames=100%");
   const testsDiff = diffOf(byKind("test").map((f) => f.path), "--no-renames");
-  writeFileSync2(join4(outDir, "source.diff"), sourceDiff + "\n");
-  writeFileSync2(join4(outDir, "tests.diff"), testsDiff + "\n");
   const routedPaths = numstat.filter((f) => f.kind !== "generated").map((f) => f.path);
   const routingDiff = routedPaths.length ? diff(["--find-renames", "--ignore-all-space", "--unified=0", base, head, "--", ...routedPaths]) : "";
   const places = routingDiff.split(/^diff --git /m).slice(1).reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0);
-  const notes = join4(root, PROJECT_NOTES_PATH);
-  const risk = existsSync3(notes) ? riskPathRules(readFileSync4(notes, "utf8")) : { patterns: [], errors: [] };
+  const notes = join5(root, PROJECT_NOTES_PATH);
+  const risk = existsSync5(notes) ? riskPathRules(readFileSync5(notes, "utf8")) : { patterns: [], errors: [] };
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
   const patterns = risk.patterns;
   const depth = chooseDepth(places, routedPaths, patterns, quick ? "quick" : deep ? "deep" : void 0);
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff);
-  const history = usageHistory(join4(root, ".review"));
+  const history = usageHistory(db);
   const explainInline = inlineExplanation(depth.level, diffBytes);
   const estimate = estimateInput(depth.level, diffBytes, history);
   const quickEstimate = estimateInput("quick", diffBytes, history);
-  const fetchIssue = (n) => {
-    try {
-      return JSON.parse(sh("gh", ["issue", "view", String(n), "--json", "number,title,body"]));
-    } catch {
-      return null;
+  const started = startRun(
+    db,
+    {
+      pr: Number(pr),
+      root,
+      base,
+      mergeBase,
+      head,
+      level: depth.level,
+      incremental,
+      previous: previous?.id ?? null,
+      skip: plannedSkips(depth.level, effectiveStages(loadSettings(), projectRunsApp(root)))
+    },
+    { replace }
+  );
+  if ("active" in started) {
+    const active = started.active;
+    if (join_) {
+      console.log(`PR #${pr} \u2192 joined run ${active.id}, workspace ${active.workspace}`);
+      process.exit(0);
     }
-  };
-  const linked = view.closingIssuesReferences.map(({ number }) => number);
-  const issues = linked.flatMap((n) => {
-    const issue = fetchIssue(n);
-    return issue ? [`## Linked issue #${issue.number}: ${issue.title}
+    console.error(
+      `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). Pass --join to continue it in this session, or --replace if the session running it is gone`
+    );
+    process.exit(1);
+  }
+  const run2 = started.started;
+  const outDir = join5(root, run2.workspace);
+  try {
+    mkdirSync3(outDir, { recursive: true });
+    writeWorkspace();
+  } catch (error) {
+    abandonRun(db, run2.id);
+    throw error;
+  }
+  function writeWorkspace() {
+    writeFileSync(join5(outDir, "source.diff"), sourceDiff + "\n");
+    writeFileSync(join5(outDir, "tests.diff"), testsDiff + "\n");
+    const fetchIssue = (n) => {
+      try {
+        return JSON.parse(sh("gh", ["issue", "view", String(n), "--json", "number,title,body"]));
+      } catch {
+        return null;
+      }
+    };
+    const linked = view.closingIssuesReferences.map(({ number }) => number);
+    const issues = linked.flatMap((n) => {
+      const issue = fetchIssue(n);
+      return issue ? [`## Linked issue #${issue.number}: ${issue.title}
 
 ${issue.body || "_(no body)_"}`] : [];
-  });
-  if (linked.length === 0) {
-    for (const n of referencedIssueNumbers(view.title, view.headRefName, [view.number])) {
-      const issue = fetchIssue(n);
-      if (issue) {
-        issues.push(
-          `## Referenced issue #${issue.number}: ${issue.title}
+    });
+    if (linked.length === 0) {
+      for (const n of referencedIssueNumbers(view.title, view.headRefName, [view.number])) {
+        const issue = fetchIssue(n);
+        if (issue) {
+          issues.push(
+            `## Referenced issue #${issue.number}: ${issue.title}
 
 _Not closed by this PR \u2014 it may cover only part of this issue._
 
 ${issue.body || "_(no body)_"}`
-        );
+          );
+        }
       }
     }
-  }
-  const body = (view.body ?? "").replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
-  const trivialTicked = !incremental && !quick && depth.level !== "deep" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
-  const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
-  const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
-  const ticked = platformsTicked(body);
-  const missing = mobile === "both" ? ["ios", "android"].filter((p) => !ticked[p]) : mobile === "ios" || mobile === "android" ? ticked[mobile] ? [] : [mobile] : mobile === "either" && !ticked.ios && !ticked.android ? ["any device"] : [];
-  const preTemplate = !hasMobileSection(body);
-  const mobileLine = mobile === "none" ? "" : preTemplate ? `
+    const body = (view.body ?? "").replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
+    const trivialTicked = !incremental && !quick && depth.level !== "deep" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
+    const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
+    const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
+    const ticked = platformsTicked(body);
+    const missing = mobile === "both" ? ["ios", "android"].filter((p) => !ticked[p]) : mobile === "ios" || mobile === "android" ? ticked[mobile] ? [] : [mobile] : mobile === "either" && !ticked.ios && !ticked.android ? ["any device"] : [];
+    const preTemplate = !hasMobileSection(body);
+    const mobileLine = mobile === "none" ? "" : preTemplate ? `
 > **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}. The PR has no template Mobile section, so platform testing is **unknown**: look for device evidence in the description.` : `
 > **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}; author ticked ${[ticked.ios && "iOS", ticked.android && "Android"].filter(Boolean).join(" + ") || "nothing"}` + (missing.length ? `. **Not run on: ${missing.join(", ")}.**` : ".");
-  writeFileSync2(
-    join4(outDir, "intent.md"),
-    [
-      `# PR #${view.number}: ${view.title}`,
-      `${view.url} \u2014 by @${view.author.login}${view.isDraft ? " (draft)" : ""}`,
-      trivialConflicts.length ? `
+    writeFileSync(
+      join5(outDir, "intent.md"),
+      [
+        `# PR #${view.number}: ${view.title}`,
+        `${view.url} \u2014 by @${view.author.login}${view.isDraft ? " (draft)" : ""}`,
+        trivialConflicts.length ? `
 > **Marked trivial, but touches runtime code:** ${trivialConflicts.join(", ")}` : "",
-      mobileLine,
-      incremental ? `
+        mobileLine,
+        incremental ? `
 > Incremental review: changes since previously reviewed head \`${base}\`.` : "",
-      "\n## PR description\n",
-      body || "_(empty \u2014 no stated intent; say so in every report)_",
-      ...issues.length ? ["", ...issues] : ["\n_No linked issue._"]
-    ].join("\n") + "\n"
-  );
-  const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
-  writeFileSync2(
-    join4(outDir, "files.md"),
-    [
-      `# Changed files \u2014 PR #${pr}`,
-      `
+        "\n## PR description\n",
+        body || "_(empty \u2014 no stated intent; say so in every report)_",
+        ...issues.length ? ["", ...issues] : ["\n_No linked issue._"]
+      ].join("\n") + "\n"
+    );
+    const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
+    writeFileSync(
+      join5(outDir, "files.md"),
+      [
+        `# Changed files \u2014 PR #${pr}`,
+        `
 ## Source
 ${table(byKind("source"))}`,
-      `
+        `
 ## Config
 ${table(byKind("config"))}`,
-      `
+        `
 ## Docs
 ${table(byKind("docs"))}`,
-      `
+        `
 ## Generated (not shown in diffs)
 ${table(byKind("generated"))}`,
-      `
+        `
 ## Tests
 ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the planner must not read.`
-    ].join("\n") + "\n"
-  );
-  const parsedSource = parseDiff(sourceDiff);
-  const signals = extractSignals(parsedSource, cfg.signals);
-  const removed = removedBlocks(parsedSource);
-  const callersOf = (name, definedIn) => {
-    if (name.length < 4) return [];
-    try {
-      return sh("git", ["grep", "--null", "-l", "-w", "-F", "-e", name, head]).split("\0").map((l) => l.slice(head.length + 1)).filter((p) => p && p !== definedIn && classifyPath(p, cfg) === "source");
-    } catch {
-      return [];
-    }
-  };
-  const symbols = signals.changedSymbols.map((s) => ({ ...s, callers: callersOf(s.name, s.path) }));
-  const bullets = (xs) => xs.length ? xs.map((x) => `- ${x}`).join("\n") : "_none_";
-  writeFileSync2(
-    join4(outDir, "callers.md"),
-    [
-      "# Caller candidates at the PR head",
-      "Text matches in source files only. Check whether each match is a call.",
-      bullets(symbols.map((s) => {
-        const listed = s.callers.slice(0, 10).map((path) => `\`${path}\``).join(", ");
-        const more = s.callers.length > 10 ? ` (+${s.callers.length - 10} more)` : "";
-        return `\`${s.name}\` in \`${s.path}\`: ${listed || "no matches outside its file"}${more}`;
-      }))
-    ].join("\n") + "\n"
-  );
-  writeFileSync2(
-    join4(outDir, "signals.md"),
-    [
-      `# Signals from the diff: PR #${pr}`,
-      'Pulled by regex from source.diff. A miss means "no signal", not "proven absent".',
-      `
+      ].join("\n") + "\n"
+    );
+    const parsedSource = parseDiff(sourceDiff);
+    const signals = extractSignals(parsedSource, cfg.signals);
+    const removed = removedBlocks(parsedSource);
+    const callersOf = (name, definedIn) => {
+      if (name.length < 4) return [];
+      try {
+        return sh("git", ["grep", "--null", "-l", "-w", "-F", "-e", name, head]).split("\0").map((l) => l.slice(head.length + 1)).filter((p) => p && p !== definedIn && classifyPath(p, cfg) === "source");
+      } catch {
+        return [];
+      }
+    };
+    const symbols = signals.changedSymbols.map((s) => ({ ...s, callers: callersOf(s.name, s.path) }));
+    const bullets = (xs) => xs.length ? xs.map((x) => `- ${x}`).join("\n") : "_none_";
+    writeFileSync(
+      join5(outDir, "callers.md"),
+      [
+        "# Caller candidates at the PR head",
+        "Text matches in source files only. Check whether each match is a call.",
+        bullets(symbols.map((s) => {
+          const listed = s.callers.slice(0, 10).map((path) => `\`${path}\``).join(", ");
+          const more = s.callers.length > 10 ? ` (+${s.callers.length - 10} more)` : "";
+          return `\`${s.name}\` in \`${s.path}\`: ${listed || "no matches outside its file"}${more}`;
+        }))
+      ].join("\n") + "\n"
+    );
+    writeFileSync(
+      join5(outDir, "signals.md"),
+      [
+        `# Signals from the diff: PR #${pr}`,
+        'Pulled by regex from source.diff. A miss means "no signal", not "proven absent".',
+        `
 ## Env vars
 New: ${signals.envVarsAdded.join(", ") || "none"}
 No longer read: ${signals.envVarsRemoved.join(", ") || "none"}`,
-      ...signals.rules.map(
-        (r) => `
+        ...signals.rules.map(
+          (r) => `
 ## ${r.title}
 ${r.hits.length ? bullets(r.hits.slice(0, 20).map((h) => `\`${h}\``)) + (r.hits.length > 20 ? `
 - +${r.hits.length - 20} more` : "") : "_none_"}` + (r.warning ? `
 
 > ${r.warning}` : "")
-      ),
-      `
+        ),
+        `
 ## Removed export and route candidates
 ${bullets(removedSurfaces(parsedSource))}`,
-      `
+        `
 ## Removed behaviour (${removed.length} block(s), line numbers at the base)
 Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one (what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.
 ` + (removed.length ? removed.map((b) => {
-        const shown = b.lines.slice(0, 8).map((l) => `    ${l.trim()}`).join("\n");
-        const more = b.lines.length > 8 ? `
+          const shown = b.lines.slice(0, 8).map((l) => `    ${l.trim()}`).join("\n");
+          const more = b.lines.length > 8 ? `
     \u2026 +${b.lines.length - 8} more line(s)` : "";
-        const ctx = b.context ? ` in \`${b.context.trim().slice(0, 80)}\`` : "";
-        const moved = b.reappearsIn.length ? `
+          const ctx = b.context ? ` in \`${b.context.trim().slice(0, 80)}\`` : "";
+          const moved = b.reappearsIn.length ? `
   Reappears in: ${b.reappearsIn.slice(0, 5).map((w) => `\`${w}\``).join(", ")}` : "";
-        return `- \`${b.path}:${b.from}${b.to > b.from ? `-${b.to}` : ""}\`${ctx}${moved}
+          return `- \`${b.path}:${b.from}${b.to > b.from ? `-${b.to}` : ""}\`${ctx}${moved}
 ${shown}${more}`;
-      }).join("\n") : "_none_")
-    ].join("\n") + "\n"
-  );
-  writeFileSync2(
-    join4(outDir, "meta.json"),
-    JSON.stringify({ pr: Number(pr), base, head, headRef, mergeBase, incremental, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== "none" && preTemplate } }, null, 2) + "\n"
-  );
+        }).join("\n") : "_none_")
+      ].join("\n") + "\n"
+    );
+    writeFileSync(
+      join5(outDir, "meta.json"),
+      JSON.stringify({ run: run2.id, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== "none" && preTemplate } }, null, 2) + "\n"
+    );
+    recordArtifacts(db, run2, ["meta.json", "intent.md", "source.diff", "tests.diff", "files.md", "callers.md", "signals.md"]);
+  }
+  const skipped = stagesOf(db, run2.id).filter((st) => st.state === "skipped");
   const lines = (k) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0);
   console.log(
-    `PR #${pr} \u2192 ${outDir}
-  Review level: ${depth.level} (${depth.reason})
+    `PR #${pr} \u2192 run ${run2.id}, workspace ${run2.workspace}
+` + (previous ? `  Previous review: run ${previous.id}, workspace ${previous.workspace}
+` : "") + (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(", ")}
+` : "") + `  Review level: ${depth.level} (${depth.reason})
   Explanation: ${explainInline ? "inline" : "eligible for a background explainer"}
   Estimated input: ~${estimate.inputTokens.toLocaleString("en-US")} tokens${estimate.usual ? `, ${estimate.usual}` : ""} (${estimate.samples ? `${estimate.samples === 1 ? "provisional, " : ""}from ${estimate.samples} past review(s) at this level` : "rough guess: no past review at this level to compare"})
 ` + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
@@ -915,30 +1233,157 @@ ${shown}${more}`;
   );
 }
 var sh, isAncestor;
-var init_context = __esm({
-  "scripts/review/context.ts"() {
+var init_run_start = __esm({
+  "scripts/review/run-start.ts"() {
     "use strict";
     init_config();
     init_paths();
     init_cleanup();
     init_signals();
     init_depth();
-    init_history();
-    sh = (cmd, args, opts = {}) => execFileSync3(cmd, args, { encoding: "utf8", maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024 }).trim();
+    init_runs();
+    init_settings();
+    init_state();
+    sh = (cmd, args, opts = {}) => execFileSync5(cmd, args, { encoding: "utf8", maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024 }).trim();
     isAncestor = (ancestor, head) => spawnSync2("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
+  }
+});
+
+// scripts/review/stage.ts
+var stage_exports = {};
+__export(stage_exports, {
+  main: () => main4,
+  next: () => next,
+  openRun: () => openRun,
+  status: () => status
+});
+import { execFileSync as execFileSync6 } from "node:child_process";
+import { existsSync as existsSync6, statSync as statSync2 } from "node:fs";
+import { join as join6 } from "node:path";
+function openRun(id) {
+  if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1; \`reviewkit status <pr>\` lists them`);
+  const root = repoRoot();
+  const db = openDb(dbPath(root));
+  const run2 = getRun(db, id);
+  if (!run2) {
+    console.error(`reviewkit: no run ${id} in this repository. \`reviewkit status ${parseRunId(id).pr}\` lists that PR's runs`);
+    process.exit(1);
+  }
+  return { db, run: run2, root };
+}
+function refuse(why) {
+  console.error(`reviewkit stage refused: ${why}`);
+  process.exit(1);
+}
+function main4({ positionals, values }) {
+  const [action, id, ...names] = positionals;
+  const reason = typeof values.reason === "string" ? values.reason.trim() : void 0;
+  const usage = "usage: reviewkit stage begin|done|fail <run> <stage>, or reviewkit stage skip <run> <stage>\u2026 --reason <why>";
+  if (!ACTIONS.includes(action) || !id || !names.length) usageError(usage);
+  if (action !== "skip" && names.length !== 1) usageError(usage);
+  if (action === "skip" && !reason) usageError(`reviewkit stage skip needs --reason: the report's "Skipped:" line gives it`);
+  const bad = names.find((n) => !isStage(n));
+  if (bad !== void 0) usageError(`not a stage: ${bad}. The stages: plan, explain, audit, execute, nearby, report, handoff, finish`);
+  const stages = names;
+  const { db, run: run2, root } = openRun(id);
+  const ws = join6(run2.root, run2.workspace);
+  if (action === "done") {
+    const file = OUTPUT[stages[0]];
+    if (file && (!existsSync6(join6(ws, file)) || statSync2(join6(ws, file)).size === 0)) {
+      refuse(`${stages[0]} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
+    }
+  }
+  let after = run2;
+  for (const stage of stages) {
+    try {
+      after = stageStep(db, id, action, stage, reason);
+    } catch (error) {
+      if (error instanceof Refused) refuse(error.message);
+      throw error;
+    }
+  }
+  if (action === "done" && OUTPUT[stages[0]]) recordArtifacts(db, run2, [OUTPUT[stages[0]]]);
+  if (action === "done" && stages[0] === "finish") recordArtifacts(db, run2, Object.values(OUTPUT));
+  const next2 = nextStages(after.state, stagesOf(db, id));
+  const then = after.state === "finished" ? "run finished" : next2.done ? "every stage settled" : `next: ${next2.ready.join(", ") || "wait for " + next2.running.join(", ")}`;
+  const what = action === "begin" ? `${stages[0]} stage` : `${stages.join(", ")} ${AFTER_WORD[action]}`;
+  console.log(`PR #${run2.pr}: ${what} (run ${id}; ${then})`);
+}
+function next({ positionals, values }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit next <run> [--json]");
+  const { db, run: run2 } = openRun(positionals[0]);
+  const result = nextStages(run2.state, stagesOf(db, run2.id));
+  if (values.json) {
+    console.log(JSON.stringify({ run: run2.id, state: run2.state, ...result }, null, 2));
+    return;
+  }
+  if (run2.state !== "active") console.log(`run ${run2.id} is ${run2.state}`);
+  else if (result.done) console.log("done");
+  else if (!result.ready.length) console.log(`wait for ${result.running.join(", ")}`);
+  else console.log(`${result.ready.join(", ")}${result.running.length ? ` (running: ${result.running.join(", ")})` : ""}`);
+}
+function status({ positionals, values }) {
+  const target = positionals[0];
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError("usage: reviewkit status <pr|run> [--json]");
+  const root = repoRoot();
+  const db = openDb(dbPath(root));
+  const pr = parseRunId(target)?.pr ?? Number(target);
+  const all = runsOf(db, pr);
+  const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all;
+  const rows = runs.map((run2) => {
+    const stages = stagesOf(db, run2.id);
+    const newest = all[0].id === run2.id;
+    return {
+      run: run2.id,
+      state: run2.state === "active" && !newest ? "stale" : run2.state,
+      head: run2.head,
+      base: run2.base,
+      level: run2.level,
+      incremental: run2.incremental,
+      previous: run2.previous,
+      workspace: workspaceFrom(run2, root),
+      createdAt: run2.createdAt,
+      next: nextStages(run2.state, stages),
+      stages: stages.map(({ stage, state, reason }) => ({ stage, state, ...reason ? { reason } : {} }))
+    };
+  });
+  if (values.json) {
+    console.log(JSON.stringify({ pr, runs: rows }, null, 2));
+    return;
+  }
+  if (!rows.length) {
+    console.log(`no review runs of PR #${pr} here`);
+    return;
+  }
+  for (const r of rows) {
+    const next2 = r.state === "active" ? ` \xB7 next: ${r.next.done ? "done" : r.next.ready.join(", ") || `wait for ${r.next.running.join(", ")}`}` : "";
+    console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ""}  head ${r.head.slice(0, 12)}  ${r.workspace}${next2}`);
+    console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ""}`).join(" \xB7 ")}`);
+  }
+}
+var ACTIONS, repoRoot, AFTER_WORD;
+var init_stage = __esm({
+  "scripts/review/stage.ts"() {
+    "use strict";
+    init_args();
+    init_runs();
+    init_state();
+    ACTIONS = ["begin", "done", "fail", "skip"];
+    repoRoot = () => execFileSync6("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+    AFTER_WORD = { begin: "begun", done: "done", fail: "failed", skip: "skipped" };
   }
 });
 
 // scripts/review/revert-check.ts
 var revert_check_exports = {};
 __export(revert_check_exports, {
-  main: () => main3
+  main: () => main5
 });
-import { execFileSync as execFileSync4, spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync5, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { execFileSync as execFileSync7, spawnSync as spawnSync3 } from "node:child_process";
+import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync6, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { join as join5 } from "node:path";
-function main3({ positionals, values }) {
+import { join as join7 } from "node:path";
+function main5({ positionals, values }) {
   const flag2 = (name) => {
     const v = values[name];
     return typeof v === "string" ? v : void 0;
@@ -946,29 +1391,34 @@ function main3({ positionals, values }) {
   const keep = values.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
-  const git2 = (args, cwd) => execFileSync4("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
+  const git2 = (args, cwd) => execFileSync7("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   const cfg = loadConfig(root);
   let base;
   let head;
   let outDir;
-  const pr = positionals[0] && /^\d+$/.test(positionals[0]) ? positionals[0] : void 0;
-  if (pr) {
-    outDir = join5(root, ".review", `pr-${pr}`);
-    const metaPath = join5(outDir, "meta.json");
-    if (!existsSync4(metaPath)) {
-      console.error(`no ${metaPath} \u2014 run: reviewkit context ${pr}`);
+  const id = positionals[0];
+  if (positionals.length > 1 || id !== void 0 && !parseRunId(id)) {
+    console.error("usage: reviewkit revert-check <run> | --base <rev> --head <rev>");
+    process.exit(2);
+  }
+  if (id) {
+    const { run: run2 } = openRun(id);
+    outDir = join7(run2.root, run2.workspace);
+    const metaPath = join7(outDir, "meta.json");
+    if (!existsSync7(metaPath)) {
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run2.pr}`);
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync5(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync6(metaPath, "utf8")));
   } else {
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
-    outDir = join5(root, ".review", `local-${head.slice(0, 10)}`);
+    outDir = join7(root, ".review", `local-${head.slice(0, 10)}`);
   }
-  mkdirSync3(outDir, { recursive: true });
+  mkdirSync4(outDir, { recursive: true });
   const changed = git2(["diff", "--no-renames", "--name-only", base, head]).split("\n").filter(Boolean);
   const sourcePaths = changed.filter((p) => classifyPath(p, cfg) === "source");
   const headFiles = new Set(git2(["ls-tree", "-r", "--name-only", head]).split("\n"));
@@ -1018,8 +1468,8 @@ function main3({ positionals, values }) {
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why = sourcePaths.length === 0 ? "the PR changes no source files" : testFiles.length === 0 && otherTests.length ? `its changed tests aren't vitest (${otherTests.slice(0, 3).join(", ")}${otherTests.length > 3 ? ", \u2026" : ""})${vitestInRepo ? "" : " and the repo does not use vitest"}; the revert check only runs vitest` : "the PR changes no vitest files the review can run";
     const report2 = { base, head, applicable: false, reason: why, e2eTests, otherTests, cases: [] };
-    writeFileSync3(join5(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync3(join5(outDir, "revert-check.md"), `# Revert check
+    writeFileSync2(join7(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync2(join7(outDir, "revert-check.md"), `# Revert check
 
 Not applicable: ${why}.
 ` + notRunSection());
@@ -1037,10 +1487,10 @@ Not applicable: ${why}.
     }
     return lines;
   }
-  const wt = join5(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
-  if (existsSync4(wt)) {
+  const wt = join7(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
+  if (existsSync7(wt)) {
     spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
-    rmSync3(wt, { recursive: true, force: true });
+    rmSync2(wt, { recursive: true, force: true });
   }
   const env = { ...process.env };
   delete env.DATABASE_URL;
@@ -1053,9 +1503,9 @@ Not applicable: ${why}.
     if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
       throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
     }
-    const envFile = join5(root, ".env");
-    if (existsSync4(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync5(envFile, "utf8"))?.[1];
+    const envFile = join7(root, ".env");
+    if (existsSync7(envFile)) {
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync6(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
@@ -1077,14 +1527,14 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
     const results = [];
     const groups = /* @__PURE__ */ new Map();
     for (const f of runnable) {
-      const config = vitestConfigFor(f, (p) => existsSync4(join5(wt, p)), cfg) ?? "";
+      const config = vitestConfigFor(f, (p) => existsSync7(join7(wt, p)), cfg) ?? "";
       groups.set(config, [...groups.get(config) ?? [], f]);
     }
     for (const [config, files] of groups) {
       const slug = (config || "default").replace(/[^\w.-]+/g, "_");
-      const dir = config ? join5(wt, config, "..") : wt;
-      const wrapper = join5(dir, `.review-wrapper-${slug}.mts`);
-      writeFileSync3(
+      const dir = config ? join7(wt, config, "..") : wt;
+      const wrapper = join7(dir, `.review-wrapper-${slug}.mts`);
+      writeFileSync2(
         wrapper,
         config ? `import { mergeConfig } from 'vitest/config'
 import base from './${config.split("/").pop()}'
@@ -1093,16 +1543,16 @@ export default mergeConfig(base, { test: { includeTaskLocation: true } })
 export default defineConfig({ test: { includeTaskLocation: true } })
 `
       );
-      const out = join5(wt, `.review-${label}-${slug}.json`);
+      const out = join7(wt, `.review-${label}-${slug}.json`);
       console.log(`\u2192 vitest (${label}): ${files.length} file(s), ${config || "vitest defaults"}`);
-      spawnSync3(execVitest[0], [...execVitest[1], "run", "--config", wrapper, "--reporter=json", `--outputFile=${out}`, ...files.map((f) => join5(wt, f))], {
+      spawnSync3(execVitest[0], [...execVitest[1], "run", "--config", wrapper, "--reporter=json", `--outputFile=${out}`, ...files.map((f) => join7(wt, f))], {
         cwd: dir,
         env,
         stdio: "ignore",
         maxBuffer: 256 * 1024 * 1024
       });
-      if (!existsSync4(out)) throw new Error(`vitest (${label}) produced no report \u2014 try --keep and run it by hand in ${wt}`);
-      const json = JSON.parse(readFileSync5(out, "utf8"));
+      if (!existsSync7(out)) throw new Error(`vitest (${label}) produced no report \u2014 try --keep and run it by hand in ${wt}`);
+      const json = JSON.parse(readFileSync6(out, "utf8"));
       for (const tr of json.testResults ?? []) {
         const file = String(tr.name).slice(wt.length + 1);
         const cases = (tr.assertionResults ?? []).map((a) => ({
@@ -1135,7 +1585,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
     headRun = runVitest("head");
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["checkout", base, "--", p], wt);
-      else rmSync3(join5(wt, p), { force: true });
+      else rmSync2(join7(wt, p), { force: true });
     }
     revertedRun = runVitest("reverted");
   } finally {
@@ -1191,7 +1641,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
     e2eTests,
     cases: rows
   };
-  writeFileSync3(join5(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync2(join7(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
@@ -1203,8 +1653,8 @@ ${otherTests.map((p) => `- \`${p}\``).join("\n")}
   }
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
   > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
-  writeFileSync3(
-    join5(outDir, "revert-check.md"),
+  writeFileSync2(
+    join7(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
@@ -1238,13 +1688,15 @@ ${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("
   );
   console.log(`
 ${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join5(outDir, "revert-check.md")}`);
+\u2192 ${join7(outDir, "revert-check.md")}`);
 }
 var init_revert_check = __esm({
   "scripts/review/revert-check.ts"() {
     "use strict";
     init_cleanup();
     init_config();
+    init_runs();
+    init_stage();
     init_paths();
   }
 });
@@ -1253,12 +1705,12 @@ var init_revert_check = __esm({
 var check_report_exports = {};
 __export(check_report_exports, {
   REMOVED_VERDICTS: () => REMOVED_VERDICTS,
-  main: () => main4,
+  main: () => main6,
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems
 });
-import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
-import { join as join6 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync7 } from "node:fs";
+import { join as join8 } from "node:path";
 function hasGithubLocations(cell) {
   const linkPattern = /\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g;
   const links = [...cell.matchAll(linkPattern)];
@@ -1360,41 +1812,28 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   }
   return problems;
 }
-function main4({ positionals, values }) {
-  const [pr] = positionals;
-  const file = join6(process.cwd(), ".review", `pr-${pr}`, "report.md");
-  if (!pr || !existsSync5(file)) {
+function main6({ positionals, values }) {
+  if (positionals.length !== 1) {
+    console.error("usage: reviewkit check-report <run> [--final|--trivial]");
+    process.exit(2);
+  }
+  const { run: run2 } = openRun(positionals[0]);
+  const ws = join8(run2.root, run2.workspace);
+  const file = join8(ws, "report.md");
+  if (!existsSync8(file)) {
     console.error(`no report at ${file}`);
     process.exit(2);
   }
-  const ws = join6(file, "..");
-  if (values.head) {
-    const stale2 = reportHeadProblem(ws);
-    if (stale2) {
-      console.error(`report.md is stale: ${stale2}`);
-      process.exit(1);
-    }
-    console.log("report.md is for this head");
-    process.exit(0);
-  }
   const final = values.final === true;
-  const trivial = values.trivial === true;
-  const explainFile = join6(ws, "explain.md");
-  const problems = trivial ? readFileSync6(file, "utf8").trim() ? [] : ["report.md is empty"] : reportProblems(readFileSync6(file, "utf8"), (name) => existsSync5(join6(ws, "issues", name)), {
+  const explainFile = join8(ws, "explain.md");
+  const problems = values.trivial ? readFileSync7(file, "utf8").trim() ? [] : ["report.md is empty"] : reportProblems(readFileSync7(file, "utf8"), (name) => existsSync8(join8(ws, "issues", name)), {
     final,
     // explain.md is deleted by the trim; once it's gone, the check has already run.
-    explain: existsSync5(explainFile) ? readFileSync6(explainFile, "utf8") : void 0
+    explain: existsSync8(explainFile) ? readFileSync7(explainFile, "utf8") : void 0
   });
-  const stale = final ? reportHeadProblem(ws) : null;
-  if (stale) problems.unshift(stale);
   if (problems.length) {
     console.error(`report.md is incomplete:
 ${problems.map((p) => `- ${p}`).join("\n")}`);
-    process.exit(1);
-  }
-  const refused = final ? null : bindReport(ws);
-  if (refused) {
-    console.error(`report.md is stale: ${refused}`);
     process.exit(1);
   }
   console.log("report.md ok");
@@ -1403,7 +1842,7 @@ var DELETED_FILES, PLAN_ID, REMOVED_VERDICTS, isGap;
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
-    init_history();
+    init_stage();
     DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
     PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
     REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
@@ -1414,35 +1853,42 @@ var init_check_report = __esm({
 // scripts/review/purge.ts
 var purge_exports = {};
 __export(purge_exports, {
-  main: () => main5
+  main: () => main7
 });
-import { execFileSync as execFileSync5, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync6, readdirSync as readdirSync3, readFileSync as readFileSync7, rmSync as rmSync4 } from "node:fs";
+import { execFileSync as execFileSync8, spawnSync as spawnSync4 } from "node:child_process";
+import { existsSync as existsSync9, readdirSync as readdirSync2, readFileSync as readFileSync8, rmSync as rmSync3 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { join as join7 } from "node:path";
-function main5({ values }) {
+import { join as join9 } from "node:path";
+function main7({ values }) {
   const dryRun = values["dry-run"] === true;
-  const git2 = (args, cwd) => execFileSync5("git", args, { cwd, encoding: "utf8" }).trim();
+  const git2 = (args, cwd) => execFileSync8("git", args, { cwd, encoding: "utf8" }).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
   const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
   const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf("/") + 1)));
-  const tempEntries = existsSync6(tmpdir3()) ? readdirSync3(tmpdir3()).filter(isOurs).map((n) => join7(tmpdir3(), n)) : [];
-  const workspaces = worktrees.map((wt) => join7(wt, ".review")).filter(existsSync6);
-  const appPids = workspaces.flatMap((ws) => readdirSync3(ws).map((d) => join7(ws, d, "app.pids")).filter(existsSync6));
-  const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
-  const unfiled = workspaces.flatMap(
-    (ws) => readdirSync3(ws).filter((d) => existsSync6(join7(ws, d, "issues"))).flatMap((d) => {
-      const dir = join7(ws, d, "issues");
-      const drafts = Object.fromEntries(readdirSync3(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync7(join7(dir, f), "utf8")]));
-      return unfiledDrafts(drafts).map((f) => `${d}/issues/${f}`);
+  const tempEntries = existsSync9(tmpdir3()) ? readdirSync2(tmpdir3()).filter(isOurs).map((n) => join9(tmpdir3(), n)) : [];
+  const workspaces = worktrees.map((wt) => join9(wt, ".review")).filter(existsSync9);
+  const folders = workspaces.flatMap(
+    (ws) => readdirSync2(ws).flatMap((d) => {
+      const runs = join9(ws, d, "runs");
+      return [d, ...existsSync9(runs) ? readdirSync2(runs).map((r) => join9(d, "runs", r)) : []].map((f) => ({ ws, f }));
     })
   );
+  const appPids = folders.map(({ ws, f }) => join9(ws, f, "app.pids")).filter(existsSync9);
+  const db = dbPath(root);
+  const dbFiles = [db, `${db}-wal`, `${db}-shm`].filter(existsSync9);
+  const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
+  const unfiled = folders.filter(({ ws, f }) => existsSync9(join9(ws, f, "issues"))).flatMap(({ ws, f }) => {
+    const dir = join9(ws, f, "issues");
+    const drafts = Object.fromEntries(readdirSync2(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync8(join9(dir, n), "utf8")]));
+    return unfiledDrafts(drafts).map((n) => `${f}/issues/${n}`);
+  });
   const plan = [
     ["local app processes", appPids],
     ["temp worktrees", [.../* @__PURE__ */ new Set([...tempWorktrees, ...tempEntries])]],
-    ["review workspaces", workspaces.map((ws) => `${ws} (${readdirSync3(ws).join(", ") || "empty"})`)],
-    ["review refs", refs]
+    ["review workspaces", workspaces.map((ws) => `${ws} (${readdirSync2(ws).join(", ") || "empty"})`)],
+    ["review refs", refs],
+    ["the state database (every recorded run)", dbFiles]
   ];
   const total = plan.reduce((n, [, items]) => n + items.length, 0);
   if (!total) {
@@ -1468,9 +1914,10 @@ ${unfiled.map((f) => `  - ${f}`).join("\n")}`);
   }));
   for (const wt of tempWorktrees) attempt(`worktree ${wt}`, () => spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" }));
   attempt("git worktree prune", () => git2(["worktree", "prune"], root));
-  for (const p of tempEntries) attempt(p, () => rmSync4(p, { recursive: true, force: true }));
+  for (const p of tempEntries) attempt(p, () => rmSync3(p, { recursive: true, force: true }));
   for (const r of refs) attempt(`ref ${r}`, () => git2(["update-ref", "-d", r], root));
-  for (const ws of workspaces) attempt(ws, () => rmSync4(ws, { recursive: true, force: true }));
+  for (const ws of workspaces) attempt(ws, () => rmSync3(ws, { recursive: true, force: true }));
+  for (const f of dbFiles) attempt(f, () => rmSync3(f, { force: true }));
   if (failures.length) {
     console.error(`
 purge incomplete; these failed (rerun to retry):
@@ -1482,74 +1929,8 @@ ${failures.map((f) => `  - ${f}`).join("\n")}`);
 var init_purge = __esm({
   "scripts/review/purge.ts"() {
     "use strict";
+    init_state();
     init_cleanup();
-  }
-});
-
-// scripts/review/settings.ts
-var settings_exports = {};
-__export(settings_exports, {
-  DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
-  configDir: () => configDir,
-  effectiveStages: () => effectiveStages,
-  loadSettings: () => loadSettings,
-  main: () => main6,
-  mergeSettings: () => mergeSettings,
-  settingsPath: () => settingsPath
-});
-import { existsSync as existsSync7, readFileSync as readFileSync8 } from "node:fs";
-import { homedir } from "node:os";
-import { join as join8 } from "node:path";
-import { execFileSync as execFileSync6 } from "node:child_process";
-function configDir(env = process.env) {
-  if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
-  return join8(env.XDG_CONFIG_HOME || join8(homedir(), ".config"), "reviewkit");
-}
-function mergeSettings(partial) {
-  return {
-    subagents: partial.subagents ?? DEFAULT_SETTINGS.subagents,
-    stages: { ...DEFAULT_SETTINGS.stages, ...partial.stages }
-  };
-}
-function loadSettings(env = process.env) {
-  const file = settingsPath(env);
-  if (!existsSync7(file)) return DEFAULT_SETTINGS;
-  try {
-    return mergeSettings(JSON.parse(readFileSync8(file, "utf8")));
-  } catch (e) {
-    throw new Error(`${file} is not valid JSON: ${e.message}`);
-  }
-}
-function effectiveStages(settings, projectRunsApp2) {
-  const off = "turned off in your reviewkit settings";
-  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
-  return {
-    subagents: settings.subagents,
-    nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
-    revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
-    execute: appOnly(settings.stages.execute),
-    handoff: appOnly(settings.stages.handoff)
-  };
-}
-function main6() {
-  let root;
-  try {
-    root = execFileSync6("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  } catch {
-    root = void 0;
-  }
-  console.log(JSON.stringify({ settingsFile: settingsPath(), ...effectiveStages(loadSettings(), root ? projectRunsApp(root) : false) }, null, 2));
-}
-var DEFAULT_SETTINGS, settingsPath;
-var init_settings = __esm({
-  "scripts/review/settings.ts"() {
-    "use strict";
-    init_config();
-    DEFAULT_SETTINGS = {
-      subagents: true,
-      stages: { nearby: true, revertCheck: true, execute: true, handoff: true }
-    };
-    settingsPath = (env = process.env) => join8(configDir(env), "settings.json");
   }
 });
 
@@ -1557,12 +1938,12 @@ var init_settings = __esm({
 var check_config_exports = {};
 __export(check_config_exports, {
   inspect: () => inspect,
-  main: () => main7,
+  main: () => main8,
   validateShape: () => validateShape
 });
-import { execFileSync as execFileSync7 } from "node:child_process";
-import { existsSync as existsSync8, readFileSync as readFileSync9 } from "node:fs";
-import { join as join9 } from "node:path";
+import { execFileSync as execFileSync9 } from "node:child_process";
+import { existsSync as existsSync10, readFileSync as readFileSync9 } from "node:fs";
+import { join as join10 } from "node:path";
 function validateShape(raw) {
   const errors = [];
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return ["the config must be a JSON object"];
@@ -1644,12 +2025,12 @@ function inspect(files, cfg, raw) {
   }
   return { kinds, warnings };
 }
-function main7({ positionals, values }) {
+function main8({ positionals, values }) {
   const asJson = values.json === true;
-  const root = execFileSync7("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const root = execFileSync9("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   ensureReviewDirExcluded(root);
-  const file = typeof values.config === "string" ? values.config : join9(root, CONFIG_PATH);
-  const report = { configFile: existsSync8(file) ? file : null, errors: [], warnings: [], kinds: {} };
+  const file = typeof values.config === "string" ? values.config : join10(root, CONFIG_PATH);
+  const report = { configFile: existsSync10(file) ? file : null, errors: [], warnings: [], kinds: {} };
   let raw = null;
   if (report.configFile) {
     try {
@@ -1660,12 +2041,12 @@ function main7({ positionals, values }) {
     }
   }
   if (!report.errors.length) {
-    const files = execFileSync7("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).split("\n").filter(Boolean);
+    const files = execFileSync9("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).split("\n").filter(Boolean);
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG;
     Object.assign(report, inspect(files, cfg, raw));
   }
-  const notes = typeof values.notes === "string" ? values.notes : join9(root, PROJECT_NOTES_PATH);
-  if (existsSync8(notes)) report.errors.push(...riskPathRules(readFileSync9(notes, "utf8")).errors.map((e) => `${notes} ${e}`));
+  const notes = typeof values.notes === "string" ? values.notes : join10(root, PROJECT_NOTES_PATH);
+  if (existsSync10(notes)) report.errors.push(...riskPathRules(readFileSync9(notes, "utf8")).errors.map((e) => `${notes} ${e}`));
   if (asJson) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(report.configFile ? `config: ${report.configFile}` : `no ${CONFIG_PATH}: showing what the defaults make of this repository`);
@@ -1691,10 +2072,26 @@ var init_check_config = __esm({
   }
 });
 
+// scripts/review/json.ts
+import { readFileSync as readFileSync10 } from "node:fs";
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync10(path, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return void 0;
+    throw error;
+  }
+}
+var init_json = __esm({
+  "scripts/review/json.ts"() {
+    "use strict";
+  }
+});
+
 // scripts/review/usage.ts
 var usage_exports = {};
 __export(usage_exports, {
-  STAGES: () => STAGES,
+  STAGES: () => STAGES2,
   claudeLogCwd: () => claudeLogCwd,
   claudeProjectDir: () => claudeProjectDir,
   explainUsage: () => explainUsage,
@@ -1703,16 +2100,16 @@ __export(usage_exports, {
   formatTable: () => formatTable,
   formatTokens: () => formatTokens,
   inputOf: () => inputOf,
-  main: () => main8,
+  main: () => main9,
   parseClaudeLog: () => parseClaudeLog,
   parseCodexLog: () => parseCodexLog,
   stageMarker: () => stageMarker,
   summarize: () => summarize
 });
-import { execFileSync as execFileSync8 } from "node:child_process";
-import { existsSync as existsSync9, readdirSync as readdirSync4, readFileSync as readFileSync10, statSync as statSync2 } from "node:fs";
+import { execFileSync as execFileSync10 } from "node:child_process";
+import { existsSync as existsSync11, readdirSync as readdirSync3, readFileSync as readFileSync11, statSync as statSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 function parseJsonl(text) {
   const out = [];
   for (const line of text.split("\n")) {
@@ -1799,13 +2196,13 @@ function parseCodexLog(text, id) {
     else if (d.type === "event_msg" && p.type === "user_message") events.push({ kind: "prompt", ts, text: typeof p.message === "string" ? p.message : "" });
     else if (d.type === "event_msg" && p.type === "token_count" && p.info?.total_token_usage) {
       const t = p.info.total_token_usage;
-      const now = { input: num(t.input_tokens), cached: num(t.cached_input_tokens), output: num(t.output_tokens) };
+      const now2 = { input: num(t.input_tokens), cached: num(t.cached_input_tokens), output: num(t.output_tokens) };
       const step = {
-        input: Math.max(0, now.input - last.input),
-        cached: Math.max(0, now.cached - last.cached),
-        output: Math.max(0, now.output - last.output)
+        input: Math.max(0, now2.input - last.input),
+        cached: Math.max(0, now2.cached - last.cached),
+        output: Math.max(0, now2.output - last.output)
       };
-      last = now;
+      last = now2;
       if (!step.input && !step.output) continue;
       const cacheRead = Math.min(step.cached, step.input);
       events.push({ kind: "usage", ts, model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } });
@@ -1837,7 +2234,7 @@ function codexCallText(raw) {
   return typeof raw === "string" ? raw : JSON.stringify(raw);
 }
 function explicitStage(text, pr) {
-  return new RegExp(`reviewkit\\s+stage\\s+${pr}\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1];
+  return new RegExp(`reviewkit\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1];
 }
 function stageMarker(text, pr) {
   const explicit = explicitStage(text, pr);
@@ -1846,21 +2243,23 @@ function stageMarker(text, pr) {
   if (skill) return skill[1];
   const n = `${pr}(?!\\d)`;
   if (new RegExp(`check-report\\s+${n}[^"\\n]*--final`).test(text)) return "finish";
-  if (new RegExp(`cleanup\\s+${n}`).test(text)) return "finish";
+  if (new RegExp(`cleanup\\s+(?:--trim\\s+)?${n}`).test(text)) return "finish";
   if (new RegExp(`check-report\\s+${n}(?!\\s+--head)`).test(text)) return "report";
   return null;
 }
 function summarize(streams, pr) {
   const contextOf = contextCall(pr);
-  const isContext = { test: (text, e) => contextOf.test(text) && !(e?.kind === "call" && NOTHING_NEW.test(e.result ?? "")) };
+  const builtNothing = (e) => e?.kind === "call" && NOTHING_NEW.test(e.result ?? "");
+  const isContext = { test: (text, e) => contextOf.test(text) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === "call" && NOT_STARTED.test(e.result ?? "")) };
+  const joinsRun = (e) => e.kind === "call" && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? "");
   const touchesPr = touches(pr);
-  const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+${pr}(?!\\d)`);
+  const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`);
   let start = "";
   for (const s of streams)
     for (const e of s.events) if (e.kind === "call" && isContext.test(e.text, e) && e.ts > start) start = e.ts;
   if (!start) return null;
   const isFinish = finishOf(pr);
-  const joins = (e) => e.ts >= start && (e.kind === "call" && (isContext.test(e.text, e) || isFinish.call.test(e.text)) || e.kind === "prompt" && isFinish.prompt.test(e.text));
+  const joins = (e) => e.ts >= start && (e.kind === "call" && (isContext.test(e.text, e) || joinsRun(e) || isFinish.call.test(e.text)) || e.kind === "prompt" && isFinish.prompt.test(e.text));
   const joined = /* @__PURE__ */ new Map();
   for (const s of streams) {
     const e = s.events.find(joins);
@@ -1891,8 +2290,8 @@ function summarize(streams, pr) {
     let to = s.events.length;
     const closed = s.events.findIndex((e, i) => i >= anchor && e.kind === "call" && closesPr.test(e.text));
     if (closed >= 0) {
-      const next = s.events.findIndex((e, i) => i > closed && e.kind === "prompt");
-      if (next >= 0) to = next;
+      const next2 = s.events.findIndex((e, i) => i > closed && e.kind === "prompt");
+      if (next2 >= 0) to = next2;
     }
     const other = s.events.findIndex((e, i) => {
       if (i <= anchor || i >= to || e.kind !== "call" || NOTHING_NEW.test(e.result ?? "")) return false;
@@ -1922,12 +2321,12 @@ function summarize(streams, pr) {
     const move = (event) => {
       const explicit = explicitStage(event.text, pr);
       if (explicit && event.result?.includes("reviewkit stage refused:")) return;
-      const next = explicitTracking ? explicit : stageMarker(event.text, pr);
+      const next2 = explicitTracking ? explicit : stageMarker(event.text, pr);
       const lateNearby = explicit === "nearby" && rank < RANK.report;
-      if (next && (RANK[next] > rank || lateNearby)) {
-        if (stage === null) before.splice(0).forEach((u) => count(next, u));
-        stage = next;
-        rank = Math.max(rank, RANK[next]);
+      if (next2 && (RANK[next2] > rank || lateNearby)) {
+        if (stage === null) before.splice(0).forEach((u) => count(next2, u));
+        stage = next2;
+        rank = Math.max(rank, RANK[next2]);
       }
     };
     const callsOf = /* @__PURE__ */ new Map();
@@ -2027,15 +2426,15 @@ function formatTable(s, c) {
 function walk(dir, keep, since, out = []) {
   let names;
   try {
-    names = readdirSync4(dir);
+    names = readdirSync3(dir);
   } catch {
     return out;
   }
   for (const name of names) {
-    const p = join10(dir, name);
+    const p = join11(dir, name);
     let st;
     try {
-      st = statSync2(p);
+      st = statSync3(p);
     } catch {
       continue;
     }
@@ -2053,74 +2452,76 @@ function claudeLogCwd(text) {
     return null;
   }
 }
-function findLogs(repoRoot, since, env = process.env) {
-  const claudeRoot = join10(env.CLAUDE_CONFIG_DIR || join10(homedir2(), ".claude"), "projects");
-  const prefix = claudeProjectDir(repoRoot);
+function findLogs(repoRoot2, since, env = process.env) {
+  const claudeRoot = join11(env.CLAUDE_CONFIG_DIR || join11(homedir2(), ".claude"), "projects");
+  const prefix = claudeProjectDir(repoRoot2);
   const candidates = [];
-  if (existsSync9(claudeRoot)) {
-    for (const name of readdirSync4(claudeRoot)) {
-      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join10(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
+  if (existsSync11(claudeRoot)) {
+    for (const name of readdirSync3(claudeRoot)) {
+      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join11(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
     }
   }
-  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync10(p, "utf8")), repoRoot));
-  const codexRoot = join10(env.CODEX_HOME || join10(homedir2(), ".codex"), "sessions");
+  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync11(p, "utf8")), repoRoot2));
+  const codexRoot = join11(env.CODEX_HOME || join11(homedir2(), ".codex"), "sessions");
   const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
-    const first = readFileSync10(p, "utf8").split("\n", 1)[0];
+    const first = readFileSync11(p, "utf8").split("\n", 1)[0];
     try {
-      return inRepo(JSON.parse(first)?.payload?.cwd, repoRoot);
+      return inRepo(JSON.parse(first)?.payload?.cwd, repoRoot2);
     } catch {
       return false;
     }
   });
   return { claude, codex };
 }
-function main8({ positionals, values }) {
-  const pr = Number(positionals[0]);
-  if (positionals.length !== 1 || !/^\d+$/.test(positionals[0]) || !pr) {
-    console.error("usage: reviewkit usage <pr> [--line | --json] [--record]");
-    process.exit(2);
+function main9({ positionals, values }) {
+  const target = positionals[0];
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
+    usageError("usage: reviewkit usage <run|pr> [--line | --json] [--record]");
   }
-  const root = execFileSync8("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-  const meta = join10(root, ".review", `pr-${pr}`, "meta.json");
+  const root = execFileSync10("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const db = openDb(dbPath(root));
+  const pr = parseRunId(target)?.pr ?? Number(target);
+  const run2 = parseRunId(target) ? getRun(db, target) : runsOf(db, pr)[0];
+  if (parseRunId(target) && !run2) {
+    console.error(`reviewkit usage: no run ${target} in this repository`);
+    process.exit(1);
+  }
   const DAY = 24 * 60 * 60 * 1e3;
-  const since = existsSync9(meta) ? statSync2(meta).mtimeMs - DAY : Date.now() - 30 * DAY;
+  const since = run2 ? Date.parse(run2.createdAt) - DAY : Date.now() - 30 * DAY;
   const logs = findLogs(root, since);
   const streams = [
-    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync10(p, "utf8"), p)),
-    ...logs.codex.map((p) => parseCodexLog(readFileSync10(p, "utf8"), p))
+    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync11(p, "utf8"), p)),
+    ...logs.codex.map((p) => parseCodexLog(readFileSync11(p, "utf8"), p))
   ];
   const summary = summarize(streams, pr);
   if (!summary) {
     console.error(
-      `reviewkit usage: no session log ran "reviewkit context ${pr}" in ${root} (read ${logs.claude.length} Claude Code and ${logs.codex.length} Codex logs)`
+      `reviewkit usage: no session log ran "reviewkit run start ${pr}" in ${root} (read ${logs.claude.length} Claude Code and ${logs.codex.length} Codex logs)`
     );
     process.exit(1);
   }
-  const workspace = readJson(meta);
-  if (values.record) {
-    if (workspace?.depth && workspace.diffBytes !== void 0 && !workspace.incremental) {
-      writeJson(join10(root, ".review", `pr-${pr}`, CURRENT_USAGE), {
-        level: workspace.depth.level,
-        diffBytes: workspace.diffBytes,
-        inputTokens: inputOf(summary.total.tokens)
-      });
-    }
+  const workspace = run2 ? readJson(join11(run2.root, run2.workspace, "meta.json")) : void 0;
+  if (values.record && run2 && !run2.incremental && workspace?.depth && workspace.diffBytes !== void 0) {
+    recordUsage(db, run2.id, { level: workspace.depth.level, diffBytes: workspace.diffBytes, inputTokens: inputOf(summary.total.tokens) });
   }
-  const own = readJson(join10(root, ".review", `pr-${pr}`, REVIEW_SNAPSHOT))?.usage;
+  const own = run2 ? usageOf(db, run2.id) : void 0;
   const level = workspace?.depth?.level ?? own?.level;
   const diffBytes = workspace?.diffBytes ?? own?.diffBytes;
-  const comparison = level && diffBytes !== void 0 ? { level, diffBytes, history: usageHistory(join10(root, ".review"), pr), estimate: workspace?.estimate } : void 0;
+  const comparison = level && diffBytes !== void 0 ? { level, diffBytes, history: usageHistory(db, pr), estimate: workspace?.estimate } : void 0;
   if (values.json) console.log(JSON.stringify(summary, null, 2));
   else if (values.line) console.log(formatLine(summary, comparison));
   else console.log(formatTable(summary, comparison));
 }
-var STAGES, zero, add, inputOf, num, RANK, NOTHING_NEW, contextCall, otherContext, finishOf, touches, pct, claudeProjectDir, inRepo;
+var STAGES2, zero, add, inputOf, num, RANK, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
-    init_history();
+    init_json();
+    init_args();
+    init_runs();
+    init_state();
     init_depth();
-    STAGES = ["setup", "plan", "explain", "nearby", "audit", "execute", "report", "handoff", "finish", "other"];
+    STAGES2 = ["setup", "plan", "explain", "nearby", "audit", "execute", "report", "handoff", "finish", "other"];
     zero = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
     add = (a, b) => {
       a.input += b.input;
@@ -2130,83 +2531,69 @@ var init_usage = __esm({
     };
     inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
     num = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
-    RANK = Object.fromEntries(STAGES.map((s, i) => [s, i]));
+    RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
     NOTHING_NEW = /has no commits since the last completed review/;
-    contextCall = (pr) => new RegExp(`reviewkit\\s+context\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
-    otherContext = /reviewkit\s+context\s+(\d+)/;
+    NOT_STARTED = /reviewkit run refused:|joined run /;
+    contextCall = (pr) => new RegExp(`reviewkit\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
+    otherContext = /reviewkit\s+(?:context|run\s+start)\s+(\d+)/;
     finishOf = (pr) => ({
       // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
       prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
       call: new RegExp(`reviewkit\\s+check-report\\s+${pr}(?!\\d)[^"\\n]*--final`)
     });
-    touches = (pr) => new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+\\s+${pr}(?!\\d)`);
+    touches = (pr) => new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`);
     pct = (part, whole) => whole ? `${Math.round(part / whole * 100)}%` : "0%";
-    claudeProjectDir = (repoRoot) => repoRoot.replace(/[^a-zA-Z0-9]/g, "-");
-    inRepo = (cwd, repoRoot) => typeof cwd === "string" && (cwd === repoRoot || cwd.startsWith(`${repoRoot}/`));
-  }
-});
-
-// scripts/review/stage.ts
-var stage_exports = {};
-__export(stage_exports, {
-  STAGE_NAMES: () => STAGE_NAMES,
-  main: () => main9
-});
-import { existsSync as existsSync10, statSync as statSync3 } from "node:fs";
-import { join as join11 } from "node:path";
-function main9({ positionals }) {
-  const [pr, stage] = positionals;
-  if (positionals.length !== 2 || !/^\d+$/.test(pr) || !STAGE_NAMES.includes(stage)) {
-    usageError("usage: reviewkit stage <pr> <stage>");
-  }
-  const ws = join11(".review", `pr-${pr}`);
-  if (stage === "nearby") {
-    const audit = join11(ws, "audit.md");
-    const meta = join11(ws, "meta.json");
-    if (!existsSync10(audit) || statSync3(audit).size === 0 || !existsSync10(meta) || statSync3(audit).mtimeMs < statSync3(meta).mtimeMs) {
-      console.error("reviewkit stage refused: complete audit.md for this run before starting nearby");
-      process.exit(1);
-    }
-  }
-  console.log(`PR #${pr}: ${stage} stage`);
-}
-var STAGE_NAMES;
-var init_stage = __esm({
-  "scripts/review/stage.ts"() {
-    "use strict";
-    init_args();
-    STAGE_NAMES = ["plan", "explain", "audit", "execute", "nearby", "report", "handoff", "finish"];
+    claudeProjectDir = (repoRoot2) => repoRoot2.replace(/[^a-zA-Z0-9]/g, "-");
+    inRepo = (cwd, repoRoot2) => typeof cwd === "string" && (cwd === repoRoot2 || cwd.startsWith(`${repoRoot2}/`));
   }
 });
 
 // scripts/review/cli.ts
-import { existsSync as existsSync11 } from "node:fs";
-import { dirname, join as join12 } from "node:path";
+import { existsSync as existsSync12 } from "node:fs";
+import { dirname as dirname2, join as join12 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 var flag = { type: "boolean" };
 var value = { type: "string" };
 var COMMANDS = {
-  context: {
-    usage: "context <pr> [--quick|--deep] [--since-last]",
-    summary: "build .review/pr-<pr>/ and estimate input",
-    options: { quick: flag, deep: flag, "since-last": flag },
-    load: () => Promise.resolve().then(() => (init_context(), context_exports))
+  run: {
+    usage: "run start <pr> [--quick|--deep] [--since-last] [--join|--replace]",
+    summary: "start a review run: build its workspace, estimate input",
+    options: { quick: flag, deep: flag, "since-last": flag, join: flag, replace: flag },
+    load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
+  },
+  next: {
+    usage: "next <run> [--json]",
+    summary: 'the stages that can begin now, or "done"',
+    options: { json: flag },
+    load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).next })
+  },
+  stage: {
+    usage: "stage begin|done|fail <run> <stage> | stage skip <run> <stage>\u2026 --reason <why>",
+    summary: "move a run through its stages; refuses steps out of order",
+    options: { reason: value },
+    load: () => Promise.resolve().then(() => (init_stage(), stage_exports))
+  },
+  status: {
+    usage: "status <pr|run> [--json]",
+    summary: "a PR's runs and their stages: done, stale, failed",
+    options: { json: flag },
+    load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).status })
   },
   "revert-check": {
-    usage: "revert-check <pr> | --base <rev> --head <rev> [--keep] [--database-url <url>]",
+    usage: "revert-check <run> | --base <rev> --head <rev> [--keep] [--database-url <url>]",
     summary: "do the PR's tests fail with its source reverted?",
     options: { base: value, head: value, keep: flag, "database-url": value },
     load: () => Promise.resolve().then(() => (init_revert_check(), revert_check_exports))
   },
   "check-report": {
-    usage: "check-report <pr> [--final|--trivial|--head]",
-    summary: "validate .review/pr-<pr>/report.md",
-    options: { final: flag, trivial: flag, head: flag },
+    usage: "check-report <run> [--final|--trivial]",
+    summary: "validate the run's report.md",
+    options: { final: flag, trivial: flag },
     load: () => Promise.resolve().then(() => (init_check_report(), check_report_exports))
   },
   cleanup: {
-    usage: "cleanup [<pr>\u2026] [--trim [--keep-review|--keep-audit [--keep-execute]]] [--all] [--dry-run]",
+    usage: "cleanup [<pr>\u2026] [--all] [--dry-run] | cleanup --trim <run> [--keep-review|--keep-audit [--keep-execute]] [--dry-run]",
     summary: "remove review workspaces",
     options: { all: flag, trim: flag, "keep-audit": flag, "keep-execute": flag, "keep-review": flag, "dry-run": flag },
     load: () => Promise.resolve().then(() => (init_cleanup(), cleanup_exports))
@@ -2229,15 +2616,10 @@ var COMMANDS = {
     load: () => Promise.resolve().then(() => (init_check_config(), check_config_exports))
   },
   usage: {
-    usage: "usage <pr> [--line|--json] [--record]",
+    usage: "usage <run|pr> [--line|--json] [--record]",
     summary: "tokens a review used, per stage and model",
     options: { line: flag, json: flag, record: flag },
     load: () => Promise.resolve().then(() => (init_usage(), usage_exports))
-  },
-  stage: {
-    usage: "stage <pr> <stage>",
-    summary: "mark a stage start for usage",
-    load: () => Promise.resolve().then(() => (init_stage(), stage_exports))
   },
   root: {
     usage: "root",
@@ -2245,10 +2627,10 @@ var COMMANDS = {
     load: async () => ({ main: () => console.log(toolRoot()) })
   }
 };
-function toolRoot(from = dirname(fileURLToPath(import.meta.url))) {
-  for (let dir = from; ; dir = dirname(dir)) {
-    if (existsSync11(join12(dir, "skills"))) return dir;
-    if (dirname(dir) === dir) return from;
+function toolRoot(from = dirname2(fileURLToPath(import.meta.url))) {
+  for (let dir = from; ; dir = dirname2(dir)) {
+    if (existsSync12(join12(dir, "skills"))) return dir;
+    if (dirname2(dir) === dir) return from;
   }
 }
 function helpText() {
@@ -2261,6 +2643,11 @@ function parseCommand(command, argv) {
   return { values, positionals };
 }
 async function run(argv) {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (major < 22 || major === 22 && minor < 13) {
+    console.error(`reviewkit needs Node 22.13 or newer, for node:sqlite (found ${process.version})`);
+    process.exit(2);
+  }
   const [name, ...rest] = argv;
   if (name === void 0 || name === "help" || name === "-h" || name === "--help") {
     const about = rest[0] !== void 0 && Object.hasOwn(COMMANDS, rest[0]) ? COMMANDS[rest[0]] : void 0;

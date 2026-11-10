@@ -2,7 +2,7 @@
 name: review-explain
 description: Reviewer-side explainer for a PR. Summarizes the change, maps each part of the diff to the stated intent, flags code the intent doesn't explain, checks the PR template's claims against facts pulled from the diff, and notes leads on pre-existing bugs nearby for review-nearby. Use when asked to explain, or start reviewing, a PR by number.
 disable-model-invocation: true
-argument-hint: <pr-number>
+argument-hint: <run-id | pr-number>
 ---
 
 # Review: explain PR $ARGUMENTS
@@ -11,13 +11,9 @@ You help the reviewer understand **why** each part of this change exists, and wh
 
 ## 1. Workspace
 
-If `.review/pr-$ARGUMENTS/meta.json` is missing, run:
+**The run.** From `/review-pr`, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `reviewkit status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, start one with `reviewkit run start <N>`.
 
-```bash
-reviewkit context $ARGUMENTS
-```
-
-Run `reviewkit stage $ARGUMENTS explain` before reading the PR evidence, whether you are the coordinator or a background explainer.
+Run `reviewkit stage begin <run> explain` before reading the PR evidence, whether you are the coordinator or a background explainer. If it refuses, stop and say why. A second-opinion explainer that the coordinator sent with one named question skips this: its stage is already done.
 
 Read these:
 - `intent.md`
@@ -27,7 +23,7 @@ Read these:
 
 Use `callers.md` for source-only caller leads and the removed export and route candidates in `signals.md` when accounting for removed behaviour. Beyond changed files and listed callers, open at most five additional non-test files and state any resulting coverage limits.
 
-Read source at the PR head with `git show refs/review/pr-$ARGUMENTS:<path>`, and at the comparison base with `git show <base from meta.json>:<path>`.
+Read source at the PR head with `git show refs/review/pr-<N>:<path>`, and at the comparison base with `git show <base from meta.json>:<path>`.
 
 `reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root` prints it). If `.reviewkit/project.md` exists in the repository, read it: it holds this project's conventions, its own claim checks, and examples of what counts as a Blocker there.
 
@@ -91,7 +87,9 @@ For each item in the PR's "Uncertainty" section, write one concrete check the re
 
 While reading callers and the base, you may notice problems in code that looks older than this PR. Don't prove or draft them here: `review-nearby` does that next, together with the planner's notes. List each as a lead, one line with `path:line` and the failure you suspect. Leave out style, refactor wishes and third-party library behaviour.
 
-## 6. Write `.review/pr-$ARGUMENTS/explain.md`
+## 6. Write `<ws>/explain.md`
+
+Once it's written, run `reviewkit stage done <run> explain` (not as a second-opinion explainer).
 
 Tag every **finding** with one category from `<root>/skills/review-pr/categories.md` and follow its comment format. Spell out the scenario, evidence, consequence that justifies the category, and concrete action; don't reduce a finding to a label and location. The findings here are claim mismatches, removed behaviour that isn't fully replaced, risky unexplained code, and uncertainty checks that turned up a problem. For the explainer:
 - **Blocker:** only a proven defect visible in the code. Examples: a new route with no permission check where every sibling has one, a query that reads another tenant's rows because it filters by ID alone, a send that skips the project's opt-out gate. The project notes may list more. Each needs `path:line`.
@@ -128,4 +126,4 @@ The summary, the change map and the nearby leads aren't findings and get no tag.
 
 Keep it short; the reviewer reads it next to the diff.
 
-When run on its own, your final message is "What it does" and "Change map", pasted in full, followed by the findings and the path. Don't reply with the path alone. Then, if `plan.md` exists or there are nearby leads, the next step is `/review-nearby $ARGUMENTS`.
+When run on its own, your final message is "What it does" and "Change map", pasted in full, followed by the findings and the path. Don't reply with the path alone. Then, if `plan.md` exists or there are nearby leads, the next step is `/review-nearby <N>`.
