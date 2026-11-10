@@ -5,9 +5,11 @@
  *   reviewkit check-config            # human-readable
  *   reviewkit check-config --json     # for agents (review-init)
  *   reviewkit check-config --config <file>   # check a draft before writing it
+ *   reviewkit check-config --notes <file>    # and a draft project.md (default: .reviewkit/project.md)
  *
  * Errors (exit 1): invalid JSON, a field of the wrong type, a regex that
- * doesn't compile (double escaping in JSON is the usual cause).
+ * doesn't compile (double escaping in JSON is the usual cause), including a
+ * `Risk paths` bullet in project.md, reported with its line.
  * Warnings (exit 0): a path or signal rule that matches nothing, a file that
  * looks like a test but is classed as source, or that looks hand-written but
  * is classed as generated. With no config file, it reports what the defaults
@@ -17,7 +19,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, type ReviewConfig } from './config'
+import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, PROJECT_NOTES_PATH, type ReviewConfig } from './config'
+import { riskPathRules } from './depth'
 import { classifyPath, type PathKind } from './paths'
 
 export interface ConfigReport {
@@ -142,12 +145,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG
     Object.assign(report, inspect(files, cfg, raw))
   }
+  // project.md is prose, but its Risk paths bullets are regexes that `context` compiles.
+  const n = argv.indexOf('--notes')
+  const notes = n >= 0 ? argv[n + 1] : join(root, PROJECT_NOTES_PATH)
+  if (existsSync(notes)) report.errors.push(...riskPathRules(readFileSync(notes, 'utf8')).errors.map((e) => `${notes} ${e}`))
 
   if (asJson) console.log(JSON.stringify(report, null, 2))
   else {
     console.log(report.configFile ? `config: ${report.configFile}` : `no ${CONFIG_PATH}: showing what the defaults make of this repository`)
     for (const e of report.errors) console.log(`error: ${e}`)
-    if (!report.errors.length) {
+    if (report.kinds.source) {
       for (const [k, v] of Object.entries(report.kinds)) console.log(`${k.padEnd(9)} ${String(v.count).padStart(6)}  ${v.samples.join(', ')}`)
       for (const w of report.warnings) console.log(`warning: ${w}`)
       if (!report.warnings.length) console.log('no warnings')

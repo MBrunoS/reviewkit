@@ -1,7 +1,7 @@
 ---
 name: review-explainer
 description: "Stage of /review-pr: explains a PR's diff against its intent, checks its claims, and accounts for removed behaviour. Spawned by the review-pr coordinator with the PR number."
-model: opus
+model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 

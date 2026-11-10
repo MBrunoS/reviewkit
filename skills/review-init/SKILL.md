@@ -76,7 +76,7 @@ Fix every error. For each warning, either fix it or say in the summary why it's 
 
 Every stage reads this on every review, so **keep it under about 80 lines**, and every line must earn its place.
 
-Use these sections, and leave out any that would be empty:
+Use these sections, and leave out any that would be empty. Under Risk paths, use one backticked regex per bullet for paths that warrant Deep review (for example `^src/outbound/`).
 
 ```markdown
 # <Project>: review notes
@@ -84,6 +84,9 @@ Use these sections, and leave out any that would be empty:
 ## Where things live
 - <area>: `<path>`. One line each: apps or packages, where routes and permissions are defined, the schema, the device flows.
 - First-party code that's imported like a library: `<path>`.
+
+## Risk paths
+- `^<repo-relative-path-regex>`
 
 ## Risk checklist (adds to the planner's table)
 | Diff touches | Case to add |
@@ -121,7 +124,13 @@ Rules:
 - **Link docs** (`docs/sales-tax.md`) rather than summarising them.
 - **Running the app only when you're sure.** Execute and the hand-off follow it literally, so write it only if the repository shows every step. Otherwise leave the section out and say under Open questions what's missing. It must never point at a developer's own `.env`, a shared database, or staging.
 
-Write it to `.review/init/project.md`.
+Write it to `.review/init/project.md`, and check its Risk paths compile:
+
+```bash
+reviewkit check-config --config .review/init/config.json --notes .review/init/project.md
+```
+
+Fix any `Risk paths bullet … is not a valid regex` error before showing the draft.
 
 ## 5. Show, then write on approval
 

@@ -20,20 +20,20 @@ You judge whether the PR's tests prove the change works. The output is the one s
 
 Run `reviewkit settings` first. If `revertCheck` has `run: false`, skip this section and step 4: say in `audit.md`'s header that the revert check was skipped and why, and count no test as verified by revert.
 
-If `.review/pr-$ARGUMENTS/revert-check.json` exists and its `head` equals `head` in `meta.json`, reuse it; `/review-pr` may already have started it. Wait for it if it's still running. Otherwise:
+If `.review/pr-$ARGUMENTS/revert-check.json` exists and its `head` and `base` match `meta.json`, reuse it; `/review-pr` may already have started it. Wait for it if it's still running. Otherwise:
 
 ```bash
 reviewkit revert-check $ARGUMENTS
 ```
 
-It works in a throwaway worktree in the system temp dir and never touches the reviewer's checkout, `.env`, or the git stash. It installs dependencies with the repo's own package manager, then runs the PR's changed vitest files twice: once at the PR head, and once after rolling back every non-test source file to the merge base. It writes `.review/pr-$ARGUMENTS/revert-check.{md,json}`.
+It works in a throwaway worktree in the system temp dir and never touches the reviewer's checkout, `.env`, or the git stash. It installs dependencies with the repo's own package manager, then runs the PR's changed vitest files twice: once at the PR head, and once after rolling back changed source files to the comparison base in `meta.json`. It writes `.review/pr-$ARGUMENTS/revert-check.{md,json}`.
 
 **Only vitest runs.** When the PR's tests are another runner's (jest, pytest, `go test`, RSpec…), the report says "not applicable" and lists them. Then do the revert reasoning by hand for each H case: read the test and the diff, and say whether the test's assertions would fail without the change, and why. Label that **"reasoned, not run"**, never as verified. If running the project's own test command on the PR head is cheap and safe, you may run it once and quote the result.
 
 - **Tests that need a database** skip themselves and come back `not-run`; say they're unverified. Never point the check at the dev `.env` database with `--database-url`: the script refuses it.
 - **e2e suites** are never run here; they're listed as *e2e*.
 - **Tests that need a third-party key** the local environment lacks fail at head and show as `broken-at-head`. Mention that once; it's the environment, not the PR.
-- **Author-run reverts.** If the PR description shows the author's own revert run (tests failing on the base code), cite it as "reported, not reproduced". It's still evidence.
+- **Author-run reverts.** In an incremental review, only use results from the same commit range. If the PR description shows the author's own revert run (tests failing on the base code), cite it as "reported, not reproduced". It's still evidence.
 
 Do steps 2–3 while it runs.
 

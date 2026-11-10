@@ -5,15 +5,19 @@
  * session (a Codex run once shipped a report with no explanation), so
  * the coordinator runs this and fixes the report until it passes.
  *
- *   reviewkit check-report <pr-number>
+ *   reviewkit check-report <pr-number>            # the draft: also binds it to the workspace's head
+ *   reviewkit check-report <pr-number> --final    # the finish: also checks the draft was for this head
+ *   reviewkit check-report <pr-number> --trivial  # the trivial fast path's one line: only binds it
+ *   reviewkit check-report <pr-number> --head     # Phase B's first step: only checks the draft is for this head
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bindReport, reportHeadProblem } from './history'
 
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
-const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
+const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
 
 // A Where cell contains only links, separated by commas, semicolons or <br>.
@@ -159,14 +163,38 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error(`no report at ${file}`)
     process.exit(2)
   }
-  const explainFile = join(file, '..', 'explain.md')
-  const problems = reportProblems(readFileSync(file, 'utf8'), (name) => existsSync(join(file, '..', 'issues', name)), {
-    final: process.argv.includes('--final'),
-    // explain.md is deleted by the trim; once it's gone, the check has already run.
-    explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
-  })
+  const ws = join(file, '..')
+  if (process.argv.includes('--head')) {
+    // Before Phase B files or posts anything, whichever path it takes.
+    const stale = reportHeadProblem(ws)
+    if (stale) {
+      console.error(`report.md is stale: ${stale}`)
+      process.exit(1)
+    }
+    console.log('report.md is for this head')
+    process.exit(0)
+  }
+  const final = process.argv.includes('--final')
+  const trivial = process.argv.includes('--trivial')
+  const explainFile = join(ws, 'explain.md')
+  const problems = trivial
+    ? readFileSync(file, 'utf8').trim() ? [] : ['report.md is empty']
+    : reportProblems(readFileSync(file, 'utf8'), (name) => existsSync(join(ws, 'issues', name)), {
+        final,
+        // explain.md is deleted by the trim; once it's gone, the check has already run.
+        explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
+      })
+  // The finish works on the draft: it must be the draft of this head. (After the trim
+  // there's no meta.json, and the snapshot was already checked the same way.)
+  const stale = final ? reportHeadProblem(ws) : null
+  if (stale) problems.unshift(stale)
   if (problems.length) {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
+    process.exit(1)
+  }
+  const refused = final ? null : bindReport(ws)
+  if (refused) {
+    console.error(`report.md is stale: ${refused}`)
     process.exit(1)
   }
   console.log('report.md ok')

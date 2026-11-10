@@ -102,7 +102,7 @@ async function ask(start: Choices): Promise<Choices> {
         const m = bail(await p.select({
           message: `Claude model for ${a}`,
           options: [
-            { value: '', label: 'Default', hint: a === 'review-explainer' ? 'opus' : 'haiku' },
+            { value: '', label: 'Default', hint: a === 'review-explainer' ? 'sonnet' : 'haiku' },
             { value: 'opus', label: 'Opus' },
             { value: 'sonnet', label: 'Sonnet' },
             { value: 'haiku', label: 'Haiku' },
@@ -118,7 +118,7 @@ async function ask(start: Choices): Promise<Choices> {
         const m = bail(await p.text({
           message: `Codex model for ${a} (empty = the agent file's default)`,
           initialValue: models.codex[a],
-          placeholder: a === 'review-explainer' ? 'gpt-6.1-sol' : 'gpt-6-luna',
+          placeholder: 'gpt-6-luna',
         }))
         models.codex[a] = m.trim()
       }

@@ -14,7 +14,8 @@
  *   - Codex: `$CODEX_HOME/sessions/**\/rollout-*.jsonl` (else `~/.codex`).
  *
  * **Which calls belong to the review.** The latest `reviewkit context N` call
- * marks the start. Only conversations that took part count: the one that ran
+ * that built the workspace marks the start: a `--since-last` run that found no
+ * new commits (its output says so) starts nothing. Only conversations that took part count: the one that ran
  * it, and a later `/review-pr N --finish` (asked for, or running
  * `check-report N --final`), each with its subagents (linked by the session
  * id they share). A conversation joins at that call or `--finish` prompt, and
@@ -37,6 +38,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { CURRENT_USAGE, readJson, REVIEW_SNAPSHOT, usageHistory, writeJson, type ReviewSnapshot } from './history'
+import { compareToUsual, sizeNote, TOKEN_NOTE, type ReviewLevel, type UsageSample } from './depth'
+
 export interface Tokens {
   /** Input sent at full price (not read from or written to the cache). */
   input: number
@@ -47,7 +51,7 @@ export interface Tokens {
 
 export type LogEvent =
   | { kind: 'prompt'; ts: string; text: string }
-  | { kind: 'call'; ts: string; text: string; msg?: string }
+  | { kind: 'call'; ts: string; text: string; msg?: string; /** The start of what the call printed, when the log has it. */ result?: string }
   | { kind: 'usage'; ts: string; model: string; tokens: Tokens; msg?: string }
 
 export interface LogStream {
@@ -119,6 +123,7 @@ function claudePrompt(d: Record<string, any>): string | null {
 export function parseClaudeLog(text: string, id: string): LogStream[] {
   const streams = new Map<string, LogStream>()
   const usageById = new Map<string, Extract<LogEvent, { kind: 'usage' }>>()
+  const callById = new Map<string, Extract<LogEvent, { kind: 'call' }>>()
   const stream = (d: Record<string, any>) => {
     const key = d.isSidechain && !/\/subagents\//.test(id) ? `${id}#${d.agentId ?? 'sidechain'}` : id
     let s = streams.get(key)
@@ -131,6 +136,12 @@ export function parseClaudeLog(text: string, id: string): LogStream[] {
   const session = String(entries.find((d) => typeof d.sessionId === 'string')?.sessionId ?? id.replace(/\/subagents\/[^/]*$/, '.jsonl'))
   for (const d of entries) {
     const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
+    if (d.type === 'user' && Array.isArray(d.message?.content)) {
+      for (const b of d.message.content) {
+        const call = b?.type === 'tool_result' ? callById.get(b.tool_use_id) : undefined
+        if (call) call.result = resultText(b.content)
+      }
+    }
     const said = claudePrompt(d)
     if (said !== null) {
       stream(d).events.push({ kind: 'prompt', ts, text: said })
@@ -156,7 +167,10 @@ export function parseClaudeLog(text: string, id: string): LogStream[] {
       }
     }
     for (const b of Array.isArray(m.content) ? m.content : []) {
-      if (b?.type === 'tool_use') stream(d).events.push({ kind: 'call', ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid })
+      if (b?.type !== 'tool_use') continue
+      const call = { kind: 'call' as const, ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid }
+      if (typeof b.id === 'string') callById.set(b.id, call)
+      stream(d).events.push(call)
     }
   }
   return [...streams.values()].filter((s) => s.events.length)
@@ -172,6 +186,7 @@ export function parseCodexLog(text: string, id: string): LogStream {
   let model = 'unknown'
   let last = { input: 0, cached: 0, output: 0 }
   let session = id
+  const callById = new Map<string, Extract<LogEvent, { kind: 'call' }>>()
   for (const d of parseJsonl(text)) {
     const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
     const p = d.payload ?? {}
@@ -192,10 +207,21 @@ export function parseCodexLog(text: string, id: string): LogStream {
       const cacheRead = Math.min(step.cached, step.input)
       events.push({ kind: 'usage', ts, model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } })
     } else if (d.type === 'response_item' && /^(function_call|custom_tool_call|local_shell_call)$/.test(p.type ?? '')) {
-      events.push({ kind: 'call', ts, text: codexCallText(p.arguments ?? p.input ?? p.action ?? {}) })
+      const call = { kind: 'call' as const, ts, text: codexCallText(p.arguments ?? p.input ?? p.action ?? {}) }
+      if (typeof p.call_id === 'string') callById.set(p.call_id, call)
+      events.push(call)
+    } else if (d.type === 'response_item' && /_call_output$/.test(p.type ?? '')) {
+      const call = callById.get(p.call_id)
+      if (call) call.result = resultText(p.output)
     }
   }
   return { id, tool: 'codex', session, events }
+}
+
+/** A tool's output as text (a string, or a list of text blocks), cut to its start: only its first lines are matched. */
+function resultText(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((b) => (typeof b === 'string' ? b : typeof b?.text === 'string' ? b.text : '')).join('\n') : JSON.stringify(raw ?? '')
+  return text.slice(0, 2000)
 }
 
 /**
@@ -228,6 +254,8 @@ export function stageMarker(text: string, pr: number): Stage | null {
   return null
 }
 
+/** What `reviewkit context N --since-last` prints when there's nothing new: it built no workspace, so no review started. */
+const NOTHING_NEW = /has no commits since the last completed review/
 const contextCall = (pr: number) => new RegExp(`reviewkit\\s+context\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
 const otherContext = /reviewkit\s+context\s+(\d+)/
 /** A Phase B session: asked for with `--finish`, or running the finish's final check. */
@@ -240,12 +268,14 @@ const touches = (pr: number) => new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\
 
 /** Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit context N`. */
 export function summarize(streams: LogStream[], pr: number): UsageSummary | null {
-  const isContext = contextCall(pr)
+  const contextOf = contextCall(pr)
+  // Only a run that built the workspace starts a review.
+  const isContext = { test: (text: string, e?: LogEvent) => contextOf.test(text) && !(e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')) }
   const touchesPr = touches(pr)
   const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+${pr}(?!\\d)`)
   let start = ''
   for (const s of streams)
-    for (const e of s.events) if (e.kind === 'call' && isContext.test(e.text) && e.ts > start) start = e.ts
+    for (const e of s.events) if (e.kind === 'call' && isContext.test(e.text, e) && e.ts > start) start = e.ts
   if (!start) return null
 
   // Only conversations that took part: the one that started the review, and a
@@ -255,7 +285,7 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
   // before a `--finish` in the same chat, isn't part of the review.
   const isFinish = finishOf(pr)
   const joins = (e: LogEvent) =>
-    e.ts >= start && ((e.kind === 'call' && (isContext.test(e.text) || isFinish.call.test(e.text))) || (e.kind === 'prompt' && isFinish.prompt.test(e.text)))
+    e.ts >= start && ((e.kind === 'call' && (isContext.test(e.text, e) || isFinish.call.test(e.text))) || (e.kind === 'prompt' && isFinish.prompt.test(e.text)))
   const joined = new Map<string, string>()
   for (const s of streams) {
     const e = s.events.find(joins)
@@ -295,7 +325,7 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
     }
     // A review of another PR in the same session ends this one, from the prompt that asked for it.
     const other = s.events.findIndex((e, i) => {
-      if (i <= anchor || i >= to || e.kind !== 'call') return false
+      if (i <= anchor || i >= to || e.kind !== 'call' || NOTHING_NEW.test(e.result ?? '')) return false
       const m = e.text.match(otherContext)
       return m !== null && Number(m[1]) !== pr
     })
@@ -308,7 +338,7 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
         }
       }
     }
-    const main = s.events.some((e) => e.kind === 'call' && isContext.test(e.text) && e.ts === start)
+    const main = s.events.some((e) => e.kind === 'call' && isContext.test(e.text, e) && e.ts === start)
     let stage = (main ? 'setup' : null) as Stage | null // widened: `move` changes it
     const before: Extract<LogEvent, { kind: 'usage' }>[] = []
     let used = false
@@ -369,18 +399,37 @@ function byStage(s: UsageSummary): [Stage, number][] {
   return [...m.entries()].sort((a, b) => b[1] - a[1])
 }
 
-/** One line for the report's footer. */
-export function formatLine(s: UsageSummary): string {
-  const t = s.total.tokens
-  const all = inputOf(t)
-  const stages = byStage(s)
-    .slice(0, 4)
-    .map(([stage, n]) => `${stage} ${pct(n, all)}`)
-    .join(', ')
-  return `Usage: ${formatTokens(all)} input tokens (${pct(t.cacheRead, all)} cached), ${formatTokens(t.output)} output, ${s.total.calls} model calls · ${stages}`
+/** What a review is compared with: its own level and diff size, and past reviews in this checkout. */
+export interface Comparison {
+  level: ReviewLevel
+  diffBytes: number
+  history: UsageSample[]
 }
 
-export function formatTable(s: UsageSummary): string {
+/** How the review compares, and what made it big: the words the footer and the table lead with. */
+export function explainUsage(s: UsageSummary, c?: Comparison): string[] {
+  const all = inputOf(s.total.tokens)
+  if (!c) return [`~${formatTokens(all)} tokens read`]
+  const usual = compareToUsual(all, c.level, c.history)
+  const level = c.level[0].toUpperCase() + c.level.slice(1)
+  const size = sizeNote(c.diffBytes, c.history)
+  return [
+    usual ? `${usual.text} (~${formatTokens(all)} tokens read)` : `first ${level} review measured here, so it sets the baseline (~${formatTokens(all)} tokens read)`,
+    ...(size ? [`${size}, so it took more tokens`] : []),
+  ]
+}
+
+/** One line for the report's footer: how it compares, why, and where the tokens went. */
+export function formatLine(s: UsageSummary, c?: Comparison): string {
+  const all = inputOf(s.total.tokens)
+  const stages = byStage(s)
+    .slice(0, 3)
+    .map(([stage, n]) => `${stage} ${pct(n, all)}`)
+    .join(', ')
+  return `Usage: ${[...explainUsage(s, c), `heaviest: ${stages}`].join(' · ')}. ${TOKEN_NOTE}`
+}
+
+export function formatTable(s: UsageSummary, c?: Comparison): string {
   const head = ['stage', 'model', 'calls', 'input', 'cached', 'output']
   const row = (stage: string, model: string, calls: number, t: Tokens) => [
     stage,
@@ -403,7 +452,8 @@ export function formatTable(s: UsageSummary): string {
     ...body.map(fmt),
     fmt(total),
     '',
-    'input = everything the model read, cached included. Stages are approximate: a call counts toward the stage whose instructions were opened last.',
+    `${explainUsage(s, c).join('; ')}.`.replace(/^./, (x) => x.toUpperCase()),
+    `input = everything the model read, cached re-reads included. ${TOKEN_NOTE} Stages are approximate: a call counts toward the stage whose instructions were opened last.`,
   ].join('\n')
 }
 
@@ -477,7 +527,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const args = process.argv.slice(2)
   const pr = Number(args.find((a) => /^\d+$/.test(a)))
   if (!pr) {
-    console.error('usage: reviewkit usage <pr> [--line | --json]')
+    console.error('usage: reviewkit usage <pr> [--line | --json] [--record]')
     process.exit(2)
   }
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
@@ -499,7 +549,24 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     )
     process.exit(1)
   }
+  if (args.includes('--record')) {
+    const workspace = readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean }>(meta)
+    if (workspace?.depth && workspace.diffBytes !== undefined && !workspace.incremental) {
+      writeJson(join(root, '.review', `pr-${pr}`, CURRENT_USAGE), {
+        level: workspace.depth.level,
+        diffBytes: workspace.diffBytes,
+        inputTokens: inputOf(summary.total.tokens),
+      })
+    }
+  }
+  // Compare with the other PRs' reviews here. After the trim there's no meta.json,
+  // but the review's own sample in last-review.json still has its level and size.
+  const workspace = readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number }>(meta)
+  const own = readJson<ReviewSnapshot>(join(root, '.review', `pr-${pr}`, REVIEW_SNAPSHOT))?.usage
+  const level = workspace?.depth?.level ?? own?.level
+  const diffBytes = workspace?.diffBytes ?? own?.diffBytes
+  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(join(root, '.review'), pr) } : undefined
   if (args.includes('--json')) console.log(JSON.stringify(summary, null, 2))
-  else if (args.includes('--line')) console.log(formatLine(summary))
-  else console.log(formatTable(summary))
+  else if (args.includes('--line')) console.log(formatLine(summary, comparison))
+  else console.log(formatTable(summary, comparison))
 }

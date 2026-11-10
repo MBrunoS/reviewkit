@@ -17,14 +17,14 @@ case "$cmd" in
   ""|-h|--help|help)
     cat <<USAGE
 usage: reviewkit <command> [args]
-  context <pr>          build .review/pr-<pr>/ (diffs, intent, signals)
+  context <pr>          build .review/pr-<pr>/ and estimate input [--quick|--deep] [--since-last]
   revert-check <pr>     do the PR's tests fail with its source reverted?
   check-report <pr>     validate .review/pr-<pr>/report.md [--final]
   cleanup [<pr>…]       remove review workspaces (--trim, --all, --dry-run)
   purge                 remove everything the tool ever created
   settings              which optional stages run here (your settings)
   check-config          validate .reviewkit/config.json against this repo
-  usage <pr>            tokens a review used, per stage and model [--line|--json]
+  usage <pr>            tokens a review used, per stage and model [--line|--json] [--record]
   root                  print where the tool is installed
 USAGE
     exit 0 ;;
