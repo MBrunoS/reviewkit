@@ -25,10 +25,8 @@
  * `reviewkit cleanup N` (the reply that delivers the report still counts), or
  * at a `reviewkit context M` for another PR.
  *
- * **Stages are approximate.** A call is put in the stage whose instructions
- * the agent last opened (`skills/review-<stage>/SKILL.md`, the report's
- * `categories.md`, `check-report N --final` for the finish). Stages only move
- * forward, so re-reading an earlier stage's skill doesn't move the count back.
+ * **Stages are approximate.** Explicit stage commands delimit new runs.
+ * Older logs fall back to skill reads and check-report/cleanup calls.
  * Work before the first marker is "setup" in the main session; in other
  * sessions it goes to the first stage they open.
  */
@@ -39,7 +37,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { CURRENT_USAGE, readJson, REVIEW_SNAPSHOT, usageHistory, writeJson, type ReviewSnapshot } from './history'
-import { compareToUsual, sizeNote, TOKEN_NOTE, type ReviewLevel, type UsageSample } from './depth'
+import { compareToUsual, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
 
 export interface Tokens {
   /** Input sent at full price (not read from or written to the cache). */
@@ -243,14 +241,20 @@ function codexCallText(raw: unknown): string {
 
 const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>
 
+function explicitStage(text: string, pr: number): Stage | undefined {
+  return new RegExp(`reviewkit\\s+stage\\s+${pr}\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1] as Stage | undefined
+}
+
 /** Which stage a tool call moves the review to, if any. */
 export function stageMarker(text: string, pr: number): Stage | null {
+  const explicit = explicitStage(text, pr)
+  if (explicit) return explicit
   const skill = text.match(/skills\/review-(plan|explain|nearby|audit|execute|handoff)\/SKILL\.md/)
   if (skill) return skill[1] as Stage
   const n = `${pr}(?!\\d)`
   if (new RegExp(`check-report\\s+${n}[^"\\n]*--final`).test(text)) return 'finish'
   if (new RegExp(`cleanup\\s+${n}`).test(text)) return 'finish'
-  if (/skills\/review-pr\/categories\.md/.test(text) || new RegExp(`check-report\\s+${n}`).test(text)) return 'report'
+  if (new RegExp(`check-report\\s+${n}(?!\\s+--head)`).test(text)) return 'report'
   return null
 }
 
@@ -340,14 +344,26 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
     }
     const main = s.events.some((e) => e.kind === 'call' && isContext.test(e.text, e) && e.ts === start)
     let stage = (main ? 'setup' : null) as Stage | null // widened: `move` changes it
+    let rank = stage === null ? -1 : RANK[stage]
     const before: Extract<LogEvent, { kind: 'usage' }>[] = []
     let used = false
     const events = s.events.slice(from, to)
-    const move = (text: string) => {
-      const next = stageMarker(text, pr)
-      if (next && (stage === null || RANK[next] > RANK[stage])) {
+    // Runs that only mark nearby or report predate explicit stage tracking.
+    const explicitTracking = events.some((event) => {
+      if (event.kind !== 'call') return false
+      const marker = explicitStage(event.text, pr)
+      return marker !== undefined && marker !== 'nearby' && marker !== 'report'
+    })
+    const move = (event: Extract<LogEvent, { kind: 'call' }>) => {
+      const explicit = explicitStage(event.text, pr)
+      if (explicit && event.result?.includes('reviewkit stage refused:')) return
+      const next = explicitTracking ? explicit : stageMarker(event.text, pr)
+      // The inline nearby stage may start after audit or execute.
+      const lateNearby = explicit === 'nearby' && rank < RANK.report
+      if (next && (RANK[next] > rank || lateNearby)) {
         if (stage === null) before.splice(0).forEach((u) => count(next, u))
         stage = next
+        rank = Math.max(rank, RANK[next])
       }
     }
     // A reply that opens a stage's instructions is that stage's work: apply its
@@ -357,14 +373,17 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
     const applied = new Set<LogEvent>()
     for (const e of events) {
       if (e.kind === 'call') {
-        if (!applied.has(e)) move(e.text)
+        if (!applied.has(e)) move(e)
       } else if (e.kind === 'prompt') {
-        if (stage === 'handoff') stage = 'finish' // the reviewer is back from the checklist
+        if (stage === 'handoff') { // the reviewer is back from the checklist
+          stage = 'finish'
+          rank = RANK.finish
+        }
       } else {
         for (const c of (e.msg && callsOf.get(e.msg)) || []) {
           if (applied.has(c)) continue
           applied.add(c)
-          move(c.text)
+          move(c)
         }
         used = true
         if (stage === null) before.push(e)
@@ -404,12 +423,18 @@ export interface Comparison {
   level: ReviewLevel
   diffBytes: number
   history: UsageSample[]
+  estimate?: InputEstimate
 }
 
 /** How the review compares, and what made it big: the words the footer and the table lead with. */
 export function explainUsage(s: UsageSummary, c?: Comparison): string[] {
   const all = inputOf(s.total.tokens)
   if (!c) return [`~${formatTokens(all)} tokens read`]
+  if (c.estimate) {
+    const { inputTokens, samples } = c.estimate
+    const basis = samples === 0 ? 'provisional, no prior reviews' : samples === 1 ? 'provisional, 1 prior review' : `${samples} prior reviews`
+    return [`~${formatTokens(all)} tokens read vs ~${formatTokens(inputTokens)} estimated (${basis})`]
+  }
   const usual = compareToUsual(all, c.level, c.history)
   const level = c.level[0].toUpperCase() + c.level.slice(1)
   const size = sizeNote(c.diffBytes, c.history)
@@ -426,17 +451,20 @@ export function formatLine(s: UsageSummary, c?: Comparison): string {
     .slice(0, 3)
     .map(([stage, n]) => `${stage} ${pct(n, all)}`)
     .join(', ')
-  return `Usage: ${[...explainUsage(s, c), `heaviest: ${stages}`].join(' · ')}. ${TOKEN_NOTE}`
+  const { calls, tokens } = s.total
+  return `Usage: ${[...explainUsage(s, c), `heaviest: ${stages}`, `${calls} calls, ${formatTokens(tokens.input)} uncached input, ${pct(tokens.cacheRead, all)} cache reads, ${formatTokens(tokens.output)} output`].join(' · ')}. ${TOKEN_NOTE}`
 }
 
 export function formatTable(s: UsageSummary, c?: Comparison): string {
-  const head = ['stage', 'model', 'calls', 'input', 'cached', 'output']
+  const head = ['stage', 'model', 'calls', 'input', 'uncached', 'cache write', 'cache read', 'output']
   const row = (stage: string, model: string, calls: number, t: Tokens) => [
     stage,
     model,
     String(calls),
     formatTokens(inputOf(t)),
-    pct(t.cacheRead, inputOf(t)),
+    formatTokens(t.input),
+    formatTokens(t.cacheWrite),
+    formatTokens(t.cacheRead),
     formatTokens(t.output),
   ]
   const body = s.rows.map((r) => row(r.stage, r.model, r.calls, r.tokens))
@@ -453,7 +481,7 @@ export function formatTable(s: UsageSummary, c?: Comparison): string {
     fmt(total),
     '',
     `${explainUsage(s, c).join('; ')}.`.replace(/^./, (x) => x.toUpperCase()),
-    `input = everything the model read, cached re-reads included. ${TOKEN_NOTE} Stages are approximate: a call counts toward the stage whose instructions were opened last.`,
+    `input = everything the model read, cached re-reads included. ${TOKEN_NOTE} Stages are approximate: explicit markers indicate stage transitions in new reviews.`,
   ].join('\n')
 }
 
@@ -549,8 +577,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     )
     process.exit(1)
   }
+  const workspace = readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(meta)
   if (args.includes('--record')) {
-    const workspace = readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean }>(meta)
     if (workspace?.depth && workspace.diffBytes !== undefined && !workspace.incremental) {
       writeJson(join(root, '.review', `pr-${pr}`, CURRENT_USAGE), {
         level: workspace.depth.level,
@@ -561,11 +589,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   // Compare with the other PRs' reviews here. After the trim there's no meta.json,
   // but the review's own sample in last-review.json still has its level and size.
-  const workspace = readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number }>(meta)
   const own = readJson<ReviewSnapshot>(join(root, '.review', `pr-${pr}`, REVIEW_SNAPSHOT))?.usage
   const level = workspace?.depth?.level ?? own?.level
   const diffBytes = workspace?.diffBytes ?? own?.diffBytes
-  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(join(root, '.review'), pr) } : undefined
+  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(join(root, '.review'), pr), estimate: workspace?.estimate } : undefined
   if (args.includes('--json')) console.log(JSON.stringify(summary, null, 2))
   else if (args.includes('--line')) console.log(formatLine(summary, comparison))
   else console.log(formatTable(summary, comparison))

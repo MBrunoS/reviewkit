@@ -13,10 +13,11 @@ The planner and the explainer each noted problems in code they read that look ol
 
 ## 0. Preconditions
 
+- When called from `/review-pr`, run `reviewkit stage $ARGUMENTS nearby` before reading leads. If it refuses, stop and report that the current audit must finish first.
 - `.review/pr-$ARGUMENTS/plan.md` and `explain.md` must exist. If either is missing, stop and say which stage to run first.
-- Read only these: `plan.md` "Noticed nearby (not this PR)", `explain.md` "Nearby leads", and `meta.json` for `mergeBase` (fall back to `base` for older workspaces). You don't need the diffs or any test file.
+- Read only these: `plan.md` "Noticed nearby (not this PR)", `explain.md` "Nearby leads", `execute.md` "Nearby leads" if present, and `meta.json` for `mergeBase` (fall back to `base` for older workspaces). You don't need the diffs or any test file.
 
-If both sections are empty or say "none", write `nearby.md` with one line saying so and stop.
+If all available lead sections are empty or say "none", write `nearby.md` with one line saying so and stop.
 
 ## 1. Keep only proven leads
 
@@ -27,11 +28,11 @@ Keep a lead only if **all** of these hold:
 - **It's a real bug or risk with a concrete failure scenario.** "Old code has no tests" counts only for high-risk paths. Style and refactor wishes never count.
 - **It's our code.** A library bug counts only when our code fails to guard against it, or a file in `patches/` is wrong.
 
-When the two stages noted the same lead, it's one lead.
+Deduplicate leads and rank by risk. Investigate at most two concrete leads. For each, make one focused, batched read at the merge base to check the failure scenario. If that read leaves the proof unclear, record the lead as unproven and move on. Leave remaining leads in the notes for the reviewer.
 
 ## 2. Draft
 
-Keep at most **3**, ranked by risk. For each one:
+For each proven lead:
 
 1. Search for an existing issue: `gh issue list --state all --search "<key terms>" --limit 5`. If one matches, link it and write no draft.
 2. Otherwise write `.review/pr-$ARGUMENTS/issues/<short-slug>.md`. The first line is `# <issue title>`, then:

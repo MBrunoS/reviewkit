@@ -36,7 +36,7 @@ import {
 } from './paths'
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
-import { chooseDepth, estimateInput, riskPathRules, TOKEN_NOTE } from './depth'
+import { chooseDepth, estimateInput, inlineExplanation, riskPathRules, TOKEN_NOTE } from './depth'
 import { CURRENT_USAGE, readJson, REVIEW_SNAPSHOT, usageHistory, type ReviewSnapshot } from './history'
 
 const sh = (cmd: string, args: string[], opts: { maxBuffer?: number } = {}) =>
@@ -149,6 +149,7 @@ const patterns = risk.patterns
 const depth = chooseDepth(places, routedPaths, patterns, quick ? 'quick' : deep ? 'deep' : undefined)
 const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
 const history = usageHistory(join(root, '.review'))
+const explainInline = inlineExplanation(depth.level, diffBytes)
 const estimate = estimateInput(depth.level, diffBytes, history)
 const quickEstimate = estimateInput('quick', diffBytes, history)
 
@@ -305,14 +306,15 @@ writeFileSync(
 
 writeFileSync(
   join(outDir, 'meta.json'),
-  JSON.stringify({ pr: Number(pr), base, head, headRef, mergeBase, incremental, depth, diffBytes, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }, null, 2) + '\n',
+  JSON.stringify({ pr: Number(pr), base, head, headRef, mergeBase, incremental, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }, null, 2) + '\n',
 )
 
 const lines = (k: PathKind) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0)
 console.log(
   `PR #${pr} → ${outDir}\n` +
     `  Review level: ${depth.level} (${depth.reason})\n` +
-    `  Estimated input: ~${estimate.inputTokens.toLocaleString('en-US')} tokens${estimate.usual ? `, ${estimate.usual}` : ''} (${estimate.samples ? `from ${estimate.samples} past review(s) at this level` : 'rough guess: no past review at this level to compare'})\n` +
+    `  Explanation: ${explainInline ? 'inline' : 'eligible for a background explainer'}\n` +
+    `  Estimated input: ~${estimate.inputTokens.toLocaleString('en-US')} tokens${estimate.usual ? `, ${estimate.usual}` : ''} (${estimate.samples ? `${estimate.samples === 1 ? 'provisional, ' : ''}from ${estimate.samples} past review(s) at this level` : 'rough guess: no past review at this level to compare'})\n` +
     (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
     `  ${TOKEN_NOTE}\n` +
     (estimate.confirm ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
