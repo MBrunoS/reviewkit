@@ -1,6 +1,6 @@
 # ReviewKit
 
-AI-assisted PR review for Claude Code and Codex. Run `/review-pr <N>` in a repository, and an agent:
+AI-assisted PR review for Claude Code and Codex, for **JavaScript and TypeScript repositories**. Run `/review-pr <N>` in a repository, and an agent:
 
 1. plans the tests the change needs, **without reading the PR's own tests**;
 2. explains every part of the diff against the PR's stated intent, and checks its claims;
@@ -33,6 +33,8 @@ Then, inside any GitHub repository:
 ```
 
 You need git, Node 20+, and the `gh` CLI logged in.
+
+**JavaScript and TypeScript only, for now.** The revert check runs vitest, and the defaults assume a Node project. In a repository in another language, a review still plans, explains and audits, but no test is proven by revert, so the report is weaker.
 
 ## Documentation
 

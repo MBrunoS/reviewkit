@@ -69,6 +69,7 @@ These docs follow the same rules throughout:
 
 ## Not covered yet
 
+- **JavaScript and TypeScript repositories only.** Nothing outside them has been tried. The path rules already recognise test files in other languages (`paths.ts`), but the revert check can't run their tests.
 - **The revert check runs vitest only.** Other runners get "not applicable", and the auditor reasons about those tests by hand (`revert-check.md`).
 - **Execute and the hand-off** follow each project's `## Running the app` notes (`running-the-app.md`); they haven't been run end to end in this form yet.
 - **The installer's prompts** have only been exercised through `--yes` and `--dry-run`, not interactively.
