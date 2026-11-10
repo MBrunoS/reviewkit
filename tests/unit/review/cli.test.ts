@@ -139,3 +139,25 @@ describe('a run, through the CLI', () => {
     expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
   })
 })
+
+describe("the coordinator's trivial fast path", () => {
+  it('reaches a finished run with only the plan and a one-line report', () => {
+    const r = seed()
+    const step = (...args: string[]) => {
+      const result = run(...args)
+      expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0)
+    }
+    step('stage', 'begin', r.id, 'plan')
+    write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
+    step('stage', 'done', r.id, 'plan')
+    step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'trivial')
+    step('stage', 'begin', r.id, 'report')
+    write(r.id, 'report.md', 'Trivial: a typo. Nothing to review.')
+    step('check-report', r.id, '--trivial')
+    step('stage', 'done', r.id, 'report')
+    step('stage', 'begin', r.id, 'finish')
+    step('cleanup', '--trim', r.id, '--keep-review')
+    step('stage', 'done', r.id, 'finish')
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
+  })
+})

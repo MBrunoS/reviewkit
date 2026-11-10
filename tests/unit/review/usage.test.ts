@@ -475,4 +475,15 @@ describe('the run commands (reviewkit run start, stage begin N-<seq>)', () => {
     ]), 'two.jsonl')
     expect(summarize(streams, 7)!.total.tokens.input).toBe(1)
   })
+
+  it("measures an older run from its own start, not a newer run's", () => {
+    const first = reply('reviewkit run start 7', { in: 1 })
+    const created = new Date(Date.parse(first.timestamp) + 500).toISOString() // the run is recorded just after its call
+    const streams = parseClaudeLog(jsonl([
+      prompt('/review-pr 7'), first, reply('cat .review/pr-7/runs/1/plan.md', { in: 2 }),
+      prompt('/review-pr 7 again'), reply('reviewkit run start 7', { in: 500 }),
+    ]), 'two-runs.jsonl')
+    expect(summarize(streams, 7, created)!.total.tokens.input).toBe(1 + 2)
+    expect(summarize(streams, 7)!.total.tokens.input).toBe(500)
+  })
 })

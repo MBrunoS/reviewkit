@@ -299,7 +299,7 @@ For a requested same-head benchmark, compare the completed findings against the 
 3. **`--post`** (only if passed): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
 
    ```bash
-   grep -v '^Usage: ' <ws>/report.md | gh pr comment N --body-file -
+   grep -v '^Usage: ' "<ws>/report.md" | gh pr comment N --body-file -
    ```
 
 4. **Trim the workspace:**

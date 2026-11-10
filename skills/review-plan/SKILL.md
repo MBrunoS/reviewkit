@@ -27,7 +27,7 @@ Then run `reviewkit stage begin <run> plan`.
 - Does `meta.json` have `"trivialTicked": true`?
 - Does `intent.md` lack a "Marked trivial, but touches runtime code" line?
 
-If both hold, read `source.diff` and confirm it really is copy, styling or docs. Then write a one-line `plan.md` ("Trivial: <what changed>; nothing to plan") and tell the reviewer the audit is optional. Stop there.
+If both hold, read `source.diff` and confirm it really is copy, styling or docs. Then write a one-line `plan.md` ("Trivial: <what changed>; nothing to plan"), run `reviewkit stage done <run> plan`, and tell the reviewer the audit is optional. Stop there.
 
 If the trivial claim doesn't hold up, or the conflict line is present, put that at the top of the plan and continue normally.
 

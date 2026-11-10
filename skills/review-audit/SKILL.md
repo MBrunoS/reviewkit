@@ -25,7 +25,7 @@ Run `reviewkit settings` first. If `revertCheck` has `run: false`, skip this sec
 If `<ws>/revert-check.json` exists and its `head` and `base` match `meta.json`, reuse it; `/review-pr` may already have started it. Wait for it if it's still running. Otherwise:
 
 ```bash
-reviewkit revert-check <run>
+reviewkit revert-check "<run>"
 ```
 
 It works in a throwaway worktree in the system temp dir and never touches the reviewer's checkout, `.env`, or the git stash. It installs dependencies with the repo's own package manager, then runs the PR's changed vitest files twice: once at the PR head, and once after rolling back changed source files to the comparison base in `meta.json`. It writes `<ws>/revert-check.{md,json}`.
@@ -143,7 +143,7 @@ When running as a stage of `/review-pr`, leave the workspace intact: the coordin
 When running on its own, make `audit.md` stand alone before finishing. Describe verified cases in words, never only plan IDs. Include the relevant evidence and results directly; don't point to `plan.md`, test maps, diffs, or revert-check files that cleanup will remove. Then run:
 
 ```bash
-reviewkit cleanup --trim <run> --keep-audit
+reviewkit cleanup --trim "<run>" --keep-audit
 ```
 
 This keeps `audit.md`, any existing `report.md`, and unfiled issue drafts. It deletes the inputs, and the review ref unless another run of the PR is active. A GitHub or git cleanup error is not success: report it, and use the environment's network/git escalation when it is needed. Don't skip cleanup silently.

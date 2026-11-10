@@ -2247,7 +2247,7 @@ function stageMarker(text, pr) {
   if (new RegExp(`check-report\\s+${n}(?!\\s+--head)`).test(text)) return "report";
   return null;
 }
-function summarize(streams, pr) {
+function summarize(streams, pr, startedBy) {
   const contextOf = contextCall(pr);
   const builtNothing = (e) => e?.kind === "call" && NOTHING_NEW.test(e.result ?? "");
   const isContext = { test: (text, e) => contextOf.test(text) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === "call" && NOT_STARTED.test(e.result ?? "")) };
@@ -2256,7 +2256,9 @@ function summarize(streams, pr) {
   const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`);
   let start = "";
   for (const s of streams)
-    for (const e of s.events) if (e.kind === "call" && isContext.test(e.text, e) && e.ts > start) start = e.ts;
+    for (const e of s.events) {
+      if (e.kind === "call" && isContext.test(e.text, e) && e.ts > start && (startedBy === void 0 || e.ts <= startedBy)) start = e.ts;
+    }
   if (!start) return null;
   const isFinish = finishOf(pr);
   const joins = (e) => e.ts >= start && (e.kind === "call" && (isContext.test(e.text, e) || joinsRun(e) || isFinish.call.test(e.text)) || e.kind === "prompt" && isFinish.prompt.test(e.text));
@@ -2296,7 +2298,7 @@ function summarize(streams, pr) {
     const other = s.events.findIndex((e, i) => {
       if (i <= anchor || i >= to || e.kind !== "call" || NOTHING_NEW.test(e.result ?? "")) return false;
       const m = e.text.match(otherContext);
-      return m !== null && Number(m[1]) !== pr;
+      return m !== null && (Number(m[1]) !== pr || isContext.test(e.text, e) && e.ts > start);
     });
     if (other >= 0) {
       to = other;
@@ -2493,7 +2495,7 @@ function main9({ positionals, values }) {
     ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync11(p, "utf8"), p)),
     ...logs.codex.map((p) => parseCodexLog(readFileSync11(p, "utf8"), p))
   ];
-  const summary = summarize(streams, pr);
+  const summary = summarize(streams, pr, run2?.createdAt);
   if (!summary) {
     console.error(
       `reviewkit usage: no session log ran "reviewkit run start ${pr}" in ${root} (read ${logs.claude.length} Claude Code and ${logs.codex.length} Codex logs)`

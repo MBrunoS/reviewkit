@@ -281,8 +281,12 @@ const finishOf = (pr: number) => ({
 const touches = (pr: number) =>
   new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`)
 
-/** Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit run start N`. */
-export function summarize(streams: LogStream[], pr: number): UsageSummary | null {
+/**
+ * Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit run start N`.
+ * `startedBy`, a run's creation time, picks that run's start: the latest start call no later than it,
+ * so an older run of the PR isn't measured from a newer run's start.
+ */
+export function summarize(streams: LogStream[], pr: number, startedBy?: string): UsageSummary | null {
   const contextOf = contextCall(pr)
   // Only a run that built the workspace starts a review.
   const builtNothing = (e?: LogEvent) => e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')
@@ -293,7 +297,9 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
   const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
   let start = ''
   for (const s of streams)
-    for (const e of s.events) if (e.kind === 'call' && isContext.test(e.text, e) && e.ts > start) start = e.ts
+    for (const e of s.events) {
+      if (e.kind === 'call' && isContext.test(e.text, e) && e.ts > start && (startedBy === undefined || e.ts <= startedBy)) start = e.ts
+    }
   if (!start) return null
 
   // Only conversations that took part: the one that started the review, and a
@@ -341,11 +347,12 @@ export function summarize(streams: LogStream[], pr: number): UsageSummary | null
       const next = s.events.findIndex((e, i) => i > closed && e.kind === 'prompt')
       if (next >= 0) to = next
     }
-    // A review of another PR in the same session ends this one, from the prompt that asked for it.
+    // A review of another PR, or a newer run of this PR, in the same session ends this one, from the prompt that asked for it.
     const other = s.events.findIndex((e, i) => {
       if (i <= anchor || i >= to || e.kind !== 'call' || NOTHING_NEW.test(e.result ?? '')) return false
       const m = e.text.match(otherContext)
-      return m !== null && Number(m[1]) !== pr
+      // Another PR's review, or a newer run of this one (only possible when measuring an older run).
+      return m !== null && (Number(m[1]) !== pr || (isContext.test(e.text, e) && e.ts > start))
     })
     if (other >= 0) {
       to = other
@@ -588,7 +595,7 @@ export function main({ positionals, values }: Args): void {
     ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync(p, 'utf8'), p)),
     ...logs.codex.map((p) => parseCodexLog(readFileSync(p, 'utf8'), p)),
   ]
-  const summary = summarize(streams, pr)
+  const summary = summarize(streams, pr, run?.createdAt)
   if (!summary) {
     console.error(
       `reviewkit usage: no session log ran "reviewkit run start ${pr}" in ${root} ` +
