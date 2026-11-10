@@ -39,6 +39,7 @@ Skills and agents refer to scripts as `reviewkit <command>`, and to each other a
 | `reviewkit next <run> [--json]` | `stage.ts` | The stages that can begin now, or `done` |
 | `reviewkit stage begin\|done\|fail <run> <stage>`, `stage skip <run> <stage>… --reason <why>` | `stage.ts` | Moves a run through its stages. Refuses a step out of order, or on a finished or replaced run |
 | `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs and their stages: active, stale, finished, abandoned |
+| `reviewkit finding add <run> --json` | `findings.ts` | Records one finding from standard input and returns its stored data with a `findingId` |
 | `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
 | `reviewkit check-report <run> [--final\|--trivial]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
 | `reviewkit settings` | `settings.ts` | Prints which optional stages run here |
@@ -93,8 +94,31 @@ Each review of a PR is a **run**, recorded in a database rather than inferred fr
 - **Where:** `<git common dir>/reviewkit/state.db`, from `git rev-parse --path-format=absolute --git-common-dir`. All worktrees share it, and nothing tracked changes. `REVIEWKIT_STATE_DB` points it elsewhere, which the tests do.
 - **Driver:** Node's built-in `node:sqlite`, which needs no flag from Node 22.13, so ReviewKit needs Node 22.13 or newer. No native build at install. It's still marked experimental, so `bin/reviewkit` hides Node's ExperimentalWarning. `state.ts` loads it with `process.getBuiltinModule` when a database opens: commands that don't use it never load it, and vitest can run it.
 - **Concurrency:** WAL mode and a 5-second busy timeout, since a background explainer and the coordinator write at the same time.
-- **Tables:** `runs` (PR, worktree, base, merge base, head, level, the run it builds on, state), `stages` (state, skip reason, start and end), `artifacts` (each recorded file's path and hash), `usage` (a finished review's level, diff size and input tokens, which later estimates compare against). Each run records the worktree it started in, since its folder is there.
+- **Tables:** `runs` (PR, worktree, base, merge base, head, level, the run it builds on, state), `stages` (state, skip reason, start and end), `findings` (review observations and their IDs), `artifacts` (each recorded file's path and hash), `usage` (a finished review's level, diff size and input tokens, which later estimates compare against). Each run records the worktree it started in, since its folder is there.
 - **Internal.** The schema can change between versions (`PRAGMA user_version`). Nothing outside ReviewKit should read it: the public contract is `review.json`, the review spec (#1).
+
+### Recording findings
+
+Pass one JSON object per call to `reviewkit finding add <run> --json`. The run must be active. Use one of the report's four categories and a risk of `H`, `M` or `L`. Use a repository-relative path and a 1-based inclusive line range at the run's reviewed head. Give the source excerpt in `quote`, name the applicable rule and describe the proof or the claim to verify in `evidence`.
+
+```sh
+reviewkit finding add 42-1 --json <<'JSON'
+{
+  "category": "Should fix",
+  "risk": "M",
+  "path": "src/task.ts",
+  "startLine": 12,
+  "endLine": 12,
+  "quote": "return save(task)",
+  "rule": "Retry safety",
+  "evidence": "Verify that retrying after a lost response creates only one task."
+}
+JSON
+```
+
+Sending the same finding again within an active run returns the existing row. On a `--since-last` run, the CLI looks for the same path, rule and quote in the previous finished run. A unique match keeps its ID even if the line numbers or severity change. If several excerpts match, the CLI uses a unique match at the same range. Otherwise it assigns a new ID. A previous ID can be reused only once per run.
+
+Removing a run with `cleanup` removes its findings. Trimming workspace files keeps the rows, so later incremental runs can match them. `purge` deletes the database and all its findings.
 
 ## The review workspace
 

@@ -1,5 +1,5 @@
 /**
- * ReviewKit's own records: review runs, their stages, the files they wrote, and
+ * ReviewKit's own records: review runs, their stages, findings, the files they wrote, and
  * what each review cost. One SQLite file per repository, shared by all its
  * worktrees: `<git common dir>/reviewkit/state.db`. Nothing tracked changes.
  *
@@ -30,8 +30,7 @@ import {
 
 export type Db = DatabaseSync
 
-const SCHEMA_VERSION = 1
-const SCHEMA = `
+const MIGRATIONS = [`
 CREATE TABLE runs (
   id TEXT PRIMARY KEY,
   pr INTEGER NOT NULL,
@@ -70,7 +69,22 @@ CREATE TABLE usage (
   diff_bytes INTEGER NOT NULL,
   input_tokens INTEGER NOT NULL
 );
-`
+`, `
+CREATE TABLE findings (
+  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  finding_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  risk TEXT NOT NULL,
+  path TEXT NOT NULL,
+  start_line INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  quote TEXT NOT NULL,
+  rule TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  PRIMARY KEY (run, finding_id)
+);
+`]
+const SCHEMA_VERSION = MIGRATIONS.length
 
 /** The database for the repository at `root`. `REVIEWKIT_STATE_DB` overrides it, for tests. */
 export function dbPath(root: string): string {
@@ -85,15 +99,23 @@ export function openDb(path: string): Db {
   const db = new DatabaseSync(path)
   // A subagent and the coordinator write at the same time: wait for the lock instead of failing.
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
-  const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
-  if (version === 0) {
-    transaction(db, () => {
-      // Another process may have created it while we waited for the lock.
-      const again = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-      if (again === 0) db.exec(`${SCHEMA}\nPRAGMA user_version = ${SCHEMA_VERSION};`)
-    })
-  } else if (version > SCHEMA_VERSION) {
-    throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`)
+  const schemaVersion = () => (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+  try {
+    const version = schemaVersion()
+    if (version > SCHEMA_VERSION) {
+      throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`)
+    }
+    if (version < SCHEMA_VERSION) {
+      transaction(db, () => {
+        // Another process may have migrated it while we waited for the lock.
+        for (let v = schemaVersion(); v < SCHEMA_VERSION; v++) {
+          db.exec(`${MIGRATIONS[v]}\nPRAGMA user_version = ${v + 1};`)
+        }
+      })
+    }
+  } catch (error) {
+    db.close()
+    throw error
   }
   return db
 }
@@ -316,7 +338,7 @@ export function usageHistory(db: Db, except?: number): UsageSample[] {
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }))
 }
 
-/** Delete the records of these PRs' runs in the worktree at `root`, with their stages, files and usage. Returns how many runs went. */
+/** Delete the records of these PRs' runs in the worktree at `root`, with their stages, findings, files and usage. Returns how many runs went. */
 export function deletePrs(db: Db, root: string, prs: number[]): number {
   if (!prs.length) return 0
   return transaction(db, () => {

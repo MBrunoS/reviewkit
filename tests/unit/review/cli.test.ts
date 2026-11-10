@@ -1,9 +1,10 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
+import { findingsOf } from '../../../scripts/review/findings'
 import { openDb, runsOf, startRun, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
@@ -21,8 +22,23 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
-const run = (...args: string[]) =>
-  spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { encoding: 'utf8', cwd: repo, env })
+const invoke = (args: string[], input?: string) =>
+  spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { encoding: 'utf8', cwd: repo, env, input })
+
+const run = (...args: string[]) => invoke(args)
+
+const finding = {
+  category: 'Should fix',
+  risk: 'M',
+  path: 'src/task.ts',
+  startLine: 12,
+  endLine: 12,
+  quote: 'return save(task)',
+  rule: 'Retry safety',
+  evidence: 'Check whether a retry can create a second task.',
+}
+const addFinding = (id: string, data: unknown = finding) =>
+  invoke(['finding', 'add', id, '--json'], JSON.stringify(data))
 
 const seed = (over: Partial<StartRun> = {}) => {
   const db = openDb(env.REVIEWKIT_STATE_DB!)
@@ -122,14 +138,99 @@ describe('a run, through the CLI', () => {
     expect(hash(join(repo, first.workspace))).toBe(before)
   })
 
+  it('validates and records findings from stdin and returns the same ID on retry', () => {
+    const { id } = seed()
+    const invalid = addFinding(id, { ...finding, endLine: 11 })
+    expect(invalid.status).toBe(2)
+    expect(invalid.stderr).toMatch(/line range/)
+    const unicode = { ...finding, evidence: 'Retry after a lost response for task 🧪.' }
+    const result = addFinding(id, unicode)
+    expect(result.status, result.stderr).toBe(0)
+    const saved = JSON.parse(result.stdout)
+    expect(saved).toMatchObject({ ...unicode, findingId: expect.any(String) })
+    expect(JSON.parse(addFinding(id, unicode).stdout)).toEqual(saved)
+    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      expect(findingsOf(db, id)).toEqual([saved])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('rejects unpaired surrogates on both submissions without persisting a finding', () => {
+    const { id } = seed()
+    for (const field of ['path', 'quote', 'rule', 'evidence']) {
+      const invalid = { ...finding, [field]: '\ud800' }
+      for (const attempt of [addFinding(id, invalid), addFinding(id, invalid)]) {
+        expect(attempt.status, field).toBe(2)
+        expect(attempt.stderr).toContain(`${field} must contain well-formed Unicode`)
+      }
+    }
+    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      expect(findingsOf(db, id)).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('returns one ID and persists one row when CLI submissions race', async () => {
+    const { id } = seed()
+    const submit = () => new Promise<string>((resolve, reject) => {
+      const args = ['--disable-warning=ExperimentalWarning', bundle, 'finding', 'add', id, '--json']
+      const child = execFile(process.execPath, args, { cwd: repo, env }, (error, stdout) => {
+        if (error) reject(error)
+        else resolve(stdout)
+      })
+      child.stdin!.on('error', reject).end(JSON.stringify(finding))
+    })
+    const outputs = await Promise.all(Array.from({ length: 8 }, submit))
+    const saved = JSON.parse(outputs[0])
+    expect(saved).toEqual({ ...finding, findingId: expect.any(String) })
+    for (const output of outputs) expect(JSON.parse(output)).toEqual(saved)
+    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      expect(findingsOf(db, id)).toEqual([saved])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps a finding through normal trim for the next incremental run', () => {
+    const first = seed({ skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
+    const step = (...args: string[]) => {
+      const result = run(...args)
+      expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0)
+    }
+    const saved = JSON.parse(addFinding(first.id).stdout)
+    for (const stage of ['plan', 'report']) {
+      step('stage', 'begin', first.id, stage)
+      write(first.id, `${stage}.md`)
+      step('stage', 'done', first.id, stage)
+    }
+    step('stage', 'begin', first.id, 'finish')
+    step('cleanup', '--trim', first.id, '--keep-review')
+    step('stage', 'done', first.id, 'finish')
+
+    const next = seed({ head: 'next', incremental: true, previous: first.id })
+    const moved = { ...finding, startLine: 20, endLine: 20 }
+    const result = addFinding(next.id, moved)
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual({ ...moved, findingId: saved.findingId })
+  })
+
   it("removes a PR's runs from the database with cleanup, and the whole database with purge", () => {
-    seed()
-    seed({ pr: 8 })
+    const first = seed()
+    const other = seed({ pr: 8 })
+    expect(addFinding(first.id).status).toBe(0)
+    expect(addFinding(other.id).status).toBe(0)
     expect(run('cleanup', '7').stdout).toBe('removed pr-7\n')
     const db = openDb(env.REVIEWKIT_STATE_DB!)
     try {
       expect(runsOf(db, 7)).toEqual([])
       expect(runsOf(db, 8)).toHaveLength(1)
+      expect(findingsOf(db, first.id)).toEqual([])
+      expect(findingsOf(db, other.id)).toHaveLength(1)
     } finally {
       db.close()
     }
