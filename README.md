@@ -1,6 +1,6 @@
 # ReviewKit
 
-AI-assisted PR review for Claude Code and Codex. Run `/review-pr <N>` in a repository, and an agent:
+AI-assisted PR review for Claude Code and Codex, for **JavaScript and TypeScript repositories**. Run `/review-pr <N>` in a repository, and an agent:
 
 1. plans the tests the change needs, **without reading the PR's own tests**;
 2. explains every part of the diff against the PR's stated intent, and checks its claims;
@@ -8,6 +8,13 @@ AI-assisted PR review for Claude Code and Codex. Run `/review-pr <N>` in a repos
 4. proves whether the PR's tests actually fail when the change is reverted;
 5. turns pre-existing bugs it finds nearby into issue drafts;
 6. writes one short report, with every finding ready to paste as a PR comment.
+
+If the project's `.reviewkit/project.md` says how to run its app, two optional stages run the PR head locally, in its own worktree with a throwaway database and no live keys:
+
+- **Execute** probes the high-risk cases no test proves, with real API requests, before the report is written.
+- **Hand-off** prepares what only a person can check. It leaves the app running with logins and seeded data, and writes a checklist with deep links, exact steps and expected results, for web, device and staging.
+
+See [Running the app](docs/running-the-app.md).
 
 It's advisory: it never approves, merges, comments or files anything without your yes.
 
@@ -26,6 +33,8 @@ Then, inside any GitHub repository:
 ```
 
 You need git, Node 20+, and the `gh` CLI logged in.
+
+**JavaScript and TypeScript only, for now.** The revert check runs vitest, and the defaults assume a Node project. In a repository in another language, a review still plans, explains and audits, but no test is proven by revert, so the report is weaker.
 
 ## Documentation
 
