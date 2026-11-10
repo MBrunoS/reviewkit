@@ -12,6 +12,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Args } from './args'
 import { bindReport, reportHeadProblem } from './history'
 
 // Files the review stages write and the end-of-review trim deletes: the report
@@ -155,16 +156,16 @@ export function reportProblems(
   return problems
 }
 
-/** The command, run by cli.ts. Reads its arguments from process.argv. */
-export function main(): void {
-  const pr = process.argv[2]
+/** The command, run by cli.ts with its arguments already parsed. */
+export function main({ positionals, values }: Args): void {
+  const [pr] = positionals
   const file = join(process.cwd(), '.review', `pr-${pr}`, 'report.md')
   if (!pr || !existsSync(file)) {
     console.error(`no report at ${file}`)
     process.exit(2)
   }
   const ws = join(file, '..')
-  if (process.argv.includes('--head')) {
+  if (values.head) {
     // Before Phase B files or posts anything, whichever path it takes.
     const stale = reportHeadProblem(ws)
     if (stale) {
@@ -174,8 +175,8 @@ export function main(): void {
     console.log('report.md is for this head')
     process.exit(0)
   }
-  const final = process.argv.includes('--final')
-  const trivial = process.argv.includes('--trivial')
+  const final = values.final === true
+  const trivial = values.trivial === true
   const explainFile = join(ws, 'explain.md')
   const problems = trivial
     ? readFileSync(file, 'utf8').trim() ? [] : ['report.md is empty']

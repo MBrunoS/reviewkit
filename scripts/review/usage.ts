@@ -36,6 +36,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { CURRENT_USAGE, readJson, REVIEW_SNAPSHOT, usageHistory, writeJson, type ReviewSnapshot } from './history'
+import type { Args } from './args'
 import { compareToUsual, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
 
 export interface Tokens {
@@ -550,11 +551,10 @@ export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv
   return { claude, codex }
 }
 
-/** The command, run by cli.ts. Reads its arguments from process.argv. */
-export function main(): void {
-  const args = process.argv.slice(2)
-  const pr = Number(args.find((a) => /^\d+$/.test(a)))
-  if (!pr) {
+/** The command, run by cli.ts with its arguments already parsed. */
+export function main({ positionals, values }: Args): void {
+  const pr = Number(positionals[0])
+  if (positionals.length !== 1 || !/^\d+$/.test(positionals[0]) || !pr) {
     console.error('usage: reviewkit usage <pr> [--line | --json] [--record]')
     process.exit(2)
   }
@@ -578,7 +578,7 @@ export function main(): void {
     process.exit(1)
   }
   const workspace = readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(meta)
-  if (args.includes('--record')) {
+  if (values.record) {
     if (workspace?.depth && workspace.diffBytes !== undefined && !workspace.incremental) {
       writeJson(join(root, '.review', `pr-${pr}`, CURRENT_USAGE), {
         level: workspace.depth.level,
@@ -593,7 +593,7 @@ export function main(): void {
   const level = workspace?.depth?.level ?? own?.level
   const diffBytes = workspace?.diffBytes ?? own?.diffBytes
   const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(join(root, '.review'), pr), estimate: workspace?.estimate } : undefined
-  if (args.includes('--json')) console.log(JSON.stringify(summary, null, 2))
-  else if (args.includes('--line')) console.log(formatLine(summary, comparison))
+  if (values.json) console.log(JSON.stringify(summary, null, 2))
+  else if (values.line) console.log(formatLine(summary, comparison))
   else console.log(formatTable(summary, comparison))
 }

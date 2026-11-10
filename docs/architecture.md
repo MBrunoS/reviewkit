@@ -43,7 +43,9 @@ Skills and agents refer to scripts as `reviewkit <command>`, and to each other a
 | `reviewkit usage <N> [--line\|--json]` | `usage.ts` | Tokens the latest review of a PR used, per stage and model, from Claude Code's and Codex's session logs (`the-report.md`, "What a review costs") |
 | `reviewkit cleanup [<N>…] [--trim] [--all] [--dry-run]` | `cleanup.ts` | Removes review workspaces, refs, local apps and temp worktrees |
 | `reviewkit purge [--dry-run]` | `purge.ts` | Removes everything ReviewKit ever created for this repository, local apps included |
-| `reviewkit root` | (in `bin/reviewkit`) | Prints where ReviewKit is installed |
+| `reviewkit stage <N> <stage>` | `stage.ts` | Marks a stage's start for `usage`. Refuses `nearby` before this run's `audit.md` |
+| `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
+| `reviewkit help [<command>]` | `cli.ts` | Lists the commands, or one command's options |
 
 Library modules, without a command:
 - `paths.ts` classifies a path into its kind.
@@ -54,10 +56,11 @@ The modules that decide things are pure (data in, data out), so they're unit-tes
 
 ### How a command runs
 
-- `bin/reviewkit` answers `help`, `root` and `stage` itself, in bash. Every other command goes to `node dist/reviewkit.mjs <command> …`.
+- `bin/reviewkit` only finds the clone and runs `node dist/reviewkit.mjs "$@"`. Every command, `help`, `root` and `stage` included, lives in Node.
 - `dist/reviewkit.mjs` is `scripts/review/cli.ts` bundled with esbuild, and only Node's built-in modules stay outside it. It's committed, so the clone needs no `node_modules` or `tsx` to run a review. Only the installer still does.
-- `cli.ts` imports only the command it runs. esbuild delays each dynamically imported module's top-level code until that import, so `context`, `purge` and `revert-check` stay plain top-level scripts. The other commands export `main()`.
-- **No `import.meta.url` entry checks.** In one bundle every module has the same `import.meta.url`, so such a check is true for all of them: `cleanup`'s command would run inside `context`. A command module exports `main()` instead.
+- **One table of commands.** `COMMANDS` in `cli.ts` holds each command's usage line, summary and options. `reviewkit help` is generated from it. Flags are parsed there with `node:util` `parseArgs`, strictly, so every command refuses an unknown flag the same way, with exit code 2.
+- **Each command is a module exporting `main(args)`**, which gets its positionals and flags already parsed. `cli.ts` imports only the command it runs.
+- **No `import.meta.url` entry checks.** In one bundle every module has the same `import.meta.url`, so such a check is true for all of them, and `cleanup`'s command would run inside `context`.
 - Bundled, a command starts in about 40 ms, against about 130 ms through `tsx` (`reviewkit settings`, measured 2026-11-10).
 
 ## The review workspace

@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { CURRENT_USAGE, readJson, reportHeadProblem, REVIEW_SNAPSHOT, writeJson, type ReviewSnapshot } from './history'
+import { usageError, type Args } from './args'
 import type { UsageSample } from './depth'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
@@ -238,16 +239,17 @@ export function removeClosedPrs(root: string, except?: number, log = console.log
   for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log)
 }
 
-/** The command, run by cli.ts. Reads its arguments from process.argv. */
-export function main(): void {
-  const args = process.argv.slice(2)
-  const all = args.includes('--all')
-  const trim = args.includes('--trim')
-  const keepAudit = args.includes('--keep-audit')
-  const keepExecute = args.includes('--keep-execute')
-  const keepReview = args.includes('--keep-review')
-  const dryRun = args.includes('--dry-run')
-  const explicit = args.filter((a) => /^\d+$/.test(a)).map(Number)
+/** The command, run by cli.ts with its arguments already parsed. */
+export function main({ positionals, values }: Args): void {
+  const all = values.all === true
+  const trim = values.trim === true
+  const keepAudit = values['keep-audit'] === true
+  const keepExecute = values['keep-execute'] === true
+  const keepReview = values['keep-review'] === true
+  const dryRun = values['dry-run'] === true
+  const notPr = positionals.find((a) => !/^\d+$/.test(a))
+  if (notPr !== undefined) usageError(`reviewkit cleanup: not a PR number: ${notPr}`)
+  const explicit = positionals.map(Number)
   const root = git(['rev-parse', '--show-toplevel'])
 
   if (trim) {
