@@ -325,6 +325,46 @@ describe('summarize', () => {
     expect(s.sessions.codex).toBe(2)
   })
 
+  it('follows stages and the close-out when Codex runs the CLI through a variable', () => {
+    const tc = (input: number) => ({ timestamp: ts(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 0 } } } })
+    const user = (message: string) => ({ timestamp: ts(), type: 'event_msg', payload: { type: 'user_message', message } })
+    // Codex's JS exec tool: the CLI path bound to `p`, commands in template literals.
+    const exec = (cmd: string) => ({
+      timestamp: ts(),
+      type: 'response_item',
+      payload: { type: 'custom_tool_call', name: 'exec', input: `const p='"/opt/reviewkit/bin/reviewkit"';text(await tools.exec_command({cmd:\`${cmd}\`}))` },
+    })
+    let total = 0
+    const step = (n: number) => tc((total += n))
+    const s = summarize(
+      [
+        parseCodexLog(
+          jsonl([
+            user('$review 7'),
+            exec('${p} run start 7 --level deep'),
+            step(10),
+            exec('${p} stage begin 7-1 plan'),
+            step(20),
+            exec('${p} stage begin 7-1 report'),
+            step(30),
+            exec('"$p" stage begin 7-1 finish'),
+            step(40),
+            exec('${p} cleanup --trim 7-1'),
+            step(50),
+            // Newer Codex: the prompt is only a completed UserMessage item.
+            { timestamp: ts(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: 'now fix the flaky test' }] } } },
+            exec('pnpm test'),
+            step(5000),
+          ]),
+          'rollout-main.jsonl',
+        ),
+      ],
+      7,
+    )!
+    expect(Object.fromEntries(s.rows.map((r) => [r.stage, r.tokens.input]))).toEqual({ setup: 10, plan: 20, report: 30, finish: 90 })
+    expect(s.total.tokens.input).toBe(150)
+  })
+
   it('ignores a later --since-last run that found no new commits', () => {
     const review = parseClaudeLog(jsonl([prompt('/review-pr 7'), reply('reviewkit context 7', { in: 1000 }), reply('cat .review/pr-7/plan.md', { in: 1000 })]), 'review.jsonl')
     const rerun = reply('reviewkit context 7 --since-last', { in: 10 })
