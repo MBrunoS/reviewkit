@@ -198,6 +198,11 @@ export function parseCodexLog(text: string, id: string): LogStream {
     if (d.type === 'session_meta' && typeof (p.session_id ?? p.id) === 'string') session = p.session_id ?? p.id
     else if (d.type === 'turn_context' && p.model) model = String(p.model)
     else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts, text: typeof p.message === 'string' ? p.message : '' })
+    // Newer Codex logs a person's prompt only as a completed UserMessage item.
+    else if (d.type === 'event_msg' && p.type === 'item_completed' && p.item?.type === 'UserMessage') {
+      const parts: any[] = Array.isArray(p.item.content) ? p.item.content : []
+      events.push({ kind: 'prompt', ts, text: parts.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('') })
+    }
     else if (d.type === 'event_msg' && p.type === 'token_count' && p.info?.total_token_usage) {
       const t = p.info.total_token_usage
       const now = { input: num(t.input_tokens), cached: num(t.cached_input_tokens), output: num(t.output_tokens) }
@@ -248,11 +253,13 @@ function codexCallText(raw: unknown): string {
 const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>
 
 // A command can quote its absolute path, including inside serialized tool arguments.
-const CLI = String.raw`reviewkit(?:\\?["'])?`
+// The CLI, named (`reviewkit`, `…/bin/reviewkit"`) or through a variable bound
+// to its path (`$cli`, `"${p}"`, as stage specs tell agents to bind it).
+const CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`
 
 /** A stage's start: `reviewkit stage begin N-<seq> <stage>`, or `reviewkit stage N <stage>` in older logs. */
 function explicitStage(text: string, pr: number): Stage | undefined {
-  return new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1] as Stage | undefined
+  return new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`]|$)`).exec(text)?.[1] as Stage | undefined
 }
 
 /** Which stage a tool call moves the review to, if any. */

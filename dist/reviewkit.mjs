@@ -10568,7 +10568,10 @@ function parseCodexLog(text, id) {
     if (d.type === "session_meta" && typeof (p.session_id ?? p.id) === "string") session = p.session_id ?? p.id;
     else if (d.type === "turn_context" && p.model) model = String(p.model);
     else if (d.type === "event_msg" && p.type === "user_message") events.push({ kind: "prompt", ts, text: typeof p.message === "string" ? p.message : "" });
-    else if (d.type === "event_msg" && p.type === "token_count" && p.info?.total_token_usage) {
+    else if (d.type === "event_msg" && p.type === "item_completed" && p.item?.type === "UserMessage") {
+      const parts = Array.isArray(p.item.content) ? p.item.content : [];
+      events.push({ kind: "prompt", ts, text: parts.map((c) => typeof c?.text === "string" ? c.text : "").join("") });
+    } else if (d.type === "event_msg" && p.type === "token_count" && p.info?.total_token_usage) {
       const t = p.info.total_token_usage;
       const now2 = { input: num(t.input_tokens), cached: num(t.cached_input_tokens), output: num(t.output_tokens) };
       const step = {
@@ -10608,7 +10611,7 @@ function codexCallText(raw) {
   return typeof raw === "string" ? raw : JSON.stringify(raw);
 }
 function explicitStage(text, pr) {
-  return new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1];
+  return new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`]|$)`).exec(text)?.[1];
 }
 function stageMarker(text, pr) {
   const explicit = explicitStage(text, pr);
@@ -10908,7 +10911,7 @@ var init_usage = __esm({
     inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
     num = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
-    CLI = String.raw`reviewkit(?:\\?["'])?`;
+    CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
     contextCall = (pr) => new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
