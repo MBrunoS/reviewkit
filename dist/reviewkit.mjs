@@ -9376,7 +9376,10 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
     problems.push("still contains template placeholders like <finding>");
   }
   const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link);
-  const deleted = [...new Set(withoutCitations.match(DELETED_FILES) ?? [])];
+  const deleted = [.../* @__PURE__ */ new Set([
+    ...withoutCitations.match(DELETED_FILES) ?? [],
+    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename2]) => basename2)
+  ])];
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(", ")}. Put what matters in the report itself`);
   }
@@ -9420,12 +9423,13 @@ ${problems.map((p) => `- ${p}`).join("\n")}`);
   }
   console.log("report.md ok");
 }
-var DELETED_FILES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, REMOVED_VERDICTS, isGap, isTrivialReport;
+var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, REMOVED_VERDICTS, isGap, isTrivialReport;
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
     init_run_context();
-    DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\b(?:meta|verification|verification-input)\.json\b/g;
+    DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
+    VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/pr-\d+\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
     PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
     GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
     GITHUB_ORIGIN = "https://github.com";

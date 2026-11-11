@@ -19,7 +19,10 @@ import { openRun } from './run-context'
 
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
-const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\b(?:meta|verification|verification-input)\.json\b/g
+const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
+// Verifier artifact names can also be repository files. A run path or a link
+// relative to report.md identifies the temporary copy.
+const VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/pr-\d+\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
 const GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g
 
@@ -165,7 +168,10 @@ export function reportProblems(
   }
   const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) =>
     isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? '' : link)
-  const deleted = [...new Set(withoutCitations.match(DELETED_FILES) ?? [])]
+  const deleted = [...new Set([
+    ...(withoutCitations.match(DELETED_FILES) ?? []),
+    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename]) => basename),
+  ])]
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(', ')}. Put what matters in the report itself`)
   }

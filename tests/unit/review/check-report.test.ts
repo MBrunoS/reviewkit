@@ -125,11 +125,14 @@ describe('reportProblems', () => {
     ])
   })
 
-  it.each(['verification.json', 'verification-input.json'])('rejects workspace links to %s', (basename) => {
-    const bad = good.replace('Low risk.', `See [${basename}:1](.review/pr-7/runs/1/${basename}).`)
-    expect(reportProblems(bad)).toEqual([
-      `points at files the trim deletes: ${basename}. Put what matters in the report itself`,
-    ])
+  it.each(['verification.json', 'verification-input.json'])('rejects workspace references to %s', (basename) => {
+    const workspaceFile = `.review/pr-7/runs/1/${basename}`
+    for (const reference of [workspaceFile, `[verifier output](${workspaceFile})`, `[verifier output](./${basename})`]) {
+      const bad = good.replace('Low risk.', `See ${reference}.`)
+      expect(reportProblems(bad)).toEqual([
+        `points at files the trim deletes: ${basename}. Put what matters in the report itself`,
+      ])
+    }
   })
 
   it('accepts an unfiled draft that exists, rejects one that does not', () => {

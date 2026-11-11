@@ -969,9 +969,12 @@ esac`)
     }
   })
 
-  it.each(['verification.json', 'verification-input.json'])('publishes reports citing tracked %s', (basename) => {
-    const path = `config_files/${basename}`
-    mkdirSync(join(repo, 'config_files'))
+  it.each([
+    ['config', 'verification.json'],
+    ['config_files', 'verification-input.json'],
+  ])('publishes a dispute citing and naming %s/%s', (directory, basename) => {
+    const path = `${directory}/${basename}`
+    mkdirSync(join(repo, directory))
     writeFileSync(join(repo, path), '{"enabled":true}\n')
     git('add', path)
     const head = commit('Add verifier configuration')
@@ -983,13 +986,24 @@ esac`)
     const link = `https://github.com/example/tasks/blob/${head}/${path}#L1`
     write(id, 'report-prose.json', JSON.stringify({
       summary: `- Enable verification.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Enable | [${path}:1](${link}) | Verify claims |\n`,
-      details: { [findingId]: details },
+      details: { [findingId]: { ...details, sourceModels: ['gpt-6-luna'] } },
+    }))
+    const batch = run('report', id, '--verification-input', '--host', 'codex')
+    expect(batch.status, batch.stderr).toBe(0)
+    const { model, candidates: [{ fingerprint }] } = JSON.parse(batch.stdout)
+    const reason = `The setting in ${path} keeps verification enabled.`
+    write(id, 'verification.json', JSON.stringify({
+      model, decisions: [{ findingId, fingerprint, outcome: 'disputed', reason }],
     }))
     step('report', id)
     step('report', id, '--final')
     step('check-report', id, '--final')
     step('check-review', id)
-    expect(artifact(id, 'report.md').split(link)).toHaveLength(3)
+    const markdown = artifact(id, 'report.md')
+    expect(markdown.split(link)).toHaveLength(3)
+    expect(markdown.split('## Also noted\n')[1]).toContain(reason.replaceAll('_', '\\_'))
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.findings[0].verification).toMatchObject({ outcome: 'disputed', reason })
   })
 
   it('validates the public fixture without needing a run', () => {
