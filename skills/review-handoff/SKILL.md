@@ -6,7 +6,7 @@ disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
 
-> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role, and where the web app's routes are defined. Without it, stop and say so: the checks stay in the report's "Check manually" / "On device". Read all of `.reviewkit/project.md` first.
+> **Projects that say how to run their app.** This stage needs a `## Running the app` section in the run’s `project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role, and where the web app's routes are defined. Without it, stop and say so: the checks stay in the report's "Check manually" / "On device". Use `<ws>/project.md`. For an older run without a snapshot, use the repository’s `.reviewkit/project.md` and skip its rule sections.
 
 # Review: hand-off for PR $ARGUMENTS
 

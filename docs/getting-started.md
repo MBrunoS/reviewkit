@@ -73,19 +73,32 @@ A review takes a few minutes. The report lands in the review run's folder, `.rev
 
 What happens during a review: `how-it-works.md`. How to read the result: `the-report.md`.
 
+### Declare a PR's expected paths
+
+If you want ReviewKit to flag changes outside the PR's intended scope, add a path list to the PR description:
+
+```markdown
+## Expected paths
+
+- `src/billing/**`
+- `tests/billing/`
+```
+
+The CLI compares that list with the files Git reports as changed across the full PR. Extra paths produce a **Should fix** finding. Without an explicit list in the PR or a linked closing issue, the report says scope could not be checked. See [Expected scope](review-spec.md#expected-scope).
+
 ## Fit it to a repository (optional)
 
 With no setup, any GitHub repository gets the full analysis. A repository can teach ReviewKit about itself with two files in `.reviewkit/`:
 
-- `project.md`: where things live, the project's risk areas, its test levels, and what counts as a Blocker there. Saying how to run the app turns on execute and the hand-off (`running-the-app.md`).
-- `config.json`: which paths are tests or generated, rules for spotting risky changes in a diff, and test-runner overrides.
+- `project.md` holds the project's conventions, test levels, and [review rules](configuration.md#review-rules-and-organization-history), including checks that apply only to certain changes. Adding app setup instructions turns on execute and the hand-off.
+- `config.json` classifies test and generated files, defines diff signals, and sets test-runner overrides.
 
-You don't write them by hand. Run **`/reviewkit:review init`** (Claude plugin) or **`$review init`** (Codex) in the repository:
+Run **`/reviewkit:review init`** (Claude plugin) or **`$review init`** (Codex) to draft these files:
 1. The agent reads the repo and drafts both files.
 2. It validates the config with `reviewkit check-config`.
 3. It shows you the drafts, and writes them only after you say yes.
 
-Commit them so the whole team's reviews use them. Details: `configuration.md`.
+You can edit the files directly and commit them so the whole team uses the same rules. On each review, the CLI matches the configured paths and diff signals. The agent reads the applicable rules and checks whether the change follows them. See [Configuration](configuration.md).
 
 ## Update
 

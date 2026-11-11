@@ -12,14 +12,12 @@ argument-hint: <run-id | pr-number>
 
 You judge whether the PR's tests prove the change works. The output is the one short report the reviewer reads, so keep the noise down.
 
-If `.reviewkit/project.md` exists in the repository, read it: it names this project's test levels, its first-party packages, and anything its CI runs that a plain test run doesn't.
-
 ## 0. Preconditions
 
 - **The run.** In a coordinated review, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `"<cli>" status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and tell the reviewer to run `<entry> <N>` to start or resume the review.
 - Run `"<cli>" stage begin <run> audit` before reading anything in step 2. It refuses until the plan is done.
 - `<ws>/plan.md` must exist. If it doesn't, stop and tell the reviewer to run `<entry> <N>` to start or resume the review. Never write the plan yourself here: it would be built after seeing the tests.
-- Read the plan **before** anything in step 2.
+- Read the plan **before** anything in step 2. Read `<ws>/project.md` for project conventions and "Applicable review rules" in `signals.md` for the effective rules. Preserve the triggering rule ID when a planned case becomes a finding. For an older run without a project snapshot, use the repository's `.reviewkit/project.md` and skip its rule sections.
 
 ## 1. Start the revert check (in the background, ~1–3 min)
 

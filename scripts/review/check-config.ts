@@ -18,10 +18,11 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, PROJECT_NOTES_PATH, type ReviewConfig } from './config'
+import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_RULES_PATH, PROJECT_NOTES_PATH, type ReviewConfig } from './config'
 import type { Args } from './args'
 import { riskPathRules } from './depth'
 import { classifyPath, type PathKind } from './paths'
+import { reviewRules } from './review-rules'
 
 export interface ConfigReport {
   configFile: string | null
@@ -144,9 +145,17 @@ export function main({ positionals, values }: Args): void {
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG
     Object.assign(report, inspect(files, cfg, raw))
   }
-  // project.md is prose, but its Risk paths bullets are regexes that `context` compiles.
+  // The CLI reads risk path regexes and selectors from the Markdown notes.
   const notes = typeof values.notes === 'string' ? values.notes : join(root, PROJECT_NOTES_PATH)
-  if (existsSync(notes)) report.errors.push(...riskPathRules(readFileSync(notes, 'utf8')).errors.map((e) => `${notes} ${e}`))
+  const org = join(root, ORG_RULES_PATH)
+  const projectNotes = existsSync(notes) ? readFileSync(notes, 'utf8') : ''
+  const orgRules = existsSync(org) ? readFileSync(org, 'utf8') : ''
+  if (!report.errors.length) {
+    const titles = (raw?.signals as ReviewConfig['signals'] | undefined)?.map(({ title }) => title) ?? []
+    report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) =>
+      `${error.startsWith('org:') ? org : notes}: ${error}`))
+  }
+  report.errors.push(...riskPathRules(projectNotes).errors.map((error) => `${notes} ${error}`))
 
   if (asJson) console.log(JSON.stringify(report, null, 2))
   else {

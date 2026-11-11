@@ -12,7 +12,7 @@ argument-hint: <run-id | pr-number>
 
 You are the reviewer's test planner.
 
-**Paths.** `reviewkit` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: `"<cli>" root` prints it. **Project notes:** if `.reviewkit/project.md` exists in the repository, read it first. It holds this project's risk areas, test levels and conventions, and adds to the defaults below. Decide what **should** be tested, from what the PR says it does and what the code actually does. Whether it **is** tested is the auditor's job, later. Seeing the author's tests first would anchor you on what they already thought of, and that defeats the point.
+**Paths.** `reviewkit` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: `"<cli>" root` prints it. Decide what **should** be tested, from what the PR says it does and what the code actually does. Whether it **is** tested is the auditor's job, later. Seeing the author's tests first would anchor you on what they already thought of, and that defeats the point.
 
 ## 1. The run and its workspace
 
@@ -26,11 +26,13 @@ This fetches the PR into `refs/review/pr-N` and writes the run's own folder, `.r
 
 Then run `"<cli>" stage begin <run> plan`.
 
+Read `<ws>/project.md` for project conventions. For an older run without a snapshot, use the repository's `.reviewkit/project.md` and skip its rule sections.
+
 **Trivial fast path.** Check two things:
 - Does `meta.json` have `"trivialTicked": true`?
 - Does `intent.md` lack a "Marked trivial, but touches runtime code" line?
 
-If both hold, read `source.diff` and confirm it really is copy, styling or docs. Then write a one-line `plan.md` ("Trivial: <what changed>; nothing to plan"), run `"<cli>" stage done <run> plan`, and tell the reviewer the audit is optional. Stop there.
+If both hold, read `source.diff` and "Applicable review rules" in `signals.md`. Confirm the change is copy, styling or docs and no applicable rule calls for further checks. Then write a one-line `plan.md` ("Trivial: <what changed>; nothing to plan"), run `"<cli>" stage done <run> plan`, and tell the reviewer the audit is optional. Stop there.
 
 If the trivial claim doesn't hold up, or the conflict line is present, put that at the top of the plan and continue normally.
 
@@ -39,7 +41,8 @@ If the trivial claim doesn't hold up, or the conflict line is present, put that 
 - `<ws>/intent.md` (PR body and linked issues)
 - `<ws>/files.md`
 - `<ws>/source.diff`
-- `<ws>/signals.md`, above all its "Removed behaviour" section
+- `<ws>/signals.md`, especially "Removed behaviour" and "Applicable review rules". Apply the rules listed there and cite their IDs on the affected cases.
+- `<ws>/org-misses.md` if present. Use it as historical examples when deriving cases.
 - Read `callers.md` for source-only caller candidates. Follow the relevant entries at the PR head with `git show refs/review/pr-<N>:<path>`.
 - For leads the diff and callers list cannot answer, open at most five additional non-test source files. Record any material coverage limits in the plan. Keep tests closed, including during searches.
 
