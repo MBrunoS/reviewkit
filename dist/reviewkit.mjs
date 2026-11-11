@@ -8940,7 +8940,15 @@ var init_review_schema = __esm({
           required: ["checked", "refuted"],
           properties: {
             checked: { type: "integer", minimum: 0 },
-            refuted: { type: "integer", minimum: 0 }
+            refuted: { type: "integer", minimum: 0 },
+            excluded: {
+              type: "object",
+              required: ["unknownAttribution", "modelOverlap"],
+              properties: {
+                unknownAttribution: { type: "integer", minimum: 0 },
+                modelOverlap: { type: "integer", minimum: 0 }
+              }
+            }
           }
         },
         scope: {
@@ -9274,21 +9282,22 @@ function pullRequestFromIntent(intent) {
   if (match) return { heading, origin: url.origin, repository: match[1], number: Number(match[2]) };
 }
 function hasGithubLocations(cell, origin) {
-  const linkPattern = /\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g;
-  const links = [...cell.matchAll(linkPattern)];
-  const remainder = cell.replace(linkPattern, "").replace(/<br\s*\/?\s*>/gi, "").replace(/[\s,;]/g, "");
+  const links = [...cell.matchAll(GITHUB_LINK)];
+  const remainder = cell.replace(GITHUB_LINK, "").replace(/<br\s*\/?\s*>/gi, "").replace(/[\s,;]/g, "");
   if (!links.length || remainder) return false;
-  return links.every(([, label, href]) => {
-    const location2 = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
-    if (!href.startsWith(origin + "/")) return false;
-    const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length));
-    if (!location2 || !target) return false;
-    try {
-      return location2[1] === decodeURIComponent(target[1]) && location2[2] === target[2] && location2[3] === target[3] && (!location2[3] || Number(location2[3]) >= Number(location2[2]));
-    } catch {
-      return false;
-    }
-  });
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin));
+}
+function isGithubLocation(label, href, origin) {
+  const location2 = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
+  if (!location2 || !href.startsWith(origin + "/")) return false;
+  const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length));
+  if (!target) return false;
+  const path = location2[1].replace(/\\([\\\x60\[\]*_])/g, "$1").replace(/&(amp|lt|gt);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">" })[entity]);
+  try {
+    return path === decodeURIComponent(target[1]) && location2[2] === target[2] && location2[3] === target[3] && (!location2[3] || Number(location2[3]) >= Number(location2[2]));
+  } catch {
+    return false;
+  }
 }
 function removedBehaviourVerdicts(explain) {
   const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain);
@@ -9366,7 +9375,8 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, "").replace(/<br\s*\/?\s*>/gi, ""))) {
     problems.push("still contains template placeholders like <finding>");
   }
-  const deleted = [...new Set(report.match(DELETED_FILES) ?? [])];
+  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link);
+  const deleted = [...new Set(withoutCitations.match(DELETED_FILES) ?? [])];
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(", ")}. Put what matters in the report itself`);
   }
@@ -9410,13 +9420,14 @@ ${problems.map((p) => `- ${p}`).join("\n")}`);
   }
   console.log("report.md ok");
 }
-var DELETED_FILES, PLAN_ID, GITHUB_ORIGIN, REMOVED_VERDICTS, isGap, isTrivialReport;
+var DELETED_FILES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, REMOVED_VERDICTS, isGap, isTrivialReport;
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
     init_run_context();
     DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\b(?:meta|verification|verification-input)\.json\b/g;
     PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
+    GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
     GITHUB_ORIGIN = "https://github.com";
     REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
     isGap = (v) => v === "Fewer situations" || v === "Dropped, not explained";
@@ -9432,9 +9443,12 @@ function modelName(model) {
   const name = model.trim().toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, "");
   return /^(?:claude-)?(haiku|sonnet|opus)(?:-|$)/.exec(name)?.[1] ?? name;
 }
+function knownSourceModels(models) {
+  return Array.isArray(models) && models.length > 0 && models.every(knownModel);
+}
 function verificationCandidate(run2, finding, details) {
   const { sourceModels, what } = details ?? {};
-  if (finding.category !== "Should fix" || !Array.isArray(sourceModels) || !sourceModels.length || !sourceModels.every(knownModel)) return;
+  if (finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
   const fingerprint = createHash3("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
   return { ...finding, what, sourceModels, fingerprint };
 }
@@ -9444,25 +9458,38 @@ function independent(model, candidate) {
 function selectVerificationBatch(models, candidates) {
   let batch = { model: null, candidates: [] };
   for (const model of models) {
+    if (!knownModel(model)) continue;
     const eligible = candidates.filter((candidate) => independent(model, candidate));
     if (eligible.length > batch.candidates.length) batch = { model, candidates: eligible };
   }
   return batch;
 }
+function verificationExclusions(claims, candidates, model) {
+  return {
+    unknownAttribution: claims - candidates.length,
+    modelOverlap: model === null ? candidates.length : candidates.filter((candidate) => !independent(model, candidate)).length
+  };
+}
 function readVerification(ws, candidates) {
   const file = join8(ws, "verification.json");
-  const results = /* @__PURE__ */ new Map();
-  if (!existsSync8(file)) return results;
-  const input = JSON.parse(readFileSync9(file, "utf8"));
+  const decisions = /* @__PURE__ */ new Map();
+  if (!existsSync8(file)) return { model: void 0, decisions };
+  let input;
+  try {
+    input = JSON.parse(readFileSync9(file, "utf8"));
+  } catch (error) {
+    throw new Error(`verification.json: ${error.message}`);
+  }
+  if (input?.model === null && Array.isArray(input.decisions) && input.decisions.length === 0) return { model: null, decisions };
   if (!knownModel(input?.model) || !Array.isArray(input.decisions)) {
-    throw new Error("verification.json needs a model name and a decisions array");
+    throw new Error("verification.json needs a model name and a decisions array, or a null model with no decisions");
   }
   const model = input.model.trim();
   const pending = new Map(candidates.map((finding) => [finding.findingId, finding]));
   const seen = /* @__PURE__ */ new Set();
   for (const decision of input.decisions) {
     const { findingId, fingerprint, outcome, reason } = decision ?? {};
-    if (typeof findingId !== "string" || typeof fingerprint !== "string" || !["confirmed", "disputed"].includes(outcome) || typeof reason !== "string" || !reason.trim()) {
+    if (typeof findingId !== "string" || !findingId.trim() || typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint) || !["confirmed", "disputed"].includes(outcome) || typeof reason !== "string" || !reason.trim()) {
       throw new Error("verification.json decisions need a finding ID, fingerprint, outcome and reason");
     }
     if (seen.has(findingId)) throw new Error(`verification.json repeats finding ${findingId}`);
@@ -9472,15 +9499,15 @@ function readVerification(ws, candidates) {
     if (!independent(model, candidate)) {
       throw new Error(`finding ${findingId}: the verifier model must differ from the source models`);
     }
-    results.set(findingId, { model, outcome, reason: reason.trim() });
+    decisions.set(findingId, { model, outcome, reason: reason.trim() });
   }
-  return results;
+  return { model, decisions };
 }
 var knownModel;
 var init_verification = __esm({
   "scripts/review/verification.ts"() {
     "use strict";
-    knownModel = (model) => typeof model === "string" && Boolean(model.trim()) && modelName(model) !== "inherit";
+    knownModel = (model) => typeof model === "string" && Boolean(model.trim()) && !["inherit", "unknown"].includes(modelName(model));
   }
 });
 
@@ -9522,6 +9549,14 @@ function reviewProblems(input) {
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
       problems.push("verification counts do not agree with findings");
     }
+    const { excluded } = input.verification;
+    if (excluded) {
+      const claims = findings.filter((f) => "path" in f && f.category === "Should fix");
+      const unknown = claims.filter((f) => !knownSourceModels(f.sourceModels)).length;
+      if (excluded.unknownAttribution !== unknown || excluded.modelOverlap > claims.length - unknown - checked.length) {
+        problems.push("verification exclusions do not agree with findings");
+      }
+    }
   }
   if (input.confirmedBy && (input.phase !== "final" || input.mode !== "interactive")) {
     problems.push("confirmedBy requires a final interactive review");
@@ -9539,8 +9574,13 @@ function reviewProblems(input) {
     if (!("path" in f)) continue;
     if (f.category === "Blocker" && f.evidence.kind === "claim") problems.push(`${f.findingId}: a Blocker needs proof`);
     const verification = f.verification;
-    if (input.specVersion === "0.3" && verification && f.sourceModels?.some((source) => modelName(source) === modelName(verification.model))) {
-      problems.push(`${f.findingId}: the verifier model must differ from the source models`);
+    if (input.specVersion === "0.3" && verification) {
+      if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
+      if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`);
+      else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
+        problems.push(`${f.findingId}: the verifier model must differ from the source models`);
+      }
+      if (!knownModel(verification.model)) problems.push(`${f.findingId}: verification requires a known verifier model`);
     }
     if (f.startLine > f.endLine) problems.push(`${f.findingId}: line range is reversed`);
     if (f.evidence.kind === "red-green" && (f.evidence.base !== subject.base || f.evidence.head !== subject.head)) {
@@ -10256,19 +10296,29 @@ function main9({ positionals, values }) {
       const title = heading.replace(/^# PR #\d+: /, "");
       const prose = readProse(ws);
       const findings = findingsOf(db, id);
-      const settings = !prose.trivial && !values.final ? loadSettings() : void 0;
-      const verificationEnabled = !prose.trivial && (values.final || settings && effectiveStages(settings, false).verifyFindings.run);
-      const candidates = verificationEnabled ? findings.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []) : [];
+      const claims = findings.filter((finding) => finding.category === "Should fix");
+      const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
       if (values["verification-input"]) {
-        const batch = host ? selectVerificationBatch(settings ? verificationModels(settings, host) : [], candidates) : void 0;
+        const settings = prose.trivial ? void 0 : loadSettings();
+        if (!settings || !effectiveStages(settings, false).verifyFindings.run) {
+          return JSON.stringify(host ? { model: null, candidates: [] } : []);
+        }
+        const batch = host ? selectVerificationBatch(verificationModels(settings, host), candidates) : void 0;
         const selected = batch?.candidates ?? candidates;
         const citations = checkCitations(run2.root, run2.head, selected);
         const cited = selected.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) }));
-        return JSON.stringify(batch ? { model: batch.model, candidates: cited } : cited);
+        return JSON.stringify(batch ? {
+          model: batch.model,
+          candidates: cited,
+          excluded: verificationExclusions(claims.length, candidates, batch.model)
+        } : cited);
       }
-      const decisions = verificationEnabled ? readVerification(ws, candidates) : void 0;
+      const recorded = prose.trivial ? void 0 : readVerification(ws, candidates);
+      const decisions = recorded?.decisions;
       const checked = decisions?.size ?? 0;
       const refuted = [...decisions?.values() ?? []].filter((decision) => decision.outcome === "disputed").length;
+      const excluded = recorded?.model === void 0 ? void 0 : verificationExclusions(claims.length, candidates, recorded.model);
+      const hasExclusions = excluded && (excluded.unknownAttribution > 0 || excluded.modelOverlap > 0);
       const drift = scopeFinding(run2.scope, repository, run2.pr, origin);
       const exportedFindings = findings.map(({ evidence, ...f }) => {
         const details = prose.details?.[f.findingId];
@@ -10277,7 +10327,7 @@ function main9({ positionals, values }) {
         return {
           ...f,
           ...verification ? { verification } : {},
-          ...details?.sourceModels ? { sourceModels: details.sourceModels } : {},
+          ...knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {},
           evidence: kind === "red-green" ? { kind, text: evidence, base: run2.base, head: run2.head } : { kind, text: evidence }
         };
       });
@@ -10298,7 +10348,7 @@ function main9({ positionals, values }) {
         },
         verdict: { ...verdictOf(exportedFindings), producedBy: { tool: "reviewkit", version: package_default.version, models: prose.models } },
         findings: exportedFindings,
-        verification: { checked, refuted },
+        verification: { checked, refuted, ...hasExclusions ? { excluded } : {} },
         provenance: prose.provenance ?? {},
         ...run2.scope ? { scope: run2.scope } : {}
       };
@@ -10314,7 +10364,8 @@ function main9({ positionals, values }) {
         run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
         skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? "")})`).join(", ")}` : "",
-        `Independent verification: ${checked} checked, ${refuted} refuted`
+        `Independent verification: ${checked} checked, ${refuted} refuted`,
+        hasExclusions ? `Excluded from verification: ${excluded.unknownAttribution} with unknown producer attribution, ${excluded.modelOverlap} with model overlap` : ""
       ];
       const report = render(review, title, prose, stageNotes, run2.scope === null);
       const issues = prose.trivial ? [] : markdownProblems(ws, report, { final: values.final === true, origin });

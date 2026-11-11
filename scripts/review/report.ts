@@ -11,7 +11,7 @@ import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings, verificationModels } from './settings'
 import { getRun, recordArtifacts, stagesOf, transaction } from './state'
-import { readVerification, selectVerificationBatch, verificationCandidate } from './verification'
+import { knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
 interface FindingProse {
   title?: string
@@ -182,21 +182,27 @@ export function main({ positionals, values }: Args): void {
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
       const findings = findingsOf(db, id)
-      const settings = !prose.trivial && !values.final ? loadSettings() : undefined
-      const verificationEnabled = !prose.trivial && (values.final || (settings && effectiveStages(settings, false).verifyFindings.run))
-      const candidates = verificationEnabled
-        ? findings.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
-        : []
+      const claims = findings.filter((finding) => finding.category === 'Should fix')
+      const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
       if (values['verification-input']) {
-        const batch = host ? selectVerificationBatch(settings ? verificationModels(settings, host) : [], candidates) : undefined
+        const settings = prose.trivial ? undefined : loadSettings()
+        if (!settings || !effectiveStages(settings, false).verifyFindings.run) {
+          return JSON.stringify(host ? { model: null, candidates: [] } : [])
+        }
+        const batch = host ? selectVerificationBatch(verificationModels(settings, host), candidates) : undefined
         const selected = batch?.candidates ?? candidates
         const citations = checkCitations(run.root, run.head, selected)
         const cited = selected.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) }))
-        return JSON.stringify(batch ? { model: batch.model, candidates: cited } : cited)
+        return JSON.stringify(batch ? {
+          model: batch.model, candidates: cited, excluded: verificationExclusions(claims.length, candidates, batch.model),
+        } : cited)
       }
-      const decisions = verificationEnabled ? readVerification(ws, candidates) : undefined
+      const recorded = prose.trivial ? undefined : readVerification(ws, candidates)
+      const decisions = recorded?.decisions
       const checked = decisions?.size ?? 0
       const refuted = [...(decisions?.values() ?? [])].filter((decision) => decision.outcome === 'disputed').length
+      const excluded = recorded?.model === undefined ? undefined : verificationExclusions(claims.length, candidates, recorded.model)
+      const hasExclusions = excluded && (excluded.unknownAttribution > 0 || excluded.modelOverlap > 0)
       const drift = scopeFinding(run.scope, repository, run.pr, origin)
       const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
         const details = prose.details?.[f.findingId]
@@ -204,7 +210,7 @@ export function main({ positionals, values }: Args): void {
         const verification = decisions?.get(f.findingId)
         return {
           ...f, ...(verification ? { verification } : {}),
-          ...(details?.sourceModels ? { sourceModels: details.sourceModels } : {}),
+          ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
           evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence },
         }
       })
@@ -222,7 +228,7 @@ export function main({ positionals, values }: Args): void {
         },
         verdict: { ...verdictOf(exportedFindings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
         findings: exportedFindings,
-        verification: { checked, refuted },
+        verification: { checked, refuted, ...(hasExclusions ? { excluded } : {}) },
         provenance: prose.provenance ?? {},
         ...(run.scope ? { scope: run.scope } : {}),
       }
@@ -239,6 +245,7 @@ export function main({ positionals, values }: Args): void {
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
         skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
         `Independent verification: ${checked} checked, ${refuted} refuted`,
+        hasExclusions ? `Excluded from verification: ${excluded.unknownAttribution} with unknown producer attribution, ${excluded.modelOverlap} with model overlap` : '',
       ]
       const report = render(review, title, prose, stageNotes, run.scope === null)
       const issues = prose.trivial ? [] : markdownProblems(ws, report, { final: values.final === true, origin })

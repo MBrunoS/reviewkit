@@ -125,6 +125,13 @@ describe('reportProblems', () => {
     ])
   })
 
+  it.each(['verification.json', 'verification-input.json'])('rejects workspace links to %s', (basename) => {
+    const bad = good.replace('Low risk.', `See [${basename}:1](.review/pr-7/runs/1/${basename}).`)
+    expect(reportProblems(bad)).toEqual([
+      `points at files the trim deletes: ${basename}. Put what matters in the report itself`,
+    ])
+  })
+
   it('accepts an unfiled draft that exists, rejects one that does not', () => {
     const withDraft = good + '\n## Follow-ups\n- [M] Race: `issues/race.md`\n'
     expect(reportProblems(withDraft, (n) => n === 'race.md')).toEqual([])

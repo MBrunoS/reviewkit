@@ -785,6 +785,9 @@ esac`)
     record('gpt-6-luna')
     expect(run('report', id).stderr).toContain('must differ from the source models')
     record('gpt-6.1-sol')
+    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
+    expect(JSON.parse(run('report', id, '--verification-input').stdout)).toEqual([])
+    // A verifier finished after opt-out, before the first draft was published.
     step('report', id)
     step('check-review', id)
     const review = JSON.parse(artifact(id, 'review.json'))
@@ -803,10 +806,8 @@ esac`)
     expect(run('check-review', join(repo, '.review/pr-7/runs/1/bad-review.json')).stderr)
       .toContain('verification counts do not agree with findings')
 
-    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
-    expect(JSON.parse(run('report', id, '--verification-input').stdout)).toEqual([])
     step('report', id, '--final')
-    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 2, refuted: 1 })
+    expect(JSON.parse(artifact(id, 'review.json'))).toMatchObject({ verdict: review.verdict, verification: review.verification })
     expect(artifact(id, 'report.md').split('## Also noted\n')[1]).toContain('Verification marker 0')
 
     const updated = invoke(['finding', 'update', id, saved[0].findingId, '--json'],
@@ -815,8 +816,25 @@ esac`)
     step('report', id, '--final')
     expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 0 })
 
-    step('report', id)
-    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 0, refuted: 0 })
+    const prior = ['report.md', 'review.json'].map((file) => artifact(id, file))
+    const unchanged = () => expect(['report.md', 'review.json'].map((file) => artifact(id, file))).toEqual(prior)
+    for (const flags of [['--host', 'claude'], ['--verification-input', '--host', 'invalid'], ['--final', '--verification-input']]) {
+      const invalid = run('report', id, ...flags)
+      expect(invalid.status).toBe(2)
+      expect(invalid.stderr).toContain('usage: reviewkit report')
+      unchanged()
+    }
+    for (const [input, message] of [
+      ['{', 'verification.json'],
+      [JSON.stringify({ model: 'gpt-6.1-sol', decisions: [null] }), 'decisions need a finding ID'],
+      [JSON.stringify({ model: 'gpt-6.1-sol', decisions: [decisions[0], decisions[0]] }), 'repeats finding'],
+    ]) {
+      write(id, 'verification.json', input)
+      const invalid = run('report', id)
+      expect(invalid.status).toBe(1)
+      expect(invalid.stderr).toContain(message)
+      unchanged()
+    }
   })
 
   it('routes attributed claims to one independent verifier and keeps undecided claims active', () => {
@@ -871,8 +889,9 @@ esac`)
       expect(result.status, result.stderr).toBe(0)
       return JSON.parse(result.stdout)
     }
-    const { model, candidates } = batch()
+    const { model, candidates, excluded } = batch()
     expect(model).toBe('opus')
+    expect(excluded).toEqual({ unknownAttribution: 2, modelOverlap: 1 })
     expect(candidates.map((f: { findingId: string }) => f.findingId)).toEqual(saved.slice(0, 3).map((f) => f.findingId))
     expect(candidates[0]).toMatchObject({ category: 'Should fix', sourceModels: [inlineModel], code: '  return  save(task)' })
     const { findingId, fingerprint } = candidates[0]
@@ -883,10 +902,11 @@ esac`)
     step('report', id)
     step('check-review', id)
     const review = JSON.parse(artifact(id, 'review.json'))
-    expect(review.verification).toEqual({ checked: 1, refuted: 1 })
+    expect(review.verification).toEqual({ checked: 1, refuted: 1, excluded })
     expect(review.verdict).toMatchObject({ risk: 'M', counts: { Blocker: 0, 'Should fix': 5 } })
     expect(review.findings[1]).not.toHaveProperty('verification')
-    const [, shouldFix, alsoNoted] = artifact(id, 'report.md').split(/## Should fix\n|## Also noted\n/)
+    const [header, shouldFix, alsoNoted] = artifact(id, 'report.md').split(/## Should fix\n|## Also noted\n/)
+    expect(header).toContain('Excluded from verification: 2 with unknown producer attribution, 1 with model overlap')
     for (const input of inputs.slice(1)) expect(shouldFix).toContain(input.rule)
     expect(alsoNoted).toContain('**Disputed** · Weak blocker')
 
@@ -895,7 +915,7 @@ esac`)
     expect(batch()).toEqual({ model: null, candidates: [] })
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
-    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 1 })
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 1, excluded })
     step('check-review', id)
   })
 
@@ -907,6 +927,69 @@ esac`)
     step('check-review', 'v0.1.json')
     writeFileSync(join(repo, 'v0.3.json'), JSON.stringify({ ...review, specVersion: '0.3', verification: { checked: 1, refuted: 1 } }))
     expect(run('check-review', 'v0.3.json').stderr).toContain('verdict does not agree with findings')
+  })
+
+  it('reports model overlap when every configured verifier produced the claim', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    const { findingId } = JSON.parse(addFinding(id).stdout)
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [findingId]: { ...details, sourceModels: ['gpt-6-luna', 'gpt-6.1-sol'] } },
+    }))
+    const batch = run('report', id, '--verification-input', '--host', 'codex')
+    expect(batch.status, batch.stderr).toBe(0)
+    const excluded = { unknownAttribution: 0, modelOverlap: 1 }
+    expect(JSON.parse(batch.stdout)).toEqual({ model: null, candidates: [], excluded })
+    write(id, 'verification.json', '{"model":null,"decisions":[]}')
+    step('report', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verification).toEqual({ checked: 0, refuted: 0, excluded })
+    expect(review.verdict.counts['Should fix']).toBe(1)
+  })
+
+  it('rejects v0.3 verification on proven blockers and claims without known producers', () => {
+    const legacy = JSON.parse(readFileSync(join(clone, 'tests', 'fixtures', 'review-v0.2-disputed.json'), 'utf8'))
+    const report = {
+      ...legacy, specVersion: '0.3', verification: { checked: 1, refuted: 1 },
+      verdict: { ...legacy.verdict, counts: { ...legacy.verdict.counts, 'Should fix': 0 }, risk: 'L' },
+    }
+    const [claim] = report.findings
+    const proven = { ...claim, category: 'Blocker', evidence: { kind: 'proof', text: 'A retry creates a duplicate.' } }
+    for (const [candidate, message] of [
+      [{ ...proven, sourceModels: ['opus'] }, 'only Should fix findings can have verification'],
+      [claim, 'verification requires known source models'],
+      [{ ...claim, sourceModels: ['opus', 'inherit'] }, 'verification requires known source models'],
+    ]) {
+      writeFileSync(join(repo, 'invalid-review.json'), JSON.stringify({ ...report, findings: [candidate] }))
+      const result = run('check-review', 'invalid-review.json')
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(message)
+    }
+  })
+
+  it.each(['verification.json', 'verification-input.json'])('publishes reports citing tracked %s', (basename) => {
+    const path = `config_files/${basename}`
+    mkdirSync(join(repo, 'config_files'))
+    writeFileSync(join(repo, path), '{"enabled":true}\n')
+    git('add', path)
+    const head = commit('Add verifier configuration')
+    const { id } = seed({ base: head, head })
+    intent(id)
+    const result = addFinding(id, { ...finding, path, startLine: 1, endLine: 1, quote: '{"enabled":true}' })
+    expect(result.status, result.stderr).toBe(0)
+    const { findingId } = JSON.parse(result.stdout)
+    const link = `https://github.com/example/tasks/blob/${head}/${path}#L1`
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: `- Enable verification.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Enable | [${path}:1](${link}) | Verify claims |\n`,
+      details: { [findingId]: details },
+    }))
+    step('report', id)
+    step('report', id, '--final')
+    step('check-report', id, '--final')
+    step('check-review', id)
+    expect(artifact(id, 'report.md').split(link)).toHaveLength(3)
   })
 
   it('validates the public fixture without needing a run', () => {

@@ -10,7 +10,7 @@ import { openRun } from './run-context'
 import { GITHUB_ORIGIN } from './check-report'
 import { matchesPath, pathPattern, scopeFinding, type Scope } from './scope'
 import { artifactsOf, sha256, type Db, type Run } from './state'
-import { modelName, type FindingVerification } from './verification'
+import { knownModel, knownSourceModels, modelName, type FindingVerification } from './verification'
 
 type Evidence =
   | { kind: 'claim' | 'proof'; text: string }
@@ -36,7 +36,7 @@ export interface Review {
   }
   findings: (CodeFinding | ScopeFinding)[]
   provenance: { authorClass?: string; agent?: string; session?: string }
-  verification?: { checked: number; refuted: number }
+  verification?: { checked: number; refuted: number; excluded?: { unknownAttribution: number; modelOverlap: number } }
   scope?: Scope
 }
 
@@ -73,6 +73,14 @@ export function reviewProblems(input: unknown): string[] {
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
       problems.push('verification counts do not agree with findings')
     }
+    const { excluded } = input.verification
+    if (excluded) {
+      const claims = findings.filter((f): f is CodeFinding => 'path' in f && f.category === 'Should fix')
+      const unknown = claims.filter((f) => !knownSourceModels(f.sourceModels)).length
+      if (excluded.unknownAttribution !== unknown || excluded.modelOverlap > claims.length - unknown - checked.length) {
+        problems.push('verification exclusions do not agree with findings')
+      }
+    }
   }
   if (input.confirmedBy && (input.phase !== 'final' || input.mode !== 'interactive')) {
     problems.push('confirmedBy requires a final interactive review')
@@ -91,9 +99,13 @@ export function reviewProblems(input: unknown): string[] {
     if (!('path' in f)) continue
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     const verification = f.verification
-    if (input.specVersion === '0.3' && verification &&
-        f.sourceModels?.some((source) => modelName(source) === modelName(verification.model))) {
-      problems.push(`${f.findingId}: the verifier model must differ from the source models`)
+    if (input.specVersion === '0.3' && verification) {
+      if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
+      if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`)
+      else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
+        problems.push(`${f.findingId}: the verifier model must differ from the source models`)
+      }
+      if (!knownModel(verification.model)) problems.push(`${f.findingId}: verification requires a known verifier model`)
     }
     if (f.startLine > f.endLine) problems.push(`${f.findingId}: line range is reversed`)
     if (f.evidence.kind === 'red-green' && (f.evidence.base !== subject.base || f.evidence.head !== subject.head)) {

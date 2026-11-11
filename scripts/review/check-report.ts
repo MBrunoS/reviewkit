@@ -21,6 +21,7 @@ import { openRun } from './run-context'
 // must never point at them, or at plan case IDs that only plan.md defines.
 const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\b(?:meta|verification|verification-input)\.json\b/g
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
+const GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g
 
 export const GITHUB_ORIGIN = 'https://github.com'
 
@@ -36,22 +37,25 @@ export function pullRequestFromIntent(intent: string) {
 // Compare the visible location with the URL so a clickable but misleading
 // path/line doesn't pass. Commit SHAs keep links useful after the PR moves.
 function hasGithubLocations(cell: string, origin: string): boolean {
-  const linkPattern = /\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g
-  const links = [...cell.matchAll(linkPattern)]
-  const remainder = cell.replace(linkPattern, '').replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
+  const links = [...cell.matchAll(GITHUB_LINK)]
+  const remainder = cell.replace(GITHUB_LINK, '').replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
   if (!links.length || remainder) return false
-  return links.every(([, label, href]) => {
-    const location = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
-    if (!href.startsWith(origin + '/')) return false
-    const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length))
-    if (!location || !target) return false
-    try {
-      return location[1] === decodeURIComponent(target[1]) && location[2] === target[2] && location[3] === target[3]
-        && (!location[3] || Number(location[3]) >= Number(location[2]))
-    } catch {
-      return false // malformed percent encoding
-    }
-  })
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin))
+}
+
+function isGithubLocation(label: string, href: string, origin: string): boolean {
+  const location = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
+  if (!location || !href.startsWith(origin + '/')) return false
+  const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length))
+  if (!target) return false
+  const path = location[1].replace(/\\([\\\x60\[\]*_])/g, '$1')
+    .replace(/&(amp|lt|gt);/g, (_, entity: 'amp' | 'lt' | 'gt') => ({ amp: '&', lt: '<', gt: '>' })[entity])
+  try {
+    return path === decodeURIComponent(target[1]) && location[2] === target[2] && location[3] === target[3]
+      && (!location[3] || Number(location[3]) >= Number(location[2]))
+  } catch {
+    return false // malformed percent encoding
+  }
 }
 
 /** Verdicts the explainer may give a removed-behaviour row (review-explain step 2b). */
@@ -159,7 +163,9 @@ export function reportProblems(
   if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, '').replace(/<br\s*\/?\s*>/gi, ''))) {
     problems.push('still contains template placeholders like <finding>')
   }
-  const deleted = [...new Set(report.match(DELETED_FILES) ?? [])]
+  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) =>
+    isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? '' : link)
+  const deleted = [...new Set(withoutCitations.match(DELETED_FILES) ?? [])]
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(', ')}. Put what matters in the report itself`)
   }

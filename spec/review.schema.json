@@ -228,7 +228,15 @@
       "required": ["checked", "refuted"],
       "properties": {
         "checked": { "type": "integer", "minimum": 0 },
-        "refuted": { "type": "integer", "minimum": 0 }
+        "refuted": { "type": "integer", "minimum": 0 },
+        "excluded": {
+          "type": "object",
+          "required": ["unknownAttribution", "modelOverlap"],
+          "properties": {
+            "unknownAttribution": { "type": "integer", "minimum": 0 },
+            "modelOverlap": { "type": "integer", "minimum": 0 }
+          }
+        }
       }
     },
     "scope": {
