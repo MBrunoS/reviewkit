@@ -14,7 +14,7 @@
  * Plan, explain, audit and the report always run: the report needs the
  * explanation, and the audit needs the plan.
  */
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -108,11 +108,13 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): UserSettings
 /** Publish a complete file in one step, preserving the first writer during setup. */
 function saveSettings(file: string, settings: UserSettings, replace: boolean): boolean {
   const target = replace ? realpathSync(file) : file
+  const mode = replace ? statSync(target).mode & 0o777 : 0o600
   mkdirSync(dirname(target), { recursive: true })
   const temp = mkdtempSync(join(dirname(target), '.settings-'))
   const draft = join(temp, 'settings.json')
   try {
     writeFileSync(draft, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 })
+    chmodSync(draft, mode)
     if (replace) renameSync(draft, target)
     else linkSync(draft, target)
     return true

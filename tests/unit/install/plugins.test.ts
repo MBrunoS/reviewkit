@@ -43,21 +43,28 @@ it('reports missing prerequisites on first use and never calls gh from setup', (
   } finally { rmSync(bin, { recursive: true, force: true }) }
 })
 
-it('provisions the command for both hosts without a cache symlink or changes to existing settings', () => {
+it('keeps plugin and manual commands independent through a plugin upgrade and removal', () => {
   const home = mkdtempSync(join(tmpdir(), 'reviewkit plugin '))
   try {
-    const claude = join(home, "Claude's plugin")
-    const codex = join(home, 'Codex plugin')
-    for (const plugin of [claude, codex]) {
-      mkdirSync(plugin)
-      for (const dir of ['bin', 'dist', 'hooks']) cpSync(join(root, dir), join(plugin, dir), { recursive: true })
+    const installBundle = (name: string, version: string) => {
+      const installed = join(home, name, version)
+      mkdirSync(installed, { recursive: true })
+      for (const dir of ['bin', 'dist', 'hooks']) cpSync(join(root, dir), join(installed, dir), { recursive: true })
+      // Give each bundle an observable version when the real launcher runs it.
+      const bundle = join(installed, 'dist/reviewkit.mjs')
+      const marker = JSON.stringify(`${name} ${version}`)
+      writeFileSync(bundle, `if (process.argv[2] === 'settings') console.error(${marker})\n` + readFileSync(bundle, 'utf8'))
+      return installed
     }
+    const claude = installBundle("Claude's plugin", '1.0.0')
+    const codex = installBundle('Codex plugin', '2.0.0')
+    const manualInstall = installBundle('Manual install', '3.0.0')
     const xdg = join(home, 'xdg config')
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, XDG_CONFIG_HOME: xdg, REVIEWKIT_CONFIG_DIR: '' }
     const claudeEnv = join(home, 'claude env')
     const manual = join(home, 'manual bin')
     mkdirSync(manual)
-    symlinkSync(join(root, 'bin/reviewkit'), join(manual, 'reviewkit'))
+    symlinkSync(join(manualInstall, 'bin/reviewkit'), join(manual, 'reviewkit'))
     env.PATH = `${manual}:${process.env.PATH}`
     const run = (args: string[], extra = {}) => {
       const stdout = join(home, 'stdout')
@@ -73,10 +80,14 @@ it('provisions the command for both hosts without a cache symlink or changes to 
       }
     }
     const command = json('hooks/hooks.json').hooks.SessionStart[0].hooks[0].command
-    expect(run(['-c', command], { CLAUDE_PLUGIN_ROOT: claude, CLAUDE_ENV_FILE: claudeEnv })).toMatchObject({ status: 0, stdout: '', stderr: '' })
+    const startClaude = (plugin: string) => {
+      rmSync(claudeEnv, { force: true })
+      expect(run(['-c', command], { CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_ENV_FILE: claudeEnv }))
+        .toMatchObject({ status: 0, stdout: '', stderr: '' })
+    }
+    startClaude(claude)
     const settings = join(xdg, 'reviewkit/settings.json')
     expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual(DEFAULT_SETTINGS)
-    expect(run(['-c', '. "$1"; command -v reviewkit; reviewkit settings', 'bash', claudeEnv]).stdout).toContain(join(claude, 'bin/reviewkit'))
 
     const customized = '{"models":{"codex":{"explain":"my model"}},"stages":{"nearby":false}}\n'
     writeFileSync(settings, customized)
@@ -86,13 +97,30 @@ it('provisions the command for both hosts without a cache symlink or changes to 
     const custom = join(home, 'custom config')
     expect(firstUse({ REVIEWKIT_CONFIG_DIR: custom })).toMatchObject({ status: 0, stdout: '', stderr: '' })
     expect(JSON.parse(readFileSync(join(custom, 'settings.json'), 'utf8'))).toEqual(DEFAULT_SETTINGS)
-    const codexCli = run(['-c', 'PATH="$1/bin:$PATH" reviewkit settings', 'bash', codex])
-    expect(codexCli.status, codexCli.stderr).toBe(0)
-    expect(JSON.parse(codexCli.stdout).models.codex.explain).toBe('my model')
+    const expectSharedPreferences = (result: ReturnType<typeof run>, version: string) => {
+      expect(result).toMatchObject({ status: 0, stderr: version + '\n' })
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        settingsFile: settings, models: { codex: { explain: 'my model' } }, nearby: { run: false },
+      })
+    }
+    const claudeSettings = () => run(['-c', '. "$1"; reviewkit settings', 'bash', claudeEnv])
+    const expectOtherInstallations = () => {
+      expectSharedPreferences(run(['-c', 'PATH="$1/bin:$PATH" reviewkit settings', 'bash', codex]), 'Codex plugin 2.0.0')
+      expectSharedPreferences(run(['-c', 'reviewkit settings']), 'Manual install 3.0.0')
+    }
 
+    expectSharedPreferences(claudeSettings(), "Claude's plugin 1.0.0")
+    expectOtherInstallations()
+
+    const upgradedClaude = installBundle("Claude's plugin", '1.1.0')
+    startClaude(upgradedClaude)
     rmSync(claude, { recursive: true })
-    rmSync(codex, { recursive: true })
-    expect(run(['-c', 'reviewkit root']).stdout.trim()).toBe(root)
+    expectSharedPreferences(claudeSettings(), "Claude's plugin 1.1.0")
+    expectOtherInstallations()
+
+    rmSync(upgradedClaude, { recursive: true })
+    rmSync(claudeEnv)
+    expectOtherInstallations()
     expect(readFileSync(settings, 'utf8')).toBe(customized)
   } finally { rmSync(home, { recursive: true, force: true }) }
 })

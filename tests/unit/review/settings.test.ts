@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { configDir, DEFAULT_SETTINGS, effectiveStages, loadSettings } from '../../../scripts/review/settings'
+import { configDir, DEFAULT_SETTINGS, effectiveStages, loadSettings, setupSettings } from '../../../scripts/review/settings'
 
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })))
@@ -38,6 +38,20 @@ describe('loadSettings', () => {
     writeFileSync(join(d, 'settings.json'), '{')
     expect(() => loadSettings({ REVIEWKIT_CONFIG_DIR: d })).toThrow(/settings\.json is not valid JSON/)
   })
+})
+
+it('creates private settings and preserves the access mode on update', () => {
+  const dir = tmp()
+  const env = { REVIEWKIT_CONFIG_DIR: dir }
+  const file = join(dir, 'settings.json')
+
+  expect(setupSettings(env)).toBe('created')
+  expect(statSync(file).mode & 0o777).toBe(0o600)
+
+  chmodSync(file, 0o664)
+  expect(setupSettings(env, { settings: { ...DEFAULT_SETTINGS, subagents: false } })).toBe('updated')
+  expect(loadSettings(env).subagents).toBe(false)
+  expect(statSync(file).mode & 0o777).toBe(0o664)
 })
 
 describe('effectiveStages', () => {

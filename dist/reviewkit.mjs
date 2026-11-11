@@ -952,7 +952,7 @@ __export(settings_exports, {
   setup: () => setup,
   setupSettings: () => setupSettings
 });
-import { existsSync as existsSync4, linkSync, mkdirSync as mkdirSync3, mkdtempSync, readFileSync as readFileSync4, realpathSync, renameSync, rmSync as rmSync2, writeFileSync } from "node:fs";
+import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync3, mkdtempSync, readFileSync as readFileSync4, realpathSync, renameSync, rmSync as rmSync2, statSync as statSync2, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname as dirname2, join as join4 } from "node:path";
 import { execFileSync as execFileSync4 } from "node:child_process";
@@ -1003,11 +1003,13 @@ function loadSettings(env = process.env) {
 }
 function saveSettings(file, settings, replace) {
   const target = replace ? realpathSync(file) : file;
+  const mode = replace ? statSync2(target).mode & 511 : 384;
   mkdirSync3(dirname2(target), { recursive: true });
   const temp = mkdtempSync(join4(dirname2(target), ".settings-"));
   const draft = join4(temp, "settings.json");
   try {
     writeFileSync(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
+    chmodSync(draft, mode);
     if (replace) renameSync(draft, target);
     else linkSync(draft, target);
     return true;
@@ -9033,7 +9035,7 @@ __export(stage_exports, {
   next: () => next,
   status: () => status
 });
-import { existsSync as existsSync8, statSync as statSync2 } from "node:fs";
+import { existsSync as existsSync8, statSync as statSync3 } from "node:fs";
 import { join as join8 } from "node:path";
 function refuse(why) {
   console.error(`reviewkit stage refused: ${why}`);
@@ -9055,7 +9057,7 @@ function main6({ positionals, values }) {
   const ws = join8(run2.root, run2.workspace);
   if (action === "done") {
     const file = OUTPUT[stages[0]];
-    if (file && (!existsSync8(join8(ws, file)) || statSync2(join8(ws, file)).size === 0)) {
+    if (file && (!existsSync8(join8(ws, file)) || statSync3(join8(ws, file)).size === 0)) {
       refuse(`${stages[0]} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
     }
   }
@@ -10139,7 +10141,7 @@ __export(usage_exports, {
   summarize: () => summarize
 });
 import { execFileSync as execFileSync11 } from "node:child_process";
-import { existsSync as existsSync14, readdirSync as readdirSync3, readFileSync as readFileSync15, statSync as statSync3 } from "node:fs";
+import { existsSync as existsSync14, readdirSync as readdirSync3, readFileSync as readFileSync15, statSync as statSync4 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join14 } from "node:path";
 function parseJsonl(text) {
@@ -10468,7 +10470,7 @@ function walk(dir, keep, since, out = []) {
     const p = join14(dir, name);
     let st;
     try {
-      st = statSync3(p);
+      st = statSync4(p);
     } catch {
       continue;
     }
