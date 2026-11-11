@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
@@ -12,13 +12,18 @@ import { openDb, recordArtifacts, runsOf, startRun, type StartRun } from '../../
 const clone = join(__dirname, '..', '..', '..')
 const bundle = join(clone, 'dist', 'reviewkit.mjs')
 
-// A throwaway repository and state database, so nothing touches this checkout's .git.
+// A throwaway repository, state database and temp dir, so nothing touches this
+// checkout's .git, nor worktrees in the shared temp dir (a revert check runs
+// this suite from one of those).
 let repo: string
+let tmp: string
 let env: NodeJS.ProcessEnv
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'reviewkit-cli-'))
   execFileSync('git', ['init', '--quiet', repo])
-  env = { ...process.env, REVIEWKIT_STATE_DB: join(repo, 'state.db'), REVIEWKIT_CONFIG_DIR: join(repo, 'config') }
+  tmp = join(repo, 'tmp')
+  mkdirSync(tmp)
+  env = { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(repo, 'state.db'), REVIEWKIT_CONFIG_DIR: join(repo, 'config') }
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -325,6 +330,34 @@ describe('a run, through the CLI', () => {
     expect(purged.status).toBe(0)
     expect(purged.stdout).toMatch(/the state database/)
     expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
+  })
+
+  it("purges only this repo's temp worktrees, and orphans over an hour old", () => {
+    const commit = (dir: string) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'init'], { cwd: dir })
+    commit(repo)
+    const other = join(repo, 'other-repo')
+    execFileSync('git', ['init', '--quiet', other])
+    commit(other)
+
+    const mine = join(tmp, 'reviewkit-revert-mine')
+    const theirs = join(tmp, 'reviewkit-revert-theirs')
+    const freshOrphan = join(tmp, 'reviewkit-app-fresh')
+    const oldOrphan = join(tmp, 'reviewkit-app-old')
+    execFileSync('git', ['worktree', 'add', '--quiet', '--detach', mine], { cwd: repo })
+    execFileSync('git', ['worktree', 'add', '--quiet', '--detach', theirs], { cwd: other })
+    mkdirSync(freshOrphan)
+    mkdirSync(oldOrphan)
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    utimesSync(oldOrphan, twoHoursAgo, twoHoursAgo)
+
+    const purged = run('purge')
+    expect(purged.status, purged.stderr).toBe(0)
+    expect(existsSync(mine)).toBe(false)
+    expect(existsSync(oldOrphan)).toBe(false)
+    expect(existsSync(theirs)).toBe(true)
+    expect(existsSync(freshOrphan)).toBe(true)
+    expect(purged.stdout).not.toMatch(/theirs|fresh/)
   })
 })
 

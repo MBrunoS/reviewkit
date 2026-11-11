@@ -8,20 +8,22 @@
  *   reviewkit purge --dry-run    # only list what would go
  *
  * What goes:
- * - every revert-check and local-app worktree in the temp dir, whatever its
- *   age, after stopping the app processes listed in each workspace's `app.pids`;
+ * - every revert-check and local-app worktree of this repo in the temp dir,
+ *   whatever its age, after stopping the app processes listed in each
+ *   workspace's `app.pids`; other repos' worktrees stay, and orphans that no
+ *   repo can claim go only once they're over an hour old;
  * - `.review/` in every worktree of the repo: reports, and issue drafts that
  *   were never filed (named in the output);
  * - every `refs/review/*` ref;
  * - the state database: every run, stage, finding and usage record (state.ts).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Args } from './args'
 import { dbPath } from './state'
-import { APP_WORKTREE_PREFIX, REVERT_WORKTREE_PREFIX, stopPids, unfiledDrafts } from './cleanup'
+import { APP_WORKTREE_PREFIX, olderThan, REVERT_WORKTREE_PREFIX, stopPids, unfiledDrafts, worktreeOwner } from './cleanup'
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ values }: Args): void {
@@ -37,7 +39,15 @@ export function main({ values }: Args): void {
 
   // ── what exists ─────────────────────────────────────────────────────────────
   const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf('/') + 1)))
-  const tempEntries = existsSync(tmpdir()) ? readdirSync(tmpdir()).filter(isOurs).map((n) => join(tmpdir(), n)) : []
+  // The temp dir is shared by every repo and every session on the machine, so
+  // only take this repo's worktrees, plus orphans no repo can claim that are
+  // over an hour old (as pruneRevertWorktrees does). A test run that purges a
+  // throwaway repo must not delete the revert-check worktree it is running in.
+  const commonDir = realpathSync(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root))
+  const tempEntries = (existsSync(tmpdir()) ? readdirSync(tmpdir()).filter(isOurs).map((n) => join(tmpdir(), n)) : []).filter((p) => {
+    const owner = worktreeOwner(p)
+    return owner === undefined ? olderThan(p, 60 * 60 * 1000) : owner === commonDir
+  })
   const workspaces = worktrees.map((wt) => join(wt, '.review')).filter(existsSync)
   // Each review folder (`pr-N/`, `local-…/`), and each run's folder inside a PR's.
   const folders = workspaces.flatMap((ws) =>
