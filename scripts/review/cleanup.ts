@@ -96,7 +96,11 @@ export function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 100
     .map((l) => l.slice('worktree '.length))
     .filter((p) => ours(p.slice(p.lastIndexOf('/') + 1)) && stale(p))
   for (const p of listed) {
-    if (existsSync(p)) git(['worktree', 'remove', '--force', p])
+    // Git refuses to remove a worktree whose .git file is gone (its checkout
+    // was deleted and something wrote a file back): delete the folder, and
+    // the prune below drops the registration.
+    if (existsSync(join(p, '.git'))) git(['worktree', 'remove', '--force', p])
+    else rmSync(p, { recursive: true, force: true })
     removed++
   }
   git(['worktree', 'prune'])

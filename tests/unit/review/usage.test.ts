@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -457,8 +457,12 @@ describe('findLogs', () => {
     const sub = log('/work/reviewkit/packages/app', 'b.jsonl')
     log('/work/reviewkit-next', 'c.jsonl') // same folder prefix, another repository
     log('/work/reviewkit.next', 'd.jsonl') // encodes to the very same prefix
-    const found = findLogs('/work/reviewkit', 0, { CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex') })
-    expect(found.claude.sort()).toEqual([own, sub].sort())
+    try {
+      const found = findLogs('/work/reviewkit', 0, { CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex') })
+      expect(found.claude.sort()).toEqual([own, sub].sort())
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   it('reads the first logged cwd', () => {
