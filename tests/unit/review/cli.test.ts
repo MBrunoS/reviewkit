@@ -18,7 +18,7 @@ let env: NodeJS.ProcessEnv
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'reviewkit-cli-'))
   execFileSync('git', ['init', '--quiet', repo])
-  env = { ...process.env, REVIEWKIT_STATE_DB: join(repo, 'state.db') }
+  env = { ...process.env, REVIEWKIT_STATE_DB: join(repo, 'state.db'), REVIEWKIT_CONFIG_DIR: join(repo, 'config') }
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -470,4 +470,76 @@ describe('structured reports', () => {
       expect(result.stderr).toContain(problem)
     }
   })
+})
+
+
+
+describe('stage specs and live model settings, through the bundle', () => {
+  it('returns both host contracts, reads model changes without reinstalling, and never mutates stages', () => {
+    const r = seed()
+    write(r.id, 'meta.json', JSON.stringify({ run: r.id, head: r.head, base: r.base, diffBytes: 100_000 }))
+    const spec = (host: string, stage = 'explain') => run('stage', 'spec', r.id, stage, '--host', host, '--json')
+    for (const host of ['claude', 'codex']) {
+      const result = spec(host)
+      expect(result.status, result.stderr).toBe(0)
+      const data = JSON.parse(result.stdout)
+      expect(data.execution.mode).toBe('subagent')
+      expect(data.skillPath).toBe(join(clone, 'skills/review-explain/SKILL.md'))
+      expect(data.workspace).toBe(join(repo, r.workspace))
+      expect(data.output.files).toEqual(['explain.md'])
+      expect(data.inputs).not.toContain(join(repo, r.workspace, 'tests.diff'))
+    }
+    const before = run('next', r.id, '--json').stdout
+    const changed = invoke(['settings', 'set', '--json'], JSON.stringify({ models: { codex: { explain: 'test-model' } }, stages: { nearby: false } }))
+    expect(changed.status, changed.stderr).toBe(0)
+    expect(JSON.parse(spec('codex').stdout).execution.model).toBe('test-model')
+    expect(run('next', r.id, '--json').stdout).toBe(before)
+    expect(JSON.parse(changed.stdout).models.codex.nearby).toBe('gpt-6-luna')
+    expect(spec('codex', 'audit').stderr).toMatch(/needs plan/)
+    expect(spec('bogus').status).toBe(2)
+    expect(run('stage', 'spec', r.id, 'explain', '--json').stderr).toContain('--host is required')
+    expect(spec('codex', 'not-a-stage').status).toBe(2)
+    step('stage', 'begin', r.id, 'explain')
+    expect(spec('codex').stderr).toMatch(/already running/)
+    expect(JSON.parse(run('next', r.id, '--json').stdout).running).toContain('explain')
+    step('stage', 'fail', r.id, 'explain', '--reason', 'Interrupted coordinator session')
+    expect(JSON.parse(run('next', r.id, '--json').stdout).ready).toContain('explain')
+    expect(spec('codex').status).toBe(0)
+  })
+
+  it('refuses mismatched workspace metadata, and rejects malformed settings without overwriting', () => {
+    const r = seed()
+    write(r.id, 'meta.json', JSON.stringify({ run: r.id, head: 'wrong', base: r.base, diffBytes: 10 }))
+    expect(run('stage', 'spec', r.id, 'explain', '--host', 'codex', '--json').stderr).toMatch(/does not match/)
+    const good = invoke(['settings', 'set', '--json'], '{"subagents":false}')
+    expect(good.status, good.stderr).toBe(0)
+    const file = join(env.REVIEWKIT_CONFIG_DIR!, 'settings.json')
+    const before = readFileSync(file, 'utf8')
+    for (const patch of ['null', '{"subagents":"false"}', '{"models":{"codex":{"explain":""}}}', '{"stages":{"bogus":true}}', '{"models":[]}']) {
+      expect(invoke(['settings', 'set', '--json'], patch).status).not.toBe(0)
+      expect(readFileSync(file, 'utf8')).toBe(before)
+    }
+  })
+})
+
+it('uses valid legacy settings and routes empty nearby leads inline', () => {
+  const r = seed({ skip: { execute: 'disabled' } })
+  write(r.id, 'meta.json', JSON.stringify({ run: r.id, head: r.head, base: r.base, diffBytes: 100_000 }))
+  mkdirSync(env.REVIEWKIT_CONFIG_DIR!, { recursive: true })
+  writeFileSync(join(env.REVIEWKIT_CONFIG_DIR!, 'settings.json'), '{"stages":{"revert":false,"revertCheck":false,"handoff":"old"}}')
+  expect(JSON.parse(run('settings').stdout).revertCheck.run).toBe(false)
+  for (const [stage, body] of [
+    ['plan', '## Noticed nearby (not this PR)\n- None.'],
+    ['explain', '## Nearby leads\n_none_'],
+    ['audit', 'Audit complete'],
+  ]) {
+    step('stage', 'begin', r.id, stage)
+    write(r.id, stage + '.md', body)
+    step('stage', 'done', r.id, stage)
+  }
+  const nearby = () => JSON.parse(run('stage', 'spec', r.id, 'nearby', '--host', 'claude', '--json').stdout)
+  expect(nearby().execution.mode).toBe('inline')
+  expect(nearby().instructions.join(' ')).toContain('found no nearby leads')
+  write(r.id, 'explain.md', '## Nearby leads\n- src/caller.ts:42: retry can duplicate a save')
+  expect(nearby().execution.mode).toBe('subagent')
 })

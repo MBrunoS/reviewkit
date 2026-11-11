@@ -455,6 +455,20 @@ describe('the run commands (reviewkit run start, stage begin N-<seq>)', () => {
     expect(stageMarker('reviewkit cleanup --trim 7-2', 7)).toBe('finish')
   })
 
+  it('recognizes quoted plugin CLI paths in serialized host logs', () => {
+    const cli = '"/plugin cache/bin/reviewkit"'
+    const streams = parseClaudeLog(jsonl([
+      prompt('/reviewkit:review 7'),
+      reply(cli + ' run start 7', { in: 10 }),
+      reply(cli + ' stage begin 7-1 plan', { in: 20 }),
+      reply(cli + ' stage begin 7-1 finish', { in: 30 }),
+      reply(cli + ' cleanup --trim 7-1 --keep-review', { in: 1 }),
+      prompt('unrelated follow-up'),
+      reply(null, { in: 500 }),
+    ]), 'plugin.jsonl')
+    expect(inputByStage(summarize(streams, 7)!.rows)).toEqual({ setup: 10, plan: 20, finish: 31 })
+  })
+
   it('starts at the run that built the workspace, not at a refused start or a --join, and counts the joining session', () => {
     const review = parseClaudeLog(jsonl([prompt('/review-pr 7'), reply('reviewkit run start 7', { in: 100 }), reply('cat .review/pr-7/runs/1/plan.md', { in: 100 })]), 'review.jsonl')
     const refused = reply('reviewkit run start 7', { in: 10 })
@@ -487,3 +501,4 @@ describe('the run commands (reviewkit run start, stage begin N-<seq>)', () => {
     expect(summarize(streams, 7)!.total.tokens.input).toBe(500)
   })
 })
+

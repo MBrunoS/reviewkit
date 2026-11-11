@@ -6,7 +6,7 @@
  *
  * Personal, not per project: they live in the user's config dir
  * (`$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else
- * `~/.config/reviewkit`), written by the installer. What a project *supports*
+ * `~/.config/reviewkit`), written through the settings command or manual installer. What a project *supports*
  * (its paths and signals in `.reviewkit/config.json`, how to run its app in
  * `.reviewkit/project.md`) stays in the project;
  * no key lives in both files, so there is nothing to override.
@@ -14,13 +14,19 @@
  * Plan, explain, audit and the report always run: the report needs the
  * explanation, and the audit needs the plan.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
 
+export type Host = 'claude' | 'codex'
+export type ModelRole = 'explain' | 'explainDeep' | 'nearby'
+export type Models = Record<Host, Record<ModelRole, string>>
+
 export interface UserSettings {
+  models: Models
   /** Run explain and nearby in background subagents (false: inline, in the main session). */
   subagents: boolean
   stages: {
@@ -34,6 +40,10 @@ export interface UserSettings {
 
 export const DEFAULT_SETTINGS: UserSettings = {
   subagents: true,
+  models: {
+    claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku' },
+    codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna' },
+  },
   stages: { nearby: true, revertCheck: true, execute: true, handoff: true },
 }
 
@@ -44,21 +54,54 @@ export function configDir(env: NodeJS.ProcessEnv = process.env): string {
 
 export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(configDir(env), 'settings.json')
 
-export function mergeSettings(partial: { subagents?: boolean; stages?: Partial<UserSettings['stages']> }): UserSettings {
-  return {
-    subagents: partial.subagents ?? DEFAULT_SETTINGS.subagents,
-    stages: { ...DEFAULT_SETTINGS.stages, ...partial.stages },
-  }
+export type SettingsPatch = { subagents?: boolean; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** Existing files may contain stale fields. Explicit patches validate each requested change. */
+export function mergeSettings(partial: unknown, strict = true): UserSettings {
+  if (!isObject(partial)) throw new Error('settings must be an object')
+  const settings = structuredClone(DEFAULT_SETTINGS)
+  if (typeof partial.subagents === 'boolean') settings.subagents = partial.subagents
+  else if (strict && partial.subagents !== undefined) throw new Error('subagents must be a boolean')
+
+  if (isObject(partial.stages)) {
+    for (const [key, value] of Object.entries(partial.stages)) {
+      if (Object.hasOwn(settings.stages, key) && typeof value === 'boolean') {
+        settings.stages[key as keyof UserSettings['stages']] = value
+      } else if (strict) throw new Error(`invalid stage setting: ${key}`)
+    }
+  } else if (strict && partial.stages !== undefined) throw new Error('stages must be an object')
+
+  if (isObject(partial.models)) {
+    for (const [host, roles] of Object.entries(partial.models)) {
+      if (host !== 'claude' && host !== 'codex' || !isObject(roles)) {
+        if (strict) throw new Error(`invalid model host: ${host}`)
+        continue
+      }
+      for (const [role, model] of Object.entries(roles)) {
+        if (Object.hasOwn(settings.models[host], role) && typeof model === 'string' && model.trim()) {
+          settings.models[host][role as ModelRole] = model
+        } else if (strict) throw new Error(`invalid model: ${host}.${role}`)
+      }
+    }
+  } else if (strict && partial.models !== undefined) throw new Error('models must be an object')
+  return settings
 }
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): UserSettings {
   const file = settingsPath(env)
   if (!existsSync(file)) return DEFAULT_SETTINGS
+  const contents = readFileSync(file, 'utf8')
+  let parsed: unknown
   try {
-    return mergeSettings(JSON.parse(readFileSync(file, 'utf8')))
+    parsed = JSON.parse(contents)
   } catch (e) {
     throw new Error(`${file} is not valid JSON: ${(e as Error).message}`)
   }
+  if (!isObject(parsed)) throw new Error(`${file}: settings must be a JSON object`)
+  return mergeSettings(parsed, false)
 }
 
 export interface EffectiveStage {
@@ -81,13 +124,28 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
   }
 }
 
-/** The command, run by cli.ts. It takes no arguments. */
-export function main(): void {
+/** Print effective settings, or merge a validated JSON patch from stdin. */
+export function main({ positionals, values }: Args): void {
+  if (positionals.length) {
+    if (positionals.join(' ') !== 'set' || !values.json) usageError('usage: reviewkit settings [set --json] (patch on stdin)')
+    const patch = JSON.parse(readFileSync(0, 'utf8')) as SettingsPatch
+    // Validate independently before merging: malformed nested objects must not be hidden by a spread.
+    mergeSettings(patch)
+    const current = loadSettings()
+    const next = mergeSettings({ ...current, ...patch,
+      stages: { ...current.stages, ...patch.stages },
+      models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },
+    })
+    mkdirSync(configDir(), { recursive: true })
+    writeFileSync(settingsPath(), JSON.stringify(next, null, 2) + '\n')
+  } else if (values.json) usageError('usage: reviewkit settings [set --json]')
   let root: string | undefined
   try {
     root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   } catch {
     root = undefined
   }
-  console.log(JSON.stringify({ settingsFile: settingsPath(), ...effectiveStages(loadSettings(), root ? projectRunsApp(root) : false) }, null, 2))
+  const settings = loadSettings()
+  console.log(JSON.stringify({ settingsFile: settingsPath(), models: settings.models, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2))
 }
+

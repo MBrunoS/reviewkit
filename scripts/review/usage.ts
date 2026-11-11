@@ -247,9 +247,12 @@ function codexCallText(raw: unknown): string {
 
 const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>
 
+// A command can quote its absolute path, including inside serialized tool arguments.
+const CLI = String.raw`reviewkit(?:\\?["'])?`
+
 /** A stage's start: `reviewkit stage begin N-<seq> <stage>`, or `reviewkit stage N <stage>` in older logs. */
 function explicitStage(text: string, pr: number): Stage | undefined {
-  return new RegExp(`reviewkit\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1] as Stage | undefined
+  return new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1] as Stage | undefined
 }
 
 /** Which stage a tool call moves the review to, if any. */
@@ -270,16 +273,16 @@ const NOTHING_NEW = /has no commits since the last completed review/
 /** A start that built nothing: refused, because another session's run has this head, or a `--join` of that run. */
 const NOT_STARTED = /reviewkit run refused:|joined run /
 const contextCall = (pr: number) =>
-  new RegExp(`reviewkit\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
-const otherContext = /reviewkit\s+(?:context|run\s+start)\s+(\d+)/
+  new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
+const otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)`)
 /** A Phase B session: asked for with `--finish`, or running the finish's final check. */
 const finishOf = (pr: number) => ({
   // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
   prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
-  call: new RegExp(`reviewkit\\s+check-report\\s+${pr}(?!\\d)[^"\\n]*--final`),
+  call: new RegExp(`${CLI}\\s+check-report\\s+${pr}(?!\\d)[^"\\n]*--final`),
 })
 const touches = (pr: number) =>
-  new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`)
+  new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`)
 
 /**
  * Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit run start N`.
@@ -294,7 +297,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string):
   // A `--join` doesn't start the review, but its session takes part from there.
   const joinsRun = (e: LogEvent) => e.kind === 'call' && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
   const touchesPr = touches(pr)
-  const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
+  const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
   let start = ''
   for (const s of streams)
     for (const e of s.events) {
@@ -619,3 +622,4 @@ export function main({ positionals, values }: Args): void {
   else if (values.line) console.log(formatLine(summary, comparison))
   else console.log(formatTable(summary, comparison))
 }
+

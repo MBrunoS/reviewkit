@@ -1,0 +1,15 @@
+{
+  "name": "reviewkit",
+  "version": "0.2.0",
+  "description": "Advisory PR reviews with run state and structured findings.",
+  "author": {
+    "name": "Maur\u00edcio Bruno da Silva"
+  },
+  "repository": "https://github.com/MBrunoS/reviewkit",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "ReviewKit",
+    "shortDescription": "Advisory PR reviews with structured findings",
+    "defaultPrompt": "Use $review to review a pull request."
+  }
+}
