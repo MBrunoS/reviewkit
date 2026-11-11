@@ -23,7 +23,7 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `skills/*/agents/openai.yaml` | Makes each skill invocable in Codex |
 | `scripts/review/stage-spec.ts` | Stage skill paths, inputs, output contracts and live host model routing; generic workers need no agent definitions |
 | `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` | Host manifests and marketplace catalogs |
-| `hooks/` | Quiet SessionStart prerequisite check |
+| `hooks/` | Quiet SessionStart setup, also used by the review skill |
 | `bin/reviewkit` | The command every skill runs. It runs the bundled scripts with plain `node`, from the repository under review |
 | `dist/reviewkit.mjs` | The scripts bundled into one file by `pnpm build`. Committed, so running a review needs no `node_modules` |
 | `scripts/review/` | The scripts (below) |
@@ -33,7 +33,7 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 
 ### Skills address the tool, not a path
 
-The coordinator resolves the installed CLI path and passes it to each stage. Stage specs give workers that same absolute path. Stage skills quote it when invoking commands. The init workflow receives the path directly from the coordinator.
+The coordinator puts its installation's `bin/` on PATH for each CLI call. SessionStart also adds that directory to Claude Code's Bash environment when available. Stage specs give workers the absolute launcher path. The init workflow receives the path directly from the coordinator.
 
 ## Scripts
 
@@ -54,6 +54,7 @@ The coordinator resolves the installed CLI path and passes it to each stage. Sta
 | `reviewkit cleanup [<N>…] [--all] [--dry-run]`, `cleanup --trim <run> [--keep-review\|--keep-audit [--keep-execute]]` | `cleanup.ts` | Removes PRs' workspaces, refs, recorded runs, local apps and temp worktrees; `--trim` trims one run's folder |
 | `reviewkit purge [--dry-run]` | `purge.ts` | Removes everything ReviewKit ever created for this repository: local apps, workspaces, refs and the state database |
 | `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
+| `reviewkit setup` | `settings.ts` | Creates personal settings if absent |
 | `reviewkit help [<command>]` | `cli.ts` | Lists the commands, or one command's options |
 
 Library modules, without a command:
@@ -159,11 +160,12 @@ At the end, `cleanup --trim <run> --keep-review` keeps `report.md`, `review.json
 | Layer | File | Does |
 | --- | --- | --- |
 | Prompts | `main.ts` | Asks the questions, or uses the last answers (`--yes`, or no terminal) |
-| Plan | `plan.ts` | Pure: turns answers into a list of links and files to write. `SKILLS` lists every skill folder; the installer refuses to run if `skills/` has one it doesn't know |
+| Plan | `plan.ts` | Turns answers into skill and command links and a shared settings setup action |
 | Apply | `apply.ts` | Writes the plan, and records each file in the manifest |
 
 - **Links.** The manual installer links skills and the command into the clone. No agent files are installed. Old recorded model choices migrate into settings, and unmodified old agent files are removed by the existing manifest reconciliation.
-- **The manifest.** Every file the installer writes is recorded in `install.json`, next to `settings.json`. A re-run removes what you deselected. `--uninstall` removes what's listed, and the folders the installer created if they're empty.
+- **Personal settings.** SessionStart and the review skill invoke `reviewkit setup`. Manual installation calls the same settings implementation and can apply user-selected preferences or migrate legacy models.
+- **The manifest.** `install.json` tracks the links owned by Manual installation. A re-run removes what you deselected. `--uninstall` removes its unmodified entries and empty folders it created. Shared settings survive both Manual installation and plugin uninstalls.
 - **Only our own files.** A file is replaced or removed only if it's still ours: a link into the clone, or a file whose content matches what we wrote. Anything else is reported and left alone.
 
 Target folders and the variables that redirect them (used by the tests, and for unusual setups):

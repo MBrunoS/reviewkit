@@ -32,7 +32,7 @@ Plugin skills are namespaced in Claude Code. `/reviewkit:review-pr` remains an a
 
 In Codex, add this repository as a marketplace (`codex plugin marketplace add MBrunoS/reviewkit`) and install ReviewKit from the desktop app's Plugins directory. Use `$review 123` in a repository. See [Getting started](docs/getting-started.md) for local marketplace setup and the manual installation.
 
-Use `review init`, `review settings`, `review cost 123`, and `review clean` through the same entry point. Plugin installs run the committed bundle with plain Node; no package install or user agent files are needed.
+Use `review init`, `review settings`, `review cost 123`, and `review clean` through the same entry point. Both plugins wrap the bundled CLI and initialize shared personal settings. Manual installation also makes `reviewkit` available in your terminal.
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 

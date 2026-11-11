@@ -948,15 +948,18 @@ __export(settings_exports, {
   loadSettings: () => loadSettings,
   main: () => main2,
   mergeSettings: () => mergeSettings,
-  settingsPath: () => settingsPath
+  settingsPath: () => settingsPath,
+  setup: () => setup,
+  setupSettings: () => setupSettings
 });
-import { existsSync as existsSync4, readFileSync as readFileSync4, mkdirSync as mkdirSync3, writeFileSync } from "node:fs";
+import { existsSync as existsSync4, linkSync, mkdirSync as mkdirSync3, mkdtempSync, readFileSync as readFileSync4, realpathSync, renameSync, rmSync as rmSync2, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join as join4 } from "node:path";
+import { dirname as dirname2, join as join4 } from "node:path";
 import { execFileSync as execFileSync4 } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
 function configDir(env = process.env) {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
-  return join4(env.XDG_CONFIG_HOME || join4(homedir(), ".config"), "reviewkit");
+  return join4(env.XDG_CONFIG_HOME || join4(env.HOME || homedir(), ".config"), "reviewkit");
 }
 function mergeSettings(partial, strict = true) {
   if (!isObject(partial)) throw new Error("settings must be an object");
@@ -998,6 +1001,42 @@ function loadSettings(env = process.env) {
   if (!isObject(parsed)) throw new Error(`${file}: settings must be a JSON object`);
   return mergeSettings(parsed, false);
 }
+function saveSettings(file, settings, replace) {
+  const target = replace ? realpathSync(file) : file;
+  mkdirSync3(dirname2(target), { recursive: true });
+  const temp = mkdtempSync(join4(dirname2(target), ".settings-"));
+  const draft = join4(temp, "settings.json");
+  try {
+    writeFileSync(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
+    if (replace) renameSync(draft, target);
+    else linkSync(draft, target);
+    return true;
+  } catch (error) {
+    if (!replace && error.code === "EEXIST" && existsSync4(file)) return false;
+    throw error;
+  } finally {
+    rmSync2(temp, { recursive: true, force: true });
+  }
+}
+function setupSettings(env = process.env, { settings, dryRun = false } = {}) {
+  const file = settingsPath(env);
+  if (!existsSync4(file)) {
+    if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
+  }
+  const current = loadSettings(env);
+  if (!settings || isDeepStrictEqual(current, settings)) return "unchanged";
+  if (!dryRun) saveSettings(file, settings, true);
+  return "updated";
+}
+function setup({ positionals }) {
+  if (positionals.length) usageError("usage: reviewkit setup");
+  try {
+    setupSettings();
+  } catch (error) {
+    console.error(`ReviewKit could not initialize ${settingsPath()}: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
 function effectiveStages(settings, projectRunsApp2) {
   const off = "turned off in your reviewkit settings";
   const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
@@ -1021,8 +1060,7 @@ function main2({ positionals, values }) {
       stages: { ...current.stages, ...patch.stages },
       models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } }
     });
-    mkdirSync3(configDir(), { recursive: true });
-    writeFileSync(settingsPath(), JSON.stringify(next2, null, 2) + "\n");
+    setupSettings(process.env, { settings: next2 });
   } else if (values.json) usageError("usage: reviewkit settings [set --json]");
   let root;
   try {
@@ -9122,7 +9160,7 @@ __export(revert_check_exports, {
   main: () => main7
 });
 import { execFileSync as execFileSync7, spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync9, mkdirSync as mkdirSync5, readFileSync as readFileSync9, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync5, readFileSync as readFileSync9, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join9 } from "node:path";
 function main7({ positionals, values }) {
@@ -9232,7 +9270,7 @@ Not applicable: ${why}.
   const wt = join9(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
   if (existsSync9(wt)) {
     spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
-    rmSync2(wt, { recursive: true, force: true });
+    rmSync3(wt, { recursive: true, force: true });
   }
   const env = { ...process.env };
   delete env.DATABASE_URL;
@@ -9327,7 +9365,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
     headRun = runVitest("head");
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["checkout", base, "--", p], wt);
-      else rmSync2(join9(wt, p), { force: true });
+      else rmSync3(join9(wt, p), { force: true });
     }
     revertedRun = runVitest("reverted");
   } finally {
@@ -9655,7 +9693,7 @@ __export(report_exports, {
 });
 import { execFileSync as execFileSync8 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync11, readFileSync as readFileSync11, renameSync, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync11, readFileSync as readFileSync11, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join11 } from "node:path";
 function readProse(ws) {
   const prose = JSON.parse(readFileSync11(join11(ws, "report-prose.json"), "utf8"));
@@ -9749,9 +9787,9 @@ function publish(ws, report, review) {
   const suffix = `.${randomUUID2()}.tmp`;
   try {
     for (const [file, contents] of files) writeFileSync4(join11(ws, file + suffix), contents, { flag: "wx" });
-    for (const [file] of files) renameSync(join11(ws, file + suffix), join11(ws, file));
+    for (const [file] of files) renameSync2(join11(ws, file + suffix), join11(ws, file));
   } finally {
-    for (const [file] of files) rmSync3(join11(ws, file + suffix), { force: true });
+    for (const [file] of files) rmSync4(join11(ws, file + suffix), { force: true });
   }
 }
 function main9({ positionals, values }) {
@@ -9850,7 +9888,7 @@ __export(purge_exports, {
   main: () => main10
 });
 import { execFileSync as execFileSync9, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync12, readdirSync as readdirSync2, readFileSync as readFileSync12, rmSync as rmSync4 } from "node:fs";
+import { existsSync as existsSync12, readdirSync as readdirSync2, readFileSync as readFileSync12, rmSync as rmSync5 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join12 } from "node:path";
 function main10({ values }) {
@@ -9908,10 +9946,10 @@ ${unfiled.map((f) => `  - ${f}`).join("\n")}`);
   }));
   for (const wt of tempWorktrees) attempt(`worktree ${wt}`, () => spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" }));
   attempt("git worktree prune", () => git2(["worktree", "prune"], root));
-  for (const p of tempEntries) attempt(p, () => rmSync4(p, { recursive: true, force: true }));
+  for (const p of tempEntries) attempt(p, () => rmSync5(p, { recursive: true, force: true }));
   for (const r of refs) attempt(`ref ${r}`, () => git2(["update-ref", "-d", r], root));
-  for (const ws of workspaces) attempt(ws, () => rmSync4(ws, { recursive: true, force: true }));
-  for (const f of dbFiles) attempt(f, () => rmSync4(f, { force: true }));
+  for (const ws of workspaces) attempt(ws, () => rmSync5(ws, { recursive: true, force: true }));
+  for (const f of dbFiles) attempt(f, () => rmSync5(f, { force: true }));
   if (failures.length) {
     console.error(`
 purge incomplete; these failed (rerun to retry):
@@ -10547,13 +10585,13 @@ var init_usage = __esm({
 
 // scripts/review/cli.ts
 import { existsSync as existsSync15 } from "node:fs";
-import { dirname as dirname2, join as join15 } from "node:path";
+import { dirname as dirname3, join as join15 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-function toolRoot(from = dirname2(fileURLToPath(import.meta.url))) {
-  for (let dir = from; ; dir = dirname2(dir)) {
+function toolRoot(from = dirname3(fileURLToPath(import.meta.url))) {
+  for (let dir = from; ; dir = dirname3(dir)) {
     if (existsSync15(join15(dir, "skills"))) return dir;
-    if (dirname2(dir) === dir) return from;
+    if (dirname3(dir) === dir) return from;
   }
 }
 function helpText() {
@@ -10665,6 +10703,11 @@ var init_cli = __esm({
         summary: "remove everything the tool ever created",
         options: { "dry-run": flag },
         load: () => Promise.resolve().then(() => (init_purge(), purge_exports))
+      },
+      setup: {
+        usage: "setup",
+        summary: "initialize shared personal settings",
+        load: async () => ({ main: (await Promise.resolve().then(() => (init_settings(), settings_exports))).setup })
       },
       settings: {
         usage: "settings [set --json]",

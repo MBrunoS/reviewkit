@@ -14,10 +14,11 @@
  * Plan, explain, audit and the report always run: the report needs the
  * explanation, and the audit needs the plan.
  */
-import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
 
@@ -49,7 +50,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
 
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR
-  return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'reviewkit')
+  return join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), '.config'), 'reviewkit')
 }
 
 export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(configDir(env), 'settings.json')
@@ -104,6 +105,50 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): UserSettings
   return mergeSettings(parsed, false)
 }
 
+/** Publish a complete file in one step, preserving the first writer during setup. */
+function saveSettings(file: string, settings: UserSettings, replace: boolean): boolean {
+  const target = replace ? realpathSync(file) : file
+  mkdirSync(dirname(target), { recursive: true })
+  const temp = mkdtempSync(join(dirname(target), '.settings-'))
+  const draft = join(temp, 'settings.json')
+  try {
+    writeFileSync(draft, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 })
+    if (replace) renameSync(draft, target)
+    else linkSync(draft, target)
+    return true
+  } catch (error) {
+    if (!replace && (error as NodeJS.ErrnoException).code === 'EEXIST' && existsSync(file)) return false
+    throw error
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+
+/** With no supplied choices, only initialize. Manual setup can also apply selected settings. */
+export function setupSettings(
+  env: NodeJS.ProcessEnv = process.env,
+  { settings, dryRun = false }: { settings?: UserSettings; dryRun?: boolean } = {},
+): 'created' | 'updated' | 'unchanged' {
+  const file = settingsPath(env)
+  if (!existsSync(file)) {
+    if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return 'created'
+  }
+  const current = loadSettings(env)
+  if (!settings || isDeepStrictEqual(current, settings)) return 'unchanged'
+  if (!dryRun) saveSettings(file, settings, true)
+  return 'updated'
+}
+
+export function setup({ positionals }: Args): void {
+  if (positionals.length) usageError('usage: reviewkit setup')
+  try {
+    setupSettings()
+  } catch (error) {
+    console.error(`ReviewKit could not initialize ${settingsPath()}: ${(error as Error).message}`)
+    process.exitCode = 1
+  }
+}
+
 export interface EffectiveStage {
   run: boolean
   /** Why it doesn't run, for the report's header. */
@@ -136,8 +181,7 @@ export function main({ positionals, values }: Args): void {
       stages: { ...current.stages, ...patch.stages },
       models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },
     })
-    mkdirSync(configDir(), { recursive: true })
-    writeFileSync(settingsPath(), JSON.stringify(next, null, 2) + '\n')
+    setupSettings(process.env, { settings: next })
   } else if (values.json) usageError('usage: reviewkit settings [set --json]')
   let root: string | undefined
   try {
