@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReviewKit review v0.1",
+  "title": "ReviewKit review v0.1 and v0.2",
   "type": "object",
   "required": [
     "specVersion",
@@ -12,10 +12,31 @@
     "findings",
     "provenance"
   ],
+  "if": {
+    "properties": { "specVersion": { "const": "0.1" } }
+  },
+  "then": {
+    "properties": {
+      "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+    }
+  },
+  "else": {
+    "required": ["scope"],
+    "properties": {
+      "scope": {
+        "type": "object",
+        "properties": {
+          "expectedPaths": { "type": "array", "minItems": 1, "uniqueItems": true },
+          "outsidePaths": { "type": "array", "uniqueItems": true }
+        }
+      }
+    }
+  },
   "properties": {
     "specVersion": {
       "enum": [
-        "0.1"
+        "0.1",
+        "0.2"
       ]
     },
     "reviewId": {
@@ -176,7 +197,10 @@
     "findings": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/finding"
+        "oneOf": [
+          { "$ref": "#/$defs/finding" },
+          { "$ref": "#/$defs/scopeFinding" }
+        ]
       }
     },
     "provenance": {
@@ -222,6 +246,26 @@
     }
   },
   "$defs": {
+    "scopeFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId", "category", "risk", "rule", "evidence"],
+      "properties": {
+        "findingId": { "$ref": "#/$defs/finding/properties/findingId" },
+        "category": { "const": "Should fix" },
+        "risk": { "const": "M" },
+        "rule": { "const": "scope:expected-paths" },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": { "const": "proof" },
+            "text": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "finding": {
       "type": "object",
       "required": [

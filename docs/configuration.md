@@ -127,3 +127,31 @@ reviewkit check-config --json                # for agents
   - files that look like tests or test helpers but are classed as source;
   - files the config hides as generated.
 
+
+## Review rules and organization history
+
+Write a review rule when you want the agent to check a specific convention. The CLI selects the applicable rules before the review stages run. The agent checks the evidence and records the triggering rule ID if it finds a problem.
+
+ReviewKit reads optional organization files from the local checkout. A tool such as the Yardmaster CLI can populate `.reviewkit/org/rules.md` and `.reviewkit/org/misses.md`. Their [Markdown format](review-spec.md#local-review-inputs) works with files maintained by hand as well.
+
+Rule IDs determine precedence, from least to most specific.
+
+1. Organization rules in `.reviewkit/org/rules.md`.
+2. Project-wide rules under `## Review rules` in `.reviewkit/project.md`.
+3. Matching rules under `## Rules by change type` in `.reviewkit/project.md`.
+
+An applicable rule replaces the lower layer's rule with the same ID. An unmatched change-type rule leaves the lower layer in effect. The CLI places the resulting rules in the run's `signals.md` and snapshots the other project notes separately. The planner and explainer also receive the optional organization miss history. They use it for examples of review gaps.
+
+A change-type rule can match by path or by the exact title of a `config.json` signal that has hits in this review. Either selector can activate the rule. The CLI matches path selectors against changed, non-generated paths from Git. It computes signal hits using the configured regular expressions on file paths and, when specified, added lines. For incremental reviews the selectors use the changes since the previous review.
+
+```markdown
+## Rules by change type
+
+### rollback
+Paths: `db/migrations/**`, `packages/db/schema.sql`
+Signals: `Schema change`
+
+Check that the deploy can roll back without losing data. See `docs/migrations.md`.
+```
+
+This rule applies when a migration or schema file changes, or when the configured `Schema change` signal has a hit. Use the `Signals:` line when that signal is defined in your `config.json`. Run `reviewkit check-config` to validate rule IDs and selectors.

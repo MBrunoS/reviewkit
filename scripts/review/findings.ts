@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
 import { openRun } from './run-context'
+import { SCOPE_RULE } from './scope'
 import { getRun, Refused, transaction, type Db } from './state'
 
 export const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
@@ -42,6 +43,7 @@ function parseFinding(input: unknown): FindingInput {
       typeof evidence !== 'string' || !evidence.trim()) {
     throw new Error('quote, rule and evidence must be non-empty strings')
   }
+  if (rule === SCOPE_RULE) throw new Error(`${SCOPE_RULE} is recorded automatically from the run's expected paths`)
   // SQLite binds UTF-8 text, which would replace an unpaired surrogate.
   for (const [field, text] of Object.entries({ path, quote, rule, evidence })) {
     if (text !== toUSVString(text)) throw new Error(`${field} must contain well-formed Unicode`)

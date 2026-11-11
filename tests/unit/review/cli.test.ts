@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
-import { openDb, runsOf, startRun, type StartRun } from '../../../scripts/review/state'
+import { openDb, recordArtifacts, runsOf, startRun, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -72,6 +72,30 @@ const summary = (href: string, line: number) =>
 const details = { what: 'Retry a save.', reason: 'A second task could appear.', fix: 'Verify duplicate submissions.' }
 const intent = (id: string, origin = 'https://github.com') =>
   write(id, 'intent.md', `# PR #7: Save task\n${origin}/example/tasks/pull/7 — by @test\n`)
+
+const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim()
+const commit = (message: string) => {
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', message)
+  return git('rev-parse', 'HEAD')
+}
+const artifact = (id: string, file: string) =>
+  readFileSync(join(repo, '.review', 'pr-7', 'runs', id.split('-')[1], file), 'utf8')
+
+function mockPr(gh = 'cat pr.json') {
+  git('branch', 'base')
+  git('remote', 'add', 'origin', '.')
+  mkdirSync(join(repo, 'tools'))
+  writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\n${gh}\n`, { mode: 0o755 })
+  env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+  return (head: string, body: string, closingIssuesReferences: { number: number; url: string }[] = []) => {
+    git('update-ref', 'refs/pull/7/head', head)
+    writeFileSync(join(repo, 'pr.json'), JSON.stringify({
+      number: 7, url: 'https://github.com/example/tasks/pull/7', title: 'Save task',
+      body, baseRefName: 'base', headRefName: 'task', headRefOid: head,
+      author: { login: 'test' }, closingIssuesReferences,
+    }))
+  }
+}
 
 describe('the bundled CLI', () => {
   it('runs only the command it was given', () => {
@@ -323,6 +347,249 @@ describe("the coordinator's trivial fast path", () => {
 })
 
 describe('structured reports', () => {
+  it('uses applicable local rules and carries scope drift from a deleted file into an incremental review', () => {
+    taskCommit(12)
+    writeFileSync(join(repo, 'plan.md'), 'remove me\n')
+    git('add', 'plan.md')
+    commit('Base file')
+    const view = mockPr()
+    const body = '## Expected paths\n- `src/**`'
+    git('rm', 'plan.md')
+    const head = taskCommit(13)
+    view(head, body)
+    mkdirSync(join(repo, '.reviewkit', 'org'), { recursive: true })
+    writeFileSync(join(repo, '.reviewkit', 'project.md'), [
+      '# Project', '## Rules by change type', '### retries', 'Paths: `src/**`', 'Check retry safety.',
+      '### remove-plan', 'Paths: `plan.md`', 'Check the plan has a replacement.',
+      '### migrations', 'Paths: `db/**`', 'Check down migrations.', '## Test levels', 'Vitest',
+    ].join('\n'))
+    writeFileSync(join(repo, '.reviewkit', 'org', 'rules.md'), '## retries\nCheck the retry policy.')
+    writeFileSync(join(repo, '.reviewkit', 'org', 'misses.md'), '## Duplicate saves\nThe review skipped retries.')
+
+    step('run', 'start', '7')
+    const signals = artifact('7-1', 'signals.md')
+    expect(signals).toContain('### change:retries')
+    expect(signals).toContain('### change:remove-plan')
+    expect(signals).toContain('"plan.md"')
+    expect(signals).not.toMatch(/org:retries|migrations|Duplicate saves/)
+    expect(artifact('7-1', 'project.md')).toContain('## Test levels')
+    expect(artifact('7-1', 'project.md')).not.toContain('migrations')
+    const explain = JSON.parse(run('stage', 'spec', '7-1', 'explain', '--host', 'codex', '--json').stdout)
+    expect(explain.inputs).toContain(join(explain.workspace, 'org-misses.md'))
+    expect(artifact('7-1', 'org-misses.md')).toContain('The review skipped retries.')
+
+    write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13) }))
+    expect(addFinding('7-1', { ...finding, category: 'Test improvement', startLine: 13, endLine: 13, rule: 'change:retries' }).status).toBe(0)
+    step('report', '7-1')
+    step('check-review', '7-1')
+    const first = JSON.parse(artifact('7-1', 'review.json'))
+    expect(first).toMatchObject({
+      specVersion: '0.2', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
+      findings: [
+        { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
+        { rule: 'change:retries', category: 'Test improvement' },
+      ],
+    })
+    expect(artifact('7-1', 'report.md')).toContain('Changes outside the stated scope')
+    step('stage', 'begin', '7-1', 'plan')
+    write('7-1', 'plan.md')
+    step('stage', 'done', '7-1', 'plan')
+    step('stage', 'skip', '7-1', 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'test')
+    step('stage', 'begin', '7-1', 'report')
+    step('stage', 'done', '7-1', 'report')
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    step('cleanup', '--trim', '7-1', '--keep-review')
+    step('check-review', '7-1')
+    step('stage', 'done', '7-1', 'finish')
+
+    const nextHead = taskCommit(14)
+    view(nextHead, body)
+    step('run', 'start', '7', '--since-last')
+    expect(artifact('7-2', 'signals.md')).toContain('### change:retries')
+    expect(artifact('7-2', 'signals.md')).not.toContain('### change:remove-plan')
+    write('7-2', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(nextHead, 14), 14) }))
+    step('report', '7-2')
+    step('check-review', '7-2')
+    const next = JSON.parse(artifact('7-2', 'review.json'))
+    expect(next).toMatchObject({ supersedes: '7-1', scope: first.scope, findings: [first.findings[0]] })
+  })
+
+  it('uses the scope of the closing issue in the linked repository', () => {
+    taskCommit(12)
+    const issueUrl = 'https://github.com/example/roadmap/issues/42'
+    const view = mockPr(`
+case "$1 $2 $3" in
+  "pr view 7") cat pr.json ;;
+  "issue view ${issueUrl}") cat roadmap-42.json ;;
+  "issue view 42"|"issue view https://github.com/example/tasks/issues/42") cat tasks-42.json ;;
+  *) exit 1 ;;
+esac`)
+    writeFileSync(join(repo, 'roadmap-42.json'), JSON.stringify({
+      number: 42, title: 'Update documentation', body: '## Expected paths\n- `docs/`',
+    }))
+    writeFileSync(join(repo, 'tasks-42.json'), JSON.stringify({
+      number: 42, title: 'Update tasks', body: '## Expected paths\n- `src/`',
+    }))
+    const head = taskCommit(13)
+    view(head, '', [{ number: 42, url: issueUrl }])
+
+    step('run', 'start', '7')
+    expect(artifact('7-1', 'intent.md')).toContain('Update documentation')
+    write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13) }))
+    step('report', '7-1')
+    expect(JSON.parse(artifact('7-1', 'review.json')).scope).toEqual({
+      expectedPaths: ['docs/'], outsidePaths: ['src/task.ts'],
+    })
+  })
+
+  it('keeps legacy project rule bullets alongside signal-selected rules without organization files', () => {
+    taskCommit(12)
+    const view = mockPr()
+    writeFileSync(join(repo, finding.path), 'export const send = enqueue(task)\nexport const retries = 3\n')
+    git('add', finding.path)
+    view(commit('Queue a task'), '')
+    mkdirSync(join(repo, '.reviewkit'))
+    writeFileSync(join(repo, '.reviewkit', 'project.md'), [
+      '## Review rules', '- Confirm a rollback plan.',
+      '## Rules by change type', '### queued', 'Signals: `Enqueue task`', 'Check duplicate delivery.',
+      '### immediate', 'Signals: `Send immediately`', 'Check delivery timeouts.',
+    ].join('\n'))
+    writeFileSync(join(repo, '.reviewkit', 'config.json'), JSON.stringify({
+      signals: [
+        { title: 'Enqueue task', files: '^src/', added: 'enqueue\\(' },
+        { title: 'Send immediately', files: '^src/', added: 'sendNow\\(' },
+      ],
+    }))
+
+    step('run', 'start', '7')
+    expect(artifact('7-1', 'project.md')).toContain('## Review rules\n- Confirm a rollback plan.')
+    expect(artifact('7-1', 'project.md')).not.toContain('Check delivery timeouts.')
+    const signals = artifact('7-1', 'signals.md')
+    expect(signals).toContain('### change:queued\nCheck duplicate delivery.')
+    expect(signals).not.toContain('### change:immediate')
+  })
+
+  it('allows an in-scope docs-only PR to be trivial and reports both directions of out-of-scope renames', () => {
+    mkdirSync(join(repo, 'docs', 'guide'), { recursive: true })
+    writeFileSync(join(repo, 'docs', 'guide', 'old.md'), '# Move out of the guide\n')
+    writeFileSync(join(repo, 'docs', 'outside.md'), '# Move into the guide\n')
+    git('add', 'docs')
+    commit('Base docs')
+    const view = mockPr()
+    git('mv', 'docs/guide/old.md', 'docs/moved.md')
+    git('mv', 'docs/outside.md', 'docs/guide/new.md')
+    const head = commit('Move docs in and out of the guide')
+    const description = '- [x] **Trivial change**\n\n## Expected paths\n'
+    const offersFastPath = (id: string) =>
+      JSON.parse(run('stage', 'spec', id, 'plan', '--host', 'codex', '--json').stdout)
+        .instructions.some((line: string) => line.includes('--reason trivial'))
+
+    view(head, description + '- `docs/`')
+    step('run', 'start', '7')
+    expect(offersFastPath('7-1')).toBe(true)
+    write('7-1', 'report-prose.json', JSON.stringify({ trivial: 'Trivial: move two docs.' }))
+    step('report', '7-1')
+    step('check-review', '7-1')
+
+    view(head, description + '- `docs/guide/`')
+    step('run', 'start', '7', '--replace')
+    expect(offersFastPath('7-2')).toBe(false)
+    const link = `https://github.com/example/tasks/blob/${head}/docs/guide/new.md#L1`
+    write('7-2', 'report-prose.json', JSON.stringify({
+      summary: `- Move two docs.\n\n## How it's built\n| Change | Where | Why |\n| --- | --- | --- |\n| Move | [docs/guide/new.md:1](${link}) | Reorganize the guide |\n`,
+    }))
+    step('report', '7-2')
+    step('check-review', '7-2')
+    const review = JSON.parse(artifact('7-2', 'review.json'))
+    expect(review.scope.outsidePaths).toEqual(['docs/moved.md', 'docs/outside.md'])
+    expect(review.verdict.counts['Should fix']).toBe(1)
+    expect(review.findings).toEqual([{
+      findingId: expect.any(String), category: 'Should fix', risk: 'M', rule: 'scope:expected-paths',
+      evidence: { kind: 'proof', text: 'Changed paths outside the expected scope: "docs/moved.md", "docs/outside.md"' },
+    }])
+    const report = artifact('7-2', 'report.md')
+    expect(report).toContain('**[M] Changes outside the stated scope**')
+    expect(report.match(/\*\*Evidence:\*\* (.*)/)?.[1]).not.toContain('/blob/')
+  })
+
+  it('reports that scope could not be checked when the run has no expected paths', () => {
+    const head = taskCommit(12)
+    const { id, workspace } = seed({ base: head, head, scope: null })
+    intent(id)
+    write(id, 'report-prose.json', JSON.stringify({ trivial: 'Trivial: wording only.' }))
+    step('report', id)
+    step('check-review', id)
+    expect(readFileSync(join(repo, workspace, 'report.md'), 'utf8')).toContain('Scope could not be checked')
+    expect(JSON.parse(readFileSync(join(repo, workspace, 'review.json'), 'utf8'))).not.toHaveProperty('scope')
+  })
+
+  it('rejects inconsistent scope exports and binds a valid export to its recorded run', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, head, scope: { expectedPaths: ['docs/'], outsidePaths: [finding.path] } })
+    intent(r.id)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
+    step('report', r.id)
+    const review = JSON.parse(artifact(r.id, 'review.json'))
+    const exportPath = join(repo, r.workspace, 'review.json')
+
+    write(r.id, 'review.json', JSON.stringify({ ...review, scope: undefined }))
+    const missing = run('check-review', exportPath)
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain("required property 'scope'")
+
+    write(r.id, 'review.json', JSON.stringify({ ...review, scope: { ...review.scope, outsidePaths: [] } }))
+    const inconsistent = run('check-review', exportPath)
+    expect(inconsistent.status).toBe(1)
+    expect(inconsistent.stderr).toContain('scope finding does not agree with scope')
+
+    write(r.id, 'review.json', JSON.stringify({ ...review, scope: { ...review.scope, expectedPaths: ['guide/'] } }))
+    step('check-review', exportPath)
+    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      recordArtifacts(db, r, ['review.json'])
+    } finally {
+      db.close()
+    }
+    const wrongRun = run('check-review', r.id)
+    expect(wrongRun.status).toBe(1)
+    expect(wrongRun.stderr).toContain('review.json scope differs from the recorded run')
+  })
+
+  it('preserves a v2 database finding and its existing v0.1 export on reopen', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, head })
+    intent(r.id)
+    const added = addFinding(r.id)
+    expect(added.status, added.stderr).toBe(0)
+    const saved = JSON.parse(added.stdout)
+    write(r.id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: details },
+    }))
+    step('report', r.id)
+    const legacy = artifact(r.id, 'review.json')
+    expect(JSON.parse(legacy)).toMatchObject({
+      specVersion: '0.1', findings: [{ findingId: saved.findingId }],
+    })
+    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      db.exec('ALTER TABLE runs DROP COLUMN scope_json; PRAGMA user_version = 2')
+    } finally {
+      db.close()
+    }
+
+    step('check-review', r.id)
+    expect(artifact(r.id, 'review.json')).toBe(legacy)
+    const migrated = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      expect(migrated.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+      expect(findingsOf(migrated, r.id)).toEqual([saved])
+    } finally {
+      migrated.close()
+    }
+  })
+
   it('renders and validates a draft and final export from the same pinned findings', () => {
     const head = taskCommit(12)
     const r = seed({ base: head, head })
