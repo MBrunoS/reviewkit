@@ -84,7 +84,7 @@ export function main({ positionals, values }: Args): void {
     headRefOid: string
     isDraft: boolean
     author: { login: string }
-    closingIssuesReferences: { number: number }[]
+    closingIssuesReferences: { url: string }[]
   }
   const view: PrView = JSON.parse(
     sh('gh', [
@@ -164,26 +164,27 @@ export function main({ positionals, values }: Args): void {
   const estimate = estimateInput(depth.level, diffBytes, history)
   const quickEstimate = estimateInput('quick', diffBytes, history)
 
-  const fetchIssue = (n: number): { number: number; title: string; body: string } | null => {
+  const fetchIssue = (ref: string): { number: number; title: string; body: string } | null => {
     try {
-      return JSON.parse(sh('gh', ['issue', 'view', String(n), '--json', 'number,title,body']))
+      return JSON.parse(sh('gh', ['issue', 'view', ref, '--json', 'number,title,body']))
     } catch {
       return null // a PR number, a deleted issue, or not an issue at all
     }
   }
-  const linked = view.closingIssuesReferences.map(({ number }) => number)
+  const linked = view.closingIssuesReferences
   const linkedBodies: string[] = []
-  const issues = linked.flatMap((n) => {
-    const issue = fetchIssue(n)
-    if (issue) linkedBodies.push(issue.body ?? '')
-    return issue ? [`## Linked issue #${issue.number}: ${issue.title}\n\n${issue.body || '_(no body)_'}`] : []
+  const issues = linked.flatMap(({ url }) => {
+    const issue = url && fetchIssue(url)
+    if (!issue) return []
+    linkedBodies.push(issue.body ?? '')
+    return [`## Linked issue #${issue.number}: ${issue.title}\n${url}\n\n${issue.body || '_(no body)_'}`]
   })
   // Partial-work PRs point at their issue from the title or branch ("#3319,
   // section 4") without closing it. Bring that issue in too, labelled as such:
   // the PR covers only part of it.
   if (linked.length === 0) {
     for (const n of referencedIssueNumbers(view.title, view.headRefName, [view.number])) {
-      const issue = fetchIssue(n)
+      const issue = fetchIssue(String(n))
       if (issue) {
         issues.push(
           `## Referenced issue #${issue.number}: ${issue.title}\n\n` +

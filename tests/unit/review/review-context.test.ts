@@ -5,7 +5,7 @@ describe('review rules', () => {
   it('uses the most specific matching rule and leaves unmatched rules out of agent inputs', () => {
     const organization = '## rollback\nRequire a rollback plan.\n\n## ownership\nCheck the owning team.'
     const project = [
-      '# Project', 'Project overview.', '## Review rules', '### rollback', 'Check app rollback.',
+      '# Project', 'Project overview.', '## Review rules', '- Check release ownership.', '### rollback', 'Check app rollback.',
       '## Rules by change type', '### rollback', 'Paths: `db/migrations/**`', 'Check down migration.',
       '### routes', 'Signals: `New route`', 'Check route registration.',
       '### billing', 'Paths: `billing/**`', 'Check payment retries.',
@@ -13,6 +13,7 @@ describe('review rules', () => {
     ].join('\n')
     const result = reviewRules(project, organization, ['db/migrations/v2.sql'], ['New route'])
     expect(result.errors).toEqual([])
+    expect(result.notes).toContain('## Review rules\n- Check release ownership.')
     expect(result.notes).toContain('Run pnpm start.')
     expect(result.notes).not.toMatch(/rollback|billing|route registration/)
     expect(result.rules).toEqual([

@@ -15,18 +15,20 @@ export function reviewRules(project: string, organization: string, paths: string
   const rules = new Map<string, Rule>()
   const seen = new Set<string>()
 
-  function load(markdown: string, level: number, source: Rule['source']) {
-    const lines = markdown.split(/\r?\n/)
+  function load(lines: string[], level: number, source: Rule['source'], hide?: (start: number, end: number) => void) {
     const sections = markdownHeadings(lines).filter((heading) => heading.level <= level)
     for (const [i, { index, level: headingLevel, title: id }] of sections.entries()) {
       if (headingLevel !== level) continue
-      const body = lines.slice(index + 1, sections[i + 1]?.index)
+      const end = sections[i + 1]?.index ?? lines.length
+      const body = lines.slice(index + 1, end)
       const key = `${source}:${id}`
       const fail = (reason: string) => errors.push(`${key}: ${reason}`)
       if (!/^[a-z][a-z0-9-]*$/.test(id)) {
         fail('use a lowercase rule ID with letters, numbers and hyphens')
         continue
       }
+      // Structured entries belong in signals.md, even when their selectors do not match.
+      hide?.(index, end)
       if (seen.has(key)) {
         fail('duplicate rule ID')
         continue
@@ -66,16 +68,20 @@ export function reviewRules(project: string, organization: string, paths: string
     }
   }
 
-  load(organization, 2, 'org')
+  load(organization.split(/\r?\n/), 2, 'org')
   const lines = project.split(/\r?\n/)
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2)
   const hidden = new Set<number>()
-  for (const name of Object.keys(RULE_HEADINGS) as RuleHeading[]) {
-    for (const [i, heading] of headings.entries()) {
-      if (heading.level !== 2 || heading.title !== name) continue
-      const end = headings[i + 1]?.index ?? lines.length
+  for (const [i, heading] of headings.entries()) {
+    if (heading.level !== 2 || !Object.hasOwn(RULE_HEADINGS, heading.title)) continue
+    const start = heading.index + 1
+    const end = headings[i + 1]?.index ?? lines.length
+    const section = lines.slice(start, end)
+    load(section, 3, RULE_HEADINGS[heading.title as RuleHeading], (from, to) => {
+      for (let index = from; index < to; index++) hidden.add(start + index)
+    })
+    if (!section.some((line, index) => line.trim() && !hidden.has(start + index))) {
       for (let index = heading.index; index < end; index++) hidden.add(index)
-      load(lines.slice(heading.index + 1, end).join('\n'), 3, RULE_HEADINGS[name])
     }
   }
   return { notes: lines.filter((_, index) => !hidden.has(index)).join('\n'), rules: [...rules.values()], errors }
