@@ -77,7 +77,7 @@ Which optional stages run, and whether subagents are used, comes from your setti
   `callers.md` lists source-only caller candidates for changed symbols. The explainer checks the PR's claims against these.
 - **Execute and hand-off** need a `## Running the app` section in the project's notes (`running-the-app.md`).
 
-Each stage also runs on its own (`/review-plan <N>`, `/review-audit <N>`, …), in the order of the table. The audit refuses to run without a plan.
+The review entry point runs the internal stages. Use `/reviewkit:review <N>` in the Claude Code plugin, `/review <N>` with manual Claude Code installation, or `$review <N>` in Codex. The audit requires a completed plan.
 
 ## Rules that shape the findings
 
@@ -117,3 +117,4 @@ These are the defaults. The installer lets you pick other models, or turn subage
 - The run used about three times the input tokens of a single-session run (9.35M against 3.05M), and took longer (13 min against 10.5).
 
 Only stages that are off the main path, and need their own reading anyway, are worth splitting off.
+

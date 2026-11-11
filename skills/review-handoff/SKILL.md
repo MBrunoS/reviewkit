@@ -6,20 +6,22 @@ disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
 
-> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role, and where the web app's routes are defined. Without it, stop and say so: the checks stay in the report's "Check manually" / "On device". `reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root`). Read all of `.reviewkit/project.md` first.
+> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role, and where the web app's routes are defined. Without it, stop and say so: the checks stay in the report's "Check manually" / "On device". Read all of `.reviewkit/project.md` first.
 
 # Review: hand-off for PR $ARGUMENTS
+
+**CLI path.** Use the stage spec's absolute `cli` field as `<cli>` and its `toolRoot` as `<root>`. For a direct call without a stage spec, use the caller's resolved paths or resolve this skill file's real path and take its plugin root two directories above the skill directory. Quote `<cli>` in commands. `<entry>` is the review command for the current installation (Claude plugin `/reviewkit:review`, manual Claude `/review`, or Codex `$review`).
 
 Everything an agent could prove has been proved. What's left needs a person: how a screen looks and behaves, a flow across pages, a device. Your job is to make those checks take minutes. You prepare a running app with the data already in place, plus a checklist that says exactly where to click and what to expect. Then you hand over.
 
 ## 0. Preconditions
 
-- **The run.** From `/review-pr`, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `reviewkit status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
-- Inside `/review-pr` the coordinator has already run `reviewkit stage begin <run> handoff`. Run on its own, run it yourself before step 1; it refuses until the report is done.
-- `<ws>/plan.md` and `audit.md` must exist. `report.md` should exist as a draft; inside `/review-pr` it always does.
+- **The run.** In a coordinated review, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `"<cli>" status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
+- In a coordinated review the coordinator has already run `"<cli>" stage begin <run> handoff`. Run on its own, run it yourself before step 1; it refuses until the report is done.
+- `<ws>/plan.md` and `audit.md` must exist. `report.md` should exist as a draft; in a coordinated review it always does.
 - Read `report.md` (draft), `audit.md` and `execute.md` if present, and the `> **Mobile:**` line of `intent.md`.
 - **Ask what to prepare.** After collecting the checks in step 1, show the whole draft report and the checks grouped by web, device and staging, with counts. Offer only applicable choices: web, device, both or nothing. Say that a device needs a bundler and simulator/emulator. Never start or seed before the reviewer chooses. Prepare only the chosen kinds. With no checks or on "nothing", return without a hand-off. Staging-only checks remain for after deploy.
-- After writing the checklist, show the whole draft report followed by the checklist, URL, logins and mobile command. Recommend recording results in checklist.md and resuming with `/review N --finish`. Return **pause for reviewer** to the coordinator: it marks this stage done, then stops without trimming or running finish. Resume only when the reviewer supplies results or asks to finish.
+- After writing the checklist, show the whole draft report followed by the checklist, URL, logins and mobile command. Recommend recording results in checklist.md and resuming with `<entry> N --finish`. Return **pause for reviewer** to the coordinator: it marks this stage done, then stops without trimming or running finish. Resume only when the reviewer supplies results or asks to finish.
 
 ## 1. Collect the checks (at most 8)
 
@@ -109,12 +111,12 @@ Append this line to the `header` string of `report-prose.json`:
 **Hand-off:** pending, <n> checks for the reviewer
 ```
 
-Then run `reviewkit report <run>`, `reviewkit check-review <run>`, and `reviewkit stage done <run> handoff`.
+Then run `"<cli>" report <run>`, `"<cli>" check-review <run>`, and `"<cli>" stage done <run> handoff`.
 
 Your message to the reviewer is the whole checklist, followed by:
 - how to record results: in the file, or by telling you in this session;
-- how to finish: say "done" here, or run `/review-pr <N> --finish` later, from any session, where `<N>` is the PR number. The workspace keeps everything until then;
-- that the app stops when the review finishes, and that `reviewkit cleanup <N>` stops it sooner (it also removes the PR's workspaces).
+- how to finish: say "done" here, or run `<entry> <N> --finish` later, from any session, where `<N>` is the PR number. The workspace keeps everything until then;
+- that the app stops when the review finishes, and that `"<cli>" cleanup <N>` stops it sooner (it also removes the PR's workspaces).
 
 Then stop and wait. Do not trim the workspace and do not stop the app.
 

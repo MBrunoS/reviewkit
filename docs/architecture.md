@@ -33,7 +33,7 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 
 ### Skills address the tool, not a path
 
-Skills and agents refer to scripts as `reviewkit <command>`, and to each other as `<root>/skills/<name>/SKILL.md`, where `<root>` is the output of `reviewkit root`. So the same files work wherever they're installed: user-level for Claude Code, `~/.agents/skills` for Codex, or inside a repository. The coordinator reads every stage's skill from `<root>`, whether or not that stage is installed as a command.
+The coordinator resolves the installed CLI path and passes it to each stage. Stage specs give workers that same absolute path. Stage skills quote it when invoking commands. The init workflow receives the path directly from the coordinator.
 
 ## Scripts
 
@@ -162,7 +162,7 @@ At the end, `cleanup --trim <run> --keep-review` keeps `report.md`, `review.json
 | Plan | `plan.ts` | Pure: turns answers into a list of links and files to write. `SKILLS` lists every skill folder; the installer refuses to run if `skills/` has one it doesn't know |
 | Apply | `apply.ts` | Writes the plan, and records each file in the manifest |
 
-- **Links.** The fallback installer links skills and the command into the clone. No agent files are installed. Old recorded model choices migrate into settings, and unmodified old agent files are removed by the existing manifest reconciliation.
+- **Links.** The manual installer links skills and the command into the clone. No agent files are installed. Old recorded model choices migrate into settings, and unmodified old agent files are removed by the existing manifest reconciliation.
 - **The manifest.** Every file the installer writes is recorded in `install.json`, next to `settings.json`. A re-run removes what you deselected. `--uninstall` removes what's listed, and the folders the installer created if they're empty.
 - **Only our own files.** A file is replaced or removed only if it's still ours: a link into the clone, or a file whose content matches what we wrote. Anything else is reported and left alone.
 
@@ -176,7 +176,7 @@ Target folders and the variables that redirect them (used by the tests, and for 
 | The `reviewkit` command | `~/.local/bin` | `REVIEWKIT_BIN_DIR` |
 | Settings and manifest | `~/.config/reviewkit` | `REVIEWKIT_CONFIG_DIR`, or `XDG_CONFIG_HOME` |
 
-**Name clashes.** Prefer a plugin install or a fallback user install, so the entry point resolves one installed tool root for all stage skills and CLI calls. Generic workers do not resolve named agents from the project or user config.
+**Name clashes.** Prefer a plugin install or a manual installation, so the entry point resolves one installed tool root for all stage skills and CLI calls. Generic workers do not resolve named agents from the project or user config.
 
 ## Isolation and safety
 
@@ -206,7 +206,7 @@ A review running in another session breaks if you purge.
 
 `reviewkit stage spec <run> <stage> --host claude|codex --json` returns version 1: run/base/head, absolute workspace and CLI path, execution mode/model/effort, skillPath, inputs and output contract. Output file names are relative to the workspace. Optional inputs can be absent after a stage is skipped. The spec refuses unavailable stages and mismatched run metadata without changing stage state. It reads settings on each request; it does not persist a model in copied agent files.
 
-`next` uses the dependency graph in `runs.ts`, including the explainer prerequisite for nearby. A plugin never has a duplicate graph. The coordinator owns begin/done/fail; workers omit lifecycle commands in the standalone stage skills. It starts eligible generic workers before inline work, waits through runtime completion events, and marks a failed worker failed. All inline stages inherit the session model. A host that cannot honor a requested worker model runs inline and reports that limitation.
+`next` uses the dependency graph in `runs.ts`, including the explainer prerequisite for nearby. A plugin never has a duplicate graph. The coordinator owns begin/done/fail; workers omit lifecycle commands in the standalone stage skills. It starts eligible generic workers before inline work, waits through runtime completion events, and marks a failed worker failed. All inline stages inherit the session model. A host that cannot honor a requested worker model runs inline and reports that limitation. Before dispatch, the coordinator starts an enabled revert check in a background shell when available. Audit joins that job before consuming its results. A resumed session waits only for workers it can observe and retries a running stage after the reviewer confirms its previous worker stopped.
 
 Report consolidation and finish are separate internal stage skills. The handoff stage asks which checks to prepare and returns a pause after writing its checklist; the coordinator marks handoff done and waits for the reviewer before finish. GitHub mutations remain behind explicit, text-specific confirmation.
 

@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyPlan, readManifest, uninstall, type Result } from './apply'
-import { envFrom, plan, SKILLS, skillsInRepo, startingChoices, type Choices, type SkillName } from './plan'
+import { envFrom, plan, startingChoices, type Choices } from './plan'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -100,7 +100,6 @@ async function ask(start: Choices): Promise<Choices> {
   return {
     claude: targets.includes('claude'),
     codex: targets.includes('codex'),
-    skills: Object.keys(SKILLS) as SkillName[],
     binDir: binDir.trim().replace(/^~(?=\/|$)/, env.home),
     settings: {
       models,
@@ -126,11 +125,6 @@ async function main() {
     return
   }
 
-  // A skill folder the installer doesn't know about would silently never be
-  // installed: fail loudly instead.
-  const unknown = skillsInRepo(root).filter((s) => !(s in SKILLS))
-  if (unknown.length) throw new Error(`skills/ has folders the installer doesn't know: ${unknown.join(', ')}. Add them to SKILLS in scripts/install/plan.ts.`)
-
   const saved = readManifest(env)?.choices
   const start = startingChoices(saved, env, detected)
   if (saved && !interactive) p.log.info('Using your previous answers.')
@@ -140,7 +134,7 @@ async function main() {
   if (interactive) {
     const summary = [
       `Agents:    ${[choices.claude && 'Claude Code', choices.codex && 'Codex'].filter(Boolean).join(', ')}`,
-      `Commands:  ${choices.skills.map((s) => SKILLS[s].label).join(' ')}`,
+      `Commands:  ${[choices.claude && '/review', choices.codex && '$review'].filter(Boolean).join(' ')}`,
       `Stages:    plan, explain, audit, report${Object.entries(choices.settings.stages).filter(([, on]) => on).map(([k]) => `, ${k}`).join('')}`,
       `Subagents: ${choices.settings.subagents ? 'yes' : 'no, everything in the main session'}`,
       `Command:   ${tilde(join(choices.binDir, 'reviewkit'))}`,

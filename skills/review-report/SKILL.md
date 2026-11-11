@@ -5,17 +5,19 @@ user-invocable: false
 disable-model-invocation: true
 ---
 
+**CLI path.** Use the stage spec's absolute `cli` field as `<cli>` and its `toolRoot` as `<root>`. For a direct call without a stage spec, use the caller's resolved paths or resolve this skill file's real path and take its plugin root two directories above the skill directory. Quote `<cli>` in commands. `<entry>` is the review command for the current installation (Claude plugin `/reviewkit:review`, manual Claude `/review`, or Codex `$review`).
+
 ### 5. Record findings and render the draft
 
-The coordinator has begun the report stage. R is the supplied run id and <ws> is its workspace. Read `reviewkit status R --json` for skipped stages and reasons. Include those reasons in the report header. Read prior explanation, report and review.json only now for an incremental run: revalidate affected findings and carry forward unaffected open findings with their evidence. The earlier run is read-only.
+The coordinator has begun the report stage. R is the supplied run id and <ws> is its workspace. Read `"<cli>" status R --json` for skipped stages and reasons. Include those reasons in the report header. Read prior explanation, report and review.json only now for an incremental run: revalidate affected findings and carry forward unaffected open findings with their evidence. The earlier run is read-only.
 
-**Trivial run:** if status says the explanation was skipped for `trivial` and plan.md is a single `Trivial: …` line, use that line as the `trivial` field of report-prose.json, render with `reviewkit report R`, run `reviewkit check-review R`, and return. Do not require an explanation for this fast path.
+**Trivial run:** if status says the explanation was skipped for `trivial` and plan.md is a single `Trivial: …` line, use that line as the `trivial` field of report-prose.json, render with `"<cli>" report R`, run `"<cli>" check-review R`, and return. Do not require an explanation for this fast path.
 
 The reviewer reads this file and nothing else, unless they choose to dig in. **Aim for around 60 lines.** Use more space when needed to explain a finding; don't compress away its scenario, consequence, or fix to meet the target.
 
 Read `<root>/skills/review-pr/categories.md` first. Read stage results only for stages that ran in this review. Every finding goes in exactly one of the four categories it defines. The explain, nearby, audit and execute stages already tag theirs; re-check each tag against the evidence bar before you keep it.
 
-**Stage findings stay findings.** Every Blocker and Should fix from `explain.md` and `audit.md`, and every Follow-up from `nearby.md`, reaches the report as a finding: kept, merged with a duplicate (cite both), or moved to Also noted by the caps. It is never turned into a "Check manually" item, and never dropped for being hard to test (`categories.md`, "Check manually is not a category"). In particular, every `explain.md` "Removed behaviour" row whose verdict is **Fewer situations** or **Dropped, not explained** is covered by a finding. The header line `Removed behaviour: n not fully replaced` gives their count. `reviewkit check-report` checks that count against `explain.md`, refuses free-text verdicts there, and refuses a report with gaps but no Blocker or Should fix.
+**Stage findings stay findings.** Every Blocker and Should fix from `explain.md` and `audit.md`, and every Follow-up from `nearby.md`, reaches the report as a finding: kept, merged with a duplicate (cite both), or moved to Also noted by the caps. It is never turned into a "Check manually" item, and never dropped for being hard to test (`categories.md`, "Check manually is not a category"). In particular, every `explain.md` "Removed behaviour" row whose verdict is **Fewer situations** or **Dropped, not explained** is covered by a finding. The header line `Removed behaviour: n not fully replaced` gives their count. `"<cli>" check-report` checks that count against `explain.md`, refuses free-text verdicts there, and refuses a report with gaps but no Blocker or Should fix.
 
 **Merging the execute stage:**
 - A **confirmed** case answers the audit finding for that case. Drop the finding if the probe covers it fully. If a test would still be worth adding, downgrade it to a Test improvement. List the case under Verified as "exercised on the local app".
@@ -34,13 +36,13 @@ Read `<root>/skills/review-pr/categories.md` first. Read stage results only for 
 - **Tone.** No praise and no style comments. Don't repeat the plan.
 - **The explanation is mandatory.** Every report carries "What this PR does" and "How it's built", taken from `explain.md`, even when there are blockers. A reviewer who's told to request changes still needs to know what the PR is. If `explain.md` is missing, go back and run the explain stage; never ship a report without it.
 
-For each consolidated finding, pipe one JSON object into `reviewkit finding add R --json`. Use the category and risk, `path`, inclusive `startLine` and `endLine`, a short verbatim `quote` from that range at the reviewed head, the `rule` that applies, and the `evidence` in words. The command returns the `findingId`. For removed code or a nearby defect, use a relevant surviving site at the head and describe the evidence from the base in `evidence`. Check that excerpts and evidence are safe to share.
+For each consolidated finding, pipe one JSON object into `"<cli>" finding add R --json`. Use the category and risk, `path`, inclusive `startLine` and `endLine`, a short verbatim `quote` from that range at the reviewed head, the `rule` that applies, and the `evidence` in words. The command returns the `findingId`. For removed code or a nearby defect, use a relevant surviving site at the head and describe the evidence from the base in `evidence`. Check that excerpts and evidence are safe to share.
 
 Write `<ws>/report-prose.json` as described in `<root>/docs/the-report.md`. Include the explanation and write finding prose keyed by the returned IDs. Keep the report self-contained. Run:
 
 ```bash
-reviewkit report R
-reviewkit check-review R
+"<cli>" report R
+"<cli>" check-review R
 ```
 
 Fix the inputs if either check fails, then rerender. The renderer owns the verdict, counts, finding sections and source links. Read the draft for clarity and verify that each finding meets its category's evidence bar.

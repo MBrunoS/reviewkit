@@ -6,7 +6,7 @@
  *
  * Personal, not per project: they live in the user's config dir
  * (`$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else
- * `~/.config/reviewkit`), written through the settings command or fallback installer. What a project *supports*
+ * `~/.config/reviewkit`), written through the settings command or manual installer. What a project *supports*
  * (its paths and signals in `.reviewkit/config.json`, how to run its app in
  * `.reviewkit/project.md`) stays in the project;
  * no key lives in both files, so there is nothing to override.
@@ -56,44 +56,52 @@ export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(confi
 
 export type SettingsPatch = { subagents?: boolean; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
-/** Validate updates as well as hand edits before they influence stage routing. */
-export function mergeSettings(partial: SettingsPatch): UserSettings {
-  const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-  if (!object(partial)) throw new Error('settings must be an object')
-  if (partial.subagents !== undefined && typeof partial.subagents !== 'boolean') throw new Error('subagents must be a boolean')
-  if (partial.stages !== undefined) {
-    if (!object(partial.stages)) throw new Error('stages must be an object')
-    for (const [key, val] of Object.entries(partial.stages)) {
-      if (!Object.hasOwn(DEFAULT_SETTINGS.stages, key) || typeof val !== 'boolean') throw new Error(`invalid stage setting: ${key}`)
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** Existing files may contain stale fields. Explicit patches validate each requested change. */
+export function mergeSettings(partial: unknown, strict = true): UserSettings {
+  if (!isObject(partial)) throw new Error('settings must be an object')
+  const settings = structuredClone(DEFAULT_SETTINGS)
+  if (typeof partial.subagents === 'boolean') settings.subagents = partial.subagents
+  else if (strict && partial.subagents !== undefined) throw new Error('subagents must be a boolean')
+
+  if (isObject(partial.stages)) {
+    for (const [key, value] of Object.entries(partial.stages)) {
+      if (Object.hasOwn(settings.stages, key) && typeof value === 'boolean') {
+        settings.stages[key as keyof UserSettings['stages']] = value
+      } else if (strict) throw new Error(`invalid stage setting: ${key}`)
     }
-  }
-  if (partial.models !== undefined) {
-    if (!object(partial.models)) throw new Error('models must be an object')
+  } else if (strict && partial.stages !== undefined) throw new Error('stages must be an object')
+
+  if (isObject(partial.models)) {
     for (const [host, roles] of Object.entries(partial.models)) {
-      if (!Object.hasOwn(DEFAULT_SETTINGS.models, host) || !object(roles)) throw new Error(`invalid model host: ${host}`)
+      if (host !== 'claude' && host !== 'codex' || !isObject(roles)) {
+        if (strict) throw new Error(`invalid model host: ${host}`)
+        continue
+      }
       for (const [role, model] of Object.entries(roles)) {
-        if (!Object.hasOwn(DEFAULT_SETTINGS.models.claude, role) || typeof model !== 'string' || !model.trim()) throw new Error(`invalid model: ${host}.${role}`)
+        if (Object.hasOwn(settings.models[host], role) && typeof model === 'string' && model.trim()) {
+          settings.models[host][role as ModelRole] = model
+        } else if (strict) throw new Error(`invalid model: ${host}.${role}`)
       }
     }
-  }
-  return {
-    subagents: partial.subagents ?? DEFAULT_SETTINGS.subagents,
-    stages: { ...DEFAULT_SETTINGS.stages, ...partial.stages },
-    models: {
-      claude: { ...DEFAULT_SETTINGS.models.claude, ...partial.models?.claude },
-      codex: { ...DEFAULT_SETTINGS.models.codex, ...partial.models?.codex },
-    },
-  }
+  } else if (strict && partial.models !== undefined) throw new Error('models must be an object')
+  return settings
 }
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): UserSettings {
   const file = settingsPath(env)
   if (!existsSync(file)) return DEFAULT_SETTINGS
+  const contents = readFileSync(file, 'utf8')
+  let parsed: unknown
   try {
-    return mergeSettings(JSON.parse(readFileSync(file, 'utf8')))
+    parsed = JSON.parse(contents)
   } catch (e) {
     throw new Error(`${file} is not valid JSON: ${(e as Error).message}`)
   }
+  if (!isObject(parsed)) throw new Error(`${file}: settings must be a JSON object`)
+  return mergeSettings(parsed, false)
 }
 
 export interface EffectiveStage {

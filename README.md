@@ -30,7 +30,7 @@ In Claude Code:
 
 Plugin skills are namespaced in Claude Code. `/reviewkit:review-pr` remains an alias.
 
-In Codex, add this repository as a marketplace (`codex plugin marketplace add MBrunoS/reviewkit`) and install ReviewKit from the desktop app's Plugins directory. Use `$review 123` in a repository. See [Getting started](docs/getting-started.md) for local marketplace setup and the fallback installer.
+In Codex, add this repository as a marketplace (`codex plugin marketplace add MBrunoS/reviewkit`) and install ReviewKit from the desktop app's Plugins directory. Use `$review 123` in a repository. See [Getting started](docs/getting-started.md) for local marketplace setup and the manual installation.
 
 Use `review init`, `review settings`, `review cost 123`, and `review clean` through the same entry point. Plugin installs run the committed bundle with plain Node; no package install or user agent files are needed.
 
@@ -46,7 +46,7 @@ You need git, Node 22.13+, and the `gh` CLI logged in.
 | [How it works](docs/how-it-works.md) | The idea, the two phases, each stage, and the rules behind the findings |
 | [Reading the report](docs/the-report.md) | The verdict line, the finding categories, every section |
 | [The revert check](docs/revert-check.md) | How a test is proven to depend on the change |
-| [Configuration](docs/configuration.md) | Your settings, a project's `.reviewkit/` files, `/review-init`, `check-config` |
+| [Configuration](docs/configuration.md) | Your settings, a project's `.reviewkit/` files, `review init`, `check-config` |
 | [Running the app](docs/running-the-app.md) | Execute and the hand-off: probing the PR running locally, and a prepared app for your manual checks |
 | [Architecture](docs/architecture.md) | The pieces, the workspace, the installer, isolation and cleanup |
 | [Development](docs/development.md) | Tests, changing a skill, reporting a miss, known gaps |

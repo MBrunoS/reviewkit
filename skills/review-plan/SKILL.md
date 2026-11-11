@@ -8,27 +8,29 @@ argument-hint: <run-id | pr-number>
 
 # Review: test plan for PR $ARGUMENTS
 
+**CLI path.** Use the stage spec's absolute `cli` field as `<cli>` and its `toolRoot` as `<root>`. For a direct call without a stage spec, use the caller's resolved paths or resolve this skill file's real path and take its plugin root two directories above the skill directory. Quote `<cli>` in commands. `<entry>` is the review command for the current installation (Claude plugin `/reviewkit:review`, manual Claude `/review`, or Codex `$review`).
+
 You are the reviewer's test planner.
 
-**Paths.** `reviewkit` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: `reviewkit root` prints it. **Project notes:** if `.reviewkit/project.md` exists in the repository, read it first. It holds this project's risk areas, test levels and conventions, and adds to the defaults below. Decide what **should** be tested, from what the PR says it does and what the code actually does. Whether it **is** tested is the auditor's job, later. Seeing the author's tests first would anchor you on what they already thought of, and that defeats the point.
+**Paths.** `reviewkit` is the review tool's command, run from the repository under review. `<root>` is where the tool is installed: `"<cli>" root` prints it. **Project notes:** if `.reviewkit/project.md` exists in the repository, read it first. It holds this project's risk areas, test levels and conventions, and adds to the defaults below. Decide what **should** be tested, from what the PR says it does and what the code actually does. Whether it **is** tested is the auditor's job, later. Seeing the author's tests first would anchor you on what they already thought of, and that defeats the point.
 
 ## 1. The run and its workspace
 
-From `/review-pr`, `$ARGUMENTS` is a run id such as `42-3` (PR 42, its third run), and the run's workspace already exists. Run on its own with a PR number, start a run:
+In a coordinated review, `$ARGUMENTS` is a run id such as `42-3` (PR 42, its third run), and the run's workspace already exists. Run on its own with a PR number, start a run:
 
 ```bash
-reviewkit run start $ARGUMENTS
+"<cli>" run start $ARGUMENTS
 ```
 
 This fetches the PR into `refs/review/pr-N` and writes the run's own folder, `.review/pr-N/runs/<seq>/`. Its first line names the run (`run 42-3`) and its workspace. Below, **`<run>`** is the run id, **`<ws>`** is that folder (every file named below is in it), and **`<N>`** is the PR number. The reviewer's checkout is not touched. Nothing to check out. If it refuses because another session is reviewing this head, tell the reviewer, and pass `--join` only if they say to continue that run.
 
-Then run `reviewkit stage begin <run> plan`.
+Then run `"<cli>" stage begin <run> plan`.
 
 **Trivial fast path.** Check two things:
 - Does `meta.json` have `"trivialTicked": true`?
 - Does `intent.md` lack a "Marked trivial, but touches runtime code" line?
 
-If both hold, read `source.diff` and confirm it really is copy, styling or docs. Then write a one-line `plan.md` ("Trivial: <what changed>; nothing to plan"), run `reviewkit stage done <run> plan`, and tell the reviewer the audit is optional. Stop there.
+If both hold, read `source.diff` and confirm it really is copy, styling or docs. Then write a one-line `plan.md` ("Trivial: <what changed>; nothing to plan"), run `"<cli>" stage done <run> plan`, and tell the reviewer the audit is optional. Stop there.
 
 If the trivial claim doesn't hold up, or the conflict line is present, put that at the top of the plan and continue normally.
 
@@ -95,7 +97,7 @@ Work from intent first, then the diff.
 
 ### Mobile platforms
 
-Only when `intent.md` opens with a `> **Mobile:**` line, which `reviewkit run start` writes when the project sets `mobileRoot` and the diff changes mobile source. It gives:
+Only when `intent.md` opens with a `> **Mobile:**` line, which `"<cli>" run start` writes when the project sets `mobileRoot` and the diff changes mobile source. It gives:
 - which platform(s) the paths require, and
 - which platforms the author ticked.
 
@@ -110,7 +112,7 @@ Name the device flow that covers the case when the project has one (the project 
 
 ## 4. Write `<ws>/plan.md`
 
-Once it's written, run `reviewkit stage done <run> plan`.
+Once it's written, run `"<cli>" stage done <run> plan`.
 
 Rank cases by risk. Aim for **8–20 cases**. A 3-line copy fix gets 1–3; don't pad. Format:
 
@@ -140,7 +142,7 @@ Intent: <one line> · Intent quality: clear | vague | missing
 End with two sections:
 
 - **Code the intent doesn't explain**: diff hunks whose purpose you couldn't tie to the intent or decisions. List them; don't speculate.
-- **Noticed nearby (not this PR)**: problems in code you read while tracing callers that look older than this PR. For example, a sibling schema that still enforces the old rule, or a caller that never handles the new error. One line each, with `path:line`. These are leads, not findings: `review-nearby` checks each against the merge base before anything is drafted. Leave out third-party library behavior.
+- **Noticed nearby (not this PR)**: problems in code you read while tracing callers that look older than this PR. For example, a sibling schema that still enforces the old rule, or a caller that never handles the new error. Use the exact heading `## Noticed nearby (not this PR)`. Write one line each, with `path:line`, or `none` when the list is empty. These are leads, not findings: `review-nearby` checks each against the merge base before anything is drafted. Leave out third-party library behavior.
 
-Then stop. Tell the reviewer the next step is `/review-explain <N>`, `/review-nearby <N>` and `/review-audit <N>`, or that `/review-pr <N>` runs all of it.
+Return the plan to the coordinator. If a reviewer asked for the plan alone, point them to `<entry> <N>` to continue the review.
 

@@ -1,6 +1,6 @@
 ---
 name: review-init
-description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.reviewkit/project.md` and `.reviewkit/config.json`, validates the config, then writes them only after the user approves. Use when asked to set up, initialise or tune the PR review for a repository, or when /review-pr suggests it.
+description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.reviewkit/project.md` and `.reviewkit/config.json`, validates the config, then writes them only after the user approves. Use when asked to set up, initialise or tune the PR review for a repository, or when the review entry point suggests it.
 user-invocable: false
 disable-model-invocation: true
 argument-hint: "[--update]"
@@ -8,12 +8,14 @@ argument-hint: "[--update]"
 
 # Set up the PR review for this repository
 
+**CLI path.** Use the stage spec's absolute `cli` field as `<cli>` and its `toolRoot` as `<root>`. For a direct call without a stage spec, use the caller's resolved paths or resolve this skill file's real path and take its plugin root two directories above the skill directory. Quote `<cli>` in commands. `<entry>` is the review command for the current installation (Claude plugin `/reviewkit:review`, manual Claude `/review`, or Codex `$review`).
+
 You write the two optional files every review reads, so the review knows this project:
 
 - **`.reviewkit/project.md`**: prose for the agents. Covers where things live, this project's risk checklist rows, its test levels, claims to check, what counts as a Blocker here, which libraries are third-party, and how to run the app for execute and the hand-off.
 - **`.reviewkit/config.json`**: what the scripts need. Covers extra test and generated path patterns, diff-signal rules, a mobile root and vitest overrides.
 
-`reviewkit` is the review tool's command. `<root>` is where it's installed: `reviewkit root` prints it. `<root>/docs/configuration.md` defines every config field.
+`<root>/docs/configuration.md` defines every config field.
 
 **Never write either file until the user approves the draft. Never commit.** You may write drafts to `.review/init/`, which git ignores.
 
@@ -22,7 +24,7 @@ With `--update`, or when the files already exist, read them first and propose ch
 ## 1. What the defaults already make of the repo
 
 ```bash
-reviewkit check-config --json
+"<cli>" check-config --json
 ```
 
 With no config, this shows how the built-in rules classify every tracked file: counts and samples per kind (source, test, generated, docs, config), plus warnings. The config only needs to fix what the defaults get wrong. An empty config is a fine outcome.
@@ -68,7 +70,7 @@ Add a field only when the repo needs it. Every regex is a JSON string, so a back
 Write it to `.review/init/config.json` and validate it:
 
 ```bash
-reviewkit check-config --config .review/init/config.json
+"<cli>" check-config --config .review/init/config.json
 ```
 
 Fix every error. For each warning, either fix it or say in the summary why it's fine. Rerun until it's clean.
@@ -128,7 +130,7 @@ Rules:
 Write it to `.review/init/project.md`, and check its Risk paths compile:
 
 ```bash
-reviewkit check-config --config .review/init/config.json --notes .review/init/project.md
+"<cli>" check-config --config .review/init/config.json --notes .review/init/project.md
 ```
 
 Fix any `Risk paths bullet … is not a valid regex` error before showing the draft.
@@ -140,7 +142,7 @@ Show the user:
 2. What `check-config` makes of the repo with the draft config: counts per kind, and each warning with what you did about it.
 3. The Open questions.
 
-Then ask whether to write them. On yes, copy both to `.reviewkit/` and run `reviewkit check-config` once more on the real file. Then tell the user:
+Then ask whether to write them. On yes, copy both to `.reviewkit/` and run `"<cli>" check-config` once more on the real file. Then tell the user:
 - To commit `.reviewkit/`, so the whole team's reviews use it. Don't commit it yourself.
 - That they can try it with `/review-pr <N>` on an open PR.
 

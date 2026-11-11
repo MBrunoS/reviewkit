@@ -38,9 +38,9 @@ codex plugin marketplace add MBrunoS/reviewkit
 
 Install ReviewKit from the desktop app's Plugins directory, then use `$review 123`. For local development, clone the repository and open it as a trusted project: `.agents/plugins/marketplace.json` points to `./` relative to the repository root. The desktop app discovers this marketplace after restart. This catalog uses `source: { source: "local", path: "./" }`, with `AVAILABLE` installation and `ON_INSTALL` authentication policy.
 
-Both packages include the bundled CLI, skills, and a quiet SessionStart prerequisite check. It checks Node 22.13+, git, gh and gh authentication, printing one line only when something needs attention. Hooks need the host's trust; the entry point also diagnoses missing prerequisites. ReviewKit owns no credentials. Plugin installation does not require pnpm, tsx or a build, and does not assume that plugin bin/ is on PATH. The entry point resolves the CLI from its installed skill path and supplies its absolute path to workers.
+Both packages include the bundled CLI, skills, and a quiet SessionStart prerequisite check. It checks local Node 22.13+, git and gh availability. Diagnostics go to stderr. GitHub authentication is exercised by commands that contact GitHub. Hooks need the host's trust; the entry point also diagnoses missing prerequisites. ReviewKit owns no credentials. Plugin installation does not require pnpm, tsx or a build, and does not assume that plugin bin/ is on PATH. The entry point resolves the CLI from its installed skill path and supplies its absolute path to workers.
 
-## Fallback installer
+## Manual installation
 
 For a setup that cannot install the plugin:
 
@@ -49,7 +49,7 @@ git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
 ~/reviewkit/install.sh
 ```
 
-This fallback installs development dependencies for the installer itself. It links skills and the CLI into the selected Claude Code/Codex directories. `/review` (or `$review`) is the entry point; `/review-pr` remains an alias. Analysis skills are internal building blocks.
+Manual installation installs development dependencies for the installer itself. It links skills and the CLI into the selected Claude Code/Codex directories. `/review` (or `$review`) is the entry point; `/review-pr` remains an alias. Analysis skills are internal building blocks.
 
 `--yes` reuses prior choices (also the default without a terminal); `--dry-run` previews changes; `--uninstall` removes recorded files. Settings live in `~/.config/reviewkit/settings.json` (overridable with `REVIEWKIT_CONFIG_DIR` or `XDG_CONFIG_HOME`). The installer records its files in `install.json` beside them.
 
@@ -85,7 +85,7 @@ Commit them so the whole team's reviews use them. Details: `configuration.md`.
 
 ## Update
 
-Update the marketplace/plugin in your host. Releases must bump the package and both plugin manifest versions together; plugin caches use the version to detect updates. For a fallback clone, `git pull` updates linked skills and the bundle. Re-run `install.sh --yes` once when upgrading from the old agent-file installer. Changing a model in settings takes effect immediately on the next stage spec; no reinstall or file copy is needed.
+Update the marketplace/plugin in your host. Releases must bump the package and both plugin manifest versions together; plugin caches use the version to detect updates. For a manual clone, `git pull` updates linked skills and the bundle. Re-run `install.sh --yes` once when upgrading from the old agent-file installer. Changing a model in settings takes effect immediately on the next stage spec; no reinstall or file copy is needed.
 
 ## Uninstall
 

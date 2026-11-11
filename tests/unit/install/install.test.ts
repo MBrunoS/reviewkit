@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlan, uninstall } from '../../../scripts/install/apply'
-import { defaultChoices, plan, startingChoices, type Choices, type Env } from '../../../scripts/install/plan'
+import { defaultChoices, plan, startingChoices, type Choices, type Env, type SavedChoices } from '../../../scripts/install/plan'
 import { readManifest } from '../../../scripts/install/apply'
 
 const root = resolve(__dirname, '../../..')
@@ -32,7 +32,7 @@ const allFiles = (d: string): string[] =>
 describe('plan', () => {
   it('always installs review-pr, the command and the settings', () => {
     const { env, choices } = sandbox()
-    const paths = plan({ ...choices, skills: [] }, env).map((a) => a.path)
+    const paths = plan(choices, env).map((a) => a.path)
     expect(paths).toContain(join(choices.binDir, 'reviewkit'))
     expect(paths).toContain(join(env.claudeDir, 'skills', 'review-pr'))
     expect(paths).toContain(join(env.agentsSkillsDir, 'review-pr'))
@@ -51,14 +51,14 @@ describe('plan', () => {
     const { env, choices } = sandbox()
     const copy = join(env.claudeDir, 'agents/review-explainer.md')
     const edited = join(env.codexDir, 'agents/review-scout.toml')
-    const legacy: Choices = { ...choices, models: { claude: { 'review-explainer': 'custom', 'review-scout': '' }, codex: { 'review-explainer': '', 'review-scout': 'other' } } }
+    const legacy: SavedChoices = { ...choices, models: { claude: { 'review-explainer': 'custom', 'review-scout': '' }, codex: { 'review-explainer': '', 'review-scout': 'other' } } }
     const { models, ...oldSettings } = choices.settings
     applyPlan([{ kind: 'write', path: copy, content: 'old' }, { kind: 'write', path: edited, content: 'old' }, { kind: 'write', path: join(env.configDir, 'settings.json'), content: JSON.stringify(oldSettings) }], legacy, env)
     writeFileSync(edited, 'user edit')
     const migrated = startingChoices(readManifest(env)?.choices, env, { claude: true, codex: true })
     expect(migrated.settings.models.claude.explain).toBe('custom')
     expect(migrated.settings.models.codex.nearby).toBe('other')
-    expect(migrated.models).toBeUndefined()
+    expect(migrated).not.toHaveProperty('models')
     const result = applyPlan(plan(migrated, env), migrated, env)
     expect(result.find((x) => x.path === copy)?.outcome).toBe('removed')
     expect(result.find((x) => x.path === edited)?.outcome).toBe('skipped')
@@ -83,10 +83,10 @@ describe('apply and uninstall', () => {
     const again = applyPlan(plan(choices, env), choices, env)
     expect(again.every((r) => r.outcome === 'unchanged')).toBe(true)
 
-    const fewer: Choices = { ...choices, codex: false, skills: ['review-pr'], settings: { ...choices.settings, subagents: false } }
+    const fewer: Choices = { ...choices, codex: false, settings: { ...choices.settings, subagents: false } }
     const changed = applyPlan(plan(fewer, env), fewer, env)
     expect(changed.filter((r) => r.outcome === 'removed').length).toBeGreaterThan(0)
-    expect(existsSync(link)).toBe(false)
+    expect(existsSync(link)).toBe(true)
     expect(allFiles(env.agentsSkillsDir)).toEqual([])
     expect(lstatSync(join(env.claudeDir, 'skills', 'review-pr')).isSymbolicLink()).toBe(true)
 

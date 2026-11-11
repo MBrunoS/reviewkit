@@ -8,34 +8,18 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { configDir, DEFAULT_SETTINGS, loadSettings, mergeSettings, settingsPath, type UserSettings } from '../review/settings'
 
-/** Shipped skills. review and its alias are entry points; stage skills are hidden. */
-export const SKILLS = {
-  review: { label: '/review', hint: 'the ReviewKit entry point (always installed)' },
-  'review-report': { label: 'report', hint: 'internal report stage' },
-  'review-finish': { label: 'finish', hint: 'internal finish stage' },
-  'review-pr': { label: '/review-pr', hint: 'the full review (always installed)' },
-  'review-init': { label: '/review-init', hint: 'drafts .reviewkit/ for a repository' },
-  'review-plan': { label: '/review-plan', hint: 'stage on its own: the blind test plan' },
-  'review-explain': { label: '/review-explain', hint: 'stage on its own: explain the diff' },
-  'review-nearby': { label: '/review-nearby', hint: 'stage on its own: bugs near the change' },
-  'review-audit': { label: '/review-audit', hint: 'stage on its own: tests vs the plan, revert check' },
-  'review-execute': { label: '/review-execute', hint: 'stage on its own: probe the PR running locally' },
-  'review-handoff': { label: '/review-handoff', hint: 'stage on its own: a running app and a checklist for you' },
-} as const
-export type SkillName = keyof typeof SKILLS
-
-export const AGENTS = ['review-explainer', 'review-scout'] as const
-export type AgentName = (typeof AGENTS)[number]
+type LegacyAgentName = 'review-explainer' | 'review-scout'
 
 export interface Choices {
   claude: boolean
   codex: boolean
-  /** Linked as commands; review-pr is added regardless. */
-  skills: SkillName[]
   binDir: string
   settings: UserSettings
-  /** Legacy install.json choices, read only for migration. New installs keep models in settings. */
-  models?: { claude: Record<AgentName, string>; codex: Record<AgentName, string> }
+}
+
+/** Older manifests stored per-agent model choices. */
+export type SavedChoices = Choices & {
+  models?: { claude: Record<LegacyAgentName, string>; codex: Record<LegacyAgentName, string> }
 }
 
 export interface Env {
@@ -64,7 +48,6 @@ export function defaultChoices(env: Env, detected: { claude: boolean; codex: boo
   return {
     claude: detected.claude || !detected.codex,
     codex: detected.codex,
-    skills: ['review', 'review-pr', 'review-init', 'review-plan', 'review-explain', 'review-nearby', 'review-audit', 'review-execute', 'review-handoff', 'review-report', 'review-finish'],
     binDir: e.REVIEWKIT_BIN_DIR || join(env.home, '.local', 'bin'),
     settings: DEFAULT_SETTINGS,
   }
@@ -75,10 +58,10 @@ export function defaultChoices(env: Env, detected: { claude: boolean; codex: boo
  * The stage settings come from settings.json when it exists, because the user
  * may have edited it by hand since, and a re-run must not undo that.
  */
-export function startingChoices(saved: Choices | undefined, env: Env, detected: { claude: boolean; codex: boolean }, e: NodeJS.ProcessEnv = process.env): Choices {
-  const base = saved ?? defaultChoices(env, detected, e)
+export function startingChoices(saved: SavedChoices | undefined, env: Env, detected: { claude: boolean; codex: boolean }, e: NodeJS.ProcessEnv = process.env): Choices {
+  const base: SavedChoices = saved ?? defaultChoices(env, detected, e)
   const inForce = { REVIEWKIT_CONFIG_DIR: env.configDir }
-  const settings = existsSync(settingsPath(inForce)) ? loadSettings(inForce) : mergeSettings(base.settings)
+  const settings = existsSync(settingsPath(inForce)) ? loadSettings(inForce) : mergeSettings(base.settings, false)
   // Migrate old installer model choices once. Explicit settings always win.
   const raw = existsSync(settingsPath(inForce)) ? JSON.parse(readFileSync(settingsPath(inForce), 'utf8')) : base.settings
   for (const host of ['claude', 'codex'] as const) {
@@ -87,8 +70,7 @@ export function startingChoices(saved: Choices | undefined, env: Env, detected: 
       if (model && !raw.models?.[host]?.[role]) settings.models[host][role] = model
     }
   }
-  const { models: legacy, ...current } = base
-  return { ...current, settings }
+  return { claude: base.claude, codex: base.codex, binDir: base.binDir, settings }
 }
 
 export type Action =
@@ -98,7 +80,7 @@ export type Action =
 /** Everything the installer writes, for these choices. Files only: the caller creates parent folders. */
 export function plan(choices: Choices, env: Env): Action[] {
   const actions: Action[] = []
-  const skills = [...new Set<SkillName>(['review', 'review-pr', 'review-report', 'review-finish', ...choices.skills])]
+  const skills = skillsInRepo(env.root)
   actions.push({ kind: 'link', path: join(choices.binDir, 'reviewkit'), target: join(env.root, 'bin', 'reviewkit') })
 
   const targets = [
@@ -113,9 +95,9 @@ export function plan(choices: Choices, env: Env): Action[] {
 }
 
 /** The skill folders present in this clone, so a new one never goes unnoticed. */
-export function skillsInRepo(root: string): string[] {
+function skillsInRepo(root: string): string[] {
   return readdirSync(join(root, 'skills'), { withFileTypes: true })
-    .filter((d) => d.isDirectory())
+    .filter((d) => d.isDirectory() && existsSync(join(root, 'skills', d.name, 'SKILL.md')))
     .map((d) => d.name)
     .sort()
 }

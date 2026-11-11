@@ -24,10 +24,30 @@ const INPUTS: Record<Stage, string[]> = {
   finish: ['meta.json', 'report.md', 'review.json', 'report-prose.json', 'checklist.md'],
 }
 
-export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, diffBytes: number, trivialCandidate = false, previous?: Run) {
+/** Missing or unfamiliar sections go to the scout. Only explicit empty lists bypass it. */
+function emptyLeadSection(path: string, heading: string, optional = false): boolean {
+  if (!existsSync(path)) return false
+  const lines = readFileSync(path, 'utf8').split(/\r?\n/)
+  const label = (line: string) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, '').replace(/\*\*/g, '').trim()
+  const matches = lines.flatMap((line, index) => {
+    const value = label(line)
+    return value === heading || value.startsWith(heading + ':') || value.startsWith(heading + ' ') ? [index] : []
+  })
+  if (!matches.length) return optional
+  if (matches.length !== 1) return false
+  const [index] = matches
+  const body = [label(lines[index]).slice(heading.length).trim().replace(/^(?:\(omit if none\))?:?\s*/, '')]
+  for (const line of lines.slice(index + 1)) {
+    if (/^#{1,6}\s+/.test(line)) break
+    body.push(line)
+  }
+  return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, '$1')))
+}
+
+export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false) {
   if (!['quick', 'standard', 'deep'].includes(run.level)) throw new Error(`invalid review level: ${run.level}`)
   const workspace = join(run.root, run.workspace)
-  const background = !trivialCandidate && settings.subagents && !inlineExplanation(run.level as 'quick' | 'standard' | 'deep', diffBytes) && (stage === 'explain' || stage === 'nearby')
+  const background = !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run.level as 'quick' | 'standard' | 'deep', diffBytes) && (stage === 'explain' || stage === 'nearby')
   const role = stage === 'nearby' ? 'nearby' : run.level === 'deep' ? 'explainDeep' : 'explain'
   return {
     version: 1, toolRoot: root, run: run.id, pr: run.pr, stage, host, workspace, base: run.base, head: run.head,
@@ -47,11 +67,12 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     },
     instructions: [
       'Read skillPath and follow it with this run id as $ARGUMENTS. The run already exists. Use this workspace and the recorded base/head; never start a run.',
-      'Run every reviewkit command via the absolute cli path, from the repository under review. No PATH installation is needed.',
-      'The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its inside-/review-pr branch. Do not clean up except in finish.',
+      'Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.',
+      'The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.',
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
       'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning. Never read its other outputs before audit; report consolidates the previous explanation and findings afterward. Previous workspaces are read-only.',
+      ...(noNearbyLeads ? ['The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation.'] : []),
       ...(background ? ['Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked.'] : []),
       'Never approve, request changes or merge. GitHub comments and filing drafts require the reviewer to see and explicitly approve the exact text.',
     ],
@@ -60,13 +81,14 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
 
 export function spec({ positionals, values }: Args): void {
   const [id, name] = positionals
-  if (positionals.length !== 2 || !isStage(name)) usageError('usage: reviewkit stage spec <run> <stage> [--json] [--host claude|codex]')
+  if (positionals.length !== 2 || !isStage(name)) usageError('usage: reviewkit stage spec <run> <stage> [--json] --host claude|codex')
   if (values.reason) usageError('--reason is only for stage skip')
-  const host = values.host ?? 'codex'
-  if (host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
+  const host = values.host
+  if (host !== 'claude' && host !== 'codex') usageError('--host is required and must be claude or codex')
   const { db, run } = openRun(id)
   try {
-    const why = refusal(run.state, stagesOf(db, id), 'begin', name)
+    const stages = stagesOf(db, id)
+    const why = refusal(run.state, stages, 'begin', name)
     if (why) throw new Error(`reviewkit stage spec refused: ${why}`)
     const metaPath = join(run.root, run.workspace, 'meta.json')
     const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as { run: string; head: string; base: string; diffBytes: number; trivialTicked?: boolean }
@@ -75,7 +97,13 @@ export function spec({ positionals, values }: Args): void {
     const intentPath = join(run.root, run.workspace, 'intent.md')
     const trivialCandidate = meta.trivialTicked === true && existsSync(intentPath) && !readFileSync(intentPath, 'utf8').includes('Marked trivial, but touches runtime code')
     const previous = run.previous ? getRun(db, run.previous) : undefined
-    const result = stageSpec(run, name, host, loadSettings(), toolRoot(), meta.diffBytes, trivialCandidate, previous)
+    const workspace = join(run.root, run.workspace)
+    const noNearbyLeads = name === 'nearby'
+      && emptyLeadSection(join(workspace, 'plan.md'), 'Noticed nearby (not this PR)')
+      && emptyLeadSection(join(workspace, 'explain.md'), 'Nearby leads')
+      && (stages.some((row) => row.stage === 'execute' && row.state === 'skipped')
+        || emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true))
+    const result = stageSpec(run, name, host, loadSettings(), toolRoot(), meta.diffBytes, trivialCandidate, previous, noNearbyLeads)
     if (!existsSync(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`)
     console.log(values.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})\n${result.skillPath}\nworkspace: ${result.workspace}`)
   } finally { db.close() }

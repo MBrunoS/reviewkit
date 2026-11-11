@@ -958,42 +958,45 @@ function configDir(env = process.env) {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
   return join4(env.XDG_CONFIG_HOME || join4(homedir(), ".config"), "reviewkit");
 }
-function mergeSettings(partial) {
-  const object = (value2) => Boolean(value2) && typeof value2 === "object" && !Array.isArray(value2);
-  if (!object(partial)) throw new Error("settings must be an object");
-  if (partial.subagents !== void 0 && typeof partial.subagents !== "boolean") throw new Error("subagents must be a boolean");
-  if (partial.stages !== void 0) {
-    if (!object(partial.stages)) throw new Error("stages must be an object");
-    for (const [key, val] of Object.entries(partial.stages)) {
-      if (!Object.hasOwn(DEFAULT_SETTINGS.stages, key) || typeof val !== "boolean") throw new Error(`invalid stage setting: ${key}`);
+function mergeSettings(partial, strict = true) {
+  if (!isObject(partial)) throw new Error("settings must be an object");
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  if (typeof partial.subagents === "boolean") settings.subagents = partial.subagents;
+  else if (strict && partial.subagents !== void 0) throw new Error("subagents must be a boolean");
+  if (isObject(partial.stages)) {
+    for (const [key, value2] of Object.entries(partial.stages)) {
+      if (Object.hasOwn(settings.stages, key) && typeof value2 === "boolean") {
+        settings.stages[key] = value2;
+      } else if (strict) throw new Error(`invalid stage setting: ${key}`);
     }
-  }
-  if (partial.models !== void 0) {
-    if (!object(partial.models)) throw new Error("models must be an object");
+  } else if (strict && partial.stages !== void 0) throw new Error("stages must be an object");
+  if (isObject(partial.models)) {
     for (const [host, roles] of Object.entries(partial.models)) {
-      if (!Object.hasOwn(DEFAULT_SETTINGS.models, host) || !object(roles)) throw new Error(`invalid model host: ${host}`);
+      if (host !== "claude" && host !== "codex" || !isObject(roles)) {
+        if (strict) throw new Error(`invalid model host: ${host}`);
+        continue;
+      }
       for (const [role, model] of Object.entries(roles)) {
-        if (!Object.hasOwn(DEFAULT_SETTINGS.models.claude, role) || typeof model !== "string" || !model.trim()) throw new Error(`invalid model: ${host}.${role}`);
+        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim()) {
+          settings.models[host][role] = model;
+        } else if (strict) throw new Error(`invalid model: ${host}.${role}`);
       }
     }
-  }
-  return {
-    subagents: partial.subagents ?? DEFAULT_SETTINGS.subagents,
-    stages: { ...DEFAULT_SETTINGS.stages, ...partial.stages },
-    models: {
-      claude: { ...DEFAULT_SETTINGS.models.claude, ...partial.models?.claude },
-      codex: { ...DEFAULT_SETTINGS.models.codex, ...partial.models?.codex }
-    }
-  };
+  } else if (strict && partial.models !== void 0) throw new Error("models must be an object");
+  return settings;
 }
 function loadSettings(env = process.env) {
   const file = settingsPath(env);
   if (!existsSync4(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync4(file, "utf8");
+  let parsed;
   try {
-    return mergeSettings(JSON.parse(readFileSync4(file, "utf8")));
+    parsed = JSON.parse(contents);
   } catch (e) {
     throw new Error(`${file} is not valid JSON: ${e.message}`);
   }
+  if (!isObject(parsed)) throw new Error(`${file}: settings must be a JSON object`);
+  return mergeSettings(parsed, false);
 }
 function effectiveStages(settings, projectRunsApp2) {
   const off = "turned off in your reviewkit settings";
@@ -1030,7 +1033,7 @@ function main2({ positionals, values }) {
   const settings = loadSettings();
   console.log(JSON.stringify({ settingsFile: settingsPath(), models: settings.models, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2));
 }
-var DEFAULT_SETTINGS, settingsPath;
+var DEFAULT_SETTINGS, settingsPath, isObject;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -1045,6 +1048,7 @@ var init_settings = __esm({
       stages: { nearby: true, revertCheck: true, execute: true, handoff: true }
     };
     settingsPath = (env = process.env) => join4(configDir(env), "settings.json");
+    isObject = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
   }
 });
 
@@ -1372,10 +1376,28 @@ var init_run_context = __esm({
 // scripts/review/stage-spec.ts
 import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
 import { join as join6 } from "node:path";
-function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidate = false, previous) {
+function emptyLeadSection(path, heading, optional = false) {
+  if (!existsSync6(path)) return false;
+  const lines = readFileSync6(path, "utf8").split(/\r?\n/);
+  const label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
+  const matches = lines.flatMap((line, index2) => {
+    const value2 = label(line);
+    return value2 === heading || value2.startsWith(heading + ":") || value2.startsWith(heading + " ") ? [index2] : [];
+  });
+  if (!matches.length) return optional;
+  if (matches.length !== 1) return false;
+  const [index] = matches;
+  const body = [label(lines[index]).slice(heading.length).trim().replace(/^(?:\(omit if none\))?:?\s*/, "")];
+  for (const line of lines.slice(index + 1)) {
+    if (/^#{1,6}\s+/.test(line)) break;
+    body.push(line);
+  }
+  return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, "$1")));
+}
+function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidate = false, previous, noNearbyLeads = false) {
   if (!["quick", "standard", "deep"].includes(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
   const workspace = join6(run2.root, run2.workspace);
-  const background = !trivialCandidate && settings.subagents && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
+  const background = !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
   const role = stage === "nearby" ? "nearby" : run2.level === "deep" ? "explainDeep" : "explain";
   return {
     version: 1,
@@ -1403,11 +1425,12 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     },
     instructions: [
       "Read skillPath and follow it with this run id as $ARGUMENTS. The run already exists. Use this workspace and the recorded base/head; never start a run.",
-      "Run every reviewkit command via the absolute cli path, from the repository under review. No PATH installation is needed.",
-      "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its inside-/review-pr branch. Do not clean up except in finish.",
+      "Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.",
+      "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       "For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning. Never read its other outputs before audit; report consolidates the previous explanation and findings afterward. Previous workspaces are read-only.",
+      ...noNearbyLeads ? ["The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation."] : [],
       ...background ? ["Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked."] : [],
       "Never approve, request changes or merge. GitHub comments and filing drafts require the reviewer to see and explicitly approve the exact text."
     ]
@@ -1415,13 +1438,14 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
 }
 function spec({ positionals, values }) {
   const [id, name] = positionals;
-  if (positionals.length !== 2 || !isStage(name)) usageError("usage: reviewkit stage spec <run> <stage> [--json] [--host claude|codex]");
+  if (positionals.length !== 2 || !isStage(name)) usageError("usage: reviewkit stage spec <run> <stage> [--json] --host claude|codex");
   if (values.reason) usageError("--reason is only for stage skip");
-  const host = values.host ?? "codex";
-  if (host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
+  const host = values.host;
+  if (host !== "claude" && host !== "codex") usageError("--host is required and must be claude or codex");
   const { db, run: run2 } = openRun(id);
   try {
-    const why = refusal(run2.state, stagesOf(db, id), "begin", name);
+    const stages = stagesOf(db, id);
+    const why = refusal(run2.state, stages, "begin", name);
     if (why) throw new Error(`reviewkit stage spec refused: ${why}`);
     const metaPath = join6(run2.root, run2.workspace, "meta.json");
     const meta = JSON.parse(readFileSync6(metaPath, "utf8"));
@@ -1430,7 +1454,9 @@ function spec({ positionals, values }) {
     const intentPath = join6(run2.root, run2.workspace, "intent.md");
     const trivialCandidate = meta.trivialTicked === true && existsSync6(intentPath) && !readFileSync6(intentPath, "utf8").includes("Marked trivial, but touches runtime code");
     const previous = run2.previous ? getRun(db, run2.previous) : void 0;
-    const result = stageSpec(run2, name, host, loadSettings(), toolRoot(), meta.diffBytes, trivialCandidate, previous);
+    const workspace = join6(run2.root, run2.workspace);
+    const noNearbyLeads = name === "nearby" && emptyLeadSection(join6(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join6(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join6(workspace, "execute.md"), "Nearby leads", true));
+    const result = stageSpec(run2, name, host, loadSettings(), toolRoot(), meta.diffBytes, trivialCandidate, previous, noNearbyLeads);
     if (!existsSync6(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`);
     console.log(values.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})
 ${result.skillPath}
@@ -10202,7 +10228,7 @@ function codexCallText(raw) {
   return typeof raw === "string" ? raw : JSON.stringify(raw);
 }
 function explicitStage(text, pr) {
-  return new RegExp(`reviewkit\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1];
+  return new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["']|$)`).exec(text)?.[1];
 }
 function stageMarker(text, pr) {
   const explicit = explicitStage(text, pr);
@@ -10221,7 +10247,7 @@ function summarize(streams, pr, startedBy) {
   const isContext = { test: (text, e) => contextOf.test(text) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === "call" && NOT_STARTED.test(e.result ?? "")) };
   const joinsRun = (e) => e.kind === "call" && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? "");
   const touchesPr = touches(pr);
-  const closesPr = new RegExp(`reviewkit\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`);
+  const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`);
   let start = "";
   for (const s of streams)
     for (const e of s.events) {
@@ -10482,7 +10508,7 @@ function main12({ positionals, values }) {
   else if (values.line) console.log(formatLine(summary, comparison));
   else console.log(formatTable(summary, comparison));
 }
-var STAGES2, zero, add, inputOf, num, RANK, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, claudeProjectDir, inRepo;
+var STAGES2, zero, add, inputOf, num, RANK, CLI, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -10502,16 +10528,17 @@ var init_usage = __esm({
     inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
     num = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
+    CLI = String.raw`reviewkit(?:\\?["'])?`;
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
-    contextCall = (pr) => new RegExp(`reviewkit\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
-    otherContext = /reviewkit\s+(?:context|run\s+start)\s+(\d+)/;
+    contextCall = (pr) => new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
+    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)`);
     finishOf = (pr) => ({
       // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
       prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
-      call: new RegExp(`reviewkit\\s+check-report\\s+${pr}(?!\\d)[^"\\n]*--final`)
+      call: new RegExp(`${CLI}\\s+check-report\\s+${pr}(?!\\d)[^"\\n]*--final`)
     });
-    touches = (pr) => new RegExp(`\\.review/pr-${pr}(?!\\d)|reviewkit\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`);
+    touches = (pr) => new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`);
     pct = (part, whole) => whole ? `${Math.round(part / whole * 100)}%` : "0%";
     claudeProjectDir = (repoRoot2) => repoRoot2.replace(/[^a-zA-Z0-9]/g, "-");
     inRepo = (cwd, repoRoot2) => typeof cwd === "string" && (cwd === repoRoot2 || cwd.startsWith(`${repoRoot2}/`));
@@ -10587,7 +10614,7 @@ var init_cli = __esm({
         load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).next })
       },
       stage: {
-        usage: "stage spec <run> <stage> [--json] [--host claude|codex] | stage begin|done|fail <run> <stage> | stage skip <run> <stage>\u2026 --reason <why>",
+        usage: "stage spec <run> <stage> [--json] --host claude|codex | stage begin|done|fail <run> <stage> | stage skip <run> <stage>\u2026 --reason <why>",
         summary: "move a run through its stages; refuses steps out of order",
         options: { reason: value, json: flag, host: value },
         load: () => Promise.resolve().then(() => (init_stage(), stage_exports))

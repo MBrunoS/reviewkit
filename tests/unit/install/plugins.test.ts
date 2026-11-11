@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -15,7 +15,7 @@ it('ships matching plugin versions, a skill entry point and marketplaces rooted 
   expect(json('.codex-plugin/plugin.json').skills).toBe('./skills/')
   expect(json('.agents/plugins/marketplace.json').plugins[0].source).toEqual({ source: 'local', path: './' })
   expect(json('.claude-plugin/marketplace.json').plugins[0].source).toBe('./')
-  expect(readFileSync(join(root, 'skills/review/SKILL.md'), 'utf8')).toContain('reviewkit stage spec')
+  expect(readFileSync(join(root, 'skills/review/SKILL.md'), 'utf8')).toContain('"<cli>" stage spec')
 })
 
 it('checks prerequisites quietly on success and emits one actionable line for a failure', () => {
@@ -27,15 +27,16 @@ it('checks prerequisites quietly on success and emits one actionable line for a 
       chmodSync(path, 0o755)
     }
     for (const tool of ['node', 'gh', 'git']) mock(tool, 'exit 0')
-    const invoke = () => spawnSync('/bin/sh', [join(root, 'hooks/session-start.sh')], { encoding: 'utf8', env: { PATH: bin } })
+    const called = join(bin, 'gh-called')
+    mock('gh', ': > "$GH_CALLED"')
+    const invoke = () => spawnSync('/bin/sh', [join(root, 'hooks/session-start.sh')], { encoding: 'utf8', env: { PATH: bin, GH_CALLED: called } })
     expect(invoke()).toMatchObject({ status: 0, stdout: '', stderr: '' })
     mock('node', 'exit 1')
-    expect(invoke().stdout).toBe('ReviewKit needs Node 22.13 or newer.\n')
+    expect(invoke()).toMatchObject({ stdout: '', stderr: 'ReviewKit needs Node 22.13 or newer.\n' })
     mock('node', 'exit 0')
-    mock('gh', 'exit 1')
-    expect(invoke().stdout).toBe('ReviewKit needs GitHub CLI authentication: run gh auth login.\n')
+    expect(existsSync(called)).toBe(false)
     rmSync(join(bin, 'node'))
-    expect(invoke().stdout).toBe('ReviewKit needs node on PATH.\n')
+    expect(invoke()).toMatchObject({ stdout: '', stderr: 'ReviewKit needs node on PATH.\n' })
     symlinkSync('/bin/sh', join(bin, 'sh'))
     symlinkSync(root, join(bin, 'plugin with spaces'))
     const command = json('hooks/hooks.json').hooks.SessionStart[0].hooks[0].command
