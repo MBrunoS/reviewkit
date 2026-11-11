@@ -6,7 +6,7 @@
 #   ./install.sh               ask, then install (a re-run starts from your last answers)
 #   ./install.sh --yes         no questions: your last answers, or the defaults
 #   ./install.sh --dry-run     show what would change, change nothing
-#   ./install.sh --uninstall   remove everything the installer wrote
+#   ./install.sh --uninstall   remove manual links and keep shared settings
 #
 # Nothing is written to the repositories you review: the first review in a
 # repo adds `.review/` to that repo's .git/info/exclude.

@@ -5,7 +5,7 @@
  *   ./install.sh                 ask, then install (a re-run starts from your last answers)
  *   ./install.sh --yes           no questions: your last answers, or the defaults
  *   ./install.sh --dry-run       show what would change, change nothing
- *   ./install.sh --uninstall     remove everything the installer wrote
+ *   ./install.sh --uninstall     remove manual links and keep shared settings
  *
  * Without a terminal (CI, a script, an agent), it behaves as --yes.
  * Target folders follow CLAUDE_CONFIG_DIR, CODEX_HOME, REVIEWKIT_BIN_DIR,
@@ -121,7 +121,7 @@ async function main() {
     const results = uninstall(env, { dryRun })
     if (!results.length) p.log.info('Nothing to remove: no install manifest found.')
     else report(results)
-    p.outro('Review workspaces inside repositories stay; `reviewkit purge` in a repo removes them.')
+    p.outro('Shared personal settings and review workspaces were kept.')
     return
   }
 
