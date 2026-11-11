@@ -1014,11 +1014,32 @@ esac`)
     step('report', id)
     step('check-report', id)
     step('check-review', id)
-    expect(JSON.parse(artifact(id, 'review.json')).verdict.counts['Should fix']).toBe(0)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verdict.counts['Should fix']).toBe(0)
+    expect(review.findings[0]).toMatchObject({ findingId, removedBehaviour: [1] })
 
+    // The finish workflow trims the run, deleting report-prose.json, before the final check.
+    step('report', id, '--final')
+    step('cleanup', '--trim', id, '--keep-review')
+    expect(existsSync(join(repo, '.review/pr-7/runs/1/report-prose.json'))).toBe(false)
+    expect(existsSync(join(repo, '.review/pr-7/runs/1/explain.md'))).toBe(true)
+    step('check-report', id, '--final')
+  })
+
+  it('rejects removed-behaviour links that name no gap row', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    write(id, 'explain.md', '## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n' +
+      '| Retried failed saves | Nothing | No | Dropped, not explained |\n')
+    const { findingId } = JSON.parse(addFinding(id, { ...finding, rule: 'Retry dropped' }).stdout)
+    const prose = (removedBehaviour?: unknown) => write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [findingId]: { ...details, ...(removedBehaviour === undefined ? {} : { removedBehaviour }) } },
+    }))
     prose()
-    expect(run('report', id).stderr).toContain('no Blocker or Should fix')
-    for (const link of [[2], [], ['1']]) {
+    step('report', id)
+    for (const link of [[2], [], ['1'], [1, 1], [0]]) {
       prose(link)
       expect(run('report', id).stderr).toContain('removedBehaviour must list')
     }

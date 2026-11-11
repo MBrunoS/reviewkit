@@ -185,6 +185,19 @@ export function main({ positionals, values }: Args): void {
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
       const findings = findingsOf(db, id)
+      const explainFile = join(ws, 'explain.md')
+      const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
+      const removals = removedBehaviourVerdicts(explain ?? '')
+      const gaps = removals.filter((r) => isGap(r.verdict))
+      for (const finding of findings) {
+        const links = prose.details?.[finding.findingId]?.removedBehaviour
+        if (links === undefined) continue
+        // explain.md may already be trimmed on a later render; the links were checked against it then.
+        if (!Array.isArray(links) || !links.length || new Set(links).size !== links.length ||
+            links.some((row) => !Number.isInteger(row) || row < 1 || (explain !== undefined && !isGap(removals[row - 1]?.verdict ?? '')))) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
+        }
+      }
       const claims = findings.filter((finding) =>
         isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind))
       const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
@@ -218,6 +231,8 @@ export function main({ positionals, values }: Args): void {
         return {
           ...f, ...(verification ? { verification } : {}),
           ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
+          // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
+          ...(details?.removedBehaviour !== undefined ? { removedBehaviour: details.removedBehaviour } : {}),
           evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence },
         }
       })
@@ -245,18 +260,6 @@ export function main({ positionals, values }: Args): void {
       const problems = reviewProblems(review)
       if (problems.length) throw new Error(problems.join('\n'))
       checkCitations(run.root, run.head, findings)
-      const explainFile = join(ws, 'explain.md')
-      const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
-      const removals = removedBehaviourVerdicts(explain ?? '')
-      const gaps = removals.filter((r) => isGap(r.verdict))
-      // explain.md may already be trimmed on a later render; the links were checked then.
-      for (const finding of explain === undefined ? [] : findings) {
-        const links = prose.details?.[finding.findingId]?.removedBehaviour
-        if (links === undefined) continue
-        if (!Array.isArray(links) || !links.length || links.some((row) => !Number.isInteger(row) || !isGap(removals[row - 1]?.verdict ?? ''))) {
-          throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
-        }
-      }
       const skipped = stagesOf(db, id).filter((s) => s.state === 'skipped')
       const stageNotes = [
         run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',

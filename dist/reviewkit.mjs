@@ -9219,6 +9219,12 @@ var init_review_schema = __esm({
               minItems: 1,
               items: { type: "string", minLength: 1 }
             },
+            removedBehaviour: {
+              type: "array",
+              minItems: 1,
+              uniqueItems: true,
+              items: { type: "integer", minimum: 1 }
+            },
             verification: {
               type: "object",
               required: [
@@ -9500,8 +9506,8 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
 function recordedDisputes(ws) {
   try {
     const { findings } = JSON.parse(readFileSync9(join8(ws, "review.json"), "utf8"));
-    const { details } = JSON.parse(readFileSync9(join8(ws, "report-prose.json"), "utf8"));
-    return disputedRows(findings.filter((f) => f.verification?.outcome === "disputed").map((f) => f.findingId), details);
+    const disputed = findings.filter((f) => f.verification?.outcome === "disputed");
+    return disputedRows(disputed.map((f) => f.findingId), Object.fromEntries(disputed.map((f) => [f.findingId, f])));
   } catch {
     return [];
   }
@@ -10369,6 +10375,17 @@ function main9({ positionals, values }) {
       const title = heading.replace(/^# PR #\d+: /, "");
       const prose = readProse(ws);
       const findings = findingsOf(db, id);
+      const explainFile = join12(ws, "explain.md");
+      const explain = existsSync12(explainFile) ? readFileSync12(explainFile, "utf8") : void 0;
+      const removals = removedBehaviourVerdicts(explain ?? "");
+      const gaps = removals.filter((r) => isGap(r.verdict));
+      for (const finding of findings) {
+        const links = prose.details?.[finding.findingId]?.removedBehaviour;
+        if (links === void 0) continue;
+        if (!Array.isArray(links) || !links.length || new Set(links).size !== links.length || links.some((row) => !Number.isInteger(row) || row < 1 || explain !== void 0 && !isGap(removals[row - 1]?.verdict ?? ""))) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`);
+        }
+      }
       const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind));
       const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
       const verifyStage = prose.trivial ? void 0 : effectiveStages(loadSettings(), false).verifyFindings;
@@ -10399,6 +10416,8 @@ function main9({ positionals, values }) {
           ...f,
           ...verification ? { verification } : {},
           ...knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {},
+          // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
+          ...details?.removedBehaviour !== void 0 ? { removedBehaviour: details.removedBehaviour } : {},
           evidence: kind === "red-green" ? { kind, text: evidence, base: run2.base, head: run2.head } : { kind, text: evidence }
         };
       });
@@ -10432,17 +10451,6 @@ function main9({ positionals, values }) {
       const problems = reviewProblems(review);
       if (problems.length) throw new Error(problems.join("\n"));
       checkCitations(run2.root, run2.head, findings);
-      const explainFile = join12(ws, "explain.md");
-      const explain = existsSync12(explainFile) ? readFileSync12(explainFile, "utf8") : void 0;
-      const removals = removedBehaviourVerdicts(explain ?? "");
-      const gaps = removals.filter((r) => isGap(r.verdict));
-      for (const finding of explain === void 0 ? [] : findings) {
-        const links = prose.details?.[finding.findingId]?.removedBehaviour;
-        if (links === void 0) continue;
-        if (!Array.isArray(links) || !links.length || links.some((row) => !Number.isInteger(row) || !isGap(removals[row - 1]?.verdict ?? ""))) {
-          throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`);
-        }
-      }
       const skipped = stagesOf(db, id).filter((s) => s.state === "skipped");
       const stageNotes = [
         run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",

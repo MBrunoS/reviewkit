@@ -190,15 +190,14 @@ export function reportProblems(
 export const isTrivialReport = (report: string): boolean => /^Trivial: [^\r\n]+$/.test(report.trim())
 
 /**
- * Removed-behaviour rows linked by refuted findings: the disputes come from
- * review.json and the links from report-prose.json. A hand-written report has none.
+ * Removed-behaviour rows linked by refuted findings, from review.json, which
+ * survives the end-of-review trim. A hand-written report has none.
  */
 function recordedDisputes(ws: string): number[] {
   try {
     const { findings } = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
-    const { details } = JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8'))
-    return disputedRows(findings.filter((f: { verification?: { outcome?: unknown } }) => f.verification?.outcome === 'disputed')
-      .map((f: { findingId: string }) => f.findingId), details)
+    const disputed = findings.filter((f: { verification?: { outcome?: unknown } }) => f.verification?.outcome === 'disputed')
+    return disputedRows(disputed.map((f: { findingId: string }) => f.findingId), Object.fromEntries(disputed.map((f: { findingId: string }) => [f.findingId, f])))
   } catch {
     return []
   }

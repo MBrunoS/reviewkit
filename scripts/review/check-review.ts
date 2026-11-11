@@ -19,6 +19,8 @@ type Evidence =
 export type CodeFinding = Omit<Finding, 'evidence'> & {
   evidence: Evidence
   sourceModels?: string[]
+  /** 1-based explain.md "Removed behaviour" rows this finding covers. */
+  removedBehaviour?: number[]
   verification?: Omit<FindingVerification, 'reason'> & { reason?: string }
 }
 type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>>
