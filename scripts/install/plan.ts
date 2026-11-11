@@ -76,6 +76,7 @@ export function startingChoices(saved: SavedChoices | undefined, env: Env, detec
 export type Action =
   | { kind: 'link'; path: string; target: string }
   | { kind: 'write'; path: string; content: string }
+  | { kind: 'settings'; path: string }
 
 /** Everything the installer writes, for these choices. Files only: the caller creates parent folders. */
 export function plan(choices: Choices, env: Env): Action[] {
@@ -90,7 +91,7 @@ export function plan(choices: Choices, env: Env): Action[] {
   for (const target of targets.filter((target) => target.on)) {
     for (const skill of skills) actions.push({ kind: 'link', path: join(target.skillsDir, skill), target: join(env.root, 'skills', skill) })
   }
-  actions.push({ kind: 'write', path: join(env.configDir, 'settings.json'), content: JSON.stringify(choices.settings, null, 2) + '\n' })
+  actions.push({ kind: 'settings', path: join(env.configDir, 'settings.json') })
   return actions
 }
 
