@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { UsageSample } from './depth'
+import type { Scope } from './scope'
 import {
   AFTER,
   refusal,
@@ -83,6 +84,8 @@ CREATE TABLE findings (
   evidence TEXT NOT NULL,
   PRIMARY KEY (run, finding_id)
 );
+`, `
+ALTER TABLE runs ADD COLUMN scope_json TEXT;
 `]
 const SCHEMA_VERSION = MIGRATIONS.length
 
@@ -147,6 +150,8 @@ export interface Run {
   level: string
   incremental: boolean
   previous: string | null
+  /** Null means no stated scope. Undefined means the run predates scope checks. */
+  scope?: Scope | null
   state: RunState
   createdAt: string
   finishedAt: string | null
@@ -165,6 +170,7 @@ interface RunRow {
   level: string
   incremental: number
   previous: string | null
+  scope_json: string | null
   state: RunState
   created_at: string
   finished_at: string | null
@@ -181,6 +187,7 @@ const toRun = (r: RunRow): Run => ({
   level: r.level,
   incremental: r.incremental === 1,
   previous: r.previous,
+  ...(r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) as Scope | null }),
   state: r.state,
   createdAt: r.created_at,
   finishedAt: r.finished_at,
@@ -220,6 +227,7 @@ export interface StartRun {
   level: string
   incremental: boolean
   previous: string | null
+  scope?: Scope | null
   /** Stages this run won't do, decided up front from the level and the reviewer's settings. */
   skip: Partial<Record<Stage, string>>
 }
@@ -241,8 +249,9 @@ export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = 
     const { seq } = db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM runs WHERE pr = ?').get(start.pr) as { seq: number }
     const id = runId(start.pr, seq)
     db.prepare(
-      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)",
-    ).run(id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now())
+      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+    ).run(id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now(),
+      start.scope === undefined ? null : JSON.stringify(start.scope))
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(id, stage, reason ?? null, now())
     }

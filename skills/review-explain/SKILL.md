@@ -28,11 +28,13 @@ Use `callers.md` for source-only caller leads and the removed export and route c
 
 Read source at the PR head with `git show refs/review/pr-<N>:<path>`, and at the comparison base with `git show <base from meta.json>:<path>`.
 
-If `.reviewkit/project.md` exists in the repository, read it: it holds this project's conventions, its own claim checks, and examples of what counts as a Blocker there.
+Read `project.md` for project conventions and `org-misses.md` if present for examples of past review misses. For an older run without a project snapshot, use the repository's `.reviewkit/project.md` and skip its rule sections. Apply the rules under "Applicable review rules" in `signals.md` and include the triggering ID on each finding that uses one.
 
 You don't need `plan.md`, `tests.diff` or any test file. Leave them closed: this skill runs alongside the planner, before anything has read a test.
 
 ## 2. Explain the change
+
+Identify the stated intent, acceptance criteria, and out-of-scope work in `intent.md`. Include explicit expected paths when given and use the CLI's "Scope drift" section in `signals.md` to account for the extra paths. The renderer records the path-list mismatch, so reserve your findings for independently supported problems.
 
 Read `<root>/skills/review-pr/categories.md`, including "Source links" and "Write findings as comments a developer can copy". Every Where location in the change map must be a verified GitHub commit/line link, including when this skill runs on its own.
 

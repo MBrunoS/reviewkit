@@ -51,6 +51,8 @@ export const DEFAULT_CONFIG: ReviewConfig = {
 
 export const CONFIG_PATH = join('.reviewkit', 'config.json')
 export const PROJECT_NOTES_PATH = join('.reviewkit', 'project.md')
+export const ORG_RULES_PATH = join('.reviewkit', 'org', 'rules.md')
+export const ORG_MISSES_PATH = join('.reviewkit', 'org', 'misses.md')
 
 /**
  * Do the project's notes say how to run the app? Execute and the hand-off
