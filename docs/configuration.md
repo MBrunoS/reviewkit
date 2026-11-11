@@ -13,13 +13,14 @@ All three are optional.
 ## Your settings
 
 ```json
-{ "subagents": true, "stages": { "nearby": true, "revertCheck": true, "execute": true, "handoff": true } }
+{ "subagents": true, "stages": { "nearby": true, "verifyFindings": true, "revertCheck": true, "execute": true, "handoff": true } }
 ```
 
 | Field | Off means |
 | --- | --- |
-| `subagents` | Explain and nearby run in the main session, one after the other |
+| `subagents` | Explain and nearby run in the main session. Independent finding verification is skipped |
 | `stages.nearby` | No search for pre-existing bugs. The planner's and explainer's leads go to "Also noted", unproven |
+| `stages.verifyFindings` | Skip the independent check of unproven findings before rendering |
 | `stages.revertCheck` | No revert check. The audit maps tests to the plan, and no test counts as verified by revert |
 | `stages.execute`, `stages.handoff` | No probes on a running app, and no prepared hand-off. These run only in projects whose notes say how to run the app anyway |
 
@@ -27,12 +28,12 @@ Plan, explain, audit and the report always run: the report needs the explanation
 
 - **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
 - **Changing it:** use `review settings` conversationally, edit the file, or pipe a patch into `reviewkit settings set --json`. Unspecified values are preserved and malformed values are refused before writing. A manual installer re-run keeps your hand edits.
-- **Models:** `models.claude` and `models.codex` each have `explain`, `explainDeep` and `nearby`. Defaults preserve the previous agent definitions: Sonnet/Opus/Haiku for Claude, gpt-6-luna/gpt-6.1-sol/gpt-6-luna for Codex. `inherit` uses the current session model. An eligible generic worker receives its model from a fresh stage spec, so edits take effect without copying files. Quick and small Deep reviews stay inline, as does any review with `subagents: false`.
+- **Models:** Each host has `explain`, `explainDeep`, `nearby` and `verify` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. ReviewKit can select another configured model to cover more claims independently. `inherit` uses the current session model for explain and nearby. Quick and small Deep reviews run explanation inline and can still use a verifier.
 
 For example:
 
 ```bash
-printf '%s' '{"models":{"claude":{"explain":"opus"}},"stages":{"nearby":false}}' | reviewkit settings set --json
+printf '%s' '{"stages":{"verifyFindings":false}}' | reviewkit settings set --json
 ```
 
 - **What's in force here:** `reviewkit settings` prints what a review in the current repository will run, each optional stage with a reason when it's off. The `review` entry point reads it first.

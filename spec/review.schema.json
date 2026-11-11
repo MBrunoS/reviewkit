@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReviewKit review v0.1 and v0.2",
+  "title": "ReviewKit review v0.1–v0.3",
   "type": "object",
   "required": [
     "specVersion",
@@ -12,31 +12,33 @@
     "findings",
     "provenance"
   ],
-  "if": {
-    "properties": { "specVersion": { "const": "0.1" } }
-  },
-  "then": {
-    "properties": {
-      "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
-    }
-  },
-  "else": {
-    "required": ["scope"],
-    "properties": {
-      "scope": {
-        "type": "object",
-        "properties": {
-          "expectedPaths": { "type": "array", "minItems": 1, "uniqueItems": true },
-          "outsidePaths": { "type": "array", "uniqueItems": true }
-        }
+  "allOf": [
+    {
+      "if": { "properties": { "specVersion": { "const": "0.2" } } },
+      "then": { "required": ["scope"] }
+    },
+    {
+      "if": { "properties": { "specVersion": { "const": "0.3" } } },
+      "then": { "required": ["verification"] }
+    },
+    {
+      "if": {
+        "anyOf": [
+          { "properties": { "specVersion": { "const": "0.1" } } },
+          { "not": { "required": ["scope"] } }
+        ]
+      },
+      "then": {
+        "properties": { "findings": { "items": { "$ref": "#/$defs/finding" } } }
       }
     }
-  },
+  ],
   "properties": {
     "specVersion": {
       "enum": [
         "0.1",
-        "0.2"
+        "0.2",
+        "0.3"
       ]
     },
     "reviewId": {
@@ -221,6 +223,14 @@
         }
       }
     },
+    "verification": {
+      "type": "object",
+      "required": ["checked", "refuted"],
+      "properties": {
+        "checked": { "type": "integer", "minimum": 0 },
+        "refuted": { "type": "integer", "minimum": 0 }
+      }
+    },
     "scope": {
       "type": "object",
       "required": [
@@ -230,6 +240,8 @@
       "properties": {
         "expectedPaths": {
           "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1
@@ -237,6 +249,7 @@
         },
         "outsidePaths": {
           "type": "array",
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1
@@ -376,6 +389,11 @@
             }
           ]
         },
+        "sourceModels": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "verification": {
           "type": "object",
           "required": [
@@ -392,7 +410,8 @@
                 "confirmed",
                 "disputed"
               ]
-            }
+            },
+            "reason": { "type": "string", "minLength": 1 }
           }
         }
       }

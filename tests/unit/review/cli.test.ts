@@ -417,7 +417,7 @@ describe('structured reports', () => {
     step('check-review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
-      specVersion: '0.2', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      specVersion: '0.3', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
       verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
       findings: [
         { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
@@ -567,7 +567,7 @@ esac`)
     const review = JSON.parse(artifact(r.id, 'review.json'))
     const exportPath = join(repo, r.workspace, 'review.json')
 
-    write(r.id, 'review.json', JSON.stringify({ ...review, scope: undefined }))
+    write(r.id, 'review.json', JSON.stringify({ ...review, specVersion: '0.2', scope: undefined }))
     const missing = run('check-review', exportPath)
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain("required property 'scope'")
@@ -601,12 +601,16 @@ esac`)
       summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: details },
     }))
     step('report', r.id)
-    const legacy = artifact(r.id, 'review.json')
+    const legacy = JSON.stringify({
+      ...JSON.parse(artifact(r.id, 'review.json')), specVersion: '0.1', verification: undefined,
+    })
+    write(r.id, 'review.json', legacy)
     expect(JSON.parse(legacy)).toMatchObject({
       specVersion: '0.1', findings: [{ findingId: saved.findingId }],
     })
     const db = openDb(env.REVIEWKIT_STATE_DB!)
     try {
+      recordArtifacts(db, r, ['review.json'])
       db.exec('ALTER TABLE runs DROP COLUMN scope_json; PRAGMA user_version = 2')
     } finally {
       db.close()
@@ -745,6 +749,60 @@ esac`)
         { ...f, evidence: { kind: f.category === 'Blocker' ? 'proof' : 'claim', text: f.evidence } },
       ])
     }
+  })
+
+  it('verifies one batch against pinned code and retains disputes outside the verdict', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    const saved = ['Should fix', 'Should fix', 'Blocker'].map((category, i) =>
+      JSON.parse(addFinding(id, { ...finding, category, rule: `Verification marker ${i}` }).stdout))
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: Object.fromEntries(saved.map((f) => [f.findingId, { ...details, sourceModels: ['gpt-6-luna'] }])),
+    }))
+    write(id, 'explain.md', '## Removed behaviour\n| Behaviour | Verdict |\n|---|---|\n| Retry | Fewer situations |\n')
+    writeFileSync(join(repo, finding.path), 'uncommitted source\n')
+    const batch = run('report', id, '--verification-input')
+    expect(batch.status, batch.stderr).toBe(0)
+    const candidates = JSON.parse(batch.stdout)
+    expect(candidates.map((c: { findingId: string }) => c.findingId)).toEqual(saved.slice(0, 2).map((f) => f.findingId))
+    expect(candidates[0]).toMatchObject({ code: '  return  save(task)', sourceModels: ['gpt-6-luna'] })
+    const decisions = candidates.map(({ findingId, fingerprint }: { findingId: string; fingerprint: string }, index: number) => ({
+      findingId, fingerprint, outcome: index === 0 ? 'disputed' : 'confirmed', reason: 'The cited code resolves the question.',
+    }))
+    const record = (model: string) => write(id, 'verification.json', JSON.stringify({ model, decisions }))
+    record('gpt-6-luna')
+    expect(run('report', id).stderr).toContain('must differ from the source models')
+    record('gpt-6.1-sol')
+    step('report', id)
+    step('check-review', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verification).toEqual({ checked: 2, refuted: 1 })
+    expect(review.verdict.counts).toMatchObject({ Blocker: 1, 'Should fix': 1 })
+    expect(review.findings[0]).toMatchObject({
+      findingId: saved[0].findingId, category: 'Should fix',
+      sourceModels: ['gpt-6-luna'],
+      verification: { model: 'gpt-6.1-sol', outcome: 'disputed' },
+    })
+    const markdown = artifact(id, 'report.md')
+    expect(markdown).toContain('Independent verification: 2 checked, 1 refuted')
+    expect(markdown.split('## Also noted\n')[1]).toContain('Verification marker 0')
+    expect(markdown.split('## Also noted\n')[0]).not.toContain('Verification marker 0')
+    write(id, 'bad-review.json', JSON.stringify({ ...review, verification: { checked: 1, refuted: 0 } }))
+    expect(run('check-review', join(repo, '.review/pr-7/runs/1/bad-review.json')).stderr)
+      .toContain('verification counts do not agree with findings')
+
+    const updated = invoke(['finding', 'update', id, saved[0].findingId, '--json'],
+      JSON.stringify({ ...finding, rule: saved[0].rule, evidence: 'A revised claim.' }))
+    expect(updated.status, updated.stderr).toBe(0)
+    step('report', id, '--final')
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 0 })
+
+    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
+    expect(JSON.parse(run('report', id, '--verification-input').stdout)).toEqual([])
+    step('report', id)
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 0, refuted: 0 })
   })
 
   it('validates the public fixture without needing a run', () => {

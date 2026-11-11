@@ -65,6 +65,7 @@ Which optional stages run, and whether subagents are used, comes from your setti
 | Nearby (`review-nearby`) | Which bugs near the change are older than it, and are they filed? | the plan's and explainer's leads, source at the merge base, GitHub issues | `nearby.md`, `issues/*.md` drafts |
 | Audit (`review-audit`) | Do the PR's tests cover the plan, and do they fail without the change? | plan, `tests.diff`, the revert check | `audit.md` |
 | Execute (`review-execute`) | For high-risk cases no test proves: what does the real API answer? | audit | `execute.md`, `probes/` |
+| Report (`review-report`) | Which findings should the reviewer act on? | stage results and cited code | `report.md`, `review.json` |
 | Hand-off (`review-handoff`) | What can only a person check, and how do they check it quickly? | draft report, audit, execute | `checklist.md` |
 
 - **Starting the run** is a script, not an agent. It splits the diff mechanically: the planner gets `source.diff`, and `tests.diff` is kept for the auditor. Generated files (lockfiles, snapshots) are left out of both. What counts as a test or generated file: `configuration.md`, "Path kinds".
@@ -108,13 +109,18 @@ These came from real misses. Each one closes a way a review used to go wrong.
 | Coordinator: context, plan, audit, execute, report, hand-off | your session's model | your session's model | one context, read once |
 | Explain | Sonnet (Standard), Opus (Deep) | `gpt-6-luna`, high effort (Standard), `gpt-6.1-sol`, medium effort (Deep) | the slowest stage and the subtlest: removed-behaviour analysis |
 | Nearby | Haiku | `gpt-6-luna`, low effort | lookups at the merge base and `gh` searches |
+| Finding verification | Haiku by default | `gpt-6-luna` by default, low effort | one batch of unproven claims and their cited code |
 
-These are the defaults. The installer lets you pick other models, or turn subagents off so the coordinator runs explain and nearby itself.
+The installer lets you pick other models or turn off subagents.
+
+Before rendering, the coordinator sends code-backed Should fix claims, including weak blockers demoted under the proof rule, to one model that differs from their sources. The batch contains each claim and its cited lines at the reviewed commit. A confirmation leaves the finding in place. A refutation moves it to **Also noted** as disputed and removes it from the verdict. Claims with no decision stay in place. The report and `review.json` count completed decisions and refutations. The settings key `stages.verifyFindings` disables the pass.
+
+**Verifier token cost.** A single read-only Codex worker using GPT-6 Luna at low effort checked three curated claims against excerpts from [Prettier PR #20297](https://github.com/prettier/prettier/pull/20297), head `1437434d39a9557b898905cc2c72f161dce2feb7`. It confirmed one, refuted one and returned no decision on one. Codex reported 41,319 input tokens, including 19,968 cached tokens, and 217 output tokens. This measures the verifier invocation, including its startup context.
 
 **Why not one subagent per stage?** It was tried on a real PR in Codex (decided 2026-10-09):
 - Each stage cold-started and re-read the PR.
 - The main session polled with `sleep` while it waited.
 - The run used about three times the input tokens of a single-session run (9.35M against 3.05M), and took longer (13 min against 10.5).
 
-Only stages that are off the main path, and need their own reading anyway, are worth splitting off.
+Explain and nearby can run off the main path. The verifier adds a single short pass and reads the excerpts for its batch.
 

@@ -10,16 +10,21 @@ import { openRun } from './run-context'
 import { GITHUB_ORIGIN } from './check-report'
 import { matchesPath, pathPattern, scopeFinding, type Scope } from './scope'
 import { artifactsOf, sha256, type Db, type Run } from './state'
+import { modelName, type FindingVerification } from './verification'
 
 type Evidence =
   | { kind: 'claim' | 'proof'; text: string }
   | { kind: 'red-green'; text: string; base: string; head: string }
 
-export type CodeFinding = Omit<Finding, 'evidence'> & { evidence: Evidence }
+export type CodeFinding = Omit<Finding, 'evidence'> & {
+  evidence: Evidence
+  sourceModels?: string[]
+  verification?: Omit<FindingVerification, 'reason'> & { reason?: string }
+}
 type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>>
 
 export interface Review {
-  specVersion: '0.1' | '0.2'
+  specVersion: '0.1' | '0.2' | '0.3'
   reviewId: string
   supersedes?: string
   phase: 'draft' | 'final'
@@ -31,16 +36,18 @@ export interface Review {
   }
   findings: (CodeFinding | ScopeFinding)[]
   provenance: { authorClass?: string; agent?: string; session?: string }
+  verification?: { checked: number; refuted: number }
   scope?: Scope
 }
 
-export function verdictOf(findings: Pick<Finding, 'category' | 'risk'>[]) {
+export function verdictOf(findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[]) {
+  const active = findings.filter((finding) => finding.verification?.outcome !== 'disputed')
   const counts = { Blocker: 0, 'Should fix': 0, 'Test improvement': 0, 'Follow-up': 0 }
-  for (const finding of findings) counts[finding.category]++
+  for (const finding of active) counts[finding.category]++
   return {
     counts,
     blocking: counts.Blocker > 0,
-    risk: RISKS.find((risk) => findings.some((finding) => finding.risk === risk)) ?? 'L',
+    risk: RISKS.find((risk) => active.some((finding) => finding.risk === risk)) ?? 'L',
   }
 }
 
@@ -57,11 +64,18 @@ export function reviewProblems(input: unknown): string[] {
     problems.push('verdict does not agree with findings')
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
+  if (input.verification) {
+    const checked = findings.filter((f) => 'path' in f && f.verification)
+    const refuted = checked.filter((f) => 'path' in f && f.verification?.outcome === 'disputed')
+    if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
+      problems.push('verification counts do not agree with findings')
+    }
+  }
   if (input.confirmedBy && (input.phase !== 'final' || input.mode !== 'interactive')) {
     problems.push('confirmedBy requires a final interactive review')
   }
-  if (input.specVersion === '0.2') {
-    const { expectedPaths, outsidePaths } = input.scope!
+  if (input.scope && input.specVersion !== '0.1') {
+    const { expectedPaths, outsidePaths } = input.scope
     if (!expectedPaths.length || !expectedPaths.every(pathPattern) ||
         outsidePaths.some((path) => expectedPaths.some((pattern) => matchesPath(path, pattern)))) {
       problems.push('scope must contain valid expected paths and changed paths outside them')
@@ -73,6 +87,10 @@ export function reviewProblems(input: unknown): string[] {
   for (const f of findings) {
     if (!('path' in f)) continue
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
+    const verification = f.verification
+    if (verification && f.sourceModels?.some((source) => modelName(source) === modelName(verification.model))) {
+      problems.push(`${f.findingId}: the verifier model must differ from the source models`)
+    }
     if (f.startLine > f.endLine) problems.push(`${f.findingId}: line range is reversed`)
     if (f.evidence.kind === 'red-green' && (f.evidence.base !== subject.base || f.evidence.head !== subject.head)) {
       problems.push(`${f.findingId}: red-green evidence must pin the review base and head`)

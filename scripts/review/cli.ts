@@ -58,9 +58,9 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./revert-check'),
   },
   report: {
-    usage: 'report <run> [--final]',
+    usage: 'report <run> [--final|--verification-input]',
     summary: 'render report.md and review.json from the run findings',
-    options: { final: flag },
+    options: { final: flag, 'verification-input': flag },
     load: () => import('./report'),
   },
   'check-review': {

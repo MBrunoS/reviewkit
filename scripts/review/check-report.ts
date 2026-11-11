@@ -19,7 +19,7 @@ import { openRun } from './run-context'
 
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
-const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
+const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\b(?:meta|verification|verification-input)\.json\b/g
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
 
 export const GITHUB_ORIGIN = 'https://github.com'
@@ -109,7 +109,9 @@ export function reportProblems(
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`)
     }
     const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report)
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0) {
+    const alsoNoted = /^## Also noted\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(report)?.[1]
+    const hasDispute = /^- (?:Should fix|Blocker) \[[HML]\]: \*\*Disputed\*\*/m.test(alsoNoted ?? '')
+    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && !hasDispute) {
       problems.push(
         `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`,
       )

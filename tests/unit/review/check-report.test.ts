@@ -193,6 +193,8 @@ describe('reportProblems: removed behaviour from explain.md', () => {
   it('refuses a report with gaps but no Blocker or Should fix', () => {
     const clean = withHeader(1, good.replace(/\*\*0 blockers · 1 should fix/, '**0 blockers · 0 should fix').replace(/## Should fix[\s\S]*?(?=^## )/m, ''))
     expect(reportProblems(clean, () => true, { explain: explain(['Fewer situations']) }).join()).toContain('no Blocker or Should fix')
+    const disputed = clean + '\n## Also noted\n- Should fix [H]: **Disputed** · Retry is still supported.\n'
+    expect(reportProblems(disputed, () => true, { explain: explain(['Fewer situations']) })).toEqual([])
   })
 
   it('needs nothing when explain.md has no removed behaviour, or is gone', () => {

@@ -36,6 +36,8 @@ After the reviewer accepts the run and before dispatching its analysis stages, u
 
 The CLI is the only authority for stage order and skips. Never keep a stage list or infer completion from files.
 
+Keep track of the model that actually ran each finding-producing stage, including inline fallbacks. Give that attribution and the report spec's `verification` settings to the report step. The report runs inline and may use one generic verifier before rendering.
+
 1. Run `reviewkit next R --json`. If finished, show the report and stop; if abandoned, report that and stop. If no stage is ready, wait through the completion notification of a worker with a known live handle. If none is observable, use the resume instructions above. Never poll files, sleep or repeatedly query status.
 2. For each ready stage, obtain `reviewkit stage spec R <stage> --host <host> --json`. Follow its execution mode, model, reasoning effort, skill path, inputs, output contract and instructions. Pass its absolute `cli` path to the skill as `<cli>`. Read paths only as permitted by the skill. Do not preload stage outputs or tests.
 3. Dispatch eligible **generic** subagents first, with the spec as their task and its model/effort as runtime arguments (for `inherit`, omit an explicit model override). Never use named agents or install agent files. If the runtime cannot set the requested model or cannot spawn agents, report that once and run the stage inline. Execute inline work one stage at a time in the CLI's returned order, reusing evidence already read. Never inspect PR tests before the planner is complete.
