@@ -144,7 +144,7 @@ Show the user:
 
 Then ask whether to write them. On yes, copy both to `.reviewkit/` and run `"<cli>" check-config` once more on the real file. Then tell the user:
 - To commit `.reviewkit/`, so the whole team's reviews use it. Don't commit it yourself.
-- That they can try it with `/review-pr <N>` on an open PR.
+- That they can try it with `<entry> <N>` on an open PR. Substitute the entry command for the current installation.
 
 On no, or on requested changes, revise the drafts and show them again. When you're done, delete `.review/init/` either way.
 
