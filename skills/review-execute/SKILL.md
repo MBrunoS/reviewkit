@@ -1,21 +1,24 @@
 ---
 name: review-execute
 description: Reviewer-side executor for a PR. Starts the PR head locally, the way the project's notes say, and exercises, with real API requests, the high-risk plan cases that the PR's tests leave unverified. Requires review-plan and review-audit to have run first.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
 
-> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role. Without it, stop and say so: the cases stay in the report as unverified. `reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root`). Read all of `.reviewkit/project.md` first.
+> **Projects that say how to run their app.** This stage needs a `## Running the app` section in `.reviewkit/project.md`: how to start the app from a fresh checkout, how to get a throwaway database, how to sign in as each role. Without it, stop and say so: the cases stay in the report as unverified. Read all of `.reviewkit/project.md` first.
 
 # Review: execute PR $ARGUMENTS
+
+**CLI path.** Use the stage spec's absolute `cli` field as `<cli>` and its `toolRoot` as `<root>`. For a direct call without a stage spec, use the caller's resolved paths or resolve this skill file's real path and take its plugin root two directories above the skill directory. Quote `<cli>` in commands. `<entry>` is the review command for the current installation (Claude plugin `/reviewkit:review`, manual Claude `/review`, or Codex `$review`).
 
 The audit says which plan cases nobody proved. You prove or disprove a few of them by running the PR's code and sending it requests. You exercise the backend only: no browser and no device.
 
 ## 0. Preconditions
 
-- **The run.** From `/review-pr`, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `reviewkit status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
-- Run `reviewkit stage begin <run> execute` first. It refuses until the audit is done.
-- `<ws>/plan.md` and `audit.md` must exist. If either is missing, stop and say which stage to run first. Inside `/review-pr`, both already exist.
+- **The run.** In a coordinated review, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `"<cli>" status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
+- Run `"<cli>" stage begin <run> execute` first. It refuses until the audit is done.
+- `<ws>/plan.md` and `audit.md` must exist. If either is missing, stop and say which stage to run first. In a coordinated review, both already exist.
 - Read both before choosing cases, and read the project's "Running the app" section.
 
 ## 1. Choose the cases (at most 6)
@@ -50,7 +53,7 @@ app="${TMPDIR:-/tmp}/reviewkit-app-<N>"
 git worktree add --detach "$app" "refs/review/pr-<N>"
 ```
 
-Then follow the project's "Running the app" section, from `$app`: install, create and migrate the throwaway database, and start the server (and worker, if there is one) on free ports. Start each process in the background and append its PID to `<ws>/app.pids`, one per line, so `reviewkit cleanup` can stop it if you can't. Write each process's output to a log file in `$app`. Wait until the server answers before probing.
+Then follow the project's "Running the app" section, from `$app`: install, create and migrate the throwaway database, and start the server (and worker, if there is one) on free ports. Start each process in the background and append its PID to `<ws>/app.pids`, one per line, so `"<cli>" cleanup` can stop it if you can't. Write each process's output to a log file in `$app`. Wait until the server answers before probing.
 
 Get signed-in users the way the notes say: a seed script, a signup endpoint, or a test helper. You need a session (a cookie or a token) for each role a case involves.
 - For a **tenancy** case, create two separate tenants (orgs, workspaces, accounts). Create the resource in one, then request it from the other.
@@ -77,7 +80,7 @@ A **defect** is the PR's only when the failing path runs through code the diff c
 
 ## 5. Write `<ws>/execute.md`
 
-Once it's written, run `reviewkit stage done <run> execute`. If the app wouldn't start, still write `execute.md` saying so, and mark the stage done.
+Once it's written, run `"<cli>" stage done <run> execute`. If the app wouldn't start, still write `execute.md` saying so, and mark the stage done.
 
 Keep it to about 30 lines. It must stand alone: the probe files get deleted when the review is trimmed.
 
@@ -111,6 +114,7 @@ Use the categories in `<root>/skills/review-pr/categories.md`:
 
 Stop every process in `app.pids`, then delete the file. Leave the worktree: the hand-off reuses it if the reviewer accepts, and the trim removes it. Nothing should keep running while the reviewer decides on the hand-off.
 
-When running inside `/review-pr`, leave the workspace as it is: the coordinator merges `execute.md` into the report and trims everything at the end.
+When running in a coordinated review, leave the workspace as it is: the coordinator merges `execute.md` into the report and trims everything at the end.
 
-When running on its own, print `execute.md` in full, then run `reviewkit cleanup --trim <run> --keep-audit --keep-execute`. It keeps `audit.md` and `execute.md`, stops anything still listed in `app.pids`, and removes the app's worktree. **Do not post anything to GitHub.**
+When running on its own, print `execute.md` in full, then run `"<cli>" cleanup --trim <run> --keep-audit --keep-execute`. It keeps `audit.md` and `execute.md`, stops anything still listed in `app.pids`, and removes the app's worktree. **Do not post anything to GitHub.**
+

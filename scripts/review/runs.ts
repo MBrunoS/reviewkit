@@ -28,7 +28,7 @@ export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
   explain: [],
   audit: ['plan'],
   execute: ['audit'],
-  nearby: ['audit', 'execute'],
+  nearby: ['explain', 'audit', 'execute'],
   report: ['plan', 'explain', 'audit', 'execute', 'nearby'],
   handoff: ['report'],
   finish: ['report', 'handoff'],
@@ -118,3 +118,4 @@ export function plannedSkips(
   }
   return skips
 }
+

@@ -18,42 +18,42 @@ It's advisory: it never approves, requests changes, merges, comments or files an
 - A repository whose `origin` is on GitHub. Reviews run from inside it.
 - **A JavaScript or TypeScript repository.** ReviewKit supports only these for now. The revert check runs vitest; with jest or another runner, or in a repository in another language, it reports "not applicable" and the audit reasons about those tests by hand (`revert-check.md`).
 
-## Install
+## Install the plugin
+
+Claude Code:
+
+```text
+/plugin marketplace add MBrunoS/reviewkit
+/plugin install reviewkit@reviewkit
+/reviewkit:review 123
+```
+
+Claude Code namespaces plugin skills: the entry point is `/reviewkit:review`, with `/reviewkit:review-pr` as a compatibility alias. Stage skills stay hidden from its command menu.
+
+Codex:
+
+```bash
+codex plugin marketplace add MBrunoS/reviewkit
+```
+
+Install ReviewKit from the desktop app's Plugins directory, then use `$review 123`. For local development, clone the repository and open it as a trusted project: `.agents/plugins/marketplace.json` points to `./` relative to the repository root. The desktop app discovers this marketplace after restart. This catalog uses `source: { source: "local", path: "./" }`, with `AVAILABLE` installation and `ON_INSTALL` authentication policy.
+
+Both packages include the bundled CLI, skills, and a quiet SessionStart prerequisite check. It checks local Node 22.13+, git and gh availability. Diagnostics go to stderr. GitHub authentication is exercised by commands that contact GitHub. Hooks need the host's trust; the entry point also diagnoses missing prerequisites. ReviewKit owns no credentials. Plugin installation does not require pnpm, tsx or a build, and does not assume that plugin bin/ is on PATH. The entry point resolves the CLI from its installed skill path and supplies its absolute path to workers.
+
+## Manual installation
+
+For a setup that cannot install the plugin:
 
 ```bash
 git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
 ~/reviewkit/install.sh
 ```
 
-`install.sh` checks the prerequisites, installs ReviewKit's own dependencies into the clone, and starts the installer. The installer asks:
+Manual installation installs development dependencies for the installer itself. It links skills and the CLI into the selected Claude Code/Codex directories. `/review` (or `$review`) is the entry point; `/review-pr` remains an alias. Analysis skills are internal building blocks.
 
-| Question | Default | Notes |
-| --- | --- | --- |
-| Install for which agents? | whichever it finds | Claude Code, Codex, or both |
-| Which commands should appear? | `/review-init` and the four analysis stages | `/review-pr` is always installed. A stage you leave out still runs inside `/review-pr`; this only decides which commands appear in your list |
-| Which optional stages should `/review-pr` run? | all | Nearby bugs, the revert check, execute and hand-off. See `configuration.md` |
-| Run explain and nearby in background subagents? | yes | Then you pick a model for each, or keep the default |
-| Where should the `reviewkit` command go? | `~/.local/bin` | It must be on your `PATH`: the skills run it |
+`--yes` reuses prior choices (also the default without a terminal); `--dry-run` previews changes; `--uninstall` removes recorded files. Settings live in `~/.config/reviewkit/settings.json` (overridable with `REVIEWKIT_CONFIG_DIR` or `XDG_CONFIG_HOME`). The installer records its files in `install.json` beside them.
 
-It then shows a summary and asks for a final yes.
-
-| Flag | What it does |
-| --- | --- |
-| `--yes` | Asks nothing: reuses your last answers, or uses the defaults. Without a terminal it does this anyway |
-| `--dry-run` | Shows what would change, and changes nothing |
-| `--uninstall` | Removes everything the installer wrote |
-
-Where things go:
-
-| What | Where |
-| --- | --- |
-| The `reviewkit` command | `~/.local/bin/reviewkit`, a link into the clone |
-| Skills | `~/.claude/skills/review-*` (Claude Code); `~/.agents/skills/review-*` (Codex). Links into the clone |
-| Subagents | `~/.claude/agents/review-*.md`, `~/.codex/agents/review-*.toml`. Links, or copies when you picked a model |
-| Your settings | `~/.config/reviewkit/settings.json` |
-| What the installer wrote | `~/.config/reviewkit/install.json` |
-
-Nothing is written to the repositories you review. Each target folder can be redirected (see `architecture.md`, "Installer").
+Re-running an older install migrates recorded agent model choices into settings, removes unmodified agent links/copies and preserves edited copies. ReviewKit no longer installs named agents. Hand-edited model settings take precedence over old installer choices.
 
 ## Review a PR
 
@@ -61,9 +61,9 @@ From inside the repository the PR belongs to:
 
 | Claude Code | Codex | What it does |
 | --- | --- | --- |
-| `/review-pr <N>` | `$review-pr <N>` | Every stage, then a draft report. It may offer a hand-off, which is checks only a person can do |
-| `/review-pr <N> --finish` | `$review-pr <N> --finish` | After the hand-off: merges your results into the final report, from any session |
-| `/review-pr <N> --post` | `$review-pr <N> --post` | Same, and at the end offers to post the report as a PR comment |
+| `/reviewkit:review <N>` | `$review <N>` | Every stage, then a draft report. It may offer a hand-off, which is checks only a person can do |
+| `/reviewkit:review <N> --finish` | `$review <N> --finish` | After the hand-off: merges your results into the final report, from any session |
+| `/reviewkit:review <N> --post` | `$review <N> --post` | Same, and at the end offers to post the report as a PR comment |
 
 A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent prints it in full at the end. The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
 
@@ -76,7 +76,7 @@ With no setup, any GitHub repository gets the full analysis. A repository can te
 - `project.md`: where things live, the project's risk areas, its test levels, and what counts as a Blocker there. Saying how to run the app turns on execute and the hand-off (`running-the-app.md`).
 - `config.json`: which paths are tests or generated, rules for spotting risky changes in a diff, and test-runner overrides.
 
-You don't write them by hand. Run **`/review-init`** in the repository:
+You don't write them by hand. Run **`/reviewkit:review init`** (Claude plugin) or **`$review init`** (Codex) in the repository:
 1. The agent reads the repo and drafts both files.
 2. It validates the config with `reviewkit check-config`.
 3. It shows you the drafts, and writes them only after you say yes.
@@ -85,11 +85,7 @@ Commit them so the whole team's reviews use them. Details: `configuration.md`.
 
 ## Update
 
-```bash
-git -C ~/reviewkit pull
-```
-
-Skills, and agents left on their default model, are links, so they update with the pull. An agent you gave a model is a copy: after pulling, run `~/reviewkit/install.sh --yes` to refresh it. A re-run keeps your answers and any hand edits to `settings.json`.
+Update the marketplace/plugin in your host. Releases must bump the package and both plugin manifest versions together; plugin caches use the version to detect updates. For a manual clone, `git pull` updates linked skills and the bundle. Re-run `install.sh --yes` once when upgrading from the old agent-file installer. Changing a model in settings takes effect immediately on the next stage spec; no reinstall or file copy is needed.
 
 ## Uninstall
 
@@ -98,3 +94,4 @@ Skills, and agents left on their default model, are links, so they update with t
 ```
 
 It removes every file listed in `install.json`, but never one you've changed since. To also remove what reviews left inside a repository (workspaces, review refs, temp worktrees), run `reviewkit purge` in that repository first.
+

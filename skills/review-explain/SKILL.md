@@ -1,19 +1,22 @@
 ---
 name: review-explain
 description: Reviewer-side explainer for a PR. Summarizes the change, maps each part of the diff to the stated intent, flags code the intent doesn't explain, checks the PR template's claims against facts pulled from the diff, and notes leads on pre-existing bugs nearby for review-nearby. Use when asked to explain, or start reviewing, a PR by number.
+user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
 ---
 
 # Review: explain PR $ARGUMENTS
 
+**CLI path.** Use the stage spec's absolute `cli` field as `<cli>` and its `toolRoot` as `<root>`. For a direct call without a stage spec, use the caller's resolved paths or resolve this skill file's real path and take its plugin root two directories above the skill directory. Quote `<cli>` in commands. `<entry>` is the review command for the current installation (Claude plugin `/reviewkit:review`, manual Claude `/review`, or Codex `$review`).
+
 You help the reviewer understand **why** each part of this change exists, and whether the author's description of it is true. You judge the code against the intent. You don't judge the tests: that's the auditor's job.
 
 ## 1. Workspace
 
-**The run.** From `/review-pr`, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `reviewkit status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, start one with `reviewkit run start <N>`.
+**The run.** In a coordinated review, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `"<cli>" status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, start one with `"<cli>" run start <N>`.
 
-Run `reviewkit stage begin <run> explain` before reading the PR evidence, whether you are the coordinator or a background explainer. If it refuses, stop and say why. A second-opinion explainer that the coordinator sent with one named question skips this: its stage is already done.
+Run `"<cli>" stage begin <run> explain` before reading the PR evidence, whether you are the coordinator or a background explainer. If it refuses, stop and say why. A second-opinion explainer that the coordinator sent with one named question skips this: its stage is already done.
 
 Read these:
 - `intent.md`
@@ -25,7 +28,7 @@ Use `callers.md` for source-only caller leads and the removed export and route c
 
 Read source at the PR head with `git show refs/review/pr-<N>:<path>`, and at the comparison base with `git show <base from meta.json>:<path>`.
 
-`reviewkit` is the review tool's command; `<root>` is where it's installed (`reviewkit root` prints it). If `.reviewkit/project.md` exists in the repository, read it: it holds this project's conventions, its own claim checks, and examples of what counts as a Blocker there.
+If `.reviewkit/project.md` exists in the repository, read it: it holds this project's conventions, its own claim checks, and examples of what counts as a Blocker there.
 
 You don't need `plan.md`, `tests.diff` or any test file. Leave them closed: this skill runs alongside the planner, before anything has read a test.
 
@@ -53,7 +56,7 @@ For each block, read it at the base (`git show <base>:<path>`, around its line n
 
 **One row per effect**, not per block and not per theme. Merge rows only when they have the same effect and the same verdict. Only lines with no effect at all go in the single "Mechanical" row: types, imports, renamed variables, setters whose state was removed with them.
 
-The **Verdict** cell starts with exactly one of these words, because `reviewkit check-report` reads them:
+The **Verdict** cell starts with exactly one of these words, because `"<cli>" check-report` reads them:
 - **Replaced**: every situation, same effect. No finding.
 - **Fewer situations**: replaced only in some. A **Should fix** ("verify X") whose What happens names the situation the replacement misses and what the user sees then. A **Blocker** when the code alone shows the missed situation can happen in normal use.
 - **Dropped on purpose**: the intent or a decision says so. Cite it.
@@ -89,7 +92,7 @@ While reading callers and the base, you may notice problems in code that looks o
 
 ## 6. Write `<ws>/explain.md`
 
-Once it's written, run `reviewkit stage done <run> explain` (not as a second-opinion explainer).
+Once it's written, run `"<cli>" stage done <run> explain` (not as a second-opinion explainer).
 
 Tag every **finding** with one category from `<root>/skills/review-pr/categories.md` and follow its comment format. Spell out the scenario, evidence, consequence that justifies the category, and concrete action; don't reduce a finding to a label and location. The findings here are claim mismatches, removed behaviour that isn't fully replaced, risky unexplained code, and uncertainty checks that turned up a problem. For the explainer:
 - **Blocker:** only a proven defect visible in the code. Examples: a new route with no permission check where every sibling has one, a query that reads another tenant's rows because it filters by ID alone, a send that skips the project's opt-out gate. The project notes may list more. Each needs `path:line`.
@@ -126,4 +129,5 @@ The summary, the change map and the nearby leads aren't findings and get no tag.
 
 Keep it short; the reviewer reads it next to the diff.
 
-When run on its own, your final message is "What it does" and "Change map", pasted in full, followed by the findings and the path. Don't reply with the path alone. Then, if `plan.md` exists or there are nearby leads, the next step is `/review-nearby <N>`.
+When run on its own, your final message is "What it does" and "Change map", pasted in full, followed by the findings and the path. Don't reply with the path alone. Then, if `plan.md` exists or there are nearby leads, continue through `<entry> <N>`.
+

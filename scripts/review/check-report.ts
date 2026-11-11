@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Gate for `/review-pr`'s last step: require the verdict, explanation, GitHub
+ * Gate for the review finish stage: require the verdict, explanation, GitHub
  * source locations and self-contained findings. Instructions get lost in a long agent
  * session (a Codex run once shipped a report with no explanation), so
  * the coordinator runs this and fixes the report until it passes.
@@ -209,3 +209,4 @@ export function main({ positionals, values }: Args): void {
   }
   console.log('report.md ok')
 }
+

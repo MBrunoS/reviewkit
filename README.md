@@ -1,6 +1,6 @@
 # ReviewKit
 
-AI-assisted PR review for Claude Code and Codex, for **JavaScript and TypeScript repositories**. Run `/review-pr <N>` in a repository, and an agent:
+AI-assisted PR review for Claude Code and Codex, for **JavaScript and TypeScript repositories**. Run `/review <N>` in a repository, and an agent:
 
 1. plans the tests the change needs, **without reading the PR's own tests**;
 2. explains every part of the diff against the PR's stated intent, and checks its claims;
@@ -20,17 +20,19 @@ It's advisory: it never approves, merges, comments or files anything without you
 
 ## Quick start
 
-```bash
-git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
-~/reviewkit/install.sh          # asks what to install
+In Claude Code:
+
+```text
+/plugin marketplace add MBrunoS/reviewkit
+/plugin install reviewkit@reviewkit
+/reviewkit:review 123
 ```
 
-Then, inside any GitHub repository:
+Plugin skills are namespaced in Claude Code. `/reviewkit:review-pr` remains an alias.
 
-```
-/review-init      # optional: drafts .reviewkit/ so reviews know this project
-/review-pr 123    # review PR #123
-```
+In Codex, add this repository as a marketplace (`codex plugin marketplace add MBrunoS/reviewkit`) and install ReviewKit from the desktop app's Plugins directory. Use `$review 123` in a repository. See [Getting started](docs/getting-started.md) for local marketplace setup and the manual installation.
+
+Use `review init`, `review settings`, `review cost 123`, and `review clean` through the same entry point. Plugin installs run the committed bundle with plain Node; no package install or user agent files are needed.
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 
@@ -44,7 +46,8 @@ You need git, Node 22.13+, and the `gh` CLI logged in.
 | [How it works](docs/how-it-works.md) | The idea, the two phases, each stage, and the rules behind the findings |
 | [Reading the report](docs/the-report.md) | The verdict line, the finding categories, every section |
 | [The revert check](docs/revert-check.md) | How a test is proven to depend on the change |
-| [Configuration](docs/configuration.md) | Your settings, a project's `.reviewkit/` files, `/review-init`, `check-config` |
+| [Configuration](docs/configuration.md) | Your settings, a project's `.reviewkit/` files, `review init`, `check-config` |
 | [Running the app](docs/running-the-app.md) | Execute and the hand-off: probing the PR running locally, and a prepared app for your manual checks |
 | [Architecture](docs/architecture.md) | The pieces, the workspace, the installer, isolation and cleanup |
 | [Development](docs/development.md) | Tests, changing a skill, reporting a miss, known gaps |
+

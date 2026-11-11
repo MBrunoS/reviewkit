@@ -1,0 +1,9 @@
+{
+  "name": "reviewkit",
+  "version": "0.2.0",
+  "description": "Advisory PR reviews with run state and structured findings.",
+  "author": {
+    "name": "Maur\u00edcio Bruno da Silva"
+  },
+  "repository": "https://github.com/MBrunoS/reviewkit"
+}

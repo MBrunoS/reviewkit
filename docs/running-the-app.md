@@ -10,7 +10,7 @@ ReviewKit ships no code that knows how to start your app. The agent follows your
 
 ## The project's notes
 
-Add this section to `.reviewkit/project.md`. `/review-init` drafts it when the repository shows every step, and lists what's missing under Open questions otherwise.
+Add this section to `.reviewkit/project.md`. `review init` drafts it when the repository shows every step, and lists what's missing under Open questions otherwise.
 
 ```markdown
 ## Running the app (for execute and the hand-off)
@@ -69,3 +69,4 @@ The app stops when the review finishes. To stop it sooner: `reviewkit cleanup <N
 - **End to end.** Both stages follow the project's notes; they haven't been run end to end in this form yet.
 - **e2e suites** never run against the app.
 - **Codex** hasn't run the app yet. It needs long-running processes, which Codex's sandbox may require approval for.
+

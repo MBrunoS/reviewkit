@@ -1,0 +1,20 @@
+{
+  "name": "reviewkit",
+  "interface": {
+    "displayName": "ReviewKit"
+  },
+  "plugins": [
+    {
+      "name": "reviewkit",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
