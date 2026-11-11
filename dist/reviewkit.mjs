@@ -347,10 +347,17 @@ function runsOf(db, pr) {
   return db.prepare("SELECT * FROM runs WHERE pr = ? ORDER BY seq DESC").all(pr).map(toRun);
 }
 function stagesOf(db, id) {
-  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at FROM stages WHERE run = ?").all(id);
+  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model FROM stages WHERE run = ?").all(id);
   return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage);
-    return { stage, state: r?.state ?? "pending", reason: r?.reason ?? null, startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null };
+    return {
+      stage,
+      state: r?.state ?? "pending",
+      reason: r?.reason ?? null,
+      startedAt: r?.started_at ?? null,
+      endedAt: r?.ended_at ?? null,
+      model: r?.model ?? null
+    };
   });
 }
 function startRun(db, start, opts = {}) {
@@ -385,7 +392,7 @@ function startRun(db, start, opts = {}) {
 function abandonRun(db, id) {
   db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ? AND state = 'active'").run(now(), id);
 }
-function stageStep(db, id, action, stage, reason, beforeDone) {
+function stageStep(db, id, action, stage, reason, { beforeDone, model } = {}) {
   return transaction(db, () => {
     const run2 = getRun(db, id);
     if (!run2) throw new Refused(`no run ${id}. \`reviewkit status <pr>\` lists a PR's runs`);
@@ -397,10 +404,18 @@ function stageStep(db, id, action, stage, reason, beforeDone) {
     const state = AFTER[action];
     const at = now();
     db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
-         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at`
-    ).run(id, stage, state, reason ?? null, action === "begin" ? at : null, action === "begin" ? null : at);
+         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model`
+    ).run(
+      id,
+      stage,
+      state,
+      reason ?? null,
+      action === "begin" ? at : null,
+      action === "begin" ? null : at,
+      action === "done" ? model ?? null : null
+    );
     if (action === "done" && stage === "finish") {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ?").run(at, id);
     }
@@ -514,6 +529,8 @@ CREATE TABLE findings (
 );
 `, `
 ALTER TABLE runs ADD COLUMN scope_json TEXT;
+`, `
+ALTER TABLE stages ADD COLUMN model TEXT;
 `];
     SCHEMA_VERSION = MIGRATIONS.length;
     now = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -9555,7 +9572,7 @@ function reviewProblems(input) {
     }
     const { excluded } = input.verification;
     if (excluded) {
-      const claims = findings.filter((f) => "path" in f && f.category === "Should fix");
+      const claims = findings.filter((f) => "path" in f && f.category === "Should fix" && f.evidence.kind === "claim");
       const unknown = claims.filter((f) => !knownSourceModels(f.sourceModels)).length;
       if (excluded.unknownAttribution !== unknown || excluded.modelOverlap > claims.length - unknown - checked.length) {
         problems.push("verification exclusions do not agree with findings");
@@ -9580,6 +9597,7 @@ function reviewProblems(input) {
     const verification = f.verification;
     if (input.specVersion === "0.3" && verification) {
       if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
+      if (f.evidence.kind !== "claim") problems.push(`${f.findingId}: only claim evidence can have verification`);
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`);
       else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
         problems.push(`${f.findingId}: the verifier model must differ from the source models`);
@@ -9680,10 +9698,14 @@ function refuse(why) {
 }
 function main7({ positionals, values }) {
   const [action, id, ...names] = positionals;
+  const model = values.model;
+  if (model !== void 0 && (action !== "done" || !knownModel(model))) {
+    usageError("--model requires a known model ID and is only for stage done");
+  }
   if (action === "spec") return spec({ positionals: positionals.slice(1), values });
   if (values.json || values.host) usageError("--json and --host are only for stage spec");
   const reason = typeof values.reason === "string" ? values.reason.trim() : void 0;
-  const usage = "usage: reviewkit stage begin|done|fail <run> <stage>, or reviewkit stage skip <run> <stage>\u2026 --reason <why>";
+  const usage = "usage: reviewkit stage begin|fail <run> <stage>, stage done <run> <stage> [--model <id>], or stage skip <run> <stage>\u2026 --reason <why>";
   if (!ACTIONS.includes(action) || !id || !names.length) usageError(usage);
   if (action !== "skip" && names.length !== 1) usageError(usage);
   if (action === "skip" && !reason) usageError(`reviewkit stage skip needs --reason: the report's "Skipped:" line gives it`);
@@ -9701,17 +9723,20 @@ function main7({ positionals, values }) {
   let after = run2;
   for (const stage of stages) {
     try {
-      after = stageStep(db, id, action, stage, reason, (current) => {
-        if (stage !== "report" && stage !== "finish") return;
-        if (!hasStructuredReview(db, current)) {
-          recordArtifacts(db, current, ["report.md"]);
-          return;
-        }
-        try {
-          const problems = checkRunReview(db, current, stage === "finish");
-          if (problems.length) throw new Refused(problems.join("\n"));
-        } catch (error) {
-          throw new Refused(error.message);
+      after = stageStep(db, id, action, stage, reason, {
+        model: model?.trim(),
+        beforeDone(current) {
+          if (stage !== "report" && stage !== "finish") return;
+          if (!hasStructuredReview(db, current)) {
+            recordArtifacts(db, current, ["report.md"]);
+            return;
+          }
+          try {
+            const problems = checkRunReview(db, current, stage === "finish");
+            if (problems.length) throw new Refused(problems.join("\n"));
+          } catch (error) {
+            throw new Refused(error.message);
+          }
         }
       });
     } catch (error) {
@@ -9761,7 +9786,12 @@ function status({ positionals, values }) {
       workspace: workspaceFrom(run2, root),
       createdAt: run2.createdAt,
       next: nextStages(run2.state, stages),
-      stages: stages.map(({ stage, state, reason }) => ({ stage, state, ...reason ? { reason } : {} }))
+      stages: stages.map(({ stage, state, reason, model }) => ({
+        stage,
+        state,
+        ...reason ? { reason } : {},
+        ...model ? { model } : {}
+      }))
     };
   });
   if (values.json) {
@@ -9788,6 +9818,7 @@ var init_stage = __esm({
     init_run_context();
     init_runs();
     init_state();
+    init_verification();
     ACTIONS = ["begin", "done", "fail", "skip"];
     AFTER_WORD = { begin: "begun", done: "done", fail: "failed", skip: "skipped" };
   }
@@ -10300,7 +10331,7 @@ function main9({ positionals, values }) {
       const title = heading.replace(/^# PR #\d+: /, "");
       const prose = readProse(ws);
       const findings = findingsOf(db, id);
-      const claims = findings.filter((finding) => finding.category === "Should fix");
+      const claims = findings.filter((finding) => finding.category === "Should fix" && (prose.details?.[finding.findingId]?.evidenceKind ?? "claim") === "claim");
       const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
       if (values["verification-input"]) {
         const settings = prose.trivial ? void 0 : loadSettings();
@@ -11194,9 +11225,9 @@ var init_cli = __esm({
         load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).next })
       },
       stage: {
-        usage: "stage spec <run> <stage> [--json] --host claude|codex | stage begin|done|fail <run> <stage> | stage skip <run> <stage>\u2026 --reason <why>",
+        usage: "stage spec <run> <stage> [--json] --host claude|codex | stage begin|fail <run> <stage> | stage done <run> <stage> [--model <id>] | stage skip <run> <stage>\u2026 --reason <why>",
         summary: "move a run through its stages; refuses steps out of order",
-        options: { reason: value, json: flag, host: value },
+        options: { reason: value, json: flag, host: value, model: value },
         load: () => Promise.resolve().then(() => (init_stage(), stage_exports))
       },
       status: {

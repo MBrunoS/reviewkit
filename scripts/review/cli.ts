@@ -34,9 +34,9 @@ export const COMMANDS: Record<string, Command> = {
     load: async () => ({ main: (await import('./stage')).next }),
   },
   stage: {
-    usage: 'stage spec <run> <stage> [--json] --host claude|codex | stage begin|done|fail <run> <stage> | stage skip <run> <stage>… --reason <why>',
+    usage: 'stage spec <run> <stage> [--json] --host claude|codex | stage begin|fail <run> <stage> | stage done <run> <stage> [--model <id>] | stage skip <run> <stage>… --reason <why>',
     summary: 'move a run through its stages; refuses steps out of order',
-    options: { reason: value, json: flag, host: value },
+    options: { reason: value, json: flag, host: value, model: value },
     load: () => import('./stage'),
   },
   status: {

@@ -182,7 +182,8 @@ export function main({ positionals, values }: Args): void {
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
       const findings = findingsOf(db, id)
-      const claims = findings.filter((finding) => finding.category === 'Should fix')
+      const claims = findings.filter((finding) => finding.category === 'Should fix' &&
+        (prose.details?.[finding.findingId]?.evidenceKind ?? 'claim') === 'claim')
       const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
       if (values['verification-input']) {
         const settings = prose.trivial ? undefined : loadSettings()

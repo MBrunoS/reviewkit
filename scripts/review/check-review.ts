@@ -75,7 +75,8 @@ export function reviewProblems(input: unknown): string[] {
     }
     const { excluded } = input.verification
     if (excluded) {
-      const claims = findings.filter((f): f is CodeFinding => 'path' in f && f.category === 'Should fix')
+      const claims = findings.filter((f): f is CodeFinding =>
+        'path' in f && f.category === 'Should fix' && f.evidence.kind === 'claim')
       const unknown = claims.filter((f) => !knownSourceModels(f.sourceModels)).length
       if (excluded.unknownAttribution !== unknown || excluded.modelOverlap > claims.length - unknown - checked.length) {
         problems.push('verification exclusions do not agree with findings')
@@ -101,6 +102,7 @@ export function reviewProblems(input: unknown): string[] {
     const verification = f.verification
     if (input.specVersion === '0.3' && verification) {
       if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
+      if (f.evidence.kind !== 'claim') problems.push(`${f.findingId}: only claim evidence can have verification`)
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`)
       else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
         problems.push(`${f.findingId}: the verifier model must differ from the source models`)

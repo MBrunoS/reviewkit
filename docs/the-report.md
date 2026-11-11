@@ -71,7 +71,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 
 `reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Phase B updates the findings and prose, then reruns the renderer with `--final`. Both files survive trim. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
 
-`reviewkit report <run> --verification-input --host <claude|codex>` selects one independent model and prints its candidates with their cited code and a fingerprint for the exact claim and reviewed commits. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Settings control whether a new batch is selected. Draft and final rendering apply each saved decision to its matching claim. The decision and reason survive in `review.json`.
+`reviewkit report <run> --verification-input --host <claude|codex>` selects one independent model and prints its candidates with their cited code and a fingerprint for the exact claim and reviewed commits. Only Should fix findings with claim evidence are eligible. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Settings control whether a new batch is selected. Draft and final rendering apply each saved decision while its matching finding still has claim evidence. The decision and reason survive in `review.json`.
 
 ## How the report is checked
 

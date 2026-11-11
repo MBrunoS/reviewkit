@@ -165,7 +165,7 @@ describe('findings', () => {
   it('preserves v1 runs, stages, artifacts and usage after migration and reopen', () => {
     const before = started(startRun(db, start()))
     stageStep(db, before.id, 'begin', 'plan')
-    db.exec('DROP TABLE findings; ALTER TABLE runs DROP COLUMN scope_json; PRAGMA user_version = 1')
+    db.exec('DROP TABLE findings; ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 1')
     const artifact = { path: 'meta.json', sha256: 'a'.repeat(64) }
     db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?)').run(before.id, artifact.path, artifact.sha256)
     const usage = { level: 'standard' as const, diffBytes: 321, inputTokens: 654 }

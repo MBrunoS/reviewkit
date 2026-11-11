@@ -621,7 +621,7 @@ esac`)
     const db = openDb(env.REVIEWKIT_STATE_DB!)
     try {
       recordArtifacts(db, r, ['review.json'])
-      db.exec('ALTER TABLE runs DROP COLUMN scope_json; PRAGMA user_version = 2')
+      db.exec('ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 2')
     } finally {
       db.close()
     }
@@ -630,7 +630,7 @@ esac`)
     expect(artifact(r.id, 'review.json')).toBe(legacy)
     const migrated = openDb(env.REVIEWKIT_STATE_DB!)
     try {
-      expect(migrated.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+      expect(migrated.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
       expect(findingsOf(migrated, r.id)).toEqual([saved])
     } finally {
       migrated.close()
@@ -767,10 +767,13 @@ esac`)
     intent(id)
     const saved = ['Should fix', 'Should fix', 'Blocker'].map((category, i) =>
       JSON.parse(addFinding(id, { ...finding, category, rule: `Verification marker ${i}` }).stdout))
-    write(id, 'report-prose.json', JSON.stringify({
+    const prose = (evidenceKind?: 'proof' | 'red-green') => JSON.stringify({
       summary: summary(sourceLink(head, 12), 12),
-      details: Object.fromEntries(saved.map((f) => [f.findingId, { ...details, sourceModels: ['gpt-6-luna'] }])),
-    }))
+      details: Object.fromEntries(saved.map((f, i) => [
+        f.findingId, { ...details, sourceModels: ['gpt-6-luna'], evidenceKind: i === 0 ? evidenceKind : undefined },
+      ])),
+    })
+    write(id, 'report-prose.json', prose())
     write(id, 'explain.md', '## Removed behaviour\n| Behaviour | Verdict |\n|---|---|\n| Retry | Fewer situations |\n')
     writeFileSync(join(repo, finding.path), 'uncommitted source\n')
     const batch = run('report', id, '--verification-input')
@@ -809,6 +812,22 @@ esac`)
     step('report', id, '--final')
     expect(JSON.parse(artifact(id, 'review.json'))).toMatchObject({ verdict: review.verdict, verification: review.verification })
     expect(artifact(id, 'report.md').split('## Also noted\n')[1]).toContain('Verification marker 0')
+
+    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":true}}').status).toBe(0)
+    for (const kind of ['proof', 'red-green'] as const) {
+      write(id, 'report-prose.json', prose(kind))
+      const input = run('report', id, '--verification-input', '--host', 'codex')
+      expect(input.status, input.stderr).toBe(0)
+      expect(JSON.parse(input.stdout).candidates.map((f: { findingId: string }) => f.findingId)).toEqual([saved[1].findingId])
+      step('report', id, '--final')
+      step('check-review', id)
+      const final = JSON.parse(artifact(id, 'review.json'))
+      expect(final.verification).toEqual({ checked: 1, refuted: 0 })
+      expect(final.verdict.counts['Should fix']).toBe(2)
+      expect(final.findings[0].evidence.kind).toBe(kind)
+      expect(final.findings[0]).not.toHaveProperty('verification')
+    }
+    write(id, 'report-prose.json', prose())
 
     const updated = invoke(['finding', 'update', id, saved[0].findingId, '--json'],
       JSON.stringify({ ...finding, rule: saved[0].rule, evidence: 'A revised claim.' }))
@@ -853,7 +872,9 @@ esac`)
     expect(explain).toMatchObject({ mode: 'subagent', model: 'sonnet' })
     step('stage', 'begin', id, 'explain')
     write(id, 'explain.md', 'The change saves a task.')
-    step('stage', 'done', id, 'explain')
+    const explainerModel = 'claude-sonnet-4-6'
+    expect(run('stage', 'done', id, 'explain', '--model', 'inherit').status).toBe(2)
+    step('stage', 'done', id, 'explain', '--model', explainerModel)
     step('stage', 'begin', id, 'plan')
     write(id, 'plan.md')
     step('stage', 'done', id, 'plan')
@@ -861,18 +882,25 @@ esac`)
     expect(audit).toMatchObject({ mode: 'inline', model: 'inherit' })
     step('stage', 'begin', id, 'audit')
     write(id, 'audit.md', 'Check save retries.')
-    step('stage', 'done', id, 'audit')
+    const inlineModel = 'claude-haiku-4-5-20251001'
+    step('stage', 'done', id, 'audit', '--model', inlineModel)
     step('stage', 'skip', id, 'execute', 'nearby', 'handoff', '--reason', 'workflow test')
     const reportSpec = spec('report')
     expect(reportSpec.verification).toMatchObject({ run: true, models: ['haiku', 'sonnet', 'opus'] })
     step('stage', 'begin', id, 'report')
-    const inlineModel = 'claude-haiku-4-5-20251001'
+    // A fresh coordinator reads the recorded models, including the actual inline model.
+    const status = run('status', id, '--json')
+    expect(status.status, status.stderr).toBe(0)
+    const stages = JSON.parse(status.stdout).runs[0].stages
+    expect(stages).toContainEqual({ stage: 'explain', state: 'done', model: explainerModel })
+    expect(stages).toContainEqual({ stage: 'audit', state: 'done', model: inlineModel })
+    const source = (stage: string): string => stages.find((row: { stage: string }) => row.stage === stage).model
     const inputs = [
-      { rule: 'Weak blocker', risk: 'H', category: 'Blocker', sources: [inlineModel] },
-      { rule: 'Merged claim', sources: [inlineModel, explain.model] },
-      { rule: 'Delegated claim', sources: [explain.model] },
-      { rule: 'Unknown claim', sources: [inlineModel, 'inherit'] },
-      { rule: 'No independent verifier', sources: [inlineModel, explain.model, 'opus'] },
+      { rule: 'Weak blocker', risk: 'H', category: 'Blocker', sources: [source('audit')] },
+      { rule: 'Merged claim', sources: [source('audit'), source('explain')] },
+      { rule: 'Delegated claim', sources: [source('explain')] },
+      { rule: 'Unknown claim', sources: [source('audit'), 'inherit'] },
+      { rule: 'No independent verifier', sources: [source('audit'), source('explain'), 'opus'] },
       { rule: 'No attribution' },
     ]
     const saved = inputs.map(({ sources, ...input }) => JSON.parse(addFinding(id, { ...finding, ...input }).stdout))
