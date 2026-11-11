@@ -1095,27 +1095,32 @@ function reviewRules(project, organization, paths, signals, knownSignals = signa
   const lines = project.split(/\r?\n/);
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2);
   const hidden = /* @__PURE__ */ new Set();
-  for (const [i, heading] of headings.entries()) {
-    if (heading.level !== 2 || !Object.hasOwn(RULE_HEADINGS, heading.title)) continue;
-    const start = heading.index + 1;
-    const end = headings[i + 1]?.index ?? lines.length;
-    const section = lines.slice(start, end);
-    load(section, 3, RULE_HEADINGS[heading.title], (from, to) => {
-      for (let index = from; index < to; index++) hidden.add(start + index);
-    });
-    if (!section.some((line, index) => line.trim() && !hidden.has(start + index))) {
-      for (let index = heading.index; index < end; index++) hidden.add(index);
+  for (const [title, source] of PROJECT_RULE_SECTIONS) {
+    for (const [i, heading] of headings.entries()) {
+      if (heading.level !== 2 || heading.title !== title) continue;
+      const start = heading.index + 1;
+      const end = headings[i + 1]?.index ?? lines.length;
+      const section = lines.slice(start, end);
+      load(section, 3, source, (from, to) => {
+        for (let index = from; index < to; index++) hidden.add(start + index);
+      });
+      if (!section.some((line, index) => line.trim() && !hidden.has(start + index))) {
+        for (let index = heading.index; index < end; index++) hidden.add(index);
+      }
     }
   }
   return { notes: lines.filter((_, index) => !hidden.has(index)).join("\n"), rules: [...rules.values()], errors };
 }
-var RULE_HEADINGS;
+var PROJECT_RULE_SECTIONS;
 var init_review_rules = __esm({
   "scripts/review/review-rules.ts"() {
     "use strict";
     init_markdown();
     init_scope();
-    RULE_HEADINGS = { "Review rules": "project", "Rules by change type": "change" };
+    PROJECT_RULE_SECTIONS = [
+      ["Review rules", "project"],
+      ["Rules by change type", "change"]
+    ];
   }
 });
 

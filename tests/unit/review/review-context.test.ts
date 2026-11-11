@@ -26,6 +26,20 @@ describe('review rules', () => {
     })
   })
 
+  it('gives matching change-type rules precedence even when their section comes first', () => {
+    const project = [
+      '## Rules by change type', '### rollback', 'Paths: `db/migration.sql`', 'Check the down migration.',
+      '## Review rules', '### rollback', 'Check the application rollback.',
+    ].join('\n')
+    const result = reviewRules(project, '', ['db/migration.sql'], [])
+    expect(result.rules).toEqual([
+      { id: 'rollback', source: 'change', text: 'Check the down migration.' },
+    ])
+    expect(reviewRules(project, '', ['db/query.sql'], []).rules).toEqual([
+      { id: 'rollback', source: 'project', text: 'Check the application rollback.' },
+    ])
+  })
+
   it('reports a selector with an unknown signal', () => {
     const project = '## Rules by change type\n### routes\nSignals: `Typo`\nCheck route registration.'
     const result = reviewRules(project, '', [], [], ['New route'])

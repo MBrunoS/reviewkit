@@ -7,8 +7,11 @@ interface Rule {
   text: string
 }
 
-const RULE_HEADINGS = { 'Review rules': 'project', 'Rules by change type': 'change' } as const
-type RuleHeading = keyof typeof RULE_HEADINGS
+// Load broader rules first so a matching change-type rule can override them.
+const PROJECT_RULE_SECTIONS = [
+  ['Review rules', 'project'],
+  ['Rules by change type', 'change'],
+] as const
 
 export function reviewRules(project: string, organization: string, paths: string[], signals: string[], knownSignals = signals) {
   const errors: string[] = []
@@ -72,16 +75,18 @@ export function reviewRules(project: string, organization: string, paths: string
   const lines = project.split(/\r?\n/)
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2)
   const hidden = new Set<number>()
-  for (const [i, heading] of headings.entries()) {
-    if (heading.level !== 2 || !Object.hasOwn(RULE_HEADINGS, heading.title)) continue
-    const start = heading.index + 1
-    const end = headings[i + 1]?.index ?? lines.length
-    const section = lines.slice(start, end)
-    load(section, 3, RULE_HEADINGS[heading.title as RuleHeading], (from, to) => {
-      for (let index = from; index < to; index++) hidden.add(start + index)
-    })
-    if (!section.some((line, index) => line.trim() && !hidden.has(start + index))) {
-      for (let index = heading.index; index < end; index++) hidden.add(index)
+  for (const [title, source] of PROJECT_RULE_SECTIONS) {
+    for (const [i, heading] of headings.entries()) {
+      if (heading.level !== 2 || heading.title !== title) continue
+      const start = heading.index + 1
+      const end = headings[i + 1]?.index ?? lines.length
+      const section = lines.slice(start, end)
+      load(section, 3, source, (from, to) => {
+        for (let index = from; index < to; index++) hidden.add(start + index)
+      })
+      if (!section.some((line, index) => line.trim() && !hidden.has(start + index))) {
+        for (let index = heading.index; index < end; index++) hidden.add(index)
+      }
     }
   }
   return { notes: lines.filter((_, index) => !hidden.has(index)).join('\n'), rules: [...rules.values()], errors }
