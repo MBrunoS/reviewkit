@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -302,5 +302,34 @@ describe('pruneRevertWorktrees', () => {
 
     expect(() => pruneRevertWorktrees(log)).toThrow('worktree metadata is read-only')
     expect(log).not.toHaveBeenCalled()
+  })
+
+  // A test run's purge can delete a revert worktree's checkout while a tool
+  // writes a file back into it: the folder is there, its .git is not, and
+  // `git worktree remove` refuses it. Delete the folder; prune drops the entry.
+  it('deletes a stale registered worktree whose .git is gone, without git worktree remove', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'review-nested-'))
+    const broken = join(parent, 'reviewkit-revert-abc')
+    const intact = join(parent, 'reviewkit-revert-def')
+    mkdirSync(broken)
+    writeFileSync(join(broken, 'leftover.json'), '{}')
+    mkdirSync(intact)
+    writeFileSync(join(intact, '.git'), 'gitdir: /repo/.git/worktrees/reviewkit-revert-def\n')
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    for (const p of [broken, intact]) utimesSync(p, old, old)
+    vi.mocked(execFileSync).mockImplementation((_, args) =>
+      args?.[1] === 'list' ? `worktree /repo\n\nworktree ${broken}\n\nworktree ${intact}\n` : '',
+    )
+    const log = vi.fn()
+
+    try {
+      expect(pruneRevertWorktrees(log)).toBe(2)
+      const removes = vi.mocked(execFileSync).mock.calls.filter(([, a]) => a?.[1] === 'remove').map(([, a]) => a?.at(-1))
+      expect(removes).toEqual([intact])
+      expect(existsSync(broken)).toBe(false)
+      expect(vi.mocked(execFileSync).mock.calls.some(([, a]) => a?.[1] === 'prune')).toBe(true)
+    } finally {
+      rmSync(parent, { recursive: true, force: true })
+    }
   })
 })
