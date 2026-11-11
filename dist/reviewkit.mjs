@@ -547,6 +547,7 @@ __export(cleanup_exports, {
   APP_WORKTREE_PREFIX: () => APP_WORKTREE_PREFIX,
   REVERT_WORKTREE_PREFIX: () => REVERT_WORKTREE_PREFIX,
   main: () => main,
+  olderThan: () => olderThan,
   pruneRevertWorktrees: () => pruneRevertWorktrees,
   removeClosedPrs: () => removeClosedPrs,
   removePr: () => removePr,
@@ -554,12 +555,13 @@ __export(cleanup_exports, {
   stopApp: () => stopApp,
   stopPids: () => stopPids,
   trimRun: () => trimRun,
-  unfiledDrafts: () => unfiledDrafts
+  unfiledDrafts: () => unfiledDrafts,
+  worktreeOwner: () => worktreeOwner
 });
 import { execFileSync as execFileSync3, spawnSync } from "node:child_process";
-import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync3, rmSync, statSync } from "node:fs";
+import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync3, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join as join3 } from "node:path";
+import { basename, dirname as dirname2, join as join3, resolve } from "node:path";
 function unfiledDrafts(drafts) {
   return Object.entries(drafts).filter(([, body]) => !/^Filed: https?:\/\/\S+/m.test(body)).map(([name]) => name).sort();
 }
@@ -569,16 +571,28 @@ function selectPrs(local, opts) {
   if (!opts.open) return [];
   return local.filter((n) => !opts.open.has(n) && n !== opts.except);
 }
+function olderThan(p, ms) {
+  try {
+    return Date.now() - statSync(p).mtimeMs > ms;
+  } catch {
+    return true;
+  }
+}
+function worktreeOwner(p) {
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync3(join3(p, ".git"), "utf8"));
+    if (!m) return void 0;
+    const gitdir = resolve(p, m[1].trim());
+    if (basename(dirname2(gitdir)) !== "worktrees") return void 0;
+    return realpathSync(dirname2(dirname2(gitdir)));
+  } catch {
+    return void 0;
+  }
+}
 function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
   const ours = (name) => name.startsWith(REVERT_WORKTREE_PREFIX);
   let removed = 0;
-  const stale = (p) => {
-    try {
-      return Date.now() - statSync(p).mtimeMs > minAgeMs;
-    } catch {
-      return true;
-    }
-  };
+  const stale = (p) => olderThan(p, minAgeMs);
   const listed = git(["worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)).filter((p) => ours(p.slice(p.lastIndexOf("/") + 1)) && stale(p));
   for (const p of listed) {
     if (existsSync3(p)) git(["worktree", "remove", "--force", p]);
@@ -1137,9 +1151,9 @@ __export(settings_exports, {
   setup: () => setup,
   setupSettings: () => setupSettings
 });
-import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync3, mkdtempSync, readFileSync as readFileSync4, realpathSync, renameSync, rmSync as rmSync2, statSync as statSync2, writeFileSync } from "node:fs";
+import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync3, mkdtempSync, readFileSync as readFileSync4, realpathSync as realpathSync2, renameSync, rmSync as rmSync2, statSync as statSync2, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname as dirname2, join as join4 } from "node:path";
+import { dirname as dirname3, join as join4 } from "node:path";
 import { execFileSync as execFileSync4 } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 function configDir(env = process.env) {
@@ -1187,10 +1201,10 @@ function loadSettings(env = process.env) {
   return mergeSettings(parsed, false);
 }
 function saveSettings(file, settings, replace) {
-  const target = replace ? realpathSync(file) : file;
+  const target = replace ? realpathSync2(file) : file;
   const mode = replace ? statSync2(target).mode & 511 : 384;
-  mkdirSync3(dirname2(target), { recursive: true });
-  const temp = mkdtempSync(join4(dirname2(target), ".settings-"));
+  mkdirSync3(dirname3(target), { recursive: true });
+  const temp = mkdtempSync(join4(dirname3(target), ".settings-"));
   const draft = join4(temp, "settings.json");
   try {
     writeFileSync(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
@@ -4724,7 +4738,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve.call(this, root, ref);
+      let _sch = resolve2.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a = root.localRefs) === null || _a === void 0 ? void 0 : _a[ref];
         const { schemaId } = this.opts;
@@ -4751,7 +4765,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve(root, ref) {
+    function resolve2(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -5615,7 +5629,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve(baseURI, relativeURI, options) {
+    function resolve2(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -6006,7 +6020,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize: normalize2,
-      resolve,
+      resolve: resolve2,
       resolveComponent,
       equal,
       serialize,
@@ -10204,7 +10218,7 @@ __export(purge_exports, {
   main: () => main10
 });
 import { execFileSync as execFileSync9, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync12, readdirSync as readdirSync2, readFileSync as readFileSync12, rmSync as rmSync5 } from "node:fs";
+import { existsSync as existsSync12, readdirSync as readdirSync2, readFileSync as readFileSync12, realpathSync as realpathSync3, rmSync as rmSync5 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join12 } from "node:path";
 function main10({ values }) {
@@ -10214,7 +10228,11 @@ function main10({ values }) {
   const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
   const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
   const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf("/") + 1)));
-  const tempEntries = existsSync12(tmpdir3()) ? readdirSync2(tmpdir3()).filter(isOurs).map((n) => join12(tmpdir3(), n)) : [];
+  const commonDir = realpathSync3(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"], root));
+  const tempEntries = (existsSync12(tmpdir3()) ? readdirSync2(tmpdir3()).filter(isOurs).map((n) => join12(tmpdir3(), n)) : []).filter((p) => {
+    const owner = worktreeOwner(p);
+    return owner === void 0 ? olderThan(p, 60 * 60 * 1e3) : owner === commonDir;
+  });
   const workspaces = worktrees.map((wt) => join12(wt, ".review")).filter(existsSync12);
   const folders = workspaces.flatMap(
     (ws) => readdirSync2(ws).flatMap((d) => {
@@ -10909,13 +10927,13 @@ var init_usage = __esm({
 
 // scripts/review/cli.ts
 import { existsSync as existsSync15 } from "node:fs";
-import { dirname as dirname3, join as join15 } from "node:path";
+import { dirname as dirname4, join as join15 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-function toolRoot(from = dirname3(fileURLToPath(import.meta.url))) {
-  for (let dir = from; ; dir = dirname3(dir)) {
+function toolRoot(from = dirname4(fileURLToPath(import.meta.url))) {
+  for (let dir = from; ; dir = dirname4(dir)) {
     if (existsSync15(join15(dir, "skills"))) return dir;
-    if (dirname3(dir) === dir) return from;
+    if (dirname4(dir) === dir) return from;
   }
 }
 function helpText() {
