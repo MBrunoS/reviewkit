@@ -1,4 +1,4 @@
-import { isVerificationClaim, knownModel, modelName } from '../../../scripts/review/verification'
+import { isVerificationClaim, knownModel, modelName, verificationCandidate } from '../../../scripts/review/verification'
 
 describe('modelName', () => {
   it.each([
@@ -29,5 +29,17 @@ describe('isVerificationClaim', () => {
     expect(isVerificationClaim('Should fix', 'claim')).toBe(true)
     expect(isVerificationClaim('Should fix', 'proof')).toBe(false)
     expect(isVerificationClaim('Blocker', 'claim')).toBe(false)
+  })
+})
+
+describe('verificationCandidate', () => {
+  it('binds the fingerprint to the scenario the verifier receives', () => {
+    const run = { id: '1', base: 'b', head: 'h' } as Parameters<typeof verificationCandidate>[0]
+    const finding = {
+      findingId: 'x', category: 'Should fix', risk: 'M', path: 'a.ts', startLine: 1, endLine: 1, quote: 'q', rule: 'Retry fails', evidence: 'e',
+    } as Parameters<typeof verificationCandidate>[1]
+    const signedIn = verificationCandidate(run, finding, { what: 'Retries fail for signed-in users.', sourceModels: ['sonnet'] })!
+    const anonymous = verificationCandidate(run, finding, { what: 'Retries fail for anonymous users.', sourceModels: ['sonnet'] })!
+    expect(signedIn.fingerprint).not.toBe(anonymous.fingerprint)
   })
 })

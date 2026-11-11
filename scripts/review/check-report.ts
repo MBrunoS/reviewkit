@@ -98,6 +98,24 @@ function rowPaths(row: string): string[] {
   return [...paths]
 }
 
+/**
+ * How many gaps can each get their own dispute on a file they cite: a maximum
+ * bipartite matching (augmenting paths), so the result doesn't depend on the
+ * order of the gaps or the disputes.
+ */
+export function maxMatching(gapPaths: string[][], disputedPaths: string[]): number {
+  const owner: (number | undefined)[] = disputedPaths.map(() => undefined)
+  const assign = (gap: number, seen: Set<number>): boolean =>
+    disputedPaths.some((path, dispute) => {
+      if (seen.has(dispute) || !gapPaths[gap].includes(path)) return false
+      seen.add(dispute)
+      if (owner[dispute] !== undefined && !assign(owner[dispute]!, seen)) return false
+      owner[dispute] = gap
+      return true
+    })
+  return gapPaths.filter((_, gap) => assign(gap, new Set())).length
+}
+
 const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not explained'
 
 /**
@@ -133,15 +151,8 @@ export function reportProblems(
     // A gap whose finding the verifier refuted may leave the verdict. Each
     // gap needs its own refuted finding on a file the gap row cites: an
     // unrelated dispute elsewhere doesn't account for it.
-    const unrefuted = rows.filter((r) => isGap(r.verdict))
-    const remaining = [...(opts.disputedPaths ?? [])]
-    const uncovered = unrefuted.filter((row) => {
-      const match = remaining.findIndex((path) => row.paths.includes(path))
-      if (match < 0) return true
-      remaining.splice(match, 1)
-      return false
-    })
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && uncovered.length) {
+    const covered = maxMatching(rows.filter((r) => isGap(r.verdict)).map((r) => r.paths), opts.disputedPaths ?? [])
+    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && covered < gaps) {
       problems.push(
         `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`,
       )

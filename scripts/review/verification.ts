@@ -40,10 +40,10 @@ export function knownSourceModels(models: unknown): models is string[] {
 export function verificationCandidate(run: Run, finding: Finding, details?: Attribution) {
   const { sourceModels, what } = details ?? {}
   if (finding.category !== 'Should fix' || !knownSourceModels(sourceModels)) return
-  // The recorded finding is the claim. The prose `what` may be reworded while
-  // finishing without changing it, so it isn't part of the fingerprint.
+  // The verifier judges the scenario in `what` as well as the recorded
+  // finding, so a decision only holds for the exact text it was given.
   const fingerprint = createHash('sha256')
-    .update(JSON.stringify([run.id, run.base, run.head, finding, sourceModels])).digest('hex')
+    .update(JSON.stringify([run.id, run.base, run.head, finding, what, sourceModels])).digest('hex')
   return { ...finding, what, sourceModels, fingerprint }
 }
 

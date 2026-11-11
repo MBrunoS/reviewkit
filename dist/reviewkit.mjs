@@ -1171,7 +1171,7 @@ function knownSourceModels(models) {
 function verificationCandidate(run2, finding, details) {
   const { sourceModels, what } = details ?? {};
   if (finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
-  const fingerprint = createHash3("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, sourceModels])).digest("hex");
+  const fingerprint = createHash3("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
   return { ...finding, what, sourceModels, fingerprint };
 }
 function independent(model, candidate) {
@@ -9373,6 +9373,7 @@ __export(check_report_exports, {
   isTrivialReport: () => isTrivialReport,
   main: () => main5,
   markdownProblems: () => markdownProblems,
+  maxMatching: () => maxMatching,
   pullRequestFromIntent: () => pullRequestFromIntent,
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems
@@ -9426,6 +9427,17 @@ function rowPaths(row) {
   for (const [, path] of row.matchAll(/\[([^\]\s]+?):[1-9]\d*(?:-[1-9]\d*)?\]/g)) paths.add(path);
   return [...paths];
 }
+function maxMatching(gapPaths, disputedPaths) {
+  const owner = disputedPaths.map(() => void 0);
+  const assign = (gap, seen) => disputedPaths.some((path, dispute) => {
+    if (seen.has(dispute) || !gapPaths[gap].includes(path)) return false;
+    seen.add(dispute);
+    if (owner[dispute] !== void 0 && !assign(owner[dispute], seen)) return false;
+    owner[dispute] = gap;
+    return true;
+  });
+  return gapPaths.filter((_, gap) => assign(gap, /* @__PURE__ */ new Set())).length;
+}
 function reportProblems(report, draftExists = () => true, opts = {}) {
   const problems = [];
   if (opts.explain !== void 0) {
@@ -9444,15 +9456,8 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`);
     }
     const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report);
-    const unrefuted = rows.filter((r) => isGap(r.verdict));
-    const remaining = [...opts.disputedPaths ?? []];
-    const uncovered = unrefuted.filter((row) => {
-      const match = remaining.findIndex((path) => row.paths.includes(path));
-      if (match < 0) return true;
-      remaining.splice(match, 1);
-      return false;
-    });
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && uncovered.length) {
+    const covered = maxMatching(rows.filter((r) => isGap(r.verdict)).map((r) => r.paths), opts.disputedPaths ?? []);
+    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && covered < gaps) {
       problems.push(
         `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`
       );

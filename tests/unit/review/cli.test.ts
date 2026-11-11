@@ -830,12 +830,15 @@ esac`)
       expect(final.findings[0]).not.toHaveProperty('verification')
     }
     write(id, 'report-prose.json', prose())
-    // Rewording the prose while finishing keeps the saved decision.
-    const reworded = JSON.parse(prose())
-    reworded.details[saved[0].findingId].what = 'Reworded while merging the hand-off.'
-    write(id, 'report-prose.json', JSON.stringify(reworded))
-    step('report', id, '--final')
-    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 2, refuted: 1, model: 'gpt-6.1-sol' })
+    // A different scenario in `what` is a claim the verifier never saw: the
+    // dispute no longer applies, and the renderer says so.
+    const rescoped = JSON.parse(prose())
+    rescoped.details[saved[0].findingId].what = 'Retries fail for anonymous users.'
+    write(id, 'report-prose.json', JSON.stringify(rescoped))
+    const rescopedRun = run('report', id, '--final')
+    expect(rescopedRun.status, rescopedRun.stderr).toBe(0)
+    expect(rescopedRun.stdout).toContain('ignored 1 saved verifier decision(s)')
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 0, model: 'gpt-6.1-sol' })
     write(id, 'report-prose.json', prose())
 
     const updated = invoke(['finding', 'update', id, saved[0].findingId, '--json'],

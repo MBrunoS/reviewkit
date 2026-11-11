@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { removedBehaviourVerdicts, reportProblems } from '../../../scripts/review/check-report'
+import { maxMatching, removedBehaviourVerdicts, reportProblems } from '../../../scripts/review/check-report'
 
 const where = `[packages/server/src/lib/storage/order-storage.ts:998](https://github.com/acme/app/blob/${'a'.repeat(40)}/packages/server/src/lib/storage/order-storage.ts#L998)`
 
@@ -217,10 +217,26 @@ describe('reportProblems: removed behaviour from explain.md', () => {
       reportProblems(withHeader(2, noGaps), () => true, { explain: two, disputedPaths: paths }).some((p) => p.includes('no Blocker or Should fix'))
     expect(gapProblem(['src/retry.ts'])).toBe(true)
     expect(gapProblem(['src/retry.ts', 'src/retry.ts'])).toBe(false)
+    // Matching doesn't depend on order: one gap cites a.ts and b.ts, the other only a.ts.
+    const overlapping = explain(['Fewer situations [a.ts:1] [b.ts:2]', 'Dropped, not explained [a.ts:3]'])
+    const overlapProblem = (paths: string[]) =>
+      reportProblems(withHeader(2, noGaps), () => true, { explain: overlapping, disputedPaths: paths }).some((p) => p.includes('no Blocker or Should fix'))
+    expect(overlapProblem(['a.ts', 'b.ts'])).toBe(false)
+    expect(overlapProblem(['b.ts', 'a.ts'])).toBe(false)
+    expect(overlapProblem(['b.ts', 'b.ts'])).toBe(true)
   })
 
   it('needs nothing when explain.md has no removed behaviour, or is gone', () => {
     expect(reportProblems(good, () => true, { explain: '# PR #1: explanation\n## Change map\n' })).toEqual([])
     expect(reportProblems(good)).toEqual([])
+  })
+})
+
+describe('maxMatching', () => {
+  it('finds a full assignment whatever the order', () => {
+    expect(maxMatching([['a.ts', 'b.ts'], ['a.ts']], ['a.ts', 'b.ts'])).toBe(2)
+    expect(maxMatching([['a.ts'], ['a.ts', 'b.ts']], ['b.ts', 'a.ts'])).toBe(2)
+    expect(maxMatching([['a.ts'], ['a.ts']], ['a.ts'])).toBe(1)
+    expect(maxMatching([[]], ['a.ts'])).toBe(0)
   })
 })
