@@ -49,6 +49,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true },
 }
 
+export function verificationModels(settings: UserSettings, host: Host): string[] {
+  const { verify, nearby, explain, explainDeep } = settings.models[host]
+  return [...new Set([verify, nearby, explain, explainDeep])].filter((model) => model.trim().toLowerCase() !== 'inherit')
+}
+
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR
   return join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), '.config'), 'reviewkit')

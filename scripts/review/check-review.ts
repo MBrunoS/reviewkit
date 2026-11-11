@@ -40,8 +40,11 @@ export interface Review {
   scope?: Scope
 }
 
-export function verdictOf(findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[]) {
-  const active = findings.filter((finding) => finding.verification?.outcome !== 'disputed')
+export function verdictOf(
+  findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[],
+  includeDisputed = false,
+) {
+  const active = includeDisputed ? findings : findings.filter((finding) => finding.verification?.outcome !== 'disputed')
   const counts = { Blocker: 0, 'Should fix': 0, 'Test improvement': 0, 'Follow-up': 0 }
   for (const finding of active) counts[finding.category]++
   return {
@@ -57,14 +60,14 @@ export function reviewProblems(input: unknown): string[] {
   validate ??= new Ajv({ allErrors: true }).compile<Review>(schema)
   if (!validate(input)) return (validate.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`)
   const { findings, subject, verdict } = input
-  const expected = verdictOf(findings)
+  const expected = verdictOf(findings, input.specVersion !== '0.3')
   const problems: string[] = []
   if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk ||
       CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
     problems.push('verdict does not agree with findings')
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
-  if (input.verification) {
+  if (input.specVersion === '0.3' && input.verification) {
     const checked = findings.filter((f) => 'path' in f && f.verification)
     const refuted = checked.filter((f) => 'path' in f && f.verification?.outcome === 'disputed')
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
@@ -88,7 +91,8 @@ export function reviewProblems(input: unknown): string[] {
     if (!('path' in f)) continue
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     const verification = f.verification
-    if (verification && f.sourceModels?.some((source) => modelName(source) === modelName(verification.model))) {
+    if (input.specVersion === '0.3' && verification &&
+        f.sourceModels?.some((source) => modelName(source) === modelName(verification.model))) {
       problems.push(`${f.findingId}: the verifier model must differ from the source models`)
     }
     if (f.startLine > f.endLine) problems.push(`${f.findingId}: line range is reversed`)

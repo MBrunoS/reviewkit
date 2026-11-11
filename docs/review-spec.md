@@ -10,7 +10,7 @@ A review describes one GitHub pull request at one reviewed commit. The machine-r
 | `phase` | `draft` after Phase A or `final` after Phase B |
 | `mode`, `confirmedBy` | Interactive or headless, and the person who confirmed manual results when known |
 | `supersedes` | ID of the earlier review this incremental review builds on |
-| `verdict` | Whether a Blocker exists, counts by category, highest finding risk (L with no active findings), tool and version, and model and independent-review details when known. Disputed findings are excluded from the verdict |
+| `verdict` | Whether a Blocker exists, counts by category, highest finding risk (L with no active findings), tool and version, and model and independent-review details when known. v0.1 and v0.2 count disputed findings. v0.3 excludes them |
 | `findings` | Structured findings, including any shown under **Also noted** in Markdown |
 | `verification` | Required in v0.3. `checked` counts completed decisions and `refuted` counts disputed findings |
 | `provenance` | Author class, agent or session when known |
@@ -63,4 +63,4 @@ Add an `Expected paths` heading to the PR description or a linked closing issue,
 
 The PR description takes precedence. Without a PR section, linked closing issues that supply a list must agree. The CLI compares the list with the full diff from the PR merge base to the reviewed head, including removals and both sides of a rename. If no unambiguous list is available, the report says scope could not be checked and the export omits `scope`.
 
-Version 0.2 exports the declared scope. A mismatch produces one medium-risk **Should fix** with `rule: "scope:expected-paths"`. Its proof is the path-list comparison in `scope`. The finding has no source line or quote because a changed path may have been deleted or may be binary. It counts in the verdict and has a stable ID for the PR. Code findings retain their 0.1 format. Exports without a measured scope continue to use 0.1.
+Earlier releases wrote v0.1 for unscoped reviews and v0.2 for scoped reviews. New exports use v0.3, with `scope` present when measured. A scope mismatch produces one medium-risk **Should fix** with `rule: "scope:expected-paths"`. Its proof is the path-list comparison in `scope`. The finding has no source line or quote because a changed path may have been deleted or may be binary. It counts in the verdict and has a stable ID for the PR.

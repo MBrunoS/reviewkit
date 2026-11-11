@@ -29,7 +29,7 @@
         ]
       },
       "then": {
-        "properties": { "findings": { "items": { "$ref": "#/$defs/finding" } } }
+        "properties": { "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } } }
       }
     }
   ],

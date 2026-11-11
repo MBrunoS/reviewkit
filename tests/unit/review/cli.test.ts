@@ -363,16 +363,26 @@ describe('a run, through the CLI', () => {
 
 describe("the coordinator's trivial fast path", () => {
   it('reaches a finished run with only the plan and a one-line report', () => {
-    const r = seed()
+    const head = taskCommit(12)
+    const r = seed({ base: head, head })
+    intent(r.id)
     step('stage', 'begin', r.id, 'plan')
     write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
     step('stage', 'done', r.id, 'plan')
     step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'trivial')
     step('stage', 'begin', r.id, 'report')
-    write(r.id, 'report.md', 'Trivial: a typo. Nothing to review.')
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
+    write(r.id, 'verification.json', 'invalid JSON')
+    const batch = run('report', r.id, '--verification-input', '--host', 'codex')
+    expect(batch.status, batch.stderr).toBe(0)
+    expect(JSON.parse(batch.stdout)).toEqual({ model: null, candidates: [] })
+    step('report', r.id)
+    expect(artifact(r.id, 'report.md')).toBe('Trivial: a typo. Nothing to review.\n')
+    expect(JSON.parse(artifact(r.id, 'review.json')).verification).toEqual({ checked: 0, refuted: 0 })
     step('check-report', r.id, '--trivial')
     step('stage', 'done', r.id, 'report')
     step('stage', 'begin', r.id, 'finish')
+    step('report', r.id, '--final')
     step('cleanup', '--trim', r.id, '--keep-review')
     step('stage', 'done', r.id, 'finish')
     expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
@@ -793,16 +803,110 @@ esac`)
     expect(run('check-review', join(repo, '.review/pr-7/runs/1/bad-review.json')).stderr)
       .toContain('verification counts do not agree with findings')
 
+    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
+    expect(JSON.parse(run('report', id, '--verification-input').stdout)).toEqual([])
+    step('report', id, '--final')
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 2, refuted: 1 })
+    expect(artifact(id, 'report.md').split('## Also noted\n')[1]).toContain('Verification marker 0')
+
     const updated = invoke(['finding', 'update', id, saved[0].findingId, '--json'],
       JSON.stringify({ ...finding, rule: saved[0].rule, evidence: 'A revised claim.' }))
     expect(updated.status, updated.stderr).toBe(0)
     step('report', id, '--final')
     expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 0 })
 
-    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
-    expect(JSON.parse(run('report', id, '--verification-input').stdout)).toEqual([])
     step('report', id)
     expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 0, refuted: 0 })
+  })
+
+  it('routes attributed claims to one independent verifier and keeps undecided claims active', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    write(id, 'meta.json', JSON.stringify({ run: id, head, base: head, diffBytes: 100_000 }))
+    mkdirSync(env.REVIEWKIT_CONFIG_DIR!, { recursive: true })
+    writeFileSync(join(env.REVIEWKIT_CONFIG_DIR!, 'settings.json'), '{"models":{"claude":{"nearby":"haiku"}}}')
+    const spec = (stage: string) => {
+      const result = run('stage', 'spec', id, stage, '--host', 'claude', '--json')
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout)
+    }
+    const explain = spec('explain').execution
+    expect(explain).toMatchObject({ mode: 'subagent', model: 'sonnet' })
+    step('stage', 'begin', id, 'explain')
+    write(id, 'explain.md', 'The change saves a task.')
+    step('stage', 'done', id, 'explain')
+    step('stage', 'begin', id, 'plan')
+    write(id, 'plan.md')
+    step('stage', 'done', id, 'plan')
+    const audit = spec('audit').execution
+    expect(audit).toMatchObject({ mode: 'inline', model: 'inherit' })
+    step('stage', 'begin', id, 'audit')
+    write(id, 'audit.md', 'Check save retries.')
+    step('stage', 'done', id, 'audit')
+    step('stage', 'skip', id, 'execute', 'nearby', 'handoff', '--reason', 'workflow test')
+    const reportSpec = spec('report')
+    expect(reportSpec.verification).toMatchObject({ run: true, models: ['haiku', 'sonnet', 'opus'] })
+    step('stage', 'begin', id, 'report')
+    const inlineModel = 'claude-haiku-4-5-20251001'
+    const inputs = [
+      { rule: 'Weak blocker', risk: 'H', category: 'Blocker', sources: [inlineModel] },
+      { rule: 'Merged claim', sources: [inlineModel, explain.model] },
+      { rule: 'Delegated claim', sources: [explain.model] },
+      { rule: 'Unknown claim', sources: [inlineModel, 'inherit'] },
+      { rule: 'No independent verifier', sources: [inlineModel, explain.model, 'opus'] },
+      { rule: 'No attribution' },
+    ]
+    const saved = inputs.map(({ sources, ...input }) => JSON.parse(addFinding(id, { ...finding, ...input }).stdout))
+    const weak = invoke(['finding', 'update', id, saved[0].findingId, '--json'], JSON.stringify({
+      ...finding, category: 'Should fix', risk: 'H', rule: inputs[0].rule,
+    }))
+    expect(weak.status, weak.stderr).toBe(0)
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: Object.fromEntries(saved.map((f, i) => [f.findingId, { ...details, sourceModels: inputs[i].sources }])),
+    }))
+    const batch = () => {
+      const result = run('report', id, '--verification-input', '--host', reportSpec.host)
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout)
+    }
+    const { model, candidates } = batch()
+    expect(model).toBe('opus')
+    expect(candidates.map((f: { findingId: string }) => f.findingId)).toEqual(saved.slice(0, 3).map((f) => f.findingId))
+    expect(candidates[0]).toMatchObject({ category: 'Should fix', sourceModels: [inlineModel], code: '  return  save(task)' })
+    const { findingId, fingerprint } = candidates[0]
+    const decisions = [{ findingId, fingerprint, outcome: 'disputed', reason: 'The save is idempotent.' }]
+    write(id, 'verification.json', JSON.stringify({ model: 'haiku', decisions }))
+    expect(run('report', id).stderr).toContain('must differ from the source models')
+    write(id, 'verification.json', JSON.stringify({ model, decisions }))
+    step('report', id)
+    step('check-review', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verification).toEqual({ checked: 1, refuted: 1 })
+    expect(review.verdict).toMatchObject({ risk: 'M', counts: { Blocker: 0, 'Should fix': 5 } })
+    expect(review.findings[1]).not.toHaveProperty('verification')
+    const [, shouldFix, alsoNoted] = artifact(id, 'report.md').split(/## Should fix\n|## Also noted\n/)
+    for (const input of inputs.slice(1)) expect(shouldFix).toContain(input.rule)
+    expect(alsoNoted).toContain('**Disputed** · Weak blocker')
+
+    step('stage', 'done', id, 'report')
+    expect(invoke(['settings', 'set', '--json'], '{"subagents":false}').status).toBe(0)
+    expect(batch()).toEqual({ model: null, candidates: [] })
+    step('stage', 'begin', id, 'finish')
+    step('report', id, '--final')
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 1 })
+    step('check-review', id)
+  })
+
+  it('uses legacy verdict rules for disputed findings in v0.1 and v0.2', () => {
+    const example = join(clone, 'tests', 'fixtures', 'review-v0.2-disputed.json')
+    step('check-review', example)
+    const review = JSON.parse(readFileSync(example, 'utf8'))
+    writeFileSync(join(repo, 'v0.1.json'), JSON.stringify({ ...review, specVersion: '0.1', scope: undefined }))
+    step('check-review', 'v0.1.json')
+    writeFileSync(join(repo, 'v0.3.json'), JSON.stringify({ ...review, specVersion: '0.3', verification: { checked: 1, refuted: 1 } }))
+    expect(run('check-review', 'v0.3.json').stderr).toContain('verdict does not agree with findings')
   })
 
   it('validates the public fixture without needing a run', () => {

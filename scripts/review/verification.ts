@@ -29,6 +29,19 @@ export function verificationCandidate(run: Run, finding: Finding, details?: Attr
 
 type Candidate = NonNullable<ReturnType<typeof verificationCandidate>>
 
+function independent(model: string, candidate: Candidate): boolean {
+  return candidate.sourceModels.every((source) => modelName(source) !== modelName(model))
+}
+
+export function selectVerificationBatch(models: string[], candidates: Candidate[]) {
+  let batch: { model: string | null; candidates: Candidate[] } = { model: null, candidates: [] }
+  for (const model of models) {
+    const eligible = candidates.filter((candidate) => independent(model, candidate))
+    if (eligible.length > batch.candidates.length) batch = { model, candidates: eligible }
+  }
+  return batch
+}
+
 export function readVerification(ws: string, candidates: Candidate[]): Map<string, FindingVerification> {
   const file = join(ws, 'verification.json')
   const results = new Map<string, FindingVerification>()
@@ -51,7 +64,7 @@ export function readVerification(ws: string, candidates: Candidate[]): Map<strin
     const candidate = pending.get(findingId)
     // A hand-off or retry may remove or revise a previously verified claim.
     if (candidate?.fingerprint !== fingerprint) continue
-    if (candidate.sourceModels.some((source) => modelName(source) === modelName(model))) {
+    if (!independent(model, candidate)) {
       throw new Error(`finding ${findingId}: the verifier model must differ from the source models`)
     }
     results.set(findingId, { model, outcome, reason: reason.trim() })

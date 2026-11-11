@@ -9,9 +9,9 @@ import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type 
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
-import { effectiveStages, loadSettings } from './settings'
+import { effectiveStages, loadSettings, verificationModels } from './settings'
 import { getRun, recordArtifacts, stagesOf, transaction } from './state'
-import { readVerification, verificationCandidate } from './verification'
+import { readVerification, selectVerificationBatch, verificationCandidate } from './verification'
 
 interface FindingProse {
   title?: string
@@ -156,8 +156,10 @@ function publish(ws: string, report: string, review: Review): void {
 }
 
 export function main({ positionals, values }: Args): void {
-  if (positionals.length !== 1 || (values.final && values['verification-input'])) {
-    usageError('usage: reviewkit report <run> [--final|--verification-input]')
+  const host = values.host
+  if (positionals.length !== 1 || (values.final && values['verification-input']) ||
+      (host !== undefined && (!values['verification-input'] || (host !== 'claude' && host !== 'codex')))) {
+    usageError('usage: reviewkit report <run> [--final|--verification-input [--host claude|codex]]')
   }
   const [id] = positionals
   const { db } = openRun(id)
@@ -180,13 +182,17 @@ export function main({ positionals, values }: Args): void {
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
       const findings = findingsOf(db, id)
-      const verificationEnabled = !prose.trivial && effectiveStages(loadSettings(), false).verifyFindings.run
+      const settings = !prose.trivial && !values.final ? loadSettings() : undefined
+      const verificationEnabled = !prose.trivial && (values.final || (settings && effectiveStages(settings, false).verifyFindings.run))
       const candidates = verificationEnabled
         ? findings.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
         : []
       if (values['verification-input']) {
-        const citations = checkCitations(run.root, run.head, candidates)
-        return JSON.stringify(candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })))
+        const batch = host ? selectVerificationBatch(settings ? verificationModels(settings, host) : [], candidates) : undefined
+        const selected = batch?.candidates ?? candidates
+        const citations = checkCitations(run.root, run.head, selected)
+        const cited = selected.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) }))
+        return JSON.stringify(batch ? { model: batch.model, candidates: cited } : cited)
       }
       const decisions = verificationEnabled ? readVerification(ws, candidates) : undefined
       const checked = decisions?.size ?? 0

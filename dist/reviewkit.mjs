@@ -1150,13 +1150,18 @@ __export(settings_exports, {
   mergeSettings: () => mergeSettings,
   settingsPath: () => settingsPath,
   setup: () => setup,
-  setupSettings: () => setupSettings
+  setupSettings: () => setupSettings,
+  verificationModels: () => verificationModels
 });
 import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync3, mkdtempSync, readFileSync as readFileSync4, realpathSync as realpathSync2, renameSync, rmSync as rmSync2, statSync as statSync2, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname as dirname3, join as join4 } from "node:path";
 import { execFileSync as execFileSync4 } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
+function verificationModels(settings, host) {
+  const { verify, nearby, explain, explainDeep } = settings.models[host];
+  return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter((model) => model.trim().toLowerCase() !== "inherit");
+}
 function configDir(env = process.env) {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
   return join4(env.XDG_CONFIG_HOME || join4(env.HOME || homedir(), ".config"), "reviewkit");
@@ -1707,12 +1712,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     ...stage === "report" ? {
       verification: {
         ...effectiveStages(settings, false).verifyFindings,
-        models: [.../* @__PURE__ */ new Set([
-          settings.models[host].verify,
-          settings.models[host].nearby,
-          settings.models[host].explain,
-          settings.models[host].explainDeep
-        ])].filter((model) => model.trim().toLowerCase() !== "inherit"),
+        models: verificationModels(settings, host),
         ...host === "codex" ? { reasoningEffort: "low" } : {}
       }
     } : {},
@@ -8741,7 +8741,7 @@ var init_review_schema = __esm({
             ]
           },
           then: {
-            properties: { findings: { items: { $ref: "#/$defs/finding" } } }
+            properties: { findings: { type: "array", items: { $ref: "#/$defs/finding" } } }
           }
         }
       ],
@@ -9438,6 +9438,17 @@ function verificationCandidate(run2, finding, details) {
   const fingerprint = createHash3("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
   return { ...finding, what, sourceModels, fingerprint };
 }
+function independent(model, candidate) {
+  return candidate.sourceModels.every((source) => modelName(source) !== modelName(model));
+}
+function selectVerificationBatch(models, candidates) {
+  let batch = { model: null, candidates: [] };
+  for (const model of models) {
+    const eligible = candidates.filter((candidate) => independent(model, candidate));
+    if (eligible.length > batch.candidates.length) batch = { model, candidates: eligible };
+  }
+  return batch;
+}
 function readVerification(ws, candidates) {
   const file = join8(ws, "verification.json");
   const results = /* @__PURE__ */ new Map();
@@ -9458,7 +9469,7 @@ function readVerification(ws, candidates) {
     seen.add(findingId);
     const candidate = pending.get(findingId);
     if (candidate?.fingerprint !== fingerprint) continue;
-    if (candidate.sourceModels.some((source) => modelName(source) === modelName(model))) {
+    if (!independent(model, candidate)) {
       throw new Error(`finding ${findingId}: the verifier model must differ from the source models`);
     }
     results.set(findingId, { model, outcome, reason: reason.trim() });
@@ -9485,8 +9496,8 @@ __export(check_review_exports, {
 import { existsSync as existsSync9, readFileSync as readFileSync10 } from "node:fs";
 import { join as join9 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-function verdictOf(findings) {
-  const active = findings.filter((finding) => finding.verification?.outcome !== "disputed");
+function verdictOf(findings, includeDisputed = false) {
+  const active = includeDisputed ? findings : findings.filter((finding) => finding.verification?.outcome !== "disputed");
   const counts = { Blocker: 0, "Should fix": 0, "Test improvement": 0, "Follow-up": 0 };
   for (const finding of active) counts[finding.category]++;
   return {
@@ -9499,13 +9510,13 @@ function reviewProblems(input) {
   validate ??= new import_ajv.default({ allErrors: true }).compile(review_schema_default);
   if (!validate(input)) return (validate.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message}`);
   const { findings, subject, verdict } = input;
-  const expected = verdictOf(findings);
+  const expected = verdictOf(findings, input.specVersion !== "0.3");
   const problems = [];
   if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk || CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
     problems.push("verdict does not agree with findings");
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push("finding ids must be unique");
-  if (input.verification) {
+  if (input.specVersion === "0.3" && input.verification) {
     const checked = findings.filter((f) => "path" in f && f.verification);
     const refuted = checked.filter((f) => "path" in f && f.verification?.outcome === "disputed");
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
@@ -9528,7 +9539,7 @@ function reviewProblems(input) {
     if (!("path" in f)) continue;
     if (f.category === "Blocker" && f.evidence.kind === "claim") problems.push(`${f.findingId}: a Blocker needs proof`);
     const verification = f.verification;
-    if (verification && f.sourceModels?.some((source) => modelName(source) === modelName(verification.model))) {
+    if (input.specVersion === "0.3" && verification && f.sourceModels?.some((source) => modelName(source) === modelName(verification.model))) {
       problems.push(`${f.findingId}: the verifier model must differ from the source models`);
     }
     if (f.startLine > f.endLine) problems.push(`${f.findingId}: line range is reversed`);
@@ -10220,8 +10231,9 @@ function publish(ws, report, review) {
   }
 }
 function main9({ positionals, values }) {
-  if (positionals.length !== 1 || values.final && values["verification-input"]) {
-    usageError("usage: reviewkit report <run> [--final|--verification-input]");
+  const host = values.host;
+  if (positionals.length !== 1 || values.final && values["verification-input"] || host !== void 0 && (!values["verification-input"] || host !== "claude" && host !== "codex")) {
+    usageError("usage: reviewkit report <run> [--final|--verification-input [--host claude|codex]]");
   }
   const [id] = positionals;
   const { db } = openRun(id);
@@ -10244,11 +10256,15 @@ function main9({ positionals, values }) {
       const title = heading.replace(/^# PR #\d+: /, "");
       const prose = readProse(ws);
       const findings = findingsOf(db, id);
-      const verificationEnabled = !prose.trivial && effectiveStages(loadSettings(), false).verifyFindings.run;
+      const settings = !prose.trivial && !values.final ? loadSettings() : void 0;
+      const verificationEnabled = !prose.trivial && (values.final || settings && effectiveStages(settings, false).verifyFindings.run);
       const candidates = verificationEnabled ? findings.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []) : [];
       if (values["verification-input"]) {
-        const citations = checkCitations(run2.root, run2.head, candidates);
-        return JSON.stringify(candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })));
+        const batch = host ? selectVerificationBatch(settings ? verificationModels(settings, host) : [], candidates) : void 0;
+        const selected = batch?.candidates ?? candidates;
+        const citations = checkCitations(run2.root, run2.head, selected);
+        const cited = selected.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) }));
+        return JSON.stringify(batch ? { model: batch.model, candidates: cited } : cited);
       }
       const decisions = verificationEnabled ? readVerification(ws, candidates) : void 0;
       const checked = decisions?.size ?? 0;
@@ -11147,9 +11163,9 @@ var init_cli = __esm({
         load: () => Promise.resolve().then(() => (init_revert_check(), revert_check_exports))
       },
       report: {
-        usage: "report <run> [--final|--verification-input]",
+        usage: "report <run> [--final|--verification-input [--host claude|codex]]",
         summary: "render report.md and review.json from the run findings",
-        options: { final: flag, "verification-input": flag },
+        options: { final: flag, "verification-input": flag, host: value },
         load: () => Promise.resolve().then(() => (init_report(), report_exports))
       },
       "check-review": {

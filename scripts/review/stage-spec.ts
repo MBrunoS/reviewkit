@@ -6,7 +6,7 @@ import { toolRoot } from './cli'
 import { inlineExplanation } from './depth'
 import { openRun } from './run-context'
 import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
-import { effectiveStages, loadSettings, type Host, type UserSettings } from './settings'
+import { effectiveStages, loadSettings, verificationModels, type Host, type UserSettings } from './settings'
 import { getRun, stagesOf, type Run } from './state'
 
 const SKILLS: Record<Stage, string> = {
@@ -59,10 +59,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     ...(stage === 'report' ? {
       verification: {
         ...effectiveStages(settings, false).verifyFindings,
-        models: [...new Set([
-          settings.models[host].verify, settings.models[host].nearby,
-          settings.models[host].explain, settings.models[host].explainDeep,
-        ])].filter((model) => model.trim().toLowerCase() !== 'inherit'),
+        models: verificationModels(settings, host),
         ...(host === 'codex' ? { reasoningEffort: 'low' } : {}),
       },
     } : {}),
