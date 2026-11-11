@@ -9,9 +9,9 @@ import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type 
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
-import { effectiveStages, loadSettings, verificationModels } from './settings'
+import { effectiveStages, loadSettings, verificationModels, type Host } from './settings'
 import { getRun, recordArtifacts, stagesOf, transaction } from './state'
-import { knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
+import { isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
 interface FindingProse {
   title?: string
@@ -157,9 +157,10 @@ function publish(ws: string, report: string, review: Review): void {
 
 export function main({ positionals, values }: Args): void {
   const host = values.host
+  const validHost = host === 'claude' || host === 'codex'
   if (positionals.length !== 1 || (values.final && values['verification-input']) ||
-      (host !== undefined && (!values['verification-input'] || (host !== 'claude' && host !== 'codex')))) {
-    usageError('usage: reviewkit report <run> [--final|--verification-input [--host claude|codex]]')
+      (values['verification-input'] ? !validHost : host !== undefined)) {
+    usageError('usage: reviewkit report <run> [--final|--verification-input --host claude|codex]')
   }
   const [id] = positionals
   const { db } = openRun(id)
@@ -173,7 +174,7 @@ export function main({ positionals, values }: Args): void {
       const reportFile = join(ws, 'report.md')
       if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
         const report = readFileSync(reportFile, 'utf8')
-        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin })
+        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, disputedPaths: [] })
         if (issues.length) throw new Error(issues.join('\n'))
         return 'validated legacy report.md'
       }
@@ -182,28 +183,31 @@ export function main({ positionals, values }: Args): void {
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
       const findings = findingsOf(db, id)
-      const claims = findings.filter((finding) => finding.category === 'Should fix' &&
-        (prose.details?.[finding.findingId]?.evidenceKind ?? 'claim') === 'claim')
+      const claims = findings.filter((finding) =>
+        isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind))
       const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
+      const verifyStage = prose.trivial ? undefined : effectiveStages(loadSettings(), false).verifyFindings
       if (values['verification-input']) {
-        const settings = prose.trivial ? undefined : loadSettings()
-        if (!settings || !effectiveStages(settings, false).verifyFindings.run) {
-          return JSON.stringify(host ? { model: null, candidates: [] } : [])
-        }
-        const batch = host ? selectVerificationBatch(verificationModels(settings, host), candidates) : undefined
-        const selected = batch?.candidates ?? candidates
-        const citations = checkCitations(run.root, run.head, selected)
-        const cited = selected.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) }))
-        return JSON.stringify(batch ? {
-          model: batch.model, candidates: cited, excluded: verificationExclusions(claims.length, candidates, batch.model),
-        } : cited)
+        if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] })
+        const batch = selectVerificationBatch(verificationModels(loadSettings(), host as Host), candidates)
+        const citations = checkCitations(run.root, run.head, batch.candidates)
+        return JSON.stringify({
+          model: batch.model,
+          candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
+          excluded: verificationExclusions(claims.length, candidates, batch.model),
+        })
       }
       const recorded = prose.trivial ? undefined : readVerification(ws, candidates)
       const decisions = recorded?.decisions
       const checked = decisions?.size ?? 0
       const refuted = [...(decisions?.values() ?? [])].filter((decision) => decision.outcome === 'disputed').length
-      const excluded = recorded?.model === undefined ? undefined : verificationExclusions(claims.length, candidates, recorded.model)
-      const hasExclusions = excluded && (excluded.unknownAttribution > 0 || excluded.modelOverlap > 0)
+      // verification.json is written whenever a verifier was selected and ran,
+      // so its absence means verification never ran for this report.
+      const ran = recorded !== undefined && recorded.model !== undefined
+      const notRun = ran || !claims.length ? undefined
+        : verifyStage && !verifyStage.run ? verifyStage.reason ?? 'off' : 'no verifier result was recorded'
+      const excluded = ran || (notRun && verifyStage?.run) ? verificationExclusions(claims.length, candidates, recorded?.model) : undefined
+      const hasExclusions = excluded !== undefined && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0)
       const drift = scopeFinding(run.scope, repository, run.pr, origin)
       const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
         const details = prose.details?.[f.findingId]
@@ -229,7 +233,10 @@ export function main({ positionals, values }: Args): void {
         },
         verdict: { ...verdictOf(exportedFindings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
         findings: exportedFindings,
-        verification: { checked, refuted, ...(hasExclusions ? { excluded } : {}) },
+        verification: {
+          checked, refuted, ...(ran ? { model: recorded.model } : {}), ...(notRun ? { notRun } : {}),
+          ...(hasExclusions ? { excluded } : {}),
+        },
         provenance: prose.provenance ?? {},
         ...(run.scope ? { scope: run.scope } : {}),
       }
@@ -245,15 +252,24 @@ export function main({ positionals, values }: Args): void {
         run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
         skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
-        `Independent verification: ${checked} checked, ${refuted} refuted`,
-        hasExclusions ? `Excluded from verification: ${excluded.unknownAttribution} with unknown producer attribution, ${excluded.modelOverlap} with model overlap` : '',
+        ran ? `Independent verification: ${checked} checked, ${refuted} refuted`
+          : notRun ? `Independent verification: not run (${plain(notRun)})` : '',
+        hasExclusions ? `Excluded from verification: ${[
+          `${excluded.unknownAttribution} with unknown producer attribution`,
+          ...(excluded.modelOverlap === undefined ? [] : [`${excluded.modelOverlap} with model overlap`]),
+        ].join(', ')}` : '',
       ]
       const report = render(review, title, prose, stageNotes, run.scope === null)
-      const issues = prose.trivial ? [] : markdownProblems(ws, report, { final: values.final === true, origin })
+      const issues = prose.trivial ? [] : markdownProblems(ws, report, {
+        final: values.final === true, origin,
+        disputedPaths: findings.filter((f) => decisions?.get(f.findingId)?.outcome === 'disputed').map((f) => f.path),
+      })
       if (issues.length) throw new Error(issues.join('\n'))
       publish(ws, report, review)
       recordArtifacts(db, run, ['report.md', 'review.json'])
-      return 'rendered report.md and review.json'
+      return recorded?.stale
+        ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)`
+        : 'rendered report.md and review.json'
     })
     console.log(message)
   } catch (error) {

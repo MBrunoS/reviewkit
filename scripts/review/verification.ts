@@ -11,12 +11,27 @@ export interface FindingVerification {
 }
 
 type Attribution = { what?: string; sourceModels?: string[] }
+/**
+ * The model family used to decide independence. Claude IDs come in many
+ * spellings (`sonnet`, `claude-sonnet-4-5`, `claude-3-5-sonnet-20241022`,
+ * `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `anthropic/claude-sonnet-4.5`),
+ * so any ID naming a Claude family maps to that family. Other IDs lose a
+ * trailing context-window tag and date snapshot (`-2025-01-31` or `-20250131`).
+ */
 export function modelName(model: string): string {
-  const name = model.trim().toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, '')
-  return /^(?:claude-)?(haiku|sonnet|opus)(?:-|$)/.exec(name)?.[1] ?? name
+  const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, '')
+  const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1]
+  return family ?? name.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, '')
 }
+
+/** Placeholders that name no model, so they can't prove independence. */
+const PLACEHOLDER_MODELS = ['inherit', 'unknown']
 export const knownModel = (model: unknown): model is string =>
-  typeof model === 'string' && Boolean(model.trim()) && !['inherit', 'unknown'].includes(modelName(model))
+  typeof model === 'string' && Boolean(model.trim()) && !PLACEHOLDER_MODELS.includes(modelName(model))
+
+/** Only unproven Should fix findings go to the verifier. */
+export const isVerificationClaim = (category: string, evidenceKind: string | undefined): boolean =>
+  category === 'Should fix' && (evidenceKind ?? 'claim') === 'claim'
 
 export function knownSourceModels(models: unknown): models is string[] {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel)
@@ -25,14 +40,16 @@ export function knownSourceModels(models: unknown): models is string[] {
 export function verificationCandidate(run: Run, finding: Finding, details?: Attribution) {
   const { sourceModels, what } = details ?? {}
   if (finding.category !== 'Should fix' || !knownSourceModels(sourceModels)) return
+  // The recorded finding is the claim. The prose `what` may be reworded while
+  // finishing without changing it, so it isn't part of the fingerprint.
   const fingerprint = createHash('sha256')
-    .update(JSON.stringify([run.id, run.base, run.head, finding, what, sourceModels])).digest('hex')
+    .update(JSON.stringify([run.id, run.base, run.head, finding, sourceModels])).digest('hex')
   return { ...finding, what, sourceModels, fingerprint }
 }
 
 type Candidate = NonNullable<ReturnType<typeof verificationCandidate>>
 
-function independent(model: string, candidate: Candidate): boolean {
+export function independent(model: string, candidate: { sourceModels: string[] }): boolean {
   return candidate.sourceModels.every((source) => modelName(source) !== modelName(model))
 }
 
@@ -46,24 +63,28 @@ export function selectVerificationBatch(models: string[], candidates: Candidate[
   return batch
 }
 
-export function verificationExclusions(claims: number, candidates: Candidate[], model: string | null) {
+/** Claims the verifier can't check: no known producer, or (once a verifier is chosen) a shared one. */
+export function verificationExclusions(claims: number, candidates: { sourceModels: string[] }[], model?: string | null) {
   return {
     unknownAttribution: claims - candidates.length,
-    modelOverlap: model === null ? candidates.length : candidates.filter((candidate) => !independent(model, candidate)).length,
+    ...(model === undefined ? {} : {
+      modelOverlap: model === null ? candidates.length : candidates.filter((candidate) => !independent(model, candidate)).length,
+    }),
   }
 }
 
 export function readVerification(ws: string, candidates: Candidate[]) {
   const file = join(ws, 'verification.json')
   const decisions = new Map<string, FindingVerification>()
-  if (!existsSync(file)) return { model: undefined, decisions }
+  let stale = 0
+  if (!existsSync(file)) return { model: undefined, decisions, stale }
   let input
   try {
     input = JSON.parse(readFileSync(file, 'utf8'))
   } catch (error) {
     throw new Error(`verification.json: ${(error as Error).message}`)
   }
-  if (input?.model === null && Array.isArray(input.decisions) && input.decisions.length === 0) return { model: null, decisions }
+  if (input?.model === null && Array.isArray(input.decisions) && input.decisions.length === 0) return { model: null, decisions, stale }
   if (!knownModel(input?.model) || !Array.isArray(input.decisions)) {
     throw new Error('verification.json needs a model name and a decisions array, or a null model with no decisions')
   }
@@ -80,11 +101,14 @@ export function readVerification(ws: string, candidates: Candidate[]) {
     seen.add(findingId)
     const candidate = pending.get(findingId)
     // A hand-off or retry may remove or revise a previously verified claim.
-    if (candidate?.fingerprint !== fingerprint) continue
+    if (candidate?.fingerprint !== fingerprint) {
+      stale++
+      continue
+    }
     if (!independent(model, candidate)) {
       throw new Error(`finding ${findingId}: the verifier model must differ from the source models`)
     }
     decisions.set(findingId, { model, outcome, reason: reason.trim() })
   }
-  return { model, decisions }
+  return { model, decisions, stale }
 }

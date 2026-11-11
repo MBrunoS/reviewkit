@@ -69,7 +69,7 @@ export const REMOVED_VERDICTS = ['Replaced', 'Fewer situations', 'Dropped on pur
  * verdicts are returned as such, so a free-text verdict ("verify X") can't
  * slip a gap past the report.
  */
-export function removedBehaviourVerdicts(explain: string): { verdict: string; known: boolean }[] {
+export function removedBehaviourVerdicts(explain: string): { verdict: string; known: boolean; paths: string[] }[] {
   const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain)
   if (!m) return []
   return m[1]
@@ -80,8 +80,22 @@ export function removedBehaviourVerdicts(explain: string): { verdict: string; kn
       const cells = row.split('|').slice(1, -1).map((c) => c.trim())
       const cell = cells[cells.length - 1] ?? ''
       const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()))
-      return { verdict: verdict ?? cell, known: Boolean(verdict) }
+      return { verdict: verdict ?? cell, known: Boolean(verdict), paths: rowPaths(row) }
     })
+}
+
+/** Files a removed-behaviour row cites, from its blob links and `path:line` labels. */
+function rowPaths(row: string): string[] {
+  const paths = new Set<string>()
+  for (const [, path] of row.matchAll(/\/blob\/[^/\s)]+\/([^#\s)]+)/g)) {
+    try {
+      paths.add(decodeURIComponent(path))
+    } catch {
+      paths.add(path)
+    }
+  }
+  for (const [, path] of row.matchAll(/\[([^\]\s]+?):[1-9]\d*(?:-[1-9]\d*)?\]/g)) paths.add(path)
+  return [...paths]
 }
 
 const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not explained'
@@ -94,7 +108,7 @@ const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not exp
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string; origin?: string } = {},
+  opts: { final?: boolean; explain?: string; origin?: string; disputedPaths?: string[] } = {},
 ): string[] {
   const problems: string[] = []
   // Removed behaviour the explainer found not fully replaced must reach the
@@ -116,9 +130,18 @@ export function reportProblems(
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`)
     }
     const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report)
-    const alsoNoted = /^## Also noted\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(report)?.[1]
-    const hasDispute = /^- (?:Should fix|Blocker) \[[HML]\]: \*\*Disputed\*\*/m.test(alsoNoted ?? '')
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && !hasDispute) {
+    // A gap whose finding the verifier refuted may leave the verdict. Each
+    // gap needs its own refuted finding on a file the gap row cites: an
+    // unrelated dispute elsewhere doesn't account for it.
+    const unrefuted = rows.filter((r) => isGap(r.verdict))
+    const remaining = [...(opts.disputedPaths ?? [])]
+    const uncovered = unrefuted.filter((row) => {
+      const match = remaining.findIndex((path) => row.paths.includes(path))
+      if (match < 0) return true
+      remaining.splice(match, 1)
+      return false
+    })
+    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && uncovered.length) {
       problems.push(
         `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`,
       )
@@ -185,11 +208,24 @@ export function reportProblems(
 
 export const isTrivialReport = (report: string): boolean => /^Trivial: [^\r\n]+$/.test(report.trim())
 
-export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string }): string[] {
+/** Paths of refuted findings in the structured export; a hand-written report has none. */
+function recordedDisputes(ws: string): string[] {
+  try {
+    const { findings } = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
+    return findings.filter((f: { path?: unknown; verification?: { outcome?: unknown } }) =>
+      typeof f.path === 'string' && f.verification?.outcome === 'disputed').map((f: { path: string }) => f.path)
+  } catch {
+    return []
+  }
+}
+
+/** `disputedPaths` defaults to review.json, never to text in the report. */
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; disputedPaths?: string[] }): string[] {
   if (opts.final && isTrivialReport(report)) return []
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
     ...opts,
+    disputedPaths: opts.disputedPaths ?? recordedDisputes(ws),
     // explain.md may be deleted by the trim, after the check has already run.
     explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
   })

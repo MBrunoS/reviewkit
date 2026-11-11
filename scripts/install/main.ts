@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyPlan, readManifest, uninstall, type Result } from './apply'
 import { envFrom, plan, startingChoices, type Choices } from './plan'
+import { knownModel } from '../review/verification'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -92,7 +93,7 @@ async function ask(start: Choices): Promise<Choices> {
       for (const role of ['explain', 'explainDeep', 'nearby', 'verify'] as const) {
         const model = bail(await p.text({
           message: `${host} model for ${role}`, initialValue: models[host][role],
-          validate: (v) => v?.trim() && (role !== 'verify' || v.trim().toLowerCase() !== 'inherit')
+          validate: (v) => v?.trim() && (role !== 'verify' || knownModel(v))
             ? undefined : role === 'verify' ? 'Enter an independent model name.' : 'Enter a model name, or inherit.',
         }))
         models[host][role] = model.trim()

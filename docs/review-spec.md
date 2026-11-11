@@ -12,7 +12,7 @@ A review describes one GitHub pull request at one reviewed commit. The machine-r
 | `supersedes` | ID of the earlier review this incremental review builds on |
 | `verdict` | Whether a Blocker exists, counts by category, highest finding risk (L with no active findings), tool and version, and model and independent-review details when known. v0.1 and v0.2 count disputed findings. v0.3 excludes them |
 | `findings` | Structured findings, including any shown under **Also noted** in Markdown |
-| `verification` | Required in v0.3. `checked` counts completed decisions and `refuted` counts disputed findings. `excluded`, when present, counts claims skipped for `unknownAttribution` or `modelOverlap` |
+| `verification` | Required in v0.3. `checked` counts completed decisions and `refuted` counts disputed findings. `model` names the selected verifier (`null` when no configured model was independent of a claim's producers); every finding's verification comes from it. When verification never ran, `model` is absent and `notRun` gives the reason. `excluded`, when present, counts claims skipped for `unknownAttribution` and, once a verifier was selected, `modelOverlap`. Both counts must match the findings exactly |
 | `provenance` | Author class, agent or session when known |
 | `scope` | Expected paths and changed paths outside that scope, when measured |
 

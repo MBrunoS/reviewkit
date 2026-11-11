@@ -186,9 +186,9 @@ describe('reportProblems: removed behaviour from explain.md', () => {
 
   it('reads the verdict column and flags free-text verdicts', () => {
     expect(removedBehaviourVerdicts(explain(['Replaced', 'Fewer situations: not while offline', 'Verify X']))).toEqual([
-      { verdict: 'Replaced', known: true },
-      { verdict: 'Fewer situations', known: true },
-      { verdict: 'Verify X', known: false },
+      { verdict: 'Replaced', known: true, paths: [] },
+      { verdict: 'Fewer situations', known: true, paths: [] },
+      { verdict: 'Verify X', known: false, paths: [] },
     ])
     expect(reportProblems(withHeader(1), () => true, { explain: explain(['Fewer situations', 'Verify X']) }).join()).toContain('"Verify X"')
   })
@@ -203,8 +203,20 @@ describe('reportProblems: removed behaviour from explain.md', () => {
   it('refuses a report with gaps but no Blocker or Should fix', () => {
     const clean = withHeader(1, good.replace(/\*\*0 blockers · 1 should fix/, '**0 blockers · 0 should fix').replace(/## Should fix[\s\S]*?(?=^## )/m, ''))
     expect(reportProblems(clean, () => true, { explain: explain(['Fewer situations']) }).join()).toContain('no Blocker or Should fix')
+    const cited = explain(['Fewer situations ([src/retry.ts:4](https://github.com/o/r/blob/' + 'a'.repeat(40) + '/src/retry.ts#L4))'])
+    // Only a refuted finding on a file the gap cites accounts for the gap.
+    expect(reportProblems(clean, () => true, { explain: cited, disputedPaths: ['src/retry.ts'] })).toEqual([])
+    expect(reportProblems(clean, () => true, { explain: cited, disputedPaths: ['src/other.ts'] }).join()).toContain('no Blocker or Should fix')
+    // The rendered Markdown isn't evidence of a dispute.
     const disputed = clean + '\n## Also noted\n- Should fix [H]: **Disputed** · Retry is still supported.\n'
-    expect(reportProblems(disputed, () => true, { explain: explain(['Fewer situations']) })).toEqual([])
+    expect(reportProblems(disputed, () => true, { explain: cited }).join()).toContain('no Blocker or Should fix')
+    // Two gaps need two refuted findings.
+    const noGaps = good.replace(/\*\*0 blockers · 1 should fix/, '**0 blockers · 0 should fix').replace(/## Should fix[\s\S]*?(?=^## )/m, '')
+    const two = explain(['Fewer situations ([src/retry.ts:4](https://x/blob/b/src/retry.ts#L4))', 'Dropped, not explained [src/retry.ts:9]'])
+    const gapProblem = (paths: string[]) =>
+      reportProblems(withHeader(2, noGaps), () => true, { explain: two, disputedPaths: paths }).some((p) => p.includes('no Blocker or Should fix'))
+    expect(gapProblem(['src/retry.ts'])).toBe(true)
+    expect(gapProblem(['src/retry.ts', 'src/retry.ts'])).toBe(false)
   })
 
   it('needs nothing when explain.md has no removed behaviour, or is gone', () => {

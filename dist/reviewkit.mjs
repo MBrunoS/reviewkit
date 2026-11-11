@@ -1156,6 +1156,91 @@ var init_review_rules = __esm({
   }
 });
 
+// scripts/review/verification.ts
+import { createHash as createHash3 } from "node:crypto";
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
+import { join as join4 } from "node:path";
+function modelName(model) {
+  const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
+  const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1];
+  return family ?? name.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");
+}
+function knownSourceModels(models) {
+  return Array.isArray(models) && models.length > 0 && models.every(knownModel);
+}
+function verificationCandidate(run2, finding, details) {
+  const { sourceModels, what } = details ?? {};
+  if (finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
+  const fingerprint = createHash3("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, sourceModels])).digest("hex");
+  return { ...finding, what, sourceModels, fingerprint };
+}
+function independent(model, candidate) {
+  return candidate.sourceModels.every((source) => modelName(source) !== modelName(model));
+}
+function selectVerificationBatch(models, candidates) {
+  let batch = { model: null, candidates: [] };
+  for (const model of models) {
+    if (!knownModel(model)) continue;
+    const eligible = candidates.filter((candidate) => independent(model, candidate));
+    if (eligible.length > batch.candidates.length) batch = { model, candidates: eligible };
+  }
+  return batch;
+}
+function verificationExclusions(claims, candidates, model) {
+  return {
+    unknownAttribution: claims - candidates.length,
+    ...model === void 0 ? {} : {
+      modelOverlap: model === null ? candidates.length : candidates.filter((candidate) => !independent(model, candidate)).length
+    }
+  };
+}
+function readVerification(ws, candidates) {
+  const file = join4(ws, "verification.json");
+  const decisions = /* @__PURE__ */ new Map();
+  let stale = 0;
+  if (!existsSync4(file)) return { model: void 0, decisions, stale };
+  let input;
+  try {
+    input = JSON.parse(readFileSync4(file, "utf8"));
+  } catch (error) {
+    throw new Error(`verification.json: ${error.message}`);
+  }
+  if (input?.model === null && Array.isArray(input.decisions) && input.decisions.length === 0) return { model: null, decisions, stale };
+  if (!knownModel(input?.model) || !Array.isArray(input.decisions)) {
+    throw new Error("verification.json needs a model name and a decisions array, or a null model with no decisions");
+  }
+  const model = input.model.trim();
+  const pending = new Map(candidates.map((finding) => [finding.findingId, finding]));
+  const seen = /* @__PURE__ */ new Set();
+  for (const decision of input.decisions) {
+    const { findingId, fingerprint, outcome, reason } = decision ?? {};
+    if (typeof findingId !== "string" || !findingId.trim() || typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint) || !["confirmed", "disputed"].includes(outcome) || typeof reason !== "string" || !reason.trim()) {
+      throw new Error("verification.json decisions need a finding ID, fingerprint, outcome and reason");
+    }
+    if (seen.has(findingId)) throw new Error(`verification.json repeats finding ${findingId}`);
+    seen.add(findingId);
+    const candidate = pending.get(findingId);
+    if (candidate?.fingerprint !== fingerprint) {
+      stale++;
+      continue;
+    }
+    if (!independent(model, candidate)) {
+      throw new Error(`finding ${findingId}: the verifier model must differ from the source models`);
+    }
+    decisions.set(findingId, { model, outcome, reason: reason.trim() });
+  }
+  return { model, decisions, stale };
+}
+var PLACEHOLDER_MODELS, knownModel, isVerificationClaim;
+var init_verification = __esm({
+  "scripts/review/verification.ts"() {
+    "use strict";
+    PLACEHOLDER_MODELS = ["inherit", "unknown"];
+    knownModel = (model) => typeof model === "string" && Boolean(model.trim()) && !PLACEHOLDER_MODELS.includes(modelName(model));
+    isVerificationClaim = (category, evidenceKind) => category === "Should fix" && (evidenceKind ?? "claim") === "claim";
+  }
+});
+
 // scripts/review/settings.ts
 var settings_exports = {};
 __export(settings_exports, {
@@ -1170,18 +1255,18 @@ __export(settings_exports, {
   setupSettings: () => setupSettings,
   verificationModels: () => verificationModels
 });
-import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync3, mkdtempSync, readFileSync as readFileSync4, realpathSync as realpathSync2, renameSync, rmSync as rmSync2, statSync as statSync2, writeFileSync } from "node:fs";
+import { chmodSync, existsSync as existsSync5, linkSync, mkdirSync as mkdirSync3, mkdtempSync, readFileSync as readFileSync5, realpathSync as realpathSync2, renameSync, rmSync as rmSync2, statSync as statSync2, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname as dirname3, join as join4 } from "node:path";
+import { dirname as dirname3, join as join5 } from "node:path";
 import { execFileSync as execFileSync4 } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 function verificationModels(settings, host) {
   const { verify, nearby, explain, explainDeep } = settings.models[host];
-  return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter((model) => model.trim().toLowerCase() !== "inherit");
+  return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter(knownModel);
 }
 function configDir(env = process.env) {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
-  return join4(env.XDG_CONFIG_HOME || join4(env.HOME || homedir(), ".config"), "reviewkit");
+  return join5(env.XDG_CONFIG_HOME || join5(env.HOME || homedir(), ".config"), "reviewkit");
 }
 function mergeSettings(partial, strict = true) {
   if (!isObject(partial)) throw new Error("settings must be an object");
@@ -1202,7 +1287,7 @@ function mergeSettings(partial, strict = true) {
         continue;
       }
       for (const [role, model] of Object.entries(roles)) {
-        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" || model.trim().toLowerCase() !== "inherit")) {
+        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" || knownModel(model))) {
           settings.models[host][role] = model;
         } else if (strict) throw new Error(`invalid model: ${host}.${role}`);
       }
@@ -1212,8 +1297,8 @@ function mergeSettings(partial, strict = true) {
 }
 function loadSettings(env = process.env) {
   const file = settingsPath(env);
-  if (!existsSync4(file)) return DEFAULT_SETTINGS;
-  const contents = readFileSync4(file, "utf8");
+  if (!existsSync5(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync5(file, "utf8");
   let parsed;
   try {
     parsed = JSON.parse(contents);
@@ -1227,8 +1312,8 @@ function saveSettings(file, settings, replace) {
   const target = replace ? realpathSync2(file) : file;
   const mode = replace ? statSync2(target).mode & 511 : 384;
   mkdirSync3(dirname3(target), { recursive: true });
-  const temp = mkdtempSync(join4(dirname3(target), ".settings-"));
-  const draft = join4(temp, "settings.json");
+  const temp = mkdtempSync(join5(dirname3(target), ".settings-"));
+  const draft = join5(temp, "settings.json");
   try {
     writeFileSync(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
     chmodSync(draft, mode);
@@ -1236,7 +1321,7 @@ function saveSettings(file, settings, replace) {
     else linkSync(draft, target);
     return true;
   } catch (error) {
-    if (!replace && error.code === "EEXIST" && existsSync4(file)) return false;
+    if (!replace && error.code === "EEXIST" && existsSync5(file)) return false;
     throw error;
   } finally {
     rmSync2(temp, { recursive: true, force: true });
@@ -1244,7 +1329,7 @@ function saveSettings(file, settings, replace) {
 }
 function setupSettings(env = process.env, { settings, dryRun = false } = {}) {
   const file = settingsPath(env);
-  if (!existsSync4(file)) {
+  if (!existsSync5(file)) {
     if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
   }
   const current = loadSettings(env);
@@ -1276,7 +1361,7 @@ function effectiveStages(settings, projectRunsApp2) {
 function main2({ positionals, values }) {
   if (positionals.length) {
     if (positionals.join(" ") !== "set" || !values.json) usageError("usage: reviewkit settings [set --json] (patch on stdin)");
-    const patch = JSON.parse(readFileSync4(0, "utf8"));
+    const patch = JSON.parse(readFileSync5(0, "utf8"));
     mergeSettings(patch);
     const current = loadSettings();
     const next2 = mergeSettings({
@@ -1302,6 +1387,7 @@ var init_settings = __esm({
     "use strict";
     init_args();
     init_config();
+    init_verification();
     DEFAULT_SETTINGS = {
       subagents: true,
       models: {
@@ -1310,7 +1396,7 @@ var init_settings = __esm({
       },
       stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true }
     };
-    settingsPath = (env = process.env) => join4(configDir(env), "settings.json");
+    settingsPath = (env = process.env) => join5(configDir(env), "settings.json");
     isObject = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
   }
 });
@@ -1321,8 +1407,8 @@ __export(run_start_exports, {
   main: () => main3
 });
 import { execFileSync as execFileSync5, spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync5, mkdirSync as mkdirSync4, readFileSync as readFileSync5, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join5 } from "node:path";
+import { existsSync as existsSync6, mkdirSync as mkdirSync4, readFileSync as readFileSync6, writeFileSync as writeFileSync2 } from "node:fs";
+import { join as join6 } from "node:path";
 function main3({ positionals, values }) {
   const [sub, pr] = positionals;
   const quick = values.quick === true;
@@ -1389,8 +1475,8 @@ function main3({ positionals, values }) {
   const routingDiff = routedPaths.length ? diff(["--find-renames", "--ignore-all-space", "--unified=0", base, head, "--", ...routedPaths]) : "";
   const places = routingDiff.split(/^diff --git /m).slice(1).reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0);
   const localFile = (file) => {
-    const path = join5(root, file);
-    return existsSync5(path) ? readFileSync5(path, "utf8") : "";
+    const path = join6(root, file);
+    return existsSync6(path) ? readFileSync6(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -1466,7 +1552,7 @@ ${issue.body || "_(no body)_"}`
     process.exit(1);
   }
   const run2 = started.started;
-  const outDir = join5(root, run2.workspace);
+  const outDir = join6(root, run2.workspace);
   try {
     mkdirSync4(outDir, { recursive: true });
     writeWorkspace();
@@ -1475,8 +1561,8 @@ ${issue.body || "_(no body)_"}`
     throw error;
   }
   function writeWorkspace() {
-    writeFileSync2(join5(outDir, "source.diff"), sourceDiff + "\n");
-    writeFileSync2(join5(outDir, "tests.diff"), testsDiff + "\n");
+    writeFileSync2(join6(outDir, "source.diff"), sourceDiff + "\n");
+    writeFileSync2(join6(outDir, "tests.diff"), testsDiff + "\n");
     const trivialTicked = !scope?.outsidePaths.length && !incremental && !quick && depth.level !== "deep" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
     const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
@@ -1487,7 +1573,7 @@ ${issue.body || "_(no body)_"}`
 > **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}. The PR has no template Mobile section, so platform testing is **unknown**: look for device evidence in the description.` : `
 > **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}; author ticked ${[ticked.ios && "iOS", ticked.android && "Android"].filter(Boolean).join(" + ") || "nothing"}` + (missing.length ? `. **Not run on: ${missing.join(", ")}.**` : ".");
     writeFileSync2(
-      join5(outDir, "intent.md"),
+      join6(outDir, "intent.md"),
       [
         `# PR #${view.number}: ${view.title}`,
         `${view.url} \u2014 by @${view.author.login}${view.isDraft ? " (draft)" : ""}`,
@@ -1503,7 +1589,7 @@ ${issue.body || "_(no body)_"}`
     );
     const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
     writeFileSync2(
-      join5(outDir, "files.md"),
+      join6(outDir, "files.md"),
       [
         `# Changed files \u2014 PR #${pr}`,
         `
@@ -1533,9 +1619,9 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
       cfg.signals.map((rule) => rule.title)
     );
     for (const error of rules.errors) console.warn(`warning: review rule ${error}`);
-    writeFileSync2(join5(outDir, "project.md"), rules.notes);
+    writeFileSync2(join6(outDir, "project.md"), rules.notes);
     const orgMisses = localFile(ORG_MISSES_PATH);
-    if (orgMisses.trim()) writeFileSync2(join5(outDir, "org-misses.md"), orgMisses);
+    if (orgMisses.trim()) writeFileSync2(join6(outDir, "org-misses.md"), orgMisses);
     const removed = removedBlocks(parsedSource);
     const callersOf = (name, definedIn) => {
       if (name.length < 4) return [];
@@ -1548,7 +1634,7 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
     const symbols = signals.changedSymbols.map((s) => ({ ...s, callers: callersOf(s.name, s.path) }));
     const bullets = (xs) => xs.length ? xs.map((x) => `- ${x}`).join("\n") : "_none_";
     writeFileSync2(
-      join5(outDir, "callers.md"),
+      join6(outDir, "callers.md"),
       [
         "# Caller candidates at the PR head",
         "Text matches in source files only. Check whether each match is a call.",
@@ -1560,7 +1646,7 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
       ].join("\n") + "\n"
     );
     writeFileSync2(
-      join5(outDir, "signals.md"),
+      join6(outDir, "signals.md"),
       [
         `# Signals from the diff: PR #${pr}`,
         'Pulled by regex from source.diff. A miss means "no signal", not "proven absent".',
@@ -1608,10 +1694,10 @@ ${shown}${more}`;
       ].join("\n") + "\n"
     );
     writeFileSync2(
-      join5(outDir, "meta.json"),
+      join6(outDir, "meta.json"),
       JSON.stringify({ run: run2.id, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== "none" && preTemplate } }, null, 2) + "\n"
     );
-    writeFileSync2(join5(outDir, "report-prose.json"), "{}\n");
+    writeFileSync2(join6(outDir, "report-prose.json"), "{}\n");
     recordArtifacts(db, run2, [
       "report-prose.json",
       "meta.json",
@@ -1686,11 +1772,11 @@ var init_run_context = __esm({
 });
 
 // scripts/review/stage-spec.ts
-import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
-import { join as join6 } from "node:path";
+import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
+import { join as join7 } from "node:path";
 function emptyLeadSection(path, heading, optional = false) {
-  if (!existsSync6(path)) return false;
-  const lines = readFileSync6(path, "utf8").split(/\r?\n/);
+  if (!existsSync7(path)) return false;
+  const lines = readFileSync7(path, "utf8").split(/\r?\n/);
   const label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
   const matches = lines.flatMap((line, index2) => {
     const value2 = label(line);
@@ -1708,7 +1794,7 @@ function emptyLeadSection(path, heading, optional = false) {
 }
 function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidate = false, previous, noNearbyLeads = false) {
   if (!["quick", "standard", "deep"].includes(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
-  const workspace = join6(run2.root, run2.workspace);
+  const workspace = join7(run2.root, run2.workspace);
   const background = !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
   const role = stage === "nearby" ? "nearby" : run2.level === "deep" ? "explainDeep" : "explain";
   return {
@@ -1733,11 +1819,11 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
         ...host === "codex" ? { reasoningEffort: "low" } : {}
       }
     } : {},
-    skillPath: join6(root, "skills", SKILLS[stage], "SKILL.md"),
-    cli: join6(root, "bin", "reviewkit"),
-    inputs: INPUTS[stage].map((file) => join6(workspace, file)),
+    skillPath: join7(root, "skills", SKILLS[stage], "SKILL.md"),
+    cli: join7(root, "bin", "reviewkit"),
+    inputs: INPUTS[stage].map((file) => join7(workspace, file)),
     previousRun: run2.previous,
-    previousWorkspace: previous ? join6(previous.root, previous.workspace) : null,
+    previousWorkspace: previous ? join7(previous.root, previous.workspace) : null,
     output: {
       files: [...OUTPUT[stage] ? [OUTPUT[stage]] : [], ...stage === "report" ? ["review.json", "report-prose.json"] : [], ...stage === "nearby" ? ["issues/*.md (only proven leads)"] : [], ...stage === "handoff" ? ["checklist.md (only when accepted)"] : []],
       reply: background ? "One line: artifact path and finding counts. Do not paste the file." : "Follow the stage skill, including any reviewer hand-off."
@@ -1766,17 +1852,17 @@ function spec({ positionals, values }) {
     const stages = stagesOf(db, id);
     const why = refusal(run2.state, stages, "begin", name);
     if (why) throw new Error(`reviewkit stage spec refused: ${why}`);
-    const metaPath = join6(run2.root, run2.workspace, "meta.json");
-    const meta = JSON.parse(readFileSync6(metaPath, "utf8"));
+    const metaPath = join7(run2.root, run2.workspace, "meta.json");
+    const meta = JSON.parse(readFileSync7(metaPath, "utf8"));
     if (meta.run !== id || meta.head !== run2.head || meta.base !== run2.base) throw new Error("run workspace metadata does not match its recorded run/base/head");
     if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Error("run metadata has no valid diffBytes");
-    const intentPath = join6(run2.root, run2.workspace, "intent.md");
-    const trivialCandidate = meta.trivialTicked === true && existsSync6(intentPath) && !readFileSync6(intentPath, "utf8").includes("Marked trivial, but touches runtime code");
+    const intentPath = join7(run2.root, run2.workspace, "intent.md");
+    const trivialCandidate = meta.trivialTicked === true && existsSync7(intentPath) && !readFileSync7(intentPath, "utf8").includes("Marked trivial, but touches runtime code");
     const previous = run2.previous ? getRun(db, run2.previous) : void 0;
-    const workspace = join6(run2.root, run2.workspace);
-    const noNearbyLeads = name === "nearby" && emptyLeadSection(join6(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join6(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join6(workspace, "execute.md"), "Nearby leads", true));
+    const workspace = join7(run2.root, run2.workspace);
+    const noNearbyLeads = name === "nearby" && emptyLeadSection(join7(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join7(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join7(workspace, "execute.md"), "Nearby leads", true));
     const result = stageSpec(run2, name, host, loadSettings(), toolRoot(), meta.diffBytes, trivialCandidate, previous, noNearbyLeads);
-    if (!existsSync6(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`);
+    if (!existsSync7(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`);
     console.log(values.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})
 ${result.skillPath}
 workspace: ${result.workspace}`);
@@ -8958,9 +9044,11 @@ var init_review_schema = __esm({
           properties: {
             checked: { type: "integer", minimum: 0 },
             refuted: { type: "integer", minimum: 0 },
+            model: { type: ["string", "null"], minLength: 1 },
+            notRun: { type: "string", minLength: 1 },
             excluded: {
               type: "object",
-              required: ["unknownAttribution", "modelOverlap"],
+              required: ["unknownAttribution"],
               properties: {
                 unknownAttribution: { type: "integer", minimum: 0 },
                 modelOverlap: { type: "integer", minimum: 0 }
@@ -9168,7 +9256,7 @@ __export(findings_exports, {
   main: () => main4
 });
 import { randomUUID } from "node:crypto";
-import { readFileSync as readFileSync7 } from "node:fs";
+import { readFileSync as readFileSync8 } from "node:fs";
 import { toUSVString } from "node:util";
 function parseFinding(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -9245,7 +9333,7 @@ function main4({ positionals, values }) {
   let input;
   if (!remove) {
     try {
-      input = parseFinding(JSON.parse(readFileSync7(0, "utf8")));
+      input = parseFinding(JSON.parse(readFileSync8(0, "utf8")));
     } catch (error) {
       usageError(`reviewkit finding: ${error.message}`);
     }
@@ -9289,8 +9377,8 @@ __export(check_report_exports, {
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems
 });
-import { existsSync as existsSync7, readFileSync as readFileSync8 } from "node:fs";
-import { join as join7 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync9 } from "node:fs";
+import { join as join8 } from "node:path";
 function pullRequestFromIntent(intent) {
   const [heading, urlLine] = intent.split(/\r?\n/, 2);
   const url = URL.parse(urlLine?.split(/\s+/, 1)[0] ?? "");
@@ -9323,8 +9411,20 @@ function removedBehaviourVerdicts(explain) {
     const cells = row.split("|").slice(1, -1).map((c) => c.trim());
     const cell = cells[cells.length - 1] ?? "";
     const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()));
-    return { verdict: verdict ?? cell, known: Boolean(verdict) };
+    return { verdict: verdict ?? cell, known: Boolean(verdict), paths: rowPaths(row) };
   });
+}
+function rowPaths(row) {
+  const paths = /* @__PURE__ */ new Set();
+  for (const [, path] of row.matchAll(/\/blob\/[^/\s)]+\/([^#\s)]+)/g)) {
+    try {
+      paths.add(decodeURIComponent(path));
+    } catch {
+      paths.add(path);
+    }
+  }
+  for (const [, path] of row.matchAll(/\[([^\]\s]+?):[1-9]\d*(?:-[1-9]\d*)?\]/g)) paths.add(path);
+  return [...paths];
 }
 function reportProblems(report, draftExists = () => true, opts = {}) {
   const problems = [];
@@ -9344,9 +9444,15 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`);
     }
     const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report);
-    const alsoNoted = /^## Also noted\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(report)?.[1];
-    const hasDispute = /^- (?:Should fix|Blocker) \[[HML]\]: \*\*Disputed\*\*/m.test(alsoNoted ?? "");
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && !hasDispute) {
+    const unrefuted = rows.filter((r) => isGap(r.verdict));
+    const remaining = [...opts.disputedPaths ?? []];
+    const uncovered = unrefuted.filter((row) => {
+      const match = remaining.findIndex((path) => row.paths.includes(path));
+      if (match < 0) return true;
+      remaining.splice(match, 1);
+      return false;
+    });
+    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && uncovered.length) {
       problems.push(
         `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`
       );
@@ -9407,13 +9513,22 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   }
   return problems;
 }
+function recordedDisputes(ws) {
+  try {
+    const { findings } = JSON.parse(readFileSync9(join8(ws, "review.json"), "utf8"));
+    return findings.filter((f) => typeof f.path === "string" && f.verification?.outcome === "disputed").map((f) => f.path);
+  } catch {
+    return [];
+  }
+}
 function markdownProblems(ws, report, opts) {
   if (opts.final && isTrivialReport(report)) return [];
-  const explainFile = join7(ws, "explain.md");
-  return reportProblems(report, (name) => existsSync7(join7(ws, "issues", name)), {
+  const explainFile = join8(ws, "explain.md");
+  return reportProblems(report, (name) => existsSync8(join8(ws, "issues", name)), {
     ...opts,
+    disputedPaths: opts.disputedPaths ?? recordedDisputes(ws),
     // explain.md may be deleted by the trim, after the check has already run.
-    explain: existsSync7(explainFile) ? readFileSync8(explainFile, "utf8") : void 0
+    explain: existsSync8(explainFile) ? readFileSync9(explainFile, "utf8") : void 0
   });
 }
 function main5({ positionals, values }) {
@@ -9422,16 +9537,16 @@ function main5({ positionals, values }) {
     process.exit(2);
   }
   const { run: run2 } = openRun(positionals[0]);
-  const ws = join7(run2.root, run2.workspace);
-  const file = join7(ws, "report.md");
-  if (!existsSync7(file)) {
+  const ws = join8(run2.root, run2.workspace);
+  const file = join8(ws, "report.md");
+  if (!existsSync8(file)) {
     console.error(`no report at ${file}`);
     process.exit(2);
   }
-  const report = readFileSync8(file, "utf8");
-  const intentFile = join7(ws, "intent.md");
-  const exportFile = join7(ws, "review.json");
-  const origin = existsSync7(intentFile) ? pullRequestFromIntent(readFileSync8(intentFile, "utf8"))?.origin : existsSync7(exportFile) ? JSON.parse(readFileSync8(exportFile, "utf8")).subject?.origin : void 0;
+  const report = readFileSync9(file, "utf8");
+  const intentFile = join8(ws, "intent.md");
+  const exportFile = join8(ws, "review.json");
+  const origin = existsSync8(intentFile) ? pullRequestFromIntent(readFileSync9(intentFile, "utf8"))?.origin : existsSync8(exportFile) ? JSON.parse(readFileSync9(exportFile, "utf8")).subject?.origin : void 0;
   const problems = values.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values.final === true, origin });
   if (problems.length) {
     console.error(`report.md is incomplete:
@@ -9453,82 +9568,6 @@ var init_check_report = __esm({
     REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
     isGap = (v) => v === "Fewer situations" || v === "Dropped, not explained";
     isTrivialReport = (report) => /^Trivial: [^\r\n]+$/.test(report.trim());
-  }
-});
-
-// scripts/review/verification.ts
-import { createHash as createHash3 } from "node:crypto";
-import { existsSync as existsSync8, readFileSync as readFileSync9 } from "node:fs";
-import { join as join8 } from "node:path";
-function modelName(model) {
-  const name = model.trim().toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, "");
-  return /^(?:claude-)?(haiku|sonnet|opus)(?:-|$)/.exec(name)?.[1] ?? name;
-}
-function knownSourceModels(models) {
-  return Array.isArray(models) && models.length > 0 && models.every(knownModel);
-}
-function verificationCandidate(run2, finding, details) {
-  const { sourceModels, what } = details ?? {};
-  if (finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
-  const fingerprint = createHash3("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
-  return { ...finding, what, sourceModels, fingerprint };
-}
-function independent(model, candidate) {
-  return candidate.sourceModels.every((source) => modelName(source) !== modelName(model));
-}
-function selectVerificationBatch(models, candidates) {
-  let batch = { model: null, candidates: [] };
-  for (const model of models) {
-    if (!knownModel(model)) continue;
-    const eligible = candidates.filter((candidate) => independent(model, candidate));
-    if (eligible.length > batch.candidates.length) batch = { model, candidates: eligible };
-  }
-  return batch;
-}
-function verificationExclusions(claims, candidates, model) {
-  return {
-    unknownAttribution: claims - candidates.length,
-    modelOverlap: model === null ? candidates.length : candidates.filter((candidate) => !independent(model, candidate)).length
-  };
-}
-function readVerification(ws, candidates) {
-  const file = join8(ws, "verification.json");
-  const decisions = /* @__PURE__ */ new Map();
-  if (!existsSync8(file)) return { model: void 0, decisions };
-  let input;
-  try {
-    input = JSON.parse(readFileSync9(file, "utf8"));
-  } catch (error) {
-    throw new Error(`verification.json: ${error.message}`);
-  }
-  if (input?.model === null && Array.isArray(input.decisions) && input.decisions.length === 0) return { model: null, decisions };
-  if (!knownModel(input?.model) || !Array.isArray(input.decisions)) {
-    throw new Error("verification.json needs a model name and a decisions array, or a null model with no decisions");
-  }
-  const model = input.model.trim();
-  const pending = new Map(candidates.map((finding) => [finding.findingId, finding]));
-  const seen = /* @__PURE__ */ new Set();
-  for (const decision of input.decisions) {
-    const { findingId, fingerprint, outcome, reason } = decision ?? {};
-    if (typeof findingId !== "string" || !findingId.trim() || typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint) || !["confirmed", "disputed"].includes(outcome) || typeof reason !== "string" || !reason.trim()) {
-      throw new Error("verification.json decisions need a finding ID, fingerprint, outcome and reason");
-    }
-    if (seen.has(findingId)) throw new Error(`verification.json repeats finding ${findingId}`);
-    seen.add(findingId);
-    const candidate = pending.get(findingId);
-    if (candidate?.fingerprint !== fingerprint) continue;
-    if (!independent(model, candidate)) {
-      throw new Error(`finding ${findingId}: the verifier model must differ from the source models`);
-    }
-    decisions.set(findingId, { model, outcome, reason: reason.trim() });
-  }
-  return { model, decisions };
-}
-var knownModel;
-var init_verification = __esm({
-  "scripts/review/verification.ts"() {
-    "use strict";
-    knownModel = (model) => typeof model === "string" && Boolean(model.trim()) && !["inherit", "unknown"].includes(modelName(model));
   }
 });
 
@@ -9565,16 +9604,23 @@ function reviewProblems(input) {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push("finding ids must be unique");
   if (input.specVersion === "0.3" && input.verification) {
+    const { model, notRun, excluded } = input.verification;
     const checked = findings.filter((f) => "path" in f && f.verification);
     const refuted = checked.filter((f) => "path" in f && f.verification?.outcome === "disputed");
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
       problems.push("verification counts do not agree with findings");
     }
-    const { excluded } = input.verification;
+    if (model === void 0 === (notRun === void 0) && (model !== void 0 || checked.length > 0)) {
+      problems.push("verification needs either the verifier model or the reason it did not run");
+    }
+    if (model === void 0 || model === null ? checked.length > 0 : checked.some((f) => "path" in f && modelName(f.verification.model) !== modelName(model))) {
+      problems.push("finding verifications must come from the recorded verifier model");
+    }
     if (excluded) {
-      const claims = findings.filter((f) => "path" in f && f.category === "Should fix" && f.evidence.kind === "claim");
-      const unknown = claims.filter((f) => !knownSourceModels(f.sourceModels)).length;
-      if (excluded.unknownAttribution !== unknown || excluded.modelOverlap > claims.length - unknown - checked.length) {
+      const claims = findings.filter((f) => "path" in f && isVerificationClaim(f.category, f.evidence.kind));
+      const known = claims.filter((f) => knownSourceModels(f.sourceModels));
+      const overlap = model === void 0 ? void 0 : model === null ? known.length : known.filter((f) => !independent(model, f)).length;
+      if (excluded.unknownAttribution !== claims.length - known.length || excluded.modelOverlap !== overlap) {
         problems.push("verification exclusions do not agree with findings");
       }
     }
@@ -10307,8 +10353,9 @@ function publish(ws, report, review) {
 }
 function main9({ positionals, values }) {
   const host = values.host;
-  if (positionals.length !== 1 || values.final && values["verification-input"] || host !== void 0 && (!values["verification-input"] || host !== "claude" && host !== "codex")) {
-    usageError("usage: reviewkit report <run> [--final|--verification-input [--host claude|codex]]");
+  const validHost = host === "claude" || host === "codex";
+  if (positionals.length !== 1 || values.final && values["verification-input"] || (values["verification-input"] ? !validHost : host !== void 0)) {
+    usageError("usage: reviewkit report <run> [--final|--verification-input --host claude|codex]");
   }
   const [id] = positionals;
   const { db } = openRun(id);
@@ -10322,7 +10369,7 @@ function main9({ positionals, values }) {
       const reportFile = join12(ws, "report.md");
       if (values.final && existsSync12(reportFile) && !hasStructuredReview(db, run2)) {
         const report2 = readFileSync12(reportFile, "utf8");
-        const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin });
+        const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, disputedPaths: [] });
         if (issues2.length) throw new Error(issues2.join("\n"));
         return "validated legacy report.md";
       }
@@ -10331,29 +10378,27 @@ function main9({ positionals, values }) {
       const title = heading.replace(/^# PR #\d+: /, "");
       const prose = readProse(ws);
       const findings = findingsOf(db, id);
-      const claims = findings.filter((finding) => finding.category === "Should fix" && (prose.details?.[finding.findingId]?.evidenceKind ?? "claim") === "claim");
+      const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind));
       const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
+      const verifyStage = prose.trivial ? void 0 : effectiveStages(loadSettings(), false).verifyFindings;
       if (values["verification-input"]) {
-        const settings = prose.trivial ? void 0 : loadSettings();
-        if (!settings || !effectiveStages(settings, false).verifyFindings.run) {
-          return JSON.stringify(host ? { model: null, candidates: [] } : []);
-        }
-        const batch = host ? selectVerificationBatch(verificationModels(settings, host), candidates) : void 0;
-        const selected = batch?.candidates ?? candidates;
-        const citations = checkCitations(run2.root, run2.head, selected);
-        const cited = selected.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) }));
-        return JSON.stringify(batch ? {
+        if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] });
+        const batch = selectVerificationBatch(verificationModels(loadSettings(), host), candidates);
+        const citations = checkCitations(run2.root, run2.head, batch.candidates);
+        return JSON.stringify({
           model: batch.model,
-          candidates: cited,
+          candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
           excluded: verificationExclusions(claims.length, candidates, batch.model)
-        } : cited);
+        });
       }
       const recorded = prose.trivial ? void 0 : readVerification(ws, candidates);
       const decisions = recorded?.decisions;
       const checked = decisions?.size ?? 0;
       const refuted = [...decisions?.values() ?? []].filter((decision) => decision.outcome === "disputed").length;
-      const excluded = recorded?.model === void 0 ? void 0 : verificationExclusions(claims.length, candidates, recorded.model);
-      const hasExclusions = excluded && (excluded.unknownAttribution > 0 || excluded.modelOverlap > 0);
+      const ran = recorded !== void 0 && recorded.model !== void 0;
+      const notRun = ran || !claims.length ? void 0 : verifyStage && !verifyStage.run ? verifyStage.reason ?? "off" : "no verifier result was recorded";
+      const excluded = ran || notRun && verifyStage?.run ? verificationExclusions(claims.length, candidates, recorded?.model) : void 0;
+      const hasExclusions = excluded !== void 0 && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0);
       const drift = scopeFinding(run2.scope, repository, run2.pr, origin);
       const exportedFindings = findings.map(({ evidence, ...f }) => {
         const details = prose.details?.[f.findingId];
@@ -10383,7 +10428,13 @@ function main9({ positionals, values }) {
         },
         verdict: { ...verdictOf(exportedFindings), producedBy: { tool: "reviewkit", version: package_default.version, models: prose.models } },
         findings: exportedFindings,
-        verification: { checked, refuted, ...hasExclusions ? { excluded } : {} },
+        verification: {
+          checked,
+          refuted,
+          ...ran ? { model: recorded.model } : {},
+          ...notRun ? { notRun } : {},
+          ...hasExclusions ? { excluded } : {}
+        },
         provenance: prose.provenance ?? {},
         ...run2.scope ? { scope: run2.scope } : {}
       };
@@ -10399,15 +10450,22 @@ function main9({ positionals, values }) {
         run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
         skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? "")})`).join(", ")}` : "",
-        `Independent verification: ${checked} checked, ${refuted} refuted`,
-        hasExclusions ? `Excluded from verification: ${excluded.unknownAttribution} with unknown producer attribution, ${excluded.modelOverlap} with model overlap` : ""
+        ran ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `Independent verification: not run (${plain(notRun)})` : "",
+        hasExclusions ? `Excluded from verification: ${[
+          `${excluded.unknownAttribution} with unknown producer attribution`,
+          ...excluded.modelOverlap === void 0 ? [] : [`${excluded.modelOverlap} with model overlap`]
+        ].join(", ")}` : ""
       ];
       const report = render(review, title, prose, stageNotes, run2.scope === null);
-      const issues = prose.trivial ? [] : markdownProblems(ws, report, { final: values.final === true, origin });
+      const issues = prose.trivial ? [] : markdownProblems(ws, report, {
+        final: values.final === true,
+        origin,
+        disputedPaths: findings.filter((f) => decisions?.get(f.findingId)?.outcome === "disputed").map((f) => f.path)
+      });
       if (issues.length) throw new Error(issues.join("\n"));
       publish(ws, report, review);
       recordArtifacts(db, run2, ["report.md", "review.json"]);
-      return "rendered report.md and review.json";
+      return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
     });
     console.log(message);
   } catch (error) {

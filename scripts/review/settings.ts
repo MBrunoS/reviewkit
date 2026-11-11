@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
+import { knownModel } from './verification'
 
 export type Host = 'claude' | 'codex'
 export type ModelRole = 'explain' | 'explainDeep' | 'nearby' | 'verify'
@@ -51,7 +52,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
 
 export function verificationModels(settings: UserSettings, host: Host): string[] {
   const { verify, nearby, explain, explainDeep } = settings.models[host]
-  return [...new Set([verify, nearby, explain, explainDeep])].filter((model) => model.trim().toLowerCase() !== 'inherit')
+  return [...new Set([verify, nearby, explain, explainDeep])].filter(knownModel)
 }
 
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -89,7 +90,7 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
       }
       for (const [role, model] of Object.entries(roles)) {
         if (Object.hasOwn(settings.models[host], role) && typeof model === 'string' && model.trim() &&
-            (role !== 'verify' || model.trim().toLowerCase() !== 'inherit')) {
+            (role !== 'verify' || knownModel(model))) {
           settings.models[host][role as ModelRole] = model
         } else if (strict) throw new Error(`invalid model: ${host}.${role}`)
       }

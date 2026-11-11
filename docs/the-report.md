@@ -19,8 +19,8 @@ Independent verification: 2 checked, 1 refuted
 - **Intent** is how clear the PR's description and linked issue were. A vague intent gives a vague plan, and the report says so.
 - **Plan, Tests, Executed and Not run here** count what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
 - **Removed behaviour** counts removed behaviour that nothing fully replaces. Each one is also a finding.
-- **Independent verification** counts claims the verifier confirmed or refuted. A refuted claim stays visible under **Also noted** as disputed and is excluded from the verdict.
-- **Excluded from verification** counts claims skipped because a producer was unknown or because the selected verifier was also a producer. When every configured model overlaps with the claim's producers, it counts under model overlap as well. Claims sent to the verifier without a decision remain active.
+- **Independent verification** counts claims the verifier confirmed or refuted. A refuted claim stays visible under **Also noted** as disputed and is excluded from the verdict. When the verifier never ran, the line says `not run` and why: verification is off in settings, subagents are off, or no verifier result was recorded. It is left out when there were no claims to verify.
+- **Excluded from verification** counts claims skipped because a producer was unknown or because the selected verifier was also a producer. When every configured model overlaps with the claim's producers, it counts under model overlap as well. Model overlap is only counted once a verifier was selected. Claims sent to the verifier without a decision remain active.
 - **Skipped** lists stages that didn't run, and why. The line only appears when a stage was skipped.
 
 ## Finding categories
@@ -71,7 +71,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 
 `reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Phase B updates the findings and prose, then reruns the renderer with `--final`. Both files survive trim. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
 
-`reviewkit report <run> --verification-input --host <claude|codex>` selects one independent model and prints its candidates with their cited code and a fingerprint for the exact claim and reviewed commits. Only Should fix findings with claim evidence are eligible. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Settings control whether a new batch is selected. Draft and final rendering apply each saved decision while its matching finding still has claim evidence. The decision and reason survive in `review.json`.
+`reviewkit report <run> --verification-input --host <claude|codex>` (the host is required) selects one independent model and prints its candidates with their cited code and a fingerprint for the exact claim and reviewed commits. Only Should fix findings with claim evidence are eligible. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Settings control whether a new batch is selected. Draft and final rendering apply each saved decision while its matching finding still has claim evidence. Rewording a finding's prose keeps the decision; changing the recorded finding (rule, evidence, location, category, risk or producers) drops it, and the renderer says how many saved decisions it ignored. The decision and reason survive in `review.json`.
 
 ## How the report is checked
 

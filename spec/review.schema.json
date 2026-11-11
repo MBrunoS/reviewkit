@@ -229,9 +229,11 @@
       "properties": {
         "checked": { "type": "integer", "minimum": 0 },
         "refuted": { "type": "integer", "minimum": 0 },
+        "model": { "type": ["string", "null"], "minLength": 1 },
+        "notRun": { "type": "string", "minLength": 1 },
         "excluded": {
           "type": "object",
-          "required": ["unknownAttribution", "modelOverlap"],
+          "required": ["unknownAttribution"],
           "properties": {
             "unknownAttribution": { "type": "integer", "minimum": 0 },
             "modelOverlap": { "type": "integer", "minimum": 0 }

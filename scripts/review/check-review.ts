@@ -10,7 +10,7 @@ import { openRun } from './run-context'
 import { GITHUB_ORIGIN } from './check-report'
 import { matchesPath, pathPattern, scopeFinding, type Scope } from './scope'
 import { artifactsOf, sha256, type Db, type Run } from './state'
-import { knownModel, knownSourceModels, modelName, type FindingVerification } from './verification'
+import { independent, isVerificationClaim, knownModel, knownSourceModels, modelName, type FindingVerification } from './verification'
 
 type Evidence =
   | { kind: 'claim' | 'proof'; text: string }
@@ -36,7 +36,14 @@ export interface Review {
   }
   findings: (CodeFinding | ScopeFinding)[]
   provenance: { authorClass?: string; agent?: string; session?: string }
-  verification?: { checked: number; refuted: number; excluded?: { unknownAttribution: number; modelOverlap: number } }
+  verification?: {
+    checked: number
+    refuted: number
+    /** The selected verifier, or null when no configured model was independent. Absent when verification didn't run. */
+    model?: string | null
+    notRun?: string
+    excluded?: { unknownAttribution: number; modelOverlap?: number }
+  }
   scope?: Scope
 }
 
@@ -68,17 +75,25 @@ export function reviewProblems(input: unknown): string[] {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
   if (input.specVersion === '0.3' && input.verification) {
+    const { model, notRun, excluded } = input.verification
     const checked = findings.filter((f) => 'path' in f && f.verification)
     const refuted = checked.filter((f) => 'path' in f && f.verification?.outcome === 'disputed')
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
       problems.push('verification counts do not agree with findings')
     }
-    const { excluded } = input.verification
+    if ((model === undefined) === (notRun === undefined) && (model !== undefined || checked.length > 0)) {
+      problems.push('verification needs either the verifier model or the reason it did not run')
+    }
+    if (model === undefined || model === null ? checked.length > 0
+      : checked.some((f) => 'path' in f && modelName(f.verification!.model) !== modelName(model))) {
+      problems.push('finding verifications must come from the recorded verifier model')
+    }
     if (excluded) {
-      const claims = findings.filter((f): f is CodeFinding =>
-        'path' in f && f.category === 'Should fix' && f.evidence.kind === 'claim')
-      const unknown = claims.filter((f) => !knownSourceModels(f.sourceModels)).length
-      if (excluded.unknownAttribution !== unknown || excluded.modelOverlap > claims.length - unknown - checked.length) {
+      const claims = findings.filter((f): f is CodeFinding => 'path' in f && isVerificationClaim(f.category, f.evidence.kind))
+      const known = claims.filter((f) => knownSourceModels(f.sourceModels)) as (CodeFinding & { sourceModels: string[] })[]
+      const overlap = model === undefined ? undefined
+        : model === null ? known.length : known.filter((f) => !independent(model, f)).length
+      if (excluded.unknownAttribution !== claims.length - known.length || excluded.modelOverlap !== overlap) {
         problems.push('verification exclusions do not agree with findings')
       }
     }
