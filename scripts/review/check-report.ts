@@ -69,7 +69,7 @@ export const REMOVED_VERDICTS = ['Replaced', 'Fewer situations', 'Dropped on pur
  * verdicts are returned as such, so a free-text verdict ("verify X") can't
  * slip a gap past the report.
  */
-export function removedBehaviourVerdicts(explain: string): { verdict: string; known: boolean; paths: string[] }[] {
+export function removedBehaviourVerdicts(explain: string): { verdict: string; known: boolean }[] {
   const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain)
   if (!m) return []
   return m[1]
@@ -80,43 +80,11 @@ export function removedBehaviourVerdicts(explain: string): { verdict: string; kn
       const cells = row.split('|').slice(1, -1).map((c) => c.trim())
       const cell = cells[cells.length - 1] ?? ''
       const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()))
-      return { verdict: verdict ?? cell, known: Boolean(verdict), paths: rowPaths(row) }
+      return { verdict: verdict ?? cell, known: Boolean(verdict) }
     })
 }
 
-/** Files a removed-behaviour row cites, from its blob links and `path:line` labels. */
-function rowPaths(row: string): string[] {
-  const paths = new Set<string>()
-  for (const [, path] of row.matchAll(/\/blob\/[^/\s)]+\/([^#\s)]+)/g)) {
-    try {
-      paths.add(decodeURIComponent(path))
-    } catch {
-      paths.add(path)
-    }
-  }
-  for (const [, path] of row.matchAll(/\[([^\]\s]+?):[1-9]\d*(?:-[1-9]\d*)?\]/g)) paths.add(path)
-  return [...paths]
-}
-
-/**
- * How many gaps can each get their own dispute on a file they cite: a maximum
- * bipartite matching (augmenting paths), so the result doesn't depend on the
- * order of the gaps or the disputes.
- */
-export function maxMatching(gapPaths: string[][], disputedPaths: string[]): number {
-  const owner: (number | undefined)[] = disputedPaths.map(() => undefined)
-  const assign = (gap: number, seen: Set<number>): boolean =>
-    disputedPaths.some((path, dispute) => {
-      if (seen.has(dispute) || !gapPaths[gap].includes(path)) return false
-      seen.add(dispute)
-      if (owner[dispute] !== undefined && !assign(owner[dispute]!, seen)) return false
-      owner[dispute] = gap
-      return true
-    })
-  return gapPaths.filter((_, gap) => assign(gap, new Set())).length
-}
-
-const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not explained'
+export const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not explained'
 
 /**
  * @param draftExists whether `issues/<name>` exists in the PR's workspace —
@@ -126,7 +94,7 @@ const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not exp
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string; origin?: string; disputedPaths?: string[] } = {},
+  opts: { final?: boolean; explain?: string; origin?: string; disputedRows?: number[] } = {},
 ): string[] {
   const problems: string[] = []
   // Removed behaviour the explainer found not fully replaced must reach the
@@ -148,11 +116,13 @@ export function reportProblems(
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`)
     }
     const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report)
-    // A gap whose finding the verifier refuted may leave the verdict. Each
-    // gap needs its own refuted finding on a file the gap row cites: an
-    // unrelated dispute elsewhere doesn't account for it.
-    const covered = maxMatching(rows.filter((r) => isGap(r.verdict)).map((r) => r.paths), opts.disputedPaths ?? [])
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && covered < gaps) {
+    // A gap whose finding the verifier refuted may leave the verdict, but only
+    // when a disputed finding names that row (report-prose.json
+    // `details[ID].removedBehaviour`). Findings on removed code cite a
+    // surviving site, so file paths can't make this link.
+    const refuted = new Set(opts.disputedRows ?? [])
+    const unrefuted = rows.flatMap((r, i) => isGap(r.verdict) && !refuted.has(i + 1) ? [i + 1] : [])
+    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && unrefuted.length) {
       problems.push(
         `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`,
       )
@@ -219,24 +189,36 @@ export function reportProblems(
 
 export const isTrivialReport = (report: string): boolean => /^Trivial: [^\r\n]+$/.test(report.trim())
 
-/** Paths of refuted findings in the structured export; a hand-written report has none. */
-function recordedDisputes(ws: string): string[] {
+/**
+ * Removed-behaviour rows linked by refuted findings: the disputes come from
+ * review.json and the links from report-prose.json. A hand-written report has none.
+ */
+function recordedDisputes(ws: string): number[] {
   try {
     const { findings } = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
-    return findings.filter((f: { path?: unknown; verification?: { outcome?: unknown } }) =>
-      typeof f.path === 'string' && f.verification?.outcome === 'disputed').map((f: { path: string }) => f.path)
+    const { details } = JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8'))
+    return disputedRows(findings.filter((f: { verification?: { outcome?: unknown } }) => f.verification?.outcome === 'disputed')
+      .map((f: { findingId: string }) => f.findingId), details)
   } catch {
     return []
   }
 }
 
-/** `disputedPaths` defaults to review.json, never to text in the report. */
-export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; disputedPaths?: string[] }): string[] {
+/** The removed-behaviour rows the given findings declare they cover. */
+export function disputedRows(findingIds: string[], details: Record<string, { removedBehaviour?: unknown }> | undefined): number[] {
+  return findingIds.flatMap((id) => {
+    const rows = details?.[id]?.removedBehaviour
+    return Array.isArray(rows) ? rows.filter((row): row is number => Number.isInteger(row)) : []
+  })
+}
+
+/** `disputedRows` defaults to the recorded disputes, never to text in the report. */
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; disputedRows?: number[] }): string[] {
   if (opts.final && isTrivialReport(report)) return []
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
     ...opts,
-    disputedPaths: opts.disputedPaths ?? recordedDisputes(ws),
+    disputedRows: opts.disputedRows ?? recordedDisputes(ws),
     // explain.md may be deleted by the trim, after the check has already run.
     explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
   })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { maxMatching, removedBehaviourVerdicts, reportProblems } from '../../../scripts/review/check-report'
+import { disputedRows, removedBehaviourVerdicts, reportProblems } from '../../../scripts/review/check-report'
 
 const where = `[packages/server/src/lib/storage/order-storage.ts:998](https://github.com/acme/app/blob/${'a'.repeat(40)}/packages/server/src/lib/storage/order-storage.ts#L998)`
 
@@ -186,9 +186,9 @@ describe('reportProblems: removed behaviour from explain.md', () => {
 
   it('reads the verdict column and flags free-text verdicts', () => {
     expect(removedBehaviourVerdicts(explain(['Replaced', 'Fewer situations: not while offline', 'Verify X']))).toEqual([
-      { verdict: 'Replaced', known: true, paths: [] },
-      { verdict: 'Fewer situations', known: true, paths: [] },
-      { verdict: 'Verify X', known: false, paths: [] },
+      { verdict: 'Replaced', known: true },
+      { verdict: 'Fewer situations', known: true },
+      { verdict: 'Verify X', known: false },
     ])
     expect(reportProblems(withHeader(1), () => true, { explain: explain(['Fewer situations', 'Verify X']) }).join()).toContain('"Verify X"')
   })
@@ -203,27 +203,20 @@ describe('reportProblems: removed behaviour from explain.md', () => {
   it('refuses a report with gaps but no Blocker or Should fix', () => {
     const clean = withHeader(1, good.replace(/\*\*0 blockers · 1 should fix/, '**0 blockers · 0 should fix').replace(/## Should fix[\s\S]*?(?=^## )/m, ''))
     expect(reportProblems(clean, () => true, { explain: explain(['Fewer situations']) }).join()).toContain('no Blocker or Should fix')
-    const cited = explain(['Fewer situations ([src/retry.ts:4](https://github.com/o/r/blob/' + 'a'.repeat(40) + '/src/retry.ts#L4))'])
-    // Only a refuted finding on a file the gap cites accounts for the gap.
-    expect(reportProblems(clean, () => true, { explain: cited, disputedPaths: ['src/retry.ts'] })).toEqual([])
-    expect(reportProblems(clean, () => true, { explain: cited, disputedPaths: ['src/other.ts'] }).join()).toContain('no Blocker or Should fix')
+    const gapProblem = (report: string, rows: string[], disputed?: number[]) =>
+      reportProblems(report, () => true, { explain: explain(rows), disputedRows: disputed }).some((p) => p.includes('no Blocker or Should fix'))
+    // Only a refuted finding linked to the gap row accounts for it, wherever it points in the code.
+    expect(gapProblem(clean, ['Fewer situations'], [1])).toBe(false)
+    expect(gapProblem(clean, ['Replaced', 'Fewer situations'], [1])).toBe(true)
+    expect(gapProblem(clean, ['Fewer situations'])).toBe(true)
     // The rendered Markdown isn't evidence of a dispute.
     const disputed = clean + '\n## Also noted\n- Should fix [H]: **Disputed** · Retry is still supported.\n'
-    expect(reportProblems(disputed, () => true, { explain: cited }).join()).toContain('no Blocker or Should fix')
-    // Two gaps need two refuted findings.
+    expect(gapProblem(disputed, ['Fewer situations'])).toBe(true)
+    // Every gap needs a link; one finding may cover several rows.
     const noGaps = good.replace(/\*\*0 blockers · 1 should fix/, '**0 blockers · 0 should fix').replace(/## Should fix[\s\S]*?(?=^## )/m, '')
-    const two = explain(['Fewer situations ([src/retry.ts:4](https://x/blob/b/src/retry.ts#L4))', 'Dropped, not explained [src/retry.ts:9]'])
-    const gapProblem = (paths: string[]) =>
-      reportProblems(withHeader(2, noGaps), () => true, { explain: two, disputedPaths: paths }).some((p) => p.includes('no Blocker or Should fix'))
-    expect(gapProblem(['src/retry.ts'])).toBe(true)
-    expect(gapProblem(['src/retry.ts', 'src/retry.ts'])).toBe(false)
-    // Matching doesn't depend on order: one gap cites a.ts and b.ts, the other only a.ts.
-    const overlapping = explain(['Fewer situations [a.ts:1] [b.ts:2]', 'Dropped, not explained [a.ts:3]'])
-    const overlapProblem = (paths: string[]) =>
-      reportProblems(withHeader(2, noGaps), () => true, { explain: overlapping, disputedPaths: paths }).some((p) => p.includes('no Blocker or Should fix'))
-    expect(overlapProblem(['a.ts', 'b.ts'])).toBe(false)
-    expect(overlapProblem(['b.ts', 'a.ts'])).toBe(false)
-    expect(overlapProblem(['b.ts', 'b.ts'])).toBe(true)
+    const two = ['Fewer situations', 'Dropped, not explained']
+    expect(gapProblem(withHeader(2, noGaps), two, [1])).toBe(true)
+    expect(gapProblem(withHeader(2, noGaps), two, [2, 1])).toBe(false)
   })
 
   it('needs nothing when explain.md has no removed behaviour, or is gone', () => {
@@ -232,11 +225,10 @@ describe('reportProblems: removed behaviour from explain.md', () => {
   })
 })
 
-describe('maxMatching', () => {
-  it('finds a full assignment whatever the order', () => {
-    expect(maxMatching([['a.ts', 'b.ts'], ['a.ts']], ['a.ts', 'b.ts'])).toBe(2)
-    expect(maxMatching([['a.ts'], ['a.ts', 'b.ts']], ['b.ts', 'a.ts'])).toBe(2)
-    expect(maxMatching([['a.ts'], ['a.ts']], ['a.ts'])).toBe(1)
-    expect(maxMatching([[]], ['a.ts'])).toBe(0)
+describe('disputedRows', () => {
+  it('collects the removed-behaviour rows the findings link', () => {
+    const details = { a: { removedBehaviour: [1, 3] }, b: { removedBehaviour: [2] }, c: {}, d: { removedBehaviour: 'x' } }
+    expect(disputedRows(['a', 'c', 'd'], details)).toEqual([1, 3])
+    expect(disputedRows(['b'], undefined)).toEqual([])
   })
 })

@@ -9370,10 +9370,11 @@ var check_report_exports = {};
 __export(check_report_exports, {
   GITHUB_ORIGIN: () => GITHUB_ORIGIN,
   REMOVED_VERDICTS: () => REMOVED_VERDICTS,
+  disputedRows: () => disputedRows,
+  isGap: () => isGap,
   isTrivialReport: () => isTrivialReport,
   main: () => main5,
   markdownProblems: () => markdownProblems,
-  maxMatching: () => maxMatching,
   pullRequestFromIntent: () => pullRequestFromIntent,
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems
@@ -9412,31 +9413,8 @@ function removedBehaviourVerdicts(explain) {
     const cells = row.split("|").slice(1, -1).map((c) => c.trim());
     const cell = cells[cells.length - 1] ?? "";
     const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()));
-    return { verdict: verdict ?? cell, known: Boolean(verdict), paths: rowPaths(row) };
+    return { verdict: verdict ?? cell, known: Boolean(verdict) };
   });
-}
-function rowPaths(row) {
-  const paths = /* @__PURE__ */ new Set();
-  for (const [, path] of row.matchAll(/\/blob\/[^/\s)]+\/([^#\s)]+)/g)) {
-    try {
-      paths.add(decodeURIComponent(path));
-    } catch {
-      paths.add(path);
-    }
-  }
-  for (const [, path] of row.matchAll(/\[([^\]\s]+?):[1-9]\d*(?:-[1-9]\d*)?\]/g)) paths.add(path);
-  return [...paths];
-}
-function maxMatching(gapPaths, disputedPaths) {
-  const owner = disputedPaths.map(() => void 0);
-  const assign = (gap, seen) => disputedPaths.some((path, dispute) => {
-    if (seen.has(dispute) || !gapPaths[gap].includes(path)) return false;
-    seen.add(dispute);
-    if (owner[dispute] !== void 0 && !assign(owner[dispute], seen)) return false;
-    owner[dispute] = gap;
-    return true;
-  });
-  return gapPaths.filter((_, gap) => assign(gap, /* @__PURE__ */ new Set())).length;
 }
 function reportProblems(report, draftExists = () => true, opts = {}) {
   const problems = [];
@@ -9456,8 +9434,9 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`);
     }
     const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report);
-    const covered = maxMatching(rows.filter((r) => isGap(r.verdict)).map((r) => r.paths), opts.disputedPaths ?? []);
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && covered < gaps) {
+    const refuted = new Set(opts.disputedRows ?? []);
+    const unrefuted = rows.flatMap((r, i) => isGap(r.verdict) && !refuted.has(i + 1) ? [i + 1] : []);
+    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && unrefuted.length) {
       problems.push(
         `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`
       );
@@ -9521,17 +9500,24 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
 function recordedDisputes(ws) {
   try {
     const { findings } = JSON.parse(readFileSync9(join8(ws, "review.json"), "utf8"));
-    return findings.filter((f) => typeof f.path === "string" && f.verification?.outcome === "disputed").map((f) => f.path);
+    const { details } = JSON.parse(readFileSync9(join8(ws, "report-prose.json"), "utf8"));
+    return disputedRows(findings.filter((f) => f.verification?.outcome === "disputed").map((f) => f.findingId), details);
   } catch {
     return [];
   }
+}
+function disputedRows(findingIds, details) {
+  return findingIds.flatMap((id) => {
+    const rows = details?.[id]?.removedBehaviour;
+    return Array.isArray(rows) ? rows.filter((row) => Number.isInteger(row)) : [];
+  });
 }
 function markdownProblems(ws, report, opts) {
   if (opts.final && isTrivialReport(report)) return [];
   const explainFile = join8(ws, "explain.md");
   return reportProblems(report, (name) => existsSync8(join8(ws, "issues", name)), {
     ...opts,
-    disputedPaths: opts.disputedPaths ?? recordedDisputes(ws),
+    disputedRows: opts.disputedRows ?? recordedDisputes(ws),
     // explain.md may be deleted by the trim, after the check has already run.
     explain: existsSync8(explainFile) ? readFileSync9(explainFile, "utf8") : void 0
   });
@@ -10374,7 +10360,7 @@ function main9({ positionals, values }) {
       const reportFile = join12(ws, "report.md");
       if (values.final && existsSync12(reportFile) && !hasStructuredReview(db, run2)) {
         const report2 = readFileSync12(reportFile, "utf8");
-        const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, disputedPaths: [] });
+        const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, disputedRows: [] });
         if (issues2.length) throw new Error(issues2.join("\n"));
         return "validated legacy report.md";
       }
@@ -10449,7 +10435,14 @@ function main9({ positionals, values }) {
       const explainFile = join12(ws, "explain.md");
       const explain = existsSync12(explainFile) ? readFileSync12(explainFile, "utf8") : void 0;
       const removals = removedBehaviourVerdicts(explain ?? "");
-      const gaps = removals.filter((r) => ["Fewer situations", "Dropped, not explained"].includes(r.verdict));
+      const gaps = removals.filter((r) => isGap(r.verdict));
+      for (const finding of explain === void 0 ? [] : findings) {
+        const links = prose.details?.[finding.findingId]?.removedBehaviour;
+        if (links === void 0) continue;
+        if (!Array.isArray(links) || !links.length || links.some((row) => !Number.isInteger(row) || !isGap(removals[row - 1]?.verdict ?? ""))) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`);
+        }
+      }
       const skipped = stagesOf(db, id).filter((s) => s.state === "skipped");
       const stageNotes = [
         run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
@@ -10465,7 +10458,7 @@ function main9({ positionals, values }) {
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
         final: values.final === true,
         origin,
-        disputedPaths: findings.filter((f) => decisions?.get(f.findingId)?.outcome === "disputed").map((f) => f.path)
+        disputedRows: disputedRows(findings.filter((f) => decisions?.get(f.findingId)?.outcome === "disputed").map((f) => f.findingId), prose.details)
       });
       if (issues.length) throw new Error(issues.join("\n"));
       publish(ws, report, review);

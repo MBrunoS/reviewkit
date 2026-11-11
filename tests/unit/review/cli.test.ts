@@ -994,6 +994,36 @@ esac`)
       .toContain('verification exclusions do not agree with findings')
   })
 
+  it('lets a refuted finding account for the removed-behaviour row it links, across files', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    // The row cites only a deleted base file; the finding cites a surviving head site.
+    write(id, 'explain.md', '## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n' +
+      '| Retried failed saves ([deleted.ts:4](https://github.com/o/r/blob/' + 'b'.repeat(40) + '/deleted.ts#L4)) | Nothing | No | Dropped, not explained |\n')
+    const { findingId } = JSON.parse(addFinding(id, { ...finding, rule: 'Retry dropped' }).stdout)
+    const prose = (removedBehaviour?: unknown) => write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [findingId]: { ...details, sourceModels: ['gpt-6-luna'], ...(removedBehaviour === undefined ? {} : { removedBehaviour }) } },
+    }))
+    prose([1])
+    const { candidates } = JSON.parse(run('report', id, '--verification-input', '--host', 'codex').stdout)
+    write(id, 'verification.json', JSON.stringify({
+      model: 'gpt-6.1-sol', decisions: [{ findingId, fingerprint: candidates[0].fingerprint, outcome: 'disputed', reason: 'The caller retries.' }],
+    }))
+    step('report', id)
+    step('check-report', id)
+    step('check-review', id)
+    expect(JSON.parse(artifact(id, 'review.json')).verdict.counts['Should fix']).toBe(0)
+
+    prose()
+    expect(run('report', id).stderr).toContain('no Blocker or Should fix')
+    for (const link of [[2], [], ['1']]) {
+      prose(link)
+      expect(run('report', id).stderr).toContain('removedBehaviour must list')
+    }
+  })
+
   it('says when verification never ran and still counts unattributed claims', () => {
     const head = taskCommit(12)
     const { id } = seed({ base: head, head })

@@ -64,7 +64,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | `summary` | Markdown bullets for What this PR does, followed by the How it's built table and the Focus section |
 | `header` | Optional intent, plan, tests and execution summary, plus the pending hand-off line when applicable |
 | `notes` | Optional Markdown sections for Verified, Checked by hand, Check manually and On device |
-| `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), and `sourceModels` for the models that raised the claim |
+| `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), `sourceModels` for the models that raised the claim, and `removedBehaviour`: the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap (Fewer situations or Dropped, not explained) the finding covers |
 | `usage` | Optional last line from `reviewkit usage --line` |
 | `confirmedBy`, `models`, `provenance` | Optional structured attribution for the export |
 | `trivial` | For the trivial fast path, the single `Trivial: …` line instead of the regular report prose |

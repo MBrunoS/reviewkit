@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { GITHUB_ORIGIN, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
+import { disputedRows, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
 import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type Review } from './check-review'
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
@@ -21,6 +21,8 @@ interface FindingProse {
   draft?: string
   evidenceKind?: 'claim' | 'proof' | 'red-green'
   sourceModels?: string[]
+  /** 1-based rows of explain.md's "Removed behaviour" table that this finding covers. */
+  removedBehaviour?: number[]
 }
 
 interface Prose {
@@ -174,7 +176,7 @@ export function main({ positionals, values }: Args): void {
       const reportFile = join(ws, 'report.md')
       if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
         const report = readFileSync(reportFile, 'utf8')
-        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, disputedPaths: [] })
+        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, disputedRows: [] })
         if (issues.length) throw new Error(issues.join('\n'))
         return 'validated legacy report.md'
       }
@@ -246,7 +248,15 @@ export function main({ positionals, values }: Args): void {
       const explainFile = join(ws, 'explain.md')
       const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
       const removals = removedBehaviourVerdicts(explain ?? '')
-      const gaps = removals.filter((r) => ['Fewer situations', 'Dropped, not explained'].includes(r.verdict))
+      const gaps = removals.filter((r) => isGap(r.verdict))
+      // explain.md may already be trimmed on a later render; the links were checked then.
+      for (const finding of explain === undefined ? [] : findings) {
+        const links = prose.details?.[finding.findingId]?.removedBehaviour
+        if (links === undefined) continue
+        if (!Array.isArray(links) || !links.length || links.some((row) => !Number.isInteger(row) || !isGap(removals[row - 1]?.verdict ?? ''))) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
+        }
+      }
       const skipped = stagesOf(db, id).filter((s) => s.state === 'skipped')
       const stageNotes = [
         run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
@@ -262,7 +272,7 @@ export function main({ positionals, values }: Args): void {
       const report = render(review, title, prose, stageNotes, run.scope === null)
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
         final: values.final === true, origin,
-        disputedPaths: findings.filter((f) => decisions?.get(f.findingId)?.outcome === 'disputed').map((f) => f.path),
+        disputedRows: disputedRows(findings.filter((f) => decisions?.get(f.findingId)?.outcome === 'disputed').map((f) => f.findingId), prose.details),
       })
       if (issues.length) throw new Error(issues.join('\n'))
       publish(ws, report, review)
