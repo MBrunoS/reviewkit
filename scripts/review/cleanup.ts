@@ -1,9 +1,9 @@
 #!/usr/bin/env tsx
 /**
  * Remove what the PR review tooling leaves behind. Nobody needs to run this:
- * `/review-pr` and standalone `/review-audit` trim when they finish, and every `reviewkit run start`
- * run removes workspaces for PRs that have since closed. It's here for manual
- * use.
+ * The review finish stage trims its workspace. Every `reviewkit run start`
+ * removes workspaces for PRs that have since closed. This command is also
+ * available for manual use.
  *
  *   reviewkit cleanup            # PRs that are no longer open
  *   reviewkit cleanup 3355 3368  # these PRs, open or not
@@ -270,3 +270,4 @@ export function main({ positionals, values }: Args): void {
   }
   if (!targets.length) console.log(local.length ? 'nothing to remove: every reviewed PR is still open' : 'nothing to remove')
 }
+

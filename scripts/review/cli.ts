@@ -34,9 +34,9 @@ export const COMMANDS: Record<string, Command> = {
     load: async () => ({ main: (await import('./stage')).next }),
   },
   stage: {
-    usage: 'stage begin|done|fail <run> <stage> | stage skip <run> <stage>… --reason <why>',
+    usage: 'stage spec <run> <stage> [--json] --host claude|codex | stage begin|done|fail <run> <stage> | stage skip <run> <stage>… --reason <why>',
     summary: 'move a run through its stages; refuses steps out of order',
-    options: { reason: value },
+    options: { reason: value, json: flag, host: value },
     load: () => import('./stage'),
   },
   status: {
@@ -87,7 +87,8 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./purge'),
   },
   settings: {
-    usage: 'settings',
+    usage: 'settings [set --json]',
+    options: { json: flag },
     summary: 'which optional stages run here (your settings)',
     load: () => import('./settings'),
   },
@@ -167,3 +168,4 @@ if (process.argv[1] && /(?:reviewkit\.mjs|cli\.ts)$/.test(process.argv[1])) {
     process.exit(1)
   })
 }
+

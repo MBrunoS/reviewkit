@@ -1,0 +1,44 @@
+---
+name: review
+description: Review a GitHub PR, initialize project notes, inspect or change ReviewKit settings, show review cost, or clean review workspaces.
+disable-model-invocation: true
+argument-hint: <pr-number> [--finish] [--quick|--deep] [--since-last] [--post] | init | settings | cost <pr> | clean
+---
+
+# ReviewKit: $ARGUMENTS
+
+Advisory only: never approve, request changes or merge. Posting comments and filing issues require showing the exact text and an explicit yes.
+
+Resolve this skill's installed directory from its supplied skill path (follow symlinks for manual installation). The plugin root is two directories above that directory. Bind `<cli>` to the absolute `<root>/bin/reviewkit` path and quote it in shell commands. Bind `<entry>` to `/reviewkit:review` for Claude Code plugins, `/review` for manual Claude Code installation, or `$review` for Codex. In Claude Code `${CLAUDE_PLUGIN_ROOT}` can locate the same root; in Codex use the supplied skill path. Do not assume bin/ is on PATH, search user caches, or install dependencies. Run commands in the repository under review. If local prerequisites are missing, show the stderr diagnostic from `sh "<root>/hooks/session-start.sh"` and stop. If a review command reports a GitHub authentication failure, show its diagnostic and suggest `gh auth login`.
+
+## Utility requests
+
+- `init`: read and follow `<root>/skills/review-init/SKILL.md`, passing the resolved `<cli>` and `<root>` explicitly.
+- `settings`: show `"<cli>" settings` with minimal narration. For requested changes, pipe a JSON patch into `"<cli>" settings set --json`, then show the result. Models live in settings, never in agent files.
+- `cost <pr|run>`: run `"<cli>" usage <pr|run>` and show its output.
+- `clean`: run `"<cli>" cleanup` with the requested PR numbers or `--all`/`--dry-run`. Use `purge` only when the user explicitly requests a complete purge. With no target, show the CLI's usage.
+
+## Review or resume
+
+Determine the host (`claude` or `codex`) from the current runtime. Start with `"<cli>" run start N`, passing only the requested `--quick`, `--deep`, `--since-last`. Show the printed level, reason, explanation routing and token estimate verbatim. If the output requires confirmation, wait for the reviewer's choice before any stage. If they choose Quick, replace the unstarted run with `--quick --replace` and retain `--since-last` if supplied. On a lock refusal, report it; use `--join` or `--replace` only when the reviewer authorizes continuing or replacing that run. If no new commits exist, show the report it names and stop.
+
+For `--finish`, an explicit resume, or a successful `--join`, use `"<cli>" status N --json` to identify the selected active run. Report stale runs and require the reviewer to select one explicitly before continuing an older head. Keep the run id R and workspace from the CLI, plus the requested `--post` flag. Read `.reviewkit/project.md` if present.
+
+On resume, inspect `next` before dispatching. A running stage belongs to a live worker only when you have a current runtime handle or the reviewer confirms another session is doing the work. Wait only on a handle you can observe. For a running stage with no handle in this session, show its name and ask whether the previous session and worker stopped. If the reviewer already confirmed they stopped, use that answer. For each confirmed orphan, run `"<cli>" stage fail R <stage> --reason "Interrupted coordinator session"`, then query `next` and dispatch the failed stage again through the normal loop. Do not mark another session's live stage failed. If its status is unknown, return with the run id and recovery instructions. When retrying a stage, verify its outputs against the current attempt and check for already completed external actions before offering them again. With `--finish`, check that `next` offers finish after recovery, otherwise show status and stop.
+
+## Start the revert check
+
+After the reviewer accepts the run and before dispatching its analysis stages, use `"<cli>" settings` to check `revertCheck.run`. If enabled and audit is pending or failed in the run status, start `"<cli>" revert-check R > "<ws>/revert-check.log" 2>&1` using the runtime's background shell facility. Skip the early launch while a valid trivial claim is awaiting the planner's decision. Also skip it when the run already has a matching result or a known live revert-check job. On resume without a job handle, let audit check for a saved result and resolve whether another revert check is still running before launching one. Keep the background handle and pass it to audit. Begin plan and explain without waiting or reading test evidence. If the runtime cannot run the check in the background, let audit start it. Audit joins the job before reading its results.
+
+## Dispatch loop
+
+The CLI is the only authority for stage order and skips. Never keep a stage list or infer completion from files.
+
+1. Run `"<cli>" next R --json`. If finished, show the report and stop; if abandoned, report that and stop. If no stage is ready, wait through the completion notification of a worker with a known live handle. If none is observable, use the resume instructions above. Never poll files, sleep or repeatedly query status.
+2. For each ready stage, obtain `"<cli>" stage spec R <stage> --host <host> --json`. Follow its execution mode, model, reasoning effort, skill path, inputs, output contract and instructions. Pass its absolute `cli` path to the skill as `<cli>`. Read paths only as permitted by the skill. Do not preload stage outputs or tests.
+3. Dispatch eligible **generic** subagents first, with the spec as their task and its model/effort as runtime arguments (for `inherit`, omit an explicit model override). Never use named agents or install agent files. If the runtime cannot set the requested model or cannot spawn agents, report that once and run the stage inline. Execute inline work one stage at a time in the CLI's returned order, reusing evidence already read. Never inspect PR tests before the planner is complete.
+4. Before dispatching work, run `"<cli>" stage begin R <stage>`. On refusal, do not run the stage. The coordinator owns begin/done/fail; workers follow stage instructions but omit those lifecycle commands, and never start another run. For a worker, give only its spec, not the coordinator's accumulated context. Never message it while running.
+5. When a worker completes, check its promised outputs and run `"<cli>" stage done R <stage>`. If work or validation fails, mark it with `"<cli>" stage fail R <stage>` and report the blocker; never call it done. Retry only when the blocker is resolved. Run the same lifecycle around inline work. If a stage returns **pause for reviewer**, mark it done once its deliverable is ready and stop until the reviewer resumes; preserve the active run and any prepared app.
+6. Return to `next`. Do not trim or finish early. The stage skill handles reviewer interaction and closeout. Pass `--post` only to the inline closeout skill; it still asks before posting.
+
+An inline stage may ask for a reviewer decision. Wait for the answer and continue that stage. A subagent never asks the reviewer or files/posts anything: it records a blocker instead. On completion show the whole final report, not just its verdict.

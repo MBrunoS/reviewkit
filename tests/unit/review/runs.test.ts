@@ -14,9 +14,10 @@ describe('stage transitions', () => {
     ['the audit begins once the plan is done', { plan: 'done' }, 'begin', 'audit', null],
     ['a failed plan does not satisfy the audit', { plan: 'failed' }, 'begin', 'audit', /needs plan/],
     ['execute waits for the audit', { plan: 'done' }, 'begin', 'execute', /needs audit/],
-    ['nearby waits for the audit', { plan: 'done', execute: 'skipped' }, 'begin', 'nearby', /needs audit/],
-    ['nearby waits for execute', { plan: 'done', audit: 'done' }, 'begin', 'nearby', /needs execute/],
-    ['nearby begins when execute was skipped', { plan: 'done', audit: 'done', execute: 'skipped' }, 'begin', 'nearby', null],
+    ['nearby waits for a running explanation', { plan: 'done', explain: 'running', audit: 'done', execute: 'skipped' }, 'begin', 'nearby', /needs explain/],
+    ['nearby waits for the audit', { plan: 'done', explain: 'done', execute: 'skipped' }, 'begin', 'nearby', /needs audit/],
+    ['nearby waits for execute', { plan: 'done', explain: 'done', audit: 'done' }, 'begin', 'nearby', /needs execute/],
+    ['nearby begins when execute was skipped', { plan: 'done', explain: 'done', audit: 'done', execute: 'skipped' }, 'begin', 'nearby', null],
     ['the report waits for the explanation', { plan: 'done', audit: 'done', execute: 'done', nearby: 'done' }, 'begin', 'report', /needs explain/],
     ['the report waits for a running stage', { plan: 'done', explain: 'running', audit: 'done', execute: 'skipped', nearby: 'skipped' }, 'begin', 'report', /needs explain/],
     ['the report begins once every earlier stage is settled', { plan: 'done', explain: 'done', audit: 'done', execute: 'skipped', nearby: 'done' }, 'begin', 'report', null],
@@ -94,3 +95,4 @@ describe('stages skipped up front', () => {
     })
   })
 })
+

@@ -1,0 +1,110 @@
+/** One host-neutral stage contract. The CLI owns routing; plugins only dispatch it. */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { usageError, type Args } from './args'
+import { toolRoot } from './cli'
+import { inlineExplanation } from './depth'
+import { openRun } from './run-context'
+import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
+import { loadSettings, type Host, type UserSettings } from './settings'
+import { getRun, stagesOf, type Run } from './state'
+
+const SKILLS: Record<Stage, string> = {
+  plan: 'review-plan', explain: 'review-explain', audit: 'review-audit', execute: 'review-execute',
+  nearby: 'review-nearby', report: 'review-report', handoff: 'review-handoff', finish: 'review-finish',
+}
+const INPUTS: Record<Stage, string[]> = {
+  plan: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', 'callers.md'],
+  explain: ['meta.json', 'intent.md', 'source.diff', 'signals.md', 'callers.md'],
+  audit: ['meta.json', 'intent.md', 'plan.md', 'tests.diff', 'source.diff'],
+  execute: ['meta.json', 'plan.md', 'audit.md'],
+  nearby: ['meta.json', 'plan.md', 'explain.md', 'execute.md'],
+  report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md'],
+  handoff: ['meta.json', 'intent.md', 'report.md', 'audit.md', 'execute.md'],
+  finish: ['meta.json', 'report.md', 'review.json', 'report-prose.json', 'checklist.md'],
+}
+
+/** Missing or unfamiliar sections go to the scout. Only explicit empty lists bypass it. */
+function emptyLeadSection(path: string, heading: string, optional = false): boolean {
+  if (!existsSync(path)) return false
+  const lines = readFileSync(path, 'utf8').split(/\r?\n/)
+  const label = (line: string) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, '').replace(/\*\*/g, '').trim()
+  const matches = lines.flatMap((line, index) => {
+    const value = label(line)
+    return value === heading || value.startsWith(heading + ':') || value.startsWith(heading + ' ') ? [index] : []
+  })
+  if (!matches.length) return optional
+  if (matches.length !== 1) return false
+  const [index] = matches
+  const body = [label(lines[index]).slice(heading.length).trim().replace(/^(?:\(omit if none\))?:?\s*/, '')]
+  for (const line of lines.slice(index + 1)) {
+    if (/^#{1,6}\s+/.test(line)) break
+    body.push(line)
+  }
+  return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, '$1')))
+}
+
+export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false) {
+  if (!['quick', 'standard', 'deep'].includes(run.level)) throw new Error(`invalid review level: ${run.level}`)
+  const workspace = join(run.root, run.workspace)
+  const background = !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run.level as 'quick' | 'standard' | 'deep', diffBytes) && (stage === 'explain' || stage === 'nearby')
+  const role = stage === 'nearby' ? 'nearby' : run.level === 'deep' ? 'explainDeep' : 'explain'
+  return {
+    version: 1, toolRoot: root, run: run.id, pr: run.pr, stage, host, workspace, base: run.base, head: run.head,
+    execution: {
+      mode: background ? 'subagent' : 'inline',
+      model: background ? settings.models[host][role] : 'inherit',
+      ...(background && host === 'codex' ? { reasoningEffort: stage === 'nearby' ? 'low' : run.level === 'deep' ? 'medium' : 'high' } : {}),
+    },
+    skillPath: join(root, 'skills', SKILLS[stage], 'SKILL.md'),
+    cli: join(root, 'bin', 'reviewkit'),
+    inputs: INPUTS[stage].map((file) => join(workspace, file)),
+    previousRun: run.previous,
+    previousWorkspace: previous ? join(previous.root, previous.workspace) : null,
+    output: {
+      files: [...(OUTPUT[stage] ? [OUTPUT[stage]!] : []), ...(stage === 'report' ? ['review.json', 'report-prose.json'] : []), ...(stage === 'nearby' ? ['issues/*.md (only proven leads)'] : []), ...(stage === 'handoff' ? ['checklist.md (only when accepted)'] : [])],
+      reply: background ? 'One line: artifact path and finding counts. Do not paste the file.' : 'Follow the stage skill, including any reviewer hand-off.',
+    },
+    instructions: [
+      'Read skillPath and follow it with this run id as $ARGUMENTS. The run already exists. Use this workspace and the recorded base/head; never start a run.',
+      'Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.',
+      'The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.',
+      'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
+      ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
+      'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning. Never read its other outputs before audit; report consolidates the previous explanation and findings afterward. Previous workspaces are read-only.',
+      ...(noNearbyLeads ? ['The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation.'] : []),
+      ...(background ? ['Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked.'] : []),
+      'Never approve, request changes or merge. GitHub comments and filing drafts require the reviewer to see and explicitly approve the exact text.',
+    ],
+  }
+}
+
+export function spec({ positionals, values }: Args): void {
+  const [id, name] = positionals
+  if (positionals.length !== 2 || !isStage(name)) usageError('usage: reviewkit stage spec <run> <stage> [--json] --host claude|codex')
+  if (values.reason) usageError('--reason is only for stage skip')
+  const host = values.host
+  if (host !== 'claude' && host !== 'codex') usageError('--host is required and must be claude or codex')
+  const { db, run } = openRun(id)
+  try {
+    const stages = stagesOf(db, id)
+    const why = refusal(run.state, stages, 'begin', name)
+    if (why) throw new Error(`reviewkit stage spec refused: ${why}`)
+    const metaPath = join(run.root, run.workspace, 'meta.json')
+    const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as { run: string; head: string; base: string; diffBytes: number; trivialTicked?: boolean }
+    if (meta.run !== id || meta.head !== run.head || meta.base !== run.base) throw new Error('run workspace metadata does not match its recorded run/base/head')
+    if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Error('run metadata has no valid diffBytes')
+    const intentPath = join(run.root, run.workspace, 'intent.md')
+    const trivialCandidate = meta.trivialTicked === true && existsSync(intentPath) && !readFileSync(intentPath, 'utf8').includes('Marked trivial, but touches runtime code')
+    const previous = run.previous ? getRun(db, run.previous) : undefined
+    const workspace = join(run.root, run.workspace)
+    const noNearbyLeads = name === 'nearby'
+      && emptyLeadSection(join(workspace, 'plan.md'), 'Noticed nearby (not this PR)')
+      && emptyLeadSection(join(workspace, 'explain.md'), 'Nearby leads')
+      && (stages.some((row) => row.stage === 'execute' && row.state === 'skipped')
+        || emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true))
+    const result = stageSpec(run, name, host, loadSettings(), toolRoot(), meta.diffBytes, trivialCandidate, previous, noNearbyLeads)
+    if (!existsSync(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`)
+    console.log(values.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})\n${result.skillPath}\nworkspace: ${result.workspace}`)
+  } finally { db.close() }
+}

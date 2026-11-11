@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { Action, Choices, Env } from './plan'
+import type { Action, Choices, Env, SavedChoices } from './plan'
 
 export interface ManifestEntry {
   path: string
@@ -19,7 +19,7 @@ export interface ManifestEntry {
 export interface Manifest {
   version: 1
   root: string
-  choices: Choices
+  choices: SavedChoices
   files: ManifestEntry[]
   /** Folders the installer created, removed on uninstall when empty. */
   dirs: string[]
@@ -166,3 +166,4 @@ export function uninstall(env: Env, opts: { dryRun?: boolean } = {}): Result[] {
   }
   return results
 }
+

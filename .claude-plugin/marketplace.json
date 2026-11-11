@@ -1,0 +1,14 @@
+{
+  "name": "reviewkit",
+  "owner": {
+    "name": "Maur\u00edcio Bruno da Silva"
+  },
+  "plugins": [
+    {
+      "name": "reviewkit",
+      "source": "./",
+      "description": "Advisory PR reviews with run state and structured findings.",
+      "version": "0.2.0"
+    }
+  ]
+}

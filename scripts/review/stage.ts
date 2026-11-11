@@ -14,6 +14,7 @@
  */
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { spec } from './stage-spec'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
@@ -29,6 +30,8 @@ function refuse(why: string): never {
 
 export function main({ positionals, values }: Args): void {
   const [action, id, ...names] = positionals
+  if (action === 'spec') return spec({ positionals: positionals.slice(1), values })
+  if (values.json || values.host) usageError('--json and --host are only for stage spec')
   const reason = typeof values.reason === 'string' ? values.reason.trim() : undefined
   const usage = 'usage: reviewkit stage begin|done|fail <run> <stage>, or reviewkit stage skip <run> <stage>… --reason <why>'
   if (!ACTIONS.includes(action as StageAction) || !id || !names.length) usageError(usage)
@@ -133,3 +136,4 @@ export function status({ positionals, values }: Args): void {
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}`).join(' · ')}`)
   }
 }
+
