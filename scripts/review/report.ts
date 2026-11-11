@@ -5,9 +5,10 @@ import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
 import { GITHUB_ORIGIN, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
-import { hasStructuredReview, reviewProblems, verdictOf, type Review } from './check-review'
+import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type Review } from './check-review'
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
+import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { getRun, recordArtifacts, stagesOf, transaction } from './state'
 
 interface FindingProse {
@@ -71,17 +72,18 @@ export function checkCitations(root: string, head: string, findings: Finding[]):
   }
 }
 
-function location(review: Review, { path, startLine, endLine }: Finding): string {
+function location(review: Review, { path, startLine, endLine }: CodeFinding): string {
   const range = startLine === endLine ? '' : `-${endLine}`
   const urlRange = range ? `-L${endLine}` : ''
   const encoded = path.split('/').map((part) => encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`
 }
 
-function render(review: Review, title: string, prose: Prose, findings: Finding[], stageNotes: string[]): string {
+function render(review: Review, title: string, prose: Prose, stageNotes: string[], scopeUnknown: boolean): string {
+  const { findings } = review
   if (prose.trivial) {
     if (findings.length) throw new Error('a trivial report cannot have findings')
-    return prose.trivial.trim() + '\n'
+    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') + '\n'
   }
   const { counts, blocking } = review.verdict
   const asks = counts['Should fix']
@@ -94,11 +96,20 @@ function render(review: Review, title: string, prose: Prose, findings: Finding[]
   const overflow: string[] = []
   for (const [i, category] of CATEGORIES.entries()) {
     const entries: string[] = []
-    for (const f of findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk))) {
-      const details = prose.details?.[f.findingId]
-      const where = location(review, f)
+    const ranked = findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk))
+    for (const f of ranked) {
+      const code = 'path' in f
+      const details = code ? prose.details?.[f.findingId] : {
+        title: 'Changes outside the stated scope',
+        what: 'The pull request changes files outside the expected path list.',
+        reason: 'The extra changes extend the review beyond the stated intent.',
+        fix: 'Move the extra changes into a separate pull request or update the expected paths and explain the expanded scope.',
+      }
       const label = plain(details?.title ?? f.rule)
-      const evidence = `${where} · ${plain(f.evidence)}`
+      // A repository path can have the same name as a transient review artifact or plan case.
+      const evidence = code
+        ? `${location(review, f)} · ${plain(f.evidence.text)}`
+        : plain(f.evidence.text).replaceAll('.', '\\.').replace(/\bP(?=\d{1,2}\b)/g, '&#80;')
       if (entries.length >= CAPS[i]) {
         overflow.push(`- ${category} [${f.risk}]: ${label} · ${evidence}`)
       } else if (i < 2) {
@@ -158,8 +169,14 @@ export function main({ positionals, values }: Args): void {
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
       const findings = findingsOf(db, id)
+      const drift = scopeFinding(run.scope, repository, run.pr, origin)
+      const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
+        const kind = prose.details?.[f.findingId]?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
+        return { ...f, evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence } }
+      })
+      if (drift) exportedFindings.unshift(drift)
       const review: Review = {
-        specVersion: '0.1',
+        specVersion: run.scope ? '0.2' : '0.1',
         reviewId: run.id,
         ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
         phase: values.final ? 'final' : 'draft',
@@ -169,12 +186,10 @@ export function main({ positionals, values }: Args): void {
           repository, pullRequest: run.pr, base: run.base, head: run.head,
           ...(origin === GITHUB_ORIGIN ? {} : { origin }),
         },
-        verdict: { ...verdictOf(findings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
-        findings: findings.map(({ evidence, ...f }) => {
-          const kind = prose.details?.[f.findingId]?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
-          return { ...f, evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence } }
-        }),
+        verdict: { ...verdictOf(exportedFindings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
+        findings: exportedFindings,
         provenance: prose.provenance ?? {},
+        ...(run.scope ? { scope: run.scope } : {}),
       }
       const problems = reviewProblems(review)
       if (problems.length) throw new Error(problems.join('\n'))
@@ -185,10 +200,11 @@ export function main({ positionals, values }: Args): void {
       const gaps = removals.filter((r) => ['Fewer situations', 'Dropped, not explained'].includes(r.verdict))
       const skipped = stagesOf(db, id).filter((s) => s.state === 'skipped')
       const stageNotes = [
+        run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
         skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
       ]
-      const report = render(review, title, prose, findings, stageNotes)
+      const report = render(review, title, prose, stageNotes, run.scope === null)
       const issues = prose.trivial ? [] : markdownProblems(ws, report, { final: values.final === true, origin })
       if (issues.length) throw new Error(issues.join('\n'))
       publish(ws, report, review)

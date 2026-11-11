@@ -103,6 +103,12 @@ Use these sections, and leave out any that would be empty. Under Risk paths, use
 | Claim | Check against |
 | --- | --- |
 
+## Rules by change type
+### <lowercase-rule-id>
+Paths: `<repo-relative-glob>`
+Signals: `<exact config.json signal title>`
+<Extra risk or claim check and its source path. Include at least one selector.>
+
 ## Blockers specific to <Project>
 - <a proven defect class, with the rule's source: `docs/…` or `path`>
 
@@ -127,13 +133,13 @@ Rules:
 - **Link docs** (`docs/sales-tax.md`) rather than summarising them.
 - **Running the app only when you're sure.** Execute and the hand-off follow it literally, so write it only if the repository shows every step. Otherwise leave the section out and say under Open questions what's missing. It must never point at a developer's own `.env`, a shared database, or staging.
 
-Write it to `.review/init/project.md`, and check its Risk paths compile:
+Write it to `.review/init/project.md`, and validate its Risk paths and rule selectors:
 
 ```bash
 "<cli>" check-config --config .review/init/config.json --notes .review/init/project.md
 ```
 
-Fix any `Risk paths bullet … is not a valid regex` error before showing the draft.
+Fix any validation errors before showing the draft.
 
 ## 5. Show, then write on approval
 

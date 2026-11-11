@@ -323,6 +323,97 @@ describe("the coordinator's trivial fast path", () => {
 })
 
 describe('structured reports', () => {
+  it('uses applicable local rules and carries scope drift from a deleted file into an incremental review', () => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+    taskCommit(12)
+    writeFileSync(join(repo, 'plan.md'), 'remove me\n')
+    git('add', 'plan.md')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Base file')
+    git('branch', 'base')
+    git('remote', 'add', 'origin', '.')
+    git('rm', 'plan.md')
+    const head = taskCommit(13)
+    const view = (commit: string) => {
+      git('update-ref', 'refs/pull/7/head', commit)
+      writeFileSync(join(repo, 'pr.json'), JSON.stringify({
+        number: 7, url: 'https://github.com/example/tasks/pull/7', title: 'Save task',
+        body: '- [x] **Trivial change**\n\n## Expected paths\n- `src/**`',
+        baseRefName: 'base', headRefName: 'task', headRefOid: commit,
+        author: { login: 'test' }, closingIssuesReferences: [],
+      }))
+    }
+    view(head)
+    mkdirSync(join(repo, 'tools'))
+    writeFileSync(join(repo, 'tools', 'gh'), '#!/bin/sh\ncat pr.json\n', { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+    mkdirSync(join(repo, '.reviewkit', 'org'), { recursive: true })
+    writeFileSync(join(repo, '.reviewkit', 'project.md'), [
+      '# Project', '## Rules by change type', '### retries', 'Paths: `src/**`', 'Check retry safety.',
+      '### migrations', 'Paths: `db/**`', 'Check down migrations.', '## Test levels', 'Vitest',
+    ].join('\n'))
+    writeFileSync(join(repo, '.reviewkit', 'org', 'rules.md'), '## retries\nCheck the retry policy.')
+    writeFileSync(join(repo, '.reviewkit', 'org', 'misses.md'), '## Duplicate saves\nThe review skipped retries.')
+
+    step('run', 'start', '7')
+    const artifact = (id: string, file: string) => readFileSync(join(repo, '.review', 'pr-7', 'runs', id.split('-')[1], file), 'utf8')
+    const signals = artifact('7-1', 'signals.md')
+    expect(signals).toContain('### change:retries')
+    expect(signals).toContain('"plan.md"')
+    expect(signals).not.toMatch(/org:retries|migrations|Duplicate saves/)
+    expect(artifact('7-1', 'project.md')).toContain('## Test levels')
+    expect(artifact('7-1', 'project.md')).not.toContain('migrations')
+    expect(JSON.parse(artifact('7-1', 'meta.json')).trivialTicked).toBe(false)
+    const explain = JSON.parse(run('stage', 'spec', '7-1', 'explain', '--host', 'codex', '--json').stdout)
+    expect(explain.inputs).toContain(join(explain.workspace, 'org-misses.md'))
+    expect(artifact('7-1', 'org-misses.md')).toContain('The review skipped retries.')
+
+    write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13) }))
+    expect(addFinding('7-1', { ...finding, category: 'Test improvement', startLine: 13, endLine: 13, rule: 'change:retries' }).status).toBe(0)
+    step('report', '7-1')
+    step('check-review', '7-1')
+    const first = JSON.parse(artifact('7-1', 'review.json'))
+    expect(first).toMatchObject({
+      specVersion: '0.2', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
+      findings: [
+        { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
+        { rule: 'change:retries', category: 'Test improvement' },
+      ],
+    })
+    expect(artifact('7-1', 'report.md')).toContain('Changes outside the stated scope')
+    step('stage', 'begin', '7-1', 'plan')
+    write('7-1', 'plan.md')
+    step('stage', 'done', '7-1', 'plan')
+    step('stage', 'skip', '7-1', 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'test')
+    step('stage', 'begin', '7-1', 'report')
+    step('stage', 'done', '7-1', 'report')
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    step('cleanup', '--trim', '7-1', '--keep-review')
+    step('check-review', '7-1')
+    step('stage', 'done', '7-1', 'finish')
+
+    const nextHead = taskCommit(14)
+    view(nextHead)
+    step('run', 'start', '7', '--since-last')
+    write('7-2', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(nextHead, 14), 14) }))
+    step('report', '7-2')
+    step('check-review', '7-2')
+    const next = JSON.parse(artifact('7-2', 'review.json'))
+    expect(next).toMatchObject({ supersedes: '7-1', scope: first.scope, findings: [first.findings[0]] })
+  })
+
+  it('reports that scope could not be checked when the run has no expected paths', () => {
+    const head = taskCommit(12)
+    const { id, workspace } = seed({ base: head, head, scope: null })
+    intent(id)
+    write(id, 'report-prose.json', JSON.stringify({ trivial: 'Trivial: wording only.' }))
+    step('report', id)
+    step('check-review', id)
+    expect(readFileSync(join(repo, workspace, 'report.md'), 'utf8')).toContain('Scope could not be checked')
+    expect(JSON.parse(readFileSync(join(repo, workspace, 'review.json'), 'utf8'))).not.toHaveProperty('scope')
+  })
+
   it('renders and validates a draft and final export from the same pinned findings', () => {
     const head = taskCommit(12)
     const r = seed({ base: head, head })

@@ -27,7 +27,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
-import { ensureReviewDirExcluded, loadConfig, PROJECT_NOTES_PATH, projectRunsApp } from './config'
+import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
 import {
   classifyPath,
   hasMobileSection,
@@ -41,6 +41,8 @@ import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { chooseDepth, estimateInput, inlineExplanation, riskPathRules, TOKEN_NOTE } from './depth'
 import { plannedSkips } from './runs'
+import { reviewRules } from './review-rules'
+import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings } from './settings'
 import { abandonRun, dbPath, lastFinished, openDb, recordArtifacts, stagesOf, startRun, usageHistory, type Run } from './state'
 
@@ -147,8 +149,12 @@ export function main({ positionals, values }: Args): void {
     : ''
   const places = routingDiff.split(/^diff --git /m).slice(1)
     .reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0)
-  const notes = join(root, PROJECT_NOTES_PATH)
-  const risk = existsSync(notes) ? riskPathRules(readFileSync(notes, 'utf8')) : { patterns: [], errors: [] }
+  const localFile = (file: string) => {
+    const path = join(root, file)
+    return existsSync(path) ? readFileSync(path, 'utf8') : ''
+  }
+  const notes = localFile(PROJECT_NOTES_PATH)
+  const risk = riskPathRules(notes)
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
   const patterns = risk.patterns
   const depth = chooseDepth(places, routedPaths, patterns, quick ? 'quick' : deep ? 'deep' : undefined)
@@ -157,6 +163,49 @@ export function main({ positionals, values }: Args): void {
   const explainInline = inlineExplanation(depth.level, diffBytes)
   const estimate = estimateInput(depth.level, diffBytes, history)
   const quickEstimate = estimateInput('quick', diffBytes, history)
+
+  const fetchIssue = (n: number): { number: number; title: string; body: string } | null => {
+    try {
+      return JSON.parse(sh('gh', ['issue', 'view', String(n), '--json', 'number,title,body']))
+    } catch {
+      return null // a PR number, a deleted issue, or not an issue at all
+    }
+  }
+  const linked = view.closingIssuesReferences.map(({ number }) => number)
+  const linkedBodies: string[] = []
+  const issues = linked.flatMap((n) => {
+    const issue = fetchIssue(n)
+    if (issue) linkedBodies.push(issue.body ?? '')
+    return issue ? [`## Linked issue #${issue.number}: ${issue.title}\n\n${issue.body || '_(no body)_'}`] : []
+  })
+  // Partial-work PRs point at their issue from the title or branch ("#3319,
+  // section 4") without closing it. Bring that issue in too, labelled as such:
+  // the PR covers only part of it.
+  if (linked.length === 0) {
+    for (const n of referencedIssueNumbers(view.title, view.headRefName, [view.number])) {
+      const issue = fetchIssue(n)
+      if (issue) {
+        issues.push(
+          `## Referenced issue #${issue.number}: ${issue.title}\n\n` +
+            `_Not closed by this PR — it may cover only part of this issue._\n\n${issue.body || '_(no body)_'}`,
+        )
+      }
+    }
+  }
+
+  // The author's words only: drop CodeRabbit's generated summary (it explains
+  // every hunk, so the planner would find nothing "unexplained") and leftover
+  // template guidance comments.
+  const body = (view.body ?? '')
+    .replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .trim()
+
+  const expectedPaths = scopeFromIntent(body, linkedBodies)
+  const changedPaths = incremental && expectedPaths.length
+    ? execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', mergeBase, head], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\0').filter(Boolean)
+    : numstat.map(({ path }) => path)
+  const scope = assessScope(changedPaths, expectedPaths)
 
   // Record the run before writing anything, so its folder is its own. A second
   // session on the same PR, base and head joins it or is refused: never both.
@@ -171,6 +220,7 @@ export function main({ positionals, values }: Args): void {
       level: depth.level,
       incremental,
       previous: previous?.id ?? null,
+      scope: scope ?? null,
       skip: plannedSkips(depth.level, effectiveStages(loadSettings(), projectRunsApp(root))),
     },
     { replace },
@@ -202,42 +252,7 @@ export function main({ positionals, values }: Args): void {
     writeFileSync(join(outDir, 'source.diff'), sourceDiff + '\n')
     writeFileSync(join(outDir, 'tests.diff'), testsDiff + '\n')
 
-    const fetchIssue = (n: number): { number: number; title: string; body: string } | null => {
-      try {
-        return JSON.parse(sh('gh', ['issue', 'view', String(n), '--json', 'number,title,body']))
-      } catch {
-        return null // a PR number, a deleted issue, or not an issue at all
-      }
-    }
-    const linked = view.closingIssuesReferences.map(({ number }) => number)
-    const issues = linked.flatMap((n) => {
-      const issue = fetchIssue(n)
-      return issue ? [`## Linked issue #${issue.number}: ${issue.title}\n\n${issue.body || '_(no body)_'}`] : []
-    })
-    // Partial-work PRs point at their issue from the title or branch ("#3319,
-    // section 4") without closing it. Bring that issue in too, labelled as such:
-    // the PR covers only part of it.
-    if (linked.length === 0) {
-      for (const n of referencedIssueNumbers(view.title, view.headRefName, [view.number])) {
-        const issue = fetchIssue(n)
-        if (issue) {
-          issues.push(
-            `## Referenced issue #${issue.number}: ${issue.title}\n\n` +
-              `_Not closed by this PR — it may cover only part of this issue._\n\n${issue.body || '_(no body)_'}`,
-          )
-        }
-      }
-    }
-
-    // The author's words only: drop CodeRabbit's generated summary (it explains
-    // every hunk, so the planner would find nothing "unexplained") and leftover
-    // template guidance comments.
-    const body = (view.body ?? '')
-      .replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, '')
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .trim()
-
-    const trivialTicked = !incremental && !quick && depth.level !== 'deep' && cfg.trivialCheckbox !== '' && new RegExp(cfg.trivialCheckbox, 'i').test(body)
+    const trivialTicked = !scope?.outsidePaths.length && !incremental && !quick && depth.level !== 'deep' && cfg.trivialCheckbox !== '' && new RegExp(cfg.trivialCheckbox, 'i').test(body)
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : []
 
     // Devs own either an iOS or an Android setup, rarely both. Say up front which
@@ -293,6 +308,12 @@ export function main({ positionals, values }: Args): void {
     // ── signals ────────────────────────────────────────────────────────────────
     const parsedSource = parseDiff(sourceDiff)
     const signals = extractSignals(parsedSource, cfg.signals)
+    const rules = reviewRules(notes, localFile(ORG_RULES_PATH), routedPaths,
+      signals.rules.filter((rule) => rule.hits.length).map((rule) => rule.title), cfg.signals.map((rule) => rule.title))
+    for (const error of rules.errors) console.warn(`warning: review rule ${error}`)
+    writeFileSync(join(outDir, 'project.md'), rules.notes)
+    const orgMisses = localFile(ORG_MISSES_PATH)
+    if (orgMisses.trim()) writeFileSync(join(outDir, 'org-misses.md'), orgMisses)
     const removed = removedBlocks(parsedSource)
     // Callers at the PR head, in source files only: not tests, docs or generated
     // files, and not the defining file. Names under 4 chars would match
@@ -329,6 +350,13 @@ export function main({ positionals, values }: Args): void {
       [
         `# Signals from the diff: PR #${pr}`,
         'Pulled by regex from source.diff. A miss means "no signal", not "proven absent".',
+        `\n## Scope drift\n${scope
+          ? `Expected paths:\n${bullets(scope.expectedPaths.map((path) => JSON.stringify(path)))}\n\nChanged paths outside scope:\n${bullets(scope.outsidePaths.map((path) => JSON.stringify(path)))}`
+          : SCOPE_UNKNOWN}`,
+        ...(rules.rules.length ? [
+          '\n## Applicable review rules',
+          ...rules.rules.map(({ source, id, text }) => `\n### ${source}:${id}\n${text}`),
+        ] : []),
         `\n## Env vars\nNew: ${signals.envVarsAdded.join(', ') || 'none'}\nNo longer read: ${signals.envVarsRemoved.join(', ') || 'none'}`,
         ...signals.rules.map(
           (r) =>
@@ -359,7 +387,8 @@ export function main({ positionals, values }: Args): void {
     )
 
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
-    recordArtifacts(db, run, ['report-prose.json', 'meta.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md', 'callers.md', 'signals.md'])
+    recordArtifacts(db, run, ['report-prose.json', 'meta.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md',
+      'callers.md', 'signals.md', 'project.md', ...(orgMisses.trim() ? ['org-misses.md'] : [])])
   }
 
   const skipped = stagesOf(db, run.id).filter((st) => st.state === 'skipped')

@@ -14,13 +14,13 @@ const SKILLS: Record<Stage, string> = {
   nearby: 'review-nearby', report: 'review-report', handoff: 'review-handoff', finish: 'review-finish',
 }
 const INPUTS: Record<Stage, string[]> = {
-  plan: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', 'callers.md'],
-  explain: ['meta.json', 'intent.md', 'source.diff', 'signals.md', 'callers.md'],
-  audit: ['meta.json', 'intent.md', 'plan.md', 'tests.diff', 'source.diff'],
-  execute: ['meta.json', 'plan.md', 'audit.md'],
+  plan: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', 'callers.md', 'project.md', 'org-misses.md'],
+  explain: ['meta.json', 'intent.md', 'source.diff', 'signals.md', 'callers.md', 'project.md', 'org-misses.md'],
+  audit: ['meta.json', 'intent.md', 'plan.md', 'tests.diff', 'source.diff', 'signals.md', 'project.md'],
+  execute: ['meta.json', 'plan.md', 'audit.md', 'project.md'],
   nearby: ['meta.json', 'plan.md', 'explain.md', 'execute.md'],
-  report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md'],
-  handoff: ['meta.json', 'intent.md', 'report.md', 'audit.md', 'execute.md'],
+  report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md'],
+  handoff: ['meta.json', 'intent.md', 'report.md', 'audit.md', 'execute.md', 'project.md'],
   finish: ['meta.json', 'report.md', 'review.json', 'report-prose.json', 'checklist.md'],
 }
 

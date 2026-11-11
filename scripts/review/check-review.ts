@@ -1,19 +1,25 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import Ajv, { type ValidateFunction } from 'ajv'
 import schema from '../../spec/review.schema.json'
 import { usageError, type Args } from './args'
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { parseRunId } from './runs'
 import { openRun } from './run-context'
+import { GITHUB_ORIGIN } from './check-report'
+import { matchesPath, pathPattern, scopeFinding, type Scope } from './scope'
 import { artifactsOf, sha256, type Db, type Run } from './state'
 
 type Evidence =
   | { kind: 'claim' | 'proof'; text: string }
   | { kind: 'red-green'; text: string; base: string; head: string }
 
+export type CodeFinding = Omit<Finding, 'evidence'> & { evidence: Evidence }
+type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>>
+
 export interface Review {
-  specVersion: '0.1'
+  specVersion: '0.1' | '0.2'
   reviewId: string
   supersedes?: string
   phase: 'draft' | 'final'
@@ -23,8 +29,9 @@ export interface Review {
   verdict: ReturnType<typeof verdictOf> & {
     producedBy: { tool: string; version: string; models?: Record<string, string> }
   }
-  findings: (Omit<Finding, 'evidence'> & { evidence: Evidence })[]
+  findings: (CodeFinding | ScopeFinding)[]
   provenance: { authorClass?: string; agent?: string; session?: string }
+  scope?: Scope
 }
 
 export function verdictOf(findings: Pick<Finding, 'category' | 'risk'>[]) {
@@ -53,7 +60,18 @@ export function reviewProblems(input: unknown): string[] {
   if (input.confirmedBy && (input.phase !== 'final' || input.mode !== 'interactive')) {
     problems.push('confirmedBy requires a final interactive review')
   }
+  if (input.specVersion === '0.2') {
+    const { expectedPaths, outsidePaths } = input.scope!
+    if (!expectedPaths.length || !expectedPaths.every(pathPattern) ||
+        outsidePaths.some((path) => expectedPaths.some((pattern) => matchesPath(path, pattern)))) {
+      problems.push('scope must contain valid expected paths and changed paths outside them')
+    }
+    if (findings.filter((f) => !('path' in f)).length !== Number(outsidePaths.length > 0)) {
+      problems.push('scope finding does not agree with scope')
+    }
+  }
   for (const f of findings) {
+    if (!('path' in f)) continue
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     if (f.startLine > f.endLine) problems.push(`${f.findingId}: line range is reversed`)
     if (f.evidence.kind === 'red-green' && (f.evidence.base !== subject.base || f.evidence.head !== subject.head)) {
@@ -80,9 +98,17 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     }
     problems.push(`${file} differs from the rendered review`)
   }
+  if (run.scope !== undefined && !isDeepStrictEqual(run.scope ?? undefined, review.scope)) {
+    problems.push('review.json scope differs from the recorded run')
+  }
+  const drift = scopeFinding(run.scope, review.subject.repository, run.pr, review.subject.origin ?? GITHUB_ORIGIN)
+  if (!isDeepStrictEqual(review.findings.filter((f) => !('path' in f)), drift ? [drift] : [])) {
+    problems.push('scope finding differs from the recorded run')
+  }
+  const savedFindings = review.findings.filter((f) => 'path' in f)
   const current = findingsOf(db, run.id)
-  if (current.length !== review.findings.length || current.some((row, i) => {
-    const saved = review.findings[i]
+  if (current.length !== savedFindings.length || current.some((row, i) => {
+    const saved = savedFindings[i]
     return Object.entries(row).some(([key, value]) => (key === 'evidence' ? saved.evidence.text : saved[key as keyof typeof saved]) !== value)
   })) problems.push('findings changed after rendering; render the review again')
   return problems

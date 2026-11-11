@@ -1,4 +1,4 @@
-# ReviewKit review spec v0.1
+# ReviewKit review spec v0.1 and v0.2
 
 A review describes one GitHub pull request at one reviewed commit. The machine-readable contract is [review.schema.json](../spec/review.schema.json). See the [example review](../tests/fixtures/review.json).
 
@@ -15,9 +15,9 @@ A review describes one GitHub pull request at one reviewed commit. The machine-r
 | `provenance` | Author class, agent or session when known |
 | `scope` | Expected paths and changed paths outside that scope, when measured |
 
-A finding carries its ID, category, risk, repository-relative path, inclusive one-based line range, short code quote, triggering rule and evidence. Evidence can be a claim for verification, proof such as a failing scenario, or red/green evidence with pinned base and head SHAs where the test fails on base and passes on head. A finding can also carry an independent verifier's model and outcome.
+A code finding carries its ID, category, risk, repository-relative path, inclusive one-based line range, short code quote, triggering rule and evidence. Evidence can be a claim for verification, proof such as a failing scenario, or red/green evidence with pinned base and head SHAs where the test fails on base and passes on head. A finding can also carry an independent verifier's model and outcome.
 
-The quote and line range refer to `subject.head`. The CLI checks that the quote occurs in the cited range, ignoring differences in whitespace. Keep quotes and evidence short and omit secrets. A push makes the review stale. Consumers should compare its head with the current PR head before acting on it.
+For code findings, the quote and line range refer to `subject.head`. The CLI checks that the quote occurs in the cited range, ignoring differences in whitespace. Keep quotes and evidence short and omit secrets. A push makes the review stale. Consumers should compare its head with the current PR head before acting on it.
 
 Finding IDs stay the same when an incremental run matches the path, rule and quote to an unambiguous finding from its baseline. Exact line ranges break ties when the same excerpt appears more than once. The ID is unique within a review.
 
@@ -26,3 +26,40 @@ Finding IDs stay the same when an incremental run matches the path, rule and quo
 Run `reviewkit check-review ./review.json` for a standalone export. The validator checks the schema and cross-field rules such as ordered ranges, unique IDs and verdict counts. Pass a run ID to also check the recorded artifact pair and current findings in the repository.
 
 Backward-compatible additions bump the minor version. Breaking changes bump the major version. Consumers should select the schema for the declared version and tolerate additive fields in versions they support. A draft and final export from the same run share a review ID. Consumers should use the final export when both are available.
+
+## Local review inputs
+
+`.reviewkit/org/rules.md` is Markdown with one level-two heading per rule. The heading is its stable ID and the body describes the check. Use IDs that start with a lowercase letter and contain lowercase letters, digits, or hyphens.
+
+```markdown
+# Organization review rules
+
+## rollback
+Verify the change can roll back safely. See the deployment policy.
+```
+
+In `.reviewkit/project.md`, use level-three headings for rule IDs under `## Review rules` and `## Rules by change type`. A change-type rule starts with a `Paths:` line, a `Signals:` line, or both. Each line takes comma-separated values in backticks. A path can be an exact repository-relative file, a directory ending in `/`, or a glob such as `db/migrations/**/*.sql`. A signal is the exact title of a configured diff signal. The finding's `rule` field uses the winning rule's ID prefixed with `org:`, `project:` or `change:`.
+
+`.reviewkit/org/misses.md` is Markdown with one level-two heading per past miss. Use a short descriptive heading and summarize what slipped through, why the review missed it, and what would have exposed it. Include a link to the review or issue when available.
+
+```markdown
+# Past review misses
+
+## Rollback lost pre-existing rows
+The tests rolled back an empty database. A seeded-row rollback case would have shown the data loss.
+```
+
+## Expected scope
+
+Add an `Expected paths` heading to the PR description or a linked closing issue, followed by a bullet list. Use the same repository-relative path syntax as rule selectors.
+
+```markdown
+## Expected paths
+
+- `db/migrations/**`
+- `tests/migrations/`
+```
+
+The PR description takes precedence. Without a PR section, linked closing issues that supply a list must agree. The CLI compares the list with the full diff from the PR merge base to the reviewed head, including removals and both sides of a rename. If no unambiguous list is available, the report says scope could not be checked and the export omits `scope`.
+
+Version 0.2 exports the declared scope. A mismatch produces one medium-risk **Should fix** with `rule: "scope:expected-paths"`. Its proof is the path-list comparison in `scope`. The finding has no source line or quote because a changed path may have been deleted or may be binary. It counts in the verdict and has a stable ID for the PR. Code findings retain their 0.1 format. Exports without a measured scope continue to use 0.1.
