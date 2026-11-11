@@ -22,9 +22,9 @@
  * remove everything at once: `reviewkit purge` (scripts/review/purge.ts).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { usageError, type Args } from './args'
 import { parseRunId } from './runs'
@@ -55,6 +55,32 @@ export function selectPrs(
 
 const git = (args: string[], root?: string) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
 
+/** Whether `p` was last modified over `ms` ago; true if it can't be read (already gone). */
+export function olderThan(p: string, ms: number): boolean {
+  try {
+    return Date.now() - statSync(p).mtimeMs > ms
+  } catch {
+    return true
+  }
+}
+
+/**
+ * The git common dir (real path) of the repo a linked worktree directory
+ * belongs to, read from its `.git` file (`gitdir: <common>/worktrees/<name>`).
+ * Undefined when that can't be told, or the repo no longer exists.
+ */
+export function worktreeOwner(p: string): string | undefined {
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(p, '.git'), 'utf8'))
+    if (!m) return undefined
+    const gitdir = resolve(p, m[1].trim())
+    if (basename(dirname(gitdir)) !== 'worktrees') return undefined
+    return realpathSync(dirname(dirname(gitdir)))
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Revert-check worktrees left in the temp dir: unregister them, then delete
  * the directories. Only ones older than an hour: a live run takes minutes, and
@@ -63,13 +89,7 @@ const git = (args: string[], root?: string) => execFileSync('git', args, { cwd: 
 export function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1000): number {
   const ours = (name: string) => name.startsWith(REVERT_WORKTREE_PREFIX)
   let removed = 0
-  const stale = (p: string) => {
-    try {
-      return Date.now() - statSync(p).mtimeMs > minAgeMs
-    } catch {
-      return true // registered but the directory is already gone
-    }
-  }
+  const stale = (p: string) => olderThan(p, minAgeMs) // true also when registered but already gone
   const listed = git(['worktree', 'list', '--porcelain'])
     .split('\n')
     .filter((l) => l.startsWith('worktree '))
