@@ -86,6 +86,11 @@ export const COMMANDS: Record<string, Command> = {
     options: { 'dry-run': flag },
     load: () => import('./purge'),
   },
+  setup: {
+    usage: 'setup',
+    summary: 'initialize shared personal settings',
+    load: async () => ({ main: (await import('./settings')).setup }),
+  },
   settings: {
     usage: 'settings [set --json]',
     options: { json: flag },

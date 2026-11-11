@@ -1,5 +1,5 @@
 // Carries out an install plan and records it in a manifest
-// (`<config dir>/install.json`). Every file the installer writes is in the
+// (`<config dir>/install.json`). Shared settings live outside the
 // manifest, so a re-run removes what's no longer chosen and --uninstall
 // removes exactly what was installed. A file is only ever replaced or removed
 // when it's still ours: a link into this clone, or a file whose content is
@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Action, Choices, Env, SavedChoices } from './plan'
+import { settingsPath, setupSettings } from '../review/settings'
 
 export interface ManifestEntry {
   path: string
@@ -79,11 +80,13 @@ export function applyPlan(actions: Action[], choices: Choices, env: Env, opts: {
   const results: Result[] = []
   const files: ManifestEntry[] = []
   const dirs = new Set(prev?.dirs ?? [])
+  const settingsEnv = { REVIEWKIT_CONFIG_DIR: env.configDir }
+  const sharedSettings = settingsPath(settingsEnv)
 
   // What the previous install had and this one doesn't.
   const wanted = new Set(actions.map((a) => a.path))
   for (const old of prev?.files ?? []) {
-    if (wanted.has(old.path) || !lexists(old.path)) continue
+    if (old.path === sharedSettings || wanted.has(old.path) || !lexists(old.path)) continue
     if (isOurs(old.path, env, old)) {
       if (!dryRun) removeFile(old.path)
       results.push({ path: old.path, outcome: 'removed' })
@@ -91,6 +94,10 @@ export function applyPlan(actions: Action[], choices: Choices, env: Env, opts: {
   }
 
   for (const a of actions) {
+    if (a.kind === 'settings') {
+      results.push({ path: a.path, outcome: setupSettings(settingsEnv, { settings: choices.settings, dryRun }) })
+      continue
+    }
     const rec = recorded.get(a.path)
     const exists = lexists(a.path)
     if (a.kind === 'link') {
@@ -117,9 +124,7 @@ export function applyPlan(actions: Action[], choices: Choices, env: Env, opts: {
         files.push({ path: a.path, kind: 'write', sha256: hash })
         continue
       }
-      // settings.json may have been edited by hand: replacing it is what the
-      // user asked for by re-running the installer, so it's always ours.
-      const replaceable = !exists || isOurs(a.path, env, rec) || a.path === join(env.configDir, 'settings.json')
+      const replaceable = !exists || isOurs(a.path, env, rec)
       if (!replaceable) {
         results.push({ path: a.path, outcome: 'skipped', why: 'something else is already there' })
         continue
@@ -146,9 +151,10 @@ export function uninstall(env: Env, opts: { dryRun?: boolean } = {}): Result[] {
   const prev = readManifest(env)
   const results: Result[] = []
   if (!prev) return results
+  const sharedSettings = settingsPath({ REVIEWKIT_CONFIG_DIR: env.configDir })
   for (const f of prev.files) {
-    if (!lexists(f.path)) continue
-    if (isOurs(f.path, env, f) || f.path === join(env.configDir, 'settings.json')) {
+    if (f.path === sharedSettings || !lexists(f.path)) continue
+    if (isOurs(f.path, env, f)) {
       if (!opts.dryRun) removeFile(f.path)
       results.push({ path: f.path, outcome: 'removed' })
     } else results.push({ path: f.path, outcome: 'skipped', why: 'changed since it was installed; left in place' })

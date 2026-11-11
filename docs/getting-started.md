@@ -38,20 +38,24 @@ codex plugin marketplace add MBrunoS/reviewkit
 
 Install ReviewKit from the desktop app's Plugins directory, then use `$review 123`. For local development, clone the repository and open it as a trusted project: `.agents/plugins/marketplace.json` points to `./` relative to the repository root. The desktop app discovers this marketplace after restart. This catalog uses `source: { source: "local", path: "./" }`, with `AVAILABLE` installation and `ON_INSTALL` authentication policy.
 
-Both packages include the bundled CLI, skills, and a quiet SessionStart prerequisite check. It checks local Node 22.13+, git and gh availability. Diagnostics go to stderr. GitHub authentication is exercised by commands that contact GitHub. Hooks need the host's trust; the entry point also diagnoses missing prerequisites. ReviewKit owns no credentials. Plugin installation does not require pnpm, tsx or a build, and does not assume that plugin bin/ is on PATH. The entry point resolves the CLI from its installed skill path and supplies its absolute path to workers.
+Both plugins wrap the bundled ReviewKit CLI. SessionStart checks for Node 22.13+, git and gh, then initializes personal settings. The review skill runs the same setup on first use when hooks are disabled or awaiting trust. If the host blocks access to your configuration directory, allow the setup command through its permission prompt or trust the ReviewKit SessionStart hook. If a command that contacts GitHub reports an authentication error, run `gh auth login`.
+
+In Claude Code, SessionStart adds `reviewkit` to the session's Bash PATH. In Codex and in sessions that skipped the hook, the skill puts its bundled CLI on PATH for each command. Each plugin uses the CLI version it ships. For a `reviewkit` command in your regular terminal, use [Manual installation](#manual-installation) and add the chosen bin directory to PATH. Plugin setup uses plain Node and Bash.
+
+Both plugins and Manual installation share `~/.config/reviewkit/settings.json`. Set `REVIEWKIT_CONFIG_DIR` to choose a different directory, or `XDG_CONFIG_HOME` to use its `reviewkit/` subdirectory. Use `review settings` to customize models and optional stages. Use `review init` separately to set up a repository.
 
 ## Manual installation
 
-For a setup that cannot install the plugin:
+To install the CLI for your terminal and link the agent skills:
 
 ```bash
 git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
 ~/reviewkit/install.sh
 ```
 
-Manual installation installs development dependencies for the installer itself. It links skills and the CLI into the selected Claude Code/Codex directories. `/review` (or `$review`) is the entry point; `/review-pr` remains an alias. Analysis skills are internal building blocks.
+Manual installation installs development dependencies for the installer itself. It links `reviewkit` into the selected bin directory (default `~/.local/bin`) and links skills into the selected host directories. The entry point is `/review` in Claude Code or `$review` in Codex. `/review-pr` remains an alias.
 
-`--yes` reuses prior choices (also the default without a terminal); `--dry-run` previews changes; `--uninstall` removes recorded files. Settings live in `~/.config/reviewkit/settings.json` (overridable with `REVIEWKIT_CONFIG_DIR` or `XDG_CONFIG_HOME`). The installer records its files in `install.json` beside them.
+`--yes` reuses prior choices and is the default without a terminal. `--dry-run` previews changes. The installer records its links in `install.json` beside the shared settings.
 
 Re-running an older install migrates recorded agent model choices into settings, removes unmodified agent links/copies and preserves edited copies. ReviewKit no longer installs named agents. Hand-edited model settings take precedence over old installer choices.
 
@@ -85,13 +89,17 @@ Commit them so the whole team's reviews use them. Details: `configuration.md`.
 
 ## Update
 
-Update the marketplace/plugin in your host. Releases must bump the package and both plugin manifest versions together; plugin caches use the version to detect updates. For a manual clone, `git pull` updates linked skills and the bundle. Re-run `install.sh --yes` once when upgrading from the old agent-file installer. Changing a model in settings takes effect immediately on the next stage spec; no reinstall or file copy is needed.
+Update the marketplace/plugin and start a new session to use the new bundle. Setup preserves your existing settings. For Manual installation, `git pull` updates the linked skills and bundle. Re-run `install.sh --yes` once when upgrading from the old agent-file installer. Changing a model in settings takes effect on the next stage spec.
 
 ## Uninstall
+
+Remove the plugin through its host and start a new session. Plugin command paths are session-scoped, so the host's cache can be removed independently of the terminal command.
+
+For Manual installation:
 
 ```bash
 ~/reviewkit/install.sh --uninstall
 ```
 
-It removes every file listed in `install.json`, but never one you've changed since. To also remove what reviews left inside a repository (workspaces, review refs, temp worktrees), run `reviewkit purge` in that repository first.
+Manual uninstall removes its recorded links and unmodified legacy agent files. Both uninstall methods preserve shared `settings.json` for other installations. To remove what reviews left inside a repository (workspaces, review refs, temp worktrees), run `reviewkit purge` in that repository first.
 

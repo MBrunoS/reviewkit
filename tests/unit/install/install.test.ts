@@ -71,7 +71,7 @@ describe('plan', () => {
 })
 
 describe('apply and uninstall', () => {
-  it('installs, re-runs without changes, follows a changed choice, and uninstalls to nothing', () => {
+  it('installs, re-runs without changes, follows a changed choice, and keeps shared settings on uninstall', () => {
     const { env, base, choices } = sandbox()
 
     const first = applyPlan(plan(choices, env), choices, env)
@@ -91,8 +91,8 @@ describe('apply and uninstall', () => {
     expect(lstatSync(join(env.claudeDir, 'skills', 'review-pr')).isSymbolicLink()).toBe(true)
 
     uninstall(env)
-    expect(allFiles(base)).toEqual([])
-    expect(readdirSync(base)).toEqual([])
+    expect(allFiles(base)).toEqual([join(env.configDir, 'settings.json')])
+    expect(JSON.parse(readFileSync(join(env.configDir, 'settings.json'), 'utf8')).subagents).toBe(false)
   })
 
   it('never replaces or removes a file that is not ours', () => {
@@ -106,14 +106,25 @@ describe('apply and uninstall', () => {
     expect(readFileSync(join(theirs, 'SKILL.md'), 'utf8')).toBe('mine')
   })
 
+  it('keeps settings on uninstall even when an older installer tracked them', () => {
+    const { env, choices } = sandbox()
+    const file = join(env.configDir, 'settings.json')
+    const content = '{"models":{"claude":{"nearby":"custom"}}}\n'
+    applyPlan([{ kind: 'write', path: file, content }], choices, env)
+    uninstall(env)
+    expect(readFileSync(file, 'utf8')).toBe(content)
+    expect(readManifest(env)).toBeNull()
+  })
+
   it('keeps a hand edit to settings.json across a --yes re-run', () => {
     const { env, choices } = sandbox()
     applyPlan(plan(choices, env), choices, env)
     const file = join(env.configDir, 'settings.json')
-    writeFileSync(file, JSON.stringify({ ...choices.settings, stages: { ...choices.settings.stages, nearby: false } }))
+    const edited = JSON.stringify({ stages: { nearby: false }, models: { codex: { explain: 'custom' } }, extra: true })
+    writeFileSync(file, edited)
     const again = startingChoices(readManifest(env)?.choices, env, { claude: true, codex: true })
     applyPlan(plan(again, env), again, env)
-    expect(JSON.parse(readFileSync(file, 'utf8')).stages.nearby).toBe(false)
+    expect(readFileSync(file, 'utf8')).toBe(edited)
   })
 
   it('changes nothing in a dry run', () => {

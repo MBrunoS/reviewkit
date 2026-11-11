@@ -1,7 +1,15 @@
-#!/bin/sh
-# Check local prerequisites. SessionStart stdout is reserved for host context.
+#!/usr/bin/env bash
+# Also called by the review skill when SessionStart is unavailable or untrusted.
+# Keep stdout empty: SessionStart reserves it for host context.
+set -eu
 for tool in node git gh; do
-  command -v "$tool" >/dev/null 2>&1 || { printf 'ReviewKit needs %s on PATH.\n' "$tool" >&2; exit 0; }
+  command -v "$tool" >/dev/null 2>&1 || { printf 'ReviewKit needs %s on PATH.\n' "$tool" >&2; exit 1; }
 done
-node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' >/dev/null 2>&1 ||
-  { printf 'ReviewKit needs Node 22.13 or newer.\n' >&2; exit 0; }
+root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+node "$root/dist/reviewkit.mjs" setup
+
+# Claude Code sources this file in later Bash calls. Codex and first use
+# scope PATH to each reviewkit call from the skill.
+if [[ "${1:-}" != --first-use && -n "${CLAUDE_ENV_FILE:-}" ]]; then
+  printf 'export PATH=%q:"$PATH"\n' "$root/bin" >> "$CLAUDE_ENV_FILE"
+fi
