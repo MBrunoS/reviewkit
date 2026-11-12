@@ -73,6 +73,61 @@ A review takes a few minutes. The report lands in the review run's folder, `.rev
 
 What happens during a review: `how-it-works.md`. How to read the result: `the-report.md`.
 
+### Run an advisory review without an interactive session
+
+From a trusted checkout of the target repository, run:
+
+```bash
+reviewkit review 123 --headless --host codex
+reviewkit watch --label agent-review --author 'my-agent[bot]' --host codex
+```
+
+Use `--host claude` for Claude Code. With no host specified, ReviewKit picks Claude Code if it's on PATH and Codex otherwise. The chosen agent uses its existing login or API key. Its account or API project pays for model usage. GitHub authentication comes from `gh`. Use `--quick` or `--deep` to select the review depth and `--head <sha>` to require a particular PR head.
+
+Headless Phase A reads the diff and tests, then saves `report.md` and a validated `review.json` with `phase: draft` and `mode: headless`. It skips test execution, the local app and the hand-off. These artifacts are advisory AI evidence only. They can inform a gate but never count as a human review. To record a person's results, resume from the same repository with `$review 123 --finish` or `/reviewkit:review 123 --finish`. The confirmed export carries `phase: final`, `mode: interactive` and `confirmedBy`.
+
+Both headless commands reuse the repository’s record of a reviewed PR head. A direct `review --headless` returns the existing draft or final review when its artifacts are available. With `--json`, `status` is `created` or `reviewed`. After cleanup, a completion receipt still gives `status: reviewed` and the head SHA.
+
+`watch` makes one pass, so it can run from cron or another local scheduler. It selects open PRs whose label **or** author matches and records their heads in the repository's shared SQLite database. A head counts as reviewed after both artifacts pass validation. Later passes skip it, including after a PR is reopened. A failed attempt can be retried on the next pass. If the launcher is hard-stopped, the next pass can retry after its claim expires, within two minutes of its last heartbeat. A PR that advances before it starts will be picked up on a later pass at the new head.
+
+#### GitHub Actions
+
+The composite action runs on a trusted checkout with a preinstalled, authenticated agent. It uploads the two review files when available. Deduplication uses the checkout’s shared SQLite state, so separate fresh runners have separate review histories. Use a read-only GitHub token and a dedicated model credential. Start with a maintainer-triggered workflow for trusted PRs. Keep the PR head out of the runner's checkout and use a pinned ReviewKit action revision.
+
+```yaml
+name: Advisory PR review
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Trusted pull request number
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: npm install --global @openai/codex
+      - uses: MBrunoS/reviewkit/.github/actions/headless-review@<pinned-revision>
+        with:
+          pr: ${{ inputs.pr }}
+          host: codex
+        env:
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+```
+
+For Claude Code, install its CLI, select `host: claude` and pass `ANTHROPIC_API_KEY` from your repository's secrets. On an event with a known PR head, pass it as the action's `head` input so a superseded event cannot review a different commit.
+
 ### Declare a PR's expected paths
 
 If you want ReviewKit to flag changes outside the PR's intended scope, add a path list to the PR description:

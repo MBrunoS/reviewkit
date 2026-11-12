@@ -19,6 +19,7 @@ import { spec } from './stage-spec'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
+import { requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
 import { dbPath, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
 import { knownModel } from './verification'
@@ -48,7 +49,13 @@ export function main({ positionals, values }: Args): void {
   const stages = names as Stage[]
 
   const { db, run, root } = openRun(id)
+  if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === id && stages.includes('finish')) {
+    refuse('headless Phase A stops after report; finish belongs to the human reviewer')
+  }
   const ws = join(run.root, run.workspace)
+  if (run.mode === 'headless' && run.headlessLeaseUntil === undefined && action === 'begin' && stages.includes('finish')) {
+    try { requireHumanConfirmation(ws) } catch (error) { refuse((error as Error).message) }
+  }
   if (action === 'done') {
     const file = OUTPUT[stages[0]]
     if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
@@ -123,6 +130,7 @@ export function status({ positionals, values }: Args): void {
       head: run.head,
       base: run.base,
       level: run.level,
+      mode: run.mode,
       incremental: run.incremental,
       previous: run.previous,
       workspace: workspaceFrom(run, root),
