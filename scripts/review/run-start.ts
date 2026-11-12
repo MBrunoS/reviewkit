@@ -92,6 +92,7 @@ interface StartOptions {
   replace?: boolean
   headless?: boolean
   expectedHead?: string
+  beforeNewRun?: () => void
 }
 
 export class HeadChanged extends Error {}
@@ -137,6 +138,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   if (headless) {
     const existing = reviewOfHead(db, Number(pr), view.headRefOid)
     if (existing) return existing
+    options.beforeNewRun?.()
   }
 
   const headRef = `refs/review/pr-${pr}`

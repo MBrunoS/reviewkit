@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -232,6 +232,43 @@ ${commands}
     return { head, publish }
   }
 
+  it('fails watch before listing PRs when the requested agent is missing', () => {
+    prepare('codex')
+    env.PATH = join(repo, 'tools')
+    rmSync(join(env.PATH, 'codex'))
+    writeFileSync(join(env.PATH, 'gh'), '#!/bin/sh\nprintf "unexpected gh call\n" >&2\nexit 1\n', { mode: 0o755 })
+    symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(env.PATH, 'git'))
+
+    const result = run(...watch)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('could not find codex on PATH')
+    expect(result.stderr).not.toContain('unexpected gh call')
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
+    expect(existsSync(join(repo, '.review'))).toBe(false)
+  })
+
+  it('requires an agent only when a direct headless review needs a new run', () => {
+    const { head, publish } = prepare('codex')
+    step(...watch)
+    const nextHead = taskCommit(3)
+    env.PATH = join(repo, 'tools')
+    rmSync(join(env.PATH, 'codex'))
+    for (const tool of ['git', 'cat']) {
+      symlinkSync(execFileSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim(), join(env.PATH, tool))
+    }
+
+    const review = ['review', '7', '--headless', '--host', 'codex', '--json', '--head']
+    const existing = run(...review, head)
+    expect(existing.status, existing.stderr).toBe(0)
+    expect(JSON.parse(existing.stdout)).toMatchObject({ status: 'reviewed', run: '7-1', head })
+    publish(nextHead)
+    const missing = run(...review, nextHead)
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain('could not find codex on PATH')
+    expect(JSON.parse(run('status', '7', '--json').stdout).runs).toHaveLength(1)
+    expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '2'))).toBe(false)
+  })
+
   it('launches Claude in print mode and keeps the validated draft available for human confirmation', () => {
     const { head } = prepare('claude')
     const result = run('review', '7', '--headless', '--host', 'claude', '--quick', '--json')
@@ -247,7 +284,10 @@ ${commands}
     step('check-review', '7-1')
     expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     expect(run('revert-check', '7-1').stderr).toContain('headless Phase A does not execute PR code')
-    expect(run('stage', 'begin', '7-1', 'handoff', 'finish').status).toBe(2)
+    const multiStage = run('stage', 'begin', '7-1', 'handoff', 'finish')
+    expect(multiStage.status).toBe(2)
+    expect(multiStage.stderr).toContain('usage: reviewkit stage begin|fail <run> <stage>')
+    expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     const draft = ['report.md', 'review.json'].map((file) => artifact('7-1', file))
     const prose = { trivial: 'Trivial: fixture' }
     for (const [partial, missing] of [

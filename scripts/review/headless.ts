@@ -23,6 +23,10 @@ function installed(host: Host): boolean {
   })
 }
 
+function requireHost(host: Host): void {
+  if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`)
+}
+
 function optionsOf(values: Args['values']): Options {
   const { host, quick, deep } = values
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
@@ -109,7 +113,10 @@ interface HeadlessResult {
 }
 
 async function reviewHead(db: Db, root: string, database: string, pr: string, options: Options, signal: AbortSignal, selection: { expectedHead?: string; watch?: boolean }): Promise<HeadlessResult | undefined> {
-  const result = startReview(db, root, pr, { ...options, headless: true, expectedHead: selection.expectedHead })
+  const result = startReview(db, root, pr, {
+    ...options, headless: true, expectedHead: selection.expectedHead,
+    beforeNewRun: selection.watch ? undefined : () => requireHost(options.host),
+  })
   if ('skipped' in result) return { status: 'reviewed', head: result.head }
   if ('unchanged' in result) return { status: 'reviewed', run: result.unchanged.id, head: result.unchanged.head }
   if ('reviewed' in result) {
@@ -143,7 +150,6 @@ async function reviewHead(db: Db, root: string, database: string, pr: string, op
   }, HEADLESS_HEARTBEAT_MS)
   try {
     if (!renewHeadlessLease(db, started.id)) throw new Error(`run ${started.id} lost its headless claim`)
-    if (!installed(options.host)) throw new Error(`could not find ${options.host} on PATH; install and authenticate the agent first`)
     const error = await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]))
     const artifacts = publishHeadlessReview(db, started.id, (run) => {
       if (!stagesOf(db, run.id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
@@ -208,6 +214,7 @@ export async function watch({ positionals, values }: Args): Promise<void> {
   const author = typeof values.author === 'string' ? values.author.trim().replace(/^@/, '').toLowerCase() : ''
   if (positionals.length || (!label && !author)) usageError(`usage: reviewkit ${COMMANDS.watch.usage} (select at least one filter)`)
   const options = optionsOf(values)
+  requireHost(options.host)
   await inRepository(async (db, root, database, signal) => {
     const pages = JSON.parse(execFileSync('gh', [
       'api', '--paginate', '--slurp', 'repos/{owner}/{repo}/pulls?state=open&per_page=100',

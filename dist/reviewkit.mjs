@@ -9478,6 +9478,7 @@ function startReview(db, root, pr, options) {
   if (headless) {
     const existing = reviewOfHead(db, Number(pr), view.headRefOid);
     if (existing) return existing;
+    options.beforeNewRun?.();
   }
   const headRef = `refs/review/pr-${pr}`;
   const fetchRef = headless ? `refs/review/incoming/${randomUUID2()}` : headRef;
@@ -9846,6 +9847,9 @@ function installed(host) {
     }
   });
 }
+function requireHost(host) {
+  if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`);
+}
 function optionsOf(values) {
   const { host, quick, deep } = values;
   if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
@@ -9949,7 +9953,12 @@ function launchAgent(run2, host, database, signal) {
   });
 }
 async function reviewHead(db, root, database, pr, options, signal, selection) {
-  const result = startReview(db, root, pr, { ...options, headless: true, expectedHead: selection.expectedHead });
+  const result = startReview(db, root, pr, {
+    ...options,
+    headless: true,
+    expectedHead: selection.expectedHead,
+    beforeNewRun: selection.watch ? void 0 : () => requireHost(options.host)
+  });
   if ("skipped" in result) return { status: "reviewed", head: result.head };
   if ("unchanged" in result) return { status: "reviewed", run: result.unchanged.id, head: result.unchanged.head };
   if ("reviewed" in result) {
@@ -9981,7 +9990,6 @@ async function reviewHead(db, root, database, pr, options, signal, selection) {
   }, HEADLESS_HEARTBEAT_MS);
   try {
     if (!renewHeadlessLease(db, started.id)) throw new Error(`run ${started.id} lost its headless claim`);
-    if (!installed(options.host)) throw new Error(`could not find ${options.host} on PATH; install and authenticate the agent first`);
     const error = await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]));
     const artifacts = publishHeadlessReview(db, started.id, (run2) => {
       if (!stagesOf(db, run2.id).some((stage) => stage.stage === "report" && stage.state === "done")) {
@@ -10034,6 +10042,7 @@ async function watch({ positionals, values }) {
   const author = typeof values.author === "string" ? values.author.trim().replace(/^@/, "").toLowerCase() : "";
   if (positionals.length || !label && !author) usageError(`usage: reviewkit ${COMMANDS.watch.usage} (select at least one filter)`);
   const options = optionsOf(values);
+  requireHost(options.host);
   await inRepository(async (db, root, database, signal) => {
     const pages = JSON.parse(execFileSync7("gh", [
       "api",
@@ -10573,7 +10582,7 @@ function main9({ positionals, values }) {
     refuse("headless Phase A stops after report; finish belongs to the human reviewer");
   }
   const ws = join12(run2.root, run2.workspace);
-  if (run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && action === "begin" && stages[0] === "finish") {
+  if (run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && action === "begin" && stages.includes("finish")) {
     try {
       requireHumanConfirmation(ws);
     } catch (error) {

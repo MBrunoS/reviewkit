@@ -53,7 +53,7 @@ export function main({ positionals, values }: Args): void {
     refuse('headless Phase A stops after report; finish belongs to the human reviewer')
   }
   const ws = join(run.root, run.workspace)
-  if (run.mode === 'headless' && run.headlessLeaseUntil === undefined && action === 'begin' && stages[0] === 'finish') {
+  if (run.mode === 'headless' && run.headlessLeaseUntil === undefined && action === 'begin' && stages.includes('finish')) {
     try { requireHumanConfirmation(ws) } catch (error) { refuse((error as Error).message) }
   }
   if (action === 'done') {
