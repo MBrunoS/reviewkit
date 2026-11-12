@@ -112,6 +112,7 @@ describe('stageMarker', () => {
     expect(stageMarker('reviewkit stage 70 report', 7)).toBeNull()
     expect(stageMarker('reviewkit check-report 7 --head', 7)).toBeNull()
     expect(stageMarker('reviewkit check-report 7', 7)).toBe('report')
+    expect(stageMarker('cat .review/pr-7/runs/1/verification-input.json', 7)).toBe('report')
     expect(stageMarker('reviewkit check-report 7 --final', 7)).toBe('finish')
     expect(stageMarker('reviewkit cleanup 7 --trim', 7)).toBe('finish')
     expect(stageMarker('reviewkit check-report 70', 7)).toBeNull()

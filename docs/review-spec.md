@@ -1,4 +1,4 @@
-# ReviewKit review spec v0.1 and v0.2
+# ReviewKit review spec v0.1–v0.3
 
 A review describes one GitHub pull request at one reviewed commit. The machine-readable contract is [review.schema.json](../spec/review.schema.json). See the [example review](../tests/fixtures/review.json).
 
@@ -10,12 +10,13 @@ A review describes one GitHub pull request at one reviewed commit. The machine-r
 | `phase` | `draft` after Phase A or `final` after Phase B |
 | `mode`, `confirmedBy` | Interactive or headless, and the person who confirmed manual results when known |
 | `supersedes` | ID of the earlier review this incremental review builds on |
-| `verdict` | Whether a Blocker exists, counts by category, highest finding risk (L with no findings), tool and version, and model and independent-review details when known |
+| `verdict` | Whether a Blocker exists, counts by category, highest finding risk (L with no active findings), tool and version, and model and independent-review details when known. v0.1 and v0.2 count disputed findings. v0.3 excludes them |
 | `findings` | Structured findings, including any shown under **Also noted** in Markdown |
+| `verification` | Required in v0.3. `checked` counts completed decisions and `refuted` counts disputed findings. `model` names the selected verifier (`null` when no configured model was independent of a claim's producers); every finding's verification comes from it. When verification never ran, `model` is absent and `notRun` gives the reason. `excluded`, when present, counts claims skipped for `unknownAttribution` and, once a verifier was selected, `modelOverlap`. Both counts must match the findings exactly |
 | `provenance` | Author class, agent or session when known |
 | `scope` | Expected paths and changed paths outside that scope, when measured |
 
-A code finding carries its ID, category, risk, repository-relative path, inclusive one-based line range, short code quote, triggering rule and evidence. Evidence can be a claim for verification, proof such as a failing scenario, or red/green evidence with pinned base and head SHAs where the test fails on base and passes on head. A finding can also carry an independent verifier's model and outcome.
+A code finding carries its ID, category, risk, repository-relative path, inclusive one-based line range, short code quote, triggering rule and evidence. Evidence can be a claim for verification, proof such as a failing scenario, or red/green evidence with pinned base and head SHAs where the test fails on base and passes on head. `sourceModels` lists the models that raised the claim when known. `removedBehaviour` lists the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap the finding covers, so a refuted finding can still account for its gap after the run is trimmed. A finding's optional `verification` records the verifier's model, outcome and reason. Disputed findings retain their original category in the export.
 
 For code findings, the quote and line range refer to `subject.head`. The CLI checks that the quote occurs in the cited range, ignoring differences in whitespace. Keep quotes and evidence short and omit secrets. A push makes the review stale. Consumers should compare its head with the current PR head before acting on it.
 
@@ -62,4 +63,4 @@ Add an `Expected paths` heading to the PR description or a linked closing issue,
 
 The PR description takes precedence. Without a PR section, linked closing issues that supply a list must agree. The CLI compares the list with the full diff from the PR merge base to the reviewed head, including removals and both sides of a rename. If no unambiguous list is available, the report says scope could not be checked and the export omits `scope`.
 
-Version 0.2 exports the declared scope. A mismatch produces one medium-risk **Should fix** with `rule: "scope:expected-paths"`. Its proof is the path-list comparison in `scope`. The finding has no source line or quote because a changed path may have been deleted or may be binary. It counts in the verdict and has a stable ID for the PR. Code findings retain their 0.1 format. Exports without a measured scope continue to use 0.1.
+Earlier releases wrote v0.1 for unscoped reviews and v0.2 for scoped reviews. New exports use v0.3, with `scope` present when measured. A scope mismatch produces one medium-risk **Should fix** with `rule: "scope:expected-paths"`. Its proof is the path-list comparison in `scope`. The finding has no source line or quote because a changed path may have been deleted or may be binary. It counts in the verdict and has a stable ID for the PR.
