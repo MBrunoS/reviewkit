@@ -86,6 +86,8 @@ CREATE TABLE findings (
 );
 `, `
 ALTER TABLE runs ADD COLUMN scope_json TEXT;
+`, `
+ALTER TABLE stages ADD COLUMN model TEXT;
 `]
 const SCHEMA_VERSION = MIGRATIONS.length
 
@@ -204,17 +206,21 @@ export function runsOf(db: Db, pr: number): Run[] {
   return (db.prepare('SELECT * FROM runs WHERE pr = ? ORDER BY seq DESC').all(pr) as unknown as RunRow[]).map(toRun)
 }
 
-export function stagesOf(db: Db, id: string): (StageRow & { startedAt: string | null; endedAt: string | null })[] {
-  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at FROM stages WHERE run = ?').all(id) as unknown as {
+export function stagesOf(db: Db, id: string): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null })[] {
+  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model FROM stages WHERE run = ?').all(id) as unknown as {
     stage: Stage
     state: StageState
     reason: string | null
     started_at: string | null
     ended_at: string | null
+    model: string | null
   }[]
   return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage)
-    return { stage, state: r?.state ?? 'pending', reason: r?.reason ?? null, startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null }
+    return {
+      stage, state: r?.state ?? 'pending', reason: r?.reason ?? null,
+      startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null, model: r?.model ?? null,
+    }
   })
 }
 
@@ -270,7 +276,10 @@ export class Refused extends Error {}
  * Apply one stage step. Throws `Refused` with the reason when the step isn't
  * allowed (see runs.ts). Finishing the `finish` stage finishes the run.
  */
-export function stageStep(db: Db, id: string, action: StageAction, stage: Stage, reason?: string, beforeDone?: (run: Run) => void): Run {
+export function stageStep(
+  db: Db, id: string, action: StageAction, stage: Stage, reason?: string,
+  { beforeDone, model }: { beforeDone?: (run: Run) => void; model?: string } = {},
+): Run {
   return transaction(db, () => {
     const run = getRun(db, id)
     if (!run) throw new Refused(`no run ${id}. \`reviewkit status <pr>\` lists a PR's runs`)
@@ -282,10 +291,11 @@ export function stageStep(db: Db, id: string, action: StageAction, stage: Stage,
     const state = AFTER[action]
     const at = now()
     db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
-         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at`,
-    ).run(id, stage, state, reason ?? null, action === 'begin' ? at : null, action === 'begin' ? null : at)
+         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model`,
+    ).run(id, stage, state, reason ?? null, action === 'begin' ? at : null, action === 'begin' ? null : at,
+      action === 'done' ? model ?? null : null)
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ?").run(at, id)
     }

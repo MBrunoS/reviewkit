@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { removedBehaviourVerdicts, reportProblems } from '../../../scripts/review/check-report'
+import { disputedRows, removedBehaviourVerdicts, reportProblems } from '../../../scripts/review/check-report'
 
 const where = `[packages/server/src/lib/storage/order-storage.ts:998](https://github.com/acme/app/blob/${'a'.repeat(40)}/packages/server/src/lib/storage/order-storage.ts#L998)`
 
@@ -125,6 +125,16 @@ describe('reportProblems', () => {
     ])
   })
 
+  it.each(['verification.json', 'verification-input.json'])('rejects workspace references to %s', (basename) => {
+    const workspaceFile = `.review/pr-7/runs/1/${basename}`
+    for (const reference of [workspaceFile, `[verifier output](${workspaceFile})`, `[verifier output](./${basename})`]) {
+      const bad = good.replace('Low risk.', `See ${reference}.`)
+      expect(reportProblems(bad)).toEqual([
+        `points at files the trim deletes: ${basename}. Put what matters in the report itself`,
+      ])
+    }
+  })
+
   it('accepts an unfiled draft that exists, rejects one that does not', () => {
     const withDraft = good + '\n## Follow-ups\n- [M] Race: `issues/race.md`\n'
     expect(reportProblems(withDraft, (n) => n === 'race.md')).toEqual([])
@@ -193,10 +203,32 @@ describe('reportProblems: removed behaviour from explain.md', () => {
   it('refuses a report with gaps but no Blocker or Should fix', () => {
     const clean = withHeader(1, good.replace(/\*\*0 blockers · 1 should fix/, '**0 blockers · 0 should fix').replace(/## Should fix[\s\S]*?(?=^## )/m, ''))
     expect(reportProblems(clean, () => true, { explain: explain(['Fewer situations']) }).join()).toContain('no Blocker or Should fix')
+    const gapProblem = (report: string, rows: string[], disputed?: number[]) =>
+      reportProblems(report, () => true, { explain: explain(rows), disputedRows: disputed }).some((p) => p.includes('no Blocker or Should fix'))
+    // Only a refuted finding linked to the gap row accounts for it, wherever it points in the code.
+    expect(gapProblem(clean, ['Fewer situations'], [1])).toBe(false)
+    expect(gapProblem(clean, ['Replaced', 'Fewer situations'], [1])).toBe(true)
+    expect(gapProblem(clean, ['Fewer situations'])).toBe(true)
+    // The rendered Markdown isn't evidence of a dispute.
+    const disputed = clean + '\n## Also noted\n- Should fix [H]: **Disputed** · Retry is still supported.\n'
+    expect(gapProblem(disputed, ['Fewer situations'])).toBe(true)
+    // Every gap needs a link; one finding may cover several rows.
+    const noGaps = good.replace(/\*\*0 blockers · 1 should fix/, '**0 blockers · 0 should fix').replace(/## Should fix[\s\S]*?(?=^## )/m, '')
+    const two = ['Fewer situations', 'Dropped, not explained']
+    expect(gapProblem(withHeader(2, noGaps), two, [1])).toBe(true)
+    expect(gapProblem(withHeader(2, noGaps), two, [2, 1])).toBe(false)
   })
 
   it('needs nothing when explain.md has no removed behaviour, or is gone', () => {
     expect(reportProblems(good, () => true, { explain: '# PR #1: explanation\n## Change map\n' })).toEqual([])
     expect(reportProblems(good)).toEqual([])
+  })
+})
+
+describe('disputedRows', () => {
+  it('collects the removed-behaviour rows the findings link', () => {
+    const details = { a: { removedBehaviour: [1, 3] }, b: { removedBehaviour: [2] }, c: {}, d: { removedBehaviour: 'x' } }
+    expect(disputedRows(['a', 'c', 'd'], details)).toEqual([1, 3])
+    expect(disputedRows(['b'], undefined)).toEqual([])
   })
 })

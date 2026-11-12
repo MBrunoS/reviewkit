@@ -12,12 +12,15 @@
 Intent: clear · Plan: 11 cases (H: 4) · Tests: 3 verified by revert, 1 weak, 2 missing · Executed: 2 confirmed, 0 defect · Not run here: e2e 1
 Removed behaviour: 1 not fully replaced
 Skipped: nearby (turned off in your reviewkit settings)
+Independent verification: 2 checked, 1 refuted
 ```
 
 - **The verdict line** answers "can this merge?" at a glance. With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
 - **Intent** is how clear the PR's description and linked issue were. A vague intent gives a vague plan, and the report says so.
 - **Plan, Tests, Executed and Not run here** count what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
 - **Removed behaviour** counts removed behaviour that nothing fully replaces. Each one is also a finding.
+- **Independent verification** counts claims the verifier confirmed or refuted. A refuted claim stays visible under **Also noted** as disputed and is excluded from the verdict. When the verifier never ran, the line says `not run` and why: verification is off in settings, subagents are off, or no verifier result was recorded. It is left out when there were no claims to verify.
+- **Excluded from verification** counts claims skipped because a producer was unknown or because the selected verifier was also a producer. When every configured model overlaps with the claim's producers, it counts under model overlap as well. Model overlap is only counted once a verifier was selected. Claims sent to the verifier without a decision remain active.
 - **Skipped** lists stages that didn't run, and why. The line only appears when a stage was skipped.
 
 ## Finding categories
@@ -61,12 +64,14 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | `summary` | Markdown bullets for What this PR does, followed by the How it's built table and the Focus section |
 | `header` | Optional intent, plan, tests and execution summary, plus the pending hand-off line when applicable |
 | `notes` | Optional Markdown sections for Verified, Checked by hand, Check manually and On device |
-| `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, or `evidenceKind` (`claim`, `proof` or `red-green`) |
+| `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), `sourceModels` for the models that raised the claim, and `removedBehaviour`: the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap (Fewer situations or Dropped, not explained) the finding covers |
 | `usage` | Optional last line from `reviewkit usage --line` |
 | `confirmedBy`, `models`, `provenance` | Optional structured attribution for the export |
 | `trivial` | For the trivial fast path, the single `Trivial: …` line instead of the regular report prose |
 
 `reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Phase B updates the findings and prose, then reruns the renderer with `--final`. Both files survive trim. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
+
+`reviewkit report <run> --verification-input --host <claude|codex>` (the host is required) selects one independent model and prints its candidates with their cited code and a fingerprint for the exact claim and reviewed commits. Only Should fix findings with claim evidence are eligible. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Settings control whether a new batch is selected. Draft and final rendering apply each saved decision while its matching finding still has claim evidence. Changing the claim the verifier saw (its `what`, rule, evidence, location, category, risk or producers) drops the decision, and the renderer says how many saved decisions it ignored. The decision and reason survive in `review.json`.
 
 ## How the report is checked
 

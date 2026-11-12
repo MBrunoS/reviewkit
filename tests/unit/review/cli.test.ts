@@ -363,16 +363,26 @@ describe('a run, through the CLI', () => {
 
 describe("the coordinator's trivial fast path", () => {
   it('reaches a finished run with only the plan and a one-line report', () => {
-    const r = seed()
+    const head = taskCommit(12)
+    const r = seed({ base: head, head })
+    intent(r.id)
     step('stage', 'begin', r.id, 'plan')
     write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
     step('stage', 'done', r.id, 'plan')
     step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'trivial')
     step('stage', 'begin', r.id, 'report')
-    write(r.id, 'report.md', 'Trivial: a typo. Nothing to review.')
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
+    write(r.id, 'verification.json', 'invalid JSON')
+    const batch = run('report', r.id, '--verification-input', '--host', 'codex')
+    expect(batch.status, batch.stderr).toBe(0)
+    expect(JSON.parse(batch.stdout)).toEqual({ model: null, candidates: [] })
+    step('report', r.id)
+    expect(artifact(r.id, 'report.md')).toBe('Trivial: a typo. Nothing to review.\n')
+    expect(JSON.parse(artifact(r.id, 'review.json')).verification).toEqual({ checked: 0, refuted: 0 })
     step('check-report', r.id, '--trivial')
     step('stage', 'done', r.id, 'report')
     step('stage', 'begin', r.id, 'finish')
+    step('report', r.id, '--final')
     step('cleanup', '--trim', r.id, '--keep-review')
     step('stage', 'done', r.id, 'finish')
     expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
@@ -417,7 +427,7 @@ describe('structured reports', () => {
     step('check-review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
-      specVersion: '0.2', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      specVersion: '0.3', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
       verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
       findings: [
         { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
@@ -567,7 +577,7 @@ esac`)
     const review = JSON.parse(artifact(r.id, 'review.json'))
     const exportPath = join(repo, r.workspace, 'review.json')
 
-    write(r.id, 'review.json', JSON.stringify({ ...review, scope: undefined }))
+    write(r.id, 'review.json', JSON.stringify({ ...review, specVersion: '0.2', scope: undefined }))
     const missing = run('check-review', exportPath)
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain("required property 'scope'")
@@ -601,13 +611,17 @@ esac`)
       summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: details },
     }))
     step('report', r.id)
-    const legacy = artifact(r.id, 'review.json')
+    const legacy = JSON.stringify({
+      ...JSON.parse(artifact(r.id, 'review.json')), specVersion: '0.1', verification: undefined,
+    })
+    write(r.id, 'review.json', legacy)
     expect(JSON.parse(legacy)).toMatchObject({
       specVersion: '0.1', findings: [{ findingId: saved.findingId }],
     })
     const db = openDb(env.REVIEWKIT_STATE_DB!)
     try {
-      db.exec('ALTER TABLE runs DROP COLUMN scope_json; PRAGMA user_version = 2')
+      recordArtifacts(db, r, ['review.json'])
+      db.exec('ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 2')
     } finally {
       db.close()
     }
@@ -616,7 +630,7 @@ esac`)
     expect(artifact(r.id, 'review.json')).toBe(legacy)
     const migrated = openDb(env.REVIEWKIT_STATE_DB!)
     try {
-      expect(migrated.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+      expect(migrated.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
       expect(findingsOf(migrated, r.id)).toEqual([saved])
     } finally {
       migrated.close()
@@ -745,6 +759,378 @@ esac`)
         { ...f, evidence: { kind: f.category === 'Blocker' ? 'proof' : 'claim', text: f.evidence } },
       ])
     }
+  })
+
+  it('verifies one batch against pinned code and retains disputes outside the verdict', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    const saved = ['Should fix', 'Should fix', 'Blocker'].map((category, i) =>
+      JSON.parse(addFinding(id, { ...finding, category, rule: `Verification marker ${i}` }).stdout))
+    const prose = (evidenceKind?: 'proof' | 'red-green') => JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: Object.fromEntries(saved.map((f, i) => [
+        f.findingId, { ...details, sourceModels: ['gpt-6-luna'], evidenceKind: i === 0 ? evidenceKind : undefined },
+      ])),
+    })
+    write(id, 'report-prose.json', prose())
+    write(id, 'explain.md', '## Removed behaviour\n| Behaviour | Verdict |\n|---|---|\n| Retry | Fewer situations |\n')
+    writeFileSync(join(repo, finding.path), 'uncommitted source\n')
+    expect(run('report', id, '--verification-input').stderr).toContain('--verification-input --host')
+    const batch = run('report', id, '--verification-input', '--host', 'codex')
+    expect(batch.status, batch.stderr).toBe(0)
+    const { model: selected, candidates } = JSON.parse(batch.stdout)
+    expect(selected).toBe('gpt-6.1-sol')
+    expect(candidates.map((c: { findingId: string }) => c.findingId)).toEqual(saved.slice(0, 2).map((f) => f.findingId))
+    expect(candidates[0]).toMatchObject({ code: '  return  save(task)', sourceModels: ['gpt-6-luna'] })
+    const decisions = candidates.map(({ findingId, fingerprint }: { findingId: string; fingerprint: string }, index: number) => ({
+      findingId, fingerprint, outcome: index === 0 ? 'disputed' : 'confirmed', reason: 'The cited code resolves the question.',
+    }))
+    const record = (model: string) => write(id, 'verification.json', JSON.stringify({ model, decisions }))
+    record('gpt-6-luna')
+    expect(run('report', id).stderr).toContain('must differ from the source models')
+    record('gpt-6.1-sol')
+    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
+    expect(JSON.parse(run('report', id, '--verification-input', '--host', 'codex').stdout)).toEqual({ model: null, candidates: [] })
+    // A verifier finished after opt-out, before the first draft was published.
+    step('report', id)
+    step('check-review', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verification).toEqual({ checked: 2, refuted: 1, model: 'gpt-6.1-sol' })
+    expect(review.verdict.counts).toMatchObject({ Blocker: 1, 'Should fix': 1 })
+    expect(review.findings[0]).toMatchObject({
+      findingId: saved[0].findingId, category: 'Should fix',
+      sourceModels: ['gpt-6-luna'],
+      verification: { model: 'gpt-6.1-sol', outcome: 'disputed' },
+    })
+    const markdown = artifact(id, 'report.md')
+    expect(markdown).toContain('Independent verification: 2 checked, 1 refuted')
+    expect(markdown.split('## Also noted\n')[1]).toContain('Verification marker 0')
+    expect(markdown.split('## Also noted\n')[0]).not.toContain('Verification marker 0')
+    write(id, 'bad-review.json', JSON.stringify({ ...review, verification: { checked: 1, refuted: 0 } }))
+    expect(run('check-review', join(repo, '.review/pr-7/runs/1/bad-review.json')).stderr)
+      .toContain('verification counts do not agree with findings')
+
+    step('report', id, '--final')
+    expect(JSON.parse(artifact(id, 'review.json'))).toMatchObject({ verdict: review.verdict, verification: review.verification })
+    expect(artifact(id, 'report.md').split('## Also noted\n')[1]).toContain('Verification marker 0')
+
+    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":true}}').status).toBe(0)
+    for (const kind of ['proof', 'red-green'] as const) {
+      write(id, 'report-prose.json', prose(kind))
+      const input = run('report', id, '--verification-input', '--host', 'codex')
+      expect(input.status, input.stderr).toBe(0)
+      expect(JSON.parse(input.stdout).candidates.map((f: { findingId: string }) => f.findingId)).toEqual([saved[1].findingId])
+      step('report', id, '--final')
+      step('check-review', id)
+      const final = JSON.parse(artifact(id, 'review.json'))
+      expect(final.verification).toEqual({ checked: 1, refuted: 0, model: 'gpt-6.1-sol' })
+      expect(final.verdict.counts['Should fix']).toBe(2)
+      expect(final.findings[0].evidence.kind).toBe(kind)
+      expect(final.findings[0]).not.toHaveProperty('verification')
+    }
+    write(id, 'report-prose.json', prose())
+    // A different scenario in `what` is a claim the verifier never saw: the
+    // dispute no longer applies, and the renderer says so.
+    const rescoped = JSON.parse(prose())
+    rescoped.details[saved[0].findingId].what = 'Retries fail for anonymous users.'
+    write(id, 'report-prose.json', JSON.stringify(rescoped))
+    const rescopedRun = run('report', id, '--final')
+    expect(rescopedRun.status, rescopedRun.stderr).toBe(0)
+    expect(rescopedRun.stdout).toContain('ignored 1 saved verifier decision(s)')
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 0, model: 'gpt-6.1-sol' })
+    write(id, 'report-prose.json', prose())
+
+    const updated = invoke(['finding', 'update', id, saved[0].findingId, '--json'],
+      JSON.stringify({ ...finding, rule: saved[0].rule, evidence: 'A revised claim.' }))
+    expect(updated.status, updated.stderr).toBe(0)
+    const revised = run('report', id, '--final')
+    expect(revised.status, revised.stderr).toBe(0)
+    expect(revised.stdout).toContain('ignored 1 saved verifier decision(s) that no longer match a finding')
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 0, model: 'gpt-6.1-sol' })
+
+    const prior = ['report.md', 'review.json'].map((file) => artifact(id, file))
+    const unchanged = () => expect(['report.md', 'review.json'].map((file) => artifact(id, file))).toEqual(prior)
+    for (const flags of [['--host', 'claude'], ['--verification-input', '--host', 'invalid'], ['--final', '--verification-input']]) {
+      const invalid = run('report', id, ...flags)
+      expect(invalid.status).toBe(2)
+      expect(invalid.stderr).toContain('usage: reviewkit report')
+      unchanged()
+    }
+    for (const [input, message] of [
+      ['{', 'verification.json'],
+      [JSON.stringify({ model: 'gpt-6.1-sol', decisions: [null] }), 'decisions need a finding ID'],
+      [JSON.stringify({ model: 'gpt-6.1-sol', decisions: [decisions[0], decisions[0]] }), 'repeats finding'],
+    ]) {
+      write(id, 'verification.json', input)
+      const invalid = run('report', id)
+      expect(invalid.status).toBe(1)
+      expect(invalid.stderr).toContain(message)
+      unchanged()
+    }
+  })
+
+  it('routes attributed claims to one independent verifier and keeps undecided claims active', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    write(id, 'meta.json', JSON.stringify({ run: id, head, base: head, diffBytes: 100_000 }))
+    mkdirSync(env.REVIEWKIT_CONFIG_DIR!, { recursive: true })
+    writeFileSync(join(env.REVIEWKIT_CONFIG_DIR!, 'settings.json'), '{"models":{"claude":{"nearby":"haiku"}}}')
+    const spec = (stage: string) => {
+      const result = run('stage', 'spec', id, stage, '--host', 'claude', '--json')
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout)
+    }
+    const explain = spec('explain').execution
+    expect(explain).toMatchObject({ mode: 'subagent', model: 'sonnet' })
+    step('stage', 'begin', id, 'explain')
+    write(id, 'explain.md', 'The change saves a task.')
+    const explainerModel = 'claude-sonnet-4-6'
+    expect(run('stage', 'done', id, 'explain', '--model', 'inherit').status).toBe(2)
+    step('stage', 'done', id, 'explain', '--model', explainerModel)
+    step('stage', 'begin', id, 'plan')
+    write(id, 'plan.md')
+    step('stage', 'done', id, 'plan')
+    const audit = spec('audit').execution
+    expect(audit).toMatchObject({ mode: 'inline', model: 'inherit' })
+    step('stage', 'begin', id, 'audit')
+    write(id, 'audit.md', 'Check save retries.')
+    const inlineModel = 'claude-haiku-4-5-20251001'
+    step('stage', 'done', id, 'audit', '--model', inlineModel)
+    step('stage', 'skip', id, 'execute', 'nearby', 'handoff', '--reason', 'workflow test')
+    const reportSpec = spec('report')
+    expect(reportSpec.verification).toMatchObject({ run: true, models: ['haiku', 'sonnet', 'opus'] })
+    step('stage', 'begin', id, 'report')
+    // A fresh coordinator reads the recorded models, including the actual inline model.
+    const status = run('status', id, '--json')
+    expect(status.status, status.stderr).toBe(0)
+    const stages = JSON.parse(status.stdout).runs[0].stages
+    expect(stages).toContainEqual({ stage: 'explain', state: 'done', model: explainerModel })
+    expect(stages).toContainEqual({ stage: 'audit', state: 'done', model: inlineModel })
+    const source = (stage: string): string => stages.find((row: { stage: string }) => row.stage === stage).model
+    const inputs = [
+      { rule: 'Weak blocker', risk: 'H', category: 'Blocker', sources: [source('audit')] },
+      { rule: 'Merged claim', sources: [source('audit'), source('explain')] },
+      { rule: 'Delegated claim', sources: [source('explain')] },
+      { rule: 'Unknown claim', sources: [source('audit'), 'inherit'] },
+      { rule: 'No independent verifier', sources: [source('audit'), source('explain'), 'opus'] },
+      { rule: 'No attribution' },
+    ]
+    const saved = inputs.map(({ sources, ...input }) => JSON.parse(addFinding(id, { ...finding, ...input }).stdout))
+    const weak = invoke(['finding', 'update', id, saved[0].findingId, '--json'], JSON.stringify({
+      ...finding, category: 'Should fix', risk: 'H', rule: inputs[0].rule,
+    }))
+    expect(weak.status, weak.stderr).toBe(0)
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: Object.fromEntries(saved.map((f, i) => [f.findingId, { ...details, sourceModels: inputs[i].sources }])),
+    }))
+    const batch = () => {
+      const result = run('report', id, '--verification-input', '--host', reportSpec.host)
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout)
+    }
+    const { model, candidates, excluded } = batch()
+    expect(model).toBe('opus')
+    expect(excluded).toEqual({ unknownAttribution: 2, modelOverlap: 1 })
+    expect(candidates.map((f: { findingId: string }) => f.findingId)).toEqual(saved.slice(0, 3).map((f) => f.findingId))
+    expect(candidates[0]).toMatchObject({ category: 'Should fix', sourceModels: [inlineModel], code: '  return  save(task)' })
+    const { findingId, fingerprint } = candidates[0]
+    const decisions = [{ findingId, fingerprint, outcome: 'disputed', reason: 'The save is idempotent.' }]
+    write(id, 'verification.json', JSON.stringify({ model: 'haiku', decisions }))
+    expect(run('report', id).stderr).toContain('must differ from the source models')
+    write(id, 'verification.json', JSON.stringify({ model, decisions }))
+    step('report', id)
+    step('check-review', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verification).toEqual({ checked: 1, refuted: 1, model, excluded })
+    expect(review.verdict).toMatchObject({ risk: 'M', counts: { Blocker: 0, 'Should fix': 5 } })
+    expect(review.findings[1]).not.toHaveProperty('verification')
+    const [header, shouldFix, alsoNoted] = artifact(id, 'report.md').split(/## Should fix\n|## Also noted\n/)
+    expect(header).toContain('Excluded from verification: 2 with unknown producer attribution, 1 with model overlap')
+    for (const input of inputs.slice(1)) expect(shouldFix).toContain(input.rule)
+    expect(alsoNoted).toContain('**Disputed** · Weak blocker')
+
+    step('stage', 'done', id, 'report')
+    expect(invoke(['settings', 'set', '--json'], '{"subagents":false}').status).toBe(0)
+    expect(batch()).toEqual({ model: null, candidates: [] })
+    step('stage', 'begin', id, 'finish')
+    step('report', id, '--final')
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 1, model, excluded })
+    step('check-review', id)
+  })
+
+  it('uses legacy verdict rules for disputed findings in v0.1 and v0.2', () => {
+    const example = join(clone, 'tests', 'fixtures', 'review-v0.2-disputed.json')
+    step('check-review', example)
+    const review = JSON.parse(readFileSync(example, 'utf8'))
+    writeFileSync(join(repo, 'v0.1.json'), JSON.stringify({ ...review, specVersion: '0.1', scope: undefined }))
+    step('check-review', 'v0.1.json')
+    writeFileSync(join(repo, 'v0.3.json'), JSON.stringify({ ...review, specVersion: '0.3', verification: { checked: 1, refuted: 1 } }))
+    expect(run('check-review', 'v0.3.json').stderr).toContain('verdict does not agree with findings')
+  })
+
+  it('reports model overlap when every configured verifier produced the claim', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    const { findingId } = JSON.parse(addFinding(id).stdout)
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [findingId]: { ...details, sourceModels: ['gpt-6-luna', 'gpt-6.1-sol'] } },
+    }))
+    const batch = run('report', id, '--verification-input', '--host', 'codex')
+    expect(batch.status, batch.stderr).toBe(0)
+    const excluded = { unknownAttribution: 0, modelOverlap: 1 }
+    expect(JSON.parse(batch.stdout)).toEqual({ model: null, candidates: [], excluded })
+    write(id, 'verification.json', '{"model":null,"decisions":[]}')
+    step('report', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verification).toEqual({ checked: 0, refuted: 0, model: null, excluded })
+    expect(review.verdict.counts['Should fix']).toBe(1)
+    write(id, 'understated.json', JSON.stringify({ ...review, verification: { ...review.verification, excluded: { ...excluded, modelOverlap: 0 } } }))
+    expect(run('check-review', join(repo, '.review/pr-7/runs/1/understated.json')).stderr)
+      .toContain('verification exclusions do not agree with findings')
+  })
+
+  it('lets a refuted finding account for the removed-behaviour row it links, across files', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    // The row cites only a deleted base file; the finding cites a surviving head site.
+    write(id, 'explain.md', '## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n' +
+      '| Retried failed saves ([deleted.ts:4](https://github.com/o/r/blob/' + 'b'.repeat(40) + '/deleted.ts#L4)) | Nothing | No | Dropped, not explained |\n')
+    const { findingId } = JSON.parse(addFinding(id, { ...finding, rule: 'Retry dropped' }).stdout)
+    const prose = (removedBehaviour?: unknown) => write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [findingId]: { ...details, sourceModels: ['gpt-6-luna'], ...(removedBehaviour === undefined ? {} : { removedBehaviour }) } },
+    }))
+    prose([1])
+    const { candidates } = JSON.parse(run('report', id, '--verification-input', '--host', 'codex').stdout)
+    write(id, 'verification.json', JSON.stringify({
+      model: 'gpt-6.1-sol', decisions: [{ findingId, fingerprint: candidates[0].fingerprint, outcome: 'disputed', reason: 'The caller retries.' }],
+    }))
+    step('report', id)
+    step('check-report', id)
+    step('check-review', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verdict.counts['Should fix']).toBe(0)
+    expect(review.findings[0]).toMatchObject({ findingId, removedBehaviour: [1] })
+
+    // The finish workflow trims the run, deleting report-prose.json, before the final check.
+    step('report', id, '--final')
+    step('cleanup', '--trim', id, '--keep-review')
+    expect(existsSync(join(repo, '.review/pr-7/runs/1/report-prose.json'))).toBe(false)
+    expect(existsSync(join(repo, '.review/pr-7/runs/1/explain.md'))).toBe(true)
+    step('check-report', id, '--final')
+  })
+
+  it('rejects removed-behaviour links that name no gap row', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    write(id, 'explain.md', '## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n' +
+      '| Retried failed saves | Nothing | No | Dropped, not explained |\n')
+    const { findingId } = JSON.parse(addFinding(id, { ...finding, rule: 'Retry dropped' }).stdout)
+    const prose = (removedBehaviour?: unknown) => write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [findingId]: { ...details, ...(removedBehaviour === undefined ? {} : { removedBehaviour }) } },
+    }))
+    prose()
+    step('report', id)
+    for (const link of [[2], [], ['1'], [1, 1], [0]]) {
+      prose(link)
+      expect(run('report', id).stderr).toContain('removedBehaviour must list')
+    }
+  })
+
+  it('says when verification never ran and still counts unattributed claims', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    const known = JSON.parse(addFinding(id, { ...finding, rule: 'Attributed claim' }).stdout)
+    const unknown = JSON.parse(addFinding(id, { ...finding, rule: 'Unattributed claim' }).stdout)
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [known.findingId]: { ...details, sourceModels: ['gpt-6-luna'] }, [unknown.findingId]: details },
+    }))
+    // The verifier was selected but never wrote verification.json.
+    step('report', id)
+    step('check-review', id)
+    const notRun = 'no verifier result was recorded'
+    expect(JSON.parse(artifact(id, 'review.json')).verification)
+      .toEqual({ checked: 0, refuted: 0, notRun, excluded: { unknownAttribution: 1 } })
+    const header = artifact(id, 'report.md').split('## Should fix\n')[0]
+    expect(header).toContain(`Independent verification: not run (${notRun})`)
+    expect(header).toContain('Excluded from verification: 1 with unknown producer attribution')
+    expect(header).not.toContain('model overlap')
+
+    expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
+    step('report', id)
+    step('check-review', id)
+    const off = JSON.parse(artifact(id, 'review.json')).verification
+    expect(off).toMatchObject({ checked: 0, refuted: 0 })
+    expect(off).not.toHaveProperty('excluded')
+    expect(artifact(id, 'report.md')).toContain(`Independent verification: not run (${off.notRun})`)
+    expect(artifact(id, 'report.md')).not.toContain('0 checked')
+  })
+
+  it('rejects v0.3 verification on proven blockers and claims without known producers', () => {
+    const legacy = JSON.parse(readFileSync(join(clone, 'tests', 'fixtures', 'review-v0.2-disputed.json'), 'utf8'))
+    const report = {
+      ...legacy, specVersion: '0.3', verification: { checked: 1, refuted: 1 },
+      verdict: { ...legacy.verdict, counts: { ...legacy.verdict.counts, 'Should fix': 0 }, risk: 'L' },
+    }
+    const [claim] = report.findings
+    const proven = { ...claim, category: 'Blocker', evidence: { kind: 'proof', text: 'A retry creates a duplicate.' } }
+    for (const [candidate, message] of [
+      [{ ...proven, sourceModels: ['opus'] }, 'only Should fix findings can have verification'],
+      [claim, 'verification requires known source models'],
+      [{ ...claim, sourceModels: ['opus', 'inherit'] }, 'verification requires known source models'],
+    ]) {
+      writeFileSync(join(repo, 'invalid-review.json'), JSON.stringify({ ...report, findings: [candidate] }))
+      const result = run('check-review', 'invalid-review.json')
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(message)
+    }
+  })
+
+  it.each([
+    ['config', 'verification.json'],
+    ['config_files', 'verification-input.json'],
+  ])('publishes a dispute citing and naming %s/%s', (directory, basename) => {
+    const path = `${directory}/${basename}`
+    mkdirSync(join(repo, directory))
+    writeFileSync(join(repo, path), '{"enabled":true}\n')
+    git('add', path)
+    const head = commit('Add verifier configuration')
+    const { id } = seed({ base: head, head })
+    intent(id)
+    const result = addFinding(id, { ...finding, path, startLine: 1, endLine: 1, quote: '{"enabled":true}' })
+    expect(result.status, result.stderr).toBe(0)
+    const { findingId } = JSON.parse(result.stdout)
+    const link = `https://github.com/example/tasks/blob/${head}/${path}#L1`
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: `- Enable verification.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Enable | [${path}:1](${link}) | Verify claims |\n`,
+      details: { [findingId]: { ...details, sourceModels: ['gpt-6-luna'] } },
+    }))
+    const batch = run('report', id, '--verification-input', '--host', 'codex')
+    expect(batch.status, batch.stderr).toBe(0)
+    const { model, candidates: [{ fingerprint }] } = JSON.parse(batch.stdout)
+    const reason = `The setting in ${path} keeps verification enabled.`
+    write(id, 'verification.json', JSON.stringify({
+      model, decisions: [{ findingId, fingerprint, outcome: 'disputed', reason }],
+    }))
+    step('report', id)
+    step('report', id, '--final')
+    step('check-report', id, '--final')
+    step('check-review', id)
+    const markdown = artifact(id, 'report.md')
+    expect(markdown.split(link)).toHaveLength(3)
+    expect(markdown.split('## Also noted\n')[1]).toContain(reason.replaceAll('_', '\\_'))
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.findings[0].verification).toMatchObject({ outcome: 'disputed', reason })
   })
 
   it('validates the public fixture without needing a run', () => {

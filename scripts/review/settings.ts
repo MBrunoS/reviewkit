@@ -21,17 +21,19 @@ import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
+import { knownModel } from './verification'
 
 export type Host = 'claude' | 'codex'
-export type ModelRole = 'explain' | 'explainDeep' | 'nearby'
+export type ModelRole = 'explain' | 'explainDeep' | 'nearby' | 'verify'
 export type Models = Record<Host, Record<ModelRole, string>>
 
 export interface UserSettings {
   models: Models
-  /** Run explain and nearby in background subagents (false: inline, in the main session). */
+  /** Allow model-specific subagents for explain, nearby and finding verification. */
   subagents: boolean
   stages: {
     nearby: boolean
+    verifyFindings: boolean
     revertCheck: boolean
     /** Only take effect in projects whose notes say how to run the app. */
     execute: boolean
@@ -42,10 +44,15 @@ export interface UserSettings {
 export const DEFAULT_SETTINGS: UserSettings = {
   subagents: true,
   models: {
-    claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku' },
-    codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna' },
+    claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
+    codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna', verify: 'gpt-6-luna' },
   },
-  stages: { nearby: true, revertCheck: true, execute: true, handoff: true },
+  stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true },
+}
+
+export function verificationModels(settings: UserSettings, host: Host): string[] {
+  const { verify, nearby, explain, explainDeep } = settings.models[host]
+  return [...new Set([verify, nearby, explain, explainDeep])].filter(knownModel)
 }
 
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -82,7 +89,8 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
         continue
       }
       for (const [role, model] of Object.entries(roles)) {
-        if (Object.hasOwn(settings.models[host], role) && typeof model === 'string' && model.trim()) {
+        if (Object.hasOwn(settings.models[host], role) && typeof model === 'string' && model.trim() &&
+            (role !== 'verify' || knownModel(model))) {
           settings.models[host][role as ModelRole] = model
         } else if (strict) throw new Error(`invalid model: ${host}.${role}`)
       }
@@ -165,6 +173,8 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
   return {
     subagents: settings.subagents,
     nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
+    verifyFindings: !settings.stages.verifyFindings ? { run: false, reason: off }
+      : settings.subagents ? { run: true } : { run: false, reason: 'subagents are off' },
     revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
     execute: appOnly(settings.stages.execute),
     handoff: appOnly(settings.stages.handoff),
