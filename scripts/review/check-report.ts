@@ -20,7 +20,11 @@ import { openRun } from './run-context'
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
 const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
+// Verifier artifact names can also be repository files. A run path or a link
+// relative to report.md identifies the temporary copy.
+const VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/pr-\d+\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
+const GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g
 
 export const GITHUB_ORIGIN = 'https://github.com'
 
@@ -36,22 +40,25 @@ export function pullRequestFromIntent(intent: string) {
 // Compare the visible location with the URL so a clickable but misleading
 // path/line doesn't pass. Commit SHAs keep links useful after the PR moves.
 function hasGithubLocations(cell: string, origin: string): boolean {
-  const linkPattern = /\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g
-  const links = [...cell.matchAll(linkPattern)]
-  const remainder = cell.replace(linkPattern, '').replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
+  const links = [...cell.matchAll(GITHUB_LINK)]
+  const remainder = cell.replace(GITHUB_LINK, '').replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
   if (!links.length || remainder) return false
-  return links.every(([, label, href]) => {
-    const location = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
-    if (!href.startsWith(origin + '/')) return false
-    const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length))
-    if (!location || !target) return false
-    try {
-      return location[1] === decodeURIComponent(target[1]) && location[2] === target[2] && location[3] === target[3]
-        && (!location[3] || Number(location[3]) >= Number(location[2]))
-    } catch {
-      return false // malformed percent encoding
-    }
-  })
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin))
+}
+
+function isGithubLocation(label: string, href: string, origin: string): boolean {
+  const location = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
+  if (!location || !href.startsWith(origin + '/')) return false
+  const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length))
+  if (!target) return false
+  const path = location[1].replace(/\\([\\\x60\[\]*_])/g, '$1')
+    .replace(/&(amp|lt|gt);/g, (_, entity: 'amp' | 'lt' | 'gt') => ({ amp: '&', lt: '<', gt: '>' })[entity])
+  try {
+    return path === decodeURIComponent(target[1]) && location[2] === target[2] && location[3] === target[3]
+      && (!location[3] || Number(location[3]) >= Number(location[2]))
+  } catch {
+    return false // malformed percent encoding
+  }
 }
 
 /** Verdicts the explainer may give a removed-behaviour row (review-explain step 2b). */
@@ -77,7 +84,7 @@ export function removedBehaviourVerdicts(explain: string): { verdict: string; kn
     })
 }
 
-const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not explained'
+export const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not explained'
 
 /**
  * @param draftExists whether `issues/<name>` exists in the PR's workspace —
@@ -87,7 +94,7 @@ const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, not exp
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string; origin?: string } = {},
+  opts: { final?: boolean; explain?: string; origin?: string; disputedRows?: number[] } = {},
 ): string[] {
   const problems: string[] = []
   // Removed behaviour the explainer found not fully replaced must reach the
@@ -109,7 +116,13 @@ export function reportProblems(
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`)
     }
     const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report)
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0) {
+    // A gap whose finding the verifier refuted may leave the verdict, but only
+    // when a disputed finding names that row (report-prose.json
+    // `details[ID].removedBehaviour`). Findings on removed code cite a
+    // surviving site, so file paths can't make this link.
+    const refuted = new Set(opts.disputedRows ?? [])
+    const unrefuted = rows.flatMap((r, i) => isGap(r.verdict) && !refuted.has(i + 1) ? [i + 1] : [])
+    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && unrefuted.length) {
       problems.push(
         `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`,
       )
@@ -157,7 +170,12 @@ export function reportProblems(
   if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, '').replace(/<br\s*\/?\s*>/gi, ''))) {
     problems.push('still contains template placeholders like <finding>')
   }
-  const deleted = [...new Set(report.match(DELETED_FILES) ?? [])]
+  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) =>
+    isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? '' : link)
+  const deleted = [...new Set([
+    ...(withoutCitations.match(DELETED_FILES) ?? []),
+    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename]) => basename),
+  ])]
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(', ')}. Put what matters in the report itself`)
   }
@@ -171,11 +189,35 @@ export function reportProblems(
 
 export const isTrivialReport = (report: string): boolean => /^Trivial: [^\r\n]+$/.test(report.trim())
 
-export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string }): string[] {
+/**
+ * Removed-behaviour rows linked by refuted findings, from review.json, which
+ * survives the end-of-review trim. A hand-written report has none.
+ */
+function recordedDisputes(ws: string): number[] {
+  try {
+    const { findings } = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
+    const disputed = findings.filter((f: { verification?: { outcome?: unknown } }) => f.verification?.outcome === 'disputed')
+    return disputedRows(disputed.map((f: { findingId: string }) => f.findingId), Object.fromEntries(disputed.map((f: { findingId: string }) => [f.findingId, f])))
+  } catch {
+    return []
+  }
+}
+
+/** The removed-behaviour rows the given findings declare they cover. */
+export function disputedRows(findingIds: string[], details: Record<string, { removedBehaviour?: unknown }> | undefined): number[] {
+  return findingIds.flatMap((id) => {
+    const rows = details?.[id]?.removedBehaviour
+    return Array.isArray(rows) ? rows.filter((row): row is number => Number.isInteger(row)) : []
+  })
+}
+
+/** `disputedRows` defaults to the recorded disputes, never to text in the report. */
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; disputedRows?: number[] }): string[] {
   if (opts.final && isTrivialReport(report)) return []
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
     ...opts,
+    disputedRows: opts.disputedRows ?? recordedDisputes(ws),
     // explain.md may be deleted by the trim, after the check has already run.
     explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
   })

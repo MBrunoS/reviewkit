@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyPlan, readManifest, uninstall, type Result } from './apply'
 import { envFrom, plan, startingChoices, type Choices } from './plan'
+import { knownModel } from '../review/verification'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -72,6 +73,7 @@ async function ask(start: Choices): Promise<Choices> {
     message: 'Which optional stages should /review run? Plan, explain, audit and the report always run.',
     options: [
       { value: 'nearby', label: 'Nearby bugs', hint: 'proves pre-existing bugs near the change, drafts issues' },
+      { value: 'verifyFindings', label: 'Verify unproven findings', hint: 'one independent model checks claims before the report' },
       { value: 'revertCheck', label: 'Revert check', hint: 'reruns the PR’s tests with the change reverted (installs deps in a temp tree, 1–3 min)' },
       { value: 'execute', label: 'Execute', hint: 'probes untested cases on the PR running locally; projects whose notes say how to run the app' },
       { value: 'handoff', label: 'Hand-off', hint: 'a running app, data and a checklist for you; projects whose notes say how to run the app' },
@@ -81,15 +83,19 @@ async function ask(start: Choices): Promise<Choices> {
   }))
 
   const subagents = bail(await p.confirm({
-    message: 'Run explain and nearby in background subagents? (faster, on their own models; no = in the main session)',
+    message: 'Use model-specific subagents for explain, nearby and finding verification?',
     initialValue: start.settings.subagents,
   }))
 
   const models = structuredClone(start.settings.models)
   if (subagents) {
     for (const host of targets as ('claude' | 'codex')[]) {
-      for (const role of ['explain', 'explainDeep', 'nearby'] as const) {
-        const model = bail(await p.text({ message: `${host} model for ${role}`, initialValue: models[host][role], validate: (v) => v?.trim() ? undefined : 'Enter a model name, or inherit.' }))
+      for (const role of ['explain', 'explainDeep', 'nearby', 'verify'] as const) {
+        const model = bail(await p.text({
+          message: `${host} model for ${role}`, initialValue: models[host][role],
+          validate: (v) => v?.trim() && (role !== 'verify' || knownModel(v))
+            ? undefined : role === 'verify' ? 'Enter an independent model name.' : 'Enter a model name, or inherit.',
+        }))
         models[host][role] = model.trim()
       }
     }
@@ -106,6 +112,7 @@ async function ask(start: Choices): Promise<Choices> {
       subagents,
       stages: {
         nearby: stages.includes('nearby'),
+        verifyFindings: stages.includes('verifyFindings'),
         revertCheck: stages.includes('revertCheck'),
         execute: stages.includes('execute'),
         handoff: stages.includes('handoff'),

@@ -2,7 +2,8 @@
  * Move a review run through its stages, and show where runs stand.
  *
  *   reviewkit stage begin <run> <stage>                → refuses a step out of order
- *   reviewkit stage done|fail <run> <stage>
+ *   reviewkit stage done <run> <stage> [--model <id>]
+ *   reviewkit stage fail <run> <stage>
  *   reviewkit stage skip <run> <stage>… --reason <why>
  *   reviewkit next <run> [--json]                      → the stages that can begin now, or "done"
  *   reviewkit status <pr|run> [--json]                 → a PR's runs and their stages
@@ -20,6 +21,7 @@ import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
 import { dbPath, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
+import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
 
@@ -30,10 +32,14 @@ function refuse(why: string): never {
 
 export function main({ positionals, values }: Args): void {
   const [action, id, ...names] = positionals
+  const model = values.model
+  if (model !== undefined && (action !== 'done' || !knownModel(model))) {
+    usageError('--model requires a known model ID and is only for stage done')
+  }
   if (action === 'spec') return spec({ positionals: positionals.slice(1), values })
   if (values.json || values.host) usageError('--json and --host are only for stage spec')
   const reason = typeof values.reason === 'string' ? values.reason.trim() : undefined
-  const usage = 'usage: reviewkit stage begin|done|fail <run> <stage>, or reviewkit stage skip <run> <stage>… --reason <why>'
+  const usage = 'usage: reviewkit stage begin|fail <run> <stage>, stage done <run> <stage> [--model <id>], or stage skip <run> <stage>… --reason <why>'
   if (!ACTIONS.includes(action as StageAction) || !id || !names.length) usageError(usage)
   if (action !== 'skip' && names.length !== 1) usageError(usage)
   if (action === 'skip' && !reason) usageError('reviewkit stage skip needs --reason: the report\'s "Skipped:" line gives it')
@@ -52,19 +58,22 @@ export function main({ positionals, values }: Args): void {
   let after = run
   for (const stage of stages) {
     try {
-      after = stageStep(db, id, action as StageAction, stage, reason, (current) => {
-        if (stage !== 'report' && stage !== 'finish') return
-        // Runs begun before structured rendering can still finish their Markdown report.
-        if (!hasStructuredReview(db, current)) {
-          recordArtifacts(db, current, ['report.md'])
-          return
-        }
-        try {
-          const problems = checkRunReview(db, current, stage === 'finish')
-          if (problems.length) throw new Refused(problems.join('\n'))
-        } catch (error) {
-          throw new Refused((error as Error).message)
-        }
+      after = stageStep(db, id, action as StageAction, stage, reason, {
+        model: model?.trim(),
+        beforeDone(current) {
+          if (stage !== 'report' && stage !== 'finish') return
+          // Runs begun before structured rendering can still finish their Markdown report.
+          if (!hasStructuredReview(db, current)) {
+            recordArtifacts(db, current, ['report.md'])
+            return
+          }
+          try {
+            const problems = checkRunReview(db, current, stage === 'finish')
+            if (problems.length) throw new Refused(problems.join('\n'))
+          } catch (error) {
+            throw new Refused((error as Error).message)
+          }
+        },
       })
     } catch (error) {
       if (error instanceof Refused) refuse(error.message)
@@ -119,7 +128,9 @@ export function status({ positionals, values }: Args): void {
       workspace: workspaceFrom(run, root),
       createdAt: run.createdAt,
       next: nextStages(run.state, stages),
-      stages: stages.map(({ stage, state, reason }) => ({ stage, state, ...(reason ? { reason } : {}) })),
+      stages: stages.map(({ stage, state, reason, model }) => ({
+        stage, state, ...(reason ? { reason } : {}), ...(model ? { model } : {}),
+      })),
     }
   })
   if (values.json) {

@@ -269,6 +269,7 @@ export function stageMarker(text: string, pr: number): Stage | null {
   const skill = text.match(/skills\/review-(plan|explain|nearby|audit|execute|handoff)\/SKILL\.md/)
   if (skill) return skill[1] as Stage
   const n = `${pr}(?!\\d)`
+  if (new RegExp(`\\.review/pr-${n}/runs/\\d+/verification-input\\.json`).test(text)) return 'report'
   if (new RegExp(`check-report\\s+${n}[^"\\n]*--final`).test(text)) return 'finish'
   if (new RegExp(`cleanup\\s+(?:--trim\\s+)?${n}`).test(text)) return 'finish'
   if (new RegExp(`check-report\\s+${n}(?!\\s+--head)`).test(text)) return 'report'

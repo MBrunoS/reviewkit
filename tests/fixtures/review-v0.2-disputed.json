@@ -1,0 +1,34 @@
+{
+  "specVersion": "0.2",
+  "reviewId": "23-2",
+  "phase": "final",
+  "mode": "interactive",
+  "subject": {
+    "repository": "MBrunoS/reviewkit",
+    "pullRequest": 23,
+    "base": "45fda7066b2c614a61da8f0b8f76511fc6f6aab0",
+    "head": "9708bca69da4640d41c5964f51fb1df91bc8b174"
+  },
+  "verdict": {
+    "blocking": false,
+    "counts": { "Blocker": 0, "Should fix": 1, "Test improvement": 0, "Follow-up": 0 },
+    "risk": "H",
+    "producedBy": { "tool": "reviewkit", "version": "0.2.0" }
+  },
+  "findings": [
+    {
+      "findingId": "29c12c5e-7ad0-4dc6-b72e-91fd6cedd1d2",
+      "category": "Should fix",
+      "risk": "H",
+      "path": "scripts/review/purge.ts",
+      "startLine": 40,
+      "endLine": 40,
+      "quote": "readdirSync(tmpdir()).filter(isOurs)",
+      "rule": "Scope cleanup to the current repository",
+      "evidence": { "kind": "claim", "text": "Check that cleanup only removes worktrees for this repository." },
+      "verification": { "model": "sonnet", "outcome": "disputed" }
+    }
+  ],
+  "provenance": {},
+  "scope": { "expectedPaths": ["scripts/review/**"], "outsidePaths": [] }
+}

@@ -4,12 +4,14 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { GITHUB_ORIGIN, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
+import { disputedRows, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
 import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type Review } from './check-review'
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
+import { effectiveStages, loadSettings, verificationModels, type Host } from './settings'
 import { getRun, recordArtifacts, stagesOf, transaction } from './state'
+import { isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
 interface FindingProse {
   title?: string
@@ -18,6 +20,9 @@ interface FindingProse {
   fix?: string
   draft?: string
   evidenceKind?: 'claim' | 'proof' | 'red-green'
+  sourceModels?: string[]
+  /** 1-based rows of explain.md's "Removed behaviour" table that this finding covers. */
+  removedBehaviour?: number[]
 }
 
 interface Prose {
@@ -53,9 +58,10 @@ function readProse(ws: string): Prose {
 
 const excerpt = (text: string) => text.trim().replace(/\s+/g, ' ')
 
-export function checkCitations(root: string, head: string, findings: Finding[]): void {
+export function checkCitations(root: string, head: string, findings: Finding[]): Map<string, string> {
   const files = new Map<string, string[]>()
-  for (const { path, startLine, endLine, quote } of findings) {
+  const citations = new Map<string, string>()
+  for (const { findingId, path, startLine, endLine, quote } of findings) {
     const location = `${path}:${startLine}-${endLine}`
     if (!files.has(path)) {
       try {
@@ -66,10 +72,13 @@ export function checkCitations(root: string, head: string, findings: Finding[]):
       }
     }
     const lines = files.get(path)!
-    if (endLine > lines.length || !excerpt(lines.slice(startLine - 1, endLine).join('\n')).includes(excerpt(quote))) {
+    const code = lines.slice(startLine - 1, endLine).join('\n')
+    if (endLine > lines.length || !excerpt(code).includes(excerpt(quote))) {
       throw new Error(`${location}: quote does not occur in the cited range at ${head}`)
     }
+    citations.set(findingId, code)
   }
+  return citations
 }
 
 function location(review: Review, { path, startLine, endLine }: CodeFinding): string {
@@ -110,7 +119,9 @@ function render(review: Review, title: string, prose: Prose, stageNotes: string[
       const evidence = code
         ? `${location(review, f)} · ${plain(f.evidence.text)}`
         : plain(f.evidence.text).replaceAll('.', '\\.').replace(/\bP(?=\d{1,2}\b)/g, '&#80;')
-      if (entries.length >= CAPS[i]) {
+      if (code && f.verification?.outcome === 'disputed') {
+        overflow.push(`- ${category} [${f.risk}]: **Disputed** · ${label} · ${evidence} · ${plain(f.verification.reason ?? '')}`)
+      } else if (entries.length >= CAPS[i]) {
         overflow.push(`- ${category} [${f.risk}]: ${label} · ${evidence}`)
       } else if (i < 2) {
         const { what, reason: why, fix } = details ?? {}
@@ -147,7 +158,12 @@ function publish(ws: string, report: string, review: Review): void {
 }
 
 export function main({ positionals, values }: Args): void {
-  if (positionals.length !== 1) usageError('usage: reviewkit report <run> [--final]')
+  const host = values.host
+  const validHost = host === 'claude' || host === 'codex'
+  if (positionals.length !== 1 || (values.final && values['verification-input']) ||
+      (values['verification-input'] ? !validHost : host !== undefined)) {
+    usageError('usage: reviewkit report <run> [--final|--verification-input --host claude|codex]')
+  }
   const [id] = positionals
   const { db } = openRun(id)
   try {
@@ -160,7 +176,7 @@ export function main({ positionals, values }: Args): void {
       const reportFile = join(ws, 'report.md')
       if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
         const report = readFileSync(reportFile, 'utf8')
-        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin })
+        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, disputedRows: [] })
         if (issues.length) throw new Error(issues.join('\n'))
         return 'validated legacy report.md'
       }
@@ -169,14 +185,60 @@ export function main({ positionals, values }: Args): void {
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
       const findings = findingsOf(db, id)
+      const explainFile = join(ws, 'explain.md')
+      const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
+      const removals = removedBehaviourVerdicts(explain ?? '')
+      const gaps = removals.filter((r) => isGap(r.verdict))
+      for (const finding of findings) {
+        const links = prose.details?.[finding.findingId]?.removedBehaviour
+        if (links === undefined) continue
+        // explain.md may already be trimmed on a later render; the links were checked against it then.
+        if (!Array.isArray(links) || !links.length || new Set(links).size !== links.length ||
+            links.some((row) => !Number.isInteger(row) || row < 1 || (explain !== undefined && !isGap(removals[row - 1]?.verdict ?? '')))) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
+        }
+      }
+      const claims = findings.filter((finding) =>
+        isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind))
+      const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
+      const verifyStage = prose.trivial ? undefined : effectiveStages(loadSettings(), false).verifyFindings
+      if (values['verification-input']) {
+        if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] })
+        const batch = selectVerificationBatch(verificationModels(loadSettings(), host as Host), candidates)
+        const citations = checkCitations(run.root, run.head, batch.candidates)
+        return JSON.stringify({
+          model: batch.model,
+          candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
+          excluded: verificationExclusions(claims.length, candidates, batch.model),
+        })
+      }
+      const recorded = prose.trivial ? undefined : readVerification(ws, candidates)
+      const decisions = recorded?.decisions
+      const checked = decisions?.size ?? 0
+      const refuted = [...(decisions?.values() ?? [])].filter((decision) => decision.outcome === 'disputed').length
+      // verification.json is written whenever a verifier was selected and ran,
+      // so its absence means verification never ran for this report.
+      const ran = recorded !== undefined && recorded.model !== undefined
+      const notRun = ran || !claims.length ? undefined
+        : verifyStage && !verifyStage.run ? verifyStage.reason ?? 'off' : 'no verifier result was recorded'
+      const excluded = ran || (notRun && verifyStage?.run) ? verificationExclusions(claims.length, candidates, recorded?.model) : undefined
+      const hasExclusions = excluded !== undefined && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0)
       const drift = scopeFinding(run.scope, repository, run.pr, origin)
       const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
-        const kind = prose.details?.[f.findingId]?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
-        return { ...f, evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence } }
+        const details = prose.details?.[f.findingId]
+        const kind = details?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
+        const verification = decisions?.get(f.findingId)
+        return {
+          ...f, ...(verification ? { verification } : {}),
+          ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
+          // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
+          ...(details?.removedBehaviour !== undefined ? { removedBehaviour: details.removedBehaviour } : {}),
+          evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence },
+        }
       })
       if (drift) exportedFindings.unshift(drift)
       const review: Review = {
-        specVersion: run.scope ? '0.2' : '0.1',
+        specVersion: '0.3',
         reviewId: run.id,
         ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
         phase: values.final ? 'final' : 'draft',
@@ -188,28 +250,39 @@ export function main({ positionals, values }: Args): void {
         },
         verdict: { ...verdictOf(exportedFindings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
         findings: exportedFindings,
+        verification: {
+          checked, refuted, ...(ran ? { model: recorded.model } : {}), ...(notRun ? { notRun } : {}),
+          ...(hasExclusions ? { excluded } : {}),
+        },
         provenance: prose.provenance ?? {},
         ...(run.scope ? { scope: run.scope } : {}),
       }
       const problems = reviewProblems(review)
       if (problems.length) throw new Error(problems.join('\n'))
       checkCitations(run.root, run.head, findings)
-      const explainFile = join(ws, 'explain.md')
-      const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
-      const removals = removedBehaviourVerdicts(explain ?? '')
-      const gaps = removals.filter((r) => ['Fewer situations', 'Dropped, not explained'].includes(r.verdict))
       const skipped = stagesOf(db, id).filter((s) => s.state === 'skipped')
       const stageNotes = [
         run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
         skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
+        ran ? `Independent verification: ${checked} checked, ${refuted} refuted`
+          : notRun ? `Independent verification: not run (${plain(notRun)})` : '',
+        hasExclusions ? `Excluded from verification: ${[
+          `${excluded.unknownAttribution} with unknown producer attribution`,
+          ...(excluded.modelOverlap === undefined ? [] : [`${excluded.modelOverlap} with model overlap`]),
+        ].join(', ')}` : '',
       ]
       const report = render(review, title, prose, stageNotes, run.scope === null)
-      const issues = prose.trivial ? [] : markdownProblems(ws, report, { final: values.final === true, origin })
+      const issues = prose.trivial ? [] : markdownProblems(ws, report, {
+        final: values.final === true, origin,
+        disputedRows: disputedRows(findings.filter((f) => decisions?.get(f.findingId)?.outcome === 'disputed').map((f) => f.findingId), prose.details),
+      })
       if (issues.length) throw new Error(issues.join('\n'))
       publish(ws, report, review)
       recordArtifacts(db, run, ['report.md', 'review.json'])
-      return 'rendered report.md and review.json'
+      return recorded?.stale
+        ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)`
+        : 'rendered report.md and review.json'
     })
     console.log(message)
   } catch (error) {
