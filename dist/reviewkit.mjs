@@ -8354,7 +8354,7 @@ function normaliseRemote(url) {
   path = path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "").replace(/\/+$/, "");
   return path ? `${host}/${path}` : host;
 }
-function repoIdentity(root) {
+function repoIdentity(root, withRootCommit = false) {
   const git2 = (args) => {
     try {
       return execFileSync3("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -8363,7 +8363,7 @@ function repoIdentity(root) {
     }
   };
   const remote = git2(["remote", "get-url", "origin"]) || null;
-  const rootCommit = git2(["rev-list", "--max-parents=0", "HEAD"]).split("\n").filter(Boolean).sort()[0] ?? null;
+  const rootCommit = remote && !withRootCommit ? null : git2(["rev-list", "--max-parents=0", "HEAD"]).split("\n").filter(Boolean).sort()[0] ?? null;
   const key = remote ? normaliseRemote(remote) : rootCommit ?? `gitdir:${git2(["rev-parse", "--path-format=absolute", "--git-common-dir"])}`;
   return { key, remote: remote && stripCredentials(remote), rootCommit };
 }
@@ -8546,13 +8546,20 @@ function ensureRepo(db, identity, root) {
   return row.id;
 }
 function openRepoDb(root) {
-  const identity = repoIdentity(root);
+  const quick = repoIdentity(root);
+  let full;
+  const ctx = {
+    root,
+    get identity() {
+      return full ??= quick.remote && !quick.rootCommit ? repoIdentity(root, true) : quick;
+    }
+  };
   const path = dbPath();
-  const db = openDb(path, { identity, root });
+  const db = openDb(path, ctx);
   try {
-    const known = db.prepare("SELECT id FROM repos WHERE key = ? AND last_root = ?").get(identity.key, root);
-    const repo = known?.id ?? transaction(db, () => ensureRepo(db, identity, root));
-    importLegacy(db, repo, { identity, root }, path);
+    const known = db.prepare("SELECT id FROM repos WHERE key = ? AND remote IS ? AND last_root = ?").get(quick.key, quick.remote, root);
+    const repo = known?.id ?? transaction(db, () => ensureRepo(db, ctx.identity, root));
+    importLegacy(db, repo, ctx, path);
     return { db, repo };
   } catch (error) {
     db.close();
@@ -8594,7 +8601,11 @@ function importLegacy(db, repo, ctx, target) {
   }
   if (existsSync5(`${legacy}.imported`)) return;
   for (const suffix of ["", "-wal", "-shm"]) {
-    if (existsSync5(legacy + suffix)) renameSync(legacy + suffix, `${legacy}.imported${suffix}`);
+    try {
+      renameSync(legacy + suffix, `${legacy}.imported${suffix}`);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
   }
 }
 function snapshot(from, to) {
@@ -9891,10 +9902,11 @@ function startReview(db, repo, root, pr, options) {
   }
   const mergeBase = sh("git", ["merge-base", `origin/${baseBranch}`, head]);
   const last = sinceLast ? lastFinished(db, repo, Number(pr)) : void 0;
-  const previous = last && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : void 0;
+  const filesGone = last !== void 0 && !existsSync8(join9(last.root, last.workspace, "report.md"));
+  const previous = last && !filesGone && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : void 0;
   const incremental = previous !== void 0;
   if (sinceLast && !incremental) {
-    console.warn("No compatible completed review was found. Reviewing from the PR merge base.");
+    console.warn(filesGone ? `The last completed review (run ${last.id}) has no report on disk any more. Reviewing from the PR merge base.` : "No compatible completed review was found. Reviewing from the PR merge base.");
   }
   if (previous && previous.head === head) {
     log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${previous.workspace}/report.md`);

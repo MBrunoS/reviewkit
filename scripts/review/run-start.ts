@@ -169,11 +169,15 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const mergeBase = sh('git', ['merge-base', `origin/${baseBranch}`, head])
   // --since-last builds on the PR's newest finished run, if the PR still has the
   // same merge base and that run's head is in this one's history.
+  // `purge` keeps a finished run's record but removes its folder: without its report it can't be a baseline.
   const last = sinceLast ? lastFinished(db, repo, Number(pr)) : undefined
-  const previous = last && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : undefined
+  const filesGone = last !== undefined && !existsSync(join(last.root, last.workspace, 'report.md'))
+  const previous = last && !filesGone && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : undefined
   const incremental = previous !== undefined
   if (sinceLast && !incremental) {
-    console.warn('No compatible completed review was found. Reviewing from the PR merge base.')
+    console.warn(filesGone
+      ? `The last completed review (run ${last!.id}) has no report on disk any more. Reviewing from the PR merge base.`
+      : 'No compatible completed review was found. Reviewing from the PR merge base.')
   }
   if (previous && previous.head === head) {
     log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${previous.workspace}/report.md`)

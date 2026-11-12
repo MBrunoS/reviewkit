@@ -887,6 +887,13 @@ describe('structured reports', () => {
     step('check-review', '7-2')
     const next = JSON.parse(artifact('7-2', 'review.json'))
     expect(next).toMatchObject({ supersedes: '7-1', scope: first.scope, findings: [first.findings[0]] })
+
+    // purge keeps 7-1's record but removes its folder: it can't be a baseline any more.
+    step('purge')
+    const fresh = run('run', 'start', '7', '--since-last')
+    expect(fresh.status, fresh.stderr).toBe(0)
+    expect(fresh.stderr).toContain('The last completed review (run 7-1) has no report on disk any more')
+    expect(JSON.parse(artifact('7-3', 'meta.json'))).toMatchObject({ incremental: false, previous: null })
   })
 
   it('uses the scope of the closing issue in the linked repository', () => {

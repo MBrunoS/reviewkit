@@ -59,9 +59,9 @@ afterEach(() => {
 describe('repoIdentity', () => {
   it('uses the normalised origin, and strips credentials from the stored remote', () => {
     const root = repo('a', 'https://me:secret@Example.com/o/r.git')
-    expect(repoIdentity(root)).toEqual({
-      key: 'example.com/o/r', remote: 'https://Example.com/o/r.git', rootCommit: git(root, 'rev-list', '--max-parents=0', 'HEAD'),
-    })
+    // With a remote, the root commit (a walk of the whole history) is only looked up on request.
+    expect(repoIdentity(root)).toEqual({ key: 'example.com/o/r', remote: 'https://Example.com/o/r.git', rootCommit: null })
+    expect(repoIdentity(root, true).rootCommit).toBe(git(root, 'rev-list', '--max-parents=0', 'HEAD'))
   })
 
   it('falls back to the first root commit without a remote, and to the git dir without commits', () => {

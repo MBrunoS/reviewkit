@@ -59,13 +59,19 @@ export interface RepoIdentity {
   key: string
   /** `origin`'s URL with any credentials removed, or null. */
   remote: string | null
-  /** The repo's first root commit (the smallest, when there are several), or null. */
+  /** The repo's first root commit (the smallest, when there are several), or null: not looked up when there's a remote, unless asked for. */
   rootCommit: string | null
 }
 
 const stripCredentials = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, '$1')
 
-export function repoIdentity(root: string): RepoIdentity {
+/**
+ * The identity of the repository at `root`. Finding the root commit walks the
+ * whole history, so with a remote it's skipped unless `withRootCommit`: the
+ * remote is the key, and the root commit only helps match a repo's row from
+ * before it had one.
+ */
+export function repoIdentity(root: string, withRootCommit = false): RepoIdentity {
   const git = (args: string[]) => {
     try {
       return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
@@ -74,7 +80,7 @@ export function repoIdentity(root: string): RepoIdentity {
     }
   }
   const remote = git(['remote', 'get-url', 'origin']) || null
-  const rootCommit = git(['rev-list', '--max-parents=0', 'HEAD']).split('\n').filter(Boolean).sort()[0] ?? null
+  const rootCommit = remote && !withRootCommit ? null : git(['rev-list', '--max-parents=0', 'HEAD']).split('\n').filter(Boolean).sort()[0] ?? null
   const key = remote ? normaliseRemote(remote)
     : rootCommit ?? `gitdir:${git(['rev-parse', '--path-format=absolute', '--git-common-dir'])}`
   return { key, remote: remote && stripCredentials(remote), rootCommit }

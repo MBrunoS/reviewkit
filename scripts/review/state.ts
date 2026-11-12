@@ -326,13 +326,22 @@ export function ensureRepo(db: Db, identity: RepoIdentity, root: string): number
  * command opens it this way.
  */
 export function openRepoDb(root: string): { db: Db; repo: number } {
-  const identity = repoIdentity(root)
+  // The common case, a known repo opened from the same worktree, needs only the remote.
+  const quick = repoIdentity(root)
+  let full: RepoIdentity | undefined
+  const ctx: OpenContext = {
+    root,
+    get identity() {
+      return (full ??= quick.remote && !quick.rootCommit ? repoIdentity(root, true) : quick)
+    },
+  }
   const path = dbPath()
-  const db = openDb(path, { identity, root })
+  const db = openDb(path, ctx)
   try {
-    const known = db.prepare('SELECT id FROM repos WHERE key = ? AND last_root = ?').get(identity.key, root) as { id: number } | undefined
-    const repo = known?.id ?? transaction(db, () => ensureRepo(db, identity, root))
-    importLegacy(db, repo, { identity, root }, path)
+    const known = db.prepare('SELECT id FROM repos WHERE key = ? AND remote IS ? AND last_root = ?')
+      .get(quick.key, quick.remote, root) as { id: number } | undefined
+    const repo = known?.id ?? transaction(db, () => ensureRepo(db, ctx.identity, root))
+    importLegacy(db, repo, ctx, path)
     return { db, repo }
   } catch (error) {
     db.close()
@@ -398,7 +407,12 @@ export function importLegacy(db: Db, repo: number, ctx: OpenContext, target: str
   // Keep the old file beside the clone, renamed, unless an earlier import already did.
   if (existsSync(`${legacy}.imported`)) return
   for (const suffix of ['', '-wal', '-shm']) {
-    if (existsSync(legacy + suffix)) renameSync(legacy + suffix, `${legacy}.imported${suffix}`)
+    try {
+      renameSync(legacy + suffix, `${legacy}.imported${suffix}`)
+    } catch (error) {
+      // Not there, or another process opening the repo renamed it first.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
   }
 }
 
