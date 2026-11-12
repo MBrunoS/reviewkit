@@ -25,8 +25,8 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { usageError, type Args } from './args'
 import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
 import {
@@ -46,7 +46,7 @@ import { repoRoot } from './run-context'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings } from './settings'
-import { abandonRun, dbPath, lastFinished, openDb, recordArtifacts, reviewOfHead, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult } from './state'
+import { abandonRun, dbPath, hashArtifacts, lastFinished, openDb, recordArtifactHashes, recordArtifacts, reviewOfHead, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
@@ -68,13 +68,13 @@ export function main({ positionals, values }: Args): void {
     const result = startReview(db, root, pr, { quick, deep, sinceLast, replace })
     if (!('active' in result)) return
     const { active } = result
-    if (joinExisting) {
-      console.log(`PR #${pr} → joined run ${active.id}, workspace ${active.workspace}`)
-      return
-    }
     if (active.headlessLeaseUntil !== undefined) {
       console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of PR #${pr}`)
       process.exitCode = 1
+      return
+    }
+    if (joinExisting) {
+      console.log(`PR #${pr} → joined run ${active.id}, workspace ${active.workspace}`)
       return
     }
     console.error(
@@ -92,16 +92,18 @@ interface StartOptions {
   replace?: boolean
   headless?: boolean
   expectedHead?: string
-  skipReviewed?: boolean
 }
 
 export class HeadChanged extends Error {}
 
 export function startReview(db: Db, root: string, pr: string, options: StartOptions): StartResult | { unchanged: Run } {
-  const { quick, deep, sinceLast, replace, headless, expectedHead, skipReviewed } = options
+  const { quick, deep, sinceLast, replace, headless, expectedHead } = options
   const log = headless ? console.error : console.log
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } : process.env
-  const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).trim()
+  const sh = (cmd: string, args: string[], trim = true) => {
+    const output = execFileSync(cmd, args, { env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    return trim ? output.trim() : output
+  }
   const cfg = loadConfig(root)
   ensureReviewDirExcluded(root)
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
@@ -180,7 +182,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   // Keep both sides of renames for classification, including moves across path kinds.
   const diff = (args: string[]) => sh('git', [
     '--literal-pathspecs', 'diff', ...(headless ? ['--no-ext-diff', '--no-textconv'] : []), ...args,
-  ])
+  ], !args.includes('-z'))
   const numstat = diff(['--no-renames', '--numstat', '-z', base, head])
     .split('\0')
     .filter(Boolean)
@@ -259,7 +261,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
 
   const expectedPaths = scopeFromIntent(body, linkedBodies)
   const changedPaths = incremental && expectedPaths.length
-    ? execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', mergeBase, head], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\0').filter(Boolean)
+    ? diff(['--no-renames', '--name-only', '-z', mergeBase, head]).split('\0').filter(Boolean)
     : numstat.map(({ path }) => path)
   const scope = assessScope(changedPaths, expectedPaths)
   const skip = plannedSkips(depth.level, effectiveStages(loadSettings(), projectRunsApp(root)))
@@ -268,39 +270,47 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
     skip.handoff = 'headless Phase A'
   }
 
-  // Record the run before writing anything, so its folder is its own. A second
-  // session on the same PR, base and head joins it or is refused: never both.
-  const started = startRun(
-    db,
-    {
-      pr: Number(pr),
-      root,
-      base,
-      mergeBase,
-      head,
-      level: depth.level,
-      incremental,
-      mode: headless ? 'headless' : 'interactive',
-      previous: previous?.id ?? null,
-      scope: scope ?? null,
-      skip,
-    },
-    { replace, skipReviewed },
-  )
-  if (!('started' in started)) return started
-  const run: Run = started.started
-  const outDir = join(root, run.workspace)
-  try {
-    if (headless) sh('git', ['update-ref', headRef, head])
-    mkdirSync(outDir, { recursive: true })
-    writeWorkspace()
-  } catch (error) {
-    abandonRun(db, run.id)
-    throw error
+  const start: StartRun = {
+    pr: Number(pr), root, base, mergeBase, head, level: depth.level, incremental,
+    mode: headless ? 'headless' : 'interactive',
+    previous: previous?.id ?? null, scope: scope ?? null, skip,
+  }
+  const startWorkspace = () => {
+    // Prepare and hash the large files before taking the lease. Each contender
+    // prepares privately, and only the winner installs files in the run folder.
+    const reviewDir = join(root, '.review')
+    if (headless) mkdirSync(reviewDir, { recursive: true })
+    const staging = headless ? mkdtempSync(join(reviewDir, 'prepare-')) : undefined
+    try {
+      const prepared = staging ? prepareWorkspace(staging) : undefined
+      const hashes = staging && prepared ? hashArtifacts(staging, prepared.files) : undefined
+      const result = startRun(db, start, { replace })
+      if (!('started' in result)) return result
+      const run = result.started
+      const outDir = join(root, run.workspace)
+      try {
+        if (staging) {
+          sh('git', ['update-ref', headRef, head])
+          mkdirSync(dirname(outDir), { recursive: true })
+          renameSync(staging, outDir)
+        } else {
+          mkdirSync(outDir, { recursive: true })
+        }
+        const { meta, files } = prepared ?? prepareWorkspace(outDir)
+        writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
+        if (hashes) recordArtifactHashes(db, run, hashes)
+        recordArtifacts(db, run, hashes ? ['meta.json'] : [...files, 'meta.json'])
+      } catch (error) {
+        abandonRun(db, run.id)
+        throw error
+      }
+      return result
+    } finally {
+      if (staging) rmSync(staging, { recursive: true, force: true })
+    }
   }
 
-  // Everything the run writes goes under its own folder.
-  function writeWorkspace() {
+  function prepareWorkspace(outDir: string) {
     writeFileSync(join(outDir, 'source.diff'), sourceDiff + '\n')
     writeFileSync(join(outDir, 'tests.diff'), testsDiff + '\n')
 
@@ -433,16 +443,16 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
       ].join('\n') + '\n',
     )
 
-    writeFileSync(
-      join(outDir, 'meta.json'),
-      JSON.stringify({ run: run.id, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }, null, 2) + '\n',
-    )
-
+    const meta = { pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
-    recordArtifacts(db, run, ['report-prose.json', 'meta.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md',
-      'callers.md', 'signals.md', 'project.md', ...(orgMisses.trim() ? ['org-misses.md'] : [])])
+    const files = ['report-prose.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md',
+      'callers.md', 'signals.md', 'project.md', ...(orgMisses.trim() ? ['org-misses.md'] : [])]
+    return { meta, files }
   }
 
+  const started = startWorkspace()
+  if (!('started' in started)) return started
+  const run = started.started
   const skipped = stagesOf(db, run.id).filter((st) => st.state === 'skipped')
   const lines = (k: PathKind) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0)
   log(

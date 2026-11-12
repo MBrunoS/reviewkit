@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { validateReviewArtifacts } from './check-review'
 import type { UsageSample } from './depth'
 import type { Scope } from './scope'
 import {
@@ -31,7 +32,7 @@ import {
 
 export type Db = DatabaseSync
 
-const MIGRATIONS = [`
+const MIGRATIONS: (string | ((db: Db) => void))[] = [`
 CREATE TABLE runs (
   id TEXT PRIMARY KEY,
   pr INTEGER NOT NULL,
@@ -113,7 +114,7 @@ DELETE FROM review_queue AS q WHERE completed = 1
       AND (r.state = 'finished' OR (r.state = 'active' AND r.mode = 'interactive'))
   );
 UPDATE runs SET headless_lease_until = 0 WHERE mode = 'headless' AND state = 'active';
-`]
+`, recoverLegacyHeadlessReviews]
 const SCHEMA_VERSION = MIGRATIONS.length
 
 /** The database for the repository at `root`. `REVIEWKIT_STATE_DB` overrides it, for tests. */
@@ -140,7 +141,10 @@ export function openDb(path: string): Db {
       transaction(db, () => {
         // Another process may have migrated it while we waited for the lock.
         for (let v = schemaVersion(); v < SCHEMA_VERSION; v++) {
-          db.exec(`${MIGRATIONS[v]}\nPRAGMA user_version = ${v + 1};`)
+          const migrate = MIGRATIONS[v]
+          if (typeof migrate === 'string') db.exec(migrate)
+          else migrate(db)
+          db.exec(`PRAGMA user_version = ${v + 1};`)
         }
       })
     }
@@ -289,21 +293,26 @@ export interface StartRun {
   skip: Partial<Record<Stage, string>>
 }
 
-export type StartResult = { started: Run } | { active: Run; reviewed?: boolean } | { skipped: 'reviewed' }
+type ExistingHead = { active: Run } | { reviewed: Run } | { skipped: 'reviewed'; head: string }
+export type StartResult = { started: Run } | ExistingHead
 
 const HEADLESS_LEASE_MS = 120_000
 export const HEADLESS_HEARTBEAT_MS = 20_000
 
-/** Prefer a published draft over live work, regardless of comparison base. */
-export function reviewOfHead(db: Db, pr: number, head: string): { active: Run; reviewed: boolean } | undefined {
+/** Find completed reviews across comparison bases, including receipts left by cleanup. */
+export function reviewOfHead(db: Db, pr: number, head: string): ExistingHead | undefined {
   const row = db.prepare(
     `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
      LEFT JOIN stages s ON s.run = r.id AND s.stage = 'report'
-     WHERE r.pr = ? AND r.head = ? AND r.state = 'active'
+     WHERE r.pr = ? AND r.head = ? AND r.state <> 'abandoned'
        AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
      ORDER BY reviewed DESC, r.seq DESC LIMIT 1`,
   ).get(pr, head, Date.now()) as (RunRow & { reviewed: number }) | undefined
-  return row && { active: toRun(row), reviewed: row.reviewed === 1 }
+  if (row?.reviewed) return { reviewed: toRun(row) }
+  if (db.prepare('SELECT 1 FROM review_queue WHERE pr = ? AND head = ? AND completed = 1').get(pr, head)) {
+    return { skipped: 'reviewed', head }
+  }
+  if (row?.state === 'active') return { active: toRun(row) }
 }
 
 export type QueuedReview = { pr: number; head: string }
@@ -313,6 +322,22 @@ function completeReview(db: Db, { pr, head }: QueuedReview): void {
   db.prepare(
     'INSERT INTO review_queue (pr, head, completed) VALUES (?, ?, 1) ON CONFLICT (pr, head) DO UPDATE SET completed = 1',
   ).run(pr, head)
+}
+
+function recoverLegacyHeadlessReviews(db: Db): void {
+  // v6 expired all pre-lease runs because the old receipt was written before
+  // validation. Recheck each surviving report before restoring its receipt.
+  const legacy = db.prepare(
+    `SELECT r.* FROM runs r JOIN stages s ON s.run = r.id
+     WHERE r.mode = 'headless' AND r.state = 'active' AND r.headless_lease_until = 0
+       AND s.stage = 'report' AND s.state = 'done'`,
+  ).all() as unknown as RunRow[]
+  for (const row of legacy) {
+    const run = toRun(row)
+    try { validateReviewArtifacts(db, run) } catch { continue }
+    completeReview(db, run)
+    db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE id = ?').run(run.id)
+  }
 }
 
 export function renewHeadlessLease(db: Db, id: string): boolean {
@@ -362,23 +387,24 @@ export function enqueueReviews(db: Db, open: QueuedReview[], selected: QueuedRev
  * return it untouched. `replace` abandons that run first (its session is gone).
  * The check and the insert hold one write lock, so two sessions can't both start.
  */
-export function startRun(db: Db, start: StartRun, opts: { replace?: boolean; skipReviewed?: boolean } = {}): StartResult {
+export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = {}): StartResult {
   return transaction(db, () => {
     db.prepare(
       "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
     ).run(now(), start.pr, start.head, Date.now())
     if (start.mode === 'headless') {
-      // The queue snapshot can be stale by the time the watcher starts the run.
-      if (opts.skipReviewed && db.prepare('SELECT 1 FROM review_queue WHERE pr = ? AND head = ? AND completed = 1').get(start.pr, start.head)) {
-        return { skipped: 'reviewed' }
-      }
+      // Another launcher can complete the head while this one prepares its workspace.
       const existing = reviewOfHead(db, start.pr, start.head)
       if (existing) return existing
     }
+    const owner = db.prepare(
+      "SELECT * FROM runs WHERE pr = ? AND head = ? AND state = 'active' AND headless_lease_until IS NOT NULL ORDER BY seq DESC LIMIT 1",
+    ).get(start.pr, start.head) as RunRow | undefined
+    if (owner) return { active: toRun(owner) }
     const active = db
       .prepare("SELECT * FROM runs WHERE pr = ? AND base = ? AND head = ? AND state = 'active'")
       .get(start.pr, start.base, start.head) as RunRow | undefined
-    if (active && (!opts.replace || active.headless_lease_until !== null)) return { active: toRun(active) }
+    if (active && !opts.replace) return { active: toRun(active) }
     if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ?").run(now(), active.id)
     // An abandoned worker may still be unwinding after cleanup. Never reuse its run id.
     const { seq } = db.prepare(
@@ -444,16 +470,19 @@ export const sha256 = (path: string) => createHash('sha256').update(readFileSync
 
 /** Record the hash of files in a run's workspace (paths relative to it), replacing earlier records of the same file. */
 export function recordArtifacts(db: Db, run: Run, files: string[]): void {
-  const ws = join(run.root, run.workspace)
-  for (const file of files) {
-    const path = join(ws, file)
-    if (!existsSync(path)) continue
-    db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256').run(
-      run.id,
-      file,
-      sha256(path),
-    )
-  }
+  recordArtifactHashes(db, run, hashArtifacts(join(run.root, run.workspace), files))
+}
+
+export function hashArtifacts(directory: string, files: string[]): { path: string; sha256: string }[] {
+  return files.flatMap((path) => {
+    const file = join(directory, path)
+    return existsSync(file) ? [{ path, sha256: sha256(file) }] : []
+  })
+}
+
+export function recordArtifactHashes(db: Db, run: Run, artifacts: ReturnType<typeof hashArtifacts>): void {
+  const save = db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256')
+  for (const artifact of artifacts) save.run(run.id, artifact.path, artifact.sha256)
 }
 
 export function artifactsOf(db: Db, id: string): { path: string; sha256: string }[] {

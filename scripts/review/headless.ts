@@ -1,13 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { accessSync, constants, realpathSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
-import { checkRunReview, type Review } from './check-review'
+import { validateReviewArtifacts, type Review } from './check-review'
 import { COMMANDS, toolRoot } from './cli'
 import { repoRoot } from './run-context'
 import { HeadChanged, startReview } from './run-start'
 import type { Host } from './settings'
-import { dbPath, enqueueReviews, HEADLESS_HEARTBEAT_MS, openDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, stagesOf, type Db, type Run } from './state'
+import { dbPath, enqueueReviews, HEADLESS_HEARTBEAT_MS, openDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, stagesOf, transaction, type Db, type Run } from './state'
 
 interface Options {
   host: Host
@@ -28,7 +28,6 @@ function optionsOf(values: Args['values']): Options {
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
   if (quick && deep) usageError('choose either --quick or --deep')
   const selected = host ?? (installed('claude') ? 'claude' : 'codex')
-  if (!installed(selected)) throw new Error(`could not find ${selected} on PATH; install and authenticate the agent first`)
   return { host: selected, quick: quick === true, deep: deep === true }
 }
 
@@ -44,15 +43,25 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
     'Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done.',
   ].join('\n')
 
+  const cli = join(root, 'bin', 'reviewkit')
+  const quotedCli = '"' + cli.replace(/["\\$`]/g, '\\$&') + '"'
+  const commands = ['next', 'stage', 'report', 'finding', 'check-review', 'check-report', 'status']
+  const cliForms = ['reviewkit', '"reviewkit"']
+  if (!/[*?]/.test(cli)) cliForms.push(quotedCli)
+  if (/^[\w./-]+$/.test(cli)) cliForms.push(cli)
+  const allow = [
+    'Read', 'Glob', 'Grep', 'Edit(./**)', 'Agent',
+    ...cliForms.flatMap((bin) => [
+      ...commands.map((command) => `Bash(${bin} ${command} *)`),
+      `Bash(${bin} root)`, `Bash(${bin} settings)`,
+    ]),
+    ...['show', 'cat-file', 'grep', 'ls-tree', 'diff'].map((command) => `Bash(git ${command} *)`),
+  ]
   const args = host === 'claude' ? [
     '--print', '--permission-mode', 'dontAsk', '--strict-mcp-config', '--setting-sources', 'user',
     '--plugin-dir', root,
     '--tools', 'Bash,Read,Glob,Grep,Write,Edit,Agent',
-    '--allowedTools', [
-      'Read', 'Glob', 'Grep', 'Edit(./**)', 'Agent',
-      ...['next', 'stage', 'report', 'finding', 'check-review', 'check-report', 'status'].map((command) => `Bash(reviewkit ${command} *)`),
-      ...['show', 'cat-file', 'grep', 'ls-tree', 'diff'].map((command) => `Bash(git ${command} *)`),
-    ].join(','),
+    '--settings', JSON.stringify({ permissions: { allow } }),
     '--', prompt,
   ] : [
     '-a', 'never', 'exec', '--sandbox', 'workspace-write', '--add-dir', realpathSync(dirname(database)),
@@ -89,26 +98,36 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
   })
 }
 
-function output(db: Db, run: Run) {
-  const workspace = join(run.root, run.workspace)
-  const report = join(workspace, 'report.md')
-  const review = join(workspace, 'review.json')
-  if (![report, review].every((file) => lstatSync(file).isFile())) throw new Error('report artifacts must be regular files')
-  const problems = checkRunReview(db, run)
-  if (problems.length) throw new Error(problems.join('\n'))
-  const exported = JSON.parse(readFileSync(review, 'utf8')) as Review
-  if (exported.mode !== 'headless' || exported.phase !== 'draft') throw new Error('expected a headless Phase A draft')
-  return { run: run.id, head: run.head, report, review }
+interface HeadlessResult {
+  status: 'created' | 'reviewed'
+  head: string
+  run?: string
+  report?: string
+  review?: string
+  phase?: Review['phase']
+  mode?: Review['mode']
 }
 
-async function reviewHead(db: Db, root: string, database: string, pr: string, options: Options, signal: AbortSignal, selection: { expectedHead?: string; watch?: boolean }) {
-  const result = startReview(db, root, pr, { ...options, headless: true, expectedHead: selection.expectedHead, skipReviewed: selection.watch })
-  if ('skipped' in result) return
-  if ('unchanged' in result) throw new Error('headless review requires a new or already reviewed head')
+async function reviewHead(db: Db, root: string, database: string, pr: string, options: Options, signal: AbortSignal, selection: { expectedHead?: string; watch?: boolean }): Promise<HeadlessResult | undefined> {
+  const result = startReview(db, root, pr, { ...options, headless: true, expectedHead: selection.expectedHead })
+  if ('skipped' in result) return { status: 'reviewed', head: result.head }
+  if ('unchanged' in result) return { status: 'reviewed', run: result.unchanged.id, head: result.unchanged.head }
+  if ('reviewed' in result) {
+    const run = result.reviewed
+    const existing = { status: 'reviewed' as const, run: run.id, head: run.head }
+    if (selection.watch) return existing
+    try {
+      // Final rendering also holds this lock, so these are one matching pair.
+      return { ...existing, ...transaction(db, () => validateReviewArtifacts(db, run)) }
+    } catch (error) {
+      console.error(`PR #${pr}: existing review artifacts unavailable in run ${run.id}: ${(error as Error).message}`)
+      return existing
+    }
+  }
   if ('active' in result) {
-    if (result.reviewed && selection.watch) return
-    if (result.reviewed && result.active.mode === 'headless') return output(db, result.active)
-    console.error(`PR #${pr}: review already in progress in run ${result.active.id}`)
+    const message = `PR #${pr}: review already in progress in run ${result.active.id}`
+    if (!selection.watch) throw new Error(message)
+    console.error(message)
     return
   }
 
@@ -124,12 +143,15 @@ async function reviewHead(db: Db, root: string, database: string, pr: string, op
   }, HEADLESS_HEARTBEAT_MS)
   try {
     if (!renewHeadlessLease(db, started.id)) throw new Error(`run ${started.id} lost its headless claim`)
+    if (!installed(options.host)) throw new Error(`could not find ${options.host} on PATH; install and authenticate the agent first`)
     const error = await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]))
     const artifacts = publishHeadlessReview(db, started.id, (run) => {
       if (!stagesOf(db, run.id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
         throw new Error(`run ${run.id} ended without completing the report${error ? `: ${error}` : ''}`)
       }
-      return output(db, run)
+      const output = validateReviewArtifacts(db, run)
+      if (output.mode !== 'headless' || output.phase !== 'draft') throw new Error('expected a headless Phase A draft')
+      return { status: 'created' as const, run: run.id, head: run.head, ...output }
     })
     if (error) console.error(error)
     return artifacts
@@ -166,8 +188,11 @@ export async function main({ positionals, values }: Args): Promise<void> {
   const options = optionsOf(values)
   await inRepository(async (db, root, database, signal) => {
     const result = await reviewHead(db, root, database, pr, options, signal, { expectedHead })
-    if (!result) throw new Error(`PR #${pr} already has an active review`)
-    console.log(values.json ? JSON.stringify(result) : `PR #${pr} (run ${result.run})\n${result.report}\n${result.review}`)
+    if (!result) return
+    const description = result.phase === 'final' ? 'final review' : result.phase === 'draft' ? `${result.mode} draft` : 'review'
+    const message = result.status === 'created' ? `PR #${pr} (run ${result.run})`
+      : `PR #${pr}: ${description} already exists for ${result.head}${result.run ? ` (run ${result.run})` : ''}`
+    console.log(values.json ? JSON.stringify(result) : [message, result.report, result.review].filter(Boolean).join('\n'))
   })
 }
 
@@ -198,7 +223,7 @@ export async function watch({ positionals, values }: Args): Promise<void> {
       signal.throwIfAborted()
       try {
         const result = await reviewHead(db, root, database, String(pr), options, signal, { expectedHead: head, watch: true })
-        if (result) console.log(`PR #${pr}: ${result.report}`)
+        if (result?.report) console.log(`PR #${pr}: ${result.report}`)
       } catch (error) {
         console.error(`reviewkit watch: PR #${pr}: ${(error as Error).message}`)
         if (!(error instanceof HeadChanged)) process.exitCode = 1

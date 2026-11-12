@@ -86,11 +86,13 @@ Use `--host claude` for Claude Code. With no host specified, ReviewKit picks Cla
 
 Headless Phase A reads the diff and tests, then saves `report.md` and a validated `review.json` with `phase: draft` and `mode: headless`. It skips test execution, the local app and the hand-off. These artifacts are advisory AI evidence only. They can inform a gate but never count as a human review. To record a person's results, resume from the same repository with `$review 123 --finish` or `/reviewkit:review 123 --finish`. The confirmed export carries `phase: final`, `mode: interactive` and `confirmedBy`.
 
+Both headless commands reuse the repository’s record of a reviewed PR head. A direct `review --headless` returns the existing draft or final review when its artifacts are available. With `--json`, `status` is `created` or `reviewed`. After cleanup, a completion receipt still gives `status: reviewed` and the head SHA.
+
 `watch` makes one pass, so it can run from cron or another local scheduler. It selects open PRs whose label **or** author matches and records their heads in the repository's shared SQLite database. A head counts as reviewed after both artifacts pass validation. Later passes skip it, including after a PR is reopened. A failed attempt can be retried on the next pass. If the launcher is hard-stopped, the next pass can retry after its claim expires, within two minutes of its last heartbeat. A PR that advances before it starts will be picked up on a later pass at the new head.
 
 #### GitHub Actions
 
-The composite action runs on a trusted checkout with a preinstalled, authenticated agent. It uploads the two review files as a workflow artifact. Use a read-only GitHub token and a dedicated model credential. Start with a maintainer-triggered workflow for trusted PRs. Keep the PR head out of the runner's checkout and use a pinned ReviewKit action revision.
+The composite action runs on a trusted checkout with a preinstalled, authenticated agent. It uploads the two review files when available. Deduplication uses the checkout’s shared SQLite state, so separate fresh runners have separate review histories. Use a read-only GitHub token and a dedicated model credential. Start with a maintainer-triggered workflow for trusted PRs. Keep the PR head out of the runner's checkout and use a pinned ReviewKit action revision.
 
 ```yaml
 name: Advisory PR review

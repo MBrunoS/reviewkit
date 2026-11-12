@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import Ajv, { type ValidateFunction } from 'ajv'
@@ -183,6 +183,18 @@ export function checkRunReview(db: Db, run: Run, final = false): string[] {
   const review = JSON.parse(readFileSync(join(run.root, run.workspace, 'review.json'), 'utf8'))
   const problems = reviewProblems(review)
   return problems.length ? problems : runReviewProblems(db, run, review, final)
+}
+
+export function validateReviewArtifacts(db: Db, run: Run) {
+  const workspace = join(run.root, run.workspace)
+  const report = join(workspace, 'report.md')
+  const review = join(workspace, 'review.json')
+  if (![report, review].every((file) => lstatSync(file).isFile())) throw new Error('report artifacts must be regular files')
+  const exported: Review = JSON.parse(readFileSync(review, 'utf8'))
+  const problems = reviewProblems(exported)
+  if (!problems.length) problems.push(...runReviewProblems(db, run, exported))
+  if (problems.length) throw new Error(problems.join('\n'))
+  return { report, review, phase: exported.phase, mode: exported.mode }
 }
 
 export function main({ positionals }: Args): void {

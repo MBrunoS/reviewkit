@@ -120,7 +120,7 @@ describe('runs', () => {
     publishHeadlessReview(db, run.id, () => {})
     expect(deletePrs(db, run.root, [run.pr])).toBe(1)
     expect(enqueueReviews(db, [candidate], [candidate])).toEqual([])
-    expect(startRun(db, start({ mode: 'headless' }), { skipReviewed: true })).toEqual({ skipped: 'reviewed' })
+    expect(startRun(db, start({ mode: 'headless' }))).toEqual({ skipped: 'reviewed', head: candidate.head })
     const next = started(startRun(db, start({ mode: 'headless', head: 'new' })))
     expect(next.id).toBe('42-2')
   })
@@ -128,9 +128,9 @@ describe('runs', () => {
   it('claims a queued head only once across worktrees and comparison bases', () => {
     const other = openDb(path)
     try {
-      const run = started(startRun(db, start({ mode: 'headless' }), { skipReviewed: true }))
-      expect(startRun(other, start({ root: '/worktree', base: 'different', mode: 'headless' }), { skipReviewed: true }))
-        .toEqual({ active: run, reviewed: false })
+      const run = started(startRun(db, start({ mode: 'headless' })))
+      expect(startRun(other, start({ root: '/worktree', base: 'different', mode: 'headless' })))
+        .toEqual({ active: run })
     } finally { other.close() }
   })
 

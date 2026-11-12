@@ -16,8 +16,11 @@ inputs:
   artifact-name:
     description: Name of the uploaded review artifact
 outputs:
+  status:
+    description: Whether this invocation created a review or found an already reviewed head
+    value: ${{ steps.review.outputs.status }}
   run:
-    description: ReviewKit run id
+    description: ReviewKit run id, if the run still exists
     value: ${{ steps.review.outputs.run }}
   head:
     description: Reviewed commit SHA
@@ -51,12 +54,17 @@ runs:
         fi
         result=$("$REVIEWKIT_ACTION_PATH/../../../bin/reviewkit" "${args[@]}")
         {
-          for field in run head report review; do
+          for field in status head; do
             value=$(jq -er --arg field "$field" '.[$field]' <<< "$result")
+            printf '%s=%s\n' "$field" "$value"
+          done
+          for field in run report review; do
+            value=$(jq -r --arg field "$field" '.[$field] // ""' <<< "$result")
             printf '%s=%s\n' "$field" "$value"
           done
         } >> "$GITHUB_OUTPUT"
     - uses: actions/upload-artifact@v4
+      if: steps.review.outputs.report != '' && steps.review.outputs.review != ''
       with:
         name: ${{ inputs.artifact-name || format('reviewkit-{0}', inputs.pr) }}
         path: |
