@@ -21,6 +21,8 @@ You judge whether the PR's tests prove the change works. The output is the one s
 
 ## 1. Start the revert check (in the background, ~1–3 min)
 
+For a stage spec with `mode: headless`, skip this section and step 4. Record that the audit reasoned from the tests without running PR code, and count no test as verified by revert.
+
 Run `"<cli>" settings` first. If `revertCheck` has `run: false`, skip this section and step 4: say in `audit.md`'s header that the revert check was skipped and why, and count no test as verified by revert.
 
 If the coordinator passed a background job handle, reuse that job. Map tests in steps 2–3 while it runs and join it before step 4. Reuse `<ws>/revert-check.json` when its head and base match `meta.json`. On resume, check whether an earlier job is still running before starting another. If there is no live job or matching result, start:

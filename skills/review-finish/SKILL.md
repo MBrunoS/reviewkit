@@ -15,7 +15,9 @@ Before checking for a hand-off, identify the draft format. A pre-upgrade draft h
 
 If `report.md` is a single `Trivial: …` line, keep it as a one-line report through closeout. Record usage if available and leave it out of the Markdown.
 
-If `report.md` has no `**Hand-off:** pending` line, there was nothing to hand off: go to step 7.3.
+When the stage spec has `mode: headless`, collect the human reviewer's results and identity in step 7.1, even when there is no checklist. If the reviewer has no results or cannot identify themselves, keep the draft available and stop. Record `confirmedBy` only for the person who reviewed and supplied results in this session.
+
+For an interactive draft with no `**Hand-off:** pending` line, go to step 7.3.
 
 **7.1 Collect the results.** Read `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
 

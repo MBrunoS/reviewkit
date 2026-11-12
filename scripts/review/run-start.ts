@@ -26,7 +26,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Args } from './args'
+import { usageError, type Args } from './args'
 import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
 import {
   classifyPath,
@@ -41,13 +41,11 @@ import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { chooseDepth, estimateInput, inlineExplanation, riskPathRules, TOKEN_NOTE } from './depth'
 import { plannedSkips } from './runs'
+import { repoRoot } from './run-context'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings } from './settings'
-import { abandonRun, dbPath, lastFinished, openDb, recordArtifacts, stagesOf, startRun, usageHistory, type Run } from './state'
-
-const sh = (cmd: string, args: string[], opts: { maxBuffer?: number } = {}) =>
-  execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 256 * 1024 * 1024 }).trim()
+import { abandonRun, dbPath, lastFinished, openDb, recordArtifacts, reviewOfHead, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
@@ -58,21 +56,54 @@ export function main({ positionals, values }: Args): void {
   const quick = values.quick === true
   const deep = values.deep === true
   const sinceLast = values['since-last'] === true
-  const join_ = values.join === true
+  const joinExisting = values.join === true
   const replace = values.replace === true
-  if (sub !== 'start' || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || (quick && deep) || (join_ && replace)) {
-    console.error('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace]')
-    process.exit(2)
+  if (sub !== 'start' || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || (quick && deep) || (joinExisting && replace)) {
+    usageError('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace]')
   }
-
-  const root = sh('git', ['rev-parse', '--show-toplevel'])
-  const cfg = loadConfig(root)
+  const root = repoRoot()
   const db = openDb(dbPath(root))
+  try {
+    const result = startReview(db, root, pr, { quick, deep, sinceLast, replace })
+    if (!('active' in result)) return
+    const { active } = result
+    if (joinExisting) {
+      console.log(`PR #${pr} → joined run ${active.id}, workspace ${active.workspace}`)
+      return
+    }
+    console.error(
+      `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` +
+        'Pass --join to continue it in this session, or --replace if the session running it is gone',
+    )
+    process.exitCode = 1
+  } finally { db.close() }
+}
+
+interface StartOptions {
+  quick?: boolean
+  deep?: boolean
+  sinceLast?: boolean
+  replace?: boolean
+  headless?: boolean
+  expectedHead?: string
+  skipReviewed?: boolean
+}
+
+export class HeadChanged extends Error {}
+
+export function startReview(db: Db, root: string, pr: string, options: StartOptions): StartResult | { unchanged: Run } {
+  const { quick, deep, sinceLast, replace, headless, expectedHead, skipReviewed } = options
+  const log = headless ? console.error : console.log
+  const env = headless ? { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } : process.env
+  const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).trim()
+  const cfg = loadConfig(root)
   ensureReviewDirExcluded(root)
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
   // for PRs that have closed since they were reviewed.
-  pruneRevertWorktrees()
-  removeClosedPrs(root, Number(pr))
+  if (!headless) {
+    pruneRevertWorktrees()
+    removeClosedPrs(root, Number(pr))
+  }
 
   interface PrView {
     number: number
@@ -92,11 +123,19 @@ export function main({ positionals, values }: Args): void {
       'number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences',
     ]),
   )
+  if (expectedHead && view.headRefOid !== expectedHead) {
+    throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`)
+  }
+  if (headless) {
+    const existing = reviewOfHead(db, Number(pr), view.headRefOid)
+    if (existing) return existing
+  }
 
   const headRef = `refs/review/pr-${pr}`
   sh('git', ['fetch', '--quiet', 'origin', `+pull/${pr}/head:${headRef}`])
   const head = sh('git', ['rev-parse', headRef])
   if (head !== view.headRefOid) {
+    if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`)
     console.warn(`warning: fetched head ${head} differs from GitHub's ${view.headRefOid}; re-run after the push lands`)
   }
   // A stacked PR's base branch is deleted once its parent merges; diff against
@@ -119,13 +158,13 @@ export function main({ positionals, values }: Args): void {
     console.warn('No compatible completed review was found. Reviewing from the PR merge base.')
   }
   if (previous && previous.head === head) {
-    console.log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${previous.workspace}/report.md`)
-    process.exit(0)
+    log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${previous.workspace}/report.md`)
+    return { unchanged: previous }
   }
   const base = previous ? previous.head : mergeBase
 
   // Keep both sides of renames for classification, including moves across path kinds.
-  const diff = (args: string[]) => sh('git', ['--literal-pathspecs', 'diff', ...args])
+  const diff = (args: string[]) => sh('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', ...args])
   const numstat = diff(['--no-renames', '--numstat', '-z', base, head])
     .split('\0')
     .filter(Boolean)
@@ -207,6 +246,11 @@ export function main({ positionals, values }: Args): void {
     ? execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', mergeBase, head], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\0').filter(Boolean)
     : numstat.map(({ path }) => path)
   const scope = assessScope(changedPaths, expectedPaths)
+  const skip = plannedSkips(depth.level, effectiveStages(loadSettings(), projectRunsApp(root)))
+  if (headless) {
+    skip.execute = 'headless review does not run PR code'
+    skip.handoff = 'headless Phase A'
+  }
 
   // Record the run before writing anything, so its folder is its own. A second
   // session on the same PR, base and head joins it or is refused: never both.
@@ -220,24 +264,14 @@ export function main({ positionals, values }: Args): void {
       head,
       level: depth.level,
       incremental,
+      mode: headless ? 'headless' : 'interactive',
       previous: previous?.id ?? null,
       scope: scope ?? null,
-      skip: plannedSkips(depth.level, effectiveStages(loadSettings(), projectRunsApp(root))),
+      skip,
     },
-    { replace },
+    { replace, skipReviewed },
   )
-  if ('active' in started) {
-    const active = started.active
-    if (join_) {
-      console.log(`PR #${pr} → joined run ${active.id}, workspace ${active.workspace}`)
-      process.exit(0)
-    }
-    console.error(
-      `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` +
-        'Pass --join to continue it in this session, or --replace if the session running it is gone',
-    )
-    process.exit(1)
-  }
+  if (!('started' in started)) return started
   const run: Run = started.started
   const outDir = join(root, run.workspace)
   try {
@@ -394,7 +428,7 @@ export function main({ positionals, values }: Args): void {
 
   const skipped = stagesOf(db, run.id).filter((st) => st.state === 'skipped')
   const lines = (k: PathKind) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0)
-  console.log(
+  log(
     `PR #${pr} → run ${run.id}, workspace ${run.workspace}\n` +
       (previous ? `  Previous review: run ${previous.id}, workspace ${previous.workspace}\n` : '') +
       (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
@@ -403,9 +437,10 @@ export function main({ positionals, values }: Args): void {
       `  Estimated input: ~${estimate.inputTokens.toLocaleString('en-US')} tokens${estimate.usual ? `, ${estimate.usual}` : ''} (${estimate.samples ? `${estimate.samples === 1 ? 'provisional, ' : ''}from ${estimate.samples} past review(s) at this level` : 'rough guess: no past review at this level to compare'})\n` +
       (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
       `  ${TOKEN_NOTE}\n` +
-      (estimate.confirm ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
+      (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
       `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
       `  tests: ${byKind('test').length} files, ${lines('test')} lines\n` +
       `  generated (hidden): ${byKind('generated').length} files, ${lines('generated')} lines`,
   )
+  return started
 }

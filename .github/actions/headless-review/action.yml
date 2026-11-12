@@ -1,0 +1,66 @@
+name: ReviewKit headless review
+description: Run advisory Phase A and upload report.md and review.json
+inputs:
+  pr:
+    description: Pull request number in the checked-out repository
+    required: true
+  head:
+    description: Expected pull request head SHA
+    required: false
+  host:
+    description: Preinstalled and authenticated agent (codex or claude)
+    required: true
+  github-token:
+    description: GitHub token with read access to the repository, pull requests and linked issues
+    default: ${{ github.token }}
+  artifact-name:
+    description: Name of the uploaded review artifact
+outputs:
+  run:
+    description: ReviewKit run id
+    value: ${{ steps.review.outputs.run }}
+  head:
+    description: Reviewed commit SHA
+    value: ${{ steps.review.outputs.head }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - id: review
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_ENTERPRISE_TOKEN: ${{ inputs.github-token }}
+        GIT_TERMINAL_PROMPT: '0'
+        GH_PROMPT_DISABLED: '1'
+        GIT_CONFIG_COUNT: '2'
+        GIT_CONFIG_KEY_0: credential.${{ github.server_url }}.helper
+        GIT_CONFIG_VALUE_0: ''
+        GIT_CONFIG_KEY_1: credential.${{ github.server_url }}.helper
+        GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+        REVIEWKIT_ACTION_PATH: ${{ github.action_path }}
+        REVIEWKIT_PR: ${{ inputs.pr }}
+        REVIEWKIT_HEAD: ${{ inputs.head }}
+        REVIEWKIT_HOST: ${{ inputs.host }}
+      run: |
+        args=(review "$REVIEWKIT_PR" --headless --host "$REVIEWKIT_HOST" --json)
+        if [[ -n "$REVIEWKIT_HEAD" ]]; then
+          args+=(--head "$REVIEWKIT_HEAD")
+        fi
+        result=$("$REVIEWKIT_ACTION_PATH/../../../bin/reviewkit" "${args[@]}")
+        {
+          for field in run head report review; do
+            value=$(jq -er --arg field "$field" '.[$field]' <<< "$result")
+            printf '%s=%s\n' "$field" "$value"
+          done
+        } >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name || format('reviewkit-{0}', inputs.pr) }}
+        path: |
+          ${{ steps.review.outputs.report }}
+          ${{ steps.review.outputs.review }}
+        include-hidden-files: true
+        if-no-files-found: error

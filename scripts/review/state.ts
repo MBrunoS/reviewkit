@@ -88,6 +88,18 @@ CREATE TABLE findings (
 ALTER TABLE runs ADD COLUMN scope_json TEXT;
 `, `
 ALTER TABLE stages ADD COLUMN model TEXT;
+`, `
+ALTER TABLE runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'headless'));
+CREATE INDEX runs_pr_head ON runs (pr, head);
+CREATE TABLE review_queue (
+  pr INTEGER NOT NULL,
+  head TEXT NOT NULL,
+  completed INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (pr, head)
+);
+INSERT OR IGNORE INTO review_queue (pr, head, completed)
+  SELECT r.pr, r.head, 1 FROM runs r JOIN stages s ON s.run = r.id
+  WHERE r.state <> 'abandoned' AND s.stage = 'report' AND s.state = 'done';
 `]
 const SCHEMA_VERSION = MIGRATIONS.length
 
@@ -151,6 +163,7 @@ export interface Run {
   head: string
   level: string
   incremental: boolean
+  mode: 'interactive' | 'headless'
   previous: string | null
   /** Null means no stated scope. Undefined means the run predates scope checks. */
   scope?: Scope | null
@@ -171,6 +184,7 @@ interface RunRow {
   head: string
   level: string
   incremental: number
+  mode: Run['mode']
   previous: string | null
   scope_json: string | null
   state: RunState
@@ -188,6 +202,7 @@ const toRun = (r: RunRow): Run => ({
   head: r.head,
   level: r.level,
   incremental: r.incremental === 1,
+  mode: r.mode,
   previous: r.previous,
   ...(r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) as Scope | null }),
   state: r.state,
@@ -232,21 +247,67 @@ export interface StartRun {
   head: string
   level: string
   incremental: boolean
+  mode?: Run['mode']
   previous: string | null
   scope?: Scope | null
   /** Stages this run won't do, decided up front from the level and the reviewer's settings. */
   skip: Partial<Record<Stage, string>>
 }
 
-export type StartResult = { started: Run } | { active: Run }
+export type StartResult = { started: Run } | { active: Run; reviewed?: boolean } | { skipped: 'reviewed' }
+
+/** Prefer a completed Phase A over an in-progress review, regardless of comparison base. */
+export function reviewOfHead(db: Db, pr: number, head: string): { active: Run; reviewed: boolean } | undefined {
+  const row = db.prepare(
+    `SELECT r.*, COALESCE(s.state = 'done', 0) AS reviewed FROM runs r
+     LEFT JOIN stages s ON s.run = r.id AND s.stage = 'report'
+     WHERE r.pr = ? AND r.head = ? AND r.state = 'active'
+     ORDER BY reviewed DESC, r.seq DESC LIMIT 1`,
+  ).get(pr, head) as (RunRow & { reviewed: number }) | undefined
+  return row && { active: toRun(row), reviewed: row.reviewed === 1 }
+}
+
+export type QueuedReview = { pr: number; head: string }
+
+/** Keep completion receipts after closed PR workspaces are cleaned up. */
+function completeReview(db: Db, { pr, head }: QueuedReview): void {
+  db.prepare(
+    'INSERT INTO review_queue (pr, head, completed) VALUES (?, ?, 1) ON CONFLICT (pr, head) DO UPDATE SET completed = 1',
+  ).run(pr, head)
+}
+
+/** Record matching open heads before launching agents. Concurrent watchers share the run lock. */
+export function enqueueReviews(db: Db, open: QueuedReview[], selected: QueuedReview[]): QueuedReview[] {
+  return transaction(db, () => {
+    const openHeads = new Map(open.map(({ pr, head }) => [pr, head]))
+    const selectedPrs = new Set(selected.map(({ pr }) => pr))
+    const enqueue = db.prepare('INSERT OR IGNORE INTO review_queue (pr, head) VALUES (?, ?)')
+    const remove = db.prepare('DELETE FROM review_queue WHERE pr = ? AND head = ? AND completed = 0')
+    for (const { pr, head } of selected) enqueue.run(pr, head)
+    const pending = db.prepare('SELECT pr, head FROM review_queue WHERE completed = 0 ORDER BY rowid').all() as QueuedReview[]
+    return pending.filter(({ pr, head }) => {
+      if (openHeads.get(pr) === head) return selectedPrs.has(pr)
+      remove.run(pr, head)
+      return false
+    })
+  })
+}
 
 /**
  * Start a run, unless one is already active for this PR, base and head: then
  * return it untouched. `replace` abandons that run first (its session is gone).
  * The check and the insert hold one write lock, so two sessions can't both start.
  */
-export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = {}): StartResult {
+export function startRun(db: Db, start: StartRun, opts: { replace?: boolean; skipReviewed?: boolean } = {}): StartResult {
   return transaction(db, () => {
+    if (start.mode === 'headless') {
+      // The queue snapshot can be stale by the time the watcher starts the run.
+      if (opts.skipReviewed && db.prepare('SELECT 1 FROM review_queue WHERE pr = ? AND head = ? AND completed = 1').get(start.pr, start.head)) {
+        return { skipped: 'reviewed' }
+      }
+      const existing = reviewOfHead(db, start.pr, start.head)
+      if (existing) return existing
+    }
     const active = db
       .prepare("SELECT * FROM runs WHERE pr = ? AND base = ? AND head = ? AND state = 'active'")
       .get(start.pr, start.base, start.head) as RunRow | undefined
@@ -255,9 +316,9 @@ export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = 
     const { seq } = db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM runs WHERE pr = ?').get(start.pr) as { seq: number }
     const id = runId(start.pr, seq)
     db.prepare(
-      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
     ).run(id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now(),
-      start.scope === undefined ? null : JSON.stringify(start.scope))
+      start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive')
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(id, stage, reason ?? null, now())
     }
@@ -299,6 +360,7 @@ export function stageStep(
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ?").run(at, id)
     }
+    if (action === 'done' && stage === 'report') completeReview(db, run)
     return getRun(db, id)!
   })
 }

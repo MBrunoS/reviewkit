@@ -48,6 +48,9 @@ export function main({ positionals, values }: Args): void {
   const stages = names as Stage[]
 
   const { db, run, root } = openRun(id)
+  if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === id && stages.includes('finish')) {
+    refuse('headless Phase A stops after report; finish belongs to the human reviewer')
+  }
   const ws = join(run.root, run.workspace)
   if (action === 'done') {
     const file = OUTPUT[stages[0]]
@@ -123,6 +126,7 @@ export function status({ positionals, values }: Args): void {
       head: run.head,
       base: run.base,
       level: run.level,
+      mode: run.mode,
       incremental: run.incremental,
       previous: run.previous,
       workspace: workspaceFrom(run, root),

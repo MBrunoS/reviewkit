@@ -5,6 +5,7 @@ import { addFinding, findingsOf, type FindingInput } from '../../../scripts/revi
 import {
   artifactsOf,
   deletePrs,
+  enqueueReviews,
   getRun,
   lastFinished,
   openDb,
@@ -47,7 +48,7 @@ const start = (over: Partial<StartRun> = {}): StartRun => ({
 })
 
 const started = (result: ReturnType<typeof startRun>) => {
-  if (!('started' in result)) throw new Error(`expected a new run, got active ${result.active.id}`)
+  if (!('started' in result)) throw new Error('expected a new run')
   return result.started
 }
 
@@ -102,6 +103,25 @@ describe('runs', () => {
     expect(finish(first.id).state).toBe('finished')
     expect(started(startRun(db, start())).id).toBe('42-2')
     expect(lastFinished(db, 42)?.id).toBe('42-1')
+  })
+
+  it('remembers a reviewed head when its workspace and run are removed', () => {
+    const candidate = { pr: 42, head: 'h'.repeat(40) }
+    expect(enqueueReviews(db, [candidate], [candidate])).toEqual([candidate])
+    const run = started(startRun(db, start({ mode: 'headless' })))
+    finish(run.id)
+    expect(deletePrs(db, run.root, [run.pr])).toBe(1)
+    expect(enqueueReviews(db, [candidate], [candidate])).toEqual([])
+    expect(startRun(db, start({ mode: 'headless' }), { skipReviewed: true })).toEqual({ skipped: 'reviewed' })
+  })
+
+  it('claims a queued head only once across worktrees and comparison bases', () => {
+    const other = openDb(path)
+    try {
+      const run = started(startRun(db, start({ mode: 'headless' }), { skipReviewed: true }))
+      expect(startRun(other, start({ root: '/worktree', base: 'different', mode: 'headless' }), { skipReviewed: true }))
+        .toEqual({ active: run, reviewed: false })
+    } finally { other.close() }
   })
 
   it('keeps the first reason when a skipped stage is skipped again', () => {
@@ -165,7 +185,7 @@ describe('findings', () => {
   it('preserves v1 runs, stages, artifacts and usage after migration and reopen', () => {
     const before = started(startRun(db, start()))
     stageStep(db, before.id, 'begin', 'plan')
-    db.exec('DROP TABLE findings; ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 1')
+    db.exec('DROP TABLE findings; DROP TABLE review_queue; DROP INDEX runs_pr_head; ALTER TABLE runs DROP COLUMN mode; ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 1')
     const artifact = { path: 'meta.json', sha256: 'a'.repeat(64) }
     db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?)').run(before.id, artifact.path, artifact.sha256)
     const usage = { level: 'standard' as const, diffBytes: 321, inputTokens: 654 }

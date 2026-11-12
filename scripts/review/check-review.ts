@@ -141,6 +141,12 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     problems.push('review.json belongs to a different run')
   }
   if (final && review.phase !== 'final') problems.push('render the final review with reviewkit report --final')
+  if (run.mode === 'headless') {
+    if (review.phase === 'draft' && review.mode !== 'headless') problems.push('a headless draft must declare mode: headless')
+    if (review.phase === 'final' && (review.mode !== 'interactive' || !review.confirmedBy?.trim())) {
+      problems.push('a final review of a headless run requires confirmedBy and mode: interactive')
+    }
+  }
   const ws = join(run.root, run.workspace)
   const artifacts = new Map(artifactsOf(db, run.id).map(({ path, sha256 }) => [path, sha256]))
   for (const file of ['report.md', 'review.json']) {
