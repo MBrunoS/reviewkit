@@ -31,6 +31,7 @@ interface Prose {
   notes?: string
   usage?: string
   confirmedBy?: string
+  humanResults?: string
   models?: Record<string, string>
   provenance?: Review['provenance']
   details?: Record<string, FindingProse>
@@ -39,6 +40,7 @@ interface Prose {
 
 const SECTIONS = ['Blockers', 'Should fix', 'Test improvements', 'Follow-ups']
 const CAPS = [Infinity, 5, 3, 3]
+const HEADLESS_NOTE = 'Headless Phase A · Advisory AI review'
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
   .replace(/[\\[`*_\]]/g, '\\$&')
 const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does)\s*$|\*\*\d+ blockers? ·)/im
@@ -54,6 +56,15 @@ function readProse(ws: string): Prose {
   }
   if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error('the trivial report must be one Trivial: line')
   return prose
+}
+
+export function requireHumanConfirmation(ws: string, prose = readProse(ws)): void {
+  if (typeof prose.confirmedBy !== 'string' || !prose.confirmedBy.trim()) {
+    throw new Error('finishing a headless review requires the human reviewer’s identity (confirmedBy)')
+  }
+  if (typeof prose.humanResults !== 'string' || !prose.humanResults.trim()) {
+    throw new Error('finishing a headless review requires the human reviewer’s results (humanResults)')
+  }
 }
 
 const excerpt = (text: string) => text.trim().replace(/\s+/g, ' ')
@@ -92,7 +103,8 @@ function render(review: Review, title: string, prose: Prose, stageNotes: string[
   const { findings } = review
   if (prose.trivial) {
     if (findings.length) throw new Error('a trivial report cannot have findings')
-    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') + '\n'
+    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
+      (review.mode === 'headless' ? ` ${HEADLESS_NOTE}.` : '') + '\n'
   }
   const { counts, blocking } = review.verdict
   const asks = counts['Should fix']
@@ -100,6 +112,7 @@ function render(review: Review, title: string, prose: Prose, stageNotes: string[
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const sections = [
     `# Review: PR #${review.subject.pullRequest}, ${plain(title)}\n**${countLine}**: ${verdict}`,
+    review.mode === 'headless' ? HEADLESS_NOTE : undefined,
     prose.header, ...stageNotes, `## What this PR does\n${prose.summary?.trim() ?? ''}`,
   ]
   const overflow: string[] = []
@@ -184,6 +197,13 @@ export function main({ positionals, values }: Args): void {
       const { heading, origin, repository } = subject
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
+      if (run.mode === 'headless' && values.final) {
+        if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
+            !stagesOf(db, id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
+          throw new Error('finishing a headless review requires a published Phase A draft')
+        }
+        requireHumanConfirmation(ws, prose)
+      }
       const findings = findingsOf(db, id)
       const explainFile = join(ws, 'explain.md')
       const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
@@ -242,8 +262,8 @@ export function main({ positionals, values }: Args): void {
         reviewId: run.id,
         ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
         phase: values.final ? 'final' : 'draft',
-        mode: 'interactive',
-        confirmedBy: prose.confirmedBy,
+        mode: values.final ? 'interactive' : run.mode,
+        confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
         subject: {
           repository, pullRequest: run.pr, base: run.base, head: run.head,
           ...(origin === GITHUB_ORIGIN ? {} : { origin }),

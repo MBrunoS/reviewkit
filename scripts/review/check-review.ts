@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import Ajv, { type ValidateFunction } from 'ajv'
@@ -141,6 +141,12 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     problems.push('review.json belongs to a different run')
   }
   if (final && review.phase !== 'final') problems.push('render the final review with reviewkit report --final')
+  if (run.mode === 'headless') {
+    if (review.phase === 'draft' && review.mode !== 'headless') problems.push('a headless draft must declare mode: headless')
+    if (review.phase === 'final' && (review.mode !== 'interactive' || !review.confirmedBy?.trim())) {
+      problems.push('a final review of a headless run requires confirmedBy and mode: interactive')
+    }
+  }
   const ws = join(run.root, run.workspace)
   const artifacts = new Map(artifactsOf(db, run.id).map(({ path, sha256 }) => [path, sha256]))
   for (const file of ['report.md', 'review.json']) {
@@ -177,6 +183,18 @@ export function checkRunReview(db: Db, run: Run, final = false): string[] {
   const review = JSON.parse(readFileSync(join(run.root, run.workspace, 'review.json'), 'utf8'))
   const problems = reviewProblems(review)
   return problems.length ? problems : runReviewProblems(db, run, review, final)
+}
+
+export function validateReviewArtifacts(db: Db, run: Run) {
+  const workspace = join(run.root, run.workspace)
+  const report = join(workspace, 'report.md')
+  const review = join(workspace, 'review.json')
+  if (![report, review].every((file) => lstatSync(file).isFile())) throw new Error('report artifacts must be regular files')
+  const exported: Review = JSON.parse(readFileSync(review, 'utf8'))
+  const problems = reviewProblems(exported)
+  if (!problems.length) problems.push(...runReviewProblems(db, run, exported))
+  if (problems.length) throw new Error(problems.join('\n'))
+  return { report, review, phase: exported.phase, mode: exported.mode }
 }
 
 export function main({ positionals }: Args): void {

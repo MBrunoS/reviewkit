@@ -1,8 +1,9 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
 import { openDb, recordArtifacts, runsOf, startRun, type StartRun } from '../../../scripts/review/state'
@@ -136,6 +137,402 @@ describe('the bundled CLI', () => {
       expect(result.stderr, args.join(' ')).toMatch(/run id|<run>/)
     }
     expect(run('next', '7-1').stderr).toMatch(/no run 7-1 in this repository/)
+  })
+})
+
+describe('headless review and watch', () => {
+  const watch = ['watch', '--host', 'codex', '--label', 'agent', '--quick']
+  const githubEnv = [
+    'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK',
+    'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'GITHUB_EVENT_PATH',
+    'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_RESULTS_URL',
+  ]
+  const claudeAuth = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']
+  const codexAuth = ['CODEX_API_KEY', 'OPENAI_API_KEY']
+  const shellSecrets = ['SERVICE_PASSWORD', 'SERVICE_SECRET', 'SERVICE_TOKEN_FILE']
+
+  function prepare(host: 'claude' | 'codex', complete = true) {
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'Base')
+    const mock = mockPr(`case "$1:$2" in
+      api:*) cat "$REVIEWKIT_TEST_PR_LIST" ;;
+      pr:list) [ ! -f "$REVIEWKIT_TEST_CLOSED" ] && printf '7\\n'; exit 0 ;;
+      *)
+        if [ -n "${'${REVIEWKIT_TEST_RACE:-}'}" ]; then
+          touch "$REVIEWKIT_TEST_RACE/$REVIEWKIT_TEST_WORKER"
+          for i in $(seq 1 100); do
+            [ ! -f "$REVIEWKIT_TEST_RACE/first" ] || [ ! -f "$REVIEWKIT_TEST_RACE/second" ] || break
+            sleep 0.02
+          done
+        fi
+        cat "$REVIEWKIT_TEST_PR" ;;
+    esac`)
+    git('remote', 'set-url', 'origin', repo)
+    function publish(head: string) {
+      mock(head, '')
+      writeFileSync(join(repo, 'prs.json'), JSON.stringify([[{
+        number: 7, head: { sha: head }, labels: [{ name: 'agent' }], user: { login: 'test' },
+      }]]))
+    }
+    const head = taskCommit(2)
+    publish(head)
+    const commands = complete ? `
+run="$REVIEWKIT_HEADLESS_RUN"
+for stage in plan explain audit; do
+  "$REVIEWKIT_TEST_CLI" stage begin "$run" "$stage"
+  printf 'Test stage\n' > "$stage.md"
+  "$REVIEWKIT_TEST_CLI" stage done "$run" "$stage"
+done
+"$REVIEWKIT_TEST_CLI" stage begin "$run" report
+printf '{"trivial":"Trivial: fixture"}\n' > report-prose.json
+"$REVIEWKIT_TEST_CLI" report "$run"
+"$REVIEWKIT_TEST_CLI" stage done "$run" report
+if [ -n "${'${REVIEWKIT_TEST_CORRUPT:-}'}" ]; then rm review.json; fi
+if [ -n "${'${REVIEWKIT_TEST_PAUSE:-}'}" ]; then
+  touch "$REVIEWKIT_TEST_PAUSE.ready"
+  for i in $(seq 1 200); do
+    [ ! -f "$REVIEWKIT_TEST_PAUSE.release" ] || break
+    sleep 0.05
+  done
+fi
+` : 'exit 0'
+    const envCheck = join(repo, 'tools', 'env-check.cjs')
+    writeFileSync(envCheck, `
+const { execFileSync } = require('node:child_process')
+const { appendFileSync } = require('node:fs')
+const { matchesGlob } = require('node:path')
+const [, , host, ...args] = process.argv
+const keys = ${JSON.stringify([...githubEnv, ...claudeAuth, ...codexAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])}
+const present = keys.filter(key => process.env[key] !== undefined)
+let shell
+if (host === 'codex') {
+  const prefix = 'shell_environment_policy.exclude='
+  const exclude = JSON.parse(args.find(arg => arg.startsWith(prefix)).slice(prefix.length))
+  const shellEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !exclude.some(pattern => matchesGlob(key, pattern))))
+  const script = 'console.log(JSON.stringify(JSON.parse(process.argv[1]).filter(key => process.env[key] !== undefined)))'
+  shell = JSON.parse(execFileSync(process.execPath, ['-e', script, JSON.stringify(keys)], { env: shellEnv, encoding: 'utf8' }))
+}
+appendFileSync(process.env.REVIEWKIT_TEST_ENV_LOG, JSON.stringify({ present, shell }) + '\\n')
+`)
+    writeFileSync(join(repo, 'tools', host), `#!/bin/sh
+set -eu
+if read -r line; then exit 3; fi
+node "$REVIEWKIT_TEST_ENV_CHECK" "${host}" "$@"
+printf '%s\n' "$*" >> "$REVIEWKIT_TEST_LAUNCHES"
+${commands}
+`, { mode: 0o755 })
+    env.REVIEWKIT_TEST_CLI = join(clone, 'bin', 'reviewkit')
+    env.REVIEWKIT_TEST_LAUNCHES = join(repo, 'launches')
+    env.REVIEWKIT_TEST_PR = join(repo, 'pr.json')
+    env.REVIEWKIT_TEST_PR_LIST = join(repo, 'prs.json')
+    env.REVIEWKIT_TEST_CLOSED = join(repo, 'closed')
+    env.REVIEWKIT_TEST_ENV_CHECK = envCheck
+    env.REVIEWKIT_TEST_ENV_LOG = join(repo, 'agent-env.jsonl')
+    for (const key of [...githubEnv, ...claudeAuth, ...codexAuth, ...shellSecrets]) env[key] = 'fixture-value'
+    return { head, publish }
+  }
+
+  it('fails watch before listing PRs when the requested agent is missing', () => {
+    prepare('codex')
+    env.PATH = join(repo, 'tools')
+    rmSync(join(env.PATH, 'codex'))
+    writeFileSync(join(env.PATH, 'gh'), '#!/bin/sh\nprintf "unexpected gh call\n" >&2\nexit 1\n', { mode: 0o755 })
+    symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(env.PATH, 'git'))
+
+    const result = run(...watch)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('could not find codex on PATH')
+    expect(result.stderr).not.toContain('unexpected gh call')
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
+    expect(existsSync(join(repo, '.review'))).toBe(false)
+  })
+
+  it('requires an agent only when a direct headless review needs a new run', () => {
+    const { head, publish } = prepare('codex')
+    step(...watch)
+    const nextHead = taskCommit(3)
+    env.PATH = join(repo, 'tools')
+    rmSync(join(env.PATH, 'codex'))
+    for (const tool of ['git', 'cat']) {
+      symlinkSync(execFileSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim(), join(env.PATH, tool))
+    }
+
+    const review = ['review', '7', '--headless', '--host', 'codex', '--json', '--head']
+    const existing = run(...review, head)
+    expect(existing.status, existing.stderr).toBe(0)
+    expect(JSON.parse(existing.stdout)).toMatchObject({ status: 'reviewed', run: '7-1', head })
+    publish(nextHead)
+    const missing = run(...review, nextHead)
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain('could not find codex on PATH')
+    expect(JSON.parse(run('status', '7', '--json').stdout).runs).toHaveLength(1)
+    expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '2'))).toBe(false)
+  })
+
+  it('launches Claude in print mode and keeps the validated draft available for human confirmation', () => {
+    const { head } = prepare('claude')
+    const result = run('review', '7', '--headless', '--host', 'claude', '--quick', '--json')
+    expect(result.status, result.stderr).toBe(0)
+    const launch = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
+    expect(launch).toContain('--print')
+    expect(launch).toContain(JSON.stringify(`Bash("${env.REVIEWKIT_TEST_CLI}" finding *)`))
+    expect(JSON.parse(readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8')).present)
+      .toEqual([...claudeAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
+    expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/) })
+    expect(artifact('7-1', 'report.md')).toContain('Headless')
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'headless', phase: 'draft', subject: { head } })
+    step('check-review', '7-1')
+    expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
+    expect(run('revert-check', '7-1').stderr).toContain('headless Phase A does not execute PR code')
+    const multiStage = run('stage', 'begin', '7-1', 'handoff', 'finish')
+    expect(multiStage.status).toBe(2)
+    expect(multiStage.stderr).toContain('usage: reviewkit stage begin|fail <run> <stage>')
+    expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
+    const draft = ['report.md', 'review.json'].map((file) => artifact('7-1', file))
+    const prose = { trivial: 'Trivial: fixture' }
+    for (const [partial, missing] of [
+      [{ humanResults: 'Checked the save flow.' }, 'confirmedBy'],
+      [{ confirmedBy: 'reviewer' }, 'humanResults'],
+    ] as const) {
+      write('7-1', 'report-prose.json', JSON.stringify({ ...prose, ...partial }))
+      expect(run('stage', 'begin', '7-1', 'finish').stderr).toContain(missing)
+      expect(run('report', '7-1', '--final').stderr).toContain(missing)
+      expect(['report.md', 'review.json'].map((file) => artifact('7-1', file))).toEqual(draft)
+      expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
+    }
+    write('7-1', 'report-prose.json', JSON.stringify({ ...prose, confirmedBy: 'reviewer', humanResults: 'Checked the save flow.' }))
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    const repeat = () => {
+      const result = run('review', '7', '--headless', '--host', 'claude', '--head', head, '--json')
+      expect(result.status, result.stderr).toBe(0)
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        status: 'reviewed', run: '7-1', head, phase: 'final', mode: 'interactive',
+        report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/),
+      })
+      expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launch)
+    }
+    repeat()
+    step('stage', 'done', '7-1', 'finish')
+    repeat()
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'interactive', phase: 'final', confirmedBy: 'reviewer' })
+  })
+
+  it('skips a reopened PR at the same head after cleanup, then reviews the next head', () => {
+    const { head, publish } = prepare('codex')
+    step('watch', '--host', 'codex', '--label', 'human')
+    expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
+    step(...watch)
+    step('watch', '--host', 'codex', '--author', 'test', '--quick')
+    const launches = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
+    expect(launches.match(/-a never exec/g)).toHaveLength(1)
+    expect(JSON.parse(readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8'))).toEqual({
+      present: [...codexAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'],
+      shell: ['REVIEWKIT_HEADLESS_RUN'],
+    })
+    step('check-review', '7-1')
+    expect(JSON.parse(run('status', '7', '--json').stdout).runs).toHaveLength(1)
+    writeFileSync(env.REVIEWKIT_TEST_CLOSED!, '')
+    writeFileSync(env.REVIEWKIT_TEST_PR_LIST!, '[[]]')
+    step('cleanup')
+    expect(existsSync(join(repo, '.review', 'pr-7'))).toBe(false)
+    expect(() => git('show-ref', '--verify', 'refs/review/pr-7')).toThrow()
+    rmSync(env.REVIEWKIT_TEST_CLOSED!)
+    publish(git('rev-parse', 'HEAD'))
+    step(...watch)
+    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launches)
+    const repeat = run('review', '7', '--headless', '--host', 'codex', '--head', head, '--json')
+    expect(repeat.status, repeat.stderr).toBe(0)
+    expect(JSON.parse(repeat.stdout)).toEqual({ status: 'reviewed', head })
+    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launches)
+    const nextHead = taskCommit(3)
+    publish(nextHead)
+    step(...watch)
+    expect(JSON.parse(artifact('7-2', 'review.json')).subject.head).toBe(nextHead)
+    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(2)
+  })
+
+  it('recognizes an interactive draft and a finished interactive review at the same head', () => {
+    const { head } = prepare('codex')
+    step('run', 'start', '7', '--quick')
+    for (const stage of ['plan', 'explain', 'audit']) {
+      step('stage', 'begin', '7-1', stage)
+      write('7-1', stage + '.md')
+      step('stage', 'done', '7-1', stage)
+    }
+    step('stage', 'skip', '7-1', 'execute', 'handoff', '--reason', 'fixture')
+    write('7-1', 'report-prose.json', '{"trivial":"Trivial: fixture"}')
+    step('stage', 'begin', '7-1', 'report')
+    step('report', '7-1')
+    step('stage', 'done', '7-1', 'report')
+    const repeat = (message: string) => {
+      const result = run('review', '7', '--headless', '--host', 'codex', '--head', head)
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toContain(message)
+      expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
+    }
+    repeat('interactive draft')
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    step('stage', 'done', '7-1', 'finish')
+    repeat('final review')
+  })
+
+  it('preserves a valid legacy headless draft and retries one with missing artifacts', () => {
+    const { head } = prepare('codex')
+    step(...watch)
+    const originalLaunch = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
+    const downgrade = () => {
+      const db = openDb(env.REVIEWKIT_STATE_DB!)
+      try {
+        db.exec('ALTER TABLE runs DROP COLUMN headless_lease_until; DROP TABLE run_sequences; PRAGMA user_version = 5')
+      } finally { db.close() }
+    }
+    downgrade()
+    step(...watch)
+    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(originalLaunch)
+    step('run', 'start', '7', '--join')
+    step('check-review', '7-1')
+    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      expect(runsOf(db, 7)[0]).toMatchObject({ id: '7-1', head, state: 'active' })
+      expect(runsOf(db, 7)[0].headlessLeaseUntil).toBeUndefined()
+    } finally { db.close() }
+    rmSync(join(repo, '.review', 'pr-7', 'runs', '1', 'review.json'))
+    downgrade()
+    step(...watch)
+    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).not.toBe(originalLaunch)
+    step('check-review', '7-2')
+  })
+
+  it('does not launch an agent when the requested head has changed', () => {
+    prepare('codex')
+    const result = run('review', '7', '--headless', '--host', 'codex', '--head', '0'.repeat(40))
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('changed from')
+    expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
+  })
+
+  it('refuses a head that changes after GitHub metadata lookup', () => {
+    const { head } = prepare('codex')
+    const newer = taskCommit(3)
+    git('update-ref', 'refs/pull/7/head', newer)
+    const result = run('review', '7', '--headless', '--host', 'codex', '--head', head)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`fetched head ${newer} differs from GitHub's ${head}`)
+    expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
+  })
+
+  it('keeps configured Git text conversion for interactive reviews', () => {
+    prepare('codex')
+    writeFileSync(join(repo, '.git', 'info', 'attributes'), 'src/task.ts diff=fixture\n')
+    git('config', 'diff.fixture.textconv', 'sed s/save/converted/g')
+    step('run', 'start', '7', '--quick')
+    expect(artifact('7-1', 'source.diff')).toContain('converted(task)')
+    step('cleanup', '7')
+    step(...watch)
+    expect(artifact('7-2', 'source.diff')).toContain('save(task)')
+    expect(artifact('7-2', 'source.diff')).not.toContain('converted(task)')
+  })
+
+  it('retries when artifacts fail launcher validation after the report stage is done', () => {
+    prepare('codex')
+    env.REVIEWKIT_TEST_CORRUPT = '1'
+    const result = run(...watch)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('review.json')
+    delete env.REVIEWKIT_TEST_CORRUPT
+    step(...watch)
+    step('check-review', '7-2')
+    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(2)
+  })
+
+  it('claims one launch when two watchers race from worktrees with different bases', async () => {
+    const { head, publish } = prepare('codex')
+    const currentHead = taskCommit(3)
+    publish(currentHead)
+    git('branch', 'other-base', head)
+    const other = join(repo, 'other-checkout')
+    git('worktree', 'add', '--detach', other, 'other-base')
+    const otherPr = join(repo, 'other-pr.json')
+    const pr = JSON.parse(readFileSync(env.REVIEWKIT_TEST_PR!, 'utf8'))
+    writeFileSync(otherPr, JSON.stringify({ ...pr, baseRefName: 'other-base' }))
+    const race = join(repo, 'race')
+    mkdirSync(race)
+    const execute = promisify(execFile)
+    const args = ['--disable-warning=ExperimentalWarning', bundle, ...watch]
+    await Promise.all([
+      execute(process.execPath, args, { cwd: repo, env: { ...env, REVIEWKIT_TEST_RACE: race, REVIEWKIT_TEST_WORKER: 'first' } }),
+      execute(process.execPath, args, { cwd: other, env: { ...env, REVIEWKIT_TEST_RACE: race, REVIEWKIT_TEST_WORKER: 'second', REVIEWKIT_TEST_PR: otherPr } }),
+    ])
+    expect(readdirSync(race).sort()).toEqual(['first', 'second'])
+    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(1)
+    const status = JSON.parse(run('status', '7', '--json').stdout)
+    expect(status.runs).toHaveLength(1)
+    expect(JSON.parse(readFileSync(resolve(repo, status.runs[0].workspace, 'review.json'), 'utf8')).subject.head)
+      .toBe(currentHead)
+    step('check-review', '7-1')
+  }, 12_000)
+
+  it('holds the live claim through report validation and recovers after a hard stop', async () => {
+    prepare('codex')
+    const pause = join(repo, 'agent')
+    let launcher: ReturnType<typeof execFile>
+    const stopped = new Promise<void>((resolve) => {
+      launcher = execFile(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...watch],
+        { cwd: repo, env: { ...env, REVIEWKIT_TEST_PAUSE: pause } }, () => resolve())
+    })
+    try {
+      await vi.waitFor(() => expect(existsSync(pause + '.ready')).toBe(true), { timeout: 4500 })
+      step(...watch)
+      const join = run('run', 'start', '7', '--join')
+      expect(join.status).toBe(1)
+      expect(join.stderr).toContain('headless launcher still owns run 7-1')
+      expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(1)
+    } finally {
+      launcher!.kill('SIGKILL')
+      writeFileSync(pause + '.release', '')
+      await stopped
+    }
+    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    try {
+      expect(runsOf(db, 7)[0]).toMatchObject({ state: 'active', headlessLeaseUntil: expect.any(Number) })
+      db.prepare("UPDATE runs SET headless_lease_until = 0 WHERE id = '7-1'").run()
+    } finally { db.close() }
+    step(...watch)
+    step('check-review', '7-2')
+    expect(JSON.parse(run('status', '7', '--json').stdout).runs.map(({ state }: { state: string }) => state))
+      .toEqual(['active', 'abandoned'])
+  }, 12_000)
+
+  it('takes the lease after preparing a slow workspace', () => {
+    prepare('codex')
+    const clock = join(repo, 'slow-workspace.cjs')
+    writeFileSync(clock, `
+const fs = require('node:fs')
+const write = fs.writeFileSync
+fs.writeFileSync = (file, ...args) => {
+  if (typeof file === 'string' && file.endsWith('/source.diff')) {
+    const now = Date.now
+    Date.now = () => now() + 121_000
+  }
+  return write(file, ...args)
+}
+require('node:module').syncBuiltinESMExports()
+`)
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, `--require=${clock}`].filter(Boolean).join(' ')
+    step(...watch)
+    step('check-review', '7-1')
+  })
+
+  it('reports failure when the agent exits without a review and releases the head for retry', () => {
+    prepare('codex', false)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = run('watch', '--host', 'codex', '--label', 'agent')
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('without completing the report')
+    }
+    expect(JSON.parse(run('status', '7', '--json').stdout).runs.map(({ state }: { state: string }) => state)).toEqual(['abandoned', 'abandoned'])
   })
 })
 
@@ -621,7 +1018,7 @@ esac`)
     const db = openDb(env.REVIEWKIT_STATE_DB!)
     try {
       recordArtifacts(db, r, ['review.json'])
-      db.exec('ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 2')
+      db.exec('DROP TABLE review_queue; DROP TABLE run_sequences; DROP INDEX runs_pr_head; ALTER TABLE runs DROP COLUMN headless_lease_until; ALTER TABLE runs DROP COLUMN mode; ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 2')
     } finally {
       db.close()
     }
@@ -630,7 +1027,7 @@ esac`)
     expect(artifact(r.id, 'review.json')).toBe(legacy)
     const migrated = openDb(env.REVIEWKIT_STATE_DB!)
     try {
-      expect(migrated.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
+      expect(migrated.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 })
       expect(findingsOf(migrated, r.id)).toEqual([saved])
     } finally {
       migrated.close()

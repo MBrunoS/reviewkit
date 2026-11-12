@@ -14,7 +14,7 @@ interface Command {
   usage: string
   summary: string
   options?: NonNullable<ParseArgsConfig['options']>
-  load: () => Promise<{ main: (args: Args) => void }>
+  load: () => Promise<{ main: (args: Args) => void | Promise<void> }>
 }
 
 const flag = { type: 'boolean' } as const
@@ -26,6 +26,18 @@ export const COMMANDS: Record<string, Command> = {
     summary: "start a review run: build its workspace, estimate input",
     options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag },
     load: () => import('./run-start'),
+  },
+  review: {
+    usage: 'review <pr> --headless [--host claude|codex] [--quick|--deep] [--head <sha>] [--json]',
+    summary: 'run Phase A with a local agent and save the advisory review',
+    options: { headless: flag, host: value, quick: flag, deep: flag, head: value, json: flag },
+    load: () => import('./headless'),
+  },
+  watch: {
+    usage: 'watch [--label <name>] [--author <login>] [--host claude|codex] [--quick|--deep]',
+    summary: 'review unseen heads of open pull requests matching a label or author',
+    options: { label: value, author: value, host: value, quick: flag, deep: flag },
+    load: async () => ({ main: (await import('./headless')).watch }),
   },
   next: {
     usage: 'next <run> [--json]',
@@ -163,7 +175,7 @@ async function run(argv: string[]): Promise<void> {
     process.exit(2)
   }
   const { main } = await command.load()
-  main(args)
+  await main(args)
 }
 
 // Only when run as the CLI, so tests can import the table.
