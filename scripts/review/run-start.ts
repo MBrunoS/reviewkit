@@ -24,6 +24,7 @@
  * to look) is what keeps the plan from anchoring on the author's tests.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { usageError, type Args } from './args'
@@ -69,6 +70,11 @@ export function main({ positionals, values }: Args): void {
     const { active } = result
     if (joinExisting) {
       console.log(`PR #${pr} → joined run ${active.id}, workspace ${active.workspace}`)
+      return
+    }
+    if (active.headlessLeaseUntil !== undefined) {
+      console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of PR #${pr}`)
+      process.exitCode = 1
       return
     }
     console.error(
@@ -132,8 +138,16 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   }
 
   const headRef = `refs/review/pr-${pr}`
-  sh('git', ['fetch', '--quiet', 'origin', `+pull/${pr}/head:${headRef}`])
-  const head = sh('git', ['rev-parse', headRef])
+  // Each launcher verifies its own fetch before it can claim the run.
+  const fetchRef = headless ? `refs/review/incoming/${randomUUID()}` : headRef
+  let head: string
+  try {
+    sh('git', ['fetch', '--quiet', ...(headless ? ['--no-write-fetch-head', '--no-tags'] : []),
+      'origin', `+pull/${pr}/head:${fetchRef}`])
+    head = sh('git', ['rev-parse', fetchRef])
+  } finally {
+    if (headless) sh('git', ['update-ref', '-d', fetchRef])
+  }
   if (head !== view.headRefOid) {
     if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`)
     console.warn(`warning: fetched head ${head} differs from GitHub's ${view.headRefOid}; re-run after the push lands`)
@@ -164,7 +178,9 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   const base = previous ? previous.head : mergeBase
 
   // Keep both sides of renames for classification, including moves across path kinds.
-  const diff = (args: string[]) => sh('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', ...args])
+  const diff = (args: string[]) => sh('git', [
+    '--literal-pathspecs', 'diff', ...(headless ? ['--no-ext-diff', '--no-textconv'] : []), ...args,
+  ])
   const numstat = diff(['--no-renames', '--numstat', '-z', base, head])
     .split('\0')
     .filter(Boolean)
@@ -275,6 +291,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   const run: Run = started.started
   const outDir = join(root, run.workspace)
   try {
+    if (headless) sh('git', ['update-ref', headRef, head])
     mkdirSync(outDir, { recursive: true })
     writeWorkspace()
   } catch (error) {

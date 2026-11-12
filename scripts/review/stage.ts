@@ -19,6 +19,7 @@ import { spec } from './stage-spec'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
+import { requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
 import { dbPath, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
 import { knownModel } from './verification'
@@ -52,6 +53,9 @@ export function main({ positionals, values }: Args): void {
     refuse('headless Phase A stops after report; finish belongs to the human reviewer')
   }
   const ws = join(run.root, run.workspace)
+  if (run.mode === 'headless' && run.headlessLeaseUntil === undefined && action === 'begin' && stages[0] === 'finish') {
+    try { requireHumanConfirmation(ws) } catch (error) { refuse((error as Error).message) }
+  }
   if (action === 'done') {
     const file = OUTPUT[stages[0]]
     if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {

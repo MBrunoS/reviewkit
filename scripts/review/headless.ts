@@ -7,7 +7,7 @@ import { COMMANDS, toolRoot } from './cli'
 import { repoRoot } from './run-context'
 import { HeadChanged, startReview } from './run-start'
 import type { Host } from './settings'
-import { abandonRun, dbPath, enqueueReviews, getRun, openDb, stagesOf, type Db, type Run } from './state'
+import { dbPath, enqueueReviews, HEADLESS_HEARTBEAT_MS, openDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, stagesOf, type Db, type Run } from './state'
 
 interface Options {
   host: Host
@@ -57,7 +57,7 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
   ] : [
     '-a', 'never', 'exec', '--sandbox', 'workspace-write', '--add-dir', realpathSync(dirname(database)),
     '-c', 'sandbox_workspace_write.network_access=false',
-    '-c', 'shell_environment_policy.exclude=["*API_KEY","*TOKEN","SSH_AUTH_SOCK"]',
+    '-c', 'shell_environment_policy.exclude=["*API_KEY","*TOKEN*","*SECRET*","*PASSWORD*","SSH_AUTH_SOCK"]',
     prompt,
   ]
 
@@ -69,12 +69,15 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
     GH_PROMPT_DISABLED: '1',
     GIT_TERMINAL_PROMPT: '0',
   }
-  // GitHub credentials are for the launcher, which has already fetched the review inputs.
+  // The launcher has fetched the inputs. The selected host still needs its own authentication.
   for (const key of [
     'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK',
-    'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY',
-    'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+    'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'GITHUB_EVENT_PATH',
+    ...(host === 'claude' ? ['CODEX_API_KEY', 'OPENAI_API_KEY'] : ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']),
   ]) delete env[key]
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('ACTIONS_')) delete env[key]
+  }
 
   return new Promise((resolveLaunch) => {
     const child = spawn(host, args, { cwd: workspace, env, signal, stdio: ['ignore', 2, 2] })
@@ -110,18 +113,29 @@ async function reviewHead(db: Db, root: string, database: string, pr: string, op
   }
 
   const { started } = result
+  const lostClaim = new AbortController()
+  const heartbeat = setInterval(() => {
+    try {
+      if (!renewHeadlessLease(db, started.id)) lostClaim.abort()
+    } catch (error) {
+      console.error(`run ${started.id}: could not renew the headless claim: ${(error as Error).message}`)
+      lostClaim.abort()
+    }
+  }, HEADLESS_HEARTBEAT_MS)
   try {
-    const error = await launchAgent(started, options.host, database, signal)
-    const run = getRun(db, started.id)
-    if (run?.state !== 'active' || !stagesOf(db, run.id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
-      throw new Error(`run ${started.id} ended without completing the report${error ? `: ${error}` : ''}`)
-    }
+    if (!renewHeadlessLease(db, started.id)) throw new Error(`run ${started.id} lost its headless claim`)
+    const error = await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]))
+    const artifacts = publishHeadlessReview(db, started.id, (run) => {
+      if (!stagesOf(db, run.id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
+        throw new Error(`run ${run.id} ended without completing the report${error ? `: ${error}` : ''}`)
+      }
+      return output(db, run)
+    })
     if (error) console.error(error)
-    return output(db, run)
+    return artifacts
   } finally {
-    if (!stagesOf(db, started.id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
-      abandonRun(db, started.id)
-    }
+    clearInterval(heartbeat)
+    releaseHeadlessClaim(db, started.id)
   }
 }
 

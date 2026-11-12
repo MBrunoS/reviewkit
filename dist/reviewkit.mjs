@@ -307,9 +307,10 @@ function openDb(path) {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   mkdirSync2(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   const schemaVersion = () => db.prepare("PRAGMA user_version").get().user_version;
   try {
+    db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+    enableWal(db);
     const version = schemaVersion();
     if (version > SCHEMA_VERSION) {
       throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`);
@@ -327,6 +328,20 @@ PRAGMA user_version = ${v + 1};`);
     throw error;
   }
   return db;
+}
+function enableWal(db) {
+  const deadline = Date.now() + 5e3;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (; ; ) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL;");
+      return;
+    } catch (error) {
+      const code = (error.errcode ?? 0) & 255;
+      if (code !== 5 && code !== 6 || Date.now() >= deadline) throw error;
+      Atomics.wait(pause, 0, 0, 25);
+    }
+  }
 }
 function transaction(db, fn) {
   db.exec("BEGIN IMMEDIATE");
@@ -362,17 +377,39 @@ function stagesOf(db, id) {
 }
 function reviewOfHead(db, pr, head) {
   const row = db.prepare(
-    `SELECT r.*, COALESCE(s.state = 'done', 0) AS reviewed FROM runs r
+    `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
      LEFT JOIN stages s ON s.run = r.id AND s.stage = 'report'
      WHERE r.pr = ? AND r.head = ? AND r.state = 'active'
+       AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
      ORDER BY reviewed DESC, r.seq DESC LIMIT 1`
-  ).get(pr, head);
+  ).get(pr, head, Date.now());
   return row && { active: toRun(row), reviewed: row.reviewed === 1 };
 }
 function completeReview(db, { pr, head }) {
   db.prepare(
     "INSERT INTO review_queue (pr, head, completed) VALUES (?, ?, 1) ON CONFLICT (pr, head) DO UPDATE SET completed = 1"
   ).run(pr, head);
+}
+function renewHeadlessLease(db, id) {
+  const at = Date.now();
+  return db.prepare(
+    "UPDATE runs SET headless_lease_until = ? WHERE id = ? AND state = 'active' AND headless_lease_until > ?"
+  ).run(at + HEADLESS_LEASE_MS, id, at).changes === 1;
+}
+function publishHeadlessReview(db, id, validate2) {
+  return transaction(db, () => {
+    const run2 = getRun(db, id);
+    if (run2?.state !== "active" || run2.headlessLeaseUntil === void 0 || run2.headlessLeaseUntil <= Date.now()) {
+      throw new Refused(`run ${id} lost its headless claim`);
+    }
+    const output2 = validate2(run2);
+    completeReview(db, run2);
+    db.prepare("UPDATE runs SET headless_lease_until = NULL WHERE id = ?").run(id);
+    return output2;
+  });
+}
+function releaseHeadlessClaim(db, id) {
+  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ? AND state = 'active' AND headless_lease_until IS NOT NULL").run(now(), id);
 }
 function enqueueReviews(db, open, selected) {
   return transaction(db, () => {
@@ -391,6 +428,9 @@ function enqueueReviews(db, open, selected) {
 }
 function startRun(db, start, opts = {}) {
   return transaction(db, () => {
+    db.prepare(
+      "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?"
+    ).run(now(), start.pr, start.head, Date.now());
     if (start.mode === "headless") {
       if (opts.skipReviewed && db.prepare("SELECT 1 FROM review_queue WHERE pr = ? AND head = ? AND completed = 1").get(start.pr, start.head)) {
         return { skipped: "reviewed" };
@@ -399,12 +439,14 @@ function startRun(db, start, opts = {}) {
       if (existing) return existing;
     }
     const active = db.prepare("SELECT * FROM runs WHERE pr = ? AND base = ? AND head = ? AND state = 'active'").get(start.pr, start.base, start.head);
-    if (active && !opts.replace) return { active: toRun(active) };
+    if (active && (!opts.replace || active.headless_lease_until !== null)) return { active: toRun(active) };
     if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ?").run(now(), active.id);
-    const { seq } = db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM runs WHERE pr = ?").get(start.pr);
+    const { seq } = db.prepare(
+      "INSERT INTO run_sequences (pr, seq) VALUES (?, 1) ON CONFLICT (pr) DO UPDATE SET seq = seq + 1 RETURNING seq"
+    ).get(start.pr);
     const id = runId(start.pr, seq);
     db.prepare(
-      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)"
+      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)"
     ).run(
       id,
       start.pr,
@@ -418,7 +460,8 @@ function startRun(db, start, opts = {}) {
       start.previous,
       now(),
       start.scope === void 0 ? null : JSON.stringify(start.scope),
-      start.mode ?? "interactive"
+      start.mode ?? "interactive",
+      start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null
     );
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(id, stage, reason ?? null, now());
@@ -433,6 +476,10 @@ function stageStep(db, id, action, stage, reason, { beforeDone, model } = {}) {
   return transaction(db, () => {
     const run2 = getRun(db, id);
     if (!run2) throw new Refused(`no run ${id}. \`reviewkit status <pr>\` lists a PR's runs`);
+    if (run2.headlessLeaseUntil !== void 0 && run2.state === "active") {
+      if (run2.headlessLeaseUntil <= Date.now()) throw new Refused("the headless claim expired; start a new review");
+      if (stage === "finish") throw new Refused("wait for the headless launcher to validate Phase A");
+    }
     const stages = stagesOf(db, id);
     const why = refusal(run2.state, stages, action, stage);
     if (why) throw new Refused(why);
@@ -456,7 +503,7 @@ function stageStep(db, id, action, stage, reason, { beforeDone, model } = {}) {
     if (action === "done" && stage === "finish") {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ?").run(at, id);
     }
-    if (action === "done" && stage === "report") completeReview(db, run2);
+    if (action === "done" && stage === "report" && run2.mode === "interactive") completeReview(db, run2);
     return getRun(db, id);
   });
 }
@@ -507,7 +554,7 @@ function deletePrs(db, root, prs) {
 function recordedPrs(db, root) {
   return db.prepare("SELECT DISTINCT pr FROM runs WHERE root = ? ORDER BY pr").all(root).map((r) => r.pr);
 }
-var MIGRATIONS, SCHEMA_VERSION, now, toRun, Refused, sha256, workspaceFrom;
+var MIGRATIONS, SCHEMA_VERSION, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -581,6 +628,19 @@ CREATE TABLE review_queue (
 INSERT OR IGNORE INTO review_queue (pr, head, completed)
   SELECT r.pr, r.head, 1 FROM runs r JOIN stages s ON s.run = r.id
   WHERE r.state <> 'abandoned' AND s.stage = 'report' AND s.state = 'done';
+`, `
+ALTER TABLE runs ADD COLUMN headless_lease_until INTEGER;
+CREATE TABLE run_sequences (pr INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+INSERT INTO run_sequences (pr, seq) SELECT pr, MAX(seq) FROM runs GROUP BY pr;
+-- Earlier headless launches could record completion before validating their artifacts.
+DELETE FROM review_queue AS q WHERE completed = 1
+  AND EXISTS (SELECT 1 FROM runs r WHERE r.pr = q.pr AND r.head = q.head AND r.mode = 'headless' AND r.state = 'active')
+  AND NOT EXISTS (
+    SELECT 1 FROM runs r JOIN stages s ON s.run = r.id
+    WHERE r.pr = q.pr AND r.head = q.head AND s.stage = 'report' AND s.state = 'done'
+      AND (r.state = 'finished' OR (r.state = 'active' AND r.mode = 'interactive'))
+  );
+UPDATE runs SET headless_lease_until = 0 WHERE mode = 'headless' AND state = 'active';
 `];
     SCHEMA_VERSION = MIGRATIONS.length;
     now = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -595,6 +655,7 @@ INSERT OR IGNORE INTO review_queue (pr, head, completed)
       level: r.level,
       incremental: r.incremental === 1,
       mode: r.mode,
+      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
       previous: r.previous,
       ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
       state: r.state,
@@ -602,6 +663,8 @@ INSERT OR IGNORE INTO review_queue (pr, head, completed)
       finishedAt: r.finished_at,
       workspace: workspaceOf(r.pr, r.seq)
     });
+    HEADLESS_LEASE_MS = 12e4;
+    HEADLESS_HEARTBEAT_MS = 2e4;
     Refused = class extends Error {
     };
     sha256 = (path) => createHash("sha256").update(readFileSync2(path)).digest("hex");
@@ -1484,6 +1547,7 @@ __export(run_start_exports, {
   startReview: () => startReview
 });
 import { execFileSync as execFileSync6, spawnSync as spawnSync2 } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync as existsSync6, mkdirSync as mkdirSync4, readFileSync as readFileSync6, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join6 } from "node:path";
 function main3({ positionals, values }) {
@@ -1504,6 +1568,11 @@ function main3({ positionals, values }) {
     const { active } = result;
     if (joinExisting) {
       console.log(`PR #${pr} \u2192 joined run ${active.id}, workspace ${active.workspace}`);
+      return;
+    }
+    if (active.headlessLeaseUntil !== void 0) {
+      console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of PR #${pr}`);
+      process.exitCode = 1;
       return;
     }
     console.error(
@@ -1542,8 +1611,20 @@ function startReview(db, root, pr, options) {
     if (existing) return existing;
   }
   const headRef = `refs/review/pr-${pr}`;
-  sh("git", ["fetch", "--quiet", "origin", `+pull/${pr}/head:${headRef}`]);
-  const head = sh("git", ["rev-parse", headRef]);
+  const fetchRef = headless ? `refs/review/incoming/${randomUUID()}` : headRef;
+  let head;
+  try {
+    sh("git", [
+      "fetch",
+      "--quiet",
+      ...headless ? ["--no-write-fetch-head", "--no-tags"] : [],
+      "origin",
+      `+pull/${pr}/head:${fetchRef}`
+    ]);
+    head = sh("git", ["rev-parse", fetchRef]);
+  } finally {
+    if (headless) sh("git", ["update-ref", "-d", fetchRef]);
+  }
   if (head !== view.headRefOid) {
     if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`);
     console.warn(`warning: fetched head ${head} differs from GitHub's ${view.headRefOid}; re-run after the push lands`);
@@ -1568,7 +1649,12 @@ function startReview(db, root, pr, options) {
     return { unchanged: previous };
   }
   const base = previous ? previous.head : mergeBase;
-  const diff = (args) => sh("git", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", ...args]);
+  const diff = (args) => sh("git", [
+    "--literal-pathspecs",
+    "diff",
+    ...headless ? ["--no-ext-diff", "--no-textconv"] : [],
+    ...args
+  ]);
   const numstat = diff(["--no-renames", "--numstat", "-z", base, head]).split("\0").filter(Boolean).map((line) => {
     const [add2, del, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(line).slice(1);
     return { path, add: add2, del, kind: classifyPath(path, cfg) };
@@ -1657,6 +1743,7 @@ ${issue.body || "_(no body)_"}`
   const run2 = started.started;
   const outDir = join6(root, run2.workspace);
   try {
+    if (headless) sh("git", ["update-ref", headRef, head]);
     mkdirSync4(outDir, { recursive: true });
     writeWorkspace();
   } catch (error) {
@@ -9211,7 +9298,7 @@ __export(findings_exports, {
   findingsOf: () => findingsOf,
   main: () => main4
 });
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 import { readFileSync as readFileSync7 } from "node:fs";
 import { toUSVString } from "node:util";
 function parseFinding(input) {
@@ -9256,7 +9343,7 @@ function addFinding(db, id, input) {
     const candidates = baseline?.state === "finished" && baseline.pr === run2.pr && baseline.seq < run2.seq ? findingsOf(db, baseline.id).filter((f) => sameCode(f, input)) : [];
     const exact = candidates.filter((f) => sameRange(f, input));
     const match = exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : void 0;
-    const findingId = match && !current.some((f) => f.findingId === match.findingId) ? match.findingId : randomUUID();
+    const findingId = match && !current.some((f) => f.findingId === match.findingId) ? match.findingId : randomUUID2();
     db.prepare(
       "INSERT INTO findings (run, finding_id, category, risk, path, start_line, end_line, quote, rule, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(id, findingId, input.category, input.risk, input.path, input.startLine, input.endLine, input.quote, input.rule, input.evidence);
@@ -9754,7 +9841,7 @@ function launchAgent(run2, host, database, signal) {
     "-c",
     "sandbox_workspace_write.network_access=false",
     "-c",
-    'shell_environment_policy.exclude=["*API_KEY","*TOKEN","SSH_AUTH_SOCK"]',
+    'shell_environment_policy.exclude=["*API_KEY","*TOKEN*","*SECRET*","*PASSWORD*","SSH_AUTH_SOCK"]',
     prompt
   ];
   const env = {
@@ -9776,9 +9863,12 @@ function launchAgent(run2, host, database, signal) {
     "GITHUB_PATH",
     "GITHUB_STATE",
     "GITHUB_STEP_SUMMARY",
-    "ACTIONS_RUNTIME_TOKEN",
-    "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+    "GITHUB_EVENT_PATH",
+    ...host === "claude" ? ["CODEX_API_KEY", "OPENAI_API_KEY"] : ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
   ]) delete env[key];
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("ACTIONS_")) delete env[key];
+  }
   return new Promise((resolveLaunch) => {
     const child = spawn(host, args, { cwd: workspace, env, signal, stdio: ["ignore", 2, 2] });
     let error;
@@ -9812,18 +9902,29 @@ async function reviewHead(db, root, database, pr, options, signal, selection) {
     return;
   }
   const { started } = result;
+  const lostClaim = new AbortController();
+  const heartbeat = setInterval(() => {
+    try {
+      if (!renewHeadlessLease(db, started.id)) lostClaim.abort();
+    } catch (error) {
+      console.error(`run ${started.id}: could not renew the headless claim: ${error.message}`);
+      lostClaim.abort();
+    }
+  }, HEADLESS_HEARTBEAT_MS);
   try {
-    const error = await launchAgent(started, options.host, database, signal);
-    const run2 = getRun(db, started.id);
-    if (run2?.state !== "active" || !stagesOf(db, run2.id).some((stage) => stage.stage === "report" && stage.state === "done")) {
-      throw new Error(`run ${started.id} ended without completing the report${error ? `: ${error}` : ""}`);
-    }
+    if (!renewHeadlessLease(db, started.id)) throw new Error(`run ${started.id} lost its headless claim`);
+    const error = await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]));
+    const artifacts = publishHeadlessReview(db, started.id, (run2) => {
+      if (!stagesOf(db, run2.id).some((stage) => stage.stage === "report" && stage.state === "done")) {
+        throw new Error(`run ${run2.id} ended without completing the report${error ? `: ${error}` : ""}`);
+      }
+      return output(db, run2);
+    });
     if (error) console.error(error);
-    return output(db, run2);
+    return artifacts;
   } finally {
-    if (!stagesOf(db, started.id).some((stage) => stage.stage === "report" && stage.state === "done")) {
-      abandonRun(db, started.id);
-    }
+    clearInterval(heartbeat);
+    releaseHeadlessClaim(db, started.id);
   }
 }
 async function inRepository(work) {
@@ -10040,484 +10141,6 @@ var init_stage_spec = __esm({
   }
 });
 
-// scripts/review/stage.ts
-var stage_exports = {};
-__export(stage_exports, {
-  main: () => main8,
-  next: () => next,
-  status: () => status
-});
-import { existsSync as existsSync10, statSync as statSync3 } from "node:fs";
-import { join as join11 } from "node:path";
-function refuse(why) {
-  console.error(`reviewkit stage refused: ${why}`);
-  process.exit(1);
-}
-function main8({ positionals, values }) {
-  const [action, id, ...names] = positionals;
-  const model = values.model;
-  if (model !== void 0 && (action !== "done" || !knownModel(model))) {
-    usageError("--model requires a known model ID and is only for stage done");
-  }
-  if (action === "spec") return spec({ positionals: positionals.slice(1), values });
-  if (values.json || values.host) usageError("--json and --host are only for stage spec");
-  const reason = typeof values.reason === "string" ? values.reason.trim() : void 0;
-  const usage = "usage: reviewkit stage begin|fail <run> <stage>, stage done <run> <stage> [--model <id>], or stage skip <run> <stage>\u2026 --reason <why>";
-  if (!ACTIONS.includes(action) || !id || !names.length) usageError(usage);
-  if (action !== "skip" && names.length !== 1) usageError(usage);
-  if (action === "skip" && !reason) usageError(`reviewkit stage skip needs --reason: the report's "Skipped:" line gives it`);
-  const bad = names.find((n) => !isStage(n));
-  if (bad !== void 0) usageError(`not a stage: ${bad}. The stages: plan, explain, audit, execute, nearby, report, handoff, finish`);
-  const stages = names;
-  const { db, run: run2, root } = openRun(id);
-  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === id && stages.includes("finish")) {
-    refuse("headless Phase A stops after report; finish belongs to the human reviewer");
-  }
-  const ws = join11(run2.root, run2.workspace);
-  if (action === "done") {
-    const file = OUTPUT[stages[0]];
-    if (file && (!existsSync10(join11(ws, file)) || statSync3(join11(ws, file)).size === 0)) {
-      refuse(`${stages[0]} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
-    }
-  }
-  let after = run2;
-  for (const stage of stages) {
-    try {
-      after = stageStep(db, id, action, stage, reason, {
-        model: model?.trim(),
-        beforeDone(current) {
-          if (stage !== "report" && stage !== "finish") return;
-          if (!hasStructuredReview(db, current)) {
-            recordArtifacts(db, current, ["report.md"]);
-            return;
-          }
-          try {
-            const problems = checkRunReview(db, current, stage === "finish");
-            if (problems.length) throw new Refused(problems.join("\n"));
-          } catch (error) {
-            throw new Refused(error.message);
-          }
-        }
-      });
-    } catch (error) {
-      if (error instanceof Refused) refuse(error.message);
-      throw error;
-    }
-  }
-  if (action === "done" && OUTPUT[stages[0]] && stages[0] !== "report") recordArtifacts(db, run2, [OUTPUT[stages[0]]]);
-  if (action === "done" && stages[0] === "finish") recordArtifacts(db, run2, Object.values(OUTPUT).filter((file) => file !== "report.md"));
-  const next2 = nextStages(after.state, stagesOf(db, id));
-  const then = after.state === "finished" ? "run finished" : next2.done ? "every stage settled" : `next: ${next2.ready.join(", ") || "wait for " + next2.running.join(", ")}`;
-  const what = action === "begin" ? `${stages[0]} stage` : `${stages.join(", ")} ${AFTER_WORD[action]}`;
-  console.log(`PR #${run2.pr}: ${what} (run ${id}; ${then})`);
-}
-function next({ positionals, values }) {
-  if (positionals.length !== 1) usageError("usage: reviewkit next <run> [--json]");
-  const { db, run: run2 } = openRun(positionals[0]);
-  const result = nextStages(run2.state, stagesOf(db, run2.id));
-  if (values.json) {
-    console.log(JSON.stringify({ run: run2.id, state: run2.state, ...result }, null, 2));
-    return;
-  }
-  if (run2.state !== "active") console.log(`run ${run2.id} is ${run2.state}`);
-  else if (result.done) console.log("done");
-  else if (!result.ready.length) console.log(`wait for ${result.running.join(", ")}`);
-  else console.log(`${result.ready.join(", ")}${result.running.length ? ` (running: ${result.running.join(", ")})` : ""}`);
-}
-function status({ positionals, values }) {
-  const target = positionals[0];
-  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError("usage: reviewkit status <pr|run> [--json]");
-  const root = repoRoot();
-  const db = openDb(dbPath(root));
-  const pr = parseRunId(target)?.pr ?? Number(target);
-  const all = runsOf(db, pr);
-  const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all;
-  const rows = runs.map((run2) => {
-    const stages = stagesOf(db, run2.id);
-    const newest = all[0].id === run2.id;
-    return {
-      run: run2.id,
-      state: run2.state === "active" && !newest ? "stale" : run2.state,
-      head: run2.head,
-      base: run2.base,
-      level: run2.level,
-      mode: run2.mode,
-      incremental: run2.incremental,
-      previous: run2.previous,
-      workspace: workspaceFrom(run2, root),
-      createdAt: run2.createdAt,
-      next: nextStages(run2.state, stages),
-      stages: stages.map(({ stage, state, reason, model }) => ({
-        stage,
-        state,
-        ...reason ? { reason } : {},
-        ...model ? { model } : {}
-      }))
-    };
-  });
-  if (values.json) {
-    console.log(JSON.stringify({ pr, runs: rows }, null, 2));
-    return;
-  }
-  if (!rows.length) {
-    console.log(`no review runs of PR #${pr} here`);
-    return;
-  }
-  for (const r of rows) {
-    const next2 = r.state === "active" ? ` \xB7 next: ${r.next.done ? "done" : r.next.ready.join(", ") || `wait for ${r.next.running.join(", ")}`}` : "";
-    console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ""}  head ${r.head.slice(0, 12)}  ${r.workspace}${next2}`);
-    console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ""}`).join(" \xB7 ")}`);
-  }
-}
-var ACTIONS, AFTER_WORD;
-var init_stage = __esm({
-  "scripts/review/stage.ts"() {
-    "use strict";
-    init_stage_spec();
-    init_check_review();
-    init_args();
-    init_run_context();
-    init_runs();
-    init_state();
-    init_verification();
-    ACTIONS = ["begin", "done", "fail", "skip"];
-    AFTER_WORD = { begin: "begun", done: "done", fail: "failed", skip: "skipped" };
-  }
-});
-
-// scripts/review/revert-check.ts
-var revert_check_exports = {};
-__export(revert_check_exports, {
-  main: () => main9
-});
-import { execFileSync as execFileSync8, spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync11, mkdirSync as mkdirSync5, readFileSync as readFileSync12, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { tmpdir as tmpdir2 } from "node:os";
-import { join as join12 } from "node:path";
-function main9({ positionals, values }) {
-  if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
-  const flag2 = (name) => {
-    const v = values[name];
-    return typeof v === "string" ? v : void 0;
-  };
-  const keep = values.keep === true;
-  const databaseUrl = flag2("database-url");
-  const useDb = Boolean(databaseUrl);
-  const git2 = (args, cwd) => execFileSync8("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
-  const root = git2(["rev-parse", "--show-toplevel"]);
-  const cfg = loadConfig(root);
-  let base;
-  let head;
-  let outDir;
-  const id = positionals[0];
-  if (positionals.length > 1 || id !== void 0 && !parseRunId(id)) {
-    console.error("usage: reviewkit revert-check <run> | --base <rev> --head <rev>");
-    process.exit(2);
-  }
-  if (id) {
-    const { db, run: run2 } = openRun(id);
-    db.close();
-    if (run2.mode === "headless") {
-      console.error("reviewkit revert-check: headless Phase A does not execute PR code");
-      process.exit(1);
-    }
-    outDir = join12(run2.root, run2.workspace);
-    const metaPath = join12(outDir, "meta.json");
-    if (!existsSync11(metaPath)) {
-      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run2.pr}`);
-      process.exit(2);
-    }
-    ;
-    ({ base, head } = JSON.parse(readFileSync12(metaPath, "utf8")));
-  } else {
-    const h = flag2("head") ?? "HEAD";
-    head = git2(["rev-parse", h]);
-    base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
-    outDir = join12(root, ".review", `local-${head.slice(0, 10)}`);
-  }
-  mkdirSync5(outDir, { recursive: true });
-  const changed = git2(["diff", "--no-renames", "--name-only", base, head]).split("\n").filter(Boolean);
-  const sourcePaths = changed.filter((p) => classifyPath(p, cfg) === "source");
-  const headFiles = new Set(git2(["ls-tree", "-r", "--name-only", head]).split("\n"));
-  const vitestInRepo = usesVitest();
-  const isTestFile = (p) => classifyPath(p, cfg) === "test" && existsAt(head, p);
-  const testFiles = changed.filter((p) => isTestFile(p) && isVitestFile(p) && runnerFor(p) === "vitest");
-  const otherTests = changed.filter(
-    (p) => isTestFile(p) && !testFiles.includes(p) && /(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p) && !/(^|\/)e2e\//.test(p)
-  );
-  const runnable = testFiles;
-  const e2eTests = changed.filter((p) => /(^|\/)e2e\//.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p));
-  const schemaChanged = changed.some((p) => /schema|migrations?\//i.test(p) && classifyPath(p, cfg) !== "test");
-  function existsAt(rev, path) {
-    return spawnSync3("git", ["cat-file", "-e", `${rev}:${path}`], { cwd: root, stdio: "ignore" }).status === 0;
-  }
-  function defaultBaseRef() {
-    const r = spawnSync3("git", ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], { cwd: root, encoding: "utf8" });
-    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim().replace(/^refs\/remotes\//, "");
-    for (const b of ["origin/main", "origin/master"]) {
-      if (spawnSync3("git", ["rev-parse", "--verify", "--quiet", b], { cwd: root, stdio: "ignore" }).status === 0) return b;
-    }
-    throw new Error("cannot tell the default branch: pass --base <rev>");
-  }
-  function usesVitest() {
-    if ([...headFiles].some((f) => /(^|\/)vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/.test(f) || /(^|\/)vitest\.workspace\.[cm]?[jt]s$/.test(f))) return true;
-    return [...headFiles].filter((f) => /(^|\/)package\.json$/.test(f) && !f.includes("node_modules/")).some((f) => /"vitest"\s*:/.test(git2(["show", `${head}:${f}`])));
-  }
-  function runnerFor(path) {
-    const parts = path.split("/").slice(0, -1);
-    for (let i = parts.length; i >= 0; i--) {
-      const dir = parts.slice(0, i).join("/");
-      const inDir = (re) => [...headFiles].some((f) => f.startsWith(dir ? `${dir}/` : "") && !f.slice(dir ? dir.length + 1 : 0).includes("/") && re.test(f));
-      if (inDir(/(^|\/)(vitest|vite)(\.[\w-]+)?\.config\.[cm]?[jt]s$/)) return "vitest";
-      if (inDir(/(^|\/)jest\.config\.[cm]?[jt]s(on)?$/)) return "other";
-    }
-    return vitestInRepo ? "vitest" : "other";
-  }
-  function installCommand() {
-    if (existsAt(head, "pnpm-lock.yaml")) return ["pnpm", ["install", "--frozen-lockfile", "--prefer-offline"]];
-    if (existsAt(head, "bun.lockb") || existsAt(head, "bun.lock")) return ["bun", ["install", "--frozen-lockfile"]];
-    if (existsAt(head, "yarn.lock")) return ["yarn", ["install", "--frozen-lockfile"]];
-    if (existsAt(head, "package-lock.json")) return ["npm", ["ci", "--prefer-offline", "--no-audit", "--no-fund"]];
-    return ["npm", ["install", "--no-audit", "--no-fund"]];
-  }
-  const [installCmd, installArgs] = installCommand();
-  const execVitest = installCmd === "npm" ? ["npx", ["--no-install", "vitest"]] : installCmd === "bun" ? ["bunx", ["vitest"]] : [installCmd, ["exec", "vitest"]];
-  if (sourcePaths.length === 0 || runnable.length === 0) {
-    const why = sourcePaths.length === 0 ? "the PR changes no source files" : testFiles.length === 0 && otherTests.length ? `its changed tests aren't vitest (${otherTests.slice(0, 3).join(", ")}${otherTests.length > 3 ? ", \u2026" : ""})${vitestInRepo ? "" : " and the repo does not use vitest"}; the revert check only runs vitest` : "the PR changes no vitest files the review can run";
-    const report2 = { base, head, applicable: false, reason: why, e2eTests, otherTests, cases: [] };
-    writeFileSync3(join12(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync3(join12(outDir, "revert-check.md"), `# Revert check
-
-Not applicable: ${why}.
-` + notRunSection());
-    console.log(`revert check not applicable: ${why}`);
-    process.exit(0);
-  }
-  function addedLines(path) {
-    if (!existsAt(base, path)) return "all";
-    const lines = /* @__PURE__ */ new Set();
-    const diff = git2(["diff", "-U0", "--no-renames", base, head, "--", path]);
-    for (const m of diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
-      const start = Number(m[1]);
-      const count2 = m[2] === void 0 ? 1 : Number(m[2]);
-      for (let l = start; l < start + count2; l++) lines.add(l);
-    }
-    return lines;
-  }
-  const wt = join12(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
-  if (existsSync11(wt)) {
-    spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
-    rmSync3(wt, { recursive: true, force: true });
-  }
-  const env = { ...process.env };
-  delete env.DATABASE_URL;
-  if (databaseUrl) {
-    assertSafeDatabaseUrl(databaseUrl);
-    env.DATABASE_URL = databaseUrl;
-  }
-  function assertSafeDatabaseUrl(url) {
-    const host = new URL(url).hostname;
-    if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
-      throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
-    }
-    const envFile = join12(root, ".env");
-    if (existsSync11(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync12(envFile, "utf8"))?.[1];
-      if (dev && dev.trim() === url.trim()) {
-        throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
-      }
-    }
-  }
-  const interrupt = () => {
-    if (!keep) spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
-    process.exit(130);
-  };
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
-  function step(label, cmd, args) {
-    console.log(`\u2192 ${label}`);
-    const r = spawnSync3(cmd, args, { cwd: wt, env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-    if (r.status !== 0) throw new Error(`${label} failed:
-${(r.stderr || r.stdout).slice(-4e3)}`);
-  }
-  function runVitest(label) {
-    const results = [];
-    const groups = /* @__PURE__ */ new Map();
-    for (const f of runnable) {
-      const config = vitestConfigFor(f, (p) => existsSync11(join12(wt, p)), cfg) ?? "";
-      groups.set(config, [...groups.get(config) ?? [], f]);
-    }
-    for (const [config, files] of groups) {
-      const slug = (config || "default").replace(/[^\w.-]+/g, "_");
-      const dir = config ? join12(wt, config, "..") : wt;
-      const wrapper = join12(dir, `.review-wrapper-${slug}.mts`);
-      writeFileSync3(
-        wrapper,
-        config ? `import { mergeConfig } from 'vitest/config'
-import base from './${config.split("/").pop()}'
-export default mergeConfig(base, { test: { includeTaskLocation: true } })
-` : `import { defineConfig } from 'vitest/config'
-export default defineConfig({ test: { includeTaskLocation: true } })
-`
-      );
-      const out = join12(wt, `.review-${label}-${slug}.json`);
-      console.log(`\u2192 vitest (${label}): ${files.length} file(s), ${config || "vitest defaults"}`);
-      spawnSync3(execVitest[0], [...execVitest[1], "run", "--config", wrapper, "--reporter=json", `--outputFile=${out}`, ...files.map((f) => join12(wt, f))], {
-        cwd: dir,
-        env,
-        stdio: "ignore",
-        maxBuffer: 256 * 1024 * 1024
-      });
-      if (!existsSync11(out)) throw new Error(`vitest (${label}) produced no report \u2014 try --keep and run it by hand in ${wt}`);
-      const json = JSON.parse(readFileSync12(out, "utf8"));
-      for (const tr of json.testResults ?? []) {
-        const file = String(tr.name).slice(wt.length + 1);
-        const cases = (tr.assertionResults ?? []).map((a) => ({
-          file,
-          name: a.fullName ?? a.title,
-          title: a.title,
-          status: a.status,
-          line: a.location?.line,
-          failure: a.failureMessages?.join("\n").slice(0, 600)
-        }));
-        results.push({ file, cases, loadError: cases.length === 0 && tr.status === "failed" ? String(tr.message).slice(0, 600) : void 0 });
-      }
-      for (const f of files) {
-        if (!results.some((r) => r.file === f)) {
-          results.push({ file: f, cases: [], loadError: `not collected: ${config || "the default vitest config"} does not include this file (set revert.vitestConfigs in .reviewkit/config.json)` });
-        }
-      }
-    }
-    return results;
-  }
-  const isCrash = (msg = "") => /is not a function|is not a constructor|Cannot find module|Failed to (load|resolve)|is not defined|does not provide an export|Cannot read propert(y|ies) of (undefined|null)|No ".+" export is defined/i.test(
-    msg.split("\n")[0]
-  );
-  let headRun = [];
-  let revertedRun = [];
-  try {
-    console.log(`worktree: ${wt}`);
-    git2(["worktree", "add", "--detach", wt, head], root);
-    step(`${installCmd} install`, installCmd, installArgs);
-    headRun = runVitest("head");
-    for (const p of sourcePaths) {
-      if (existsAt(base, p)) git2(["checkout", base, "--", p], wt);
-      else rmSync3(join12(wt, p), { force: true });
-    }
-    revertedRun = runVitest("reverted");
-  } finally {
-    if (!keep) {
-      spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
-    }
-  }
-  const rows = [];
-  const headLoadErrors = [];
-  for (const hf of headRun) {
-    if (hf.loadError) {
-      headLoadErrors.push({ file: hf.file, error: hf.loadError });
-      continue;
-    }
-    const added = addedLines(hf.file);
-    const baseSource = added === "all" ? "" : git2(["show", `${base}:${hf.file}`]);
-    const sorted = [...hf.cases].sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-    const rf = revertedRun.find((r) => r.file === hf.file);
-    sorted.forEach((c, i) => {
-      const start = c.line ?? 0;
-      const end = (sorted.slice(i + 1).find((n) => (n.line ?? 0) > start)?.line ?? Infinity) - 1;
-      const ours = added === "all" || [...added].some((l) => l >= start && l <= end);
-      if (!ours) return;
-      const push = (verdict, evidence) => rows.push({ file: c.file, name: c.name, isNew: added === "all" || !baseSource.includes(c.title), verdict, evidence });
-      if (c.status === "failed") return push("broken-at-head", c.failure);
-      if (c.status !== "passed") return push("not-run");
-      if (rf?.loadError) return push("crashed", rf.loadError);
-      const r = rf?.cases.find((x) => x.name === c.name);
-      if (!r) return push("crashed", "case missing from reverted run");
-      if (r.status === "passed") return push("still-passes");
-      if (r.status !== "failed") return push("not-run");
-      push(isCrash(r.failure) ? "crashed" : "detects-change", r.failure);
-    });
-  }
-  const count = (v) => rows.filter((r) => r.verdict === v).length;
-  const pick = (v, isNew) => rows.filter((r) => r.verdict === v && (isNew === void 0 || r.isNew === isNew));
-  const report = {
-    base,
-    head,
-    applicable: true,
-    revertedSource: sourcePaths,
-    dbGatedTestsRan: useDb,
-    schemaChanged,
-    summary: {
-      "detects-change": count("detects-change"),
-      crashed: count("crashed"),
-      "still-passes (new case)": pick("still-passes", true).length,
-      "still-passes (edited case)": pick("still-passes", false).length,
-      "broken-at-head": count("broken-at-head"),
-      "not-run": count("not-run")
-    },
-    headLoadErrors,
-    e2eTests,
-    cases: rows
-  };
-  writeFileSync3(join12(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
-  function notRunSection() {
-    return (e2eTests.length ? `
-## Not revert-checked: e2e (needs a running app; never run here)
-${e2eTests.map((p) => `- \`${p}\``).join("\n")}
-` : "") + (otherTests.length ? `
-## Not revert-checked: not vitest (the revert check runs only vitest)
-${otherTests.map((p) => `- \`${p}\``).join("\n")}
-` : "");
-  }
-  const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
-  > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
-  writeFileSync3(
-    join12(outDir, "revert-check.md"),
-    [
-      `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
-      `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
-      `
-| verdict | cases |
-|---|---|
-${Object.entries(report.summary).map(([k, n]) => `| ${k} | ${n} |`).join("\n")}`,
-      `
-## still-passes, NEW cases \u2014 not testing the change, unless a deliberate negative control
-${list("still-passes", true)}`,
-      `
-## crashed \u2014 fail only because the code is missing (weak evidence)
-${list("crashed")}`,
-      `
-## detects-change
-${list("detects-change")}`,
-      `
-## not-run
-${list("not-run")}`,
-      `
-## broken-at-head (excluded)
-${list("broken-at-head")}`,
-      `
-## still-passes, EDITED pre-existing cases (expected \u2014 regression guards)
-${list("still-passes", false)}`,
-      headLoadErrors.length ? `
-## Files that failed to load at head
-${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("\n")}` : "",
-      notRunSection()
-    ].join("\n") + "\n"
-  );
-  console.log(`
-${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join12(outDir, "revert-check.md")}`);
-}
-var init_revert_check = __esm({
-  "scripts/review/revert-check.ts"() {
-    "use strict";
-    init_cleanup();
-    init_config();
-    init_runs();
-    init_run_context();
-    init_paths();
-  }
-});
-
 // package.json
 var package_default;
 var init_package = __esm({
@@ -10556,14 +10179,15 @@ var init_package = __esm({
 var report_exports = {};
 __export(report_exports, {
   checkCitations: () => checkCitations,
-  main: () => main10
+  main: () => main8,
+  requireHumanConfirmation: () => requireHumanConfirmation
 });
-import { execFileSync as execFileSync9 } from "node:child_process";
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync12, readFileSync as readFileSync13, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join13 } from "node:path";
+import { execFileSync as execFileSync8 } from "node:child_process";
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { existsSync as existsSync10, readFileSync as readFileSync12, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join11 } from "node:path";
 function readProse(ws) {
-  const prose = JSON.parse(readFileSync13(join13(ws, "report-prose.json"), "utf8"));
+  const prose = JSON.parse(readFileSync12(join11(ws, "report-prose.json"), "utf8"));
   if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("report-prose.json must be an object");
   for (const field of ["summary", "header", "notes", "usage", "trivial"]) {
     const text = prose[field];
@@ -10574,6 +10198,14 @@ function readProse(ws) {
   if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error("the trivial report must be one Trivial: line");
   return prose;
 }
+function requireHumanConfirmation(ws, prose = readProse(ws)) {
+  if (typeof prose.confirmedBy !== "string" || !prose.confirmedBy.trim()) {
+    throw new Error("finishing a headless review requires the human reviewer\u2019s identity (confirmedBy)");
+  }
+  if (typeof prose.humanResults !== "string" || !prose.humanResults.trim()) {
+    throw new Error("finishing a headless review requires the human reviewer\u2019s results (humanResults)");
+  }
+}
 function checkCitations(root, head, findings) {
   const files = /* @__PURE__ */ new Map();
   const citations = /* @__PURE__ */ new Map();
@@ -10581,7 +10213,7 @@ function checkCitations(root, head, findings) {
     const location2 = `${path}:${startLine}-${endLine}`;
     if (!files.has(path)) {
       try {
-        const blob = execFileSync9("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+        const blob = execFileSync8("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
         files.set(path, blob.replace(/\n$/, "").split("\n"));
       } catch {
         throw new Error(`${location2}: cannot read the file at ${head}`);
@@ -10665,15 +10297,15 @@ ${overflow.join("\n")}` : void 0, prose.usage);
 }
 function publish(ws, report, review) {
   const files = [["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
-  const suffix = `.${randomUUID2()}.tmp`;
+  const suffix = `.${randomUUID3()}.tmp`;
   try {
-    for (const [file, contents] of files) writeFileSync4(join13(ws, file + suffix), contents, { flag: "wx" });
-    for (const [file] of files) renameSync2(join13(ws, file + suffix), join13(ws, file));
+    for (const [file, contents] of files) writeFileSync3(join11(ws, file + suffix), contents, { flag: "wx" });
+    for (const [file] of files) renameSync2(join11(ws, file + suffix), join11(ws, file));
   } finally {
-    for (const [file] of files) rmSync4(join13(ws, file + suffix), { force: true });
+    for (const [file] of files) rmSync3(join11(ws, file + suffix), { force: true });
   }
 }
-function main10({ positionals, values }) {
+function main8({ positionals, values }) {
   const host = values.host;
   const validHost = host === "claude" || host === "codex";
   if (positionals.length !== 1 || values.final && values["verification-input"] || (values["verification-input"] ? !validHost : host !== void 0)) {
@@ -10685,12 +10317,12 @@ function main10({ positionals, values }) {
     const message = transaction(db, () => {
       const run2 = getRun(db, id);
       if (run2.state !== "active") throw new Error(`run ${id} is ${run2.state}`);
-      const ws = join13(run2.root, run2.workspace);
-      const intentFile = join13(ws, "intent.md");
-      const subject = existsSync12(intentFile) ? pullRequestFromIntent(readFileSync13(intentFile, "utf8")) : void 0;
-      const reportFile = join13(ws, "report.md");
-      if (values.final && existsSync12(reportFile) && !hasStructuredReview(db, run2)) {
-        const report2 = readFileSync13(reportFile, "utf8");
+      const ws = join11(run2.root, run2.workspace);
+      const intentFile = join11(ws, "intent.md");
+      const subject = existsSync10(intentFile) ? pullRequestFromIntent(readFileSync12(intentFile, "utf8")) : void 0;
+      const reportFile = join11(ws, "report.md");
+      if (values.final && existsSync10(reportFile) && !hasStructuredReview(db, run2)) {
+        const report2 = readFileSync12(reportFile, "utf8");
         const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, disputedRows: [] });
         if (issues2.length) throw new Error(issues2.join("\n"));
         return "validated legacy report.md";
@@ -10699,12 +10331,15 @@ function main10({ positionals, values }) {
       const { heading, origin, repository } = subject;
       const title = heading.replace(/^# PR #\d+: /, "");
       const prose = readProse(ws);
-      if (run2.mode === "headless" && values.final && (process.env.REVIEWKIT_HEADLESS_RUN === id || !prose.confirmedBy?.trim() || !stagesOf(db, id).some((stage) => stage.stage === "report" && stage.state === "done"))) {
-        throw new Error("finishing a headless review requires a completed Phase A and a human reviewer (confirmedBy)");
+      if (run2.mode === "headless" && values.final) {
+        if (process.env.REVIEWKIT_HEADLESS_RUN === id || run2.headlessLeaseUntil !== void 0 || !stagesOf(db, id).some((stage) => stage.stage === "report" && stage.state === "done")) {
+          throw new Error("finishing a headless review requires a published Phase A draft");
+        }
+        requireHumanConfirmation(ws, prose);
       }
       const findings = findingsOf(db, id);
-      const explainFile = join13(ws, "explain.md");
-      const explain = existsSync12(explainFile) ? readFileSync13(explainFile, "utf8") : void 0;
+      const explainFile = join11(ws, "explain.md");
+      const explain = existsSync10(explainFile) ? readFileSync12(explainFile, "utf8") : void 0;
       const removals = removedBehaviourVerdicts(explain ?? "");
       const gaps = removals.filter((r) => isGap(r.verdict));
       for (const finding of findings) {
@@ -10829,6 +10464,492 @@ var init_report = __esm({
     plain = (text) => text.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
     generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text) => text.trim().replace(/\s+/g, " ");
+  }
+});
+
+// scripts/review/stage.ts
+var stage_exports = {};
+__export(stage_exports, {
+  main: () => main9,
+  next: () => next,
+  status: () => status
+});
+import { existsSync as existsSync11, statSync as statSync3 } from "node:fs";
+import { join as join12 } from "node:path";
+function refuse(why) {
+  console.error(`reviewkit stage refused: ${why}`);
+  process.exit(1);
+}
+function main9({ positionals, values }) {
+  const [action, id, ...names] = positionals;
+  const model = values.model;
+  if (model !== void 0 && (action !== "done" || !knownModel(model))) {
+    usageError("--model requires a known model ID and is only for stage done");
+  }
+  if (action === "spec") return spec({ positionals: positionals.slice(1), values });
+  if (values.json || values.host) usageError("--json and --host are only for stage spec");
+  const reason = typeof values.reason === "string" ? values.reason.trim() : void 0;
+  const usage = "usage: reviewkit stage begin|fail <run> <stage>, stage done <run> <stage> [--model <id>], or stage skip <run> <stage>\u2026 --reason <why>";
+  if (!ACTIONS.includes(action) || !id || !names.length) usageError(usage);
+  if (action !== "skip" && names.length !== 1) usageError(usage);
+  if (action === "skip" && !reason) usageError(`reviewkit stage skip needs --reason: the report's "Skipped:" line gives it`);
+  const bad = names.find((n) => !isStage(n));
+  if (bad !== void 0) usageError(`not a stage: ${bad}. The stages: plan, explain, audit, execute, nearby, report, handoff, finish`);
+  const stages = names;
+  const { db, run: run2, root } = openRun(id);
+  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === id && stages.includes("finish")) {
+    refuse("headless Phase A stops after report; finish belongs to the human reviewer");
+  }
+  const ws = join12(run2.root, run2.workspace);
+  if (run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && action === "begin" && stages[0] === "finish") {
+    try {
+      requireHumanConfirmation(ws);
+    } catch (error) {
+      refuse(error.message);
+    }
+  }
+  if (action === "done") {
+    const file = OUTPUT[stages[0]];
+    if (file && (!existsSync11(join12(ws, file)) || statSync3(join12(ws, file)).size === 0)) {
+      refuse(`${stages[0]} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
+    }
+  }
+  let after = run2;
+  for (const stage of stages) {
+    try {
+      after = stageStep(db, id, action, stage, reason, {
+        model: model?.trim(),
+        beforeDone(current) {
+          if (stage !== "report" && stage !== "finish") return;
+          if (!hasStructuredReview(db, current)) {
+            recordArtifacts(db, current, ["report.md"]);
+            return;
+          }
+          try {
+            const problems = checkRunReview(db, current, stage === "finish");
+            if (problems.length) throw new Refused(problems.join("\n"));
+          } catch (error) {
+            throw new Refused(error.message);
+          }
+        }
+      });
+    } catch (error) {
+      if (error instanceof Refused) refuse(error.message);
+      throw error;
+    }
+  }
+  if (action === "done" && OUTPUT[stages[0]] && stages[0] !== "report") recordArtifacts(db, run2, [OUTPUT[stages[0]]]);
+  if (action === "done" && stages[0] === "finish") recordArtifacts(db, run2, Object.values(OUTPUT).filter((file) => file !== "report.md"));
+  const next2 = nextStages(after.state, stagesOf(db, id));
+  const then = after.state === "finished" ? "run finished" : next2.done ? "every stage settled" : `next: ${next2.ready.join(", ") || "wait for " + next2.running.join(", ")}`;
+  const what = action === "begin" ? `${stages[0]} stage` : `${stages.join(", ")} ${AFTER_WORD[action]}`;
+  console.log(`PR #${run2.pr}: ${what} (run ${id}; ${then})`);
+}
+function next({ positionals, values }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit next <run> [--json]");
+  const { db, run: run2 } = openRun(positionals[0]);
+  const result = nextStages(run2.state, stagesOf(db, run2.id));
+  if (values.json) {
+    console.log(JSON.stringify({ run: run2.id, state: run2.state, ...result }, null, 2));
+    return;
+  }
+  if (run2.state !== "active") console.log(`run ${run2.id} is ${run2.state}`);
+  else if (result.done) console.log("done");
+  else if (!result.ready.length) console.log(`wait for ${result.running.join(", ")}`);
+  else console.log(`${result.ready.join(", ")}${result.running.length ? ` (running: ${result.running.join(", ")})` : ""}`);
+}
+function status({ positionals, values }) {
+  const target = positionals[0];
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError("usage: reviewkit status <pr|run> [--json]");
+  const root = repoRoot();
+  const db = openDb(dbPath(root));
+  const pr = parseRunId(target)?.pr ?? Number(target);
+  const all = runsOf(db, pr);
+  const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all;
+  const rows = runs.map((run2) => {
+    const stages = stagesOf(db, run2.id);
+    const newest = all[0].id === run2.id;
+    return {
+      run: run2.id,
+      state: run2.state === "active" && !newest ? "stale" : run2.state,
+      head: run2.head,
+      base: run2.base,
+      level: run2.level,
+      mode: run2.mode,
+      incremental: run2.incremental,
+      previous: run2.previous,
+      workspace: workspaceFrom(run2, root),
+      createdAt: run2.createdAt,
+      next: nextStages(run2.state, stages),
+      stages: stages.map(({ stage, state, reason, model }) => ({
+        stage,
+        state,
+        ...reason ? { reason } : {},
+        ...model ? { model } : {}
+      }))
+    };
+  });
+  if (values.json) {
+    console.log(JSON.stringify({ pr, runs: rows }, null, 2));
+    return;
+  }
+  if (!rows.length) {
+    console.log(`no review runs of PR #${pr} here`);
+    return;
+  }
+  for (const r of rows) {
+    const next2 = r.state === "active" ? ` \xB7 next: ${r.next.done ? "done" : r.next.ready.join(", ") || `wait for ${r.next.running.join(", ")}`}` : "";
+    console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ""}  head ${r.head.slice(0, 12)}  ${r.workspace}${next2}`);
+    console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ""}`).join(" \xB7 ")}`);
+  }
+}
+var ACTIONS, AFTER_WORD;
+var init_stage = __esm({
+  "scripts/review/stage.ts"() {
+    "use strict";
+    init_stage_spec();
+    init_check_review();
+    init_args();
+    init_run_context();
+    init_report();
+    init_runs();
+    init_state();
+    init_verification();
+    ACTIONS = ["begin", "done", "fail", "skip"];
+    AFTER_WORD = { begin: "begun", done: "done", fail: "failed", skip: "skipped" };
+  }
+});
+
+// scripts/review/revert-check.ts
+var revert_check_exports = {};
+__export(revert_check_exports, {
+  main: () => main10
+});
+import { execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
+import { existsSync as existsSync12, mkdirSync as mkdirSync5, readFileSync as readFileSync13, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
+import { join as join13 } from "node:path";
+function main10({ positionals, values }) {
+  if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
+  const flag2 = (name) => {
+    const v = values[name];
+    return typeof v === "string" ? v : void 0;
+  };
+  const keep = values.keep === true;
+  const databaseUrl = flag2("database-url");
+  const useDb = Boolean(databaseUrl);
+  const git2 = (args, cwd) => execFileSync9("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
+  const root = git2(["rev-parse", "--show-toplevel"]);
+  const cfg = loadConfig(root);
+  let base;
+  let head;
+  let outDir;
+  const id = positionals[0];
+  if (positionals.length > 1 || id !== void 0 && !parseRunId(id)) {
+    console.error("usage: reviewkit revert-check <run> | --base <rev> --head <rev>");
+    process.exit(2);
+  }
+  if (id) {
+    const { db, run: run2 } = openRun(id);
+    db.close();
+    if (run2.mode === "headless") {
+      console.error("reviewkit revert-check: headless Phase A does not execute PR code");
+      process.exit(1);
+    }
+    outDir = join13(run2.root, run2.workspace);
+    const metaPath = join13(outDir, "meta.json");
+    if (!existsSync12(metaPath)) {
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run2.pr}`);
+      process.exit(2);
+    }
+    ;
+    ({ base, head } = JSON.parse(readFileSync13(metaPath, "utf8")));
+  } else {
+    const h = flag2("head") ?? "HEAD";
+    head = git2(["rev-parse", h]);
+    base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
+    outDir = join13(root, ".review", `local-${head.slice(0, 10)}`);
+  }
+  mkdirSync5(outDir, { recursive: true });
+  const changed = git2(["diff", "--no-renames", "--name-only", base, head]).split("\n").filter(Boolean);
+  const sourcePaths = changed.filter((p) => classifyPath(p, cfg) === "source");
+  const headFiles = new Set(git2(["ls-tree", "-r", "--name-only", head]).split("\n"));
+  const vitestInRepo = usesVitest();
+  const isTestFile = (p) => classifyPath(p, cfg) === "test" && existsAt(head, p);
+  const testFiles = changed.filter((p) => isTestFile(p) && isVitestFile(p) && runnerFor(p) === "vitest");
+  const otherTests = changed.filter(
+    (p) => isTestFile(p) && !testFiles.includes(p) && /(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p) && !/(^|\/)e2e\//.test(p)
+  );
+  const runnable = testFiles;
+  const e2eTests = changed.filter((p) => /(^|\/)e2e\//.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p));
+  const schemaChanged = changed.some((p) => /schema|migrations?\//i.test(p) && classifyPath(p, cfg) !== "test");
+  function existsAt(rev, path) {
+    return spawnSync3("git", ["cat-file", "-e", `${rev}:${path}`], { cwd: root, stdio: "ignore" }).status === 0;
+  }
+  function defaultBaseRef() {
+    const r = spawnSync3("git", ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], { cwd: root, encoding: "utf8" });
+    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim().replace(/^refs\/remotes\//, "");
+    for (const b of ["origin/main", "origin/master"]) {
+      if (spawnSync3("git", ["rev-parse", "--verify", "--quiet", b], { cwd: root, stdio: "ignore" }).status === 0) return b;
+    }
+    throw new Error("cannot tell the default branch: pass --base <rev>");
+  }
+  function usesVitest() {
+    if ([...headFiles].some((f) => /(^|\/)vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/.test(f) || /(^|\/)vitest\.workspace\.[cm]?[jt]s$/.test(f))) return true;
+    return [...headFiles].filter((f) => /(^|\/)package\.json$/.test(f) && !f.includes("node_modules/")).some((f) => /"vitest"\s*:/.test(git2(["show", `${head}:${f}`])));
+  }
+  function runnerFor(path) {
+    const parts = path.split("/").slice(0, -1);
+    for (let i = parts.length; i >= 0; i--) {
+      const dir = parts.slice(0, i).join("/");
+      const inDir = (re) => [...headFiles].some((f) => f.startsWith(dir ? `${dir}/` : "") && !f.slice(dir ? dir.length + 1 : 0).includes("/") && re.test(f));
+      if (inDir(/(^|\/)(vitest|vite)(\.[\w-]+)?\.config\.[cm]?[jt]s$/)) return "vitest";
+      if (inDir(/(^|\/)jest\.config\.[cm]?[jt]s(on)?$/)) return "other";
+    }
+    return vitestInRepo ? "vitest" : "other";
+  }
+  function installCommand() {
+    if (existsAt(head, "pnpm-lock.yaml")) return ["pnpm", ["install", "--frozen-lockfile", "--prefer-offline"]];
+    if (existsAt(head, "bun.lockb") || existsAt(head, "bun.lock")) return ["bun", ["install", "--frozen-lockfile"]];
+    if (existsAt(head, "yarn.lock")) return ["yarn", ["install", "--frozen-lockfile"]];
+    if (existsAt(head, "package-lock.json")) return ["npm", ["ci", "--prefer-offline", "--no-audit", "--no-fund"]];
+    return ["npm", ["install", "--no-audit", "--no-fund"]];
+  }
+  const [installCmd, installArgs] = installCommand();
+  const execVitest = installCmd === "npm" ? ["npx", ["--no-install", "vitest"]] : installCmd === "bun" ? ["bunx", ["vitest"]] : [installCmd, ["exec", "vitest"]];
+  if (sourcePaths.length === 0 || runnable.length === 0) {
+    const why = sourcePaths.length === 0 ? "the PR changes no source files" : testFiles.length === 0 && otherTests.length ? `its changed tests aren't vitest (${otherTests.slice(0, 3).join(", ")}${otherTests.length > 3 ? ", \u2026" : ""})${vitestInRepo ? "" : " and the repo does not use vitest"}; the revert check only runs vitest` : "the PR changes no vitest files the review can run";
+    const report2 = { base, head, applicable: false, reason: why, e2eTests, otherTests, cases: [] };
+    writeFileSync4(join13(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync4(join13(outDir, "revert-check.md"), `# Revert check
+
+Not applicable: ${why}.
+` + notRunSection());
+    console.log(`revert check not applicable: ${why}`);
+    process.exit(0);
+  }
+  function addedLines(path) {
+    if (!existsAt(base, path)) return "all";
+    const lines = /* @__PURE__ */ new Set();
+    const diff = git2(["diff", "-U0", "--no-renames", base, head, "--", path]);
+    for (const m of diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
+      const start = Number(m[1]);
+      const count2 = m[2] === void 0 ? 1 : Number(m[2]);
+      for (let l = start; l < start + count2; l++) lines.add(l);
+    }
+    return lines;
+  }
+  const wt = join13(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
+  if (existsSync12(wt)) {
+    spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
+    rmSync4(wt, { recursive: true, force: true });
+  }
+  const env = { ...process.env };
+  delete env.DATABASE_URL;
+  if (databaseUrl) {
+    assertSafeDatabaseUrl(databaseUrl);
+    env.DATABASE_URL = databaseUrl;
+  }
+  function assertSafeDatabaseUrl(url) {
+    const host = new URL(url).hostname;
+    if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
+      throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
+    }
+    const envFile = join13(root, ".env");
+    if (existsSync12(envFile)) {
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync13(envFile, "utf8"))?.[1];
+      if (dev && dev.trim() === url.trim()) {
+        throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
+      }
+    }
+  }
+  const interrupt = () => {
+    if (!keep) spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
+    process.exit(130);
+  };
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
+  function step(label, cmd, args) {
+    console.log(`\u2192 ${label}`);
+    const r = spawnSync3(cmd, args, { cwd: wt, env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    if (r.status !== 0) throw new Error(`${label} failed:
+${(r.stderr || r.stdout).slice(-4e3)}`);
+  }
+  function runVitest(label) {
+    const results = [];
+    const groups = /* @__PURE__ */ new Map();
+    for (const f of runnable) {
+      const config = vitestConfigFor(f, (p) => existsSync12(join13(wt, p)), cfg) ?? "";
+      groups.set(config, [...groups.get(config) ?? [], f]);
+    }
+    for (const [config, files] of groups) {
+      const slug = (config || "default").replace(/[^\w.-]+/g, "_");
+      const dir = config ? join13(wt, config, "..") : wt;
+      const wrapper = join13(dir, `.review-wrapper-${slug}.mts`);
+      writeFileSync4(
+        wrapper,
+        config ? `import { mergeConfig } from 'vitest/config'
+import base from './${config.split("/").pop()}'
+export default mergeConfig(base, { test: { includeTaskLocation: true } })
+` : `import { defineConfig } from 'vitest/config'
+export default defineConfig({ test: { includeTaskLocation: true } })
+`
+      );
+      const out = join13(wt, `.review-${label}-${slug}.json`);
+      console.log(`\u2192 vitest (${label}): ${files.length} file(s), ${config || "vitest defaults"}`);
+      spawnSync3(execVitest[0], [...execVitest[1], "run", "--config", wrapper, "--reporter=json", `--outputFile=${out}`, ...files.map((f) => join13(wt, f))], {
+        cwd: dir,
+        env,
+        stdio: "ignore",
+        maxBuffer: 256 * 1024 * 1024
+      });
+      if (!existsSync12(out)) throw new Error(`vitest (${label}) produced no report \u2014 try --keep and run it by hand in ${wt}`);
+      const json = JSON.parse(readFileSync13(out, "utf8"));
+      for (const tr of json.testResults ?? []) {
+        const file = String(tr.name).slice(wt.length + 1);
+        const cases = (tr.assertionResults ?? []).map((a) => ({
+          file,
+          name: a.fullName ?? a.title,
+          title: a.title,
+          status: a.status,
+          line: a.location?.line,
+          failure: a.failureMessages?.join("\n").slice(0, 600)
+        }));
+        results.push({ file, cases, loadError: cases.length === 0 && tr.status === "failed" ? String(tr.message).slice(0, 600) : void 0 });
+      }
+      for (const f of files) {
+        if (!results.some((r) => r.file === f)) {
+          results.push({ file: f, cases: [], loadError: `not collected: ${config || "the default vitest config"} does not include this file (set revert.vitestConfigs in .reviewkit/config.json)` });
+        }
+      }
+    }
+    return results;
+  }
+  const isCrash = (msg = "") => /is not a function|is not a constructor|Cannot find module|Failed to (load|resolve)|is not defined|does not provide an export|Cannot read propert(y|ies) of (undefined|null)|No ".+" export is defined/i.test(
+    msg.split("\n")[0]
+  );
+  let headRun = [];
+  let revertedRun = [];
+  try {
+    console.log(`worktree: ${wt}`);
+    git2(["worktree", "add", "--detach", wt, head], root);
+    step(`${installCmd} install`, installCmd, installArgs);
+    headRun = runVitest("head");
+    for (const p of sourcePaths) {
+      if (existsAt(base, p)) git2(["checkout", base, "--", p], wt);
+      else rmSync4(join13(wt, p), { force: true });
+    }
+    revertedRun = runVitest("reverted");
+  } finally {
+    if (!keep) {
+      spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
+    }
+  }
+  const rows = [];
+  const headLoadErrors = [];
+  for (const hf of headRun) {
+    if (hf.loadError) {
+      headLoadErrors.push({ file: hf.file, error: hf.loadError });
+      continue;
+    }
+    const added = addedLines(hf.file);
+    const baseSource = added === "all" ? "" : git2(["show", `${base}:${hf.file}`]);
+    const sorted = [...hf.cases].sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+    const rf = revertedRun.find((r) => r.file === hf.file);
+    sorted.forEach((c, i) => {
+      const start = c.line ?? 0;
+      const end = (sorted.slice(i + 1).find((n) => (n.line ?? 0) > start)?.line ?? Infinity) - 1;
+      const ours = added === "all" || [...added].some((l) => l >= start && l <= end);
+      if (!ours) return;
+      const push = (verdict, evidence) => rows.push({ file: c.file, name: c.name, isNew: added === "all" || !baseSource.includes(c.title), verdict, evidence });
+      if (c.status === "failed") return push("broken-at-head", c.failure);
+      if (c.status !== "passed") return push("not-run");
+      if (rf?.loadError) return push("crashed", rf.loadError);
+      const r = rf?.cases.find((x) => x.name === c.name);
+      if (!r) return push("crashed", "case missing from reverted run");
+      if (r.status === "passed") return push("still-passes");
+      if (r.status !== "failed") return push("not-run");
+      push(isCrash(r.failure) ? "crashed" : "detects-change", r.failure);
+    });
+  }
+  const count = (v) => rows.filter((r) => r.verdict === v).length;
+  const pick = (v, isNew) => rows.filter((r) => r.verdict === v && (isNew === void 0 || r.isNew === isNew));
+  const report = {
+    base,
+    head,
+    applicable: true,
+    revertedSource: sourcePaths,
+    dbGatedTestsRan: useDb,
+    schemaChanged,
+    summary: {
+      "detects-change": count("detects-change"),
+      crashed: count("crashed"),
+      "still-passes (new case)": pick("still-passes", true).length,
+      "still-passes (edited case)": pick("still-passes", false).length,
+      "broken-at-head": count("broken-at-head"),
+      "not-run": count("not-run")
+    },
+    headLoadErrors,
+    e2eTests,
+    cases: rows
+  };
+  writeFileSync4(join13(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  function notRunSection() {
+    return (e2eTests.length ? `
+## Not revert-checked: e2e (needs a running app; never run here)
+${e2eTests.map((p) => `- \`${p}\``).join("\n")}
+` : "") + (otherTests.length ? `
+## Not revert-checked: not vitest (the revert check runs only vitest)
+${otherTests.map((p) => `- \`${p}\``).join("\n")}
+` : "");
+  }
+  const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
+  > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
+  writeFileSync4(
+    join13(outDir, "revert-check.md"),
+    [
+      `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
+      `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
+      `
+| verdict | cases |
+|---|---|
+${Object.entries(report.summary).map(([k, n]) => `| ${k} | ${n} |`).join("\n")}`,
+      `
+## still-passes, NEW cases \u2014 not testing the change, unless a deliberate negative control
+${list("still-passes", true)}`,
+      `
+## crashed \u2014 fail only because the code is missing (weak evidence)
+${list("crashed")}`,
+      `
+## detects-change
+${list("detects-change")}`,
+      `
+## not-run
+${list("not-run")}`,
+      `
+## broken-at-head (excluded)
+${list("broken-at-head")}`,
+      `
+## still-passes, EDITED pre-existing cases (expected \u2014 regression guards)
+${list("still-passes", false)}`,
+      headLoadErrors.length ? `
+## Files that failed to load at head
+${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("\n")}` : "",
+      notRunSection()
+    ].join("\n") + "\n"
+  );
+  console.log(`
+${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
+\u2192 ${join13(outDir, "revert-check.md")}`);
+}
+var init_revert_check = __esm({
+  "scripts/review/revert-check.ts"() {
+    "use strict";
+    init_cleanup();
+    init_config();
+    init_runs();
+    init_run_context();
+    init_paths();
   }
 });
 

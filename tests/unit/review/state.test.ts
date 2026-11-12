@@ -9,8 +9,10 @@ import {
   getRun,
   lastFinished,
   openDb,
+  publishHeadlessReview,
   recordUsage,
   Refused,
+  renewHeadlessLease,
   runsOf,
   stagesOf,
   stageStep,
@@ -52,7 +54,7 @@ const started = (result: ReturnType<typeof startRun>) => {
   return result.started
 }
 
-function finish(id: string) {
+function reportDone(id: string) {
   for (const stage of ['plan', 'explain', 'audit'] as const) {
     stageStep(db, id, 'begin', stage)
     stageStep(db, id, 'done', stage)
@@ -64,6 +66,10 @@ function finish(id: string) {
     stageStep(db, id, 'done', stage)
   }
   stageStep(db, id, 'skip', 'handoff', 'off')
+}
+
+function finish(id: string) {
+  reportDone(id)
   stageStep(db, id, 'begin', 'finish')
   return stageStep(db, id, 'done', 'finish')
 }
@@ -109,10 +115,14 @@ describe('runs', () => {
     const candidate = { pr: 42, head: 'h'.repeat(40) }
     expect(enqueueReviews(db, [candidate], [candidate])).toEqual([candidate])
     const run = started(startRun(db, start({ mode: 'headless' })))
-    finish(run.id)
+    reportDone(run.id)
+    expect(enqueueReviews(db, [candidate], [candidate])).toEqual([candidate])
+    publishHeadlessReview(db, run.id, () => {})
     expect(deletePrs(db, run.root, [run.pr])).toBe(1)
     expect(enqueueReviews(db, [candidate], [candidate])).toEqual([])
     expect(startRun(db, start({ mode: 'headless' }), { skipReviewed: true })).toEqual({ skipped: 'reviewed' })
+    const next = started(startRun(db, start({ mode: 'headless', head: 'new' })))
+    expect(next.id).toBe('42-2')
   })
 
   it('claims a queued head only once across worktrees and comparison bases', () => {
@@ -122,6 +132,42 @@ describe('runs', () => {
       expect(startRun(other, start({ root: '/worktree', base: 'different', mode: 'headless' }), { skipReviewed: true }))
         .toEqual({ active: run, reviewed: false })
     } finally { other.close() }
+  })
+
+  it('renews a live headless claim and fences off its old owner after expiry', () => {
+    const first = started(startRun(db, start({ mode: 'headless' })))
+    const nearExpiry = Date.now() + 10_000
+    const expires = db.prepare('UPDATE runs SET headless_lease_until = ? WHERE id = ?')
+    expires.run(nearExpiry, first.id)
+    expect(renewHeadlessLease(db, first.id)).toBe(true)
+    expect(getRun(db, first.id)!.headlessLeaseUntil).toBeGreaterThan(nearExpiry)
+    expires.run(0, first.id)
+    expect(renewHeadlessLease(db, first.id)).toBe(false)
+    const retry = started(startRun(db, start({ mode: 'headless' })))
+    expect(retry.id).not.toBe(first.id)
+    expect(getRun(db, first.id)?.state).toBe('abandoned')
+    expect(() => publishHeadlessReview(db, first.id, () => { throw new Error('old run published') })).toThrow('lost its headless claim')
+  })
+
+  it('backfills receipts for completed legacy reports and skips unfinished and abandoned runs', () => {
+    const complete = started(startRun(db, start({ pr: 1 })))
+    finish(complete.id)
+    const unfinished = started(startRun(db, start({ pr: 2 })))
+    const abandoned = started(startRun(db, start({ pr: 3 })))
+    reportDone(abandoned.id)
+    startRun(db, start({ pr: 3 }), { replace: true })
+    db.exec(`
+      ALTER TABLE runs DROP COLUMN headless_lease_until;
+      DROP TABLE review_queue;
+      DROP TABLE run_sequences;
+      DROP INDEX runs_pr_head;
+      ALTER TABLE runs DROP COLUMN mode;
+      PRAGMA user_version = 4;
+    `)
+    db.close()
+    db = openDb(path)
+    const heads = [complete, unfinished, abandoned].map(({ pr, head }) => ({ pr, head }))
+    expect(enqueueReviews(db, heads, heads)).toEqual(heads.slice(1))
   })
 
   it('keeps the first reason when a skipped stage is skipped again', () => {
@@ -185,7 +231,7 @@ describe('findings', () => {
   it('preserves v1 runs, stages, artifacts and usage after migration and reopen', () => {
     const before = started(startRun(db, start()))
     stageStep(db, before.id, 'begin', 'plan')
-    db.exec('DROP TABLE findings; DROP TABLE review_queue; DROP INDEX runs_pr_head; ALTER TABLE runs DROP COLUMN mode; ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 1')
+    db.exec('DROP TABLE findings; DROP TABLE review_queue; DROP TABLE run_sequences; DROP INDEX runs_pr_head; ALTER TABLE runs DROP COLUMN headless_lease_until; ALTER TABLE runs DROP COLUMN mode; ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 1')
     const artifact = { path: 'meta.json', sha256: 'a'.repeat(64) }
     db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?)').run(before.id, artifact.path, artifact.sha256)
     const usage = { level: 'standard' as const, diffBytes: 321, inputTokens: 654 }

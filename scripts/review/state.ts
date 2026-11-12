@@ -100,6 +100,19 @@ CREATE TABLE review_queue (
 INSERT OR IGNORE INTO review_queue (pr, head, completed)
   SELECT r.pr, r.head, 1 FROM runs r JOIN stages s ON s.run = r.id
   WHERE r.state <> 'abandoned' AND s.stage = 'report' AND s.state = 'done';
+`, `
+ALTER TABLE runs ADD COLUMN headless_lease_until INTEGER;
+CREATE TABLE run_sequences (pr INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+INSERT INTO run_sequences (pr, seq) SELECT pr, MAX(seq) FROM runs GROUP BY pr;
+-- Earlier headless launches could record completion before validating their artifacts.
+DELETE FROM review_queue AS q WHERE completed = 1
+  AND EXISTS (SELECT 1 FROM runs r WHERE r.pr = q.pr AND r.head = q.head AND r.mode = 'headless' AND r.state = 'active')
+  AND NOT EXISTS (
+    SELECT 1 FROM runs r JOIN stages s ON s.run = r.id
+    WHERE r.pr = q.pr AND r.head = q.head AND s.stage = 'report' AND s.state = 'done'
+      AND (r.state = 'finished' OR (r.state = 'active' AND r.mode = 'interactive'))
+  );
+UPDATE runs SET headless_lease_until = 0 WHERE mode = 'headless' AND state = 'active';
 `]
 const SCHEMA_VERSION = MIGRATIONS.length
 
@@ -114,10 +127,11 @@ export function openDb(path: string): Db {
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
   mkdirSync(dirname(path), { recursive: true })
   const db = new DatabaseSync(path)
-  // A subagent and the coordinator write at the same time: wait for the lock instead of failing.
-  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
   const schemaVersion = () => (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
   try {
+    // A subagent and the coordinator write at the same time: wait for the lock instead of failing.
+    db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;')
+    enableWal(db)
     const version = schemaVersion()
     if (version > SCHEMA_VERSION) {
       throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`)
@@ -135,6 +149,23 @@ export function openDb(path: string): Db {
     throw error
   }
   return db
+}
+
+function enableWal(db: Db): void {
+  // Two first-time openers can contend while changing journal mode. SQLite can
+  // return BUSY here without running its busy handler, even with a timeout set.
+  const deadline = Date.now() + 5000
+  const pause = new Int32Array(new SharedArrayBuffer(4))
+  for (;;) {
+    try {
+      db.exec('PRAGMA journal_mode = WAL;')
+      return
+    } catch (error) {
+      const code = ((error as { errcode?: number }).errcode ?? 0) & 0xff
+      if ((code !== 5 && code !== 6) || Date.now() >= deadline) throw error
+      Atomics.wait(pause, 0, 0, 25)
+    }
+  }
 }
 
 /** Run `fn` holding the write lock, so a check and the write it guards can't interleave with another session. */
@@ -164,6 +195,8 @@ export interface Run {
   level: string
   incremental: boolean
   mode: 'interactive' | 'headless'
+  /** Present until the launcher validates and publishes Phase A. */
+  headlessLeaseUntil?: number
   previous: string | null
   /** Null means no stated scope. Undefined means the run predates scope checks. */
   scope?: Scope | null
@@ -185,6 +218,7 @@ interface RunRow {
   level: string
   incremental: number
   mode: Run['mode']
+  headless_lease_until: number | null
   previous: string | null
   scope_json: string | null
   state: RunState
@@ -203,6 +237,7 @@ const toRun = (r: RunRow): Run => ({
   level: r.level,
   incremental: r.incremental === 1,
   mode: r.mode,
+  ...(r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until }),
   previous: r.previous,
   ...(r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) as Scope | null }),
   state: r.state,
@@ -256,14 +291,18 @@ export interface StartRun {
 
 export type StartResult = { started: Run } | { active: Run; reviewed?: boolean } | { skipped: 'reviewed' }
 
-/** Prefer a completed Phase A over an in-progress review, regardless of comparison base. */
+const HEADLESS_LEASE_MS = 120_000
+export const HEADLESS_HEARTBEAT_MS = 20_000
+
+/** Prefer a published draft over live work, regardless of comparison base. */
 export function reviewOfHead(db: Db, pr: number, head: string): { active: Run; reviewed: boolean } | undefined {
   const row = db.prepare(
-    `SELECT r.*, COALESCE(s.state = 'done', 0) AS reviewed FROM runs r
+    `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
      LEFT JOIN stages s ON s.run = r.id AND s.stage = 'report'
      WHERE r.pr = ? AND r.head = ? AND r.state = 'active'
+       AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
      ORDER BY reviewed DESC, r.seq DESC LIMIT 1`,
-  ).get(pr, head) as (RunRow & { reviewed: number }) | undefined
+  ).get(pr, head, Date.now()) as (RunRow & { reviewed: number }) | undefined
   return row && { active: toRun(row), reviewed: row.reviewed === 1 }
 }
 
@@ -274,6 +313,31 @@ function completeReview(db: Db, { pr, head }: QueuedReview): void {
   db.prepare(
     'INSERT INTO review_queue (pr, head, completed) VALUES (?, ?, 1) ON CONFLICT (pr, head) DO UPDATE SET completed = 1',
   ).run(pr, head)
+}
+
+export function renewHeadlessLease(db: Db, id: string): boolean {
+  const at = Date.now()
+  return db.prepare(
+    "UPDATE runs SET headless_lease_until = ? WHERE id = ? AND state = 'active' AND headless_lease_until > ?",
+  ).run(at + HEADLESS_LEASE_MS, id, at).changes === 1
+}
+
+export function publishHeadlessReview<T>(db: Db, id: string, validate: (run: Run) => T): T {
+  return transaction(db, () => {
+    const run = getRun(db, id)
+    if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.headlessLeaseUntil <= Date.now()) {
+      throw new Refused(`run ${id} lost its headless claim`)
+    }
+    const output = validate(run)
+    completeReview(db, run)
+    db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE id = ?').run(id)
+    return output
+  })
+}
+
+export function releaseHeadlessClaim(db: Db, id: string): void {
+  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ? AND state = 'active' AND headless_lease_until IS NOT NULL")
+    .run(now(), id)
 }
 
 /** Record matching open heads before launching agents. Concurrent watchers share the run lock. */
@@ -300,6 +364,9 @@ export function enqueueReviews(db: Db, open: QueuedReview[], selected: QueuedRev
  */
 export function startRun(db: Db, start: StartRun, opts: { replace?: boolean; skipReviewed?: boolean } = {}): StartResult {
   return transaction(db, () => {
+    db.prepare(
+      "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
+    ).run(now(), start.pr, start.head, Date.now())
     if (start.mode === 'headless') {
       // The queue snapshot can be stale by the time the watcher starts the run.
       if (opts.skipReviewed && db.prepare('SELECT 1 FROM review_queue WHERE pr = ? AND head = ? AND completed = 1').get(start.pr, start.head)) {
@@ -311,14 +378,18 @@ export function startRun(db: Db, start: StartRun, opts: { replace?: boolean; ski
     const active = db
       .prepare("SELECT * FROM runs WHERE pr = ? AND base = ? AND head = ? AND state = 'active'")
       .get(start.pr, start.base, start.head) as RunRow | undefined
-    if (active && !opts.replace) return { active: toRun(active) }
+    if (active && (!opts.replace || active.headless_lease_until !== null)) return { active: toRun(active) }
     if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ?").run(now(), active.id)
-    const { seq } = db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM runs WHERE pr = ?').get(start.pr) as { seq: number }
+    // An abandoned worker may still be unwinding after cleanup. Never reuse its run id.
+    const { seq } = db.prepare(
+      'INSERT INTO run_sequences (pr, seq) VALUES (?, 1) ON CONFLICT (pr) DO UPDATE SET seq = seq + 1 RETURNING seq',
+    ).get(start.pr) as { seq: number }
     const id = runId(start.pr, seq)
     db.prepare(
-      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
+      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)",
     ).run(id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now(),
-      start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive')
+      start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
+      start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null)
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(id, stage, reason ?? null, now())
     }
@@ -344,6 +415,10 @@ export function stageStep(
   return transaction(db, () => {
     const run = getRun(db, id)
     if (!run) throw new Refused(`no run ${id}. \`reviewkit status <pr>\` lists a PR's runs`)
+    if (run.headlessLeaseUntil !== undefined && run.state === 'active') {
+      if (run.headlessLeaseUntil <= Date.now()) throw new Refused('the headless claim expired; start a new review')
+      if (stage === 'finish') throw new Refused('wait for the headless launcher to validate Phase A')
+    }
     const stages = stagesOf(db, id)
     const why = refusal(run.state, stages, action, stage)
     if (why) throw new Refused(why)
@@ -360,7 +435,7 @@ export function stageStep(
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ?").run(at, id)
     }
-    if (action === 'done' && stage === 'report') completeReview(db, run)
+    if (action === 'done' && stage === 'report' && run.mode === 'interactive') completeReview(db, run)
     return getRun(db, id)!
   })
 }

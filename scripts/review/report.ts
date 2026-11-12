@@ -31,6 +31,7 @@ interface Prose {
   notes?: string
   usage?: string
   confirmedBy?: string
+  humanResults?: string
   models?: Record<string, string>
   provenance?: Review['provenance']
   details?: Record<string, FindingProse>
@@ -55,6 +56,15 @@ function readProse(ws: string): Prose {
   }
   if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error('the trivial report must be one Trivial: line')
   return prose
+}
+
+export function requireHumanConfirmation(ws: string, prose = readProse(ws)): void {
+  if (typeof prose.confirmedBy !== 'string' || !prose.confirmedBy.trim()) {
+    throw new Error('finishing a headless review requires the human reviewer’s identity (confirmedBy)')
+  }
+  if (typeof prose.humanResults !== 'string' || !prose.humanResults.trim()) {
+    throw new Error('finishing a headless review requires the human reviewer’s results (humanResults)')
+  }
 }
 
 const excerpt = (text: string) => text.trim().replace(/\s+/g, ' ')
@@ -187,10 +197,12 @@ export function main({ positionals, values }: Args): void {
       const { heading, origin, repository } = subject
       const title = heading.replace(/^# PR #\d+: /, '')
       const prose = readProse(ws)
-      if (run.mode === 'headless' && values.final &&
-          (process.env.REVIEWKIT_HEADLESS_RUN === id || !prose.confirmedBy?.trim() ||
-            !stagesOf(db, id).some((stage) => stage.stage === 'report' && stage.state === 'done'))) {
-        throw new Error('finishing a headless review requires a completed Phase A and a human reviewer (confirmedBy)')
+      if (run.mode === 'headless' && values.final) {
+        if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
+            !stagesOf(db, id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
+          throw new Error('finishing a headless review requires a published Phase A draft')
+        }
+        requireHumanConfirmation(ws, prose)
       }
       const findings = findingsOf(db, id)
       const explainFile = join(ws, 'explain.md')
