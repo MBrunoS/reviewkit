@@ -67,6 +67,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), `sourceModels` for the models that raised the claim, and `removedBehaviour`: the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap (Fewer situations or Dropped, not explained) the finding covers |
 | `usage` | Optional last line from `reviewkit usage --line` |
 | `confirmedBy`, `models`, `provenance` | Optional structured attribution for the export |
+| `humanResults` | The reviewer's observations as text. Finishing a headless draft requires this field and `confirmedBy`. The coordinator uses the observations when updating the findings and report prose. |
 | `trivial` | For the trivial fast path, the single `Trivial: …` line instead of the regular report prose |
 
 `reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Phase B updates the findings and prose, then reruns the renderer with `--final`. Both files survive trim. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.

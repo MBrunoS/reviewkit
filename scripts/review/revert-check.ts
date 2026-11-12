@@ -46,6 +46,7 @@ import { classifyPath, isVitestFile, vitestConfigFor } from './paths'
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
+  if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error('headless Phase A does not execute PR code')
   // ── args ────────────────────────────────────────────────────────────────────
   const flag = (name: 'base' | 'head' | 'database-url') => {
     const v = values[name]
@@ -69,7 +70,12 @@ export function main({ positionals, values }: Args): void {
     process.exit(2)
   }
   if (id) {
-    const { run } = openRun(id)
+    const { db, run } = openRun(id)
+    db.close()
+    if (run.mode === 'headless') {
+      console.error('reviewkit revert-check: headless Phase A does not execute PR code')
+      process.exit(1)
+    }
     outDir = join(run.root, run.workspace)
     const metaPath = join(outDir, 'meta.json')
     if (!existsSync(metaPath)) {
