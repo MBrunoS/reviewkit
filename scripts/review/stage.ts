@@ -21,7 +21,7 @@ import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
 import { requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
-import { dbPath, openDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
+import { openRepoDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
 import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
@@ -65,7 +65,7 @@ export function main({ positionals, values }: Args): void {
   let after = run
   for (const stage of stages) {
     try {
-      after = stageStep(db, id, action as StageAction, stage, reason, {
+      after = stageStep(db, run.key, action as StageAction, stage, reason, {
         model: model?.trim(),
         beforeDone(current) {
           if (stage !== 'report' && stage !== 'finish') return
@@ -90,7 +90,7 @@ export function main({ positionals, values }: Args): void {
   if (action === 'done' && OUTPUT[stages[0]] && stages[0] !== 'report') recordArtifacts(db, run, [OUTPUT[stages[0]]!])
   if (action === 'done' && stages[0] === 'finish') recordArtifacts(db, run, Object.values(OUTPUT).filter((file) => file !== 'report.md'))
 
-  const next = nextStages(after.state, stagesOf(db, id))
+  const next = nextStages(after.state, stagesOf(db, run.key))
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
   const what = action === 'begin' ? `${stages[0]} stage` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
   console.log(`PR #${run.pr}: ${what} (run ${id}; ${then})`)
@@ -101,7 +101,7 @@ const AFTER_WORD: Record<StageAction, string> = { begin: 'begun', done: 'done', 
 export function next({ positionals, values }: Args): void {
   if (positionals.length !== 1) usageError('usage: reviewkit next <run> [--json]')
   const { db, run } = openRun(positionals[0])
-  const result = nextStages(run.state, stagesOf(db, run.id))
+  const result = nextStages(run.state, stagesOf(db, run.key))
   if (values.json) {
     console.log(JSON.stringify({ run: run.id, state: run.state, ...result }, null, 2))
     return
@@ -117,12 +117,12 @@ export function status({ positionals, values }: Args): void {
   const target = positionals[0]
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError('usage: reviewkit status <pr|run> [--json]')
   const root = repoRoot()
-  const db = openDb(dbPath(root))
+  const { db, repo } = openRepoDb(root)
   const pr = parseRunId(target)?.pr ?? Number(target)
-  const all = runsOf(db, pr)
+  const all = runsOf(db, repo, pr)
   const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all
   const rows = runs.map((run) => {
-    const stages = stagesOf(db, run.id)
+    const stages = stagesOf(db, run.key)
     const newest = all[0].id === run.id
     return {
       run: run.id,

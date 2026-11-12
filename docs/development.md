@@ -21,14 +21,14 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/check-config.test.ts` | Config validation and classification warnings |
 | `tests/unit/review/settings.test.ts` | Settings location, merging, and which stages run |
 | `tests/unit/review/cleanup.test.ts` | Cleanup selection, trimming, stopping a local app, and leftover worktrees |
-| `tests/unit/review/cli.test.ts` | The committed bundle, in a temp repository: one command at a time, flags refused the same way, a run moved through its stages, an earlier run's folder left untouched, `cleanup` and `purge` deleting the records, and `purge` leaving other repos' temp worktrees alone. Each test gets its own `TMPDIR` |
+| `tests/unit/review/cli.test.ts` | The committed bundle, in a temp repository: one command at a time, flags refused the same way, a run moved through its stages, an earlier run's folder left untouched, `cleanup` deleting a PR's records, `purge` keeping finished runs and other repos' records, and `purge` leaving other repos' temp worktrees alone. Each test gets its own `TMPDIR` |
 | `tests/unit/review/runs.test.ts` | Every allowed and refused stage step, the next stages, run ids, the stages skipped up front |
 | `tests/unit/review/state.test.ts` | The database: runs and their numbering, joining an active run, replacing one, two connections and three racing processes on one file, usage history, deletion |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
 The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and vitest config overrides.
 
-**Never test against the real home folder, or this checkout's `.git`.** Tests that touch the state database set `REVIEWKIT_STATE_DB` to a temp file. Anything that installs points every target at a temp folder, through the variables in `architecture.md`, "Installer". A test command once pointed the installer at the real folders instead.
+**Never test against the real home folder, or this checkout's `.git`.** Tests that touch the state database set `REVIEWKIT_STATE_DB` to a temp file, and run in temp repositories: opening the database imports and renames the clone's old `<git common dir>/reviewkit/state.db`. Anything that installs points every target at a temp folder, through the variables in `architecture.md`, "Installer". A test command once pointed the installer at the real folders instead.
 
 **Scripts that need a repository** (`run start`, `revert-check`, `check-config`) are checked by running them on a real repository, and cleaning up afterwards with `reviewkit cleanup <N>`. Use an open PR: in a repository that merges with merge commits, a merged PR's head is already in the base, so its diff is empty.
 

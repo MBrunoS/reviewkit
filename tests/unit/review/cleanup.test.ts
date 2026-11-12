@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
-import { openDb, runsOf, startRun } from '../../../scripts/review/state'
+import { openRepoDb, runsOf, startRun } from '../../../scripts/review/state'
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }))
 
@@ -16,6 +16,11 @@ beforeEach(() => {
   vi.mocked(execFileSync).mockReset().mockReturnValue('')
   vi.mocked(spawnSync).mockReset().mockReturnValue({ status: 0, stdout: '', stderr: '' } as ReturnType<typeof spawnSync>)
 })
+
+/** Git calls other than the read-only ones that identify the repo when the database opens. */
+const gitWrites = () => vi.mocked(execFileSync).mock.calls
+  .map(([, args]) => args ?? [])
+  .filter((args) => !['remote', 'rev-list', 'rev-parse'].includes(String(args[0])))
 
 afterEach(() => {
   delete process.env.REVIEWKIT_STATE_DB
@@ -76,9 +81,9 @@ describe('trimRun', () => {
   // A run of PR 999999 in a temp checkout, with its folder and database record.
   function setup(files: string[], opts: { issues?: Record<string, string>; pr?: number } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'review-trim-'))
-    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    const { db, repo } = openRepoDb(root)
     const result = startRun(db, {
-      pr: opts.pr ?? 999999, root, base: 'base', mergeBase: 'base', head: 'head', level: 'standard', incremental: false, previous: null, skip: {},
+      repo, pr: opts.pr ?? 999999, root, base: 'base', mergeBase: 'base', head: 'head', level: 'standard', incremental: false, previous: null, skip: {},
     })
     if (!('started' in result)) throw new Error('expected a new run')
     const run = result.started
@@ -87,7 +92,7 @@ describe('trimRun', () => {
     for (const f of files) writeFileSync(join(ws, f), 'x')
     for (const [name, body] of Object.entries(opts.issues ?? {})) writeFileSync(join(ws, 'issues', name), body)
     if (!opts.issues) rmSync(join(ws, 'issues'), { recursive: true })
-    return { root, ws, run, db }
+    return { root, ws, run, db, repo }
   }
 
   it('keeps the plan and explanation for the next --since-last run', () => {
@@ -117,7 +122,7 @@ describe('trimRun', () => {
       expect(() => trimRun(root, run.id, () => {})).toThrow('no report.md')
       expect(() => trimRun(root, run.id, () => {}, { keepAudit: true })).toThrow('no report.md or audit.md')
       expect(readdirSync(ws)).toEqual(['plan.md'])
-      expect(execFileSync).not.toHaveBeenCalled()
+      expect(gitWrites()).toEqual([])
       expect(() => trimRun(root, '999999-9', () => {})).toThrow('no run 999999-9')
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -141,9 +146,9 @@ describe('trimRun', () => {
   })
 
   it("keeps the PR's ref while another run of the PR is still active", () => {
-    const { root, run, db } = setup(['report.md'])
+    const { root, run, db, repo } = setup(['report.md'])
     try {
-      startRun(db, { pr: 999999, root, base: 'base', mergeBase: 'base', head: 'newer', level: 'standard', incremental: false, previous: null, skip: {} })
+      startRun(db, { repo, pr: 999999, root, base: 'base', mergeBase: 'base', head: 'newer', level: 'standard', incremental: false, previous: null, skip: {} })
       vi.mocked(execFileSync).mockImplementation((_, args) => (args?.[0] === 'for-each-ref' ? 'refs/review/pr-999999\n' : ''))
       trimRun(root, run.id, () => {})
       expect(vi.mocked(execFileSync).mock.calls.some(([, args]) => args?.[0] === 'update-ref')).toBe(false)
@@ -157,7 +162,7 @@ describe('trimRun', () => {
     try {
       trimRun(root, run.id, () => {}, { dryRun: true })
       expect(readdirSync(ws).sort()).toEqual(['plan.md', 'report.md'])
-      expect(execFileSync).not.toHaveBeenCalled()
+      expect(gitWrites()).toEqual([])
       expect(spawnSync).not.toHaveBeenCalled()
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -187,9 +192,9 @@ describe('trimRun', () => {
   })
 
   it("leaves an earlier run's folder alone", () => {
-    const { root, run, db } = setup(['report.md', 'plan.md'])
+    const { root, run, db, repo } = setup(['report.md', 'plan.md'])
     try {
-      const later = startRun(db, { pr: 999999, root, base: 'base', mergeBase: 'base', head: 'newer', level: 'standard', incremental: false, previous: null, skip: {} })
+      const later = startRun(db, { repo, pr: 999999, root, base: 'base', mergeBase: 'base', head: 'newer', level: 'standard', incremental: false, previous: null, skip: {} })
       if (!('started' in later)) throw new Error('expected a new run')
       const laterWs = join(root, later.started.workspace)
       mkdirSync(laterWs, { recursive: true })
@@ -256,18 +261,18 @@ describe('removePr', () => {
   it("deletes the PR's runs from the database with its folder, and keeps other PRs' runs", () => {
     const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
     try {
-      const db = openDb(process.env.REVIEWKIT_STATE_DB!)
-      const run = (pr: number) => startRun(db, { pr, root, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
+      const { db, repo } = openRepoDb(root)
+      const run = (pr: number) => startRun(db, { repo, pr, root, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
       run(999999)
       run(999998)
       mkdirSync(join(root, '.review', 'pr-999999', 'runs', '1'), { recursive: true })
       expect(removePr(root, 999999, () => {})).toBe(true)
       expect(readdirSync(join(root, '.review'))).toEqual([])
-      expect(runsOf(db, 999999)).toEqual([])
-      expect(runsOf(db, 999998)).toHaveLength(1)
+      expect(runsOf(db, repo, 999999)).toEqual([])
+      expect(runsOf(db, repo, 999998)).toHaveLength(1)
       // a PR known only to the database is still removed
       expect(removePr(root, 999998, () => {})).toBe(true)
-      expect(runsOf(db, 999998)).toEqual([])
+      expect(runsOf(db, repo, 999998)).toEqual([])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

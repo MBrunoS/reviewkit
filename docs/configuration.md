@@ -27,6 +27,7 @@ All three are optional.
 Plan, explain, audit and the report always run: the report needs the explanation, and the audit needs the plan.
 
 - **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
+- **Review records are elsewhere:** runs, findings and usage live in a database in the data folder, `$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`, so syncing your config folder doesn't carry them. See `architecture.md`, "The database".
 - **Changing it:** use `review settings` conversationally, edit the file, or pipe a patch into `reviewkit settings set --json`. Unspecified values are preserved and malformed values are refused before writing. A manual installer re-run keeps your hand edits.
 - **Models:** Each host has `explain`, `explainDeep`, `nearby` and `verify` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. ReviewKit can select another configured model to cover more claims independently. `inherit` uses the current session model for explain and nearby. Quick and small Deep reviews run explanation inline and can still use a verifier.
 

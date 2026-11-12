@@ -46,7 +46,7 @@ import { repoRoot } from './run-context'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings } from './settings'
-import { abandonRun, dbPath, hashArtifacts, lastFinished, openDb, recordArtifactHashes, recordArtifacts, reviewOfHead, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
+import { abandonRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
@@ -63,9 +63,9 @@ export function main({ positionals, values }: Args): void {
     usageError('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace]')
   }
   const root = repoRoot()
-  const db = openDb(dbPath(root))
+  const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, root, pr, { quick, deep, sinceLast, replace })
+    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace })
     if (!('active' in result)) return
     const { active } = result
     if (active.headlessLeaseUntil !== undefined) {
@@ -97,7 +97,7 @@ interface StartOptions {
 
 export class HeadChanged extends Error {}
 
-export function startReview(db: Db, root: string, pr: string, options: StartOptions): StartResult | { unchanged: Run } {
+export function startReview(db: Db, repo: number, root: string, pr: string, options: StartOptions): StartResult | { unchanged: Run } {
   const { quick, deep, sinceLast, replace, headless, expectedHead } = options
   const log = headless ? console.error : console.log
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } : process.env
@@ -136,7 +136,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
     throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`)
   }
   if (headless) {
-    const existing = reviewOfHead(db, Number(pr), view.headRefOid)
+    const existing = reviewOfHead(db, repo, Number(pr), view.headRefOid)
     if (existing) return existing
     options.beforeNewRun?.()
   }
@@ -169,7 +169,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   const mergeBase = sh('git', ['merge-base', `origin/${baseBranch}`, head])
   // --since-last builds on the PR's newest finished run, if the PR still has the
   // same merge base and that run's head is in this one's history.
-  const last = sinceLast ? lastFinished(db, Number(pr)) : undefined
+  const last = sinceLast ? lastFinished(db, repo, Number(pr)) : undefined
   const previous = last && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : undefined
   const incremental = previous !== undefined
   if (sinceLast && !incremental) {
@@ -218,7 +218,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   const patterns = risk.patterns
   const depth = chooseDepth(places, routedPaths, patterns, quick ? 'quick' : deep ? 'deep' : undefined)
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
-  const history = usageHistory(db)
+  const history = usageHistory(db, repo)
   const explainInline = inlineExplanation(depth.level, diffBytes)
   const estimate = estimateInput(depth.level, diffBytes, history)
   const quickEstimate = estimateInput('quick', diffBytes, history)
@@ -273,7 +273,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   }
 
   const start: StartRun = {
-    pr: Number(pr), root, base, mergeBase, head, level: depth.level, incremental,
+    repo, pr: Number(pr), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
     previous: previous?.id ?? null, scope: scope ?? null, skip,
   }
@@ -303,7 +303,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
         if (hashes) recordArtifactHashes(db, run, hashes)
         recordArtifacts(db, run, hashes ? ['meta.json'] : [...files, 'meta.json'])
       } catch (error) {
-        abandonRun(db, run.id)
+        abandonRun(db, run.key)
         throw error
       }
       return result
@@ -455,7 +455,7 @@ export function startReview(db: Db, root: string, pr: string, options: StartOpti
   const started = startWorkspace()
   if (!('started' in started)) return started
   const run = started.started
-  const skipped = stagesOf(db, run.id).filter((st) => st.state === 'skipped')
+  const skipped = stagesOf(db, run.key).filter((st) => st.state === 'skipped')
   const lines = (k: PathKind) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0)
   log(
     `PR #${pr} → run ${run.id}, workspace ${run.workspace}\n` +

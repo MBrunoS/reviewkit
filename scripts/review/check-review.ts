@@ -148,7 +148,7 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     }
   }
   const ws = join(run.root, run.workspace)
-  const artifacts = new Map(artifactsOf(db, run.id).map(({ path, sha256 }) => [path, sha256]))
+  const artifacts = new Map(artifactsOf(db, run.key).map(({ path, sha256 }) => [path, sha256]))
   for (const file of ['report.md', 'review.json']) {
     try {
       if (artifacts.get(file) === sha256(join(ws, file))) continue
@@ -165,7 +165,7 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     problems.push('scope finding differs from the recorded run')
   }
   const savedFindings = review.findings.filter((f) => 'path' in f)
-  const current = findingsOf(db, run.id)
+  const current = findingsOf(db, run.key)
   if (current.length !== savedFindings.length || current.some((row, i) => {
     const saved = savedFindings[i]
     return Object.entries(row).some(([key, value]) => (key === 'evidence' ? saved.evidence.text : saved[key as keyof typeof saved]) !== value)
@@ -176,7 +176,7 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
 export function hasStructuredReview(db: Db, run: Run): boolean {
   const ws = join(run.root, run.workspace)
   return ['report-prose.json', 'review.json'].some((file) => existsSync(join(ws, file))) ||
-    artifactsOf(db, run.id).some(({ path }) => path === 'review.json' || path === 'report-prose.json')
+    artifactsOf(db, run.key).some(({ path }) => path === 'review.json' || path === 'report-prose.json')
 }
 
 export function checkRunReview(db: Db, run: Run, final = false): string[] {

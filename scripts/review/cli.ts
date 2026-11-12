@@ -93,9 +93,9 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./cleanup'),
   },
   purge: {
-    usage: 'purge [--dry-run]',
-    summary: 'remove everything the tool ever created',
-    options: { 'dry-run': flag },
+    usage: 'purge [--history] [--dry-run]',
+    summary: "remove this repo's review files and unfinished runs; --history also finished runs",
+    options: { history: flag, 'dry-run': flag },
     load: () => import('./purge'),
   },
   setup: {
