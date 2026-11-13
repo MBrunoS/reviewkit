@@ -18,7 +18,7 @@ Run commands in the repository under review. For each `reviewkit` command below,
 - `init`: read and follow `<root>/skills/review-init/SKILL.md`, passing the resolved `<cli>` and `<root>` explicitly.
 - `settings`: show `reviewkit settings` with minimal narration. For requested changes, pipe a JSON patch into `reviewkit settings set --json`, then show the result. Models live in settings, never in agent files.
 - `cost <pr|run>`: run `reviewkit usage <pr|run>` and show its output.
-- `clean`: run `reviewkit cleanup` with the requested PR numbers or `--all`/`--dry-run`. Use `purge` only when the user explicitly requests a complete purge. With no target, show the CLI's usage.
+- `clean`: run `reviewkit cleanup` with the requested PR numbers or `--all`/`--dry-run`. Use `purge` only when the user explicitly asks for it; it keeps finished reviews as history. Add `--history` only when they ask to remove those too. With no target, show the CLI's usage.
 
 ## Review or resume
 

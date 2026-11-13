@@ -6,8 +6,9 @@ import { validateReviewArtifacts, type Review } from './check-review'
 import { COMMANDS, toolRoot } from './cli'
 import { repoRoot } from './run-context'
 import { HeadChanged, startReview } from './run-start'
+import { dbPath } from './repo'
 import type { Host } from './settings'
-import { dbPath, enqueueReviews, HEADLESS_HEARTBEAT_MS, openDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, stagesOf, transaction, type Db, type Run } from './state'
+import { enqueueReviews, HEADLESS_HEARTBEAT_MS, openRepoDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, stagesOf, transaction, type Db, type Run } from './state'
 
 interface Options {
   host: Host
@@ -68,6 +69,8 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
     '--settings', JSON.stringify({ permissions: { allow } }),
     '--', prompt,
   ] : [
+    // The agent records stages through the CLI, so it needs to write the database, and with it every
+    // repo's rows: SQLite can't grant one repo's rows. The folder holds nothing but the database.
     '-a', 'never', 'exec', '--sandbox', 'workspace-write', '--add-dir', realpathSync(dirname(database)),
     '-c', 'sandbox_workspace_write.network_access=false',
     '-c', 'shell_environment_policy.exclude=["*API_KEY","*TOKEN*","*SECRET*","*PASSWORD*","SSH_AUTH_SOCK"]',
@@ -112,8 +115,8 @@ interface HeadlessResult {
   mode?: Review['mode']
 }
 
-async function reviewHead(db: Db, root: string, database: string, pr: string, options: Options, signal: AbortSignal, selection: { expectedHead?: string; watch?: boolean }): Promise<HeadlessResult | undefined> {
-  const result = startReview(db, root, pr, {
+async function reviewHead(db: Db, repo: number, root: string, database: string, pr: string, options: Options, signal: AbortSignal, selection: { expectedHead?: string; watch?: boolean }): Promise<HeadlessResult | undefined> {
+  const result = startReview(db, repo, root, pr, {
     ...options, headless: true, expectedHead: selection.expectedHead,
     beforeNewRun: selection.watch ? undefined : () => requireHost(options.host),
   })
@@ -142,17 +145,17 @@ async function reviewHead(db: Db, root: string, database: string, pr: string, op
   const lostClaim = new AbortController()
   const heartbeat = setInterval(() => {
     try {
-      if (!renewHeadlessLease(db, started.id)) lostClaim.abort()
+      if (!renewHeadlessLease(db, started.key)) lostClaim.abort()
     } catch (error) {
       console.error(`run ${started.id}: could not renew the headless claim: ${(error as Error).message}`)
       lostClaim.abort()
     }
   }, HEADLESS_HEARTBEAT_MS)
   try {
-    if (!renewHeadlessLease(db, started.id)) throw new Error(`run ${started.id} lost its headless claim`)
+    if (!renewHeadlessLease(db, started.key)) throw new Error(`run ${started.id} lost its headless claim`)
     const error = await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]))
-    const artifacts = publishHeadlessReview(db, started.id, (run) => {
-      if (!stagesOf(db, run.id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
+    const artifacts = publishHeadlessReview(db, started.key, (run) => {
+      if (!stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
         throw new Error(`run ${run.id} ended without completing the report${error ? `: ${error}` : ''}`)
       }
       const output = validateReviewArtifacts(db, run)
@@ -163,20 +166,21 @@ async function reviewHead(db: Db, root: string, database: string, pr: string, op
     return artifacts
   } finally {
     clearInterval(heartbeat)
-    releaseHeadlessClaim(db, started.id)
+    releaseHeadlessClaim(db, started.key)
   }
 }
 
-async function inRepository(work: (db: Db, root: string, database: string, signal: AbortSignal) => Promise<void>) {
+async function inRepository(work: (db: Db, repo: number, root: string, database: string, signal: AbortSignal) => Promise<void>) {
   const root = repoRoot()
-  const database = resolve(dbPath(root))
-  const db = openDb(database)
+  // Agents it launches write to the same database.
+  const database = resolve(dbPath())
+  const { db, repo } = openRepoDb(root)
   const controller = new AbortController()
   const stop = () => controller.abort()
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
   try {
-    await work(db, root, database, controller.signal)
+    await work(db, repo, root, database, controller.signal)
   } finally {
     process.off('SIGINT', stop)
     process.off('SIGTERM', stop)
@@ -192,8 +196,8 @@ export async function main({ positionals, values }: Args): Promise<void> {
     usageError(`usage: reviewkit ${COMMANDS.review.usage}`)
   }
   const options = optionsOf(values)
-  await inRepository(async (db, root, database, signal) => {
-    const result = await reviewHead(db, root, database, pr, options, signal, { expectedHead })
+  await inRepository(async (db, repo, root, database, signal) => {
+    const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead })
     if (!result) return
     const description = result.phase === 'final' ? 'final review' : result.phase === 'draft' ? `${result.mode} draft` : 'review'
     const message = result.status === 'created' ? `PR #${pr} (run ${result.run})`
@@ -215,7 +219,7 @@ export async function watch({ positionals, values }: Args): Promise<void> {
   if (positionals.length || (!label && !author)) usageError(`usage: reviewkit ${COMMANDS.watch.usage} (select at least one filter)`)
   const options = optionsOf(values)
   requireHost(options.host)
-  await inRepository(async (db, root, database, signal) => {
+  await inRepository(async (db, repo, root, database, signal) => {
     const pages = JSON.parse(execFileSync('gh', [
       'api', '--paginate', '--slurp', 'repos/{owner}/{repo}/pulls?state=open&per_page=100',
     ], {
@@ -225,11 +229,11 @@ export async function watch({ positionals, values }: Args): Promise<void> {
     const open = pages.flat().filter((pr) => Number.isSafeInteger(pr.number) && pr.number > 0 && isHead(pr.head.sha))
     const toHead = (pr: OpenPr) => ({ pr: pr.number, head: pr.head.sha })
     const matches = open.filter((pr) => pr.user?.login.toLowerCase() === author || pr.labels.some(({ name }) => name.toLowerCase() === label))
-    const queue = enqueueReviews(db, open.map(toHead), matches.map(toHead))
+    const queue = enqueueReviews(db, repo, open.map(toHead), matches.map(toHead))
     for (const { pr, head } of queue) {
       signal.throwIfAborted()
       try {
-        const result = await reviewHead(db, root, database, String(pr), options, signal, { expectedHead: head, watch: true })
+        const result = await reviewHead(db, repo, root, database, String(pr), options, signal, { expectedHead: head, watch: true })
         if (result?.report) console.log(`PR #${pr}: ${result.report}`)
       } catch (error) {
         console.error(`reviewkit watch: PR #${pr}: ${(error as Error).message}`)

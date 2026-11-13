@@ -94,9 +94,9 @@ export function spec({ positionals, values }: Args): void {
   if (values.reason) usageError('--reason is only for stage skip')
   const host = values.host
   if (host !== 'claude' && host !== 'codex') usageError('--host is required and must be claude or codex')
-  const { db, run } = openRun(id)
+  const { db, repo, run } = openRun(id)
   try {
-    const stages = stagesOf(db, id)
+    const stages = stagesOf(db, run.key)
     const why = refusal(run.state, stages, 'begin', name)
     if (why) throw new Error(`reviewkit stage spec refused: ${why}`)
     const metaPath = join(run.root, run.workspace, 'meta.json')
@@ -105,7 +105,7 @@ export function spec({ positionals, values }: Args): void {
     if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Error('run metadata has no valid diffBytes')
     const intentPath = join(run.root, run.workspace, 'intent.md')
     const trivialCandidate = meta.trivialTicked === true && existsSync(intentPath) && !readFileSync(intentPath, 'utf8').includes('Marked trivial, but touches runtime code')
-    const previous = run.previous ? getRun(db, run.previous) : undefined
+    const previous = run.previous ? getRun(db, repo, run.previous) : undefined
     const workspace = join(run.root, run.workspace)
     const noNearbyLeads = name === 'nearby'
       && emptyLeadSection(join(workspace, 'plan.md'), 'Noticed nearby (not this PR)')

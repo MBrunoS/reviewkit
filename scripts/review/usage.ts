@@ -42,7 +42,7 @@ import { join } from 'node:path'
 import { readJson } from './json'
 import { usageError, type Args } from './args'
 import { parseRunId } from './runs'
-import { dbPath, getRun, openDb, recordUsage, runsOf, usageHistory, usageOf, type Run } from './state'
+import { getRun, openRepoDb, recordUsage, runsOf, usageHistory, usageOf, type Run } from './state'
 import { compareToUsual, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
 
 export interface Tokens {
@@ -590,10 +590,10 @@ export function main({ positionals, values }: Args): void {
     usageError('usage: reviewkit usage <run|pr> [--line | --json] [--record]')
   }
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
-  const db = openDb(dbPath(root))
+  const { db, repo } = openRepoDb(root)
   const pr = parseRunId(target)?.pr ?? Number(target)
   // A PR number means its newest run. Without a recorded run, the logs alone still answer.
-  const run: Run | undefined = parseRunId(target) ? getRun(db, target) : runsOf(db, pr)[0]
+  const run: Run | undefined = parseRunId(target) ? getRun(db, repo, target) : runsOf(db, repo, pr)[0]
   if (parseRunId(target) && !run) {
     console.error(`reviewkit usage: no run ${target} in this repository`)
     process.exit(1)
@@ -620,12 +620,12 @@ export function main({ positionals, values }: Args): void {
     : undefined
   // An incremental run's cost says nothing about a full review of its size, so it isn't kept for estimates.
   if (values.record && run && !run.incremental && workspace?.depth && workspace.diffBytes !== undefined) {
-    recordUsage(db, run.id, { level: workspace.depth.level, diffBytes: workspace.diffBytes, inputTokens: inputOf(summary.total.tokens) })
+    recordUsage(db, run.key, { level: workspace.depth.level, diffBytes: workspace.diffBytes, inputTokens: inputOf(summary.total.tokens) })
   }
-  const own = run ? usageOf(db, run.id) : undefined
+  const own = run ? usageOf(db, run.key) : undefined
   const level = workspace?.depth?.level ?? own?.level
   const diffBytes = workspace?.diffBytes ?? own?.diffBytes
-  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(db, pr), estimate: workspace?.estimate } : undefined
+  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: workspace?.estimate } : undefined
   if (values.json) console.log(JSON.stringify(summary, null, 2))
   else if (values.line) console.log(formatLine(summary, comparison))
   else console.log(formatTable(summary, comparison))

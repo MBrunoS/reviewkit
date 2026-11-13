@@ -178,10 +178,10 @@ export function main({ positionals, values }: Args): void {
     usageError('usage: reviewkit report <run> [--final|--verification-input --host claude|codex]')
   }
   const [id] = positionals
-  const { db } = openRun(id)
+  const { db, repo } = openRun(id)
   try {
     const message = transaction(db, () => {
-      const run = getRun(db, id)!
+      const run = getRun(db, repo, id)!
       if (run.state !== 'active') throw new Error(`run ${id} is ${run.state}`)
       const ws = join(run.root, run.workspace)
       const intentFile = join(ws, 'intent.md')
@@ -199,12 +199,12 @@ export function main({ positionals, values }: Args): void {
       const prose = readProse(ws)
       if (run.mode === 'headless' && values.final) {
         if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
-            !stagesOf(db, id).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
+            !stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
           throw new Error('finishing a headless review requires a published Phase A draft')
         }
         requireHumanConfirmation(ws, prose)
       }
-      const findings = findingsOf(db, id)
+      const findings = findingsOf(db, run.key)
       const explainFile = join(ws, 'explain.md')
       const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
       const removals = removedBehaviourVerdicts(explain ?? '')
@@ -280,7 +280,7 @@ export function main({ positionals, values }: Args): void {
       const problems = reviewProblems(review)
       if (problems.length) throw new Error(problems.join('\n'))
       checkCitations(run.root, run.head, findings)
-      const skipped = stagesOf(db, id).filter((s) => s.state === 'skipped')
+      const skipped = stagesOf(db, run.key).filter((s) => s.state === 'skipped')
       const stageNotes = [
         run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',

@@ -51,7 +51,7 @@ function parseFinding(input: unknown): FindingInput {
   return { category: category as FindingInput['category'], risk: risk as FindingInput['risk'], path, startLine, endLine, quote, rule, evidence }
 }
 
-export function findingsOf(db: Db, run: string): Finding[] {
+export function findingsOf(db: Db, run: number): Finding[] {
   return db.prepare(
     `SELECT finding_id AS findingId, category, risk, path, start_line AS startLine, end_line AS endLine, quote, rule, evidence
      FROM findings WHERE run = ? ORDER BY rowid`,
@@ -61,19 +61,19 @@ export function findingsOf(db: Db, run: string): Finding[] {
 const sameCode = (a: FindingInput, b: FindingInput) => a.path === b.path && a.rule === b.rule && a.quote === b.quote
 const sameRange = (a: FindingInput, b: FindingInput) => a.startLine === b.startLine && a.endLine === b.endLine
 
-export function addFinding(db: Db, id: string, input: FindingInput): Finding {
+export function addFinding(db: Db, repo: number, id: string, input: FindingInput): Finding {
   return transaction(db, () => {
-    const run = getRun(db, id)
+    const run = getRun(db, repo, id)
     if (!run || run.state !== 'active') throw new Refused(`run ${id} is ${run?.state ?? 'missing'}; findings require an active run`)
-    const current = findingsOf(db, id)
+    const current = findingsOf(db, run.key)
     const retry = current.find((f) =>
       sameCode(f, input) && sameRange(f, input) && f.category === input.category && f.risk === input.risk && f.evidence === input.evidence,
     )
     if (retry) return retry
 
-    const baseline = run.incremental && run.previous ? getRun(db, run.previous) : undefined
+    const baseline = run.incremental && run.previous ? getRun(db, repo, run.previous) : undefined
     const candidates = baseline?.state === 'finished' && baseline.pr === run.pr && baseline.seq < run.seq
-      ? findingsOf(db, baseline.id).filter((f) => sameCode(f, input))
+      ? findingsOf(db, baseline.key).filter((f) => sameCode(f, input))
       : []
     const exact = candidates.filter((f) => sameRange(f, input))
     // A repeated excerpt is ambiguous unless exactly one candidate has the same range.
@@ -81,22 +81,22 @@ export function addFinding(db: Db, id: string, input: FindingInput): Finding {
     const findingId = match && !current.some((f) => f.findingId === match.findingId) ? match.findingId : randomUUID()
     db.prepare(
       'INSERT INTO findings (run, finding_id, category, risk, path, start_line, end_line, quote, rule, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(id, findingId, input.category, input.risk, input.path, input.startLine, input.endLine, input.quote, input.rule, input.evidence)
+    ).run(run.key, findingId, input.category, input.risk, input.path, input.startLine, input.endLine, input.quote, input.rule, input.evidence)
     return { findingId, ...input }
   })
 }
 
-function reviseFinding(db: Db, run: string, id: string, input?: FindingInput): Finding | undefined {
+function reviseFinding(db: Db, repo: number, run: string, id: string, input?: FindingInput): Finding | undefined {
   return transaction(db, () => {
-    const current = getRun(db, run)
+    const current = getRun(db, repo, run)
     if (current?.state !== 'active') throw new Refused(`run ${run} is ${current?.state ?? 'missing'}; findings require an active run`)
     if (!input) {
-      db.prepare('DELETE FROM findings WHERE run = ? AND finding_id = ?').run(run, id)
+      db.prepare('DELETE FROM findings WHERE run = ? AND finding_id = ?').run(current.key, id)
       return
     }
     const { changes } = db.prepare(
       'UPDATE findings SET category = ?, risk = ?, path = ?, start_line = ?, end_line = ?, quote = ?, rule = ?, evidence = ? WHERE run = ? AND finding_id = ?',
-    ).run(input.category, input.risk, input.path, input.startLine, input.endLine, input.quote, input.rule, input.evidence, run, id)
+    ).run(input.category, input.risk, input.path, input.startLine, input.endLine, input.quote, input.rule, input.evidence, current.key, id)
     if (!changes) throw new Refused(`no finding ${id} in run ${run}`)
     return { findingId: id, ...input }
   })
@@ -119,9 +119,9 @@ export function main({ positionals, values }: Args): void {
     }
   }
 
-  const { db } = openRun(run)
+  const { db, repo } = openRun(run)
   try {
-    const saved = add ? addFinding(db, run, input!) : reviseFinding(db, run, id, input)
+    const saved = add ? addFinding(db, repo, run, input!) : reviseFinding(db, repo, run, id, input)
     if (saved) console.log(JSON.stringify(saved))
   } catch (error) {
     if (!(error instanceof Refused)) throw error

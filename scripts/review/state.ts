@@ -1,7 +1,12 @@
 /**
  * ReviewKit's own records: review runs, their stages, findings, the files they wrote, and
- * what each review cost. One SQLite file per repository, shared by all its
- * worktrees: `<git common dir>/reviewkit/state.db`. Nothing tracked changes.
+ * what each review cost. One SQLite file per user, in the data folder
+ * (repo.ts), shared by every repository: each run belongs to a repo row, so
+ * PR numbers from different repos don't collide. Nothing tracked changes.
+ *
+ * Runs have an integer `key`; their `<pr>-<seq>` id is what people type, and
+ * is unique only within its repo. Stages, files, findings and usage reference
+ * the key, so only lookups by id or PR need the repo.
  *
  * Internal: the schema can change between versions. Only `review.json` (the
  * review spec, #1) is a contract for other tools.
@@ -10,12 +15,11 @@
  * that never touch it don't load it.
  */
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { validateReviewArtifacts } from './check-review'
 import type { UsageSample } from './depth'
+import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
 import {
   AFTER,
@@ -32,9 +36,20 @@ import {
 
 export type Db = DatabaseSync
 
-const MIGRATIONS: (string | ((db: Db) => void))[] = [`
+/**
+ * The whole schema. There are no migrations: bump SCHEMA_VERSION on any
+ * change, and a database from another version is refused, to be deleted.
+ */
+const SCHEMA = `
+CREATE TABLE repos (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE runs (
-  id TEXT PRIMARY KEY,
+  key INTEGER PRIMARY KEY,
+  repo INTEGER NOT NULL REFERENCES repos (id),
+  id TEXT NOT NULL,
   pr INTEGER NOT NULL,
   seq INTEGER NOT NULL,
   root TEXT NOT NULL,
@@ -47,33 +62,38 @@ CREATE TABLE runs (
   state TEXT NOT NULL,
   created_at TEXT NOT NULL,
   finished_at TEXT,
-  UNIQUE (pr, seq)
+  scope_json TEXT,
+  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'headless')),
+  headless_lease_until INTEGER,
+  UNIQUE (repo, id),
+  UNIQUE (repo, pr, seq)
 );
-CREATE UNIQUE INDEX one_active_run ON runs (pr, base, head) WHERE state = 'active';
+CREATE UNIQUE INDEX one_active_run ON runs (repo, pr, base, head) WHERE state = 'active';
+CREATE INDEX runs_pr_head ON runs (repo, pr, head);
 CREATE TABLE stages (
-  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
   stage TEXT NOT NULL,
   state TEXT NOT NULL,
   reason TEXT,
   started_at TEXT,
   ended_at TEXT,
+  model TEXT,
   PRIMARY KEY (run, stage)
 );
 CREATE TABLE artifacts (
-  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
   path TEXT NOT NULL,
   sha256 TEXT NOT NULL,
   PRIMARY KEY (run, path)
 );
 CREATE TABLE usage (
-  run TEXT PRIMARY KEY REFERENCES runs (id) ON DELETE CASCADE,
+  run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
   level TEXT NOT NULL,
   diff_bytes INTEGER NOT NULL,
   input_tokens INTEGER NOT NULL
 );
-`, `
 CREATE TABLE findings (
-  run TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
   finding_id TEXT NOT NULL,
   category TEXT NOT NULL,
   risk TEXT NOT NULL,
@@ -85,45 +105,24 @@ CREATE TABLE findings (
   evidence TEXT NOT NULL,
   PRIMARY KEY (run, finding_id)
 );
-`, `
-ALTER TABLE runs ADD COLUMN scope_json TEXT;
-`, `
-ALTER TABLE stages ADD COLUMN model TEXT;
-`, `
-ALTER TABLE runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'headless'));
-CREATE INDEX runs_pr_head ON runs (pr, head);
 CREATE TABLE review_queue (
+  repo INTEGER NOT NULL REFERENCES repos (id),
   pr INTEGER NOT NULL,
   head TEXT NOT NULL,
   completed INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (pr, head)
+  PRIMARY KEY (repo, pr, head)
 );
-INSERT OR IGNORE INTO review_queue (pr, head, completed)
-  SELECT r.pr, r.head, 1 FROM runs r JOIN stages s ON s.run = r.id
-  WHERE r.state <> 'abandoned' AND s.stage = 'report' AND s.state = 'done';
-`, `
-ALTER TABLE runs ADD COLUMN headless_lease_until INTEGER;
-CREATE TABLE run_sequences (pr INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
-INSERT INTO run_sequences (pr, seq) SELECT pr, MAX(seq) FROM runs GROUP BY pr;
--- Earlier headless launches could record completion before validating their artifacts.
-DELETE FROM review_queue AS q WHERE completed = 1
-  AND EXISTS (SELECT 1 FROM runs r WHERE r.pr = q.pr AND r.head = q.head AND r.mode = 'headless' AND r.state = 'active')
-  AND NOT EXISTS (
-    SELECT 1 FROM runs r JOIN stages s ON s.run = r.id
-    WHERE r.pr = q.pr AND r.head = q.head AND s.stage = 'report' AND s.state = 'done'
-      AND (r.state = 'finished' OR (r.state = 'active' AND r.mode = 'interactive'))
-  );
-UPDATE runs SET headless_lease_until = 0 WHERE mode = 'headless' AND state = 'active';
-`, recoverLegacyHeadlessReviews]
-const SCHEMA_VERSION = MIGRATIONS.length
+CREATE TABLE run_sequences (
+  repo INTEGER NOT NULL REFERENCES repos (id),
+  pr INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (repo, pr)
+);
+`
+/** Above every version a per-clone or migrated database ever had, so none of them is mistaken for this one. */
+export const SCHEMA_VERSION = 9
 
-/** The database for the repository at `root`. `REVIEWKIT_STATE_DB` overrides it, for tests. */
-export function dbPath(root: string): string {
-  if (process.env.REVIEWKIT_STATE_DB) return process.env.REVIEWKIT_STATE_DB
-  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()
-  return join(common, 'reviewkit', 'state.db')
-}
-
+/** Open the database at `path`, creating its tables if it's new. */
 export function openDb(path: string): Db {
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
   mkdirSync(dirname(path), { recursive: true })
@@ -133,26 +132,44 @@ export function openDb(path: string): Db {
     // A subagent and the coordinator write at the same time: wait for the lock instead of failing.
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;')
     enableWal(db)
-    const version = schemaVersion()
-    if (version > SCHEMA_VERSION) {
-      throw new Error(`${path} was written by a newer ReviewKit (schema ${version}); update ReviewKit`)
-    }
-    if (version < SCHEMA_VERSION) {
+    if (schemaVersion() === 0) {
       transaction(db, () => {
-        // Another process may have migrated it while we waited for the lock.
-        for (let v = schemaVersion(); v < SCHEMA_VERSION; v++) {
-          const migrate = MIGRATIONS[v]
-          if (typeof migrate === 'string') db.exec(migrate)
-          else migrate(db)
-          db.exec(`PRAGMA user_version = ${v + 1};`)
-        }
+        // Another process may have created it while we waited for the lock.
+        if (schemaVersion() !== 0) return
+        db.exec(SCHEMA)
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
+    }
+    const version = schemaVersion()
+    if (version !== SCHEMA_VERSION) {
+      throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. It isn't migrated: delete it (and its -wal and -shm files) to start over`)
     }
   } catch (error) {
     db.close()
     throw error
   }
   return db
+}
+
+/** The repo row for this key, created on first use. */
+export function ensureRepo(db: Db, key: string): number {
+  const find = () => (db.prepare('SELECT id FROM repos WHERE key = ?').get(key) as { id: number } | undefined)?.id
+  const found = find()
+  if (found !== undefined) return found
+  db.prepare('INSERT INTO repos (key, created_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING').run(key, now())
+  return find()!
+}
+
+/** Open the user's database for the repository at `root`, with its repo row. Every command opens it this way. */
+export function openRepoDb(root: string): { db: Db; repo: number } {
+  const key = repoKey(root)
+  const db = openDb(dbPath())
+  try {
+    return { db, repo: ensureRepo(db, key) }
+  } catch (error) {
+    db.close()
+    throw error
+  }
 }
 
 function enableWal(db: Db): void {
@@ -188,6 +205,10 @@ export function transaction<T>(db: Db, fn: () => T): T {
 const now = () => new Date().toISOString()
 
 export interface Run {
+  /** Internal: what stages, files, findings and usage reference. */
+  key: number
+  repo: number
+  /** `<pr>-<seq>`: what people type, unique within its repo. */
   id: string
   pr: number
   seq: number
@@ -212,6 +233,8 @@ export interface Run {
 }
 
 interface RunRow {
+  key: number
+  repo: number
   id: string
   pr: number
   seq: number
@@ -231,6 +254,8 @@ interface RunRow {
 }
 
 const toRun = (r: RunRow): Run => ({
+  key: r.key,
+  repo: r.repo,
   id: r.id,
   pr: r.pr,
   seq: r.seq,
@@ -250,18 +275,24 @@ const toRun = (r: RunRow): Run => ({
   workspace: workspaceOf(r.pr, r.seq),
 })
 
-export function getRun(db: Db, id: string): Run | undefined {
-  const row = db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as RunRow | undefined
+/** A run by the id people type, in this repo. */
+export function getRun(db: Db, repo: number, id: string): Run | undefined {
+  const row = db.prepare('SELECT * FROM runs WHERE repo = ? AND id = ?').get(repo, id) as RunRow | undefined
   return row && toRun(row)
 }
 
-/** A PR's runs, newest first. */
-export function runsOf(db: Db, pr: number): Run[] {
-  return (db.prepare('SELECT * FROM runs WHERE pr = ? ORDER BY seq DESC').all(pr) as unknown as RunRow[]).map(toRun)
+function runByKey(db: Db, key: number): Run | undefined {
+  const row = db.prepare('SELECT * FROM runs WHERE key = ?').get(key) as RunRow | undefined
+  return row && toRun(row)
 }
 
-export function stagesOf(db: Db, id: string): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null })[] {
-  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model FROM stages WHERE run = ?').all(id) as unknown as {
+/** A PR's runs in this repo, newest first. */
+export function runsOf(db: Db, repo: number, pr: number): Run[] {
+  return (db.prepare('SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC').all(repo, pr) as unknown as RunRow[]).map(toRun)
+}
+
+export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null })[] {
+  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model FROM stages WHERE run = ?').all(run) as unknown as {
     stage: Stage
     state: StageState
     reason: string | null
@@ -279,6 +310,7 @@ export function stagesOf(db: Db, id: string): (StageRow & { startedAt: string | 
 }
 
 export interface StartRun {
+  repo: number
   pr: number
   root: string
   base: string
@@ -300,16 +332,16 @@ const HEADLESS_LEASE_MS = 120_000
 export const HEADLESS_HEARTBEAT_MS = 20_000
 
 /** Find completed reviews across comparison bases, including receipts left by cleanup. */
-export function reviewOfHead(db: Db, pr: number, head: string): ExistingHead | undefined {
+export function reviewOfHead(db: Db, repo: number, pr: number, head: string): ExistingHead | undefined {
   const row = db.prepare(
     `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
-     LEFT JOIN stages s ON s.run = r.id AND s.stage = 'report'
-     WHERE r.pr = ? AND r.head = ? AND r.state <> 'abandoned'
+     LEFT JOIN stages s ON s.run = r.key AND s.stage = 'report'
+     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state <> 'abandoned'
        AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
      ORDER BY reviewed DESC, r.seq DESC LIMIT 1`,
-  ).get(pr, head, Date.now()) as (RunRow & { reviewed: number }) | undefined
+  ).get(repo, pr, head, Date.now()) as (RunRow & { reviewed: number }) | undefined
   if (row?.reviewed) return { reviewed: toRun(row) }
-  if (db.prepare('SELECT 1 FROM review_queue WHERE pr = ? AND head = ? AND completed = 1').get(pr, head)) {
+  if (db.prepare('SELECT 1 FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 1').get(repo, pr, head)) {
     return { skipped: 'reviewed', head }
   }
   if (row?.state === 'active') return { active: toRun(row) }
@@ -318,65 +350,49 @@ export function reviewOfHead(db: Db, pr: number, head: string): ExistingHead | u
 export type QueuedReview = { pr: number; head: string }
 
 /** Keep completion receipts after closed PR workspaces are cleaned up. */
-function completeReview(db: Db, { pr, head }: QueuedReview): void {
+function completeReview(db: Db, { repo, pr, head }: Run): void {
   db.prepare(
-    'INSERT INTO review_queue (pr, head, completed) VALUES (?, ?, 1) ON CONFLICT (pr, head) DO UPDATE SET completed = 1',
-  ).run(pr, head)
+    'INSERT INTO review_queue (repo, pr, head, completed) VALUES (?, ?, ?, 1) ON CONFLICT (repo, pr, head) DO UPDATE SET completed = 1',
+  ).run(repo, pr, head)
 }
 
-function recoverLegacyHeadlessReviews(db: Db): void {
-  // v6 expired all pre-lease runs because the old receipt was written before
-  // validation. Recheck each surviving report before restoring its receipt.
-  const legacy = db.prepare(
-    `SELECT r.* FROM runs r JOIN stages s ON s.run = r.id
-     WHERE r.mode = 'headless' AND r.state = 'active' AND r.headless_lease_until = 0
-       AND s.stage = 'report' AND s.state = 'done'`,
-  ).all() as unknown as RunRow[]
-  for (const row of legacy) {
-    const run = toRun(row)
-    try { validateReviewArtifacts(db, run) } catch { continue }
-    completeReview(db, run)
-    db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE id = ?').run(run.id)
-  }
-}
-
-export function renewHeadlessLease(db: Db, id: string): boolean {
+export function renewHeadlessLease(db: Db, run: number): boolean {
   const at = Date.now()
   return db.prepare(
-    "UPDATE runs SET headless_lease_until = ? WHERE id = ? AND state = 'active' AND headless_lease_until > ?",
-  ).run(at + HEADLESS_LEASE_MS, id, at).changes === 1
+    "UPDATE runs SET headless_lease_until = ? WHERE key = ? AND state = 'active' AND headless_lease_until > ?",
+  ).run(at + HEADLESS_LEASE_MS, run, at).changes === 1
 }
 
-export function publishHeadlessReview<T>(db: Db, id: string, validate: (run: Run) => T): T {
+export function publishHeadlessReview<T>(db: Db, key: number, validate: (run: Run) => T): T {
   return transaction(db, () => {
-    const run = getRun(db, id)
+    const run = runByKey(db, key)
     if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.headlessLeaseUntil <= Date.now()) {
-      throw new Refused(`run ${id} lost its headless claim`)
+      throw new Refused(`run ${run?.id ?? key} lost its headless claim`)
     }
     const output = validate(run)
     completeReview(db, run)
-    db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE id = ?').run(id)
+    db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE key = ?').run(key)
     return output
   })
 }
 
-export function releaseHeadlessClaim(db: Db, id: string): void {
-  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ? AND state = 'active' AND headless_lease_until IS NOT NULL")
-    .run(now(), id)
+export function releaseHeadlessClaim(db: Db, run: number): void {
+  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE key = ? AND state = 'active' AND headless_lease_until IS NOT NULL")
+    .run(now(), run)
 }
 
-/** Record matching open heads before launching agents. Concurrent watchers share the run lock. */
-export function enqueueReviews(db: Db, open: QueuedReview[], selected: QueuedReview[]): QueuedReview[] {
+/** Record matching open heads before launching agents. Concurrent watchers share the run lock. Only this repo's queue. */
+export function enqueueReviews(db: Db, repo: number, open: QueuedReview[], selected: QueuedReview[]): QueuedReview[] {
   return transaction(db, () => {
     const openHeads = new Map(open.map(({ pr, head }) => [pr, head]))
     const selectedPrs = new Set(selected.map(({ pr }) => pr))
-    const enqueue = db.prepare('INSERT OR IGNORE INTO review_queue (pr, head) VALUES (?, ?)')
-    const remove = db.prepare('DELETE FROM review_queue WHERE pr = ? AND head = ? AND completed = 0')
-    for (const { pr, head } of selected) enqueue.run(pr, head)
-    const pending = db.prepare('SELECT pr, head FROM review_queue WHERE completed = 0 ORDER BY rowid').all() as QueuedReview[]
+    const enqueue = db.prepare('INSERT OR IGNORE INTO review_queue (repo, pr, head) VALUES (?, ?, ?)')
+    const remove = db.prepare('DELETE FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 0')
+    for (const { pr, head } of selected) enqueue.run(repo, pr, head)
+    const pending = db.prepare('SELECT pr, head FROM review_queue WHERE repo = ? AND completed = 0 ORDER BY rowid').all(repo) as QueuedReview[]
     return pending.filter(({ pr, head }) => {
       if (openHeads.get(pr) === head) return selectedPrs.has(pr)
-      remove.run(pr, head)
+      remove.run(repo, pr, head)
       return false
     })
   })
@@ -389,43 +405,44 @@ export function enqueueReviews(db: Db, open: QueuedReview[], selected: QueuedRev
  */
 export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = {}): StartResult {
   return transaction(db, () => {
+    const { repo } = start
     db.prepare(
-      "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
-    ).run(now(), start.pr, start.head, Date.now())
+      "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
+    ).run(now(), repo, start.pr, start.head, Date.now())
     if (start.mode === 'headless') {
       // Another launcher can complete the head while this one prepares its workspace.
-      const existing = reviewOfHead(db, start.pr, start.head)
+      const existing = reviewOfHead(db, repo, start.pr, start.head)
       if (existing) return existing
     }
     const owner = db.prepare(
-      "SELECT * FROM runs WHERE pr = ? AND head = ? AND state = 'active' AND headless_lease_until IS NOT NULL ORDER BY seq DESC LIMIT 1",
-    ).get(start.pr, start.head) as RunRow | undefined
+      "SELECT * FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until IS NOT NULL ORDER BY seq DESC LIMIT 1",
+    ).get(repo, start.pr, start.head) as RunRow | undefined
     if (owner) return { active: toRun(owner) }
     const active = db
-      .prepare("SELECT * FROM runs WHERE pr = ? AND base = ? AND head = ? AND state = 'active'")
-      .get(start.pr, start.base, start.head) as RunRow | undefined
+      .prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND base = ? AND head = ? AND state = 'active'")
+      .get(repo, start.pr, start.base, start.head) as RunRow | undefined
     if (active && !opts.replace) return { active: toRun(active) }
-    if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ?").run(now(), active.id)
+    if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE key = ?").run(now(), active.key)
     // An abandoned worker may still be unwinding after cleanup. Never reuse its run id.
     const { seq } = db.prepare(
-      'INSERT INTO run_sequences (pr, seq) VALUES (?, 1) ON CONFLICT (pr) DO UPDATE SET seq = seq + 1 RETURNING seq',
-    ).get(start.pr) as { seq: number }
+      'INSERT INTO run_sequences (repo, pr, seq) VALUES (?, ?, 1) ON CONFLICT (repo, pr) DO UPDATE SET seq = seq + 1 RETURNING seq',
+    ).get(repo, start.pr) as { seq: number }
     const id = runId(start.pr, seq)
-    db.prepare(
-      "INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)",
-    ).run(id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now(),
+    const { key } = db.prepare(
+      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?) RETURNING key",
+    ).get(repo, id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now(),
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
-      start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null)
+      start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null) as { key: number }
     for (const [stage, reason] of Object.entries(start.skip)) {
-      db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(id, stage, reason ?? null, now())
+      db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now())
     }
-    return { started: getRun(db, id)! }
+    return { started: runByKey(db, key)! }
   })
 }
 
 /** Mark a run that failed to build its workspace, so it doesn't hold the lock on its head. */
-export function abandonRun(db: Db, id: string): void {
-  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE id = ? AND state = 'active'").run(now(), id)
+export function abandonRun(db: Db, run: number): void {
+  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE key = ? AND state = 'active'").run(now(), run)
 }
 
 export class Refused extends Error {}
@@ -435,17 +452,17 @@ export class Refused extends Error {}
  * allowed (see runs.ts). Finishing the `finish` stage finishes the run.
  */
 export function stageStep(
-  db: Db, id: string, action: StageAction, stage: Stage, reason?: string,
+  db: Db, key: number, action: StageAction, stage: Stage, reason?: string,
   { beforeDone, model }: { beforeDone?: (run: Run) => void; model?: string } = {},
 ): Run {
   return transaction(db, () => {
-    const run = getRun(db, id)
-    if (!run) throw new Refused(`no run ${id}. \`reviewkit status <pr>\` lists a PR's runs`)
+    const run = runByKey(db, key)
+    if (!run) throw new Refused("the run was removed while this step ran. `reviewkit status <pr>` lists a PR's runs")
     if (run.headlessLeaseUntil !== undefined && run.state === 'active') {
       if (run.headlessLeaseUntil <= Date.now()) throw new Refused('the headless claim expired; start a new review')
       if (stage === 'finish') throw new Refused('wait for the headless launcher to validate Phase A')
     }
-    const stages = stagesOf(db, id)
+    const stages = stagesOf(db, key)
     const why = refusal(run.state, stages, action, stage)
     if (why) throw new Refused(why)
     if (action === 'skip' && stages.find((s) => s.stage === stage)?.state === 'skipped') return run // keeps its first reason
@@ -456,13 +473,13 @@ export function stageStep(
       `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
          started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model`,
-    ).run(id, stage, state, reason ?? null, action === 'begin' ? at : null, action === 'begin' ? null : at,
+    ).run(key, stage, state, reason ?? null, action === 'begin' ? at : null, action === 'begin' ? null : at,
       action === 'done' ? model ?? null : null)
     if (action === 'done' && stage === 'finish') {
-      db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ?").run(at, id)
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(at, key)
     }
     if (action === 'done' && stage === 'report' && run.mode === 'interactive') completeReview(db, run)
-    return getRun(db, id)!
+    return runByKey(db, key)!
   })
 }
 
@@ -482,11 +499,11 @@ export function hashArtifacts(directory: string, files: string[]): { path: strin
 
 export function recordArtifactHashes(db: Db, run: Run, artifacts: ReturnType<typeof hashArtifacts>): void {
   const save = db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256')
-  for (const artifact of artifacts) save.run(run.id, artifact.path, artifact.sha256)
+  for (const artifact of artifacts) save.run(run.key, artifact.path, artifact.sha256)
 }
 
-export function artifactsOf(db: Db, id: string): { path: string; sha256: string }[] {
-  return db.prepare('SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path').all(id) as unknown as { path: string; sha256: string }[]
+export function artifactsOf(db: Db, run: number): { path: string; sha256: string }[] {
+  return db.prepare('SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path').all(run) as unknown as { path: string; sha256: string }[]
 }
 
 /**
@@ -494,49 +511,76 @@ export function artifactsOf(db: Db, id: string): { path: string; sha256: string 
  * run. The caller checks that its merge base still matches and its head is an
  * ancestor of the new head.
  */
-export function lastFinished(db: Db, pr: number): Run | undefined {
-  const row = db.prepare("SELECT * FROM runs WHERE pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(pr) as RunRow | undefined
+export function lastFinished(db: Db, repo: number, pr: number): Run | undefined {
+  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(repo, pr) as RunRow | undefined
   return row && toRun(row)
 }
 
-export function recordUsage(db: Db, id: string, sample: UsageSample): void {
+export function recordUsage(db: Db, run: number, sample: UsageSample): void {
   db.prepare(
     'INSERT INTO usage (run, level, diff_bytes, input_tokens) VALUES (?, ?, ?, ?) ON CONFLICT (run) DO UPDATE SET level = excluded.level, diff_bytes = excluded.diff_bytes, input_tokens = excluded.input_tokens',
-  ).run(id, sample.level, sample.diffBytes, sample.inputTokens)
+  ).run(run, sample.level, sample.diffBytes, sample.inputTokens)
 }
 
-export function usageOf(db: Db, id: string): UsageSample | undefined {
-  const row = db.prepare('SELECT level, diff_bytes, input_tokens FROM usage WHERE run = ?').get(id) as
+export function usageOf(db: Db, run: number): UsageSample | undefined {
+  const row = db.prepare('SELECT level, diff_bytes, input_tokens FROM usage WHERE run = ?').get(run) as
     | { level: UsageSample['level']; diff_bytes: number; input_tokens: number }
     | undefined
   return row && { level: row.level, diffBytes: row.diff_bytes, inputTokens: row.input_tokens }
 }
 
-/** The cost of past reviews here: one sample per PR, from its newest finished run that recorded one. `except` leaves a PR out. */
-export function usageHistory(db: Db, except?: number): UsageSample[] {
+/** The cost of past reviews in this repo: one sample per PR, from its newest finished run that recorded one. `except` leaves a PR out. */
+export function usageHistory(db: Db, repo: number, except?: number): UsageSample[] {
   const rows = db
     .prepare(
-      `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.id = u.run
-       WHERE r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
-         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.id WHERE r2.pr = r.pr AND r2.state = 'finished')`,
+      `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
+       WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
+         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished')`,
     )
-    .all(except ?? null) as unknown as { level: UsageSample['level']; diff_bytes: number; input_tokens: number }[]
+    .all(repo, except ?? null) as unknown as { level: UsageSample['level']; diff_bytes: number; input_tokens: number }[]
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }))
 }
 
 /** Delete the records of these PRs' runs in the worktree at `root`, with their stages, findings, files and usage. Returns how many runs went. */
-export function deletePrs(db: Db, root: string, prs: number[]): number {
+export function deletePrs(db: Db, repo: number, root: string, prs: number[]): number {
   if (!prs.length) return 0
   return transaction(db, () => {
     let n = 0
-    for (const pr of prs) n += Number(db.prepare('DELETE FROM runs WHERE pr = ? AND root = ?').run(pr, root).changes)
+    for (const pr of prs) n += Number(db.prepare('DELETE FROM runs WHERE repo = ? AND pr = ? AND root = ?').run(repo, pr, root).changes)
     return n
   })
 }
 
 /** Every PR with a run recorded in the worktree at `root`. */
-export function recordedPrs(db: Db, root: string): number[] {
-  return (db.prepare('SELECT DISTINCT pr FROM runs WHERE root = ? ORDER BY pr').all(root) as unknown as { pr: number }[]).map((r) => r.pr)
+export function recordedPrs(db: Db, repo: number, root: string): number[] {
+  return (db.prepare('SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? ORDER BY pr').all(repo, root) as unknown as { pr: number }[]).map((r) => r.pr)
+}
+
+/** What `purge` removes from this repo's records: unfinished runs, and with `history` finished ones too. */
+export function purgeable(db: Db, repo: number, history: boolean): { unfinished: number; finished: number } {
+  const count = (finished: boolean) => (db.prepare(
+    `SELECT COUNT(*) AS n FROM runs WHERE repo = ? AND (state = 'finished') = ?`,
+  ).get(repo, finished ? 1 : 0) as { n: number }).n
+  return { unfinished: count(false), finished: history ? count(true) : 0 }
+}
+
+/**
+ * Remove this repo's unfinished runs and its pending review queue. With
+ * `history`, also its finished runs and completion receipts. Finished runs
+ * keep their stages, findings and usage otherwise. Run numbering is kept
+ * either way, so a worker still unwinding can't reach a new run by its old id.
+ * Other repos' rows are never touched.
+ */
+export function purgeRepo(db: Db, repo: number, history: boolean): void {
+  transaction(db, () => {
+    if (history) {
+      db.prepare('DELETE FROM runs WHERE repo = ?').run(repo)
+      db.prepare('DELETE FROM review_queue WHERE repo = ?').run(repo)
+    } else {
+      db.prepare("DELETE FROM runs WHERE repo = ? AND state <> 'finished'").run(repo)
+      db.prepare('DELETE FROM review_queue WHERE repo = ? AND completed = 0').run(repo)
+    }
+  })
 }
 
 /** Where a run's files are, as the current worktree should name them: relative when it's this worktree, else absolute. */

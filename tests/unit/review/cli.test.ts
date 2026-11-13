@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
-import { openDb, recordArtifacts, runsOf, startRun, type StartRun } from '../../../scripts/review/state'
+import { repoKey } from '../../../scripts/review/repo'
+import { ensureRepo, getRun, openDb, recordArtifacts, runsOf, startRun, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -46,10 +47,21 @@ const finding = {
 const addFinding = (id: string, data: unknown = finding) =>
   invoke(['finding', 'add', id, '--json'], JSON.stringify(data))
 
-const seed = (over: Partial<StartRun> = {}) => {
+/** The test's database, and this repository's row in it, as the CLI resolves it. */
+const openState = () => {
   const db = openDb(env.REVIEWKIT_STATE_DB!)
+  return { db, repoId: ensureRepo(db, repoKey(repo)) }
+}
+/** A run's findings by its id; none once the run is gone. */
+const findingsFor = (db: Db, repoId: number, id: string) => {
+  const run = getRun(db, repoId, id)
+  return run ? findingsOf(db, run.key) : []
+}
+
+const seed = (over: Partial<StartRun> = {}) => {
+  const { db, repoId } = openState()
   try {
-    const result = startRun(db, { pr: 7, root: repo, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {}, ...over })
+    const result = startRun(db, { repo: repoId, pr: 7, root: repo, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {}, ...over })
     if (!('started' in result)) throw new Error('expected a new run')
     mkdirSync(join(repo, result.started.workspace), { recursive: true })
     return result.started
@@ -378,33 +390,6 @@ ${commands}
     repeat('final review')
   })
 
-  it('preserves a valid legacy headless draft and retries one with missing artifacts', () => {
-    const { head } = prepare('codex')
-    step(...watch)
-    const originalLaunch = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
-    const downgrade = () => {
-      const db = openDb(env.REVIEWKIT_STATE_DB!)
-      try {
-        db.exec('ALTER TABLE runs DROP COLUMN headless_lease_until; DROP TABLE run_sequences; PRAGMA user_version = 5')
-      } finally { db.close() }
-    }
-    downgrade()
-    step(...watch)
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(originalLaunch)
-    step('run', 'start', '7', '--join')
-    step('check-review', '7-1')
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
-    try {
-      expect(runsOf(db, 7)[0]).toMatchObject({ id: '7-1', head, state: 'active' })
-      expect(runsOf(db, 7)[0].headlessLeaseUntil).toBeUndefined()
-    } finally { db.close() }
-    rmSync(join(repo, '.review', 'pr-7', 'runs', '1', 'review.json'))
-    downgrade()
-    step(...watch)
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).not.toBe(originalLaunch)
-    step('check-review', '7-2')
-  })
-
   it('does not launch an agent when the requested head has changed', () => {
     prepare('codex')
     const result = run('review', '7', '--headless', '--host', 'codex', '--head', '0'.repeat(40))
@@ -494,9 +479,9 @@ ${commands}
       writeFileSync(pause + '.release', '')
       await stopped
     }
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    const { db, repoId } = openState()
     try {
-      expect(runsOf(db, 7)[0]).toMatchObject({ state: 'active', headlessLeaseUntil: expect.any(Number) })
+      expect(runsOf(db, repoId, 7)[0]).toMatchObject({ state: 'active', headlessLeaseUntil: expect.any(Number) })
       db.prepare("UPDATE runs SET headless_lease_until = 0 WHERE id = '7-1'").run()
     } finally { db.close() }
     step(...watch)
@@ -595,9 +580,9 @@ describe('a run, through the CLI', () => {
     const saved = JSON.parse(result.stdout)
     expect(saved).toMatchObject({ ...unicode, findingId: expect.any(String) })
     expect(JSON.parse(addFinding(id, unicode).stdout)).toEqual(saved)
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    const { db, repoId } = openState()
     try {
-      expect(findingsOf(db, id)).toEqual([saved])
+      expect(findingsFor(db, repoId, id)).toEqual([saved])
     } finally {
       db.close()
     }
@@ -612,9 +597,9 @@ describe('a run, through the CLI', () => {
         expect(attempt.stderr).toContain(`${field} must contain well-formed Unicode`)
       }
     }
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    const { db, repoId } = openState()
     try {
-      expect(findingsOf(db, id)).toEqual([])
+      expect(findingsFor(db, repoId, id)).toEqual([])
     } finally {
       db.close()
     }
@@ -634,9 +619,9 @@ describe('a run, through the CLI', () => {
     const saved = JSON.parse(outputs[0])
     expect(saved).toEqual({ ...finding, findingId: expect.any(String) })
     for (const output of outputs) expect(JSON.parse(output)).toEqual(saved)
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    const { db, repoId } = openState()
     try {
-      expect(findingsOf(db, id)).toEqual([saved])
+      expect(findingsFor(db, repoId, id)).toEqual([saved])
     } finally {
       db.close()
     }
@@ -708,25 +693,50 @@ describe('a run, through the CLI', () => {
     expect(existsSync(join(repo, workspace, 'review.json'))).toBe(false)
   })
 
-  it("removes a PR's runs from the database with cleanup, and the whole database with purge", () => {
+  it("removes a PR's runs from the database with cleanup, and only this repo's unfinished runs with purge", () => {
     const first = seed()
     const other = seed({ pr: 8 })
     expect(addFinding(first.id).status).toBe(0)
     expect(addFinding(other.id).status).toBe(0)
     expect(run('cleanup', '7').stdout).toBe('removed pr-7\n')
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    const { db, repoId } = openState()
+    let elsewhere: number
     try {
-      expect(runsOf(db, 7)).toEqual([])
-      expect(runsOf(db, 8)).toHaveLength(1)
-      expect(findingsOf(db, first.id)).toEqual([])
-      expect(findingsOf(db, other.id)).toHaveLength(1)
+      expect(runsOf(db, repoId, 7)).toEqual([])
+      expect(runsOf(db, repoId, 8)).toHaveLength(1)
+      expect(findingsFor(db, repoId, first.id)).toEqual([])
+      expect(findingsFor(db, repoId, other.id)).toHaveLength(1)
+      // A finished review of this repo, and a review in another repo sharing the database.
+      const done = seed({ pr: 9 })
+      db.prepare("UPDATE runs SET state = 'finished' WHERE key = ?").run(done.key)
+      elsewhere = ensureRepo(db, 'example.com/other/repo')
+      startRun(db, { repo: elsewhere, pr: 8, root: '/elsewhere', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
     } finally {
       db.close()
     }
+    const preview = run('purge', '--dry-run')
+    expect(preview.stdout).toContain('1 unfinished run')
+    expect(preview.stdout).not.toContain('finished run,')
     const purged = run('purge')
     expect(purged.status).toBe(0)
-    expect(purged.stdout).toMatch(/the state database/)
-    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
+    expect(purged.stdout).toMatch(/unfinished runs \(finished runs stay/)
+    const after = openState()
+    try {
+      expect(runsOf(after.db, after.repoId, 8)).toEqual([])
+      expect(runsOf(after.db, after.repoId, 9)).toMatchObject([{ state: 'finished' }])
+      expect(runsOf(after.db, elsewhere, 8)).toHaveLength(1)
+    } finally {
+      after.db.close()
+    }
+    expect(run('purge', '--history').stdout).toContain('1 finished run, with usage and findings')
+    const cleared = openState()
+    try {
+      expect(runsOf(cleared.db, cleared.repoId, 9)).toEqual([])
+      expect(runsOf(cleared.db, elsewhere, 8)).toHaveLength(1)
+    } finally {
+      cleared.db.close()
+    }
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
   })
 
   it("purges only this repo's temp worktrees, and orphans over an hour old", () => {
@@ -854,6 +864,13 @@ describe('structured reports', () => {
     step('check-review', '7-2')
     const next = JSON.parse(artifact('7-2', 'review.json'))
     expect(next).toMatchObject({ supersedes: '7-1', scope: first.scope, findings: [first.findings[0]] })
+
+    // purge keeps 7-1's record but removes its folder: it can't be a baseline any more.
+    step('purge')
+    const fresh = run('run', 'start', '7', '--since-last')
+    expect(fresh.status, fresh.stderr).toBe(0)
+    expect(fresh.stderr).toContain('The last completed review (run 7-1) has no report on disk any more')
+    expect(JSON.parse(artifact('7-3', 'meta.json'))).toMatchObject({ incremental: false, previous: null })
   })
 
   it('uses the scope of the closing issue in the linked repository', () => {
@@ -986,7 +1003,7 @@ esac`)
 
     write(r.id, 'review.json', JSON.stringify({ ...review, scope: { ...review.scope, expectedPaths: ['guide/'] } }))
     step('check-review', exportPath)
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    const { db, repoId } = openState()
     try {
       recordArtifacts(db, r, ['review.json'])
     } finally {
@@ -997,7 +1014,7 @@ esac`)
     expect(wrongRun.stderr).toContain('review.json scope differs from the recorded run')
   })
 
-  it('preserves a v2 database finding and its existing v0.1 export on reopen', () => {
+  it('keeps a finding and its existing v0.1 export valid on reopen', () => {
     const head = taskCommit(12)
     const r = seed({ base: head, head })
     intent(r.id)
@@ -1015,22 +1032,20 @@ esac`)
     expect(JSON.parse(legacy)).toMatchObject({
       specVersion: '0.1', findings: [{ findingId: saved.findingId }],
     })
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
+    const { db } = openState()
     try {
       recordArtifacts(db, r, ['review.json'])
-      db.exec('DROP TABLE review_queue; DROP TABLE run_sequences; DROP INDEX runs_pr_head; ALTER TABLE runs DROP COLUMN headless_lease_until; ALTER TABLE runs DROP COLUMN mode; ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 2')
     } finally {
       db.close()
     }
 
     step('check-review', r.id)
     expect(artifact(r.id, 'review.json')).toBe(legacy)
-    const migrated = openDb(env.REVIEWKIT_STATE_DB!)
+    const reopened = openState()
     try {
-      expect(migrated.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 })
-      expect(findingsOf(migrated, r.id)).toEqual([saved])
+      expect(findingsFor(reopened.db, reopened.repoId, r.id)).toEqual([saved])
     } finally {
-      migrated.close()
+      reopened.db.close()
     }
   })
 
@@ -1043,8 +1058,8 @@ esac`)
     const wrong = run('report', r.id)
     expect(wrong.stderr).toContain('src/task.ts:11')
     expect(existsSync(join(repo, r.workspace, 'report.md'))).toBe(false)
-    const db = openDb(env.REVIEWKIT_STATE_DB!)
-    const [wrongFinding] = findingsOf(db, r.id)
+    const { db, repoId } = openState()
+    const [wrongFinding] = findingsFor(db, repoId, r.id)
     db.close()
     expect(run('finding', 'remove', r.id, wrongFinding.findingId).status).toBe(0)
     const saved = JSON.parse(addFinding(r.id).stdout)
