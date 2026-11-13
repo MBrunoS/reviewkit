@@ -100,7 +100,7 @@ describe('runs', () => {
   it('keeps stored reviews when upgrading a schema 10 database for cleanup claims', () => {
     const run = finish(started(startRun(db, start())).key)
     saveReviewRecord(db, run.key, { markdown: 'Trivial: typo.\n' })
-    db.exec('DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
+    db.exec('DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
     const upgraded = openDb(path)
     try {
       expect(reviewRecordOf(upgraded, run.key)).toEqual({ markdown: 'Trivial: typo.\n' })
