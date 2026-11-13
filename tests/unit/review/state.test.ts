@@ -6,16 +6,20 @@ import {
   artifactsOf,
   deletePrs,
   enqueueReviews,
+  ensureRepo,
   getRun,
   lastFinished,
   openDb,
   publishHeadlessReview,
+  purgeable,
+  purgeRepo,
   recordUsage,
   Refused,
   renewHeadlessLease,
   runsOf,
   stagesOf,
   stageStep,
+  SCHEMA_VERSION,
   startRun,
   usageHistory,
   usageOf,
@@ -26,10 +30,12 @@ import {
 let dir: string
 let path: string
 let db: Db
+let repo: number
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reviewkit-state-'))
   path = join(dir, 'state.db')
   db = openDb(path)
+  repo = ensureRepo(db, 'example.com/o/r')
 })
 afterEach(() => {
   db.close()
@@ -37,6 +43,7 @@ afterEach(() => {
 })
 
 const start = (over: Partial<StartRun> = {}): StartRun => ({
+  repo,
   pr: 42,
   root: '/repo',
   base: 'b'.repeat(40),
@@ -54,24 +61,22 @@ const started = (result: ReturnType<typeof startRun>) => {
   return result.started
 }
 
-function reportDone(id: string) {
+function reportDone(run: number) {
   for (const stage of ['plan', 'explain', 'audit'] as const) {
-    stageStep(db, id, 'begin', stage)
-    stageStep(db, id, 'done', stage)
+    stageStep(db, run, 'begin', stage)
+    stageStep(db, run, 'done', stage)
   }
-  stageStep(db, id, 'skip', 'execute', 'off')
-  stageStep(db, id, 'skip', 'nearby', 'off')
-  for (const stage of ['report'] as const) {
-    stageStep(db, id, 'begin', stage)
-    stageStep(db, id, 'done', stage)
-  }
-  stageStep(db, id, 'skip', 'handoff', 'off')
+  stageStep(db, run, 'skip', 'execute', 'off')
+  stageStep(db, run, 'skip', 'nearby', 'off')
+  stageStep(db, run, 'begin', 'report')
+  stageStep(db, run, 'done', 'report')
+  stageStep(db, run, 'skip', 'handoff', 'off')
 }
 
-function finish(id: string) {
-  reportDone(id)
-  stageStep(db, id, 'begin', 'finish')
-  return stageStep(db, id, 'done', 'finish')
+function finish(run: number) {
+  reportDone(run)
+  stageStep(db, run, 'begin', 'finish')
+  return stageStep(db, run, 'done', 'finish')
 }
 
 describe('runs', () => {
@@ -81,12 +86,12 @@ describe('runs', () => {
     const other = started(startRun(db, start({ pr: 7 })))
     expect([a.id, b.id, other.id]).toEqual(['42-1', '42-2', '7-1'])
     expect([a.workspace, b.workspace]).toEqual(['.review/pr-42/runs/1', '.review/pr-42/runs/2'])
-    expect(runsOf(db, 42).map((r) => r.id)).toEqual(['42-2', '42-1'])
+    expect(runsOf(db, repo, 42).map((r) => r.id)).toEqual(['42-2', '42-1'])
   })
 
   it('records the stages it skips up front, with their reasons', () => {
     const run = started(startRun(db, start({ skip: { nearby: 'Quick', execute: 'Quick' } })))
-    const stages = stagesOf(db, run.id)
+    const stages = stagesOf(db, run.key)
     expect(stages.find((s) => s.stage === 'nearby')).toMatchObject({ state: 'skipped', reason: 'Quick' })
     expect(stages.find((s) => s.stage === 'plan')).toMatchObject({ state: 'pending' })
   })
@@ -100,26 +105,26 @@ describe('runs', () => {
     const first = started(startRun(db, start()))
     const second = started(startRun(db, start(), { replace: true }))
     expect(second.id).toBe('42-2')
-    expect(getRun(db, first.id)?.state).toBe('abandoned')
-    expect(() => stageStep(db, first.id, 'begin', 'plan')).toThrow(/replaced/)
+    expect(getRun(db, repo, first.id)?.state).toBe('abandoned')
+    expect(() => stageStep(db, first.key, 'begin', 'plan')).toThrow(/replaced/)
   })
 
   it('starts a new run of the same head once the earlier one finished', () => {
     const first = started(startRun(db, start()))
-    expect(finish(first.id).state).toBe('finished')
+    expect(finish(first.key).state).toBe('finished')
     expect(started(startRun(db, start())).id).toBe('42-2')
-    expect(lastFinished(db, 42)?.id).toBe('42-1')
+    expect(lastFinished(db, repo, 42)?.id).toBe('42-1')
   })
 
   it('remembers a reviewed head when its workspace and run are removed', () => {
     const candidate = { pr: 42, head: 'h'.repeat(40) }
-    expect(enqueueReviews(db, [candidate], [candidate])).toEqual([candidate])
+    expect(enqueueReviews(db, repo, [candidate], [candidate])).toEqual([candidate])
     const run = started(startRun(db, start({ mode: 'headless' })))
-    reportDone(run.id)
-    expect(enqueueReviews(db, [candidate], [candidate])).toEqual([candidate])
-    publishHeadlessReview(db, run.id, () => {})
-    expect(deletePrs(db, run.root, [run.pr])).toBe(1)
-    expect(enqueueReviews(db, [candidate], [candidate])).toEqual([])
+    reportDone(run.key)
+    expect(enqueueReviews(db, repo, [candidate], [candidate])).toEqual([candidate])
+    publishHeadlessReview(db, run.key, () => {})
+    expect(deletePrs(db, repo, run.root, [run.pr])).toBe(1)
+    expect(enqueueReviews(db, repo, [candidate], [candidate])).toEqual([])
     expect(startRun(db, start({ mode: 'headless' }))).toEqual({ skipped: 'reviewed', head: candidate.head })
     const next = started(startRun(db, start({ mode: 'headless', head: 'new' })))
     expect(next.id).toBe('42-2')
@@ -137,50 +142,92 @@ describe('runs', () => {
   it('renews a live headless claim and fences off its old owner after expiry', () => {
     const first = started(startRun(db, start({ mode: 'headless' })))
     const nearExpiry = Date.now() + 10_000
-    const expires = db.prepare('UPDATE runs SET headless_lease_until = ? WHERE id = ?')
-    expires.run(nearExpiry, first.id)
-    expect(renewHeadlessLease(db, first.id)).toBe(true)
-    expect(getRun(db, first.id)!.headlessLeaseUntil).toBeGreaterThan(nearExpiry)
-    expires.run(0, first.id)
-    expect(renewHeadlessLease(db, first.id)).toBe(false)
+    const expires = db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?')
+    expires.run(nearExpiry, first.key)
+    expect(renewHeadlessLease(db, first.key)).toBe(true)
+    expect(getRun(db, repo, first.id)!.headlessLeaseUntil).toBeGreaterThan(nearExpiry)
+    expires.run(0, first.key)
+    expect(renewHeadlessLease(db, first.key)).toBe(false)
     const retry = started(startRun(db, start({ mode: 'headless' })))
     expect(retry.id).not.toBe(first.id)
-    expect(getRun(db, first.id)?.state).toBe('abandoned')
-    expect(() => publishHeadlessReview(db, first.id, () => { throw new Error('old run published') })).toThrow('lost its headless claim')
-  })
-
-  it('backfills receipts for completed legacy reports and skips unfinished and abandoned runs', () => {
-    const complete = started(startRun(db, start({ pr: 1 })))
-    finish(complete.id)
-    const unfinished = started(startRun(db, start({ pr: 2 })))
-    const abandoned = started(startRun(db, start({ pr: 3 })))
-    reportDone(abandoned.id)
-    startRun(db, start({ pr: 3 }), { replace: true })
-    db.exec(`
-      ALTER TABLE runs DROP COLUMN headless_lease_until;
-      DROP TABLE review_queue;
-      DROP TABLE run_sequences;
-      DROP INDEX runs_pr_head;
-      ALTER TABLE runs DROP COLUMN mode;
-      PRAGMA user_version = 4;
-    `)
-    db.close()
-    db = openDb(path)
-    const heads = [complete, unfinished, abandoned].map(({ pr, head }) => ({ pr, head }))
-    expect(enqueueReviews(db, heads, heads)).toEqual(heads.slice(1))
+    expect(getRun(db, repo, first.id)?.state).toBe('abandoned')
+    expect(() => publishHeadlessReview(db, first.key, () => { throw new Error('old run published') })).toThrow('lost its headless claim')
   })
 
   it('keeps the first reason when a skipped stage is skipped again', () => {
     const run = started(startRun(db, start({ skip: { nearby: 'Quick' } })))
-    stageStep(db, run.id, 'skip', 'nearby', 'trivial')
-    expect(stagesOf(db, run.id).find((s) => s.stage === 'nearby')).toMatchObject({ state: 'skipped', reason: 'Quick' })
+    stageStep(db, run.key, 'skip', 'nearby', 'trivial')
+    expect(stagesOf(db, run.key).find((s) => s.stage === 'nearby')).toMatchObject({ state: 'skipped', reason: 'Quick' })
   })
 
   it('refuses a stage step out of order, and leaves the stage as it was', () => {
     const run = started(startRun(db, start()))
-    expect(() => stageStep(db, run.id, 'begin', 'audit')).toThrow(Refused)
-    expect(stagesOf(db, run.id).find((s) => s.stage === 'audit')?.state).toBe('pending')
-    expect(() => stageStep(db, '42-9', 'begin', 'plan')).toThrow(/no run 42-9/)
+    expect(() => stageStep(db, run.key, 'begin', 'audit')).toThrow(Refused)
+    expect(stagesOf(db, run.key).find((s) => s.stage === 'audit')?.state).toBe('pending')
+    expect(() => stageStep(db, 9999, 'begin', 'plan')).toThrow(/run was removed/)
+  })
+})
+
+describe('repos', () => {
+
+  it('keeps the same PR numbers in two repos apart', () => {
+    const other = ensureRepo(db, 'example.com/o/other')
+    const mine = started(startRun(db, start()))
+    const theirs = started(startRun(db, start({ repo: other, root: '/other' })))
+    expect([mine.id, theirs.id]).toEqual(['42-1', '42-1'])
+    expect(mine.key).not.toBe(theirs.key)
+    expect(getRun(db, repo, '42-1')?.root).toBe('/repo')
+    expect(getRun(db, other, '42-1')?.root).toBe('/other')
+    finish(mine.key)
+    expect(lastFinished(db, other, 42)).toBeUndefined()
+    // The same head in another repo is a different review.
+    expect(startRun(db, start({ repo: other, root: '/other' }))).toEqual({ active: theirs })
+  })
+
+  it('finds a repo by its key, once created', () => {
+    expect(ensureRepo(db, 'example.com/o/r')).toBe(repo)
+    expect(ensureRepo(db, 'example.com/o/other')).not.toBe(repo)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM repos').get()).toEqual({ n: 2 })
+  })
+
+  it("keeps another repo's queue when this repo's watcher prunes its own", () => {
+    const other = ensureRepo(db, 'example.com/o/other')
+    const head = { pr: 5, head: 'x' }
+    expect(enqueueReviews(db, other, [head], [head])).toEqual([head])
+    expect(enqueueReviews(db, repo, [], [])).toEqual([])
+    expect(enqueueReviews(db, other, [head], [head])).toEqual([head])
+  })
+})
+
+describe('purge', () => {
+  it("removes this repo's unfinished runs and keeps finished ones, with their records", () => {
+    const other = ensureRepo(db, 'example.com/o/other')
+    const done = started(startRun(db, start()))
+    recordUsage(db, done.key, { level: 'standard', diffBytes: 1, inputTokens: 1 })
+    finish(done.key)
+    const open = started(startRun(db, start({ pr: 7 })))
+    stageStep(db, open.key, 'begin', 'plan')
+    const theirs = started(startRun(db, start({ repo: other, root: '/other' })))
+    enqueueReviews(db, repo, [{ pr: 9, head: 'q' }], [{ pr: 9, head: 'q' }])
+
+    expect(purgeable(db, repo, false)).toEqual({ unfinished: 1, finished: 0 })
+    purgeRepo(db, repo, false)
+    expect(runsOf(db, repo, 7)).toEqual([])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM stages WHERE run = ?').get(open.key)).toEqual({ n: 0 })
+    expect(getRun(db, repo, done.id)?.state).toBe('finished')
+    expect(usageOf(db, done.key)).toEqual({ level: 'standard', diffBytes: 1, inputTokens: 1 })
+    expect(stagesOf(db, done.key).every((s) => s.state === 'done' || s.state === 'skipped')).toBe(true)
+    expect(enqueueReviews(db, repo, [], [])).toEqual([])
+    // Run numbers carry on past the history that stayed.
+    expect(started(startRun(db, start({ head: 'n' }))).id).toBe('42-2')
+
+    expect(purgeable(db, repo, true)).toEqual({ unfinished: 1, finished: 1 })
+    purgeRepo(db, repo, true)
+    expect(runsOf(db, repo, 42)).toEqual([])
+    expect(usageOf(db, done.key)).toBeUndefined()
+    expect(getRun(db, other, theirs.id)).toEqual(theirs)
+    // Numbering survives even --history, so an old id never names a new run.
+    expect(started(startRun(db, start({ head: 'o' }))).id).toBe('42-3')
   })
 })
 
@@ -198,56 +245,51 @@ describe('findings', () => {
 
   it('reuses the previous finding ID after a line shift and severity change on an incremental run', () => {
     const first = started(startRun(db, start()))
-    const saved = addFinding(db, first.id, input)
-    finish(first.id)
-    expect(() => addFinding(db, first.id, input)).toThrow(/active run/)
+    const saved = addFinding(db, repo, first.id, input)
+    finish(first.key)
+    expect(() => addFinding(db, repo, first.id, input)).toThrow(/active run/)
 
     const next = started(startRun(db, start({ head: 'next', incremental: true, previous: first.id })))
     const moved = { ...input, startLine: 18, endLine: 19, category: 'Blocker' as const, risk: 'H' as const }
-    expect(addFinding(db, next.id, moved)).toEqual({ findingId: saved.findingId, ...moved })
-    expect(addFinding(db, next.id, { ...input, quote: 'other.save()' }).findingId).not.toBe(saved.findingId)
-    expect(findingsOf(db, first.id)).toEqual([saved])
+    expect(addFinding(db, repo, next.id, moved)).toEqual({ findingId: saved.findingId, ...moved })
+    expect(addFinding(db, repo, next.id, { ...input, quote: 'other.save()' }).findingId).not.toBe(saved.findingId)
+    expect(findingsOf(db, first.key)).toEqual([saved])
 
     const full = started(startRun(db, start({ head: 'full', previous: first.id })))
-    expect(addFinding(db, full.id, input).findingId).not.toBe(saved.findingId)
+    expect(addFinding(db, repo, full.id, input).findingId).not.toBe(saved.findingId)
   })
 
   it('assigns fresh IDs when a moved excerpt has multiple possible predecessors', () => {
     const first = started(startRun(db, start()))
-    const one = addFinding(db, first.id, input)
-    const two = addFinding(db, first.id, { ...input, startLine: 12, endLine: 13 })
-    finish(first.id)
+    const one = addFinding(db, repo, first.id, input)
+    const two = addFinding(db, repo, first.id, { ...input, startLine: 12, endLine: 13 })
+    finish(first.key)
 
     const next = started(startRun(db, start({ head: 'next', incremental: true, previous: first.id })))
-    const ambiguous = addFinding(db, next.id, { ...input, startLine: 24, endLine: 25 })
+    const ambiguous = addFinding(db, repo, next.id, { ...input, startLine: 24, endLine: 25 })
     expect([one.findingId, two.findingId]).not.toContain(ambiguous.findingId)
-    expect(addFinding(db, next.id, input).findingId).toBe(one.findingId)
+    expect(addFinding(db, repo, next.id, input).findingId).toBe(one.findingId)
     const distinct = { ...input, evidence: 'A second observation at the same source range.' }
-    const added = addFinding(db, next.id, distinct)
+    const added = addFinding(db, repo, next.id, distinct)
     expect([one.findingId, two.findingId, ambiguous.findingId]).not.toContain(added.findingId)
-    expect(findingsOf(db, next.id)).toContainEqual({ findingId: added.findingId, ...distinct })
+    expect(findingsOf(db, next.key)).toContainEqual({ findingId: added.findingId, ...distinct })
+  })
+})
+
+describe('schema', () => {
+  it('refuses a database from another schema version instead of migrating it', () => {
+    db.exec('PRAGMA user_version = 7')
+    db.close()
+    expect(() => openDb(path)).toThrow(/has schema 7.*delete it/)
+    db = openDb(join(dir, 'fresh.db'))
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
   })
 
-  it('preserves v1 runs, stages, artifacts and usage after migration and reopen', () => {
-    const before = started(startRun(db, start()))
-    stageStep(db, before.id, 'begin', 'plan')
-    db.exec('DROP TABLE findings; DROP TABLE review_queue; DROP TABLE run_sequences; DROP INDEX runs_pr_head; ALTER TABLE runs DROP COLUMN headless_lease_until; ALTER TABLE runs DROP COLUMN mode; ALTER TABLE runs DROP COLUMN scope_json; ALTER TABLE stages DROP COLUMN model; PRAGMA user_version = 1')
-    const artifact = { path: 'meta.json', sha256: 'a'.repeat(64) }
-    db.prepare('INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?)').run(before.id, artifact.path, artifact.sha256)
-    const usage = { level: 'standard' as const, diffBytes: 321, inputTokens: 654 }
-    recordUsage(db, before.id, usage)
-    db.close()
-
-    db = openDb(path)
-    const saved = addFinding(db, before.id, input)
-    db.close()
-
-    db = openDb(path)
-    expect(getRun(db, before.id)).toEqual(before)
-    expect(stagesOf(db, before.id)[0]).toMatchObject({ stage: 'plan', state: 'running' })
-    expect(artifactsOf(db, before.id)).toEqual([artifact])
-    expect(usageOf(db, before.id)).toEqual(usage)
-    expect(findingsOf(db, before.id)).toEqual([{ ...input, findingId: saved.findingId }])
+  it('deletes a run with its child rows', () => {
+    const run = started(startRun(db, start()))
+    stageStep(db, run.key, 'begin', 'plan')
+    db.prepare('DELETE FROM runs WHERE key = ?').run(run.key)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM stages WHERE run = ?').get(run.key)).toEqual({ n: 0 })
   })
 })
 
@@ -259,7 +301,7 @@ describe('two sessions on one database', () => {
       const theirs = startRun(other, start())
       expect('started' in mine).toBe(true)
       expect(theirs).toEqual({ active: started(mine) })
-      expect(runsOf(db, 42)).toHaveLength(1)
+      expect(runsOf(db, repo, 42)).toHaveLength(1)
     } finally {
       other.close()
     }
@@ -269,10 +311,10 @@ describe('two sessions on one database', () => {
     const other = openDb(path)
     try {
       const run = started(startRun(db, start()))
-      stageStep(db, run.id, 'begin', 'explain')
-      expect(() => stageStep(other, run.id, 'begin', 'explain')).toThrow(/already running/)
-      stageStep(other, run.id, 'begin', 'plan')
-      expect(stagesOf(db, run.id).filter((s) => s.state === 'running').map((s) => s.stage)).toEqual(['plan', 'explain'])
+      stageStep(db, run.key, 'begin', 'explain')
+      expect(() => stageStep(other, run.key, 'begin', 'explain')).toThrow(/already running/)
+      stageStep(other, run.key, 'begin', 'plan')
+      expect(stagesOf(db, run.key).filter((s) => s.state === 'running').map((s) => s.stage)).toEqual(['plan', 'explain'])
     } finally {
       other.close()
     }
@@ -280,31 +322,35 @@ describe('two sessions on one database', () => {
 })
 
 describe('usage and deletion', () => {
-  it('compares against the newest finished review of each other PR', () => {
+  it('compares against the newest finished review of each other PR in this repo', () => {
     const older = started(startRun(db, start({ pr: 1 })))
-    recordUsage(db, older.id, { level: 'standard', diffBytes: 100, inputTokens: 1000 })
-    finish(older.id)
+    recordUsage(db, older.key, { level: 'standard', diffBytes: 100, inputTokens: 1000 })
+    finish(older.key)
     const newer = started(startRun(db, start({ pr: 1, head: 'i'.repeat(40) })))
-    recordUsage(db, newer.id, { level: 'standard', diffBytes: 200, inputTokens: 2000 })
-    finish(newer.id)
+    recordUsage(db, newer.key, { level: 'standard', diffBytes: 200, inputTokens: 2000 })
+    finish(newer.key)
     const unfinished = started(startRun(db, start({ pr: 2 })))
-    recordUsage(db, unfinished.id, { level: 'deep', diffBytes: 5, inputTokens: 5 })
+    recordUsage(db, unfinished.key, { level: 'deep', diffBytes: 5, inputTokens: 5 })
     const own = started(startRun(db, start({ pr: 3 })))
-    recordUsage(db, own.id, { level: 'quick', diffBytes: 5, inputTokens: 5 })
-    finish(own.id)
-    expect(usageHistory(db, 3)).toEqual([{ level: 'standard', diffBytes: 200, inputTokens: 2000 }])
+    recordUsage(db, own.key, { level: 'quick', diffBytes: 5, inputTokens: 5 })
+    finish(own.key)
+    const other = ensureRepo(db, 'example.com/o/other')
+    const elsewhere = started(startRun(db, start({ repo: other, pr: 4 })))
+    recordUsage(db, elsewhere.key, { level: 'deep', diffBytes: 9, inputTokens: 9 })
+    finish(elsewhere.key)
+    expect(usageHistory(db, repo, 3)).toEqual([{ level: 'standard', diffBytes: 200, inputTokens: 2000 }])
   })
 
   it('deletes a PR with its stages and usage', () => {
     const run = started(startRun(db, start()))
-    stageStep(db, run.id, 'begin', 'plan')
-    recordUsage(db, run.id, { level: 'standard', diffBytes: 1, inputTokens: 1 })
+    stageStep(db, run.key, 'begin', 'plan')
+    recordUsage(db, run.key, { level: 'standard', diffBytes: 1, inputTokens: 1 })
     started(startRun(db, start({ pr: 7 })))
-    expect(deletePrs(db, '/repo', [42])).toBe(1)
-    expect(runsOf(db, 42)).toEqual([])
-    expect(db.prepare('SELECT COUNT(*) AS n FROM stages WHERE run = ?').get(run.id)).toEqual({ n: 0 })
+    expect(deletePrs(db, repo, '/repo', [42])).toBe(1)
+    expect(runsOf(db, repo, 42)).toEqual([])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM stages WHERE run = ?').get(run.key)).toEqual({ n: 0 })
     expect(db.prepare('SELECT COUNT(*) AS n FROM usage').get()).toEqual({ n: 0 })
-    expect(runsOf(db, 7)).toHaveLength(1)
+    expect(runsOf(db, repo, 7)).toHaveLength(1)
   })
 })
 
@@ -315,7 +361,7 @@ describe('two processes racing to start a run', () => {
     const script = `
       import { openDb, startRun } from ${JSON.stringify(state)}
       const db = openDb(${JSON.stringify(path)})
-      const r = startRun(db, { pr: 42, root: '/repo', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
+      const r = startRun(db, { repo: ${repo}, pr: 42, root: '/repo', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
       console.log('started' in r ? 'started ' + r.started.id : 'active ' + r.active.id)`
     const race = () =>
       new Promise<string>((resolve, reject) => {
@@ -326,7 +372,6 @@ describe('two processes racing to start a run', () => {
       })
     const results = (await Promise.all([race(), race(), race()])).sort()
     expect(results).toEqual(['active 42-1', 'active 42-1', 'started 42-1'])
-    expect(runsOf(db, 42)).toHaveLength(1)
+    expect(runsOf(db, repo, 42)).toHaveLength(1)
   }, 30000)
 })
-
