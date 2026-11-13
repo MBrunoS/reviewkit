@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
 import { repoKey } from '../../../scripts/review/repo'
-import { ensureRepo, getRun, openDb, recordArtifacts, runsOf, startRun, type Db, type StartRun } from '../../../scripts/review/state'
+import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, startRun, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -330,6 +330,50 @@ ${commands}
     expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'interactive', phase: 'final', confirmedBy: 'reviewer' })
   })
 
+  it.each(['interactive', 'headless'])('keeps closed PR history and applies retention when starting a review in %s mode', (mode) => {
+    const { head } = prepare('codex')
+    const closed = seed({ pr: 8, head })
+    const expired = seed({ pr: 8, head: 'older-head' })
+    const unfinished = seed({ pr: 8, head: 'unfinished-head' })
+    const active = seed({ pr: 9, head, mode: 'headless' })
+    const { db, repoId } = openState()
+    try {
+      const finish = db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?")
+      finish.run(new Date().toISOString(), closed.key)
+      finish.run('2020-01-01T00:00:00.000Z', expired.key)
+      db.prepare("UPDATE runs SET state = 'abandoned' WHERE key = ?").run(unfinished.key)
+    } finally { db.close() }
+    git('update-ref', 'refs/review/pr-8', head)
+    git('update-ref', 'refs/review/pr-9', head)
+    const app = join(tmp, 'reviewkit-app-8')
+    git('worktree', 'add', '--quiet', '--detach', app, head)
+    expect(invoke(['settings', 'set', '--json'], '{"retention":{"days":30}}').status).toBe(0)
+
+    const result = mode === 'interactive' ? run('run', 'start', '7') : run('review', '7', '--headless', '--host', 'codex', '--json')
+    expect(result.status, result.stderr).toBe(0)
+    expect(mode === 'interactive' ? result.stdout : result.stderr).toContain(`pruned run ${expired.id}`)
+    if (mode === 'headless') expect(JSON.parse(result.stdout).status).toBe('created')
+    expect(existsSync(join(repo, '.review', 'pr-8'))).toBe(false)
+    expect(existsSync(app)).toBe(false)
+    expect(() => git('show-ref', '--verify', 'refs/review/pr-8')).toThrow()
+    expect(existsSync(join(repo, active.workspace))).toBe(true)
+    expect(git('rev-parse', 'refs/review/pr-9')).toBe(head)
+    const state = openState()
+    try {
+      expect(getRun(state.db, repoId, closed.id)?.state).toBe('finished')
+      expect(getRun(state.db, repoId, unfinished.id)).toBeUndefined()
+      expect(getRun(state.db, repoId, expired.id)).toBeUndefined()
+      expect(getRun(state.db, repoId, active.id)?.state).toBe('active')
+    } finally { state.db.close() }
+
+    step('cleanup', '8')
+    expect(run('runs').stdout).toContain(closed.id)
+    expect(run('cleanup', '8', '--history', '--dry-run').stdout).toContain('including finished reviews')
+    expect(run('runs').stdout).toContain(closed.id)
+    step('cleanup', '8', '--history')
+    expect(run('runs').stdout).not.toContain(closed.id)
+  })
+
   it('skips a reopened PR at the same head after cleanup, then reviews the next head', () => {
     const { head, publish } = prepare('codex')
     step('watch', '--host', 'codex', '--label', 'human')
@@ -643,8 +687,33 @@ describe('a run, through the CLI', () => {
     step('stage', 'done', first.id, 'report')
     step('stage', 'begin', first.id, 'finish')
     step('report', first.id, '--final')
+    const savedState = openState()
+    try {
+      // Simulate stale render inputs left by an earlier version.
+      const record = reviewRecordOf(savedState.db, first.key)!
+      if (!('prose' in record)) throw new Error('expected structured render inputs')
+      saveReviewRecord(savedState.db, first.key, { ...record, prose: { ...record.prose, notes: 'Earlier notes.' } })
+    } finally { savedState.db.close() }
+    const staleFinish = run('stage', 'done', first.id, 'finish')
+    expect(staleFinish.status).toBe(1)
+    expect(staleFinish.stderr).toContain('render the final review again with reviewkit report --final')
+    step('report', first.id, '--final')
     step('cleanup', '--trim', first.id, '--keep-review')
     step('stage', 'done', first.id, 'finish')
+    const finished = openState()
+    try {
+      const record = reviewRecordOf(finished.db, first.key)
+      expect(record).toMatchObject({ review: { phase: 'final' }, prose: { details: { [saved.findingId]: details } } })
+      expect(record).not.toHaveProperty('markdown')
+    } finally { finished.db.close() }
+
+    const final = artifact(first.id, 'report.md')
+    rmSync(join(repo, '.review'), { recursive: true })
+    const shown = run('report', first.id, '--show')
+    expect(shown.status, shown.stderr).toBe(0)
+    expect(shown.stdout).toBe(final)
+    expect(run('report', first.id, '--show').stdout).toBe(final)
+    expect(run('runs').stdout).toMatch(/7-1\s+7\s+[a-f0-9]+\s+standard\s+\S+\s+1/)
 
     const movedHead = taskCommit(20)
     const next = seed({ base: head, head: movedHead, incremental: true, previous: first.id })
@@ -667,6 +736,41 @@ describe('a run, through the CLI', () => {
       subject: { base: head, head: movedHead },
       findings: [{ findingId: saved.findingId, path: moved.path, startLine: 20, endLine: 20, quote: moved.quote }],
     })
+  })
+
+  it('imports an existing finished report and its review JSON once during the database upgrade', () => {
+    const head = taskCommit(12)
+    const { id, key, workspace } = seed({ base: head, head, skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
+    intent(id)
+    step('stage', 'begin', id, 'plan')
+    write(id, 'plan.md')
+    step('stage', 'done', id, 'plan')
+    step('stage', 'begin', id, 'report')
+    write(id, 'report-prose.json', '{"trivial":"Trivial: wording only."}')
+    step('report', id)
+    step('stage', 'done', id, 'report')
+    step('stage', 'begin', id, 'finish')
+    step('report', id, '--final')
+    step('cleanup', '--trim', id)
+    step('stage', 'done', id, 'finish')
+    const markdown = artifact(id, 'report.md')
+    const review = JSON.parse(artifact(id, 'review.json'))
+
+    const { db } = openState()
+    db.exec('DROP TABLE review_records; DROP INDEX run_baselines; DROP TABLE pr_cleanup; PRAGMA user_version = 9;')
+    db.close()
+    const first = run('report', id, '--show')
+    expect(first.status, first.stderr).toBe(0)
+    expect(first.stdout).toBe(markdown)
+    write(id, 'report.md', 'changed after import\n')
+    expect(run('report', id, '--show').stdout).toBe(markdown)
+    rmSync(join(repo, workspace), { recursive: true })
+    expect(run('report', id, '--show').stdout).toBe(markdown)
+    const after = openState()
+    try {
+      expect(reviewRecordOf(after.db, key)).toEqual({ review, markdown })
+      expect(after.db.prepare('SELECT COUNT(*) AS count FROM review_records').get()).toEqual({ count: 1 })
+    } finally { after.db.close() }
   })
 
   it.each(['standard', 'trivial'])('resumes a pre-upgrade %s Markdown draft with no handoff', (kind) => {
@@ -737,6 +841,47 @@ describe('a run, through the CLI', () => {
       cleared.db.close()
     }
     expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
+  })
+
+  it('previews and prunes runs outside the count or age limits, with baseline and open-PR protection', () => {
+    taskCommit(12)
+    mockPr('printf "7\\n9\\n"')
+    const recent = new Date().toISOString()
+    const old = '2020-01-01T00:00:00.000Z'
+    const finish = (pr: number, head: string, date: string, previous?: string) => {
+      const review = seed({ pr, head, previous: previous ?? null, incremental: previous !== undefined })
+      const { db } = openState()
+      try {
+        db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(date, review.key)
+      } finally { db.close() }
+      return review
+    }
+    const baseline = finish(7, 'baseline', old)
+    const excess = finish(7, 'excess', recent, baseline.id)
+    const openNewest = finish(7, 'open-newest', recent, excess.id)
+    const ageOnly = finish(8, 'age-only', old)
+    const oldOpenNewest = finish(9, 'old-open-newest', old)
+    const active = seed({ head: 'active', previous: baseline.id, incremental: true })
+    const preview = () => run('cleanup', '--retention', '--dry-run')
+
+    expect(preview().stdout).toContain('nothing to prune')
+    expect(invoke(['settings', 'set', '--json'], '{"retention":{"perPr":1,"days":30}}').status).toBe(0)
+    const result = preview()
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toBe(`would prune run ${excess.id}\nwould prune run ${ageOnly.id}\n`)
+    expect(existsSync(join(repo, excess.workspace))).toBe(true)
+    expect(run('runs').stdout).toContain(ageOnly.id)
+    step('cleanup', '--retention')
+    const { db, repoId } = openState()
+    try {
+      for (const run of [baseline, openNewest, oldOpenNewest, active]) expect(getRun(db, repoId, run.id)).toBeDefined()
+      for (const run of [excess, ageOnly]) {
+        expect(getRun(db, repoId, run.id)).toBeUndefined()
+        expect(existsSync(join(repo, run.workspace))).toBe(false)
+      }
+    } finally { db.close() }
+    expect(invoke(['settings', 'set', '--json'], '{"retention":{"perPr":null}}').stdout).toContain('"days": 30')
+    expect(invoke(['settings', 'set', '--json'], '{"retention":{"days":-1}}').status).toBe(1)
   })
 
   it("purges only this repo's temp worktrees, and orphans over an hour old", () => {
@@ -865,12 +1010,22 @@ describe('structured reports', () => {
     const next = JSON.parse(artifact('7-2', 'review.json'))
     expect(next).toMatchObject({ supersedes: '7-1', scope: first.scope, findings: [first.findings[0]] })
 
-    // purge keeps 7-1's record but removes its folder: it can't be a baseline any more.
+    // The baseline's workspace is gone, but the stored report still supports an incremental run.
     step('purge')
+    const history = openState()
+    try {
+      history.db.prepare("UPDATE runs SET finished_at = '2020-01-01T00:00:00.000Z' WHERE id = '7-1'").run()
+    } finally { history.db.close() }
+    const gh = join(repo, 'tools', 'gh')
+    writeFileSync(gh, readFileSync(gh, 'utf8').replace('#!/bin/sh\n', '#!/bin/sh\n[ "$1:$2" != pr:list ] || exit 0\n'))
+    expect(invoke(['settings', 'set', '--json'], '{"retention":{"days":30}}').status).toBe(0)
     const fresh = run('run', 'start', '7', '--since-last')
     expect(fresh.status, fresh.stderr).toBe(0)
-    expect(fresh.stderr).toContain('The last completed review (run 7-1) has no report on disk any more')
-    expect(JSON.parse(artifact('7-3', 'meta.json'))).toMatchObject({ incremental: false, previous: null })
+    expect(fresh.stdout).toContain('using the stored report as baseline')
+    expect(JSON.parse(artifact('7-3', 'meta.json'))).toMatchObject({ incremental: true, previous: '7-1', base: head })
+    const spec = JSON.parse(run('stage', 'spec', '7-3', 'plan', '--host', 'codex', '--json').stdout)
+    expect(readFileSync(join(spec.previousWorkspace, 'report.md'), 'utf8')).toBe(run('report', '7-1', '--show').stdout)
+    expect(existsSync(join(spec.previousWorkspace, 'plan.md'))).toBe(false)
   })
 
   it('uses the scope of the closing issue in the linked repository', () => {
@@ -1093,6 +1248,18 @@ esac`)
     const updated = invoke(['finding', 'update', r.id, saved.findingId, '--json'], JSON.stringify({ ...finding, category: 'Test improvement' }))
     expect(updated.status, updated.stderr).toBe(0)
     expect(run('check-review', r.id).stderr).toContain('findings changed')
+    step('report', r.id, '--final')
+    write(r.id, 'report-prose.json', JSON.stringify({ ...prose, notes: 'Revised review notes.' }))
+    step('report', r.id)
+    const draftState = openState()
+    try {
+      const record = reviewRecordOf(draftState.db, r.key)
+      expect(record).toMatchObject({ review: { phase: 'draft' }, prose: { notes: 'Revised review notes.' } })
+      expect(record).not.toHaveProperty('markdown')
+    } finally { draftState.db.close() }
+    const draftFinish = run('stage', 'done', r.id, 'finish')
+    expect(draftFinish.status).toBe(1)
+    expect(draftFinish.stderr).toContain('render the final review with reviewkit report --final')
     step('report', r.id, '--final')
     const rendered = read('review.json')
     write(r.id, 'review.json', JSON.stringify({ ...JSON.parse(rendered), provenance: { agent: 'edited' } }))
