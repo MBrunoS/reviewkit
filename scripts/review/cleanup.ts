@@ -1,25 +1,20 @@
 #!/usr/bin/env tsx
 /**
- * Remove what the PR review tooling leaves behind. Nobody needs to run this:
- * The review finish stage trims its workspace. Every `reviewkit run start`
- * removes workspaces for PRs that have since closed. This command is also
- * available for manual use.
+ * Clean up review workspaces. Interactive and headless starts remove closed
+ * PRs' folders, refs, local apps and unfinished runs in this checkout, and
+ * prune stale revert-check worktrees. Finished runs stay in the database
+ * unless retention expires them or you explicitly remove their history.
  *
- *   reviewkit cleanup            # PRs that are no longer open
- *   reviewkit cleanup 3355 3368  # these PRs, open or not
- *   reviewkit cleanup --all      # every review workspace
- *   reviewkit cleanup --trim 3355-2  # one run: keep report.md and unfiled drafts
- *   reviewkit cleanup --trim 3355-2 --keep-review  # also plan.md and explain.md, for --since-last
- *   reviewkit cleanup --trim 3355-2 --keep-audit  # standalone audit result
- *   reviewkit cleanup --trim 3355-2 --keep-audit --keep-execute  # standalone execute result
- *   add --dry-run to list what would be removed, without removing it
+ *   reviewkit cleanup                 # closed PRs
+ *   reviewkit cleanup 3355 3368        # these PRs, open or closed
+ *   reviewkit cleanup 3355 --history   # include this PR's finished runs
+ *   reviewkit cleanup --all            # every review workspace here
+ *   reviewkit cleanup --retention      # apply the personal history limits
+ *   reviewkit cleanup --trim 3355-2    # keep report copies and unfiled drafts
+ *   add --dry-run to preview any of these operations
  *
- * Removing a PR deletes `.review/pr-<N>/` (in this checkout: every run, and
- * files from before runs had their own folders), `refs/review/pr-<N>`, and
- * the PR's runs in the state database, and stops that PR's local app if
- * execute or the hand-off started one. Every run also prunes revert-check worktrees that a
- * crashed or killed run left in the temp dir, if they're over an hour old. To
- * remove everything at once: `reviewkit purge` (scripts/review/purge.ts).
+ * --trim also accepts --keep-review (plan and explanation), --keep-audit and
+ * --keep-execute. Use reviewkit purge to clean up across all linked worktrees.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
@@ -28,7 +23,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 import { usageError, type Args } from './args'
 import { parseRunId } from './runs'
-import { deletePrs, getRun, openRepoDb, recordedPrs, runsOf } from './state'
+import { loadSettings, type Retention } from './settings'
+import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, transaction } from './state'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the PR head out to run it: `<tmp>/<prefix><N>`. */
@@ -104,16 +100,20 @@ export function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 100
     removed++
   }
   git(['worktree', 'prune'])
+  let commonDir: string | undefined
   for (const name of existsSync(tmpdir()) ? readdirSync(tmpdir()) : []) {
     if (!ours(name) || !stale(join(tmpdir(), name))) continue
-    rmSync(join(tmpdir(), name), { recursive: true, force: true })
+    const path = join(tmpdir(), name)
+    const owner = worktreeOwner(path)
+    if (owner !== undefined && owner !== (commonDir ??= realpathSync(git(['rev-parse', '--path-format=absolute', '--git-common-dir'])))) continue
+    rmSync(path, { recursive: true, force: true })
     if (!listed.some((p) => p.endsWith(name))) removed++
   }
   if (removed) log(`pruned ${removed} leftover review worktree(s)`)
   return removed
 }
 
-function localPrs(root: string): { refs: number[]; all: number[] } {
+function localPrs(root: string, history = false): { refs: number[]; all: number[] } {
   const reviewDir = join(root, '.review')
   const workspaces = existsSync(reviewDir)
     ? readdirSync(reviewDir).flatMap((d) => (/^pr-\d+$/.test(d) ? [Number(d.slice(3))] : []))
@@ -124,7 +124,7 @@ function localPrs(root: string): { refs: number[]; all: number[] } {
   const { db, repo } = openRepoDb(root)
   let recorded: number[]
   try {
-    recorded = recordedPrs(db, repo, root)
+    recorded = recordedPrs(db, repo, root, history)
   } finally {
     db.close()
   }
@@ -178,23 +178,30 @@ export function stopApp(root: string, n: number, log = console.log): void {
   for (const folder of runFolders(root, n)) stopPids(join(folder, 'app.pids'), log)
   const wt = join(tmpdir(), `${APP_WORKTREE_PREFIX}${n}`)
   if (!existsSync(wt)) return
+  const owner = worktreeOwner(wt)
+  if (owner !== undefined && owner !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root)) return
   spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
   rmSync(wt, { recursive: true, force: true })
 }
 
-/** Remove a PR's workspace, ref and recorded runs. Names any unfiled drafts that went with it, so there's a trace. */
-export function removePr(root: string, n: number, log = console.log): boolean {
+/** Remove a PR's workspace, ref and unfinished runs. Names any unfiled drafts that went with it, so there's a trace. */
+export function removePr(root: string, n: number, log = console.log, { history = false, protectActive = false } = {}): boolean {
   const ws = join(root, '.review', `pr-${n}`)
-  const local = localPrs(root)
-  const hadRef = local.refs.includes(n)
-  if (!local.all.includes(n)) return false
-  const unfiled = existsSync(ws) ? runFolders(root, n).flatMap((f) => unfiledDrafts(draftsIn(f))) : []
-  stopApp(root, n, log)
-  if (hadRef) deleteRef(root, n)
-  rmSync(ws, { recursive: true, force: true })
   const { db, repo } = openRepoDb(root)
+  let unfiled: string[]
   try {
-    deletePrs(db, repo, root, [n])
+    if (!claimPrCleanup(db, repo, n, protectActive)) return false
+    try {
+      const local = localPrs(root, history)
+      if (!local.all.includes(n)) return false
+      unfiled = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)))
+      if (local.refs.includes(n)) deleteRef(root, n)
+      stopApp(root, n, log)
+      rmSync(ws, { recursive: true, force: true })
+      deletePrs(db, repo, root, [n], history)
+    } finally {
+      releasePrCleanup(db, repo, n)
+    }
   } finally {
     db.close()
   }
@@ -246,39 +253,91 @@ export function trimRun(
   log(`trimmed run ${id} to ${kept.filter((file) => existsSync(join(ws, file))).join(' + ')}${existsSync(join(ws, 'issues')) ? ' + unfiled issue drafts' : ''}`)
 }
 
-function openPrs(root: string, log: (message: string) => void): Set<number> | null {
+function openPrs(root: string, log: (message: string) => void, env = process.env): Set<number> | null {
   const r = spawnSync('gh', ['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'number', '--jq', '.[].number'], {
     cwd: root,
     encoding: 'utf8',
     timeout: 30000,
+    env,
   })
   if (r.status !== 0) {
     const reason = r.error?.message || r.stderr.trim() || `gh exited with status ${r.status}`
     log(`cleanup skipped: could not list open PRs; no reviews were removed. ${reason}`)
     return null
   }
-  return new Set(r.stdout.split('\n').filter(Boolean).map(Number))
+  const numbers = r.stdout.trim().split(/\s+/).filter(Boolean)
+  if (numbers.length >= 1000 || numbers.some((n) => !/^[1-9]\d*$/.test(n))) {
+    log('cleanup skipped: could not get a complete list of open PRs')
+    return null
+  }
+  return new Set(numbers.map(Number))
 }
 
-/** Start of every review: drop closed PR workspaces; explain failures without guessing which PRs closed. */
-export function removeClosedPrs(root: string, except?: number, log = console.log): void {
+function applyRetention(root: string, open: Set<number>, policy: Retention, dryRun: boolean, log: (message: string) => void, except?: number): number {
+  const { db, repo } = openRepoDb(root)
+  try {
+    const select = () => retentionCandidates(db, repo, open, policy, except)
+    // Select and delete together so a concurrent start cannot adopt a run
+    // between those steps. The run folder is disposable once its row is gone.
+    const candidates = dryRun ? select() : transaction(db, () => {
+      const runs = select()
+      for (const run of runs) deleteFinishedRun(db, run)
+      return runs
+    })
+    for (const run of candidates) {
+      if (!dryRun) {
+        const workspace = join(run.root, run.workspace)
+        stopPids(join(workspace, 'app.pids'), log)
+        rmSync(workspace, { recursive: true, force: true })
+      }
+      log(`${dryRun ? 'would prune' : 'pruned'} run ${run.id}`)
+    }
+    return candidates.length
+  } finally { db.close() }
+}
+
+const hasRetention = ({ days, perPr }: Retention) => days !== undefined || perPr !== undefined
+
+/** Start of every review: clean closed PR workspaces and apply the configured history limits. */
+export function removeClosedPrs(root: string, except?: number, log = console.log, policy: Retention = {}, env = process.env, sinceLast = false): void {
   const local = localPrs(root).all.filter((n) => n !== except)
-  if (!local.length) return
-  const open = openPrs(root, log)
+  if (!local.length && !hasRetention(policy)) return
+  const open = openPrs(root, log, env)
   if (!open) return
-  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log)
+  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true })
+  if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : undefined)
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
   const all = values.all === true
+  const history = values.history === true
   const trim = values.trim === true
+  const retention = values.retention === true
   const keepAudit = values['keep-audit'] === true
   const keepExecute = values['keep-execute'] === true
   const keepReview = values['keep-review'] === true
   const dryRun = values['dry-run'] === true
   const root = git(['rev-parse', '--show-toplevel'])
 
+  if (retention) {
+    if (trim || all || history || positionals.length || keepAudit || keepExecute || keepReview) {
+      usageError('usage: reviewkit cleanup --retention [--dry-run]')
+    }
+    const policy = loadSettings().retention
+    if (!hasRetention(policy)) {
+      console.log('nothing to prune: no retention limits configured')
+      return
+    }
+    const open = openPrs(root, console.warn)
+    if (!open) {
+      process.exitCode = 1
+      return
+    }
+    if (!applyRetention(root, open, policy, dryRun, console.log)) console.log('nothing to prune')
+    return
+  }
+  if (history && (trim || all || !positionals.length)) usageError('reviewkit cleanup: --history needs explicit PR numbers')
   if (trim) {
     const notRun = positionals.find((a) => !parseRunId(a))
     if (!positionals.length || notRun !== undefined) usageError(`reviewkit cleanup --trim needs run ids, like 42-1${notRun ? `; not a run id: ${notRun}` : ''}`)
@@ -290,7 +349,7 @@ export function main({ positionals, values }: Args): void {
   if (notPr !== undefined) usageError(`reviewkit cleanup: not a PR number: ${notPr}`)
   const explicit = positionals.map(Number)
 
-  const local = localPrs(root).all
+  const local = localPrs(root, history).all
   let open: Set<number> | null = null
   if (!explicit.length && !all && local.length) {
     open = openPrs(root, console.warn)
@@ -300,8 +359,8 @@ export function main({ positionals, values }: Args): void {
   if (!dryRun) pruneRevertWorktrees()
   const targets = selectPrs(local, { explicit, all, open })
   for (const n of targets) {
-    if (dryRun) console.log(`would remove pr-${n}`)
-    else if (!removePr(root, n)) console.log(`pr-${n}: nothing to remove`)
+    if (dryRun) console.log(local.includes(n) ? `would remove pr-${n}${history ? ' including finished reviews' : ''}` : `pr-${n}: nothing to remove`)
+    else if (!removePr(root, n, console.log, { history })) console.log(`pr-${n}: nothing to remove`)
   }
   if (!targets.length) console.log(local.length ? 'nothing to remove: every reviewed PR is still open' : 'nothing to remove')
 }

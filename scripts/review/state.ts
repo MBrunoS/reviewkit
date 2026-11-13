@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { reviewProblems, type Review } from './check-review'
 import type { UsageSample } from './depth'
 import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
@@ -37,8 +38,8 @@ import {
 export type Db = DatabaseSync
 
 /**
- * The whole schema. There are no migrations: bump SCHEMA_VERSION on any
- * change, and a database from another version is refused, to be deleted.
+ * Create the per-user database at the first supported version, then apply
+ * the same review record upgrade used for an existing database.
  */
 const SCHEMA = `
 CREATE TABLE repos (
@@ -120,7 +121,73 @@ CREATE TABLE run_sequences (
 );
 `
 /** Above every version a per-clone or migrated database ever had, so none of them is mistaken for this one. */
-export const SCHEMA_VERSION = 9
+const PER_USER_SCHEMA_VERSION = 9
+const REVIEW_RECORDS_SCHEMA_VERSION = 10
+export const SCHEMA_VERSION = 11
+
+/** The finished review and the inputs the current renderer uses to rebuild its Markdown. */
+export interface RenderableReview {
+  review: Review
+  title: string
+  prose: import('./report').Prose
+  stageNotes: string[]
+  scopeUnknown: boolean
+}
+
+export type ReviewRecord = RenderableReview | {
+  // Older versions only kept the rendered Markdown and structured review on disk.
+  review?: Review
+  markdown?: string
+}
+
+export function reviewRecordOf(db: Db, key: number): ReviewRecord | undefined {
+  const row = db.prepare('SELECT record FROM review_records WHERE run = ?').get(key) as { record: string } | undefined
+  return row && JSON.parse(row.record) as ReviewRecord
+}
+
+export function saveReviewRecord(db: Db, key: number, record: ReviewRecord): void {
+  db.prepare('INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record')
+    .run(key, JSON.stringify(record))
+}
+
+function reviewRecords(db: Db): void {
+  db.exec(`
+    CREATE TABLE review_records (
+      run INTEGER PRIMARY KEY REFERENCES runs(key) ON DELETE CASCADE,
+      record TEXT NOT NULL
+    );
+    CREATE INDEX run_baselines ON runs (repo, previous) WHERE previous IS NOT NULL;
+  `)
+  for (const row of db.prepare("SELECT * FROM runs WHERE state = 'finished'").iterate() as Iterable<unknown>) {
+    const run = toRun(row as RunRow)
+    const record = readLegacyReview(run)
+    if (record.review || record.markdown !== undefined) saveReviewRecord(db, run.key, record)
+  }
+}
+
+/** Recover reviews written before render inputs were saved in the database. */
+function readLegacyReview(run: Run): { review?: Review; markdown?: string } {
+  const ws = join(run.root, run.workspace)
+  let review: Review | undefined
+  let markdown: string | undefined
+  try {
+    const parsed = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8')) as Review
+    if (!reviewProblems(parsed).length && parsed.subject.pullRequest === run.pr &&
+        parsed.subject.head === run.head && parsed.subject.base === run.base) review = parsed
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`reviewkit: could not import review.json for run ${run.id}: ${(error as Error).message}`)
+    }
+  }
+  try {
+    markdown = readFileSync(join(ws, 'report.md'), 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`reviewkit: could not import report.md for run ${run.id}: ${(error as Error).message}`)
+    }
+  }
+  return { review, markdown }
+}
 
 /** Open the database at `path`, creating its tables if it's new. */
 export function openDb(path: string): Db {
@@ -132,17 +199,26 @@ export function openDb(path: string): Db {
     // A subagent and the coordinator write at the same time: wait for the lock instead of failing.
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;')
     enableWal(db)
-    if (schemaVersion() === 0) {
+    if (schemaVersion() !== SCHEMA_VERSION) {
       transaction(db, () => {
-        // Another process may have created it while we waited for the lock.
-        if (schemaVersion() !== 0) return
-        db.exec(SCHEMA)
-        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
+        // Another process may have upgraded it while we waited for the lock.
+        const version = schemaVersion()
+        if (version === SCHEMA_VERSION) return
+        if (version !== 0 && version !== PER_USER_SCHEMA_VERSION && version !== REVIEW_RECORDS_SCHEMA_VERSION) {
+          throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. Use a compatible ReviewKit version or move the database aside to start over`)
+        }
+        if (version === 0) db.exec(SCHEMA)
+        if (version < REVIEW_RECORDS_SCHEMA_VERSION) reviewRecords(db)
+        db.exec(`
+          CREATE TABLE pr_cleanup (
+            repo INTEGER NOT NULL REFERENCES repos (id),
+            pr INTEGER NOT NULL,
+            pid INTEGER NOT NULL,
+            PRIMARY KEY (repo, pr)
+          );
+          PRAGMA user_version = ${SCHEMA_VERSION};
+        `)
       })
-    }
-    const version = schemaVersion()
-    if (version !== SCHEMA_VERSION) {
-      throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. It isn't migrated: delete it (and its -wal and -shm files) to start over`)
     }
   } catch (error) {
     db.close()
@@ -406,6 +482,7 @@ export function enqueueReviews(db: Db, repo: number, open: QueuedReview[], selec
 export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = {}): StartResult {
   return transaction(db, () => {
     const { repo } = start
+    if (prCleanupInProgress(db, repo, start.pr)) throw new Refused(`PR #${start.pr} is being cleaned up; retry run start`)
     db.prepare(
       "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
     ).run(now(), repo, start.pr, start.head, Date.now())
@@ -422,6 +499,9 @@ export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = 
       .prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND base = ? AND head = ? AND state = 'active'")
       .get(repo, start.pr, start.base, start.head) as RunRow | undefined
     if (active && !opts.replace) return { active: toRun(active) }
+    if (start.incremental && start.previous && !db.prepare('SELECT 1 FROM runs WHERE repo = ? AND id = ?').get(repo, start.previous)) {
+      throw new Refused(`baseline run ${start.previous} was removed while preparing this review; retry run start`)
+    }
     if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE key = ?").run(now(), active.key)
     // An abandoned worker may still be unwinding after cleanup. Never reuse its run id.
     const { seq } = db.prepare(
@@ -541,19 +621,84 @@ export function usageHistory(db: Db, repo: number, except?: number): UsageSample
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }))
 }
 
-/** Delete the records of these PRs' runs in the worktree at `root`, with their stages, findings, files and usage. Returns how many runs went. */
-export function deletePrs(db: Db, repo: number, root: string, prs: number[]): number {
-  if (!prs.length) return 0
+/** Finished reviews in this repository, newest first. */
+export function finishedRuns(db: Db, repo: number): (Run & { findingCount: number })[] {
+  const rows = db.prepare(`
+    SELECT r.*, COALESCE(
+      json_array_length(rr.record, '$.review.findings'),
+      (SELECT COUNT(*) FROM findings f WHERE f.run = r.key)
+    ) AS finding_count
+    FROM runs r LEFT JOIN review_records rr ON rr.run = r.key
+    WHERE r.repo = ? AND r.state = 'finished'
+    ORDER BY r.finished_at DESC, r.seq DESC, r.key DESC
+  `).all(repo) as unknown as (RunRow & { finding_count: number })[]
+  return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }))
+}
+
+export function retentionCandidates(
+  db: Db, repo: number, open: ReadonlySet<number>, policy: { perPr?: number; days?: number }, except?: number,
+): Run[] {
+  const at = Date.now()
+  const rows = db.prepare(`
+    SELECT r.*,
+      ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
+      MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
+      EXISTS (SELECT 1 FROM runs successor
+              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state = 'active') AS baseline
+    FROM runs r WHERE r.repo = ? AND r.state = 'finished'
+    ORDER BY r.pr, rank
+  `).all(repo) as unknown as (RunRow & { rank: number; newest_seq: number; baseline: number })[]
+  return rows.filter((row) => {
+    if (row.baseline || (row.rank === 1 && open.has(row.pr)) || (row.pr === except && row.seq === row.newest_seq)) return false
+    return (policy.perPr !== undefined && row.rank > policy.perPr) ||
+      (policy.days !== undefined && row.finished_at !== null &&
+        Date.parse(row.finished_at) < at - policy.days * 86_400_000)
+  }).map(toRun)
+}
+
+/** Called under the write lock so cleanup and a new run cannot claim the PR together. */
+function prCleanupInProgress(db: Db, repo: number, pr: number): boolean {
+  const claim = db.prepare('SELECT pid FROM pr_cleanup WHERE repo = ? AND pr = ?').get(repo, pr) as { pid: number } | undefined
+  if (!claim) return false
+  try {
+    process.kill(claim.pid, 0)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    releasePrCleanup(db, repo, pr, claim.pid)
+    return false
+  }
+}
+
+export function claimPrCleanup(db: Db, repo: number, pr: number, protectActive: boolean): boolean {
   return transaction(db, () => {
-    let n = 0
-    for (const pr of prs) n += Number(db.prepare('DELETE FROM runs WHERE repo = ? AND pr = ? AND root = ?').run(repo, pr, root).changes)
-    return n
+    if (prCleanupInProgress(db, repo, pr)) return false
+    if (protectActive && db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active'").get(repo, pr)) return false
+    db.prepare('INSERT INTO pr_cleanup (repo, pr, pid) VALUES (?, ?, ?)').run(repo, pr, process.pid)
+    return true
   })
 }
 
-/** Every PR with a run recorded in the worktree at `root`. */
-export function recordedPrs(db: Db, repo: number, root: string): number[] {
-  return (db.prepare('SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? ORDER BY pr').all(repo, root) as unknown as { pr: number }[]).map((r) => r.pr)
+export function releasePrCleanup(db: Db, repo: number, pr: number, pid = process.pid): void {
+  db.prepare('DELETE FROM pr_cleanup WHERE repo = ? AND pr = ? AND pid = ?').run(repo, pr, pid)
+}
+
+export function deleteFinishedRun(db: Db, run: Run): void {
+  db.prepare("DELETE FROM runs WHERE key = ? AND state = 'finished'").run(run.key)
+}
+
+/** Delete these PRs' runs and dependent records in the named worktree. */
+export function deletePrs(db: Db, repo: number, root: string, prs: number[], history: boolean): number {
+  return Number(db.prepare(`
+    DELETE FROM runs WHERE repo = ? AND root = ? AND pr IN (SELECT value FROM json_each(?))
+      AND (? OR state <> 'finished')
+  `).run(repo, root, JSON.stringify(prs), Number(history)).changes)
+}
+
+/** PRs with unfinished runs in this worktree, including finished runs when requested. */
+export function recordedPrs(db: Db, repo: number, root: string, history: boolean): number[] {
+  return (db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? AND (? OR state <> 'finished') ORDER BY pr")
+    .all(repo, root, Number(history)) as unknown as { pr: number }[]).map((r) => r.pr)
 }
 
 /** What `purge` removes from this repo's records: unfinished runs, and with `history` finished ones too. */
