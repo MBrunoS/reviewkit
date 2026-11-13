@@ -94,7 +94,7 @@ export const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, 
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string; origin?: string; disputedRows?: number[] } = {},
+  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks } = {},
 ): string[] {
   const problems: string[] = []
   // Removed behaviour the explainer found not fully replaced must reach the
@@ -115,17 +115,30 @@ export function reportProblems(
     } else if (header && Number(header[1]) !== gaps) {
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`)
     }
-    const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report)
-    // A gap whose finding the verifier refuted may leave the verdict, but only
-    // when a disputed finding names that row (report-prose.json
-    // `details[ID].removedBehaviour`). Findings on removed code cite a
-    // surviving site, so file paths can't make this link.
-    const refuted = new Set(opts.disputedRows ?? [])
-    const unrefuted = rows.flatMap((r, i) => isGap(r.verdict) && !refuted.has(i + 1) ? [i + 1] : [])
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && unrefuted.length) {
-      problems.push(
-        `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`,
-      )
+    // Each gap needs its own finding: a Blocker or Should fix about something
+    // else must not stand in for it. Findings link the rows they cover
+    // (report-prose.json `details[ID].removedBehaviour`, kept in review.json).
+    // Findings on removed code cite a surviving site, so file paths can't make
+    // this link. A gap whose finding the verifier refuted may leave the
+    // verdict, but only when that disputed finding names the row.
+    const gapRows = rows.flatMap((r, i) => isGap(r.verdict) ? [i + 1] : [])
+    if (opts.gapLinks) {
+      const linked = new Set([...opts.gapLinks.covered, ...opts.gapLinks.disputed])
+      const unlinked = gapRows.filter((row) => !linked.has(row))
+      if (unlinked.length) {
+        problems.push(
+          `explain.md "Removed behaviour" row(s) ${unlinked.join(', ')} not fully replaced, but no Blocker or Should fix covers them. ` +
+            'Write a finding for each gap and list its rows in details[ID].removedBehaviour. A gap the code shows is a finding, never only a "Check manually" item',
+        )
+      }
+    } else {
+      // A hand-written report records no links: require at least a finding.
+      const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report)
+      if (gapRows.length && counts && Number(counts[1]) + Number(counts[2]) === 0) {
+        problems.push(
+          `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`,
+        )
+      }
     }
   }
   // The draft written at the hand-off says the reviewer's checks are pending;
@@ -189,35 +202,48 @@ export function reportProblems(
 
 export const isTrivialReport = (report: string): boolean => /^Trivial: [^\r\n]+$/.test(report.trim())
 
+/** Removed-behaviour rows linked by findings that stand, and by findings the verifier refuted. */
+export interface GapLinks { covered: number[]; disputed: number[] }
+
+type LinkingFinding = { category?: unknown; removedBehaviour?: unknown; verification?: { outcome?: unknown } }
+
 /**
- * Removed-behaviour rows linked by refuted findings, from review.json, which
- * survives the end-of-review trim. A hand-written report has none.
+ * The gap rows the findings link. Only a Blocker or Should fix covers a gap;
+ * a disputed finding keeps its original category but accounts for its rows
+ * only as disputed.
  */
-function recordedDisputes(ws: string): number[] {
+export function gapLinks(findings: LinkingFinding[]): GapLinks {
+  const links: GapLinks = { covered: [], disputed: [] }
+  for (const f of findings) {
+    if (f.category !== 'Blocker' && f.category !== 'Should fix') continue
+    const rows = Array.isArray(f.removedBehaviour) ? f.removedBehaviour.filter((row): row is number => Number.isInteger(row)) : []
+    links[f.verification?.outcome === 'disputed' ? 'disputed' : 'covered'].push(...rows)
+  }
+  return links
+}
+
+/**
+ * Gap links from review.json, which survives the end-of-review trim. A
+ * hand-written report has no review.json, and so no links.
+ */
+function recordedLinks(ws: string): GapLinks | undefined {
+  const file = join(ws, 'review.json')
+  if (!existsSync(file)) return undefined
   try {
-    const { findings } = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
-    const disputed = findings.filter((f: { verification?: { outcome?: unknown } }) => f.verification?.outcome === 'disputed')
-    return disputedRows(disputed.map((f: { findingId: string }) => f.findingId), Object.fromEntries(disputed.map((f: { findingId: string }) => [f.findingId, f])))
+    const { findings } = JSON.parse(readFileSync(file, 'utf8'))
+    return gapLinks(Array.isArray(findings) ? findings : [])
   } catch {
-    return []
+    return { covered: [], disputed: [] } // unreadable: nothing is linked
   }
 }
 
-/** The removed-behaviour rows the given findings declare they cover. */
-export function disputedRows(findingIds: string[], details: Record<string, { removedBehaviour?: unknown }> | undefined): number[] {
-  return findingIds.flatMap((id) => {
-    const rows = details?.[id]?.removedBehaviour
-    return Array.isArray(rows) ? rows.filter((row): row is number => Number.isInteger(row)) : []
-  })
-}
-
-/** `disputedRows` defaults to the recorded disputes, never to text in the report. */
-export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; disputedRows?: number[] }): string[] {
+/** `gapLinks` defaults to the links recorded in review.json, never to text in the report. */
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks }): string[] {
   if (opts.final && isTrivialReport(report)) return []
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
     ...opts,
-    disputedRows: opts.disputedRows ?? recordedDisputes(ws),
+    gapLinks: opts.gapLinks ?? recordedLinks(ws),
     // explain.md may be deleted by the trim, after the check has already run.
     explain: existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined,
   })

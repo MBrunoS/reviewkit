@@ -1561,7 +1561,7 @@ esac`)
     const prose = (evidenceKind?: 'proof' | 'red-green') => JSON.stringify({
       summary: summary(sourceLink(head, 12), 12),
       details: Object.fromEntries(saved.map((f, i) => [
-        f.findingId, { ...details, sourceModels: ['gpt-6-luna'], evidenceKind: i === 0 ? evidenceKind : undefined },
+        f.findingId, { ...details, sourceModels: ['gpt-6-luna'], evidenceKind: i === 0 ? evidenceKind : undefined, ...(i === 1 ? { removedBehaviour: [1] } : {}) },
       ])),
     })
     write(id, 'report-prose.json', prose())
@@ -1828,7 +1828,10 @@ esac`)
       summary: summary(sourceLink(head, 12), 12),
       details: { [findingId]: { ...details, ...(removedBehaviour === undefined ? {} : { removedBehaviour }) } },
     }))
+    // A Should fix that links no row doesn't account for the gap.
     prose()
+    expect(run('report', id).stderr).toContain('no Blocker or Should fix covers them')
+    prose([1])
     step('report', id)
     for (const link of [[2], [], ['1'], [1, 1], [0]]) {
       prose(link)

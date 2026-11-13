@@ -188,7 +188,7 @@ Target folders and the variables that redirect them (used by the tests, and for 
 
 ## Isolation and safety
 
-- **Your checkout is never touched.** The PR is fetched into `refs/review/pr-<N>`, source is read with `git show`, and the revert check works in a temp worktree.
+- **Your checkout is never touched.** The PR is fetched into `refs/review/pr-<N>`, source is read with `git show` at the run's recorded `head` SHA (the ref can move when another run fetches a newer push), and the revert check works in a temp worktree.
 - **Never your dev database or `.env`.** Execute and the hand-off use a throwaway database, and start the app without the checkout's `.env`. `--database-url` refuses non-local hosts and the URL from `.env`.
 - **Nothing reaches GitHub without you.** Issue drafts are offered one by one; `--post` shows the report and asks before commenting.
 - **No browser.** The agents never drive one.

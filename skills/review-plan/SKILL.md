@@ -22,7 +22,7 @@ In a coordinated review, `$ARGUMENTS` is a run id such as `42-3` (PR 42, its thi
 "<cli>" run start $ARGUMENTS
 ```
 
-This fetches the PR into `refs/review/pr-N` and writes the run's own folder, `.review/pr-N/runs/<seq>/`. Its first line names the run (`run 42-3`) and its workspace. Below, **`<run>`** is the run id, **`<ws>`** is that folder (every file named below is in it), and **`<N>`** is the PR number. The reviewer's checkout is not touched. Nothing to check out. If it refuses because another session is reviewing this head, tell the reviewer, and pass `--join` only if they say to continue that run.
+This fetches the PR into `refs/review/pr-N` and writes the run's own folder, `.review/pr-N/runs/<seq>/`. Its first line names the run (`run 42-3`) and its workspace. Below, **`<run>`** is the run id, **`<ws>`** is that folder (every file named below is in it), **`<N>`** is the PR number, and **`<head>`** is the `head` SHA in `<ws>/meta.json`: the commit this run reviews. Read PR source at `<head>`, never at `refs/review/pr-<N>`: another run can move that ref to a newer push while this one is under way. The reviewer's checkout is not touched. Nothing to check out. If it refuses because another session is reviewing this head, tell the reviewer, and pass `--join` only if they say to continue that run.
 
 Then run `"<cli>" stage begin <run> plan`.
 
@@ -43,12 +43,12 @@ If the trivial claim doesn't hold up, or the conflict line is present, put that 
 - `<ws>/source.diff`
 - `<ws>/signals.md`, especially "Removed behaviour" and "Applicable review rules". Apply the rules listed there and cite their IDs on the affected cases.
 - `<ws>/org-misses.md` if present. Use it as historical examples when deriving cases.
-- Read `callers.md` for source-only caller candidates. Follow the relevant entries at the PR head with `git show refs/review/pr-<N>:<path>`.
+- Read `callers.md` for source-only caller candidates. Follow the relevant entries at the PR head with `git show <head>:<path>`.
 - For leads the diff and callers list cannot answer, open at most five additional non-test source files. Record any material coverage limits in the plan. Keep tests closed, including during searches.
 
 **Do not open** `tests.diff`, `revert-check.*`, or any test file: paths under `tests/`, `test/`, `spec/`, `e2e/`, `__tests__/`, files matching `*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py`, `*_spec.rb`, and any test path the project notes add. That rule holds until `plan.md` is written. If a grep hit lands in a test file, ignore it.
 
-One exception: you may **list** the file names of device or e2e flows (for example `git ls-tree -r --name-only refs/review/pr-<N> <flows dir>`) so you can name the flow that covers a case. Don't open them.
+One exception: you may **list** the file names of device or e2e flows (for example `git ls-tree -r --name-only <head> <flows dir>`) so you can name the flow that covers a case. Don't open them.
 
 ## 3. Derive cases
 
