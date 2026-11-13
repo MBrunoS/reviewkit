@@ -6,9 +6,8 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
-import { repoIdentity } from '../../../scripts/review/repo'
-import { ensureRepo, getRun, openDb, recordArtifacts, runsOf, SCHEMA_VERSION, startRun, type Db, type StartRun } from '../../../scripts/review/state'
-import { downgrade } from './legacy-db'
+import { repoKey } from '../../../scripts/review/repo'
+import { ensureRepo, getRun, openDb, recordArtifacts, runsOf, startRun, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -51,7 +50,7 @@ const addFinding = (id: string, data: unknown = finding) =>
 /** The test's database, and this repository's row in it, as the CLI resolves it. */
 const openState = () => {
   const db = openDb(env.REVIEWKIT_STATE_DB!)
-  return { db, repoId: ensureRepo(db, repoIdentity(repo), repo) }
+  return { db, repoId: ensureRepo(db, repoKey(repo)) }
 }
 /** A run's findings by its id; none once the run is gone. */
 const findingsFor = (db: Db, repoId: number, id: string) => {
@@ -391,28 +390,6 @@ ${commands}
     repeat('final review')
   })
 
-  it('preserves a valid legacy headless draft and retries one with missing artifacts', () => {
-    const { head } = prepare('codex')
-    step(...watch)
-    const originalLaunch = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
-    const toV5 = () => downgrade(env.REVIEWKIT_STATE_DB!, 5)
-    toV5()
-    step(...watch)
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(originalLaunch)
-    step('run', 'start', '7', '--join')
-    step('check-review', '7-1')
-    const { db, repoId } = openState()
-    try {
-      expect(runsOf(db, repoId, 7)[0]).toMatchObject({ id: '7-1', head, state: 'active' })
-      expect(runsOf(db, repoId, 7)[0].headlessLeaseUntil).toBeUndefined()
-    } finally { db.close() }
-    rmSync(join(repo, '.review', 'pr-7', 'runs', '1', 'review.json'))
-    toV5()
-    step(...watch)
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).not.toBe(originalLaunch)
-    step('check-review', '7-2')
-  })
-
   it('does not launch an agent when the requested head has changed', () => {
     prepare('codex')
     const result = run('review', '7', '--headless', '--host', 'codex', '--head', '0'.repeat(40))
@@ -732,7 +709,7 @@ describe('a run, through the CLI', () => {
       // A finished review of this repo, and a review in another repo sharing the database.
       const done = seed({ pr: 9 })
       db.prepare("UPDATE runs SET state = 'finished' WHERE key = ?").run(done.key)
-      elsewhere = ensureRepo(db, { key: 'example.com/other/repo', remote: null, rootCommit: null }, '/elsewhere')
+      elsewhere = ensureRepo(db, 'example.com/other/repo')
       startRun(db, { repo: elsewhere, pr: 8, root: '/elsewhere', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
     } finally {
       db.close()
@@ -1037,7 +1014,7 @@ esac`)
     expect(wrongRun.stderr).toContain('review.json scope differs from the recorded run')
   })
 
-  it('preserves a v2 database finding and its existing v0.1 export on reopen', () => {
+  it('keeps a finding and its existing v0.1 export valid on reopen', () => {
     const head = taskCommit(12)
     const r = seed({ base: head, head })
     intent(r.id)
@@ -1061,16 +1038,14 @@ esac`)
     } finally {
       db.close()
     }
-    downgrade(env.REVIEWKIT_STATE_DB!, 2)
 
     step('check-review', r.id)
     expect(artifact(r.id, 'review.json')).toBe(legacy)
-    const migrated = openState()
+    const reopened = openState()
     try {
-      expect(migrated.db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-      expect(findingsFor(migrated.db, migrated.repoId, r.id)).toEqual([saved])
+      expect(findingsFor(reopened.db, reopened.repoId, r.id)).toEqual([saved])
     } finally {
-      migrated.db.close()
+      reopened.db.close()
     }
   })
 

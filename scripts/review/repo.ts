@@ -9,7 +9,7 @@
  * the whole path, for tests.
  *
  * Every checkout and worktree of one repository resolves to the same repo
- * key: its normalised `origin` URL, or, with no remote, its first root commit.
+ * key (repoKey).
  */
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
@@ -54,24 +54,13 @@ export function normaliseRemote(url: string): string {
   return path ? `${host}/${path}` : host
 }
 
-export interface RepoIdentity {
-  /** The normalised origin URL; else the first root commit; else the git dir, for a repo with no commits. */
-  key: string
-  /** `origin`'s URL with any credentials removed, or null. */
-  remote: string | null
-  /** The repo's first root commit (the smallest, when there are several), or null: not looked up when there's a remote, unless asked for. */
-  rootCommit: string | null
-}
-
-const stripCredentials = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, '$1')
-
 /**
- * The identity of the repository at `root`. Finding the root commit walks the
- * whole history, so with a remote it's skipped unless `withRootCommit`: the
- * remote is the key, and the root commit only helps match a repo's row from
- * before it had one.
+ * The key every checkout and worktree of the repository at `root` shares:
+ * its normalised `origin` URL; else its first root commit (the smallest, when
+ * there are several); else its git dir, for a repo with no commits. Changing
+ * `origin` to another repo, or adding one, starts a new set of records.
  */
-export function repoIdentity(root: string, withRootCommit = false): RepoIdentity {
+export function repoKey(root: string): string {
   const git = (args: string[]) => {
     try {
       return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
@@ -79,15 +68,9 @@ export function repoIdentity(root: string, withRootCommit = false): RepoIdentity
       return ''
     }
   }
-  const remote = git(['remote', 'get-url', 'origin']) || null
-  const rootCommit = remote && !withRootCommit ? null : git(['rev-list', '--max-parents=0', 'HEAD']).split('\n').filter(Boolean).sort()[0] ?? null
-  const key = remote ? normaliseRemote(remote)
-    : rootCommit ?? `gitdir:${git(['rev-parse', '--path-format=absolute', '--git-common-dir'])}`
-  return { key, remote: remote && stripCredentials(remote), rootCommit }
-}
-
-/** Where ReviewKit kept a clone's database before it moved to the data folder. */
-export function legacyDbPath(root: string): string {
-  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()
-  return join(common, 'reviewkit', 'state.db')
+  const remote = git(['remote', 'get-url', 'origin'])
+  if (remote) return normaliseRemote(remote)
+  // Walks the whole history, but only for a repo with no remote.
+  const rootCommit = git(['rev-list', '--max-parents=0', 'HEAD']).split('\n').filter(Boolean).sort()[0]
+  return rootCommit ?? `gitdir:${git(['rev-parse', '--path-format=absolute', '--git-common-dir'])}`
 }

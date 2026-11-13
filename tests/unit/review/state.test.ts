@@ -24,7 +24,6 @@ import {
   usageHistory,
   usageOf,
   type Db,
-  type OpenContext,
   type StartRun,
 } from '../../../scripts/review/state'
 
@@ -32,12 +31,11 @@ let dir: string
 let path: string
 let db: Db
 let repo: number
-const ctx: OpenContext = { identity: { key: 'example.com/o/r', remote: 'https://example.com/o/r.git', rootCommit: 'c'.repeat(40) }, root: '/repo' }
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reviewkit-state-'))
   path = join(dir, 'state.db')
   db = openDb(path)
-  repo = ensureRepo(db, ctx.identity, ctx.root)
+  repo = ensureRepo(db, 'example.com/o/r')
 })
 afterEach(() => {
   db.close()
@@ -79,27 +77,6 @@ function finish(run: number) {
   reportDone(run)
   stageStep(db, run, 'begin', 'finish')
   return stageStep(db, run, 'done', 'finish')
-}
-
-/** Rows as a database written by an older ReviewKit held them: run ids, not keys. */
-function legacyRun(old: Db, r: { id: string; head?: string; state?: string; stages?: [string, string][] }) {
-  const [pr, seq] = r.id.split('-').map(Number)
-  old.prepare(
-    `INSERT INTO runs (id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at)
-     VALUES (?, ?, ?, '/repo', 'b', 'b', ?, 'standard', 0, NULL, ?, '2026-01-01T00:00:00.000Z')`,
-  ).run(r.id, pr, seq, r.head ?? 'h', r.state ?? 'active')
-  for (const [stage, state] of r.stages ?? []) {
-    old.prepare('INSERT INTO stages (run, stage, state) VALUES (?, ?, ?)').run(r.id, stage, state)
-  }
-}
-
-/** A database at an older schema, filled by `fill`, closed. */
-function legacyDb(version: number, fill: (old: Db) => void) {
-  db.close()
-  rmSync(path, { force: true })
-  const old = openDb(path, undefined, version)
-  fill(old)
-  old.close()
 }
 
 describe('runs', () => {
@@ -187,15 +164,14 @@ describe('runs', () => {
     const run = started(startRun(db, start()))
     expect(() => stageStep(db, run.key, 'begin', 'audit')).toThrow(Refused)
     expect(stagesOf(db, run.key).find((s) => s.stage === 'audit')?.state).toBe('pending')
-    expect(() => stageStep(db, 9999, 'begin', 'plan')).toThrow(/no such run/)
+    expect(() => stageStep(db, 9999, 'begin', 'plan')).toThrow(/run was removed/)
   })
 })
 
 describe('repos', () => {
-  const otherCtx = { key: 'example.com/o/other', remote: 'https://example.com/o/other.git', rootCommit: 'd'.repeat(40) }
 
   it('keeps the same PR numbers in two repos apart', () => {
-    const other = ensureRepo(db, otherCtx, '/other')
+    const other = ensureRepo(db, 'example.com/o/other')
     const mine = started(startRun(db, start()))
     const theirs = started(startRun(db, start({ repo: other, root: '/other' })))
     expect([mine.id, theirs.id]).toEqual(['42-1', '42-1'])
@@ -208,16 +184,14 @@ describe('repos', () => {
     expect(startRun(db, start({ repo: other, root: '/other' }))).toEqual({ active: theirs })
   })
 
-  it('resolves every checkout of a repo to one row, and keeps history when it gains a remote', () => {
-    expect(ensureRepo(db, ctx.identity, '/worktree')).toBe(repo)
-    const local = { key: 'e'.repeat(40), remote: null, rootCommit: 'e'.repeat(40) }
-    const id = ensureRepo(db, local, '/local')
-    expect(ensureRepo(db, { key: 'example.com/o/local', remote: 'git@example.com:o/local.git', rootCommit: 'e'.repeat(40) }, '/local')).toBe(id)
-    expect(db.prepare('SELECT key, last_root FROM repos WHERE id = ?').get(id)).toEqual({ key: 'example.com/o/local', last_root: '/local' })
+  it('finds a repo by its key, once created', () => {
+    expect(ensureRepo(db, 'example.com/o/r')).toBe(repo)
+    expect(ensureRepo(db, 'example.com/o/other')).not.toBe(repo)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM repos').get()).toEqual({ n: 2 })
   })
 
   it("keeps another repo's queue when this repo's watcher prunes its own", () => {
-    const other = ensureRepo(db, otherCtx, '/other')
+    const other = ensureRepo(db, 'example.com/o/other')
     const head = { pr: 5, head: 'x' }
     expect(enqueueReviews(db, other, [head], [head])).toEqual([head])
     expect(enqueueReviews(db, repo, [], [])).toEqual([])
@@ -227,7 +201,7 @@ describe('repos', () => {
 
 describe('purge', () => {
   it("removes this repo's unfinished runs and keeps finished ones, with their records", () => {
-    const other = ensureRepo(db, { key: 'example.com/o/other', remote: null, rootCommit: null }, '/other')
+    const other = ensureRepo(db, 'example.com/o/other')
     const done = started(startRun(db, start()))
     recordUsage(db, done.key, { level: 'standard', diffBytes: 1, inputTokens: 1 })
     finish(done.key)
@@ -252,6 +226,8 @@ describe('purge', () => {
     expect(runsOf(db, repo, 42)).toEqual([])
     expect(usageOf(db, done.key)).toBeUndefined()
     expect(getRun(db, other, theirs.id)).toEqual(theirs)
+    // Numbering survives even --history, so an old id never names a new run.
+    expect(started(startRun(db, start({ head: 'o' }))).id).toBe('42-3')
   })
 })
 
@@ -300,66 +276,20 @@ describe('findings', () => {
   })
 })
 
-describe('migrations', () => {
-  it('preserves v1 runs, stages, artifacts and usage, under the repo that opens it', () => {
-    legacyDb(1, (old) => {
-      legacyRun(old, { id: '42-1', stages: [['plan', 'running']] })
-      old.prepare("INSERT INTO artifacts (run, path, sha256) VALUES ('42-1', 'meta.json', ?)").run('a'.repeat(64))
-      old.exec("INSERT INTO usage (run, level, diff_bytes, input_tokens) VALUES ('42-1', 'standard', 321, 654)")
-    })
-    db = openDb(path, ctx)
-    const run = getRun(db, repo, '42-1')!
-    expect(run).toMatchObject({ repo, pr: 42, seq: 1, state: 'active', workspace: '.review/pr-42/runs/1' })
-    expect(stagesOf(db, run.key)[0]).toMatchObject({ stage: 'plan', state: 'running' })
-    expect(artifactsOf(db, run.key)).toEqual([{ path: 'meta.json', sha256: 'a'.repeat(64) }])
-    expect(usageOf(db, run.key)).toEqual({ level: 'standard', diffBytes: 321, inputTokens: 654 })
-    expect(started(startRun(db, start({ head: 'n' }))).id).toBe('42-2')
-  })
-
-  it('keeps every child row, in order, when v8 rebuilds the tables', () => {
-    legacyDb(7, (old) => {
-      legacyRun(old, { id: '1-1', state: 'finished', stages: [['plan', 'done'], ['report', 'done']] })
-      legacyRun(old, { id: '1-2', stages: [['plan', 'running']] })
-      old.exec(`INSERT INTO run_sequences (pr, seq) VALUES (1, 3);
-        INSERT INTO review_queue (pr, head, completed) VALUES (1, 'h', 1), (2, 'p', 0);`)
-      const finding = old.prepare(`INSERT INTO findings (run, finding_id, category, risk, path, start_line, end_line, quote, rule, evidence)
-        VALUES (?, ?, 'Blocker', 'H', 'a.ts', 1, 1, 'q', 'r', 'e')`)
-      for (const id of ['z', 'a', 'm']) finding.run('1-1', id)
-      finding.run('1-2', 'b')
-      old.prepare("INSERT INTO artifacts (run, path, sha256) VALUES ('1-2', 'plan.md', 'x')").run()
-    })
-    db = openDb(path, ctx)
-    const counts = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
-    expect(['runs', 'stages', 'findings', 'artifacts', 'review_queue', 'run_sequences'].map(counts)).toEqual([2, 3, 4, 1, 2, 1])
-    const [newer, older] = runsOf(db, repo, 1)
-    expect(findingsOf(db, older.key).map((f) => f.findingId)).toEqual(['z', 'a', 'm'])
-    expect(findingsOf(db, newer.key).map((f) => f.findingId)).toEqual(['b'])
-    expect(enqueueReviews(db, repo, [{ pr: 2, head: 'p' }], [{ pr: 2, head: 'p' }])).toEqual([{ pr: 2, head: 'p' }])
-    expect(started(startRun(db, start({ pr: 1, head: 'n' }))).id).toBe('1-4')
-    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
-    // Foreign keys are back on: deleting a run takes its rows with it.
-    db.prepare('DELETE FROM runs WHERE key = ?').run(older.key)
-    expect(counts('findings')).toBe(1)
-  })
-
-  it('backfills receipts for completed legacy reports and skips unfinished and abandoned runs', () => {
-    const report = [['plan', 'done'], ['report', 'done']] as [string, string][]
-    legacyDb(4, (old) => {
-      legacyRun(old, { id: '1-1', head: 'one', state: 'finished', stages: report })
-      legacyRun(old, { id: '2-1', head: 'two' })
-      legacyRun(old, { id: '3-1', head: 'three', state: 'abandoned', stages: report })
-      legacyRun(old, { id: '3-2', head: 'three' })
-    })
-    db = openDb(path, ctx)
-    const heads = [{ pr: 1, head: 'one' }, { pr: 2, head: 'two' }, { pr: 3, head: 'three' }]
-    expect(enqueueReviews(db, repo, heads, heads)).toEqual(heads.slice(1))
-  })
-
-  it("refuses to upgrade an old database with runs when it doesn't know their repo", () => {
-    legacyDb(7, (old) => legacyRun(old, { id: '1-1' }))
-    expect(() => openDb(path)).toThrow(/predates per-repo records/)
-    db = openDb(path, ctx)
+describe('schema', () => {
+  it('refuses a database from another schema version instead of migrating it', () => {
+    db.exec('PRAGMA user_version = 7')
+    db.close()
+    expect(() => openDb(path)).toThrow(/has schema 7.*delete it/)
+    db = openDb(join(dir, 'fresh.db'))
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
+  })
+
+  it('deletes a run with its child rows', () => {
+    const run = started(startRun(db, start()))
+    stageStep(db, run.key, 'begin', 'plan')
+    db.prepare('DELETE FROM runs WHERE key = ?').run(run.key)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM stages WHERE run = ?').get(run.key)).toEqual({ n: 0 })
   })
 })
 
@@ -404,7 +334,7 @@ describe('usage and deletion', () => {
     const own = started(startRun(db, start({ pr: 3 })))
     recordUsage(db, own.key, { level: 'quick', diffBytes: 5, inputTokens: 5 })
     finish(own.key)
-    const other = ensureRepo(db, { key: 'example.com/o/other', remote: null, rootCommit: null }, '/other')
+    const other = ensureRepo(db, 'example.com/o/other')
     const elsewhere = started(startRun(db, start({ repo: other, pr: 4 })))
     recordUsage(db, elsewhere.key, { level: 'deep', diffBytes: 9, inputTokens: 9 })
     finish(elsewhere.key)

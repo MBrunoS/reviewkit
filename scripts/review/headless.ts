@@ -69,6 +69,8 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
     '--settings', JSON.stringify({ permissions: { allow } }),
     '--', prompt,
   ] : [
+    // The agent records stages through the CLI, so it needs to write the database, and with it every
+    // repo's rows: SQLite can't grant one repo's rows. The folder holds nothing but the database.
     '-a', 'never', 'exec', '--sandbox', 'workspace-write', '--add-dir', realpathSync(dirname(database)),
     '-c', 'sandbox_workspace_write.network_access=false',
     '-c', 'shell_environment_policy.exclude=["*API_KEY","*TOKEN*","*SECRET*","*PASSWORD*","SSH_AUTH_SOCK"]',
