@@ -7,7 +7,8 @@ import { promisify } from 'node:util'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
 import { repoKey } from '../../../scripts/review/repo'
-import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, startRun, type Db, type StartRun } from '../../../scripts/review/state'
+import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
+import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -25,7 +26,8 @@ beforeEach(() => {
   execFileSync('git', ['init', '--quiet', repo])
   tmp = join(repo, 'tmp')
   mkdirSync(tmp)
-  env = { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(repo, 'state.db'), REVIEWKIT_CONFIG_DIR: join(repo, 'config') }
+  env = { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(repo, 'state.db'), REVIEWKIT_CONFIG_DIR: join(repo, 'config'),
+    CLAUDE_CONFIG_DIR: join(repo, 'claude'), CODEX_HOME: join(repo, 'codex') }
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -149,6 +151,209 @@ describe('the bundled CLI', () => {
       expect(result.stderr, args.join(' ')).toMatch(/run id|<run>/)
     }
     expect(run('next', '7-1').stderr).toMatch(/no run 7-1 in this repository/)
+  })
+
+  it('includes the host flag in run start usage errors', () => {
+    const result = run('run', 'start')
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('[--host claude|codex]')
+  })
+})
+
+describe('saved review analytics', () => {
+  const logPath = () => join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
+  const mockUsage = (review: ReturnType<typeof seed>, model?: string, input = 100) => {
+    const path = logPath()
+    mkdirSync(resolve(path, '..'), { recursive: true })
+    const time = new Date(Date.parse(review.createdAt) - 100).toISOString()
+    const cwd = repo
+    const start = {
+      type: 'assistant', cwd, timestamp: time,
+      message: { id: '1', content: [{ type: 'tool_use', id: 'start', input: { command: 'reviewkit run start 7' } }] },
+    }
+    const result = {
+      type: 'user', cwd, timestamp: time,
+      message: { content: [{ type: 'tool_result', tool_use_id: 'start', content: `PR #7 → run ${review.id}, workspace ${review.workspace}` }] },
+    }
+    const usage = {
+      type: 'assistant', cwd, timestamp: review.createdAt,
+      message: { id: '2', model, usage: { input_tokens: input, cache_creation_input_tokens: 20, cache_read_input_tokens: 500, output_tokens: 5 } },
+    }
+    writeFileSync(path, [start, result, usage].map((event) => JSON.stringify(event)).join('\n'))
+  }
+  const json = (...args: string[]) => {
+    const result = run(...args, '--json')
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout)
+  }
+
+  it('persists incremental rows through trim and log deletion, without training the full-run estimate', () => {
+    const review = seed({ incremental: true })
+    write(review.id, 'meta.json', JSON.stringify({ depth: { level: 'standard' }, diffBytes: 1 }))
+    mockUsage(review, 'claude-test')
+    const first = json('usage', review.id, '--record')
+    expect(first.rows).toEqual([{ agent: 'claude', stage: 'setup', model: 'claude-test', calls: 1,
+      tokens: { input: 100, cacheWrite: 20, cacheRead: 500, output: 5 } }])
+    expect(json('usage', review.id, '--record').total).toEqual(first.total)
+    mockUsage(review, 'claude-test', 50)
+    expect(json('usage', review.id, '--record')).toMatchObject({
+      total: first.total, collection: { fromRecord: true },
+    })
+    write(review.id, 'report.md', 'Trivial: fixture review.\n')
+    step('cleanup', '--trim', review.id)
+    expect(existsSync(join(repo, review.workspace, 'meta.json'))).toBe(false)
+    rmSync(logPath())
+    expect(json('usage', review.id, '--record')).toMatchObject({
+      rows: first.rows, total: first.total, collection: { available: true, fromRecord: true },
+    })
+    const { db } = openState()
+    try { expect(usageOf(db, review.key)).toBeUndefined() } finally { db.close() }
+  })
+
+  it('exposes missing usage and unknown model attribution', () => {
+    const review = seed()
+    const missing = run('usage', review.id, '--record', '--json')
+    expect(missing.status).toBe(1)
+    expect(JSON.parse(missing.stdout)).toEqual({ collection: {
+      collectedAt: expect.any(String), available: false, fromRecord: false,
+      gaps: ['No attributable host token records were found.'],
+    } })
+    mockUsage(review)
+    expect(json('usage', review.id, '--record').collection.gaps).toContain('Some calls have unknown models.')
+  })
+
+  it('compares completed runs with different heads and calculates a labelled estimate only when rates cover the model', () => {
+    const before = seed()
+    const after = seed({ head: 'new-head', incremental: true, previous: before.id })
+    const { db } = openState()
+    try {
+      db.prepare("UPDATE runs SET state = 'finished' WHERE key IN (?, ?)").run(before.key, after.key)
+    } finally { db.close() }
+    mockUsage(after, 'claude-test')
+    expect(json('usage', after.id, '--record').total.calls).toBe(1)
+    const rates = join(repo, 'rates.json')
+    writeFileSync(rates, JSON.stringify({ currency: 'USD', source: 'Example rates', asOf: '2026-11-13',
+      models: { 'claude-test': { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } } }))
+    rmSync(logPath())
+    const result = json('compare', before.id, after.id, '--rates', rates)
+    expect(result.warnings).toEqual(expect.arrayContaining(['Different head.', 'Different incremental.']))
+    expect(result.before.cost.amount).toBeNull()
+    expect(result.after.cost.amount).toBeCloseTo(0.00166)
+    expect(result.rates.source).toBe('Example rates')
+    expect(result.findings).toBeNull()
+    expect(run('compare', before.id, after.id, '--rates', rates).stdout).toContain('Subscription charges are outside this estimate')
+    writeFileSync(rates, JSON.stringify({ ...result.rates, models: { different: result.rates.models['claude-test'] } }))
+    expect(json('compare', before.id, after.id, '--rates', rates).after.cost)
+      .toEqual({ amount: null, missingModels: ['claude-test'] })
+    writeFileSync(rates, JSON.stringify({ ...result.rates, asOf: '2026-02-30' }))
+    const invalid = run('compare', before.id, after.id, '--rates', rates)
+    expect(invalid.status).toBe(1)
+    expect(invalid.stderr).toContain('rates need a currency code')
+  })
+
+  it('collects draft usage on demand and compares shared settings when a host is unknown', () => {
+    const config = {
+      schema: 1 as const, version: '0.2.0', diffBytes: 100,
+      subagents: DEFAULT_SETTINGS.subagents, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
+    }
+    const before = seed({ config: { ...config, host: null } })
+    const after = seed({ head: 'new-head', config: { ...config, host: 'claude' } })
+    mockUsage(after, 'claude-test')
+    const { db } = openState()
+    try {
+      for (const draft of [before, after]) {
+        db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'report', 'done')").run(draft.key)
+      }
+    } finally { db.close() }
+    const result = json('compare', before.id, after.id)
+    expect(result.warnings).toContain('Host unavailable for at least one run.')
+    expect(result.warnings).not.toContain('Different settings or configured models.')
+    expect(result.after).toMatchObject({ phase: 'draft', usage: { summary: { total: { calls: 1 } },
+      gaps: expect.arrayContaining(['No usage attributed to report.']) } })
+    rmSync(logPath())
+    expect(json('compare', before.id, after.id).after.usage).toEqual(result.after.usage)
+  })
+
+  it('captures the host and settings at run start and keeps them when settings change', () => {
+    taskCommit(12)
+    const setPr = mockPr()
+    const head = taskCommit(14)
+    setPr(head, 'Save the task.')
+    step('run', 'start', '7', '--host', 'codex', '--quick')
+    expect(invoke(['settings', 'set', '--json'], '{"subagents":false}').status).toBe(0)
+    const { db, repoId } = openState()
+    try {
+      expect(getRun(db, repoId, '7-1')?.config).toMatchObject({
+        schema: 1, version: expect.any(String), host: 'codex', diffBytes: expect.any(Number), subagents: true,
+      })
+    } finally { db.close() }
+  })
+
+  it.each([false, true])('reuses usage recorded during finish after closeout (retry: %s)', (retry) => {
+    const review = seed()
+    mockUsage(review, 'claude-test')
+    const { db } = openState()
+    try {
+      db.prepare("INSERT INTO stages (run, stage, state, started_at) VALUES (?, 'finish', 'running', ?)").run(review.key, review.createdAt)
+      const closeout = json('usage', review.id, '--record').collection
+      const retriedAt = new Date(Date.parse(closeout.collectedAt) + 1).toISOString()
+      const finishedAt = new Date(Date.parse(closeout.collectedAt) + 2).toISOString()
+      if (retry) {
+        db.prepare("UPDATE stages SET started_at = ? WHERE run = ? AND stage = 'finish'").run(retriedAt, review.key)
+      }
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(finishedAt, review.key)
+      db.prepare("UPDATE stages SET state = 'done', ended_at = ? WHERE run = ? AND stage = 'finish'").run(finishedAt, review.key)
+
+      // A rescan would pick up the higher token count in the live log.
+      mockUsage(review, 'claude-test', 200)
+      const saved = json('compare', review.id, review.id).after.usage
+      expect(saved.collectedAt).toBe(closeout.collectedAt)
+      expect(saved.summary.total.tokens.input).toBe(100)
+
+      rmSync(logPath())
+      expect(json('compare', review.id, review.id).after.usage).toEqual(saved)
+      expect(saved.gaps).not.toContain('Saved usage was collected before closeout.')
+    } finally { db.close() }
+  })
+
+  it.each([true, false])('refreshes draft usage after finish when logs survive (%s)', (logsSurvive) => {
+    const review = seed({ config: {
+      schema: 1, version: '0.2.0', host: 'claude', diffBytes: 100,
+      subagents: DEFAULT_SETTINGS.subagents, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
+    } })
+    mockUsage(review, 'claude-test')
+    const { db } = openState()
+    try {
+      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'report', 'done')").run(review.key)
+      const draft = json('compare', review.id, review.id).after.usage
+      expect(draft.summary.total.calls).toBe(1)
+      expect(usageOf(db, review.key)).toBeUndefined()
+
+      const finishedAt = new Date(Date.parse(draft.collectedAt) + 1).toISOString()
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(finishedAt, review.key)
+      db.prepare("INSERT INTO stages (run, stage, state, started_at, ended_at) VALUES (?, 'finish', 'done', ?, ?)").run(review.key, finishedAt, finishedAt)
+      if (logsSurvive) {
+        const finish = {
+          type: 'assistant', cwd: repo, timestamp: finishedAt,
+          message: {
+            id: '3', model: 'claude-test', usage: { input_tokens: 25 },
+            content: [{ type: 'tool_use', input: { command: `reviewkit stage begin ${review.id} finish` } }],
+          },
+        }
+        writeFileSync(logPath(), readFileSync(logPath(), 'utf8') + '\n' + JSON.stringify(finish))
+      } else rmSync(logPath())
+
+      const final = json('compare', review.id, review.id).after.usage
+      expect(final.summary.total.calls).toBe(logsSurvive ? 2 : 1)
+      if (logsSurvive) {
+        expect(final.summary.rows).toContainEqual(expect.objectContaining({ stage: 'finish' }))
+        expect(usageOf(db, review.key)?.inputTokens).toBe(645)
+      } else {
+        expect(final.collectedAt).toBe(draft.collectedAt)
+        expect(final.gaps).toContain('Saved usage was collected before closeout.')
+        expect(usageOf(db, review.key)).toBeUndefined()
+      }
+    } finally { db.close() }
   })
 })
 
@@ -757,7 +962,14 @@ describe('a run, through the CLI', () => {
     const review = JSON.parse(artifact(id, 'review.json'))
 
     const { db } = openState()
-    db.exec('DROP TABLE review_records; DROP INDEX run_baselines; DROP TABLE pr_cleanup; PRAGMA user_version = 9;')
+    db.exec(`
+      DROP TABLE usage_collections;
+      ALTER TABLE runs DROP COLUMN config_json;
+      DROP TABLE review_records;
+      DROP INDEX run_baselines;
+      DROP TABLE pr_cleanup;
+      PRAGMA user_version = 9;
+    `)
     db.close()
     const first = run('report', id, '--show')
     expect(first.status, first.stderr).toBe(0)
