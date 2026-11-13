@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { disputedRows, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
+import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
 import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type Review } from './check-review'
 import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
@@ -216,7 +216,7 @@ export function main({ positionals, values }: Args): void {
       const reportFile = join(ws, 'report.md')
       if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
         const report = readFileSync(reportFile, 'utf8')
-        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, disputedRows: [] })
+        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin })
         if (issues.length) throw new Error(issues.join('\n'))
         saveReviewRecord(db, run.key, { markdown: report })
         return 'validated legacy report.md'
@@ -325,7 +325,7 @@ export function main({ positionals, values }: Args): void {
       const report = render(record)
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
         final: values.final === true, origin,
-        disputedRows: disputedRows(findings.filter((f) => decisions?.get(f.findingId)?.outcome === 'disputed').map((f) => f.findingId), prose.details),
+        gapLinks: gapLinks(exportedFindings),
       })
       if (issues.length) throw new Error(issues.join('\n'))
       publish(ws, report, review)

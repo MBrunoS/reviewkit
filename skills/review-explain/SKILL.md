@@ -26,7 +26,7 @@ Read these:
 
 Use `callers.md` for source-only caller leads and the removed export and route candidates in `signals.md` when accounting for removed behaviour. Beyond changed files and listed callers, open at most five additional non-test files and state any resulting coverage limits.
 
-Read source at the PR head with `git show refs/review/pr-<N>:<path>`, and at the comparison base with `git show <base from meta.json>:<path>`.
+Read source at the PR head with `git show <head from meta.json>:<path>`, and at the comparison base with `git show <base from meta.json>:<path>`. Never read through `refs/review/pr-<N>`: another run can move it to a newer push, and the diff you are explaining belongs to the recorded `head`.
 
 Read `project.md` for project conventions and `org-misses.md` if present for examples of past review misses. For an older run without a project snapshot, use the repository's `.reviewkit/project.md` and skip its rule sections. Apply the rules under "Applicable review rules" in `signals.md` and include the triggering ID on each finding that uses one.
 

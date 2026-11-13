@@ -46,11 +46,11 @@ If no case qualifies, write `execute.md` with one line saying so and stop. Never
 
 ## 3. Start the app
 
-Check the PR head out into its own temp worktree, so the reviewer's checkout is never touched:
+Check the run's recorded head (`head` in `<ws>/meta.json`, not the moving `refs/review/pr-<N>`) out into its own temp worktree, so the reviewer's checkout is never touched:
 
 ```bash
 app="${TMPDIR:-/tmp}/reviewkit-app-<N>"
-git worktree add --detach "$app" "refs/review/pr-<N>"
+git worktree add --detach "$app" "<head>"
 ```
 
 Then follow the project's "Running the app" section, from `$app`: install, create and migrate the throwaway database, and start the server (and worker, if there is one) on free ports. Start each process in the background and append its PID to `<ws>/app.pids`, one per line, so `"<cli>" cleanup` can stop it if you can't. Write each process's output to a log file in `$app`. Wait until the server answers before probing.
