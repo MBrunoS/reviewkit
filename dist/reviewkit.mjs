@@ -12137,14 +12137,14 @@ function collectUsage(db, run2) {
   }
   return { schema: 1, collectedAt, summary: summary?.rows.length ? summary : null, gaps };
 }
-function recordCollection(db, run2, candidate, diffBytes) {
+function recordCollection(db, run2, candidate, { diffBytes, trainEstimate = true } = {}) {
   return transaction(db, () => {
     const stored = usageCollectionOf(db, run2.key);
     if (preferStored(stored, candidate)) return stored;
     saveUsageCollection(db, run2.key, candidate);
     const next2 = candidate.summary;
     const bytes = run2.config?.diffBytes ?? diffBytes;
-    if (next2 && !run2.incremental && bytes !== void 0 && ["quick", "standard", "deep"].includes(run2.level)) {
+    if (trainEstimate && next2 && !run2.incremental && bytes !== void 0 && ["quick", "standard", "deep"].includes(run2.level)) {
       recordUsage(db, run2.key, { level: run2.level, diffBytes: bytes, inputTokens: inputOf(next2.total.tokens) });
     }
     return candidate;
@@ -12180,7 +12180,7 @@ function main13({ positionals, values }) {
   const workspace = run2 ? readJson(join17(run2.root, run2.workspace, "meta.json")) : void 0;
   const live = run2 ? collectUsage(db, run2) : void 0;
   const stored = run2 ? usageCollectionOf(db, run2.key) : void 0;
-  const collection = run2 && live && values.record ? recordCollection(db, run2, live, workspace?.diffBytes) : live && preferStored(stored, live) ? stored : live;
+  const collection = run2 && live && values.record ? recordCollection(db, run2, live, { diffBytes: workspace?.diffBytes }) : live && preferStored(stored, live) ? stored : live;
   const summary = run2 ? collection?.summary : readUsage(root, pr);
   const fromRecord = collection !== void 0 && collection !== live;
   if (values.json && collection) {
@@ -12333,10 +12333,14 @@ function estimateCost(summary, rates) {
   }
   return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
 }
+function predatesFinish(run2, usage) {
+  return run2.state === "finished" && run2.finishedAt !== null && usage.collectedAt < run2.finishedAt;
+}
 function describeRun(db, run2, rates) {
   const review = reviewRecordOf(db, run2.key)?.review;
   const stages = stagesOf(db, run2.key);
-  const usage = usageCollectionOf(db, run2.key) ?? null;
+  const stored = usageCollectionOf(db, run2.key);
+  const usage = stored && predatesFinish(run2, stored) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before this run finished."] } : stored ?? null;
   return {
     id: run2.id,
     pr: run2.pr,
@@ -12396,7 +12400,10 @@ function main14({ positionals, values }) {
     const first = load(left);
     const second = left === right ? first : load(right);
     for (const run2 of /* @__PURE__ */ new Set([first, second])) {
-      if (!usageCollectionOf(db, run2.key)?.summary) recordCollection(db, run2, collectUsage(db, run2));
+      const stored = usageCollectionOf(db, run2.key);
+      if (!stored?.summary || predatesFinish(run2, stored)) {
+        recordCollection(db, run2, collectUsage(db, run2), { trainEstimate: run2.state === "finished" });
+      }
     }
     db.exec("BEGIN");
     const before = describeRun(db, load(left), rates);

@@ -288,6 +288,46 @@ describe('saved review analytics', () => {
       })
     } finally { db.close() }
   })
+
+  it.each([true, false])('refreshes draft usage after finish when logs survive (%s)', (logsSurvive) => {
+    const review = seed({ config: {
+      schema: 1, version: '0.2.0', host: 'claude', diffBytes: 100,
+      subagents: DEFAULT_SETTINGS.subagents, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
+    } })
+    mockUsage(review, 'claude-test')
+    const { db } = openState()
+    try {
+      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'report', 'done')").run(review.key)
+      const draft = json('compare', review.id, review.id).after.usage
+      expect(draft.summary.total.calls).toBe(1)
+      expect(usageOf(db, review.key)).toBeUndefined()
+
+      const finishedAt = new Date(Date.parse(draft.collectedAt) + 1).toISOString()
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(finishedAt, review.key)
+      db.prepare("INSERT INTO stages (run, stage, state, started_at, ended_at) VALUES (?, 'finish', 'done', ?, ?)").run(review.key, finishedAt, finishedAt)
+      if (logsSurvive) {
+        const finish = {
+          type: 'assistant', cwd: repo, timestamp: finishedAt,
+          message: {
+            id: '3', model: 'claude-test', usage: { input_tokens: 25 },
+            content: [{ type: 'tool_use', input: { command: `reviewkit stage begin ${review.id} finish` } }],
+          },
+        }
+        writeFileSync(logPath(), readFileSync(logPath(), 'utf8') + '\n' + JSON.stringify(finish))
+      } else rmSync(logPath())
+
+      const final = json('compare', review.id, review.id).after.usage
+      expect(final.summary.total.calls).toBe(logsSurvive ? 2 : 1)
+      if (logsSurvive) {
+        expect(final.summary.rows).toContainEqual(expect.objectContaining({ stage: 'finish' }))
+        expect(usageOf(db, review.key)?.inputTokens).toBe(645)
+      } else {
+        expect(final.collectedAt).toBe(draft.collectedAt)
+        expect(final.gaps).toContain('Saved usage was collected before this run finished.')
+        expect(usageOf(db, review.key)).toBeUndefined()
+      }
+    } finally { db.close() }
+  })
 })
 
 describe('headless review and watch', () => {

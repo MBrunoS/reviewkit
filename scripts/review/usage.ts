@@ -669,14 +669,17 @@ export function collectUsage(db: Db, run: Run): UsageCollection {
   return { schema: 1, collectedAt, summary: summary?.rows.length ? summary : null, gaps }
 }
 
-export function recordCollection(db: Db, run: Run, candidate: UsageCollection, diffBytes?: number): UsageCollection {
+export function recordCollection(
+  db: Db, run: Run, candidate: UsageCollection,
+  { diffBytes, trainEstimate = true }: { diffBytes?: number; trainEstimate?: boolean } = {},
+): UsageCollection {
   return transaction(db, () => {
     const stored = usageCollectionOf(db, run.key)
     if (preferStored(stored, candidate)) return stored
     saveUsageCollection(db, run.key, candidate)
     const next = candidate.summary
     const bytes = run.config?.diffBytes ?? diffBytes
-    if (next && !run.incremental && bytes !== undefined && ['quick', 'standard', 'deep'].includes(run.level)) {
+    if (trainEstimate && next && !run.incremental && bytes !== undefined && ['quick', 'standard', 'deep'].includes(run.level)) {
       recordUsage(db, run.key, { level: run.level as ReviewLevel, diffBytes: bytes, inputTokens: inputOf(next.total.tokens) })
     }
     return candidate
@@ -725,7 +728,7 @@ export function main({ positionals, values }: Args): void {
     : undefined
   const live = run ? collectUsage(db, run) : undefined
   const stored = run ? usageCollectionOf(db, run.key) : undefined
-  const collection = run && live && values.record ? recordCollection(db, run, live, workspace?.diffBytes)
+  const collection = run && live && values.record ? recordCollection(db, run, live, { diffBytes: workspace?.diffBytes })
     : live && preferStored(stored, live) ? stored : live
   const summary = run ? collection?.summary : readUsage(root, pr)
   const fromRecord = collection !== undefined && collection !== live

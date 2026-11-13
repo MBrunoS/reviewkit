@@ -5,7 +5,7 @@ import type { Review } from './check-review'
 import { repoRoot } from './run-context'
 import { parseRunId, type StageRow } from './runs'
 import { getRun, openRepoDb, reviewRecordOf, stagesOf, usageCollectionOf, type Db, type Run } from './state'
-import { collectUsage, formatTable, recordCollection, type Tokens, type UsageSummary } from './usage'
+import { collectUsage, formatTable, recordCollection, type Tokens, type UsageCollection, type UsageSummary } from './usage'
 import { knownModel } from './verification'
 
 type TimedStage = Pick<StageRow, 'state'> & { stage: string; startedAt: string | null; endedAt: string | null }
@@ -123,10 +123,17 @@ export function estimateCost(summary: UsageSummary | null, rates: Rates) {
   return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() }
 }
 
+function predatesFinish(run: Run, usage: UsageCollection): boolean {
+  return run.state === 'finished' && run.finishedAt !== null && usage.collectedAt < run.finishedAt
+}
+
 function describeRun(db: Db, run: Run, rates?: Rates) {
   const review = reviewRecordOf(db, run.key)?.review
   const stages = stagesOf(db, run.key)
-  const usage = usageCollectionOf(db, run.key) ?? null
+  const stored = usageCollectionOf(db, run.key)
+  const usage = stored && predatesFinish(run, stored)
+    ? { ...stored, gaps: [...stored.gaps, 'Saved usage was collected before this run finished.'] }
+    : stored ?? null
   return {
     id: run.id, pr: run.pr, base: run.base, mergeBase: run.mergeBase, head: run.head, level: run.level,
     scope: run.scope ?? null, incremental: run.incremental, previous: run.previous, mode: run.mode,
@@ -188,7 +195,10 @@ export function main({ positionals, values }: Args): void {
     const first = load(left)
     const second = left === right ? first : load(right)
     for (const run of new Set([first, second])) {
-      if (!usageCollectionOf(db, run.key)?.summary) recordCollection(db, run, collectUsage(db, run))
+      const stored = usageCollectionOf(db, run.key)
+      if (!stored?.summary || predatesFinish(run, stored)) {
+        recordCollection(db, run, collectUsage(db, run), { trainEstimate: run.state === 'finished' })
+      }
     }
     db.exec('BEGIN')
     const before = describeRun(db, load(left), rates)
