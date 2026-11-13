@@ -45,11 +45,12 @@ Sort each check into one of three kinds:
 
 ## 3. Start the app
 
-Reuse the worktree `review-execute` left, or create it:
+Reuse the worktree `review-execute` left, or create it, at the run's recorded head (`<head>` is `head` in `<ws>/meta.json`; `refs/review/pr-<N>` can move to a newer push mid-run):
 
 ```bash
 app="${TMPDIR:-/tmp}/reviewkit-app-<N>"
-[ -d "$app" ] || git worktree add --detach "$app" "refs/review/pr-<N>"
+[ -d "$app" ] || git worktree add --detach "$app" "<head>"
+git -C "$app" checkout --detach "<head>"
 ```
 
 Follow the project's "Running the app" section from `$app`, as `review-execute` does: the throwaway database, then the server and worker on free ports, and the web app too if web was picked. Start each process in the background and append its PID to `<ws>/app.pids`. Note the web URL. For device checks, work out from the notes how to point the mobile app at this server (an env var for the API URL, set on the command that starts the bundler), using this machine's LAN address so a phone can reach it.
