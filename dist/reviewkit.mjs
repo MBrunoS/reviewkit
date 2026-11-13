@@ -12113,16 +12113,17 @@ function findLogs(repoRoot2, since, env = process.env) {
   });
   return { claude, codex };
 }
-function collectUsage(db, run2) {
+function collectUsage(db, run2, stages = stagesOf(db, run2.key)) {
   let summary;
   const collectedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const finish = stages.find(({ stage }) => stage === "finish");
+  const phase = run2.state === "finished" || finish?.startedAt ? "closeout" : "draft";
   try {
     summary = readUsage(run2.root, run2.pr, run2);
   } catch (error) {
     if (!error.code) throw error;
-    return { schema: 1, collectedAt, summary: null, gaps: ["Host logs could not be read."] };
+    return { schema: 1, collectedAt, phase, summary: null, gaps: ["Host logs could not be read."] };
   }
-  const stages = stagesOf(db, run2.key);
   const gaps = [];
   if (!summary?.rows.length) gaps.push("No attributable host token records were found.");
   else {
@@ -12131,11 +12132,11 @@ function collectUsage(db, run2) {
     if (summary.rows.some(({ model }) => !knownModel(model))) gaps.push("Some calls have unknown models.");
     if (summary.rows.some(({ stage }) => stage === "other")) gaps.push("Some calls have no stage attribution.");
     if (summary.sessions.codex) gaps.push("Codex guardian auto-review usage may be absent.");
-    if (run2.mode === "interactive" || stages.some(({ stage, startedAt }) => stage === "finish" && startedAt)) {
+    if (run2.mode === "interactive" || finish?.startedAt) {
       gaps.push("Collection may omit calls after the closeout snapshot.");
     }
   }
-  return { schema: 1, collectedAt, summary: summary?.rows.length ? summary : null, gaps };
+  return { schema: 1, collectedAt, phase, summary: summary?.rows.length ? summary : null, gaps };
 }
 function recordCollection(db, run2, candidate, { diffBytes, trainEstimate = true } = {}) {
   return transaction(db, () => {
@@ -12335,13 +12336,11 @@ function estimateCost(summary, rates) {
 }
 function predatesFinish(run2, usage, stages) {
   if (run2.state !== "finished") return false;
+  if (usage.phase) return usage.phase === "draft";
   const closeout = stages.find(({ stage }) => stage === "finish")?.startedAt ?? run2.finishedAt;
   return closeout !== null && usage.collectedAt < closeout;
 }
-function describeRun(db, run2, rates) {
-  const review = reviewRecordOf(db, run2.key)?.review;
-  const stages = stagesOf(db, run2.key);
-  const stored = usageCollectionOf(db, run2.key);
+function describeRun({ run: run2, review, stages, usage: stored }, rates) {
   const usage = stored && predatesFinish(run2, stored, stages) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before closeout."] } : stored ?? null;
   return {
     id: run2.id,
@@ -12394,23 +12393,24 @@ function main14({ positionals, values }) {
     const load = (id) => {
       const run2 = getRun(db, repo, id);
       if (!run2) throw new Error(`no run ${id} in this repository; reviewkit runs lists finished runs`);
-      if (run2.state !== "finished" && (run2.state !== "active" || run2.headlessLeaseUntil !== void 0 || !stagesOf(db, run2.key).some(({ stage, state }) => stage === "report" && state === "done"))) {
+      const stages = stagesOf(db, run2.key);
+      if (run2.state !== "finished" && (run2.state !== "active" || run2.headlessLeaseUntil !== void 0 || !stages.some(({ stage, state }) => stage === "report" && state === "done"))) {
         throw new Error(`run ${id} has no completed review`);
       }
-      return run2;
+      return { run: run2, stages, review: reviewRecordOf(db, run2.key)?.review, usage: usageCollectionOf(db, run2.key) };
     };
+    db.exec("BEGIN");
     const first = load(left);
     const second = left === right ? first : load(right);
-    for (const run2 of /* @__PURE__ */ new Set([first, second])) {
-      const stored = usageCollectionOf(db, run2.key);
-      if (!stored?.summary || run2.state === "finished" && predatesFinish(run2, stored, stagesOf(db, run2.key))) {
-        recordCollection(db, run2, collectUsage(db, run2), { trainEstimate: run2.state === "finished" });
+    db.exec("COMMIT");
+    for (const snapshot of /* @__PURE__ */ new Set([first, second])) {
+      const { run: run2, stages, usage } = snapshot;
+      if (!usage?.summary || predatesFinish(run2, usage, stages)) {
+        snapshot.usage = recordCollection(db, run2, collectUsage(db, run2, stages), { trainEstimate: run2.state === "finished" });
       }
     }
-    db.exec("BEGIN");
-    const before = describeRun(db, load(left), rates);
-    const after = describeRun(db, load(right), rates);
-    db.exec("COMMIT");
+    const before = describeRun(first, rates);
+    const after = describeRun(second, rates);
     const warnings = differences(before, after);
     const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null;
     if (values.json) {

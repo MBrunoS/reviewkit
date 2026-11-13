@@ -125,15 +125,20 @@ export function estimateCost(summary: UsageSummary | null, rates: Rates) {
 
 function predatesFinish(run: Run, usage: UsageCollection, stages: ReturnType<typeof stagesOf>): boolean {
   if (run.state !== 'finished') return false
-  // The finish skill records usage before it marks the stage done.
+  if (usage.phase) return usage.phase === 'draft'
+  // Older records only have a timestamp. Finish records usage before marking done.
   const closeout = stages.find(({ stage }) => stage === 'finish')?.startedAt ?? run.finishedAt
   return closeout !== null && usage.collectedAt < closeout
 }
 
-function describeRun(db: Db, run: Run, rates?: Rates) {
-  const review = reviewRecordOf(db, run.key)?.review
-  const stages = stagesOf(db, run.key)
-  const stored = usageCollectionOf(db, run.key)
+interface RunSnapshot {
+  run: Run
+  review?: Review
+  stages: ReturnType<typeof stagesOf>
+  usage?: UsageCollection
+}
+
+function describeRun({ run, review, stages, usage: stored }: RunSnapshot, rates?: Rates) {
   const usage = stored && predatesFinish(run, stored, stages)
     ? { ...stored, gaps: [...stored.gaps, 'Saved usage was collected before closeout.'] }
     : stored ?? null
@@ -186,27 +191,28 @@ export function main({ positionals, values }: Args): void {
   const rates = typeof values.rates === 'string' ? ratesFrom(values.rates) : undefined
   const { db, repo } = openRepoDb(repoRoot())
   try {
-    const load = (id: string) => {
+    const load = (id: string): RunSnapshot => {
       const run = getRun(db, repo, id)
       if (!run) throw new Error(`no run ${id} in this repository; reviewkit runs lists finished runs`)
+      const stages = stagesOf(db, run.key)
       if (run.state !== 'finished' && (run.state !== 'active' || run.headlessLeaseUntil !== undefined ||
-          !stagesOf(db, run.key).some(({ stage, state }) => stage === 'report' && state === 'done'))) {
+          !stages.some(({ stage, state }) => stage === 'report' && state === 'done'))) {
         throw new Error(`run ${id} has no completed review`)
       }
-      return run
-    }
-    const first = load(left)
-    const second = left === right ? first : load(right)
-    for (const run of new Set([first, second])) {
-      const stored = usageCollectionOf(db, run.key)
-      if (!stored?.summary || (run.state === 'finished' && predatesFinish(run, stored, stagesOf(db, run.key)))) {
-        recordCollection(db, run, collectUsage(db, run), { trainEstimate: run.state === 'finished' })
-      }
+      return { run, stages, review: reviewRecordOf(db, run.key)?.review, usage: usageCollectionOf(db, run.key) }
     }
     db.exec('BEGIN')
-    const before = describeRun(db, load(left), rates)
-    const after = describeRun(db, load(right), rates)
+    const first = load(left)
+    const second = left === right ? first : load(right)
     db.exec('COMMIT')
+    for (const snapshot of new Set([first, second])) {
+      const { run, stages, usage } = snapshot
+      if (!usage?.summary || predatesFinish(run, usage, stages)) {
+        snapshot.usage = recordCollection(db, run, collectUsage(db, run, stages), { trainEstimate: run.state === 'finished' })
+      }
+    }
+    const before = describeRun(first, rates)
+    const after = describeRun(second, rates)
     const warnings = differences(before, after)
     const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null
     if (values.json) {

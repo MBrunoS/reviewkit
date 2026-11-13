@@ -289,14 +289,18 @@ describe('saved review analytics', () => {
     } finally { db.close() }
   })
 
-  it('reuses usage recorded during finish after closeout', () => {
+  it.each([false, true])('reuses usage recorded during finish after closeout (retry: %s)', (retry) => {
     const review = seed()
     mockUsage(review, 'claude-test')
     const { db } = openState()
     try {
       db.prepare("INSERT INTO stages (run, stage, state, started_at) VALUES (?, 'finish', 'running', ?)").run(review.key, review.createdAt)
       const closeout = json('usage', review.id, '--record').collection
-      const finishedAt = new Date(Date.parse(closeout.collectedAt) + 1).toISOString()
+      const retriedAt = new Date(Date.parse(closeout.collectedAt) + 1).toISOString()
+      const finishedAt = new Date(Date.parse(closeout.collectedAt) + 2).toISOString()
+      if (retry) {
+        db.prepare("UPDATE stages SET started_at = ? WHERE run = ? AND stage = 'finish'").run(retriedAt, review.key)
+      }
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(finishedAt, review.key)
       db.prepare("UPDATE stages SET state = 'done', ended_at = ? WHERE run = ? AND stage = 'finish'").run(finishedAt, review.key)
 

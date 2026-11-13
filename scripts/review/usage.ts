@@ -88,6 +88,8 @@ export interface UsageSummary {
 export interface UsageCollection {
   schema: 1
   collectedAt: string
+  /** Optional for records written before the collection phase was captured. */
+  phase?: 'draft' | 'closeout'
   summary: UsageSummary | null
   gaps: string[]
 }
@@ -643,16 +645,17 @@ export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv
   return { claude, codex }
 }
 
-export function collectUsage(db: Db, run: Run): UsageCollection {
+export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): UsageCollection {
   let summary: UsageSummary | null
   const collectedAt = new Date().toISOString()
+  const finish = stages.find(({ stage }) => stage === 'finish')
+  const phase = run.state === 'finished' || finish?.startedAt ? 'closeout' : 'draft'
   try {
     summary = readUsage(run.root, run.pr, run)
   } catch (error) {
     if (!(error as NodeJS.ErrnoException).code) throw error
-    return { schema: 1, collectedAt, summary: null, gaps: ['Host logs could not be read.'] }
+    return { schema: 1, collectedAt, phase, summary: null, gaps: ['Host logs could not be read.'] }
   }
-  const stages = stagesOf(db, run.key)
   const gaps: string[] = []
   if (!summary?.rows.length) gaps.push('No attributable host token records were found.')
   else {
@@ -662,11 +665,11 @@ export function collectUsage(db: Db, run: Run): UsageCollection {
     if (summary.rows.some(({ model }) => !knownModel(model))) gaps.push('Some calls have unknown models.')
     if (summary.rows.some(({ stage }) => stage === 'other')) gaps.push('Some calls have no stage attribution.')
     if (summary.sessions.codex) gaps.push('Codex guardian auto-review usage may be absent.')
-    if (run.mode === 'interactive' || stages.some(({ stage, startedAt }) => stage === 'finish' && startedAt)) {
+    if (run.mode === 'interactive' || finish?.startedAt) {
       gaps.push('Collection may omit calls after the closeout snapshot.')
     }
   }
-  return { schema: 1, collectedAt, summary: summary?.rows.length ? summary : null, gaps }
+  return { schema: 1, collectedAt, phase, summary: summary?.rows.length ? summary : null, gaps }
 }
 
 export function recordCollection(
