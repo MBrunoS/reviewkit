@@ -2,7 +2,9 @@
 
 > **Audience:** the reviewer, before acting on a report. It explains the verdict line, what each finding category asks of you, and every section the report can have.
 
-**`report.md`** is the review you read, in its run's folder, `.review/pr-<N>/runs/<seq>/`. It's about a screen long and stands on its own: it never points at the stage files the review deletes at the end. The agent prints it in full as its last message.
+**`report.md`** is the Markdown view of a review. While the review runs, a copy lives in `.review/pr-<N>/runs/<seq>/`. The agent prints it in full as its last message.
+
+Use `reviewkit runs` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
 
 ## The header
 
@@ -70,7 +72,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | `humanResults` | The reviewer's observations as text. Finishing a headless draft requires this field and `confirmedBy`. The coordinator uses the observations when updating the findings and report prose. |
 | `trivial` | For the trivial fast path, the single `Trivial: …` line instead of the regular report prose |
 
-`reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Phase B updates the findings and prose, then reruns the renderer with `--final`. Both files survive trim. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
+`reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Each structured render saves the review, including verifier decisions, and the inputs needed to reproduce the Markdown. Phase B updates the findings and prose, then reruns the renderer with `--final`. Finish checks that the saved inputs match the final artifacts. Both workspace copies survive trim. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
 
 `reviewkit report <run> --verification-input --host <claude|codex>` (the host is required) selects one independent model and prints its candidates with their cited code and a fingerprint for the exact claim and reviewed commits. Only Should fix findings with claim evidence are eligible. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Settings control whether a new batch is selected. Draft and final rendering apply each saved decision while its matching finding still has claim evidence. Changing the claim the verifier saw (its `what`, rule, evidence, location, category, risk or producers) drops the decision, and the renderer says how many saved decisions it ignored. The decision and reason survive in `review.json`.
 

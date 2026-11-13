@@ -51,6 +51,11 @@ export const COMMANDS: Record<string, Command> = {
     options: { reason: value, json: flag, host: value, model: value },
     load: () => import('./stage'),
   },
+  runs: {
+    usage: 'runs',
+    summary: 'list this repository’s finished reviews',
+    load: async () => ({ main: (await import('./stage')).listRuns }),
+  },
   status: {
     usage: 'status <pr|run> [--json]',
     summary: "a PR's runs and their stages: done, stale, failed",
@@ -70,9 +75,9 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./revert-check'),
   },
   report: {
-    usage: 'report <run> [--final|--verification-input [--host claude|codex]]',
+    usage: 'report <run> [--show|--final|--verification-input [--host claude|codex]]',
     summary: 'render report.md and review.json from the run findings',
-    options: { final: flag, 'verification-input': flag, host: value },
+    options: { final: flag, show: flag, 'verification-input': flag, host: value },
     load: () => import('./report'),
   },
   'check-review': {
@@ -87,9 +92,9 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./check-report'),
   },
   cleanup: {
-    usage: 'cleanup [<pr>…] [--all] [--dry-run] | cleanup --trim <run> [--keep-review|--keep-audit [--keep-execute]] [--dry-run]',
+    usage: 'cleanup [<pr>… | --all] [--dry-run] | cleanup <pr>… --history [--dry-run] | cleanup --retention [--dry-run] | cleanup --trim <run> [--keep-review|--keep-audit [--keep-execute]] [--dry-run]',
     summary: 'remove review workspaces',
-    options: { all: flag, trim: flag, 'keep-audit': flag, 'keep-execute': flag, 'keep-review': flag, 'dry-run': flag },
+    options: { all: flag, history: flag, retention: flag, trim: flag, 'keep-audit': flag, 'keep-execute': flag, 'keep-review': flag, 'dry-run': flag },
     load: () => import('./cleanup'),
   },
   purge: {

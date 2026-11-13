@@ -258,6 +258,23 @@ describe('removeClosedPrs', () => {
 })
 
 describe('removePr', () => {
+  it('allows another database writer during Git cleanup', () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
+    const { db } = openRepoDb(root)
+    try {
+      db.exec('PRAGMA busy_timeout = 0')
+      vi.mocked(execFileSync).mockImplementation((_, args) => {
+        if (args?.[0] === 'for-each-ref') return 'refs/review/pr-999999\n'
+        if (args?.[0] === 'update-ref') db.exec('BEGIN IMMEDIATE; COMMIT;')
+        return ''
+      })
+      expect(removePr(root, 999999, () => {})).toBe(true)
+    } finally {
+      db.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("deletes the PR's runs from the database with its folder, and keeps other PRs' runs", () => {
     const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
     try {
@@ -270,8 +287,11 @@ describe('removePr', () => {
       expect(readdirSync(join(root, '.review'))).toEqual([])
       expect(runsOf(db, repo, 999999)).toEqual([])
       expect(runsOf(db, repo, 999998)).toHaveLength(1)
-      // a PR known only to the database is still removed
-      expect(removePr(root, 999998, () => {})).toBe(true)
+      const other = runsOf(db, repo, 999998)[0]
+      db.prepare("UPDATE runs SET state = 'finished' WHERE key = ?").run(other.key)
+      expect(removePr(root, 999998, () => {})).toBe(false)
+      expect(runsOf(db, repo, 999998)).toEqual([expect.objectContaining({ state: 'finished' })])
+      expect(removePr(root, 999998, () => {}, { history: true })).toBe(true)
       expect(runsOf(db, repo, 999998)).toEqual([])
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -298,6 +318,23 @@ describe('removePr', () => {
 })
 
 describe('pruneRevertWorktrees', () => {
+  it('resolves the Git common directory once for multiple stale folders', () => {
+    const common = mkdtempSync(join(tmpdir(), 'review-common-'))
+    const worktrees = ['a', 'b'].map((name) => mkdtempSync(join(tmpdir(), `reviewkit-revert-${name}-`)))
+    try {
+      for (const folder of worktrees) {
+        writeFileSync(join(folder, '.git'), `gitdir: ${join(common, 'worktrees', 'test')}\n`)
+        utimesSync(folder, new Date(0), new Date(0))
+      }
+      vi.mocked(execFileSync).mockImplementation((_, args) => args?.[0] === 'rev-parse' ? common : '')
+      pruneRevertWorktrees(() => {})
+      expect(worktrees.some(existsSync)).toBe(false)
+      expect(vi.mocked(execFileSync).mock.calls.filter(([, args]) => args?.[0] === 'rev-parse')).toHaveLength(1)
+    } finally {
+      for (const folder of [...worktrees, common]) rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
   it('reports git prune errors instead of claiming cleanup succeeded', () => {
     const log = vi.fn()
     vi.mocked(execFileSync).mockImplementation((_, args) => {

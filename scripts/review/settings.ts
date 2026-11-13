@@ -27,7 +27,13 @@ export type Host = 'claude' | 'codex'
 export type ModelRole = 'explain' | 'explainDeep' | 'nearby' | 'verify'
 export type Models = Record<Host, Record<ModelRole, string>>
 
+export interface Retention {
+  perPr?: number
+  days?: number
+}
+
 export interface UserSettings {
+  retention: Retention
   models: Models
   /** Allow model-specific subagents for explain, nearby and finding verification. */
   subagents: boolean
@@ -42,6 +48,7 @@ export interface UserSettings {
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
+  retention: {},
   subagents: true,
   models: {
     claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
@@ -62,7 +69,7 @@ export function configDir(env: NodeJS.ProcessEnv = process.env): string {
 
 export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(configDir(env), 'settings.json')
 
-export type SettingsPatch = { subagents?: boolean; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
+export type SettingsPatch = { retention?: { [Key in keyof Retention]: number | null }; subagents?: boolean; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -73,6 +80,19 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
   const settings = structuredClone(DEFAULT_SETTINGS)
   if (typeof partial.subagents === 'boolean') settings.subagents = partial.subagents
   else if (strict && partial.subagents !== undefined) throw new Error('subagents must be a boolean')
+
+  if (isObject(partial.retention)) {
+    for (const [key, value] of Object.entries(partial.retention)) {
+      if (key === 'perPr' || key === 'days') {
+        if (value === null) continue
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+          settings.retention[key] = value
+          continue
+        }
+      }
+      if (strict) throw new Error(`invalid retention setting: ${key}`)
+    }
+  } else if (strict && partial.retention !== undefined) throw new Error('retention must be an object')
 
   if (isObject(partial.stages)) {
     for (const [key, value] of Object.entries(partial.stages)) {
@@ -190,6 +210,7 @@ export function main({ positionals, values }: Args): void {
     mergeSettings(patch)
     const current = loadSettings()
     const next = mergeSettings({ ...current, ...patch,
+      retention: { ...current.retention, ...patch.retention },
       stages: { ...current.stages, ...patch.stages },
       models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },
     })
@@ -202,6 +223,6 @@ export function main({ positionals, values }: Args): void {
     root = undefined
   }
   const settings = loadSettings()
-  console.log(JSON.stringify({ settingsFile: settingsPath(), models: settings.models, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2))
+  console.log(JSON.stringify({ settingsFile: settingsPath(), models: settings.models, retention: settings.retention, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2))
 }
 

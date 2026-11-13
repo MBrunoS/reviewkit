@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 ### 5. Record findings and render the draft
 
-The coordinator has begun the report stage. R is the supplied run id and <ws> is its workspace. Read `"<cli>" status R --json` for skipped stages and reasons. Include those reasons in the report header. Read prior explanation, report and review.json only now for an incremental run: revalidate affected findings and carry forward unaffected open findings with their evidence. The earlier run is read-only.
+The coordinator has begun the report stage. R is the supplied run id and <ws> is its workspace. Read `"<cli>" status R --json` for skipped stages and reasons. Include those reasons in the report header. For an incremental run, read the prior report and any available explanation and review.json from the stage spec's `previousWorkspace` only now: revalidate affected findings and carry forward unaffected open findings with their evidence. The earlier run is read-only.
 
 **Trivial run:** if status says the explanation was skipped for `trivial` and plan.md is a single `Trivial: …` line, use that line as the `trivial` field of report-prose.json, render with `"<cli>" report R`, run `"<cli>" check-review R`, and return. Do not require an explanation for this fast path.
 
