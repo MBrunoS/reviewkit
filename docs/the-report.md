@@ -105,21 +105,20 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 
 ## What a review costs
 
-`reviewkit usage <run>` shows what a review run used, per stage and model (`reviewkit usage <N>` takes the PR's newest run):
+`reviewkit usage <run>` shows what a review run used, per stage, host and model. `reviewkit usage <N>` takes the PR's newest run.
 
 ```
-stage    model              calls  input  cached  output
-setup    claude-opus-5-5        2    95k     89%     400
-plan     claude-opus-5-5        2   160k     94%     400
-explain  claude-sonnet-5-5      3   115k     87%     600
+stage    agent   model             calls  input  uncached  cache write  cache read  output
+setup    claude  claude-opus-5-5       2    95k       10k          1k         84k     400
+plan     claude  claude-opus-5-5       2   160k        8k          2k        150k     400
+explain  claude  claude-sonnet-5-5     3   115k       10k          5k        100k     600
 …
-total                          10   815k     94%      2k
 ```
 
-- **Read from the agent's own logs.** Claude Code (`~/.claude/projects/`, or `$CLAUDE_CONFIG_DIR`) and Codex (`~/.codex/sessions/`, or `$CODEX_HOME`) already record every model call with its token counts. Nothing is recorded during the review, so measuring costs it no extra turns.
+- **Read from the agent's own logs.** ReviewKit reads Claude Code and Codex session logs. The interactive closeout uses `usage --record` to save the breakdown for the footer. A comparison collects on demand when a usable record is missing. Saved records survive missing or partial live logs.
 - **What counts.** Everything from the prompt that started the latest `reviewkit run start <N>` (`reviewkit context <N>` in logs from before review runs): the main session, its subagents, and a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt. Another chat that only mentions the PR, such as one running `reviewkit usage <N>`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup --trim <run>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
-- **Input** is everything the model read, cache included. **Cached** is the share read from the prompt cache, which costs about a tenth of fresh input. A low share usually means a long pause between turns, after which the whole context is sent again.
+- **Input** is everything the model read, including uncached input, cache writes and cache reads.
 - **Stages are approximate.** A call counts toward the stage whose instructions the agent last opened. Work before the first stage, such as fetching the PR, is `setup`.
-- `--line` prints the report's footer line; `--json` prints everything.
+- `--line` prints the report's footer line. `--json` prints the measurements and collection status. Usage exits with status 1 when no measurements are available.
 
-Tokens, not money: prices change, and many people pay by subscription. That's also why the footer leads with a comparison: "1.1× your usual Deep review" means something on any plan, and a raw count like 5.86M mostly measures the same context sent again on each call.
+The footer compares token use with past reviews at the same level. For two specific runs or an optional API-equivalent estimate, see [Compare review runs](review-comparison.md).

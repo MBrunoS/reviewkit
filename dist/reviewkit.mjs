@@ -41,6 +41,40 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
+// package.json
+var package_default;
+var init_package = __esm({
+  "package.json"() {
+    package_default = {
+      name: "reviewkit",
+      version: "0.2.0",
+      private: true,
+      type: "module",
+      packageManager: "pnpm@10.29.2",
+      engines: {
+        node: ">=22.13"
+      },
+      scripts: {
+        build: 'esbuild scripts/review/cli.ts --bundle --platform=node --format=esm --target=node22 --legal-comments=none --banner:js="// Generated from scripts/review by pnpm build. Do not edit." --outfile=dist/reviewkit.mjs --log-level=warning',
+        test: "vitest run tests",
+        typecheck: "tsc --noEmit",
+        "review:purge": "tsx scripts/review/cli.ts purge"
+      },
+      devDependencies: {
+        "@types/node": "^24.13.3",
+        esbuild: "0.28.2",
+        tsx: "^4.20.5",
+        typescript: "5.9.3",
+        vitest: "^2.1.8"
+      },
+      dependencies: {
+        "@clack/prompts": "^1.8.1",
+        ajv: "^8.20.0"
+      }
+    };
+  }
+});
+
 // scripts/review/args.ts
 function usageError(message) {
   console.error(message);
@@ -308,8 +342,8 @@ function knownSourceModels(models) {
 function verificationCandidate(run2, finding, details) {
   const { sourceModels, what } = details ?? {};
   if (finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
-  const fingerprint = createHash("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
-  return { ...finding, what, sourceModels, fingerprint };
+  const fingerprint2 = createHash("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
+  return { ...finding, what, sourceModels, fingerprint: fingerprint2 };
 }
 function independent(model, candidate) {
   return candidate.sourceModels.every((source) => modelName(source) !== modelName(model));
@@ -350,14 +384,14 @@ function readVerification(ws, candidates) {
   const pending = new Map(candidates.map((finding) => [finding.findingId, finding]));
   const seen = /* @__PURE__ */ new Set();
   for (const decision of input.decisions) {
-    const { findingId, fingerprint, outcome, reason } = decision ?? {};
-    if (typeof findingId !== "string" || !findingId.trim() || typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint) || !["confirmed", "disputed"].includes(outcome) || typeof reason !== "string" || !reason.trim()) {
+    const { findingId, fingerprint: fingerprint2, outcome, reason } = decision ?? {};
+    if (typeof findingId !== "string" || !findingId.trim() || typeof fingerprint2 !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint2) || !["confirmed", "disputed"].includes(outcome) || typeof reason !== "string" || !reason.trim()) {
       throw new Error("verification.json decisions need a finding ID, fingerprint, outcome and reason");
     }
     if (seen.has(findingId)) throw new Error(`verification.json repeats finding ${findingId}`);
     seen.add(findingId);
     const candidate = pending.get(findingId);
-    if (candidate?.fingerprint !== fingerprint) {
+    if (candidate?.fingerprint !== fingerprint2) {
       stale++;
       continue;
     }
@@ -2754,8 +2788,8 @@ var require_resolve = __commonJS({
       }
       return count;
     }
-    function getFullPath(resolver, id = "", normalize2) {
-      if (normalize2 !== false)
+    function getFullPath(resolver, id = "", normalize3) {
+      if (normalize3 !== false)
         id = normalizeId(id);
       const p = resolver.parse(id);
       return _getFullPath(resolver, p);
@@ -4384,7 +4418,7 @@ var require_fast_uri = __commonJS({
       }
       return stringScheme;
     }
-    function normalize2(uri, options) {
+    function normalize3(uri, options) {
       if (typeof uri === "string") {
         uri = /** @type {T} */
         normalizeString(uri, options);
@@ -4784,7 +4818,7 @@ var require_fast_uri = __commonJS({
     }
     var fastUri = {
       SCHEMES,
-      normalize: normalize2,
+      normalize: normalize3,
       resolve: resolve3,
       resolveComponent,
       equal,
@@ -8605,17 +8639,24 @@ function openDb(path) {
       transaction(db, () => {
         const version = schemaVersion();
         if (version === SCHEMA_VERSION) return;
-        if (version !== 0 && version !== PER_USER_SCHEMA_VERSION && version !== REVIEW_RECORDS_SCHEMA_VERSION) {
+        if (version !== 0 && (version < PER_USER_SCHEMA_VERSION || version > SCHEMA_VERSION)) {
           throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. Use a compatible ReviewKit version or move the database aside to start over`);
         }
         if (version === 0) db.exec(SCHEMA);
         if (version < REVIEW_RECORDS_SCHEMA_VERSION) reviewRecords(db);
-        db.exec(`
+        if (version < PR_CLEANUP_SCHEMA_VERSION) db.exec(`
           CREATE TABLE pr_cleanup (
             repo INTEGER NOT NULL REFERENCES repos (id),
             pr INTEGER NOT NULL,
             pid INTEGER NOT NULL,
             PRIMARY KEY (repo, pr)
+          );
+        `);
+        db.exec(`
+          ALTER TABLE runs ADD COLUMN config_json TEXT;
+          CREATE TABLE usage_collections (
+            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+            record TEXT NOT NULL
           );
           PRAGMA user_version = ${SCHEMA_VERSION};
         `);
@@ -8775,7 +8816,7 @@ function startRun(db, start, opts = {}) {
     ).get(repo, start.pr);
     const id = runId(start.pr, seq);
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?) RETURNING key"
+      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until, config_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?) RETURNING key"
     ).get(
       repo,
       id,
@@ -8791,7 +8832,8 @@ function startRun(db, start, opts = {}) {
       now(),
       start.scope === void 0 ? null : JSON.stringify(start.scope),
       start.mode ?? "interactive",
-      start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null
+      start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null,
+      start.config ? JSON.stringify(start.config) : null
     );
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now());
@@ -8856,6 +8898,14 @@ function artifactsOf(db, run2) {
 function lastFinished(db, repo, pr) {
   const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(repo, pr);
   return row && toRun(row);
+}
+function usageCollectionOf(db, run2) {
+  const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run2);
+  const record = row && JSON.parse(row.record);
+  return record?.schema === 1 ? record : void 0;
+}
+function saveUsageCollection(db, run2, record) {
+  db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(record));
 }
 function recordUsage(db, run2, sample) {
   db.prepare(
@@ -8954,7 +9004,7 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, SCHEMA_VERSION, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, SCHEMA_VERSION, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -9042,7 +9092,8 @@ CREATE TABLE run_sequences (
 `;
     PER_USER_SCHEMA_VERSION = 9;
     REVIEW_RECORDS_SCHEMA_VERSION = 10;
-    SCHEMA_VERSION = 11;
+    PR_CLEANUP_SCHEMA_VERSION = 11;
+    SCHEMA_VERSION = 12;
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
       key: r.key,
@@ -9060,6 +9111,7 @@ CREATE TABLE run_sequences (
       ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
       previous: r.previous,
       ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
+      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
       state: r.state,
       createdAt: r.created_at,
       finishedAt: r.finished_at,
@@ -9104,9 +9156,9 @@ function selectPrs(local, opts) {
   if (!opts.open) return [];
   return local.filter((n) => !opts.open.has(n) && n !== opts.except);
 }
-function olderThan(p, ms) {
+function olderThan(p, ms2) {
   try {
-    return Date.now() - statSync2(p).mtimeMs > ms;
+    return Date.now() - statSync2(p).mtimeMs > ms2;
   } catch {
     return true;
   }
@@ -9578,40 +9630,6 @@ var init_depth = __esm({
   }
 });
 
-// package.json
-var package_default;
-var init_package = __esm({
-  "package.json"() {
-    package_default = {
-      name: "reviewkit",
-      version: "0.2.0",
-      private: true,
-      type: "module",
-      packageManager: "pnpm@10.29.2",
-      engines: {
-        node: ">=22.13"
-      },
-      scripts: {
-        build: 'esbuild scripts/review/cli.ts --bundle --platform=node --format=esm --target=node22 --legal-comments=none --banner:js="// Generated from scripts/review by pnpm build. Do not edit." --outfile=dist/reviewkit.mjs --log-level=warning',
-        test: "vitest run tests",
-        typecheck: "tsc --noEmit",
-        "review:purge": "tsx scripts/review/cli.ts purge"
-      },
-      devDependencies: {
-        "@types/node": "^24.13.3",
-        esbuild: "0.28.2",
-        tsx: "^4.20.5",
-        typescript: "5.9.3",
-        vitest: "^2.1.8"
-      },
-      dependencies: {
-        "@clack/prompts": "^1.8.1",
-        ajv: "^8.20.0"
-      }
-    };
-  }
-});
-
 // scripts/review/report.ts
 var report_exports = {};
 __export(report_exports, {
@@ -10036,13 +10054,15 @@ function main7({ positionals, values }) {
   const sinceLast = values["since-last"] === true;
   const joinExisting = values.join === true;
   const replace = values.replace === true;
+  const host = values.host;
+  if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
   if (sub !== "start" || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || quick && deep || joinExisting && replace) {
-    usageError("usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace]");
+    usageError("usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace] [--host claude|codex]");
   }
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   try {
-    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace });
+    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, host });
     if (!("active" in result)) return;
     const { active } = result;
     if (active.headlessLeaseUntil !== void 0) {
@@ -10237,7 +10257,16 @@ ${issue.body || "_(no body)_"}`
     mode: headless ? "headless" : "interactive",
     previous: previous?.id ?? null,
     scope: scope ?? null,
-    skip
+    skip,
+    config: {
+      schema: 1,
+      version: package_default.version,
+      host: options.host ?? null,
+      diffBytes,
+      subagents: settings.subagents,
+      stages: settings.stages,
+      models: settings.models
+    }
   };
   const startWorkspace = () => {
     const reviewDir = join10(root, ".review");
@@ -10454,6 +10483,7 @@ var isAncestor, HeadChanged;
 var init_run_start = __esm({
   "scripts/review/run-start.ts"() {
     "use strict";
+    init_package();
     init_args();
     init_config();
     init_paths();
@@ -11650,6 +11680,7 @@ __export(usage_exports, {
   STAGES: () => STAGES2,
   claudeLogCwd: () => claudeLogCwd,
   claudeProjectDir: () => claudeProjectDir,
+  collectUsage: () => collectUsage,
   explainUsage: () => explainUsage,
   findLogs: () => findLogs,
   formatLine: () => formatLine,
@@ -11659,10 +11690,10 @@ __export(usage_exports, {
   main: () => main13,
   parseClaudeLog: () => parseClaudeLog,
   parseCodexLog: () => parseCodexLog,
+  recordCollection: () => recordCollection,
   stageMarker: () => stageMarker,
   summarize: () => summarize
 });
-import { execFileSync as execFileSync12 } from "node:child_process";
 import { existsSync as existsSync15, readdirSync as readdirSync3, readFileSync as readFileSync17, statSync as statSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { join as join17 } from "node:path";
@@ -11747,8 +11778,9 @@ function parseCodexLog(text, id) {
   for (const d of parseJsonl(text)) {
     const ts = typeof d.timestamp === "string" ? d.timestamp : "";
     const p = d.payload ?? {};
-    if (d.type === "session_meta" && typeof (p.session_id ?? p.id) === "string") session = p.session_id ?? p.id;
-    else if (d.type === "turn_context" && p.model) model = String(p.model);
+    if (d.type === "session_meta" && typeof (p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id) === "string") {
+      session = p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id;
+    } else if (d.type === "turn_context" && p.model) model = String(p.model);
     else if (d.type === "event_msg" && p.type === "user_message") events.push({ kind: "prompt", ts, text: typeof p.message === "string" ? p.message : "" });
     else if (d.type === "event_msg" && p.type === "item_completed" && p.item?.type === "UserMessage") {
       const parts = Array.isArray(p.item.content) ? p.item.content : [];
@@ -11807,40 +11839,85 @@ function stageMarker(text, pr) {
   if (new RegExp(`check-report\\s+${n}(?!\\s+--head)`).test(text)) return "report";
   return null;
 }
-function summarize(streams, pr, startedBy) {
+function summarize(streams, pr, startedBy, run2) {
   const contextOf = contextCall(pr);
   const builtNothing = (e) => e?.kind === "call" && NOTHING_NEW.test(e.result ?? "");
   const isContext = { test: (text, e) => contextOf.test(text) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === "call" && NOT_STARTED.test(e.result ?? "")) };
   const joinsRun = (e) => e.kind === "call" && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? "");
   const touchesPr = touches(pr);
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`);
+  const headlessPrompt = run2?.mode === "headless" && `Run ReviewKit headless Phase A for existing run ${run2.id} of PR #${pr}.`;
+  const launchesHeadless = (e) => e.kind === "prompt" && !!headlessPrompt && e.text.startsWith(headlessPrompt);
+  const startsRun = (e) => {
+    if (headlessPrompt) return launchesHeadless(e);
+    if (e.kind !== "call" || !isContext.test(e.text, e) || startedBy !== void 0 && e.ts > startedBy) return false;
+    if (!run2) return true;
+    const loggedRun = /→ run (\d+-\d+), workspace/.exec(e.result ?? "")?.[1];
+    return loggedRun ? loggedRun === run2.id : !run2.config;
+  };
   let start = "";
   for (const s of streams)
     for (const e of s.events) {
-      if (e.kind === "call" && isContext.test(e.text, e) && e.ts > start && (startedBy === void 0 || e.ts <= startedBy)) start = e.ts;
+      if (startsRun(e) && e.ts > start) start = e.ts;
     }
   if (!start) return null;
   const isFinish = finishOf(pr);
-  const joins = (e) => e.ts >= start && (e.kind === "call" && (isContext.test(e.text, e) || joinsRun(e) || isFinish.call.test(e.text)) || e.kind === "prompt" && isFinish.prompt.test(e.text));
+  const finishRun = new RegExp(`${CLI}\\s+stage\\s+begin\\s+(${pr}-\\d+)\\s+finish\\b|${CLI}\\s+check-report\\s+(${pr}-\\d+)(?!\\d)[^"\\n]*--final`);
+  let newerStart;
+  if (run2) {
+    for (const { events } of streams) {
+      for (const e of events) {
+        if (e.ts > (startedBy ?? start) && (newerStart === void 0 || e.ts < newerStart) && e.kind === "call" && isContext.test(e.text, e)) newerStart = e.ts;
+      }
+    }
+  }
+  const joinsLegacy = (e) => e.kind === "prompt" ? isFinish.prompt.test(e.text) : e.kind === "call" && (joinsRun(e) || isFinish.call.test(e.text));
+  const joinsRecordedRun = (record, e, allowLegacy) => {
+    if (e.kind === "call") {
+      if (joinsRun(e)) return !!e.result?.includes(`joined run ${record.id},`);
+      const explicit = finishRun.exec(e.text);
+      if (explicit) return (explicit[1] ?? explicit[2]) === record.id && !e.result?.includes("reviewkit stage refused:");
+    }
+    return allowLegacy && (!newerStart || e.ts < newerStart) && joinsLegacy(e);
+  };
+  const anchors = /* @__PURE__ */ new Set();
+  for (const { events } of streams) {
+    let turn = [];
+    const addAnchors = () => {
+      const allowLegacy = !run2 || !turn.some((event) => event.kind === "call" && (isContext.test(event.text, event) || finishRun.test(event.text)));
+      for (const event of turn) {
+        if (event.ts < start) continue;
+        if (event.ts === start && startsRun(event) || (run2 ? joinsRecordedRun(run2, event, allowLegacy) : joinsLegacy(event))) anchors.add(event);
+      }
+    };
+    for (const event of events) {
+      if (event.kind === "prompt") {
+        addAnchors();
+        turn = [];
+      }
+      turn.push(event);
+    }
+    addAnchors();
+  }
   const joined = /* @__PURE__ */ new Map();
   for (const s of streams) {
-    const e = s.events.find(joins);
+    const e = s.events.find((event) => anchors.has(event));
     const was = joined.get(s.session);
     if (e && (was === void 0 || e.ts < was)) joined.set(s.session, e.ts);
   }
   const rows = /* @__PURE__ */ new Map();
   const sessions = { claude: 0, codex: 0 };
-  const count = (stage, e) => {
-    const key = `${stage}\0${e.model}`;
+  const count = (agent, stage, e) => {
+    const key = `${agent}\0${stage}\0${e.model}`;
     let r = rows.get(key);
-    if (!r) rows.set(key, r = { stage, model: e.model, calls: 0, tokens: zero() });
+    if (!r) rows.set(key, r = { stage, agent, model: e.model, calls: 0, tokens: zero() });
     r.calls++;
     add(r.tokens, e.tokens);
   };
   for (const s of streams) {
     const since = joined.get(s.session);
     if (since === void 0) continue;
-    const anchor = s.events.findIndex((e) => e.ts >= since && (joins(e) || e.kind === "call" && touchesPr.test(e.text)));
+    const anchor = s.events.findIndex((e) => e.ts >= since && (anchors.has(e) || e.kind === "call" && touchesPr.test(e.text)));
     if (anchor < 0) continue;
     let from = 0;
     for (let i = anchor; i >= 0; i--) {
@@ -11869,8 +11946,8 @@ function summarize(streams, pr, startedBy) {
         }
       }
     }
-    const main14 = s.events.some((e) => e.kind === "call" && isContext.test(e.text, e) && e.ts === start);
-    let stage = main14 ? "setup" : null;
+    const main15 = s.events.some((e) => startsRun(e) && e.ts === start);
+    let stage = main15 ? "setup" : null;
     let rank = stage === null ? -1 : RANK[stage];
     const before = [];
     let used = false;
@@ -11886,7 +11963,7 @@ function summarize(streams, pr, startedBy) {
       const next2 = explicitTracking ? explicit : stageMarker(event.text, pr);
       const lateNearby = explicit === "nearby" && rank < RANK.report;
       if (next2 && (RANK[next2] > rank || lateNearby)) {
-        if (stage === null) before.splice(0).forEach((u) => count(next2, u));
+        if (stage === null) before.splice(0).forEach((u) => count(s.tool, next2, u));
         stage = next2;
         rank = Math.max(rank, RANK[next2]);
       }
@@ -11910,13 +11987,13 @@ function summarize(streams, pr, startedBy) {
         }
         used = true;
         if (stage === null) before.push(e);
-        else count(stage, e);
+        else count(s.tool, stage, e);
       }
     }
-    before.forEach((u) => count("other", u));
+    before.forEach((u) => count(s.tool, "other", u));
     if (used) sessions[s.tool]++;
   }
-  const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || a.model.localeCompare(b.model));
+  const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || a.model.localeCompare(b.model) || a.agent.localeCompare(b.agent));
   const total = { calls: 0, tokens: zero() };
   for (const r of list) {
     total.calls += r.calls;
@@ -11957,9 +12034,10 @@ function formatLine(s, c) {
   return `Usage: ${[...explainUsage(s, c), `heaviest: ${stages}`, `${calls} calls, ${formatTokens(tokens.input)} uncached input, ${pct(tokens.cacheRead, all)} cache reads, ${formatTokens(tokens.output)} output`].join(" \xB7 ")}. ${TOKEN_NOTE}`;
 }
 function formatTable(s, c) {
-  const head = ["stage", "model", "calls", "input", "uncached", "cache write", "cache read", "output"];
-  const row = (stage, model, calls, t) => [
+  const head = ["stage", "agent", "model", "calls", "input", "uncached", "cache write", "cache read", "output"];
+  const row = (stage, agent, model, calls, t) => [
     stage,
+    agent,
     model,
     String(calls),
     formatTokens(inputOf(t)),
@@ -11968,11 +12046,11 @@ function formatTable(s, c) {
     formatTokens(t.cacheRead),
     formatTokens(t.output)
   ];
-  const body = s.rows.map((r) => row(r.stage, r.model, r.calls, r.tokens));
-  const total = row("total", "", s.total.calls, s.total.tokens);
+  const body = s.rows.map((r) => row(r.stage, r.agent, r.model, r.calls, r.tokens));
+  const total = row("total", "", "", s.total.calls, s.total.tokens);
   const all = [head, ...body, total];
   const width = head.map((_, i) => Math.max(...all.map((r) => r[i].length)));
-  const fmt = (r) => r.map((c2, i) => i >= 2 ? c2.padStart(width[i]) : c2.padEnd(width[i])).join("  ").trimEnd();
+  const fmt = (r) => r.map((c2, i) => i >= 3 ? c2.padStart(width[i]) : c2.padEnd(width[i])).join("  ").trimEnd();
   const who = [s.sessions.claude && `${s.sessions.claude} Claude Code`, s.sessions.codex && `${s.sessions.codex} Codex`].filter(Boolean).join(", ");
   return [
     `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex === 1 ? "" : "s"})`,
@@ -12035,12 +12113,64 @@ function findLogs(repoRoot2, since, env = process.env) {
   });
   return { claude, codex };
 }
+function collectUsage(db, run2, stages = stagesOf(db, run2.key)) {
+  let summary;
+  const collectedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const finish = stages.find(({ stage }) => stage === "finish");
+  const phase = run2.state === "finished" || finish?.startedAt ? "closeout" : "draft";
+  try {
+    summary = readUsage(run2.root, run2.pr, run2);
+  } catch (error) {
+    if (!error.code) throw error;
+    return { schema: 1, collectedAt, phase, summary: null, gaps: ["Host logs could not be read."] };
+  }
+  const gaps = [];
+  if (!summary?.rows.length) gaps.push("No attributable host token records were found.");
+  else {
+    const missing = stages.filter(({ stage, state }) => (state === "done" || state === "running") && !summary.rows.some((row) => row.stage === stage));
+    if (missing.length) gaps.push(`No usage attributed to ${missing.map(({ stage }) => stage).join(", ")}.`);
+    if (summary.rows.some(({ model }) => !knownModel(model))) gaps.push("Some calls have unknown models.");
+    if (summary.rows.some(({ stage }) => stage === "other")) gaps.push("Some calls have no stage attribution.");
+    if (summary.sessions.codex) gaps.push("Codex guardian auto-review usage may be absent.");
+    if (run2.mode === "interactive" || finish?.startedAt) {
+      gaps.push("Collection may omit calls after the closeout snapshot.");
+    }
+  }
+  return { schema: 1, collectedAt, phase, summary: summary?.rows.length ? summary : null, gaps };
+}
+function recordCollection(db, run2, candidate, { diffBytes, trainEstimate = true } = {}) {
+  return transaction(db, () => {
+    const stored = usageCollectionOf(db, run2.key);
+    if (preferStored(stored, candidate)) return stored;
+    saveUsageCollection(db, run2.key, candidate);
+    const next2 = candidate.summary;
+    const bytes = run2.config?.diffBytes ?? diffBytes;
+    if (trainEstimate && next2 && !run2.incremental && bytes !== void 0 && ["quick", "standard", "deep"].includes(run2.level)) {
+      recordUsage(db, run2.key, { level: run2.level, diffBytes: bytes, inputTokens: inputOf(next2.total.tokens) });
+    }
+    return candidate;
+  });
+}
+function preferStored(stored, live) {
+  const old = stored?.summary;
+  const next2 = live.summary;
+  return !!old && (!next2 || next2.start !== old.start || next2.sessions.claude < old.sessions.claude || next2.sessions.codex < old.sessions.codex || old.rows.some((row) => !next2.rows.some((current) => current.stage === row.stage && current.agent === row.agent && current.model === row.model && current.calls >= row.calls && Object.entries(row.tokens).every(([key, count]) => current.tokens[key] >= count))));
+}
+function readUsage(root, pr, run2) {
+  const day = 24 * 60 * 60 * 1e3;
+  const logs = findLogs(root, run2 ? Date.parse(run2.createdAt) - day : Date.now() - 30 * day);
+  const streams = [
+    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync17(p, "utf8"), p)),
+    ...logs.codex.map((p) => parseCodexLog(readFileSync17(p, "utf8"), p))
+  ];
+  return summarize(streams, pr, run2?.createdAt, run2);
+}
 function main13({ positionals, values }) {
   const target = positionals[0];
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
     usageError("usage: reviewkit usage <run|pr> [--line | --json] [--record]");
   }
-  const root = execFileSync12("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   const pr = parseRunId(target)?.pr ?? Number(target);
   const run2 = parseRunId(target) ? getRun(db, repo, target) : runsOf(db, repo, pr)[0];
@@ -12048,31 +12178,34 @@ function main13({ positionals, values }) {
     console.error(`reviewkit usage: no run ${target} in this repository`);
     process.exit(1);
   }
-  const DAY = 24 * 60 * 60 * 1e3;
-  const since = run2 ? Date.parse(run2.createdAt) - DAY : Date.now() - 30 * DAY;
-  const logs = findLogs(root, since);
-  const streams = [
-    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync17(p, "utf8"), p)),
-    ...logs.codex.map((p) => parseCodexLog(readFileSync17(p, "utf8"), p))
-  ];
-  const summary = summarize(streams, pr, run2?.createdAt);
-  if (!summary) {
-    console.error(
-      `reviewkit usage: no session log ran "reviewkit run start ${pr}" in ${root} (read ${logs.claude.length} Claude Code and ${logs.codex.length} Codex logs)`
-    );
-    process.exit(1);
-  }
   const workspace = run2 ? readJson(join17(run2.root, run2.workspace, "meta.json")) : void 0;
-  if (values.record && run2 && !run2.incremental && workspace?.depth && workspace.diffBytes !== void 0) {
-    recordUsage(db, run2.key, { level: workspace.depth.level, diffBytes: workspace.diffBytes, inputTokens: inputOf(summary.total.tokens) });
+  const live = run2 ? collectUsage(db, run2) : void 0;
+  const stored = run2 ? usageCollectionOf(db, run2.key) : void 0;
+  const collection = run2 && live && values.record ? recordCollection(db, run2, live, { diffBytes: workspace?.diffBytes }) : live && preferStored(stored, live) ? stored : live;
+  const summary = run2 ? collection?.summary : readUsage(root, pr);
+  const fromRecord = collection !== void 0 && collection !== live;
+  if (values.json && collection) {
+    console.log(JSON.stringify({
+      ...summary,
+      collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps }
+    }, null, 2));
+    if (!summary) process.exitCode = 1;
+    return;
+  }
+  if (!summary?.rows.length) {
+    throw new Error(`usage unavailable for ${run2?.id ?? `PR #${pr}`}. ${collection?.gaps.join(" ") ?? "No attributable host token records were found."}`);
   }
   const own = run2 ? usageOf(db, run2.key) : void 0;
   const level = workspace?.depth?.level ?? own?.level;
-  const diffBytes = workspace?.diffBytes ?? own?.diffBytes;
+  const diffBytes = run2?.config?.diffBytes ?? workspace?.diffBytes ?? own?.diffBytes;
   const comparison = level && diffBytes !== void 0 ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: workspace?.estimate } : void 0;
   if (values.json) console.log(JSON.stringify(summary, null, 2));
-  else if (values.line) console.log(formatLine(summary, comparison));
-  else console.log(formatTable(summary, comparison));
+  else if (values.line) console.log(formatLine(summary, comparison) + (fromRecord ? ` From the record of ${collection.collectedAt}.` : ""));
+  else {
+    console.log(formatTable(summary, comparison));
+    if (fromRecord) console.log(`From the record of ${collection.collectedAt}; live logs were missing or incomplete.`);
+    collection?.gaps.forEach((gap) => console.log(gap));
+  }
 }
 var STAGES2, zero, add, inputOf, num, RANK, CLI, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, claudeProjectDir, inRepo;
 var init_usage = __esm({
@@ -12080,9 +12213,11 @@ var init_usage = __esm({
     "use strict";
     init_json();
     init_args();
+    init_run_context();
     init_runs();
     init_state();
     init_depth();
+    init_verification();
     STAGES2 = ["setup", "plan", "explain", "nearby", "audit", "execute", "report", "handoff", "finish", "other"];
     zero = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
     add = (a, b) => {
@@ -12108,6 +12243,234 @@ var init_usage = __esm({
     pct = (part, whole) => whole ? `${Math.round(part / whole * 100)}%` : "0%";
     claudeProjectDir = (repoRoot2) => repoRoot2.replace(/[^a-zA-Z0-9]/g, "-");
     inRepo = (cwd, repoRoot2) => typeof cwd === "string" && (cwd === repoRoot2 || cwd.startsWith(`${repoRoot2}/`));
+  }
+});
+
+// scripts/review/compare.ts
+var compare_exports = {};
+__export(compare_exports, {
+  compareFindings: () => compareFindings,
+  estimateCost: () => estimateCost,
+  main: () => main14,
+  reviewTiming: () => reviewTiming
+});
+import { readFileSync as readFileSync18 } from "node:fs";
+import { isDeepStrictEqual as isDeepStrictEqual4, stripVTControlCharacters } from "node:util";
+function reviewTiming(stages) {
+  const missing = [];
+  const spans = /* @__PURE__ */ new Map();
+  for (const { stage, state, startedAt, endedAt } of stages) {
+    if (state === "skipped" && !startedAt || state === "pending") continue;
+    const start = Date.parse(startedAt ?? "");
+    const end = Date.parse(endedAt ?? "");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || state === "skipped") {
+      missing.push(stage);
+      continue;
+    }
+    spans.set(stage, { start, end });
+  }
+  const automated = [...spans].filter(([stage]) => stage !== "handoff" && stage !== "finish").map(([, span]) => span);
+  const events = automated.flatMap(({ start, end }) => [{ at: start, delta: 1 }, { at: end, delta: -1 }]).sort((a, b) => a.at - b.at);
+  let active = 0;
+  let union = 0;
+  let concurrent = 0;
+  let previous = events[0]?.at ?? 0;
+  for (const { at, delta } of events) {
+    if (active > 0) union += at - previous;
+    if (active > 1) concurrent += at - previous;
+    previous = at;
+    active += delta;
+  }
+  const handoff = spans.get("handoff");
+  const finish = spans.get("finish");
+  const ready = handoff ?? spans.get("report");
+  return {
+    automatedMs: automated.length ? union : null,
+    concurrentMs: automated.length ? concurrent : null,
+    handoffMs: handoff ? handoff.end - handoff.start : null,
+    beforeFinishMs: ready && finish && finish.start >= ready.end ? finish.start - ready.end : null,
+    finishMs: finish ? finish.end - finish.start : null,
+    missing,
+    stages: [...spans].map(([stage, { start, end }]) => ({ stage, elapsedMs: end - start }))
+  };
+}
+function compareFindings(before, after) {
+  const remaining = new Set(after);
+  const matched = [];
+  const removed = [];
+  for (const finding of before) {
+    const candidates = [...remaining].filter((candidate) => fingerprint(candidate) === fingerprint(finding));
+    const atRange = candidates.filter((candidate) => candidate.startLine === finding.startLine && candidate.endLine === finding.endLine);
+    const match = atRange.length === 1 ? atRange[0] : candidates.length === 1 && before.filter((candidate) => fingerprint(candidate) === fingerprint(finding)).length === 1 ? candidates[0] : void 0;
+    if (!match) {
+      removed.push(finding);
+      continue;
+    }
+    remaining.delete(match);
+    const { findingId: _before, ...previousFields } = finding;
+    const { findingId: _after, ...currentFields } = match;
+    matched.push({ before: finding, after: match, changed: !isDeepStrictEqual4(previousFields, currentFields) });
+  }
+  return { added: [...remaining], removed, matched };
+}
+function ratesFrom(path) {
+  const data = JSON.parse(readFileSync18(path, "utf8"));
+  const date = data?.asOf && Date.parse(data.asOf);
+  if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
+    throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
+  }
+  return data;
+}
+function estimateCost(summary, rates) {
+  if (!summary?.rows.length) return { amount: null, missingModels: [] };
+  let amount = 0;
+  const missing = /* @__PURE__ */ new Set();
+  for (const { model, tokens } of summary.rows) {
+    if (!knownModel(model) || !Object.hasOwn(rates.models, model)) {
+      missing.add(model || "unknown");
+      continue;
+    }
+    for (const kind of tokenKinds) amount += tokens[kind] / 1e6 * rates.models[model][kind];
+  }
+  return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
+}
+function predatesFinish(run2, usage, stages) {
+  if (run2.state !== "finished") return false;
+  if (usage.phase) return usage.phase === "draft";
+  const closeout = stages.find(({ stage }) => stage === "finish")?.startedAt ?? run2.finishedAt;
+  return closeout !== null && usage.collectedAt < closeout;
+}
+function describeRun({ run: run2, review, stages, usage: stored }, rates) {
+  const usage = stored && predatesFinish(run2, stored, stages) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before closeout."] } : stored ?? null;
+  return {
+    id: run2.id,
+    pr: run2.pr,
+    base: run2.base,
+    mergeBase: run2.mergeBase,
+    head: run2.head,
+    level: run2.level,
+    scope: run2.scope ?? null,
+    incremental: run2.incremental,
+    previous: run2.previous,
+    mode: run2.mode,
+    phase: review?.phase ?? (run2.state === "finished" ? "final" : "draft"),
+    version: run2.config?.version ?? review?.verdict.producedBy.version ?? null,
+    config: run2.config ?? null,
+    stages: stages.map(({ stage, state, reason, model }) => ({ stage, state, reason, model })),
+    timing: reviewTiming(stages),
+    usage,
+    ...rates && { cost: estimateCost(usage?.summary ?? null, rates) },
+    findings: review?.findings ?? null
+  };
+}
+function differences(before, after) {
+  const fields = ["pr", "base", "mergeBase", "head", "scope", "incremental", "previous", "level", "mode", "phase", "version"];
+  const warnings = fields.filter((key) => !isDeepStrictEqual4(before[key], after[key])).map((key) => `Different ${key}.`);
+  if (!before.config || !after.config) warnings.push("Run settings or version may be unavailable.");
+  else {
+    const { host, subagents, stages, models, diffBytes } = before.config;
+    const next2 = after.config;
+    if (host === null || next2.host === null) warnings.push("Host unavailable for at least one run.");
+    if (host && next2.host && host !== next2.host) warnings.push("Different hosts.");
+    if (diffBytes !== next2.diffBytes) warnings.push("Different diff sizes.");
+    if (subagents !== next2.subagents || !isDeepStrictEqual4(stages, next2.stages) || host && next2.host && !isDeepStrictEqual4(models[host], next2.models[next2.host])) {
+      warnings.push("Different settings or configured models.");
+    }
+  }
+  if (!isDeepStrictEqual4(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
+  const loggedModels = (run2) => [...new Set(run2.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort();
+  if (!isDeepStrictEqual4(loggedModels(before), loggedModels(after))) warnings.push("Different models in collected usage.");
+  return warnings;
+}
+function main14({ positionals, values }) {
+  const [left, right] = positionals;
+  if (positionals.length !== 2 || !parseRunId(left) || !parseRunId(right)) {
+    usageError("usage: reviewkit compare <before-run> <after-run> [--rates <file>] [--json]");
+  }
+  const rates = typeof values.rates === "string" ? ratesFrom(values.rates) : void 0;
+  const { db, repo } = openRepoDb(repoRoot());
+  try {
+    const load = (id) => {
+      const run2 = getRun(db, repo, id);
+      if (!run2) throw new Error(`no run ${id} in this repository; reviewkit runs lists finished runs`);
+      const stages = stagesOf(db, run2.key);
+      if (run2.state !== "finished" && (run2.state !== "active" || run2.headlessLeaseUntil !== void 0 || !stages.some(({ stage, state }) => stage === "report" && state === "done"))) {
+        throw new Error(`run ${id} has no completed review`);
+      }
+      return { run: run2, stages, review: reviewRecordOf(db, run2.key)?.review, usage: usageCollectionOf(db, run2.key) };
+    };
+    db.exec("BEGIN");
+    const first = load(left);
+    const second = left === right ? first : load(right);
+    db.exec("COMMIT");
+    for (const snapshot of /* @__PURE__ */ new Set([first, second])) {
+      const { run: run2, stages, usage } = snapshot;
+      if (!usage?.summary || predatesFinish(run2, usage, stages)) {
+        snapshot.usage = recordCollection(db, run2, collectUsage(db, run2, stages), { trainEstimate: run2.state === "finished" });
+      }
+    }
+    const before = describeRun(first, rates);
+    const after = describeRun(second, rates);
+    const warnings = differences(before, after);
+    const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null;
+    if (values.json) {
+      console.log(JSON.stringify({ before, after, warnings, findings, rates: rates ?? null }, null, 2));
+      return;
+    }
+    const lines = [...warnings.map((warning) => `Compare with care: ${warning}`)];
+    if (rates) {
+      lines.push(`API-equivalent estimate in ${rates.currency} at rates supplied by ${rates.source} (${rates.asOf}). Subscription charges are outside this estimate.`);
+      lines.push(`Rates per million tokens: ${JSON.stringify(rates.models)}`);
+    }
+    for (const run2 of [before, after]) {
+      lines.push("", `${run2.id} \xB7 PR #${run2.pr} \xB7 ${run2.level} ${run2.incremental ? `incremental from ${run2.previous ?? "unknown"}` : "full"} \xB7 ${run2.mode} ${run2.phase} \xB7 ReviewKit ${run2.version ?? "unknown"}`);
+      lines.push(`  base ${run2.base} \xB7 merge base ${run2.mergeBase} \xB7 head ${run2.head}`);
+      lines.push(`  Run settings: ${run2.config ? JSON.stringify(run2.config) : "unavailable"}`);
+      lines.push(`  Expected scope: ${run2.scope ? JSON.stringify(run2.scope.expectedPaths) : "unavailable"}`);
+      lines.push(`  Stages: ${run2.stages.map(({ stage, state, model }) => `${stage} ${state}${model ? ` (${model})` : ""}`).join(", ")}`);
+      const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, missing } = run2.timing;
+      lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`);
+      if (missing.length) lines.push(`  Timing missing for ${missing.join(", ")}`);
+      if (run2.usage?.summary) lines.push(formatTable(run2.usage.summary));
+      else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit usage ${run2.id} --record.`);
+      run2.usage?.gaps.forEach((gap) => lines.push(`  ${gap}`));
+      if (run2.cost) {
+        const { amount, missingModels } = run2.cost;
+        lines.push(`  API-equivalent estimate: ${amount === null ? "unavailable" : `${amount.toFixed(6)} ${rates?.currency} for recorded tokens`}`);
+        if (missingModels.length) lines.push(`  Missing rates or attribution: ${missingModels.join(", ")}`);
+      }
+    }
+    if (findings) {
+      lines.push("", "Finding changes (assess usefulness and correctness by hand)");
+      findings.added.forEach((finding) => lines.push(`+ ${findingLabel(finding)}`));
+      findings.removed.forEach((finding) => lines.push(`- ${findingLabel(finding)}`));
+      findings.matched.filter(({ changed }) => changed).forEach(({ before: before2, after: after2 }) => lines.push(`~ ${findingLabel(before2)} \u2192 ${findingLabel(after2)}`, `    Evidence: ${JSON.stringify(before2.evidence)} \u2192 ${JSON.stringify(after2.evidence)}`));
+      lines.push(`  ${findings.matched.filter(({ changed }) => !changed).length} matched without changes`);
+    } else lines.push("", "Finding differences unavailable: at least one run has no stored structured review.");
+    console.log(stripVTControlCharacters(lines.join("\n")));
+  } finally {
+    db.close();
+  }
+}
+var normalize2, fingerprint, tokenKinds, ms, findingLabel;
+var init_compare = __esm({
+  "scripts/review/compare.ts"() {
+    "use strict";
+    init_args();
+    init_run_context();
+    init_runs();
+    init_state();
+    init_usage();
+    init_verification();
+    normalize2 = (text) => text?.trim().replace(/\s+/g, " ");
+    fingerprint = (finding) => JSON.stringify(finding.path ? [finding.rule, finding.path, normalize2(finding.quote)] : [finding.rule, normalize2(finding.evidence?.text)]);
+    tokenKinds = ["input", "cacheWrite", "cacheRead", "output"];
+    ms = (value2) => value2 === null ? "unavailable" : `${(value2 / 1e3).toFixed(3)}s`;
+    findingLabel = (finding) => {
+      const location2 = "path" in finding ? `${finding.path}:${finding.startLine} ${JSON.stringify(finding.quote)}` : "";
+      const verification = "verification" in finding ? finding.verification?.outcome : void 0;
+      return `[${finding.category}, ${finding.risk}${verification ? `, ${verification}` : ""}] ${finding.rule} ${location2}`.trimEnd();
+    };
   }
 });
 
@@ -12158,8 +12521,8 @@ async function run(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main14 } = await command.load();
-  await main14(args);
+  const { main: main15 } = await command.load();
+  await main15(args);
 }
 var flag, value, COMMANDS;
 var init_cli = __esm({
@@ -12168,9 +12531,9 @@ var init_cli = __esm({
     value = { type: "string" };
     COMMANDS = {
       run: {
-        usage: "run start <pr> [--quick|--deep] [--since-last] [--join|--replace]",
+        usage: "run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--host claude|codex]",
         summary: "start a review run: build its workspace, estimate input",
-        options: { quick: flag, deep: flag, "since-last": flag, join: flag, replace: flag },
+        options: { quick: flag, deep: flag, "since-last": flag, join: flag, replace: flag, host: value },
         load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
       },
       review: {
@@ -12271,6 +12634,12 @@ var init_cli = __esm({
         summary: "tokens a review used, per stage and model",
         options: { line: flag, json: flag, record: flag },
         load: () => Promise.resolve().then(() => (init_usage(), usage_exports))
+      },
+      compare: {
+        usage: "compare <before-run> <after-run> [--rates <file>] [--json]",
+        summary: "compare usage, timing, settings and findings of two completed reviews",
+        options: { rates: value, json: flag },
+        load: () => Promise.resolve().then(() => (init_compare(), compare_exports))
       },
       root: {
         usage: "root",
