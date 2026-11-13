@@ -115,10 +115,10 @@ explain  claude  claude-sonnet-5-5     3   115k       10k          5k        100
 …
 ```
 
-- **Read from the agent's own logs.** ReviewKit reads Claude Code and Codex session logs. It saves the breakdown at closeout or with `--record`, then uses the saved record when live logs are missing or contain fewer measurements.
+- **Read from the agent's own logs.** ReviewKit reads Claude Code and Codex session logs. The interactive closeout uses `usage --record` to save the breakdown for the footer. A comparison collects on demand when a usable record is missing. Saved records survive missing or partial live logs.
 - **What counts.** Everything from the prompt that started the latest `reviewkit run start <N>` (`reviewkit context <N>` in logs from before review runs): the main session, its subagents, and a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt. Another chat that only mentions the PR, such as one running `reviewkit usage <N>`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup --trim <run>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
 - **Input** is everything the model read, including uncached input, cache writes and cache reads.
 - **Stages are approximate.** A call counts toward the stage whose instructions the agent last opened. Work before the first stage, such as fetching the PR, is `setup`.
-- `--line` prints the report's footer line; `--json` prints everything.
+- `--line` prints the report's footer line. `--json` prints the measurements and collection status. Usage exits with status 1 when no measurements are available.
 
 The footer compares token use with past reviews at the same level. For two specific runs or an optional API-equivalent estimate, see [Compare review runs](review-comparison.md).

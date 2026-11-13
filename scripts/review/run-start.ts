@@ -64,7 +64,7 @@ export function main({ positionals, values }: Args): void {
   const host = values.host
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
   if (sub !== 'start' || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || (quick && deep) || (joinExisting && replace)) {
-    usageError('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace]')
+    usageError('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace] [--host claude|codex]')
   }
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)

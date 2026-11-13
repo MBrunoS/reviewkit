@@ -8,7 +8,6 @@ import { repoRoot } from './run-context'
 import { HeadChanged, startReview } from './run-start'
 import { dbPath } from './repo'
 import type { Host } from './settings'
-import { tryRecordUsage } from './usage'
 import { enqueueReviews, HEADLESS_HEARTBEAT_MS, openRepoDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, stagesOf, transaction, type Db, type Run } from './state'
 
 interface Options {
@@ -164,7 +163,6 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
       return { status: 'created' as const, run: run.id, head: run.head, ...output }
     })
     if (error) console.error(error)
-    tryRecordUsage(db, started)
     return artifacts
   } finally {
     clearInterval(heartbeat)

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
 import { repoKey } from '../../../scripts/review/repo'
+import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
@@ -151,11 +152,17 @@ describe('the bundled CLI', () => {
     }
     expect(run('next', '7-1').stderr).toMatch(/no run 7-1 in this repository/)
   })
+
+  it('includes the host flag in run start usage errors', () => {
+    const result = run('run', 'start')
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('[--host claude|codex]')
+  })
 })
 
 describe('saved review analytics', () => {
   const logPath = () => join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
-  const mockUsage = (review: ReturnType<typeof seed>, model?: string) => {
+  const mockUsage = (review: ReturnType<typeof seed>, model?: string, input = 100) => {
     const path = logPath()
     mkdirSync(resolve(path, '..'), { recursive: true })
     const time = new Date(Date.parse(review.createdAt) - 100).toISOString()
@@ -170,7 +177,7 @@ describe('saved review analytics', () => {
     }
     const usage = {
       type: 'assistant', cwd, timestamp: review.createdAt,
-      message: { id: '2', model, usage: { input_tokens: 100, cache_creation_input_tokens: 20, cache_read_input_tokens: 500, output_tokens: 5 } },
+      message: { id: '2', model, usage: { input_tokens: input, cache_creation_input_tokens: 20, cache_read_input_tokens: 500, output_tokens: 5 } },
     }
     writeFileSync(path, [start, result, usage].map((event) => JSON.stringify(event)).join('\n'))
   }
@@ -188,6 +195,10 @@ describe('saved review analytics', () => {
     expect(first.rows).toEqual([{ agent: 'claude', stage: 'setup', model: 'claude-test', calls: 1,
       tokens: { input: 100, cacheWrite: 20, cacheRead: 500, output: 5 } }])
     expect(json('usage', review.id, '--record').total).toEqual(first.total)
+    mockUsage(review, 'claude-test', 50)
+    expect(json('usage', review.id, '--record')).toMatchObject({
+      total: first.total, collection: { fromRecord: true },
+    })
     write(review.id, 'report.md', 'Trivial: fixture review.\n')
     step('cleanup', '--trim', review.id)
     expect(existsSync(join(repo, review.workspace, 'meta.json'))).toBe(false)
@@ -201,7 +212,9 @@ describe('saved review analytics', () => {
 
   it('exposes missing usage and unknown model attribution', () => {
     const review = seed()
-    expect(json('usage', review.id, '--record')).toEqual({ collection: {
+    const missing = run('usage', review.id, '--record', '--json')
+    expect(missing.status).toBe(1)
+    expect(JSON.parse(missing.stdout)).toEqual({ collection: {
       collectedAt: expect.any(String), available: false, fromRecord: false,
       gaps: ['No attributable host token records were found.'],
     } })
@@ -232,6 +245,33 @@ describe('saved review analytics', () => {
     writeFileSync(rates, JSON.stringify({ ...result.rates, models: { different: result.rates.models['claude-test'] } }))
     expect(json('compare', before.id, after.id, '--rates', rates).after.cost)
       .toEqual({ amount: null, missingModels: ['claude-test'] })
+    writeFileSync(rates, JSON.stringify({ ...result.rates, asOf: '2026-02-30' }))
+    const invalid = run('compare', before.id, after.id, '--rates', rates)
+    expect(invalid.status).toBe(1)
+    expect(invalid.stderr).toContain('rates need a currency code')
+  })
+
+  it('collects draft usage on demand and compares shared settings when a host is unknown', () => {
+    const config = {
+      schema: 1 as const, version: '0.2.0', diffBytes: 100,
+      subagents: DEFAULT_SETTINGS.subagents, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
+    }
+    const before = seed({ config: { ...config, host: null } })
+    const after = seed({ head: 'new-head', config: { ...config, host: 'claude' } })
+    mockUsage(after, 'claude-test')
+    const { db } = openState()
+    try {
+      for (const draft of [before, after]) {
+        db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'report', 'done')").run(draft.key)
+      }
+    } finally { db.close() }
+    const result = json('compare', before.id, after.id)
+    expect(result.warnings).toContain('Host unavailable for at least one run.')
+    expect(result.warnings).not.toContain('Different settings or configured models.')
+    expect(result.after).toMatchObject({ phase: 'draft', usage: { summary: { total: { calls: 1 } },
+      gaps: expect.arrayContaining(['No usage attributed to report.']) } })
+    rmSync(logPath())
+    expect(json('compare', before.id, after.id).after.usage).toEqual(result.after.usage)
   })
 
   it('captures the host and settings at run start and keeps them when settings change', () => {

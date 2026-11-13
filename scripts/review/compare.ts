@@ -5,7 +5,7 @@ import type { Review } from './check-review'
 import { repoRoot } from './run-context'
 import { parseRunId, type StageRow } from './runs'
 import { getRun, openRepoDb, reviewRecordOf, stagesOf, usageCollectionOf, type Db, type Run } from './state'
-import { formatTable, type Tokens, type UsageSummary } from './usage'
+import { collectUsage, formatTable, recordCollection, type Tokens, type UsageSummary } from './usage'
 import { knownModel } from './verification'
 
 type TimedStage = Pick<StageRow, 'state'> & { stage: string; startedAt: string | null; endedAt: string | null }
@@ -60,10 +60,14 @@ type ComparableFinding = {
   quote?: string
   startLine?: number
   endLine?: number
+  evidence?: { text: string }
 }
 
+const normalize = (text?: string) => text?.trim().replace(/\s+/g, ' ')
 const fingerprint = (finding: ComparableFinding) =>
-  JSON.stringify([finding.rule, finding.path, finding.quote?.trim().replace(/\s+/g, ' ')])
+  JSON.stringify(finding.path
+    ? [finding.rule, finding.path, normalize(finding.quote)]
+    : [finding.rule, normalize(finding.evidence?.text)])
 
 export function compareFindings<T extends ComparableFinding>(before: T[], after: T[]) {
   const remaining = new Set(after)
@@ -144,10 +148,10 @@ function differences(before: RunDetails, after: RunDetails): string[] {
     const { host, subagents, stages, models, diffBytes } = before.config
     const next = after.config
     if (host === null || next.host === null) warnings.push('Host unavailable for at least one run.')
-    if (host !== next.host) warnings.push('Different hosts.')
+    if (host && next.host && host !== next.host) warnings.push('Different hosts.')
     if (diffBytes !== next.diffBytes) warnings.push('Different diff sizes.')
-    if (!isDeepStrictEqual({ subagents, stages, models: host ? models[host] : models },
-      { subagents: next.subagents, stages: next.stages, models: next.host ? next.models[next.host] : next.models })) {
+    if (subagents !== next.subagents || !isDeepStrictEqual(stages, next.stages) ||
+        (host && next.host && !isDeepStrictEqual(models[host], next.models[next.host]))) {
       warnings.push('Different settings or configured models.')
     }
   }
@@ -172,7 +176,6 @@ export function main({ positionals, values }: Args): void {
   const rates = typeof values.rates === 'string' ? ratesFrom(values.rates) : undefined
   const { db, repo } = openRepoDb(repoRoot())
   try {
-    db.exec('BEGIN')
     const load = (id: string) => {
       const run = getRun(db, repo, id)
       if (!run) throw new Error(`no run ${id} in this repository; reviewkit runs lists finished runs`)
@@ -180,10 +183,16 @@ export function main({ positionals, values }: Args): void {
           !stagesOf(db, run.key).some(({ stage, state }) => stage === 'report' && state === 'done'))) {
         throw new Error(`run ${id} has no completed review`)
       }
-      return describeRun(db, run, rates)
+      return run
     }
-    const before = load(left)
-    const after = load(right)
+    const first = load(left)
+    const second = left === right ? first : load(right)
+    for (const run of new Set([first, second])) {
+      if (!usageCollectionOf(db, run.key)?.summary) recordCollection(db, run, collectUsage(db, run))
+    }
+    db.exec('BEGIN')
+    const before = describeRun(db, load(left), rates)
+    const after = describeRun(db, load(right), rates)
     db.exec('COMMIT')
     const warnings = differences(before, after)
     const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null
@@ -207,7 +216,7 @@ export function main({ positionals, values }: Args): void {
       lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`)
       if (missing.length) lines.push(`  Timing missing for ${missing.join(', ')}`)
       if (run.usage?.summary) lines.push(formatTable(run.usage.summary))
-      else lines.push('  Recorded usage unavailable')
+      else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit usage ${run.id} --record.`)
       run.usage?.gaps.forEach((gap) => lines.push(`  ${gap}`))
       if (run.cost) {
         const { amount, missingModels } = run.cost

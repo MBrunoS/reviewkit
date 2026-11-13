@@ -162,6 +162,20 @@ const inputByStage = (rows: { stage: string; tokens: Parameters<typeof inputOf>[
   Object.fromEntries(rows.map((r) => [r.stage, r.tokens.input]))
 
 describe('summarize', () => {
+  it('includes a legacy finish session for a recorded run and excludes a finish pinned to a different run', () => {
+    const start = reply('reviewkit run start 7', { in: 10 })
+    const main = parseClaudeLog(jsonl([start]), 'main.jsonl')
+    const finish = parseClaudeLog(jsonl([
+      prompt('/review-pr 7 --finish'),
+      reply('reviewkit check-report 7 --final', { in: 20 }),
+    ]), 'finish.jsonl')
+    const other = parseClaudeLog(jsonl([
+      prompt('/review-pr 7 --finish'),
+      reply('reviewkit check-report 7-2 --final', { in: 90 }),
+    ]), 'other.jsonl')
+    const summary = summarize([...main, ...finish, ...other], 7, start.timestamp, { id: '7-1', mode: 'interactive' })
+    expect(inputByStage(summary!.rows)).toEqual({ setup: 10, finish: 20 })
+  })
   it('identifies the exact headless run from its launcher prompt', () => {
     const launched = (id: string, input: number) => parseClaudeLog(jsonl([
       prompt(`Run ReviewKit headless Phase A for existing run ${id} of PR #7.\nRead only the trusted skill.`),

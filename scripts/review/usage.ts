@@ -319,8 +319,10 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   const launchesHeadless = (e: LogEvent) => e.kind === 'prompt' && !!headlessPrompt && e.text.startsWith(headlessPrompt)
   const startsRun = (e: LogEvent) => {
     if (headlessPrompt) return launchesHeadless(e)
-    return e.kind === 'call' && isContext.test(e.text, e) && (startedBy === undefined || e.ts <= startedBy) &&
-      (!run?.config || !!e.result?.includes(`→ run ${run.id}, workspace`))
+    if (e.kind !== 'call' || !isContext.test(e.text, e) || (startedBy !== undefined && e.ts > startedBy)) return false
+    if (!run) return true
+    const loggedRun = /→ run (\d+-\d+), workspace/.exec(e.result ?? '')?.[1]
+    return loggedRun ? loggedRun === run.id : !run.config
   }
   let start = ''
   for (const s of streams)
@@ -335,16 +337,52 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   // Each one joins at that event: what it did earlier, like a cost lookup
   // before a `--finish` in the same chat, isn't part of the review.
   const isFinish = finishOf(pr)
-  const beginFinish = run && new RegExp(`${CLI}\\s+stage\\s+begin\\s+${run.id}\\s+finish\\b`)
-  const joins = (e: LogEvent) =>
-    e.ts >= start && (e.ts === start && startsRun(e) ||
-      (e.kind === 'call' && ((beginFinish?.test(e.text) && !e.result?.includes('reviewkit stage refused:')) ||
-        (!run && (joinsRun(e) || isFinish.call.test(e.text))) ||
-        (run && joinsRun(e) && e.result?.includes(`joined run ${run.id},`)))) ||
-      (!run && e.kind === 'prompt' && isFinish.prompt.test(e.text)))
+  const finishRun = new RegExp(`${CLI}\\s+stage\\s+begin\\s+(${pr}-\\d+)\\s+finish\\b|${CLI}\\s+check-report\\s+(${pr}-\\d+)(?!\\d)[^"\\n]*--final`)
+  let newerStart: string | undefined
+  if (run) {
+    for (const { events } of streams) {
+      for (const e of events) {
+        if (e.ts > (startedBy ?? start) && (newerStart === undefined || e.ts < newerStart) &&
+            e.kind === 'call' && isContext.test(e.text, e)) newerStart = e.ts
+      }
+    }
+  }
+  const joinsLegacy = (e: LogEvent) =>
+    e.kind === 'prompt' ? isFinish.prompt.test(e.text) : e.kind === 'call' && (joinsRun(e) || isFinish.call.test(e.text))
+  const joinsRecordedRun = (record: NonNullable<typeof run>, e: LogEvent, allowLegacy: boolean) => {
+    if (e.kind === 'call') {
+      if (joinsRun(e)) return !!e.result?.includes(`joined run ${record.id},`)
+      const explicit = finishRun.exec(e.text)
+      if (explicit) return (explicit[1] ?? explicit[2]) === record.id && !e.result?.includes('reviewkit stage refused:')
+    }
+    return allowLegacy && (!newerStart || e.ts < newerStart) && joinsLegacy(e)
+  }
+  // Match legacy PR-only finish markers within their turn so a prompt cannot
+  // also join an older run when the same turn names a different exact run ID.
+  const anchors = new Set<LogEvent>()
+  for (const { events } of streams) {
+    let turn: LogEvent[] = []
+    const addAnchors = () => {
+      const allowLegacy = !run || !turn.some((event) => event.kind === 'call' &&
+        (isContext.test(event.text, event) || finishRun.test(event.text)))
+      for (const event of turn) {
+        if (event.ts < start) continue
+        if ((event.ts === start && startsRun(event)) ||
+            (run ? joinsRecordedRun(run, event, allowLegacy) : joinsLegacy(event))) anchors.add(event)
+      }
+    }
+    for (const event of events) {
+      if (event.kind === 'prompt') {
+        addAnchors()
+        turn = []
+      }
+      turn.push(event)
+    }
+    addAnchors()
+  }
   const joined = new Map<string, string>()
   for (const s of streams) {
-    const e = s.events.find(joins)
+    const e = s.events.find((event) => anchors.has(event))
     const was = joined.get(s.session)
     if (e && (was === undefined || e.ts < was)) joined.set(s.session, e.ts)
   }
@@ -363,7 +401,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
     const since = joined.get(s.session)
     if (since === undefined) continue
     // From the event that joined it, or (a subagent) its first touch of the PR after that.
-    const anchor = s.events.findIndex((e) => e.ts >= since && (joins(e) || (e.kind === 'call' && touchesPr.test(e.text))))
+    const anchor = s.events.findIndex((e) => e.ts >= since && (anchors.has(e) || (e.kind === 'call' && touchesPr.test(e.text))))
     if (anchor < 0) continue
     let from = 0
     for (let i = anchor; i >= 0; i--) {
@@ -656,15 +694,6 @@ function preferStored(stored: UsageCollection | undefined, live: UsageCollection
       current.calls >= row.calls && Object.entries(row.tokens).every(([key, count]) => current.tokens[key as keyof Tokens] >= count))))
 }
 
-/** Analytics should not make a successfully completed review fail. */
-export function tryRecordUsage(db: Db, run: Run): void {
-  try {
-    recordCollection(db, run, collectUsage(db, run))
-  } catch (error) {
-    console.error(`reviewkit: usage collection for ${run.id} failed: ${(error as Error).message}`)
-  }
-}
-
 function readUsage(root: string, pr: number, run?: Run): UsageSummary | null {
   const day = 24 * 60 * 60 * 1000
   const logs = findLogs(root, run ? Date.parse(run.createdAt) - day : Date.now() - 30 * day)
@@ -704,6 +733,7 @@ export function main({ positionals, values }: Args): void {
     console.log(JSON.stringify({
       ...summary, collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps },
     }, null, 2))
+    if (!summary) process.exitCode = 1
     return
   }
   if (!summary?.rows.length) {

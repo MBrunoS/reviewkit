@@ -25,6 +25,17 @@ describe('review timing', () => {
 })
 
 describe('finding comparison', () => {
+  it('matches general findings sharing a rule by their evidence', () => {
+    const first = { findingId: 'a', rule: 'tests', evidence: { kind: 'proof', text: 'Missing retry coverage.' } }
+    const second = { findingId: 'b', rule: 'tests', evidence: { kind: 'claim', text: 'Missing timeout coverage.' } }
+    const next = [{ ...second, findingId: 'c' }, { ...first, findingId: 'd' }]
+    expect(compareFindings([first, second], next)).toEqual({
+      added: [], removed: [], matched: [
+        { before: first, after: next[1], changed: false },
+        { before: second, after: next[0], changed: false },
+      ],
+    })
+  })
   it('matches identical code across runs with different IDs and shows changes to severity', () => {
     const finding = { findingId: 'a', path: 'index.ts', rule: 'retry', quote: 'save()', category: 'Blocker', risk: 'H' }
     const revised = { ...finding, findingId: 'b', risk: 'M' }

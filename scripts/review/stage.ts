@@ -24,7 +24,6 @@ import { renderRecord, requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
 import { finishedRuns, openRepoDb, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom } from './state'
 import { knownModel } from './verification'
-import { tryRecordUsage } from './usage'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
 
@@ -99,10 +98,7 @@ export function main({ positionals, values }: Args): void {
     }
   }
   if (action === 'done' && OUTPUT[stages[0]] && stages[0] !== 'report') recordArtifacts(db, run, [OUTPUT[stages[0]]!])
-  if (action === 'done' && stages[0] === 'finish') {
-    recordArtifacts(db, run, Object.values(OUTPUT).filter((file) => file !== 'report.md'))
-    tryRecordUsage(db, after)
-  }
+  if (action === 'done' && stages[0] === 'finish') recordArtifacts(db, run, Object.values(OUTPUT).filter((file) => file !== 'report.md'))
 
   const next = nextStages(after.state, stagesOf(db, run.key))
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
