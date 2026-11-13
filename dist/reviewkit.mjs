@@ -12333,14 +12333,16 @@ function estimateCost(summary, rates) {
   }
   return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
 }
-function predatesFinish(run2, usage) {
-  return run2.state === "finished" && run2.finishedAt !== null && usage.collectedAt < run2.finishedAt;
+function predatesFinish(run2, usage, stages) {
+  if (run2.state !== "finished") return false;
+  const closeout = stages.find(({ stage }) => stage === "finish")?.startedAt ?? run2.finishedAt;
+  return closeout !== null && usage.collectedAt < closeout;
 }
 function describeRun(db, run2, rates) {
   const review = reviewRecordOf(db, run2.key)?.review;
   const stages = stagesOf(db, run2.key);
   const stored = usageCollectionOf(db, run2.key);
-  const usage = stored && predatesFinish(run2, stored) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before this run finished."] } : stored ?? null;
+  const usage = stored && predatesFinish(run2, stored, stages) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before closeout."] } : stored ?? null;
   return {
     id: run2.id,
     pr: run2.pr,
@@ -12401,7 +12403,7 @@ function main14({ positionals, values }) {
     const second = left === right ? first : load(right);
     for (const run2 of /* @__PURE__ */ new Set([first, second])) {
       const stored = usageCollectionOf(db, run2.key);
-      if (!stored?.summary || predatesFinish(run2, stored)) {
+      if (!stored?.summary || run2.state === "finished" && predatesFinish(run2, stored, stagesOf(db, run2.key))) {
         recordCollection(db, run2, collectUsage(db, run2), { trainEstimate: run2.state === "finished" });
       }
     }

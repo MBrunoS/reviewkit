@@ -123,16 +123,19 @@ export function estimateCost(summary: UsageSummary | null, rates: Rates) {
   return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() }
 }
 
-function predatesFinish(run: Run, usage: UsageCollection): boolean {
-  return run.state === 'finished' && run.finishedAt !== null && usage.collectedAt < run.finishedAt
+function predatesFinish(run: Run, usage: UsageCollection, stages: ReturnType<typeof stagesOf>): boolean {
+  if (run.state !== 'finished') return false
+  // The finish skill records usage before it marks the stage done.
+  const closeout = stages.find(({ stage }) => stage === 'finish')?.startedAt ?? run.finishedAt
+  return closeout !== null && usage.collectedAt < closeout
 }
 
 function describeRun(db: Db, run: Run, rates?: Rates) {
   const review = reviewRecordOf(db, run.key)?.review
   const stages = stagesOf(db, run.key)
   const stored = usageCollectionOf(db, run.key)
-  const usage = stored && predatesFinish(run, stored)
-    ? { ...stored, gaps: [...stored.gaps, 'Saved usage was collected before this run finished.'] }
+  const usage = stored && predatesFinish(run, stored, stages)
+    ? { ...stored, gaps: [...stored.gaps, 'Saved usage was collected before closeout.'] }
     : stored ?? null
   return {
     id: run.id, pr: run.pr, base: run.base, mergeBase: run.mergeBase, head: run.head, level: run.level,
@@ -196,7 +199,7 @@ export function main({ positionals, values }: Args): void {
     const second = left === right ? first : load(right)
     for (const run of new Set([first, second])) {
       const stored = usageCollectionOf(db, run.key)
-      if (!stored?.summary || predatesFinish(run, stored)) {
+      if (!stored?.summary || (run.state === 'finished' && predatesFinish(run, stored, stagesOf(db, run.key)))) {
         recordCollection(db, run, collectUsage(db, run), { trainEstimate: run.state === 'finished' })
       }
     }
