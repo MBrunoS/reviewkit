@@ -39,19 +39,22 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 
 | Command | Script | What it does |
 | --- | --- | --- |
-| `reviewkit run start <N> [--quick\|--deep] [--since-last] [--join\|--replace]` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Removes the workspaces and runs of closed PRs |
+| `reviewkit run start <N> [--quick\|--deep] [--since-last] [--join\|--replace]` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
 | `reviewkit next <run> [--json]` | `stage.ts` | The stages that can begin now, or `done` |
 | `reviewkit stage begin\|done\|fail <run> <stage>`, `stage skip <run> <stage>… --reason <why>` | `stage.ts` | Moves a run through its stages. Refuses a step out of order, or on a finished or replaced run |
 | `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs and their stages: active, stale, finished, abandoned |
 | `reviewkit finding add <run> --json` | `findings.ts` | Records one finding from standard input and returns its stored data with a `findingId` |
 | `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
-| `reviewkit report <run> [--final]` | `report.ts` | Renders the Markdown and versioned JSON from the run's findings |
+| `reviewkit report <run> [--final\|--show]` | `report.ts` | Renders the Markdown and versioned JSON from the run's findings. `--show` reads the finished report from the database |
 | `reviewkit check-review <run\|file>` | `check-review.ts` | Validates the review spec and checks the rendered pair for a run |
 | `reviewkit check-report <run> [--final\|--trivial]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
 | `reviewkit settings` | `settings.ts` | Prints which optional stages run here |
 | `reviewkit check-config` | `check-config.ts` | Validates a project config |
 | `reviewkit usage <run\|N> [--line\|--json] [--record]` | `usage.ts` | Tokens a review run used, per stage and model, from Claude Code's and Codex's session logs (`the-report.md`, "What a review costs"). `--record` saves the total as the run's cost |
-| `reviewkit cleanup [<N>…] [--all] [--dry-run]`, `cleanup --trim <run> [--keep-review\|--keep-audit [--keep-execute]]` | `cleanup.ts` | Removes PRs' workspaces, refs, recorded runs, local apps and temp worktrees; `--trim` trims one run's folder |
+| `reviewkit cleanup [<N>…] [--all] [--dry-run]` | `cleanup.ts` | Removes PR workspaces, refs, local apps and unfinished runs |
+| `reviewkit cleanup <N> --history`, `cleanup --retention [--dry-run]` | `cleanup.ts` | Deletes finished reviews by PR or retention policy |
+| `reviewkit cleanup --trim <run> [--keep-review\|--keep-audit [--keep-execute]]` | `cleanup.ts` | Trims one run's folder |
+| `reviewkit runs` | `stage.ts` | Lists finished reviews kept for this repository |
 | `reviewkit purge [--history] [--dry-run]` | `purge.ts` | Removes what ReviewKit created for this repository: local apps, workspaces, refs and unfinished runs. Finished runs stay as history unless `--history` is given. Other repositories' records stay |
 | `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
 | `reviewkit setup` | `settings.ts` | Creates personal settings if absent |
@@ -103,7 +106,7 @@ Each review of a PR is a **run**, recorded in a database rather than inferred fr
 - **Driver:** Node's built-in `node:sqlite`, which needs no flag from Node 22.13, so ReviewKit needs Node 22.13 or newer. No native build at install. It's still marked experimental, so `bin/reviewkit` hides Node's ExperimentalWarning. `state.ts` loads it with `process.getBuiltinModule` when a database opens: commands that don't use it never load it, and vitest can run it.
 - **Concurrency:** WAL mode and a 5-second busy timeout, since a background explainer and the coordinator write at the same time.
 - **Tables:** `repos` (key), `runs` (repo, PR, worktree, base, merge base, head, level, the run it builds on, state), `stages` (state, skip reason, start and end), `findings` (review observations and their IDs), `artifacts` (each recorded file's path and hash), `usage` (a finished review's level, diff size and input tokens, which later estimates compare against). Each run records the worktree it started in, since its folder is there.
-- **No migrations.** The schema is created whole, and `PRAGMA user_version` names it. A database from another version is refused with a message to delete it: the records are a cache of review history, not something to carry across versions. Run numbers per PR are never reset, even by `purge --history`, so a worker still unwinding can't reach a new run by its old id.
+- **Schema upgrades.** `PRAGMA user_version` identifies the schema. The review history upgrade preserves rows from the per-user schema (version 9) and imports finished review artifacts still on disk. Unsupported schema versions require a compatible ReviewKit version or a new database. Run numbers per PR are never reset, even by `purge --history`, so a worker still unwinding can't reach a new run by its old id.
 - **Internal.** The schema can change between versions. Nothing outside ReviewKit should read it: the public contract is `review.json`, the review spec (#1).
 
 ### Recording findings
@@ -127,7 +130,7 @@ JSON
 
 Sending the same finding again within an active run returns the existing row. On a `--since-last` run, the CLI looks for the same path, rule and quote in the previous finished run. A unique match keeps its ID even if the line numbers or severity change. If several excerpts match, the CLI uses a unique match at the same range. Otherwise it assigns a new ID. A previous ID can be reused only once per run.
 
-Removing a run with `cleanup` removes its findings. Trimming workspace files keeps the rows, so later incremental runs can match them. `purge` removes unfinished runs' findings and keeps finished runs'; `purge --history` removes those too.
+Deleting a run from the database also deletes its findings, usage and review record. Workspace cleanup keeps these rows for finished runs so later incremental reviews can match findings.
 
 ## The review workspace
 
@@ -153,7 +156,7 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 | `report.md` | report renderer | you and the next `--since-last` run |
 | `review.json` | report renderer | consumers of the [review spec](review-spec.md) |
 
-At the end, `cleanup --trim <run> --keep-review` keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled issue drafts: a `--since-last` run reads them from the finished run's folder as its baseline. A rerun rebuilds the other inputs. Files from before runs had their own folders (`.review/pr-<N>/*.json`, `*.md`) are never read, and go when the PR's folder is removed.
+At the end, `cleanup --trim <run> --keep-review` keeps copies of `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled issue drafts. A `--since-last` run copies its baseline report and structured review from the database into its own workspace. It also copies the previous plan and explanation when available and reports which inputs are missing. A rerun rebuilds the other inputs.
 
 ## Installer
 
@@ -191,10 +194,11 @@ Target folders and the variables that redirect them (used by the tests, and for 
 
 ## Cleanup
 
-Cleanup is automatic:
-- A finished review keeps `report.md`, `review.json`, `plan.md`, `explain.md` and unfiled drafts in its run's folder, and stops the local app if one was started.
-- The next review in the repository removes the workspaces and recorded runs of closed PRs, and revert-check worktrees over an hour old.
-- `reviewkit cleanup <N>` removes a PR's folder, ref and recorded runs together.
+- Interactive and headless starts remove closed PRs' folders, refs, local apps and unfinished runs in the current checkout. They also prune revert-check worktrees over an hour old.
+- `reviewkit cleanup <N>` does the same workspace cleanup for a specific PR. Add `--history` to delete its finished runs recorded in this checkout.
+- Finished reviews stay in the per-user database by default. Set `retention.perPr` or `retention.days` to prune them on review start. Run `reviewkit cleanup --retention --dry-run` to preview the same policy, or omit `--dry-run` to apply it immediately. Automatic cleanup and retention require a complete list of open PRs from GitHub.
+- Retention protects active runs, the newest finished run of each open PR, and finished runs another run references as its baseline.
+- `reviewkit runs` lists the finished reviews for the repository. Use `reviewkit report <run> --show` to render one directly from the database.
 
 To remove everything at once, in every worktree of the repository:
 
@@ -217,4 +221,4 @@ Report consolidation and finish are separate internal stage skills. The handoff 
 
 Packaging references: [Claude Code plugin reference](https://code.claude.com/docs/en/plugins-reference), [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins). The OpenAI compatibility manifest is deliberate; current hosts continue to support `.codex-plugin/plugin.json`. Hook trust and plugin menus remain host-managed.
 
-For an incremental run the spec resolves the previous workspace from the database, including when it belongs to another worktree. Planning reuses only the previous plan; report consolidation reads previous findings after audit. A candidate trivial review keeps the explainer inline until the planner confirms the claim; the planner's spec then permits explicit analysis skips, without adding a branch or stage order to the coordinator.
+For an incremental run the spec points to the copied baseline files. Planning reuses the previous plan when available. Report consolidation reads the previous report and any structured findings after audit. A candidate trivial review keeps the explainer inline until the planner confirms the claim; the planner's spec then permits explicit analysis skips, without adding a branch or stage order to the coordinator.

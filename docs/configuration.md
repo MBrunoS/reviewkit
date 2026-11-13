@@ -4,7 +4,7 @@
 
 | Layer | File | Decides | Written by |
 | --- | --- | --- | --- |
-| Your settings | `~/.config/reviewkit/settings.json` | Which optional stages run, subagent use, and models per host | Plugin setup or Manual installation creates it. You can edit it. |
+| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagent use, models per host, and review retention | Plugin setup or Manual installation creates it. You can edit it. |
 | Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `review init`, then whoever maintains it |
 | Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `review init`, then whoever maintains it |
 
@@ -38,6 +38,21 @@ printf '%s' '{"stages":{"verifyFindings":false}}' | reviewkit settings set --jso
 ```
 
 - **What's in force here:** `reviewkit settings` prints what a review in the current repository will run, each optional stage with a reason when it's off. The `review` entry point reads it first.
+
+### Review retention
+
+Both settings are optional nonnegative integers. With both unset, ReviewKit keeps all finished reviews.
+
+- `retention.perPr` keeps the newest N finished reviews per PR.
+- `retention.days` expires finished reviews older than X days, based on their finish time.
+- A review can expire under either limit. The newest finished review of an open PR, every active run, and any finished review referenced as a baseline are protected. Set a limit to `null` in a settings patch to clear it.
+
+```bash
+printf '%s' '{"retention":{"perPr":5,"days":90}}' | reviewkit settings set --json
+reviewkit cleanup --retention --dry-run
+```
+
+Interactive and headless starts apply the limits. Run `reviewkit cleanup --retention` to apply them immediately to the current repository.
 
 ## Project notes (`project.md`)
 

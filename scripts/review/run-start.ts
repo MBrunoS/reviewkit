@@ -41,12 +41,13 @@ import {
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { chooseDepth, estimateInput, inlineExplanation, riskPathRules, TOKEN_NOTE } from './depth'
+import { renderRecord } from './report'
 import { plannedSkips } from './runs'
 import { repoRoot } from './run-context'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings } from './settings'
-import { abandonRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
+import { abandonRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
@@ -106,13 +107,12 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     return trim ? output.trim() : output
   }
   const cfg = loadConfig(root)
+  const settings = loadSettings()
   ensureReviewDirExcluded(root)
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
   // for PRs that have closed since they were reviewed.
-  if (!headless) {
-    pruneRevertWorktrees()
-    removeClosedPrs(root, Number(pr))
-  }
+  pruneRevertWorktrees(log)
+  removeClosedPrs(root, Number(pr), log, settings.retention, env)
 
   interface PrView {
     number: number
@@ -169,20 +169,40 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const mergeBase = sh('git', ['merge-base', `origin/${baseBranch}`, head])
   // --since-last builds on the PR's newest finished run, if the PR still has the
   // same merge base and that run's head is in this one's history.
-  // `purge` keeps a finished run's record but removes its folder: without its report it can't be a baseline.
   const last = sinceLast ? lastFinished(db, repo, Number(pr)) : undefined
-  const filesGone = last !== undefined && !existsSync(join(last.root, last.workspace, 'report.md'))
+  const previousDir = last && join(last.root, last.workspace)
+  const record = last && reviewRecordOf(db, last.key)
+  const readPrevious = (file: string) => {
+    if (!previousDir) return undefined
+    try {
+      return readFileSync(join(previousDir, file), 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  const storedReport = record && renderRecord(record)
+  const baselineReport = storedReport ?? readPrevious('report.md')
+  const filesGone = last !== undefined && baselineReport === undefined
   const previous = last && !filesGone && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : undefined
   const incremental = previous !== undefined
   if (sinceLast && !incremental) {
     console.warn(filesGone
-      ? `The last completed review (run ${last!.id}) has no report on disk any more. Reviewing from the PR merge base.`
+      ? `The last completed review (run ${last!.id}) has no saved report. Reviewing from the PR merge base.`
       : 'No compatible completed review was found. Reviewing from the PR merge base.')
   }
   if (previous && previous.head === head) {
-    log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${previous.workspace}/report.md`)
+    const report = storedReport !== undefined
+      ? `reviewkit report ${previous.id} --show` : join(previous.root, previous.workspace, 'report.md')
+    log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}`)
     return { unchanged: previous }
   }
+  const baseline = previous ? {
+    'report.md': baselineReport,
+    'review.json': record?.review ? JSON.stringify(record.review, null, 2) + '\n' : readPrevious('review.json'),
+    'plan.md': readPrevious('plan.md'),
+    'explain.md': readPrevious('explain.md'),
+  } : undefined
+  const missingBaselineInputs = baseline && (['plan.md', 'explain.md'] as const).filter((file) => baseline[file] === undefined)
   const base = previous ? previous.head : mergeBase
 
   // Keep both sides of renames for classification, including moves across path kinds.
@@ -270,7 +290,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     ? diff(['--no-renames', '--name-only', '-z', mergeBase, head]).split('\0').filter(Boolean)
     : numstat.map(({ path }) => path)
   const scope = assessScope(changedPaths, expectedPaths)
-  const skip = plannedSkips(depth.level, effectiveStages(loadSettings(), projectRunsApp(root)))
+  const skip = plannedSkips(depth.level, effectiveStages(settings, projectRunsApp(root)))
   if (headless) {
     skip.execute = 'headless review does not run PR code'
     skip.handoff = 'headless Phase A'
@@ -449,10 +469,19 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       ].join('\n') + '\n',
     )
 
-    const meta = { pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }
-    writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
     const files = ['report-prose.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md',
       'callers.md', 'signals.md', 'project.md', ...(orgMisses.trim() ? ['org-misses.md'] : [])]
+    if (baseline) {
+      mkdirSync(join(outDir, 'baseline'))
+      for (const [file, contents] of Object.entries(baseline)) {
+        if (contents === undefined) continue
+        const path = join('baseline', file)
+        writeFileSync(join(outDir, path), contents)
+        files.push(path)
+      }
+    }
+    const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }
+    writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
     return { meta, files }
   }
 
@@ -463,7 +492,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const lines = (k: PathKind) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0)
   log(
     `PR #${pr} → run ${run.id}, workspace ${run.workspace}\n` +
-      (previous ? `  Previous review: run ${previous.id}, workspace ${previous.workspace}\n` : '') +
+      (previous ? `  Previous review: run ${previous.id}, baseline files in ${join(run.workspace, 'baseline')}\n` : '') +
+      (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(' and ')} unavailable; using the ${storedReport === undefined ? '' : 'stored '}report as baseline.\n` : '') +
       (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
       `  Review level: ${depth.level} (${depth.reason})\n` +
       `  Explanation: ${explainInline ? 'inline' : 'eligible for a background explainer'}\n` +

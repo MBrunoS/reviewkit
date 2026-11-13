@@ -13,7 +13,7 @@
  * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
  * session logs to split a review's tokens by stage.
  */
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { spec } from './stage-spec'
 import { checkRunReview, hasStructuredReview } from './check-review'
@@ -21,7 +21,7 @@ import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
 import { requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
-import { openRepoDb, recordArtifacts, Refused, runsOf, stagesOf, stageStep, workspaceFrom } from './state'
+import { finishedRuns, openRepoDb, readLegacyReview, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom } from './state'
 import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
@@ -72,11 +72,16 @@ export function main({ positionals, values }: Args): void {
           // Runs begun before structured rendering can still finish their Markdown report.
           if (!hasStructuredReview(db, current)) {
             recordArtifacts(db, current, ['report.md'])
+            if (stage === 'finish') saveReviewRecord(db, current.key, { markdown: readFileSync(join(ws, 'report.md'), 'utf8') })
             return
           }
           try {
             const problems = checkRunReview(db, current, stage === 'finish')
             if (problems.length) throw new Refused(problems.join('\n'))
+            if (stage === 'finish' && !reviewRecordOf(db, current.key)) {
+              // A final report can already be on disk when upgrading mid-run.
+              saveReviewRecord(db, current.key, readLegacyReview(current))
+            }
           } catch (error) {
             throw new Refused((error as Error).message)
           }
@@ -156,3 +161,22 @@ export function status({ positionals, values }: Args): void {
   }
 }
 
+
+/** The repository's finished review history. */
+export function listRuns({ positionals }: Args): void {
+  if (positionals.length) usageError('usage: reviewkit runs')
+  const { db, repo } = openRepoDb(repoRoot())
+  try {
+    const runs = finishedRuns(db, repo)
+    if (!runs.length) {
+      console.log('no finished review runs in this repository')
+      return
+    }
+    console.log('RUN\tPR\tHEAD\tLEVEL\tFINISHED\tFINDINGS')
+    for (const run of runs) {
+      console.log([run.id, run.pr, run.head, run.level, run.finishedAt ?? '-', run.findingCount].join('\t'))
+    }
+  } finally {
+    db.close()
+  }
+}

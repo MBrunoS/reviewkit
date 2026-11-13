@@ -65,7 +65,7 @@ Rerun `"<cli>" report R --final` after updating the prose. For a structured draf
 
    Then run `"<cli>" check-review R` again for a structured draft. Run `"<cli>" check-report R --final` for all drafts. It recognizes a single `Trivial: …` line and checks standard reports for surviving issue drafts and references to deleted files. The coordinator marks the finish stage done after all validation passes.
 
-   The trim keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled drafts: a later `--since-last` run starts from them. It deletes everything else: diffs, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once the coordinator completes `finish` the run is frozen: later reviews read its folder and never change it.
+   The trim keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled drafts: a later `--since-last` run starts from them. It deletes everything else: diffs, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once the coordinator completes `finish`, later reviews can use its stored report and structured findings even if the run folder is gone.
 5. **Final message.** Paste the whole of `report.md`. If the reviewer requested a benchmark, append the comparison separately in chat.
 - Don't shorten it to the verdict.
 - Don't replace it with a path.
@@ -73,5 +73,4 @@ Rerun `"<cli>" report R --final` after updating the prose. For a structured draf
 
 End with one line giving the folder path, for the details. If the repository has no `.reviewkit/` folder, add one more line: `<entry> init` drafts project notes that tailor future reviews to this repository.
 
-Nobody cleans up by hand. The next review in this checkout removes the workspaces and recorded runs of PRs that have closed since (`"<cli>" run start` does it), and leftover revert worktrees over an hour old are pruned the same way. `"<cli>" cleanup` stays available for manual use (`--all`, `--dry-run`). If GitHub can't be reached, the script reports that cleanup was skipped and preserves the reviews. Git write failures stop cleanup instead of claiming success; use the environment's network/git escalation when needed, and never silently treat a failed cleanup as finished.
-
+Interactive and headless review starts clean up closed PR workspaces and unfinished runs. Finished reviews stay in the database subject to the reviewer's retention settings. Use `"<cli>" runs` to find them and `"<cli>" report R --show` to read one. For manual cleanup, use `"<cli>" cleanup` with the requested target and add `--history` only when the reviewer asks to delete finished reviews. Git write failures stop cleanup. A failure to list open PRs skips closed-PR cleanup and retention.

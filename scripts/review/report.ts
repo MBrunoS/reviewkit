@@ -10,7 +10,7 @@ import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings, verificationModels, type Host } from './settings'
-import { getRun, recordArtifacts, stagesOf, transaction } from './state'
+import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type RenderableReview, type ReviewRecord } from './state'
 import { isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
 interface FindingProse {
@@ -25,7 +25,7 @@ interface FindingProse {
   removedBehaviour?: number[]
 }
 
-interface Prose {
+export interface Prose {
   summary?: string
   header?: string
   notes?: string
@@ -99,7 +99,7 @@ function location(review: Review, { path, startLine, endLine }: CodeFinding): st
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`
 }
 
-function render(review: Review, title: string, prose: Prose, stageNotes: string[], scopeUnknown: boolean): string {
+function render({ review, title, prose, stageNotes, scopeUnknown }: RenderableReview): string {
   const { findings } = review
   if (prose.trivial) {
     if (findings.length) throw new Error('a trivial report cannot have findings')
@@ -159,6 +159,12 @@ function render(review: Review, title: string, prose: Prose, stageNotes: string[
   return sections.filter(Boolean).join('\n\n') + '\n'
 }
 
+export function renderRecord(record: ReviewRecord): string | undefined {
+  return 'prose' in record
+    ? render(record)
+    : record.markdown
+}
+
 function publish(ws: string, report: string, review: Review): void {
   const files = [['report.md', report], ['review.json', JSON.stringify(review, null, 2) + '\n']]
   const suffix = `.${randomUUID()}.tmp`
@@ -173,15 +179,23 @@ function publish(ws: string, report: string, review: Review): void {
 export function main({ positionals, values }: Args): void {
   const host = values.host
   const validHost = host === 'claude' || host === 'codex'
-  if (positionals.length !== 1 || (values.final && values['verification-input']) ||
+  if (positionals.length !== 1 || [values.final, values.show, values['verification-input']].filter(Boolean).length > 1 ||
       (values['verification-input'] ? !validHost : host !== undefined)) {
-    usageError('usage: reviewkit report <run> [--final|--verification-input --host claude|codex]')
+    usageError('usage: reviewkit report <run> [--show|--final|--verification-input --host claude|codex]')
   }
   const [id] = positionals
-  const { db, repo } = openRun(id)
+  const { db, repo, run: opened } = openRun(id)
   try {
+    if (values.show) {
+      const record = opened.state === 'finished' ? reviewRecordOf(db, opened.key) : undefined
+      const markdown = record && renderRecord(record)
+      if (markdown === undefined) throw new Error(`no finished report stored for run ${id}`)
+      process.stdout.write(markdown)
+      return
+    }
     const message = transaction(db, () => {
-      const run = getRun(db, repo, id)!
+      const run = getRun(db, repo, id)
+      if (!run) throw new Error(`no run ${id} in this repository`)
       if (run.state !== 'active') throw new Error(`run ${id} is ${run.state}`)
       const ws = join(run.root, run.workspace)
       const intentFile = join(ws, 'intent.md')
@@ -191,6 +205,7 @@ export function main({ positionals, values }: Args): void {
         const report = readFileSync(reportFile, 'utf8')
         const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, disputedRows: [] })
         if (issues.length) throw new Error(issues.join('\n'))
+        saveReviewRecord(db, run.key, { markdown: report })
         return 'validated legacy report.md'
       }
       if (!subject || subject.number !== run.pr) throw new Error('intent.md must identify the run’s GitHub pull request')
@@ -292,7 +307,8 @@ export function main({ positionals, values }: Args): void {
           ...(excluded.modelOverlap === undefined ? [] : [`${excluded.modelOverlap} with model overlap`]),
         ].join(', ')}` : '',
       ]
-      const report = render(review, title, prose, stageNotes, run.scope === null)
+      const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null }
+      const report = render(record)
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
         final: values.final === true, origin,
         disputedRows: disputedRows(findings.filter((f) => decisions?.get(f.findingId)?.outcome === 'disputed').map((f) => f.findingId), prose.details),
@@ -300,6 +316,7 @@ export function main({ positionals, values }: Args): void {
       if (issues.length) throw new Error(issues.join('\n'))
       publish(ws, report, review)
       recordArtifacts(db, run, ['report.md', 'review.json'])
+      if (values.final) saveReviewRecord(db, run.key, record)
       return recorded?.stale
         ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)`
         : 'rendered report.md and review.json'

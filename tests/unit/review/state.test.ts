@@ -123,7 +123,7 @@ describe('runs', () => {
     reportDone(run.key)
     expect(enqueueReviews(db, repo, [candidate], [candidate])).toEqual([candidate])
     publishHeadlessReview(db, run.key, () => {})
-    expect(deletePrs(db, repo, run.root, [run.pr])).toBe(1)
+    expect(deletePrs(db, repo, run.root, [run.pr], true)).toBe(1)
     expect(enqueueReviews(db, repo, [candidate], [candidate])).toEqual([])
     expect(startRun(db, start({ mode: 'headless' }))).toEqual({ skipped: 'reviewed', head: candidate.head })
     const next = started(startRun(db, start({ mode: 'headless', head: 'new' })))
@@ -277,10 +277,10 @@ describe('findings', () => {
 })
 
 describe('schema', () => {
-  it('refuses a database from another schema version instead of migrating it', () => {
+  it('refuses databases from before the supported per-user schema', () => {
     db.exec('PRAGMA user_version = 7')
     db.close()
-    expect(() => openDb(path)).toThrow(/has schema 7.*delete it/)
+    expect(() => openDb(path)).toThrow(/has schema 7.*compatible ReviewKit/)
     db = openDb(join(dir, 'fresh.db'))
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
   })
@@ -346,7 +346,7 @@ describe('usage and deletion', () => {
     stageStep(db, run.key, 'begin', 'plan')
     recordUsage(db, run.key, { level: 'standard', diffBytes: 1, inputTokens: 1 })
     started(startRun(db, start({ pr: 7 })))
-    expect(deletePrs(db, repo, '/repo', [42])).toBe(1)
+    expect(deletePrs(db, repo, '/repo', [42], true)).toBe(1)
     expect(runsOf(db, repo, 42)).toEqual([])
     expect(db.prepare('SELECT COUNT(*) AS n FROM stages WHERE run = ?').get(run.key)).toEqual({ n: 0 })
     expect(db.prepare('SELECT COUNT(*) AS n FROM usage').get()).toEqual({ n: 0 })

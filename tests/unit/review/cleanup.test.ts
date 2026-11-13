@@ -270,8 +270,11 @@ describe('removePr', () => {
       expect(readdirSync(join(root, '.review'))).toEqual([])
       expect(runsOf(db, repo, 999999)).toEqual([])
       expect(runsOf(db, repo, 999998)).toHaveLength(1)
-      // a PR known only to the database is still removed
-      expect(removePr(root, 999998, () => {})).toBe(true)
+      const other = runsOf(db, repo, 999998)[0]
+      db.prepare("UPDATE runs SET state = 'finished' WHERE key = ?").run(other.key)
+      expect(removePr(root, 999998, () => {})).toBe(false)
+      expect(runsOf(db, repo, 999998)).toEqual([expect.objectContaining({ state: 'finished' })])
+      expect(removePr(root, 999998, () => {}, { history: true })).toBe(true)
       expect(runsOf(db, repo, 999998)).toEqual([])
     } finally {
       rmSync(root, { recursive: true, force: true })
