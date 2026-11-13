@@ -8162,7 +8162,7 @@ var check_report_exports = {};
 __export(check_report_exports, {
   GITHUB_ORIGIN: () => GITHUB_ORIGIN,
   REMOVED_VERDICTS: () => REMOVED_VERDICTS,
-  disputedRows: () => disputedRows,
+  gapLinks: () => gapLinks,
   isGap: () => isGap,
   isTrivialReport: () => isTrivialReport,
   main: () => main3,
@@ -8225,13 +8225,22 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
     } else if (header && Number(header[1]) !== gaps) {
       problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`);
     }
-    const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report);
-    const refuted = new Set(opts.disputedRows ?? []);
-    const unrefuted = rows.flatMap((r, i) => isGap(r.verdict) && !refuted.has(i + 1) ? [i + 1] : []);
-    if (gaps && counts && Number(counts[1]) + Number(counts[2]) === 0 && unrefuted.length) {
-      problems.push(
-        `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`
-      );
+    const gapRows = rows.flatMap((r, i) => isGap(r.verdict) ? [i + 1] : []);
+    if (opts.gapLinks) {
+      const linked = /* @__PURE__ */ new Set([...opts.gapLinks.covered, ...opts.gapLinks.disputed]);
+      const unlinked = gapRows.filter((row) => !linked.has(row));
+      if (unlinked.length) {
+        problems.push(
+          `explain.md "Removed behaviour" row(s) ${unlinked.join(", ")} not fully replaced, but no Blocker or Should fix covers them. Write a finding for each gap and list its rows in details[ID].removedBehaviour. A gap the code shows is a finding, never only a "Check manually" item`
+        );
+      }
+    } else {
+      const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report);
+      if (gapRows.length && counts && Number(counts[1]) + Number(counts[2]) === 0) {
+        problems.push(
+          `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`
+        );
+      }
     }
   }
   if (opts.final && /^\*\*Hand-off:\*\* pending/m.test(report)) {
@@ -8289,27 +8298,31 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   }
   return problems;
 }
-function recordedDisputes(ws) {
-  try {
-    const { findings } = JSON.parse(readFileSync5(join4(ws, "review.json"), "utf8"));
-    const disputed = findings.filter((f) => f.verification?.outcome === "disputed");
-    return disputedRows(disputed.map((f) => f.findingId), Object.fromEntries(disputed.map((f) => [f.findingId, f])));
-  } catch {
-    return [];
+function gapLinks(findings) {
+  const links = { covered: [], disputed: [] };
+  for (const f of findings) {
+    if (f.category !== "Blocker" && f.category !== "Should fix") continue;
+    const rows = Array.isArray(f.removedBehaviour) ? f.removedBehaviour.filter((row) => Number.isInteger(row)) : [];
+    links[f.verification?.outcome === "disputed" ? "disputed" : "covered"].push(...rows);
   }
+  return links;
 }
-function disputedRows(findingIds, details) {
-  return findingIds.flatMap((id) => {
-    const rows = details?.[id]?.removedBehaviour;
-    return Array.isArray(rows) ? rows.filter((row) => Number.isInteger(row)) : [];
-  });
+function recordedLinks(ws) {
+  const file = join4(ws, "review.json");
+  if (!existsSync4(file)) return void 0;
+  try {
+    const { findings } = JSON.parse(readFileSync5(file, "utf8"));
+    return gapLinks(Array.isArray(findings) ? findings : []);
+  } catch {
+    return { covered: [], disputed: [] };
+  }
 }
 function markdownProblems(ws, report, opts) {
   if (opts.final && isTrivialReport(report)) return [];
   const explainFile = join4(ws, "explain.md");
   return reportProblems(report, (name) => existsSync4(join4(ws, "issues", name)), {
     ...opts,
-    disputedRows: opts.disputedRows ?? recordedDisputes(ws),
+    gapLinks: opts.gapLinks ?? recordedLinks(ws),
     // explain.md may be deleted by the trim, after the check has already run.
     explain: existsSync4(explainFile) ? readFileSync5(explainFile, "utf8") : void 0
   });
@@ -9800,7 +9813,7 @@ function main6({ positionals, values }) {
       const reportFile = join9(ws, "report.md");
       if (values.final && existsSync8(reportFile) && !hasStructuredReview(db, run2)) {
         const report2 = readFileSync9(reportFile, "utf8");
-        const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, disputedRows: [] });
+        const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin });
         if (issues2.length) throw new Error(issues2.join("\n"));
         saveReviewRecord(db, run2.key, { markdown: report2 });
         return "validated legacy report.md";
@@ -9909,7 +9922,7 @@ function main6({ positionals, values }) {
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
         final: values.final === true,
         origin,
-        disputedRows: disputedRows(findings.filter((f) => decisions?.get(f.findingId)?.outcome === "disputed").map((f) => f.findingId), prose.details)
+        gapLinks: gapLinks(exportedFindings)
       });
       if (issues.length) throw new Error(issues.join("\n"));
       publish(ws, report, review);
