@@ -689,13 +689,23 @@ describe('a run, through the CLI', () => {
     step('report', first.id, '--final')
     const savedState = openState()
     try {
-      // An upgraded run may have stale saved inputs and only its latest final artifacts on disk.
+      // Simulate stale render inputs left by an earlier version.
       const record = reviewRecordOf(savedState.db, first.key)!
       if (!('prose' in record)) throw new Error('expected structured render inputs')
       saveReviewRecord(savedState.db, first.key, { ...record, prose: { ...record.prose, notes: 'Earlier notes.' } })
     } finally { savedState.db.close() }
+    const staleFinish = run('stage', 'done', first.id, 'finish')
+    expect(staleFinish.status).toBe(1)
+    expect(staleFinish.stderr).toContain('render the final review again with reviewkit report --final')
+    step('report', first.id, '--final')
     step('cleanup', '--trim', first.id, '--keep-review')
     step('stage', 'done', first.id, 'finish')
+    const finished = openState()
+    try {
+      const record = reviewRecordOf(finished.db, first.key)
+      expect(record).toMatchObject({ review: { phase: 'final' }, prose: { details: { [saved.findingId]: details } } })
+      expect(record).not.toHaveProperty('markdown')
+    } finally { finished.db.close() }
 
     const final = artifact(first.id, 'report.md')
     rmSync(join(repo, '.review'), { recursive: true })
@@ -1239,7 +1249,14 @@ esac`)
     expect(updated.status, updated.stderr).toBe(0)
     expect(run('check-review', r.id).stderr).toContain('findings changed')
     step('report', r.id, '--final')
+    write(r.id, 'report-prose.json', JSON.stringify({ ...prose, notes: 'Revised review notes.' }))
     step('report', r.id)
+    const draftState = openState()
+    try {
+      const record = reviewRecordOf(draftState.db, r.key)
+      expect(record).toMatchObject({ review: { phase: 'draft' }, prose: { notes: 'Revised review notes.' } })
+      expect(record).not.toHaveProperty('markdown')
+    } finally { draftState.db.close() }
     const draftFinish = run('stage', 'done', r.id, 'finish')
     expect(draftFinish.status).toBe(1)
     expect(draftFinish.stderr).toContain('render the final review with reviewkit report --final')

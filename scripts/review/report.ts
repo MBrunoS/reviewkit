@@ -330,7 +330,7 @@ export function main({ positionals, values }: Args): void {
       if (issues.length) throw new Error(issues.join('\n'))
       publish(ws, report, review)
       recordArtifacts(db, run, ['report.md', 'review.json'])
-      if (values.final) saveReviewRecord(db, run.key, record)
+      saveReviewRecord(db, run.key, record)
       return recorded?.stale
         ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)`
         : 'rendered report.md and review.json'

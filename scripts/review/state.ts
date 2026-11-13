@@ -166,7 +166,7 @@ function reviewRecords(db: Db): void {
 }
 
 /** Recover reviews written before render inputs were saved in the database. */
-export function readLegacyReview(run: Run): { review?: Review; markdown?: string } {
+function readLegacyReview(run: Run): { review?: Review; markdown?: string } {
   const ws = join(run.root, run.workspace)
   let review: Review | undefined
   let markdown: string | undefined

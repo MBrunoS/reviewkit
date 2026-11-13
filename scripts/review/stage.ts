@@ -22,7 +22,7 @@ import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
-import { finishedRuns, openRepoDb, readLegacyReview, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom } from './state'
+import { finishedRuns, openRepoDb, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom } from './state'
 import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
@@ -81,11 +81,11 @@ export function main({ positionals, values }: Args): void {
             if (problems.length) throw new Refused(problems.join('\n'))
             if (stage === 'finish') {
               const saved = reviewRecordOf(db, current.key)
-              const artifacts = readLegacyReview(current)
-              // An upgraded run may only have the final artifacts, especially after trim.
-              const record = saved && isDeepStrictEqual(saved.review, artifacts.review) &&
-                renderRecord(saved) === artifacts.markdown ? saved : artifacts
-              saveReviewRecord(db, current.key, record)
+              const review = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
+              if (!saved || !('prose' in saved) || !isDeepStrictEqual(saved.review, review) ||
+                  renderRecord(saved) !== readFileSync(join(ws, 'report.md'), 'utf8')) {
+                throw new Refused('stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final')
+              }
             }
           } catch (error) {
             throw new Refused((error as Error).message)

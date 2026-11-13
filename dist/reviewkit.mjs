@@ -9896,7 +9896,7 @@ function main6({ positionals, values }) {
       if (issues.length) throw new Error(issues.join("\n"));
       publish(ws, report, review);
       recordArtifacts(db, run2, ["report.md", "review.json"]);
-      if (values.final) saveReviewRecord(db, run2.key, record);
+      saveReviewRecord(db, run2.key, record);
       return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
     });
     console.log(message);
@@ -10937,9 +10937,10 @@ function main9({ positionals, values }) {
             if (problems.length) throw new Refused(problems.join("\n"));
             if (stage === "finish") {
               const saved = reviewRecordOf(db, current.key);
-              const artifacts = readLegacyReview(current);
-              const record = saved && isDeepStrictEqual3(saved.review, artifacts.review) && renderRecord(saved) === artifacts.markdown ? saved : artifacts;
-              saveReviewRecord(db, current.key, record);
+              const review = JSON.parse(readFileSync12(join13(ws, "review.json"), "utf8"));
+              if (!saved || !("prose" in saved) || !isDeepStrictEqual3(saved.review, review) || renderRecord(saved) !== readFileSync12(join13(ws, "report.md"), "utf8")) {
+                throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
+              }
             }
           } catch (error) {
             throw new Refused(error.message);
