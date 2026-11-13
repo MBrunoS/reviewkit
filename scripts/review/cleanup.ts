@@ -24,7 +24,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
 import { parseRunId } from './runs'
 import { loadSettings, type Retention } from './settings'
-import { deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, retentionCandidates, runsOf, transaction } from './state'
+import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, transaction } from './state'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the PR head out to run it: `<tmp>/<prefix><N>`. */
@@ -100,11 +100,12 @@ export function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 100
     removed++
   }
   git(['worktree', 'prune'])
+  let commonDir: string | undefined
   for (const name of existsSync(tmpdir()) ? readdirSync(tmpdir()) : []) {
     if (!ours(name) || !stale(join(tmpdir(), name))) continue
     const path = join(tmpdir(), name)
     const owner = worktreeOwner(path)
-    if (owner !== undefined && owner !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'])) continue
+    if (owner !== undefined && owner !== (commonDir ??= realpathSync(git(['rev-parse', '--path-format=absolute', '--git-common-dir'])))) continue
     rmSync(path, { recursive: true, force: true })
     if (!listed.some((p) => p.endsWith(name))) removed++
   }
@@ -184,22 +185,23 @@ export function stopApp(root: string, n: number, log = console.log): void {
 }
 
 /** Remove a PR's workspace, ref and unfinished runs. Names any unfiled drafts that went with it, so there's a trace. */
-export function removePr(root: string, n: number, log = console.log, { history = false } = {}): boolean {
+export function removePr(root: string, n: number, log = console.log, { history = false, protectActive = false } = {}): boolean {
   const ws = join(root, '.review', `pr-${n}`)
-  const local = localPrs(root, history)
-  const hadRef = local.refs.includes(n)
-  if (!local.all.includes(n)) return false
   const { db, repo } = openRepoDb(root)
   let unfiled: string[]
   try {
-    unfiled = transaction(db, () => {
-      const drafts = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)))
-      if (hadRef) deleteRef(root, n)
+    if (!claimPrCleanup(db, repo, n, protectActive)) return false
+    try {
+      const local = localPrs(root, history)
+      if (!local.all.includes(n)) return false
+      unfiled = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)))
+      if (local.refs.includes(n)) deleteRef(root, n)
       stopApp(root, n, log)
       rmSync(ws, { recursive: true, force: true })
       deletePrs(db, repo, root, [n], history)
-      return drafts
-    })
+    } finally {
+      releasePrCleanup(db, repo, n)
+    }
   } finally {
     db.close()
   }
@@ -271,21 +273,25 @@ function openPrs(root: string, log: (message: string) => void, env = process.env
   return new Set(numbers.map(Number))
 }
 
-function applyRetention(root: string, open: Set<number>, policy: Retention, dryRun: boolean, log: (message: string) => void): number {
+function applyRetention(root: string, open: Set<number>, policy: Retention, dryRun: boolean, log: (message: string) => void, except?: number): number {
   const { db, repo } = openRepoDb(root)
   try {
-    const candidates = transaction(db, () => {
-      const candidates = retentionCandidates(db, repo, open, policy)
-      if (dryRun) return candidates
-      for (const run of candidates) {
+    const select = () => retentionCandidates(db, repo, open, policy, except)
+    // Select and delete together so a concurrent start cannot adopt a run
+    // between those steps. The run folder is disposable once its row is gone.
+    const candidates = dryRun ? select() : transaction(db, () => {
+      const runs = select()
+      for (const run of runs) deleteFinishedRun(db, run)
+      return runs
+    })
+    for (const run of candidates) {
+      if (!dryRun) {
         const workspace = join(run.root, run.workspace)
         stopPids(join(workspace, 'app.pids'), log)
         rmSync(workspace, { recursive: true, force: true })
-        deleteFinishedRun(db, run)
       }
-      return candidates
-    })
-    for (const run of candidates) log(`${dryRun ? 'would prune' : 'pruned'} run ${run.id}`)
+      log(`${dryRun ? 'would prune' : 'pruned'} run ${run.id}`)
+    }
     return candidates.length
   } finally { db.close() }
 }
@@ -293,13 +299,13 @@ function applyRetention(root: string, open: Set<number>, policy: Retention, dryR
 const hasRetention = ({ days, perPr }: Retention) => days !== undefined || perPr !== undefined
 
 /** Start of every review: clean closed PR workspaces and apply the configured history limits. */
-export function removeClosedPrs(root: string, except?: number, log = console.log, policy: Retention = {}, env = process.env): void {
+export function removeClosedPrs(root: string, except?: number, log = console.log, policy: Retention = {}, env = process.env, sinceLast = false): void {
   const local = localPrs(root).all.filter((n) => n !== except)
   if (!local.length && !hasRetention(policy)) return
   const open = openPrs(root, log, env)
   if (!open) return
-  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log)
-  if (hasRetention(policy)) applyRetention(root, open, policy, false, log)
+  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true })
+  if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : undefined)
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */

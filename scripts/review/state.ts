@@ -122,9 +122,10 @@ CREATE TABLE run_sequences (
 `
 /** Above every version a per-clone or migrated database ever had, so none of them is mistaken for this one. */
 const PER_USER_SCHEMA_VERSION = 9
-export const SCHEMA_VERSION = 10
+const REVIEW_RECORDS_SCHEMA_VERSION = 10
+export const SCHEMA_VERSION = 11
 
-/** The finished review and everything needed to reproduce its Markdown. */
+/** The finished review and the inputs the current renderer uses to rebuild its Markdown. */
 export interface RenderableReview {
   review: Review
   title: string
@@ -203,12 +204,20 @@ export function openDb(path: string): Db {
         // Another process may have upgraded it while we waited for the lock.
         const version = schemaVersion()
         if (version === SCHEMA_VERSION) return
-        if (version !== 0 && version !== PER_USER_SCHEMA_VERSION) {
+        if (version !== 0 && version !== PER_USER_SCHEMA_VERSION && version !== REVIEW_RECORDS_SCHEMA_VERSION) {
           throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. Use a compatible ReviewKit version or move the database aside to start over`)
         }
         if (version === 0) db.exec(SCHEMA)
-        reviewRecords(db)
-        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
+        if (version < REVIEW_RECORDS_SCHEMA_VERSION) reviewRecords(db)
+        db.exec(`
+          CREATE TABLE pr_cleanup (
+            repo INTEGER NOT NULL REFERENCES repos (id),
+            pr INTEGER NOT NULL,
+            pid INTEGER NOT NULL,
+            PRIMARY KEY (repo, pr)
+          );
+          PRAGMA user_version = ${SCHEMA_VERSION};
+        `)
       })
     }
   } catch (error) {
@@ -473,6 +482,7 @@ export function enqueueReviews(db: Db, repo: number, open: QueuedReview[], selec
 export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = {}): StartResult {
   return transaction(db, () => {
     const { repo } = start
+    if (prCleanupInProgress(db, repo, start.pr)) throw new Refused(`PR #${start.pr} is being cleaned up; retry run start`)
     db.prepare(
       "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
     ).run(now(), repo, start.pr, start.head, Date.now())
@@ -626,21 +636,51 @@ export function finishedRuns(db: Db, repo: number): (Run & { findingCount: numbe
 }
 
 export function retentionCandidates(
-  db: Db, repo: number, open: ReadonlySet<number>, policy: { perPr?: number; days?: number }, at = Date.now(),
+  db: Db, repo: number, open: ReadonlySet<number>, policy: { perPr?: number; days?: number }, except?: number,
 ): Run[] {
+  const at = Date.now()
   const rows = db.prepare(`
     SELECT r.*,
       ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
-      EXISTS (SELECT 1 FROM runs successor WHERE successor.repo = r.repo AND successor.previous = r.id) AS baseline
+      MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
+      EXISTS (SELECT 1 FROM runs successor
+              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state = 'active') AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.pr, rank
-  `).all(repo) as unknown as (RunRow & { rank: number; baseline: number })[]
+  `).all(repo) as unknown as (RunRow & { rank: number; newest_seq: number; baseline: number })[]
   return rows.filter((row) => {
-    if (row.baseline || (row.rank === 1 && open.has(row.pr))) return false
+    if (row.baseline || (row.rank === 1 && open.has(row.pr)) || (row.pr === except && row.seq === row.newest_seq)) return false
     return (policy.perPr !== undefined && row.rank > policy.perPr) ||
       (policy.days !== undefined && row.finished_at !== null &&
         Date.parse(row.finished_at) < at - policy.days * 86_400_000)
   }).map(toRun)
+}
+
+/** Called under the write lock so cleanup and a new run cannot claim the PR together. */
+function prCleanupInProgress(db: Db, repo: number, pr: number): boolean {
+  const claim = db.prepare('SELECT pid FROM pr_cleanup WHERE repo = ? AND pr = ?').get(repo, pr) as { pid: number } | undefined
+  if (!claim) return false
+  try {
+    process.kill(claim.pid, 0)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    releasePrCleanup(db, repo, pr, claim.pid)
+    return false
+  }
+}
+
+export function claimPrCleanup(db: Db, repo: number, pr: number, protectActive: boolean): boolean {
+  return transaction(db, () => {
+    if (prCleanupInProgress(db, repo, pr)) return false
+    if (protectActive && db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active'").get(repo, pr)) return false
+    db.prepare('INSERT INTO pr_cleanup (repo, pr, pid) VALUES (?, ?, ?)').run(repo, pr, process.pid)
+    return true
+  })
+}
+
+export function releasePrCleanup(db: Db, repo: number, pr: number, pid = process.pid): void {
+  db.prepare('DELETE FROM pr_cleanup WHERE repo = ? AND pr = ? AND pid = ?').run(repo, pr, pid)
 }
 
 export function deleteFinishedRun(db: Db, run: Run): void {

@@ -8605,12 +8605,20 @@ function openDb(path) {
       transaction(db, () => {
         const version = schemaVersion();
         if (version === SCHEMA_VERSION) return;
-        if (version !== 0 && version !== PER_USER_SCHEMA_VERSION) {
+        if (version !== 0 && version !== PER_USER_SCHEMA_VERSION && version !== REVIEW_RECORDS_SCHEMA_VERSION) {
           throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. Use a compatible ReviewKit version or move the database aside to start over`);
         }
         if (version === 0) db.exec(SCHEMA);
-        reviewRecords(db);
-        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+        if (version < REVIEW_RECORDS_SCHEMA_VERSION) reviewRecords(db);
+        db.exec(`
+          CREATE TABLE pr_cleanup (
+            repo INTEGER NOT NULL REFERENCES repos (id),
+            pr INTEGER NOT NULL,
+            pid INTEGER NOT NULL,
+            PRIMARY KEY (repo, pr)
+          );
+          PRAGMA user_version = ${SCHEMA_VERSION};
+        `);
       });
     }
   } catch (error) {
@@ -8744,6 +8752,7 @@ function enqueueReviews(db, repo, open, selected) {
 function startRun(db, start, opts = {}) {
   return transaction(db, () => {
     const { repo } = start;
+    if (prCleanupInProgress(db, repo, start.pr)) throw new Refused(`PR #${start.pr} is being cleaned up; retry run start`);
     db.prepare(
       "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?"
     ).run(now(), repo, start.pr, start.head, Date.now());
@@ -8877,18 +8886,44 @@ function finishedRuns(db, repo) {
   `).all(repo);
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
 }
-function retentionCandidates(db, repo, open, policy, at = Date.now()) {
+function retentionCandidates(db, repo, open, policy, except) {
+  const at = Date.now();
   const rows = db.prepare(`
     SELECT r.*,
       ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
-      EXISTS (SELECT 1 FROM runs successor WHERE successor.repo = r.repo AND successor.previous = r.id) AS baseline
+      MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
+      EXISTS (SELECT 1 FROM runs successor
+              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state = 'active') AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.pr, rank
   `).all(repo);
   return rows.filter((row) => {
-    if (row.baseline || row.rank === 1 && open.has(row.pr)) return false;
+    if (row.baseline || row.rank === 1 && open.has(row.pr) || row.pr === except && row.seq === row.newest_seq) return false;
     return policy.perPr !== void 0 && row.rank > policy.perPr || policy.days !== void 0 && row.finished_at !== null && Date.parse(row.finished_at) < at - policy.days * 864e5;
   }).map(toRun);
+}
+function prCleanupInProgress(db, repo, pr) {
+  const claim = db.prepare("SELECT pid FROM pr_cleanup WHERE repo = ? AND pr = ?").get(repo, pr);
+  if (!claim) return false;
+  try {
+    process.kill(claim.pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+    releasePrCleanup(db, repo, pr, claim.pid);
+    return false;
+  }
+}
+function claimPrCleanup(db, repo, pr, protectActive) {
+  return transaction(db, () => {
+    if (prCleanupInProgress(db, repo, pr)) return false;
+    if (protectActive && db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active'").get(repo, pr)) return false;
+    db.prepare("INSERT INTO pr_cleanup (repo, pr, pid) VALUES (?, ?, ?)").run(repo, pr, process.pid);
+    return true;
+  });
+}
+function releasePrCleanup(db, repo, pr, pid = process.pid) {
+  db.prepare("DELETE FROM pr_cleanup WHERE repo = ? AND pr = ? AND pid = ?").run(repo, pr, pid);
 }
 function deleteFinishedRun(db, run2) {
   db.prepare("DELETE FROM runs WHERE key = ? AND state = 'finished'").run(run2.key);
@@ -8919,7 +8954,7 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, SCHEMA_VERSION, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, SCHEMA_VERSION, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -9006,7 +9041,8 @@ CREATE TABLE run_sequences (
 );
 `;
     PER_USER_SCHEMA_VERSION = 9;
-    SCHEMA_VERSION = 10;
+    REVIEW_RECORDS_SCHEMA_VERSION = 10;
+    SCHEMA_VERSION = 11;
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
       key: r.key,
@@ -9097,11 +9133,12 @@ function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
     removed++;
   }
   git(["worktree", "prune"]);
+  let commonDir;
   for (const name of existsSync7(tmpdir()) ? readdirSync(tmpdir()) : []) {
     if (!ours(name) || !stale(join8(tmpdir(), name))) continue;
     const path = join8(tmpdir(), name);
     const owner = worktreeOwner(path);
-    if (owner !== void 0 && owner !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"])) continue;
+    if (owner !== void 0 && owner !== (commonDir ??= realpathSync2(git(["rev-parse", "--path-format=absolute", "--git-common-dir"])))) continue;
     rmSync2(path, { recursive: true, force: true });
     if (!listed.some((p) => p.endsWith(name))) removed++;
   }
@@ -9157,22 +9194,23 @@ function stopApp(root, n, log = console.log) {
   spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
   rmSync2(wt, { recursive: true, force: true });
 }
-function removePr(root, n, log = console.log, { history = false } = {}) {
+function removePr(root, n, log = console.log, { history = false, protectActive = false } = {}) {
   const ws = join8(root, ".review", `pr-${n}`);
-  const local = localPrs(root, history);
-  const hadRef = local.refs.includes(n);
-  if (!local.all.includes(n)) return false;
   const { db, repo } = openRepoDb(root);
   let unfiled;
   try {
-    unfiled = transaction(db, () => {
-      const drafts = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)));
-      if (hadRef) deleteRef(root, n);
+    if (!claimPrCleanup(db, repo, n, protectActive)) return false;
+    try {
+      const local = localPrs(root, history);
+      if (!local.all.includes(n)) return false;
+      unfiled = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)));
+      if (local.refs.includes(n)) deleteRef(root, n);
       stopApp(root, n, log);
       rmSync2(ws, { recursive: true, force: true });
       deletePrs(db, repo, root, [n], history);
-      return drafts;
-    });
+    } finally {
+      releasePrCleanup(db, repo, n);
+    }
   } finally {
     db.close();
   }
@@ -9228,33 +9266,35 @@ function openPrs(root, log, env = process.env) {
   }
   return new Set(numbers.map(Number));
 }
-function applyRetention(root, open, policy, dryRun, log) {
+function applyRetention(root, open, policy, dryRun, log, except) {
   const { db, repo } = openRepoDb(root);
   try {
-    const candidates = transaction(db, () => {
-      const candidates2 = retentionCandidates(db, repo, open, policy);
-      if (dryRun) return candidates2;
-      for (const run2 of candidates2) {
+    const select = () => retentionCandidates(db, repo, open, policy, except);
+    const candidates = dryRun ? select() : transaction(db, () => {
+      const runs = select();
+      for (const run2 of runs) deleteFinishedRun(db, run2);
+      return runs;
+    });
+    for (const run2 of candidates) {
+      if (!dryRun) {
         const workspace = join8(run2.root, run2.workspace);
         stopPids(join8(workspace, "app.pids"), log);
         rmSync2(workspace, { recursive: true, force: true });
-        deleteFinishedRun(db, run2);
       }
-      return candidates2;
-    });
-    for (const run2 of candidates) log(`${dryRun ? "would prune" : "pruned"} run ${run2.id}`);
+      log(`${dryRun ? "would prune" : "pruned"} run ${run2.id}`);
+    }
     return candidates.length;
   } finally {
     db.close();
   }
 }
-function removeClosedPrs(root, except, log = console.log, policy = {}, env = process.env) {
+function removeClosedPrs(root, except, log = console.log, policy = {}, env = process.env, sinceLast = false) {
   const local = localPrs(root).all.filter((n) => n !== except);
   if (!local.length && !hasRetention(policy)) return;
   const open = openPrs(root, log, env);
   if (!open) return;
-  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log);
-  if (hasRetention(policy)) applyRetention(root, open, policy, false, log);
+  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true });
+  if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : void 0);
 }
 function main5({ positionals, values }) {
   const all = values.all === true;
@@ -9632,10 +9672,24 @@ function location(review, { path, startLine, endLine }) {
   const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`;
 }
+function rankedFindings(review, category) {
+  return review.findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk));
+}
+function validateRenderInputs({ review, prose }) {
+  if (prose.trivial && review.findings.length) throw new Error("a trivial report cannot have findings");
+  for (const [i, category] of CATEGORIES.slice(0, 2).entries()) {
+    const visible = rankedFindings(review, category).filter((f) => !("path" in f) || f.verification?.outcome !== "disputed").slice(0, CAPS[i]);
+    for (const finding of visible) {
+      if (!("path" in finding)) continue;
+      const { what, reason, fix } = prose.details?.[finding.findingId] ?? {};
+      if (!what?.trim() || !reason?.trim() || !fix?.trim()) {
+        throw new Error(`finding ${finding.findingId} needs what, reason and fix prose`);
+      }
+    }
+  }
+}
 function render({ review, title, prose, stageNotes, scopeUnknown }) {
-  const { findings } = review;
   if (prose.trivial) {
-    if (findings.length) throw new Error("a trivial report cannot have findings");
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
   }
   const { counts, blocking } = review.verdict;
@@ -9654,8 +9708,7 @@ ${prose.summary?.trim() ?? ""}`
   const overflow = [];
   for (const [i, category] of CATEGORIES.entries()) {
     const entries = [];
-    const ranked = findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk));
-    for (const f of ranked) {
+    for (const f of rankedFindings(review, category)) {
       const code = "path" in f;
       const details = code ? prose.details?.[f.findingId] : {
         title: "Changes outside the stated scope",
@@ -9670,10 +9723,7 @@ ${prose.summary?.trim() ?? ""}`
       } else if (entries.length >= CAPS[i]) {
         overflow.push(`- ${category} [${f.risk}]: ${label} \xB7 ${evidence}`);
       } else if (i < 2) {
-        const { what, reason: why, fix } = details ?? {};
-        if (!what?.trim() || !why?.trim() || !fix?.trim()) {
-          throw new Error(`finding ${f.findingId} needs what, reason and fix prose`);
-        }
+        const { what = "", reason: why = "", fix = "" } = details ?? {};
         const reason = i === 0 ? "Why this is a blocker" : "Why ask before approving";
         entries.push([
           `- **[${f.risk}] ${label}**`,
@@ -9836,6 +9886,7 @@ function main6({ positionals, values }) {
         ].join(", ")}` : ""
       ];
       const record = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null };
+      validateRenderInputs(record);
       const report = render(record);
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
         final: values.final === true,
@@ -10023,7 +10074,7 @@ function startReview(db, repo, root, pr, options) {
   const settings = loadSettings();
   ensureReviewDirExcluded(root);
   pruneRevertWorktrees(log);
-  removeClosedPrs(root, Number(pr), log, settings.retention, env);
+  removeClosedPrs(root, Number(pr), log, settings.retention, env, sinceLast);
   const view = JSON.parse(
     sh("gh", [
       "pr",
@@ -10042,7 +10093,7 @@ function startReview(db, repo, root, pr, options) {
     options.beforeNewRun?.();
   }
   const headRef = `refs/review/pr-${pr}`;
-  const fetchRef = headless ? `refs/review/incoming/${randomUUID3()}` : headRef;
+  const fetchRef = `refs/review/incoming/${randomUUID3()}`;
   let head;
   try {
     sh("git", [
@@ -10054,7 +10105,7 @@ function startReview(db, repo, root, pr, options) {
     ]);
     head = sh("git", ["rev-parse", fetchRef]);
   } finally {
-    if (headless) sh("git", ["update-ref", "-d", fetchRef]);
+    sh("git", ["update-ref", "-d", fetchRef]);
   }
   if (head !== view.headRefOid) {
     if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`);
@@ -10200,8 +10251,8 @@ ${issue.body || "_(no body)_"}`
       const run3 = result.started;
       const outDir = join10(root, run3.workspace);
       try {
+        sh("git", ["update-ref", headRef, head]);
         if (staging) {
-          sh("git", ["update-ref", headRef, head]);
           mkdirSync4(dirname4(outDir), { recursive: true });
           renameSync3(staging, outDir);
         } else {
@@ -10830,6 +10881,7 @@ __export(stage_exports, {
 });
 import { existsSync as existsSync11, readFileSync as readFileSync12, statSync as statSync3 } from "node:fs";
 import { join as join13 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 function refuse(why) {
   console.error(`reviewkit stage refused: ${why}`);
   process.exit(1);
@@ -10883,8 +10935,11 @@ function main9({ positionals, values }) {
           try {
             const problems = checkRunReview(db, current, stage === "finish");
             if (problems.length) throw new Refused(problems.join("\n"));
-            if (stage === "finish" && !reviewRecordOf(db, current.key)) {
-              saveReviewRecord(db, current.key, readLegacyReview(current));
+            if (stage === "finish") {
+              const saved = reviewRecordOf(db, current.key);
+              const artifacts = readLegacyReview(current);
+              const record = saved && isDeepStrictEqual3(saved.review, artifacts.review) && renderRecord(saved) === artifacts.markdown ? saved : artifacts;
+              saveReviewRecord(db, current.key, record);
             }
           } catch (error) {
             throw new Refused(error.message);

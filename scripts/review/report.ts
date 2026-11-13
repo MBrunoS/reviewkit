@@ -99,10 +99,27 @@ function location(review: Review, { path, startLine, endLine }: CodeFinding): st
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`
 }
 
+function rankedFindings(review: Review, category: Review['findings'][number]['category']) {
+  return review.findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk))
+}
+
+function validateRenderInputs({ review, prose }: RenderableReview): void {
+  if (prose.trivial && review.findings.length) throw new Error('a trivial report cannot have findings')
+  for (const [i, category] of CATEGORIES.slice(0, 2).entries()) {
+    const visible = rankedFindings(review, category)
+      .filter((f) => !('path' in f) || f.verification?.outcome !== 'disputed').slice(0, CAPS[i])
+    for (const finding of visible) {
+      if (!('path' in finding)) continue
+      const { what, reason, fix } = prose.details?.[finding.findingId] ?? {}
+      if (!what?.trim() || !reason?.trim() || !fix?.trim()) {
+        throw new Error(`finding ${finding.findingId} needs what, reason and fix prose`)
+      }
+    }
+  }
+}
+
 function render({ review, title, prose, stageNotes, scopeUnknown }: RenderableReview): string {
-  const { findings } = review
   if (prose.trivial) {
-    if (findings.length) throw new Error('a trivial report cannot have findings')
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
       (review.mode === 'headless' ? ` ${HEADLESS_NOTE}.` : '') + '\n'
   }
@@ -118,8 +135,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown }: RenderableRe
   const overflow: string[] = []
   for (const [i, category] of CATEGORIES.entries()) {
     const entries: string[] = []
-    const ranked = findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk))
-    for (const f of ranked) {
+    for (const f of rankedFindings(review, category)) {
       const code = 'path' in f
       const details = code ? prose.details?.[f.findingId] : {
         title: 'Changes outside the stated scope',
@@ -137,10 +153,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown }: RenderableRe
       } else if (entries.length >= CAPS[i]) {
         overflow.push(`- ${category} [${f.risk}]: ${label} · ${evidence}`)
       } else if (i < 2) {
-        const { what, reason: why, fix } = details ?? {}
-        if (!what?.trim() || !why?.trim() || !fix?.trim()) {
-          throw new Error(`finding ${f.findingId} needs what, reason and fix prose`)
-        }
+        const { what = '', reason: why = '', fix = '' } = details ?? {}
         const reason = i === 0 ? 'Why this is a blocker' : 'Why ask before approving'
         entries.push([
           `- **[${f.risk}] ${label}**`,
@@ -308,6 +321,7 @@ export function main({ positionals, values }: Args): void {
         ].join(', ')}` : '',
       ]
       const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null }
+      validateRenderInputs(record)
       const report = render(record)
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
         final: values.final === true, origin,

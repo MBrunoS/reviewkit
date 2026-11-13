@@ -112,7 +112,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
   // for PRs that have closed since they were reviewed.
   pruneRevertWorktrees(log)
-  removeClosedPrs(root, Number(pr), log, settings.retention, env)
+  removeClosedPrs(root, Number(pr), log, settings.retention, env, sinceLast)
 
   interface PrView {
     number: number
@@ -143,14 +143,14 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
 
   const headRef = `refs/review/pr-${pr}`
   // Each launcher verifies its own fetch before it can claim the run.
-  const fetchRef = headless ? `refs/review/incoming/${randomUUID()}` : headRef
+  const fetchRef = `refs/review/incoming/${randomUUID()}`
   let head: string
   try {
     sh('git', ['fetch', '--quiet', ...(headless ? ['--no-write-fetch-head', '--no-tags'] : []),
       'origin', `+pull/${pr}/head:${fetchRef}`])
     head = sh('git', ['rev-parse', fetchRef])
   } finally {
-    if (headless) sh('git', ['update-ref', '-d', fetchRef])
+    sh('git', ['update-ref', '-d', fetchRef])
   }
   if (head !== view.headRefOid) {
     if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`)
@@ -315,8 +315,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       const run = result.started
       const outDir = join(root, run.workspace)
       try {
+        sh('git', ['update-ref', headRef, head])
         if (staging) {
-          sh('git', ['update-ref', headRef, head])
           mkdirSync(dirname(outDir), { recursive: true })
           renameSync(staging, outDir)
         } else {

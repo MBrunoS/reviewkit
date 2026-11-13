@@ -15,11 +15,12 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { spec } from './stage-spec'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
-import { requireHumanConfirmation } from './report'
+import { renderRecord, requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
 import { finishedRuns, openRepoDb, readLegacyReview, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom } from './state'
 import { knownModel } from './verification'
@@ -78,9 +79,13 @@ export function main({ positionals, values }: Args): void {
           try {
             const problems = checkRunReview(db, current, stage === 'finish')
             if (problems.length) throw new Refused(problems.join('\n'))
-            if (stage === 'finish' && !reviewRecordOf(db, current.key)) {
-              // A final report can already be on disk when upgrading mid-run.
-              saveReviewRecord(db, current.key, readLegacyReview(current))
+            if (stage === 'finish') {
+              const saved = reviewRecordOf(db, current.key)
+              const artifacts = readLegacyReview(current)
+              // An upgraded run may only have the final artifacts, especially after trim.
+              const record = saved && isDeepStrictEqual(saved.review, artifacts.review) &&
+                renderRecord(saved) === artifacts.markdown ? saved : artifacts
+              saveReviewRecord(db, current.key, record)
             }
           } catch (error) {
             throw new Refused((error as Error).message)

@@ -45,7 +45,7 @@ Both settings are optional nonnegative integers. With both unset, ReviewKit keep
 
 - `retention.perPr` keeps the newest N finished reviews per PR.
 - `retention.days` expires finished reviews older than X days, based on their finish time.
-- A review can expire under either limit. The newest finished review of an open PR, every active run, and any finished review referenced as a baseline are protected. Set a limit to `null` in a settings patch to clear it.
+- A review can expire under either limit. Retention protects the newest finished review of an open PR and the baseline of each active run. When starting with `--since-last`, it also protects the current PR's newest finished review, even if the PR is closed. Set a limit to `null` in a settings patch to clear it.
 
 ```bash
 printf '%s' '{"retention":{"perPr":5,"days":90}}' | reviewkit settings set --json

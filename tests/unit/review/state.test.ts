@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { addFinding, findingsOf, type FindingInput } from '../../../scripts/review/findings'
 import {
   artifactsOf,
+  claimPrCleanup,
   deletePrs,
   enqueueReviews,
   ensureRepo,
@@ -16,10 +17,13 @@ import {
   recordUsage,
   Refused,
   renewHeadlessLease,
+  releasePrCleanup,
+  reviewRecordOf,
   runsOf,
   stagesOf,
   stageStep,
   SCHEMA_VERSION,
+  saveReviewRecord,
   startRun,
   usageHistory,
   usageOf,
@@ -80,6 +84,33 @@ function finish(run: number) {
 }
 
 describe('runs', () => {
+  it('serializes cleanup and a new run of the same PR without blocking other PRs', () => {
+    expect(claimPrCleanup(db, repo, 42, true)).toBe(true)
+    try {
+      expect(() => startRun(db, start())).toThrow('PR #42 is being cleaned up')
+      expect(claimPrCleanup(db, repo, 42, true)).toBe(false)
+      expect(started(startRun(db, start({ pr: 7 }))).pr).toBe(7)
+    } finally {
+      releasePrCleanup(db, repo, 42)
+    }
+    expect(started(startRun(db, start())).pr).toBe(42)
+    expect(claimPrCleanup(db, repo, 42, true)).toBe(false)
+  })
+
+  it('keeps stored reviews when upgrading a schema 10 database for cleanup claims', () => {
+    const run = finish(started(startRun(db, start())).key)
+    saveReviewRecord(db, run.key, { markdown: 'Trivial: typo.\n' })
+    db.exec('DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
+    const upgraded = openDb(path)
+    try {
+      expect(reviewRecordOf(upgraded, run.key)).toEqual({ markdown: 'Trivial: typo.\n' })
+      expect(claimPrCleanup(upgraded, repo, 42, true)).toBe(true)
+      releasePrCleanup(upgraded, repo, 42)
+    } finally {
+      upgraded.close()
+    }
+  })
+
   it('numbers runs per PR and gives each its own workspace', () => {
     const a = started(startRun(db, start()))
     const b = started(startRun(db, start({ head: 'i'.repeat(40) })))

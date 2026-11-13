@@ -4,7 +4,7 @@
 
 **`report.md`** is the Markdown view of a review. While the review runs, a copy lives in `.review/pr-<N>/runs/<seq>/`. The agent prints it in full as its last message.
 
-Use `reviewkit runs` to find a finished review and `reviewkit report <run> --show` to print it. The command renders from the database, including after cleanup removes the run folder. The first database upgrade imports surviving Markdown and structured reviews from older finished runs.
+Use `reviewkit runs` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
 
 ## The header
 
