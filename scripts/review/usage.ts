@@ -6,11 +6,9 @@
  *   reviewkit usage 3355-2 --line # one line, for the report's footer
  *   reviewkit usage 3355-2 --json
  *   reviewkit usage 3355          # the PR's newest run
- *   add --record to save the total as the run's cost, for later estimates
+ *   add --record to save the breakdown and known gaps
  *
- * Nothing is recorded while the review runs: Claude Code and Codex already log
- * every model call with its token counts, so this reads those logs afterwards
- * and costs the review no extra turns.
+ * Collection reads host logs and saves aggregate counts without retaining transcripts.
  *   - Claude Code: `$CLAUDE_CONFIG_DIR/projects/<repo path>/**.jsonl`
  *     (else `~/.claude`), subagents included.
  *   - Codex: `$CODEX_HOME/sessions/**\/rollout-*.jsonl` (else `~/.codex`).
@@ -34,16 +32,17 @@
  * Work before the first marker is "setup" in the main session; in other
  * sessions it goes to the first stage they open.
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { readJson } from './json'
 import { usageError, type Args } from './args'
+import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
-import { getRun, openRepoDb, recordUsage, runsOf, usageHistory, usageOf, type Run } from './state'
+import { getRun, openRepoDb, recordUsage, runsOf, saveUsageCollection, stagesOf, transaction, usageCollectionOf, usageHistory, usageOf, type Db, type Run } from './state'
 import { compareToUsual, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
+import { knownModel } from './verification'
 
 export interface Tokens {
   /** Input sent at full price (not read from or written to the cache). */
@@ -72,6 +71,7 @@ export type Stage = (typeof STAGES)[number]
 
 export interface UsageRow {
   stage: Stage
+  agent: LogStream['tool']
   model: string
   calls: number
   tokens: Tokens
@@ -83,6 +83,13 @@ export interface UsageSummary {
   sessions: { claude: number; codex: number }
   rows: UsageRow[]
   total: { calls: number; tokens: Tokens }
+}
+
+export interface UsageCollection {
+  schema: 1
+  collectedAt: string
+  summary: UsageSummary | null
+  gaps: string[]
 }
 
 const zero = (): Tokens => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 })
@@ -195,7 +202,9 @@ export function parseCodexLog(text: string, id: string): LogStream {
     const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
     const p = d.payload ?? {}
     // A subagent's rollout shares its parent's session_id (and names it in parent_thread_id).
-    if (d.type === 'session_meta' && typeof (p.session_id ?? p.id) === 'string') session = p.session_id ?? p.id
+    if (d.type === 'session_meta' && typeof (p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id) === 'string') {
+      session = p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id
+    }
     else if (d.type === 'turn_context' && p.model) model = String(p.model)
     else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts, text: typeof p.message === 'string' ? p.message : '' })
     // Newer Codex logs a person's prompt only as a completed UserMessage item.
@@ -293,11 +302,11 @@ const touches = (pr: number) =>
   new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`)
 
 /**
- * Add up a review's usage across every log that took part in it. `null` if no log ran `reviewkit run start N`.
- * `startedBy`, a run's creation time, picks that run's start: the latest start call no later than it,
- * so an older run of the PR isn't measured from a newer run's start.
+ * Add up logs that joined this review. For a recorded run, identify its
+ * launch from the CLI result or headless prompt. Older interactive runs
+ * use the latest start marker at or before their creation time.
  */
-export function summarize(streams: LogStream[], pr: number, startedBy?: string): UsageSummary | null {
+export function summarize(streams: LogStream[], pr: number, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): UsageSummary | null {
   const contextOf = contextCall(pr)
   // Only a run that built the workspace starts a review.
   const builtNothing = (e?: LogEvent) => e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')
@@ -306,10 +315,17 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string):
   const joinsRun = (e: LogEvent) => e.kind === 'call' && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
   const touchesPr = touches(pr)
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
+  const headlessPrompt = run?.mode === 'headless' && `Run ReviewKit headless Phase A for existing run ${run.id} of PR #${pr}.`
+  const launchesHeadless = (e: LogEvent) => e.kind === 'prompt' && !!headlessPrompt && e.text.startsWith(headlessPrompt)
+  const startsRun = (e: LogEvent) => {
+    if (headlessPrompt) return launchesHeadless(e)
+    return e.kind === 'call' && isContext.test(e.text, e) && (startedBy === undefined || e.ts <= startedBy) &&
+      (!run?.config || !!e.result?.includes(`→ run ${run.id}, workspace`))
+  }
   let start = ''
   for (const s of streams)
     for (const e of s.events) {
-      if (e.kind === 'call' && isContext.test(e.text, e) && e.ts > start && (startedBy === undefined || e.ts <= startedBy)) start = e.ts
+      if (startsRun(e) && e.ts > start) start = e.ts
     }
   if (!start) return null
 
@@ -319,8 +335,13 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string):
   // Each one joins at that event: what it did earlier, like a cost lookup
   // before a `--finish` in the same chat, isn't part of the review.
   const isFinish = finishOf(pr)
+  const beginFinish = run && new RegExp(`${CLI}\\s+stage\\s+begin\\s+${run.id}\\s+finish\\b`)
   const joins = (e: LogEvent) =>
-    e.ts >= start && ((e.kind === 'call' && (isContext.test(e.text, e) || joinsRun(e) || isFinish.call.test(e.text))) || (e.kind === 'prompt' && isFinish.prompt.test(e.text)))
+    e.ts >= start && (e.ts === start && startsRun(e) ||
+      (e.kind === 'call' && ((beginFinish?.test(e.text) && !e.result?.includes('reviewkit stage refused:')) ||
+        (!run && (joinsRun(e) || isFinish.call.test(e.text))) ||
+        (run && joinsRun(e) && e.result?.includes(`joined run ${run.id},`)))) ||
+      (!run && e.kind === 'prompt' && isFinish.prompt.test(e.text)))
   const joined = new Map<string, string>()
   for (const s of streams) {
     const e = s.events.find(joins)
@@ -330,10 +351,10 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string):
 
   const rows = new Map<string, UsageRow>()
   const sessions = { claude: 0, codex: 0 }
-  const count = (stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>) => {
-    const key = `${stage}\u0000${e.model}`
+  const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>) => {
+    const key = `${agent}\u0000${stage}\u0000${e.model}`
     let r = rows.get(key)
-    if (!r) rows.set(key, (r = { stage, model: e.model, calls: 0, tokens: zero() }))
+    if (!r) rows.set(key, (r = { stage, agent, model: e.model, calls: 0, tokens: zero() }))
     r.calls++
     add(r.tokens, e.tokens)
   }
@@ -374,7 +395,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string):
         }
       }
     }
-    const main = s.events.some((e) => e.kind === 'call' && isContext.test(e.text, e) && e.ts === start)
+    const main = s.events.some((e) => startsRun(e) && e.ts === start)
     let stage = (main ? 'setup' : null) as Stage | null // widened: `move` changes it
     let rank = stage === null ? -1 : RANK[stage]
     const before: Extract<LogEvent, { kind: 'usage' }>[] = []
@@ -393,7 +414,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string):
       // The inline nearby stage may start after audit or execute.
       const lateNearby = explicit === 'nearby' && rank < RANK.report
       if (next && (RANK[next] > rank || lateNearby)) {
-        if (stage === null) before.splice(0).forEach((u) => count(next, u))
+        if (stage === null) before.splice(0).forEach((u) => count(s.tool, next, u))
         stage = next
         rank = Math.max(rank, RANK[next])
       }
@@ -419,14 +440,14 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string):
         }
         used = true
         if (stage === null) before.push(e)
-        else count(stage, e)
+        else count(s.tool, stage, e)
       }
     }
-    before.forEach((u) => count('other', u))
+    before.forEach((u) => count(s.tool, 'other', u))
     if (used) sessions[s.tool]++
   }
 
-  const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || a.model.localeCompare(b.model))
+  const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || a.model.localeCompare(b.model) || a.agent.localeCompare(b.agent))
   const total = { calls: 0, tokens: zero() }
   for (const r of list) {
     total.calls += r.calls
@@ -488,9 +509,10 @@ export function formatLine(s: UsageSummary, c?: Comparison): string {
 }
 
 export function formatTable(s: UsageSummary, c?: Comparison): string {
-  const head = ['stage', 'model', 'calls', 'input', 'uncached', 'cache write', 'cache read', 'output']
-  const row = (stage: string, model: string, calls: number, t: Tokens) => [
+  const head = ['stage', 'agent', 'model', 'calls', 'input', 'uncached', 'cache write', 'cache read', 'output']
+  const row = (stage: string, agent: string, model: string, calls: number, t: Tokens) => [
     stage,
+    agent,
     model,
     String(calls),
     formatTokens(inputOf(t)),
@@ -499,11 +521,11 @@ export function formatTable(s: UsageSummary, c?: Comparison): string {
     formatTokens(t.cacheRead),
     formatTokens(t.output),
   ]
-  const body = s.rows.map((r) => row(r.stage, r.model, r.calls, r.tokens))
-  const total = row('total', '', s.total.calls, s.total.tokens)
+  const body = s.rows.map((r) => row(r.stage, r.agent, r.model, r.calls, r.tokens))
+  const total = row('total', '', '', s.total.calls, s.total.tokens)
   const all = [head, ...body, total]
   const width = head.map((_, i) => Math.max(...all.map((r) => r[i].length)))
-  const fmt = (r: string[]) => r.map((c, i) => (i >= 2 ? c.padStart(width[i]) : c.padEnd(width[i]))).join('  ').trimEnd()
+  const fmt = (r: string[]) => r.map((c, i) => (i >= 3 ? c.padStart(width[i]) : c.padEnd(width[i]))).join('  ').trimEnd()
   const who = [s.sessions.claude && `${s.sessions.claude} Claude Code`, s.sessions.codex && `${s.sessions.codex} Codex`].filter(Boolean).join(', ')
   return [
     `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex === 1 ? '' : 's'})`,
@@ -583,13 +605,83 @@ export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv
   return { claude, codex }
 }
 
+export function collectUsage(db: Db, run: Run): UsageCollection {
+  let summary: UsageSummary | null
+  const collectedAt = new Date().toISOString()
+  try {
+    summary = readUsage(run.root, run.pr, run)
+  } catch (error) {
+    if (!(error as NodeJS.ErrnoException).code) throw error
+    return { schema: 1, collectedAt, summary: null, gaps: ['Host logs could not be read.'] }
+  }
+  const stages = stagesOf(db, run.key)
+  const gaps: string[] = []
+  if (!summary?.rows.length) gaps.push('No attributable host token records were found.')
+  else {
+    const missing = stages.filter(({ stage, state }) =>
+      (state === 'done' || state === 'running') && !summary.rows.some((row) => row.stage === stage))
+    if (missing.length) gaps.push(`No usage attributed to ${missing.map(({ stage }) => stage).join(', ')}.`)
+    if (summary.rows.some(({ model }) => !knownModel(model))) gaps.push('Some calls have unknown models.')
+    if (summary.rows.some(({ stage }) => stage === 'other')) gaps.push('Some calls have no stage attribution.')
+    if (summary.sessions.codex) gaps.push('Codex guardian auto-review usage may be absent.')
+    if (run.mode === 'interactive' || stages.some(({ stage, startedAt }) => stage === 'finish' && startedAt)) {
+      gaps.push('Collection may omit calls after the closeout snapshot.')
+    }
+  }
+  return { schema: 1, collectedAt, summary: summary?.rows.length ? summary : null, gaps }
+}
+
+export function recordCollection(db: Db, run: Run, candidate: UsageCollection, diffBytes?: number): UsageCollection {
+  return transaction(db, () => {
+    const stored = usageCollectionOf(db, run.key)
+    if (preferStored(stored, candidate)) return stored
+    saveUsageCollection(db, run.key, candidate)
+    const next = candidate.summary
+    const bytes = run.config?.diffBytes ?? diffBytes
+    if (next && !run.incremental && bytes !== undefined && ['quick', 'standard', 'deep'].includes(run.level)) {
+      recordUsage(db, run.key, { level: run.level as ReviewLevel, diffBytes: bytes, inputTokens: inputOf(next.total.tokens) })
+    }
+    return candidate
+  })
+}
+
+// A later collection with pruned logs must not replace measured data.
+function preferStored(stored: UsageCollection | undefined, live: UsageCollection): stored is UsageCollection {
+  const old = stored?.summary
+  const next = live.summary
+  return !!old && (!next || next.start !== old.start ||
+    next.sessions.claude < old.sessions.claude || next.sessions.codex < old.sessions.codex ||
+    old.rows.some((row) => !next.rows.some((current) =>
+      current.stage === row.stage && current.agent === row.agent && current.model === row.model &&
+      current.calls >= row.calls && Object.entries(row.tokens).every(([key, count]) => current.tokens[key as keyof Tokens] >= count))))
+}
+
+/** Analytics should not make a successfully completed review fail. */
+export function tryRecordUsage(db: Db, run: Run): void {
+  try {
+    recordCollection(db, run, collectUsage(db, run))
+  } catch (error) {
+    console.error(`reviewkit: usage collection for ${run.id} failed: ${(error as Error).message}`)
+  }
+}
+
+function readUsage(root: string, pr: number, run?: Run): UsageSummary | null {
+  const day = 24 * 60 * 60 * 1000
+  const logs = findLogs(root, run ? Date.parse(run.createdAt) - day : Date.now() - 30 * day)
+  const streams = [
+    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync(p, 'utf8'), p)),
+    ...logs.codex.map((p) => parseCodexLog(readFileSync(p, 'utf8'), p)),
+  ]
+  return summarize(streams, pr, run?.createdAt, run)
+}
+
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
   const target = positionals[0]
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
     usageError('usage: reviewkit usage <run|pr> [--line | --json] [--record]')
   }
-  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
+  const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   const pr = parseRunId(target)?.pr ?? Number(target)
   // A PR number means its newest run. Without a recorded run, the logs alone still answer.
@@ -598,36 +690,35 @@ export function main({ positionals, values }: Args): void {
     console.error(`reviewkit usage: no run ${target} in this repository`)
     process.exit(1)
   }
-  // Logs written since the run started, with a day's slack; without a run, the last 30 days.
-  const DAY = 24 * 60 * 60 * 1000
-  const since = run ? Date.parse(run.createdAt) - DAY : Date.now() - 30 * DAY
-  const logs = findLogs(root, since)
-  const streams = [
-    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync(p, 'utf8'), p)),
-    ...logs.codex.map((p) => parseCodexLog(readFileSync(p, 'utf8'), p)),
-  ]
-  const summary = summarize(streams, pr, run?.createdAt)
-  if (!summary) {
-    console.error(
-      `reviewkit usage: no session log ran "reviewkit run start ${pr}" in ${root} ` +
-        `(read ${logs.claude.length} Claude Code and ${logs.codex.length} Codex logs)`,
-    )
-    process.exit(1)
-  }
   // meta.json is gone after the trim; the recorded sample still has the run's level and size.
   const workspace = run
     ? readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(join(run.root, run.workspace, 'meta.json'))
     : undefined
-  // An incremental run's cost says nothing about a full review of its size, so it isn't kept for estimates.
-  if (values.record && run && !run.incremental && workspace?.depth && workspace.diffBytes !== undefined) {
-    recordUsage(db, run.key, { level: workspace.depth.level, diffBytes: workspace.diffBytes, inputTokens: inputOf(summary.total.tokens) })
+  const live = run ? collectUsage(db, run) : undefined
+  const stored = run ? usageCollectionOf(db, run.key) : undefined
+  const collection = run && live && values.record ? recordCollection(db, run, live, workspace?.diffBytes)
+    : live && preferStored(stored, live) ? stored : live
+  const summary = run ? collection?.summary : readUsage(root, pr)
+  const fromRecord = collection !== undefined && collection !== live
+  if (values.json && collection) {
+    console.log(JSON.stringify({
+      ...summary, collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps },
+    }, null, 2))
+    return
+  }
+  if (!summary?.rows.length) {
+    throw new Error(`usage unavailable for ${run?.id ?? `PR #${pr}`}. ${collection?.gaps.join(' ') ?? 'No attributable host token records were found.'}`)
   }
   const own = run ? usageOf(db, run.key) : undefined
   const level = workspace?.depth?.level ?? own?.level
-  const diffBytes = workspace?.diffBytes ?? own?.diffBytes
+  const diffBytes = run?.config?.diffBytes ?? workspace?.diffBytes ?? own?.diffBytes
   const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: workspace?.estimate } : undefined
   if (values.json) console.log(JSON.stringify(summary, null, 2))
-  else if (values.line) console.log(formatLine(summary, comparison))
-  else console.log(formatTable(summary, comparison))
+  else if (values.line) console.log(formatLine(summary, comparison) + (fromRecord ? ` From the record of ${collection.collectedAt}.` : ''))
+  else {
+    console.log(formatTable(summary, comparison))
+    if (fromRecord) console.log(`From the record of ${collection.collectedAt}; live logs were missing or incomplete.`)
+    collection?.gaps.forEach((gap) => console.log(gap))
+  }
 }
 

@@ -22,6 +22,8 @@ import { reviewProblems, type Review } from './check-review'
 import type { UsageSample } from './depth'
 import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
+import type { Host, UserSettings } from './settings'
+import type { UsageCollection } from './usage'
 import {
   AFTER,
   refusal,
@@ -123,7 +125,18 @@ CREATE TABLE run_sequences (
 /** Above every version a per-clone or migrated database ever had, so none of them is mistaken for this one. */
 const PER_USER_SCHEMA_VERSION = 9
 const REVIEW_RECORDS_SCHEMA_VERSION = 10
-export const SCHEMA_VERSION = 11
+const PR_CLEANUP_SCHEMA_VERSION = 11
+export const SCHEMA_VERSION = 12
+
+export interface RunConfig {
+  schema: 1
+  version: string
+  host: Host | null
+  diffBytes: number
+  subagents: boolean
+  stages: UserSettings['stages']
+  models: UserSettings['models']
+}
 
 /** The finished review and the inputs the current renderer uses to rebuild its Markdown. */
 export interface RenderableReview {
@@ -204,17 +217,24 @@ export function openDb(path: string): Db {
         // Another process may have upgraded it while we waited for the lock.
         const version = schemaVersion()
         if (version === SCHEMA_VERSION) return
-        if (version !== 0 && version !== PER_USER_SCHEMA_VERSION && version !== REVIEW_RECORDS_SCHEMA_VERSION) {
+        if (version !== 0 && (version < PER_USER_SCHEMA_VERSION || version > SCHEMA_VERSION)) {
           throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. Use a compatible ReviewKit version or move the database aside to start over`)
         }
         if (version === 0) db.exec(SCHEMA)
         if (version < REVIEW_RECORDS_SCHEMA_VERSION) reviewRecords(db)
-        db.exec(`
+        if (version < PR_CLEANUP_SCHEMA_VERSION) db.exec(`
           CREATE TABLE pr_cleanup (
             repo INTEGER NOT NULL REFERENCES repos (id),
             pr INTEGER NOT NULL,
             pid INTEGER NOT NULL,
             PRIMARY KEY (repo, pr)
+          );
+        `)
+        db.exec(`
+          ALTER TABLE runs ADD COLUMN config_json TEXT;
+          CREATE TABLE usage_collections (
+            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+            record TEXT NOT NULL
           );
           PRAGMA user_version = ${SCHEMA_VERSION};
         `)
@@ -301,6 +321,7 @@ export interface Run {
   previous: string | null
   /** Null means no stated scope. Undefined means the run predates scope checks. */
   scope?: Scope | null
+  config?: RunConfig
   state: RunState
   createdAt: string
   finishedAt: string | null
@@ -324,6 +345,7 @@ interface RunRow {
   headless_lease_until: number | null
   previous: string | null
   scope_json: string | null
+  config_json?: string | null
   state: RunState
   created_at: string
   finished_at: string | null
@@ -345,6 +367,7 @@ const toRun = (r: RunRow): Run => ({
   ...(r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until }),
   previous: r.previous,
   ...(r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) as Scope | null }),
+  ...(r.config_json ? { config: JSON.parse(r.config_json) as RunConfig } : {}),
   state: r.state,
   createdAt: r.created_at,
   finishedAt: r.finished_at,
@@ -397,6 +420,7 @@ export interface StartRun {
   mode?: Run['mode']
   previous: string | null
   scope?: Scope | null
+  config?: RunConfig
   /** Stages this run won't do, decided up front from the level and the reviewer's settings. */
   skip: Partial<Record<Stage, string>>
 }
@@ -509,10 +533,11 @@ export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = 
     ).get(repo, start.pr) as { seq: number }
     const id = runId(start.pr, seq)
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?) RETURNING key",
+      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until, config_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?) RETURNING key",
     ).get(repo, id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now(),
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
-      start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null) as { key: number }
+      start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null,
+      start.config ? JSON.stringify(start.config) : null) as { key: number }
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now())
     }
@@ -594,6 +619,17 @@ export function artifactsOf(db: Db, run: number): { path: string; sha256: string
 export function lastFinished(db: Db, repo: number, pr: number): Run | undefined {
   const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(repo, pr) as RunRow | undefined
   return row && toRun(row)
+}
+
+export function usageCollectionOf(db: Db, run: number): UsageCollection | undefined {
+  const row = db.prepare('SELECT record FROM usage_collections WHERE run = ?').get(run) as { record: string } | undefined
+  const record = row && JSON.parse(row.record) as UsageCollection
+  return record?.schema === 1 ? record : undefined
+}
+
+export function saveUsageCollection(db: Db, run: number, record: UsageCollection): void {
+  db.prepare('INSERT INTO usage_collections (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record')
+    .run(run, JSON.stringify(record))
 }
 
 export function recordUsage(db: Db, run: number, sample: UsageSample): void {

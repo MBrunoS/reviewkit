@@ -22,9 +22,9 @@ const value = { type: 'string' } as const
 
 export const COMMANDS: Record<string, Command> = {
   run: {
-    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace]',
+    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--host claude|codex]',
     summary: "start a review run: build its workspace, estimate input",
-    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag },
+    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag, host: value },
     load: () => import('./run-start'),
   },
   review: {
@@ -125,6 +125,12 @@ export const COMMANDS: Record<string, Command> = {
     summary: 'tokens a review used, per stage and model',
     options: { line: flag, json: flag, record: flag },
     load: () => import('./usage'),
+  },
+  compare: {
+    usage: 'compare <before-run> <after-run> [--rates <file>] [--json]',
+    summary: 'compare usage, timing, settings and findings of two completed reviews',
+    options: { rates: value, json: flag },
+    load: () => import('./compare'),
   },
   root: {
     usage: 'root',

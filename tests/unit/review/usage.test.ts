@@ -162,6 +162,15 @@ const inputByStage = (rows: { stage: string; tokens: Parameters<typeof inputOf>[
   Object.fromEntries(rows.map((r) => [r.stage, r.tokens.input]))
 
 describe('summarize', () => {
+  it('identifies the exact headless run from its launcher prompt', () => {
+    const launched = (id: string, input: number) => parseClaudeLog(jsonl([
+      prompt(`Run ReviewKit headless Phase A for existing run ${id} of PR #7.\nRead only the trusted skill.`),
+      reply(`reviewkit stage begin ${id} plan`, { in: input }),
+    ]), `${id}.jsonl`)
+    const summary = summarize([...launched('7-1', 10), ...launched('7-2', 80)], 7, undefined, { id: '7-1', mode: 'headless' })
+    expect(summary?.rows).toEqual([expect.objectContaining({ stage: 'plan', agent: 'claude', tokens: expect.objectContaining({ input: 10 }) })])
+  })
+
   it('attributes each call to its stage, from the prompt that started the review', () => {
     const s = summarize([...mainSession(), ...explainer()], 7)!
     expect(inputByStage(s.rows)).toEqual({

@@ -27,6 +27,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
 import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
 import {
@@ -46,7 +47,7 @@ import { plannedSkips } from './runs'
 import { repoRoot } from './run-context'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
-import { effectiveStages, loadSettings } from './settings'
+import { effectiveStages, loadSettings, type Host } from './settings'
 import { abandonRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
@@ -60,13 +61,15 @@ export function main({ positionals, values }: Args): void {
   const sinceLast = values['since-last'] === true
   const joinExisting = values.join === true
   const replace = values.replace === true
+  const host = values.host
+  if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
   if (sub !== 'start' || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || (quick && deep) || (joinExisting && replace)) {
     usageError('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace]')
   }
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace })
+    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, host })
     if (!('active' in result)) return
     const { active } = result
     if (active.headlessLeaseUntil !== undefined) {
@@ -92,6 +95,7 @@ interface StartOptions {
   sinceLast?: boolean
   replace?: boolean
   headless?: boolean
+  host?: Host
   expectedHead?: string
   beforeNewRun?: () => void
 }
@@ -300,6 +304,10 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     repo, pr: Number(pr), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
     previous: previous?.id ?? null, scope: scope ?? null, skip,
+    config: {
+      schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
+      subagents: settings.subagents, stages: settings.stages, models: settings.models,
+    },
   }
   const startWorkspace = () => {
     // Prepare and hash the large files before taking the lease. Each contender
