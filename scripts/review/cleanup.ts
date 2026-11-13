@@ -28,7 +28,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 import { usageError, type Args } from './args'
 import { parseRunId } from './runs'
-import { dbPath, deletePrs, getRun, openDb, recordedPrs, runsOf } from './state'
+import { deletePrs, getRun, openRepoDb, recordedPrs, runsOf } from './state'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the PR head out to run it: `<tmp>/<prefix><N>`. */
@@ -121,7 +121,13 @@ function localPrs(root: string): { refs: number[]; all: number[] } {
   const refs = git(['for-each-ref', '--format=%(refname)', 'refs/review/'], root)
     .split('\n')
     .flatMap((r) => (/^refs\/review\/pr-\d+$/.test(r) ? [Number(r.slice('refs/review/pr-'.length))] : []))
-  const recorded = recordedPrs(openDb(dbPath(root)), root)
+  const { db, repo } = openRepoDb(root)
+  let recorded: number[]
+  try {
+    recorded = recordedPrs(db, repo, root)
+  } finally {
+    db.close()
+  }
   return { refs, all: [...new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) }
 }
 
@@ -186,7 +192,12 @@ export function removePr(root: string, n: number, log = console.log): boolean {
   stopApp(root, n, log)
   if (hadRef) deleteRef(root, n)
   rmSync(ws, { recursive: true, force: true })
-  deletePrs(openDb(dbPath(root)), root, [n])
+  const { db, repo } = openRepoDb(root)
+  try {
+    deletePrs(db, repo, root, [n])
+  } finally {
+    db.close()
+  }
   log(`removed pr-${n}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(', ')})` : ''}`)
   return true
 }
@@ -205,8 +216,8 @@ export function trimRun(
   log = console.log,
   opts: { dryRun?: boolean; keepAudit?: boolean; keepExecute?: boolean; keepReview?: boolean } = {},
 ): void {
-  const db = openDb(dbPath(root))
-  const run = getRun(db, id)
+  const { db, repo } = openRepoDb(root)
+  const run = getRun(db, repo, id)
   if (!run) throw new Error(`no run ${id} in this repository`)
   const ws = join(run.root, run.workspace)
   const results = ['report.md', ...(opts.keepAudit ? ['audit.md'] : []), ...(opts.keepExecute ? ['execute.md'] : [])]
@@ -218,7 +229,7 @@ export function trimRun(
   if (!results.some((file) => existsSync(join(ws, file)))) {
     throw new Error(`refusing to trim run ${id}: no ${results.join(' or ')} at ${ws}`)
   }
-  const othersActive = runsOf(db, run.pr).some((r) => r.id !== id && r.state === 'active')
+  const othersActive = runsOf(db, repo, run.pr).some((r) => r.id !== id && r.state === 'active')
   stopApp(run.root, run.pr, log)
   if (!othersActive && localPrs(run.root).refs.includes(run.pr)) deleteRef(run.root, run.pr)
   const unfiled = new Set(unfiledDrafts(draftsIn(ws)))

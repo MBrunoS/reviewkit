@@ -52,7 +52,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 | `reviewkit check-config` | `check-config.ts` | Validates a project config |
 | `reviewkit usage <run\|N> [--line\|--json] [--record]` | `usage.ts` | Tokens a review run used, per stage and model, from Claude Code's and Codex's session logs (`the-report.md`, "What a review costs"). `--record` saves the total as the run's cost |
 | `reviewkit cleanup [<N>…] [--all] [--dry-run]`, `cleanup --trim <run> [--keep-review\|--keep-audit [--keep-execute]]` | `cleanup.ts` | Removes PRs' workspaces, refs, recorded runs, local apps and temp worktrees; `--trim` trims one run's folder |
-| `reviewkit purge [--dry-run]` | `purge.ts` | Removes everything ReviewKit ever created for this repository: local apps, workspaces, refs and the state database |
+| `reviewkit purge [--history] [--dry-run]` | `purge.ts` | Removes what ReviewKit created for this repository: local apps, workspaces, refs and unfinished runs. Finished runs stay as history unless `--history` is given. Other repositories' records stay |
 | `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
 | `reviewkit setup` | `settings.ts` | Creates personal settings if absent |
 | `reviewkit help [<command>]` | `cli.ts` | Lists the commands, or one command's options |
@@ -98,11 +98,13 @@ Each review of a PR is a **run**, recorded in a database rather than inferred fr
 
 ### The database
 
-- **Where:** `<git common dir>/reviewkit/state.db`, from `git rev-parse --path-format=absolute --git-common-dir`. All worktrees share it, and nothing tracked changes. `REVIEWKIT_STATE_DB` points it elsewhere, which the tests do.
+- **Where:** one database per user, in the data folder: `$REVIEWKIT_DATA_DIR/state.db`, else `$XDG_DATA_HOME/reviewkit/state.db`, else `~/.local/share/reviewkit/state.db`. It is data, so it stays out of the config folder, which people often sync or commit with their dotfiles. Nothing tracked changes, and deleting a clone keeps its history. `REVIEWKIT_STATE_DB` overrides the whole path, which the tests do.
+- **Repositories:** every run belongs to a row in `repos`. Its key is the normalised `origin` URL (no scheme, credentials, port or `.git`, lower-case host), so every checkout and worktree of a repository, over SSH or HTTPS, shares one row. Without a remote the key is the first root commit. Adding or changing `origin` gives the repository a new key, so its earlier runs stay under the old one. Run ids like `42-1` are unique within a repository and looked up within the current one; internally runs have an integer key that the other tables reference.
 - **Driver:** Node's built-in `node:sqlite`, which needs no flag from Node 22.13, so ReviewKit needs Node 22.13 or newer. No native build at install. It's still marked experimental, so `bin/reviewkit` hides Node's ExperimentalWarning. `state.ts` loads it with `process.getBuiltinModule` when a database opens: commands that don't use it never load it, and vitest can run it.
 - **Concurrency:** WAL mode and a 5-second busy timeout, since a background explainer and the coordinator write at the same time.
-- **Tables:** `runs` (PR, worktree, base, merge base, head, level, the run it builds on, state), `stages` (state, skip reason, start and end), `findings` (review observations and their IDs), `artifacts` (each recorded file's path and hash), `usage` (a finished review's level, diff size and input tokens, which later estimates compare against). Each run records the worktree it started in, since its folder is there.
-- **Internal.** The schema can change between versions (`PRAGMA user_version`). Nothing outside ReviewKit should read it: the public contract is `review.json`, the review spec (#1).
+- **Tables:** `repos` (key), `runs` (repo, PR, worktree, base, merge base, head, level, the run it builds on, state), `stages` (state, skip reason, start and end), `findings` (review observations and their IDs), `artifacts` (each recorded file's path and hash), `usage` (a finished review's level, diff size and input tokens, which later estimates compare against). Each run records the worktree it started in, since its folder is there.
+- **No migrations.** The schema is created whole, and `PRAGMA user_version` names it. A database from another version is refused with a message to delete it: the records are a cache of review history, not something to carry across versions. Run numbers per PR are never reset, even by `purge --history`, so a worker still unwinding can't reach a new run by its old id.
+- **Internal.** The schema can change between versions. Nothing outside ReviewKit should read it: the public contract is `review.json`, the review spec (#1).
 
 ### Recording findings
 
@@ -125,7 +127,7 @@ JSON
 
 Sending the same finding again within an active run returns the existing row. On a `--since-last` run, the CLI looks for the same path, rule and quote in the previous finished run. A unique match keeps its ID even if the line numbers or severity change. If several excerpts match, the CLI uses a unique match at the same range. Otherwise it assigns a new ID. A previous ID can be reused only once per run.
 
-Removing a run with `cleanup` removes its findings. Trimming workspace files keeps the rows, so later incremental runs can match them. `purge` deletes the database and all its findings.
+Removing a run with `cleanup` removes its findings. Trimming workspace files keeps the rows, so later incremental runs can match them. `purge` removes unfinished runs' findings and keeps finished runs'; `purge --history` removes those too.
 
 ## The review workspace
 
@@ -192,16 +194,17 @@ Target folders and the variables that redirect them (used by the tests, and for 
 Cleanup is automatic:
 - A finished review keeps `report.md`, `review.json`, `plan.md`, `explain.md` and unfiled drafts in its run's folder, and stops the local app if one was started.
 - The next review in the repository removes the workspaces and recorded runs of closed PRs, and revert-check worktrees over an hour old.
-- `reviewkit cleanup <N>` removes a PR's folder, ref and recorded runs together. `reviewkit purge` also deletes the database.
+- `reviewkit cleanup <N>` removes a PR's folder, ref and recorded runs together.
 
 To remove everything at once, in every worktree of the repository:
 
 ```bash
 reviewkit purge --dry-run   # list only
-reviewkit purge             # remove
+reviewkit purge             # remove files, refs, worktrees and unfinished runs
+reviewkit purge --history   # also remove this repository's finished runs, with their usage and findings
 ```
 
-A review running in another session breaks if you purge.
+`purge` only touches the current repository's records; the database itself is shared and stays. A review running in another session breaks if you purge.
 
 
 ## Plugin dispatch contract
