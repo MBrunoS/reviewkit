@@ -10,6 +10,8 @@ import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings, verificationModels, type Host } from './settings'
+import { budgetNote, budgetRowOf, tokensOf } from './budget'
+import { uncheckedOf } from './evidence'
 import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type RenderableReview, type ReviewRecord } from './state'
 import { isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
@@ -285,8 +287,11 @@ export function main({ positionals, values }: Args): void {
         }
       })
       if (drift) exportedFindings.unshift(drift)
+      const unchecked = uncheckedOf(db, run.key)
+      const budgetRow = budgetRowOf(db, run.key)
+      const budgetTokens = tokensOf(db, run)
       const review: Review = {
-        specVersion: '0.3',
+        specVersion: '0.4',
         reviewId: run.id,
         ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
         phase: values.final ? 'final' : 'draft',
@@ -304,6 +309,11 @@ export function main({ positionals, values }: Args): void {
         },
         provenance: prose.provenance ?? {},
         ...(run.scope ? { scope: run.scope } : {}),
+        coverage: {
+          complete: !unchecked.some((item) => item.required),
+          unchecked,
+          ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
+        },
       }
       const problems = reviewProblems(review)
       if (problems.length) throw new Error(problems.join('\n'))
@@ -313,6 +323,9 @@ export function main({ positionals, values }: Args): void {
         run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
         skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
+        budgetNote(db, run),
+        unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
+        unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
         ran ? `Independent verification: ${checked} checked, ${refuted} refuted`
           : notRun ? `Independent verification: not run (${plain(notRun)})` : '',
         hasExclusions ? `Excluded from verification: ${[

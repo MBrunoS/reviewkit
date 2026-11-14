@@ -200,8 +200,9 @@ export async function main({ positionals, values }: Args): Promise<void> {
     const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead })
     if (!result) return
     const description = result.phase === 'final' ? 'final review' : result.phase === 'draft' ? `${result.mode} draft` : 'review'
-    const message = result.status === 'created' ? `PR #${pr} (run ${result.run})`
-      : `PR #${pr}: ${description} already exists for ${result.head}${result.run ? ` (run ${result.run})` : ''}`
+    const incomplete = 'complete' in result && result.complete === false ? ' — incomplete: required work was not done; see "Not checked" in the report' : ''
+    const message = (result.status === 'created' ? `PR #${pr} (run ${result.run})`
+      : `PR #${pr}: ${description} already exists for ${result.head}${result.run ? ` (run ${result.run})` : ''}`) + incomplete
     console.log(values.json ? JSON.stringify(result) : [message, result.report, result.review].filter(Boolean).join('\n'))
   })
 }

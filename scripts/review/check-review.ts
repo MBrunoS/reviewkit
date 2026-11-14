@@ -26,7 +26,7 @@ export type CodeFinding = Omit<Finding, 'evidence'> & {
 type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>>
 
 export interface Review {
-  specVersion: '0.1' | '0.2' | '0.3'
+  specVersion: '0.1' | '0.2' | '0.3' | '0.4'
   reviewId: string
   supersedes?: string
   phase: 'draft' | 'final'
@@ -47,7 +47,18 @@ export interface Review {
     excluded?: { unknownAttribution: number; modelOverlap?: number }
   }
   scope?: Scope
+  /** v0.4: what the review did not check, and whether its required work completed. */
+  coverage?: Coverage
 }
+
+export interface Coverage {
+  complete: boolean
+  unchecked: { stage: string; what: string; reason: 'limit' | 'budget' | 'blocked' | 'headless'; required: boolean }[]
+  budget?: { tokens: number; used: number | null; decision: 'continue' | 'finish' | null }
+}
+
+/** v0.3 and later exclude disputed findings from the verdict and carry verification. */
+const currentSpec = (version: Review['specVersion']) => version === '0.3' || version === '0.4'
 
 export function verdictOf(
   findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[],
@@ -69,14 +80,20 @@ export function reviewProblems(input: unknown): string[] {
   validate ??= new Ajv({ allErrors: true }).compile<Review>(schema)
   if (!validate(input)) return (validate.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`)
   const { findings, subject, verdict } = input
-  const expected = verdictOf(findings, input.specVersion !== '0.3')
+  const expected = verdictOf(findings, !currentSpec(input.specVersion))
   const problems: string[] = []
   if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk ||
       CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
     problems.push('verdict does not agree with findings')
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
-  if (input.specVersion === '0.3' && input.verification) {
+  if (input.coverage) {
+    if (input.specVersion !== '0.4') problems.push('coverage requires specVersion 0.4')
+    if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
+      problems.push('coverage.complete must be false exactly when required work went unchecked')
+    }
+  }
+  if (currentSpec(input.specVersion) && input.verification) {
     const { model, notRun, excluded } = input.verification
     const checked = findings.filter((f) => 'path' in f && f.verification)
     const refuted = checked.filter((f) => 'path' in f && f.verification?.outcome === 'disputed')
@@ -117,7 +134,7 @@ export function reviewProblems(input: unknown): string[] {
     if (!('path' in f)) continue
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     const verification = f.verification
-    if (input.specVersion === '0.3' && verification) {
+    if (currentSpec(input.specVersion) && verification) {
       if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
       if (f.evidence.kind !== 'claim') problems.push(`${f.findingId}: only claim evidence can have verification`)
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`)
@@ -194,7 +211,8 @@ export function validateReviewArtifacts(db: Db, run: Run) {
   const problems = reviewProblems(exported)
   if (!problems.length) problems.push(...runReviewProblems(db, run, exported))
   if (problems.length) throw new Error(problems.join('\n'))
-  return { report, review, phase: exported.phase, mode: exported.mode }
+  // Older exports have no coverage: completeness unknown, never assumed.
+  return { report, review, phase: exported.phase, mode: exported.mode, complete: exported.coverage?.complete ?? null }
 }
 
 export function main({ positionals }: Args): void {

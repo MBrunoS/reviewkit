@@ -126,7 +126,8 @@ CREATE TABLE run_sequences (
 const PER_USER_SCHEMA_VERSION = 9
 const REVIEW_RECORDS_SCHEMA_VERSION = 10
 const PR_CLEANUP_SCHEMA_VERSION = 11
-export const SCHEMA_VERSION = 12
+const USAGE_COLLECTIONS_SCHEMA_VERSION = 12
+export const SCHEMA_VERSION = 13
 
 export interface RunConfig {
   schema: 1
@@ -136,6 +137,15 @@ export interface RunConfig {
   subagents: boolean
   stages: UserSettings['stages']
   models: UserSettings['models']
+  /** Absent for runs started before budgets. */
+  budget?: RunBudget
+}
+
+/** A run's budget as settled at start: the token budget for its level, its investigation limits and headless policy. */
+export interface RunBudget {
+  tokens: number | null
+  limits: UserSettings['budget']['limits']
+  headless: UserSettings['budget']['headless']
 }
 
 /** The finished review and the inputs the current renderer uses to rebuild its Markdown. */
@@ -230,11 +240,30 @@ export function openDb(path: string): Db {
             PRIMARY KEY (repo, pr)
           );
         `)
-        db.exec(`
+        if (version < USAGE_COLLECTIONS_SCHEMA_VERSION) db.exec(`
           ALTER TABLE runs ADD COLUMN config_json TEXT;
           CREATE TABLE usage_collections (
             run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
             record TEXT NOT NULL
+          );
+        `)
+        db.exec(`
+          CREATE TABLE evidence (
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            evidence_id TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('source', 'command', 'unchecked')),
+            test INTEGER NOT NULL,
+            record TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (run, evidence_id)
+          );
+          CREATE TABLE run_budgets (
+            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+            tokens INTEGER,
+            decision TEXT CHECK (decision IN ('continue', 'finish')),
+            used INTEGER,
+            updated_at TEXT NOT NULL
           );
           PRAGMA user_version = ${SCHEMA_VERSION};
         `)

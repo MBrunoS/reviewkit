@@ -1,0 +1,299 @@
+/**
+ * The evidence ledger: what a stage established, so a later stage can cite it
+ * instead of reading or running the same thing again.
+ *
+ *   reviewkit evidence add <run> --json             one item on stdin
+ *   reviewkit evidence list <run> --stage <stage> [--environment <text>] [--json]
+ *
+ * Three kinds:
+ * - `source`: a line range at the run's recorded head, base or merge base. The
+ *   CLI reads the excerpt itself with `git show` and keeps the file's blob hash,
+ *   so an item is valid exactly while that file is unchanged at that revision.
+ * - `command`: a command, its exit code, a short output excerpt, the
+ *   environment it ran in, and the blob hashes of the files it depends on. A
+ *   matching head alone doesn't make a result reproducible: it is reused only
+ *   within its own run, with unchanged inputs, in the same environment.
+ * - `unchecked`: work a limit, the budget or a blocker stopped. The report
+ *   lists these as "Not checked".
+ *
+ * Reading restrictions are enforced here, not in each coordinator: plan and
+ * explain run before anyone reads the PR's tests, so they never receive test
+ * files or execution results, and may not record them either.
+ */
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { toUSVString } from 'node:util'
+import { usageError, type Args } from './args'
+import { loadConfig } from './config'
+import { classifyPath } from './paths'
+import { openRun } from './run-context'
+import { isStage, type Stage } from './runs'
+import { getRun, Refused, stagesOf, transaction, type Db, type Run } from './state'
+
+/** Stages that work before the PR's tests are read. */
+export const BLIND_STAGES: readonly Stage[] = ['plan', 'explain']
+export const UNCHECKED_REASONS = ['limit', 'budget', 'blocked', 'headless'] as const
+export type Revision = 'head' | 'base' | 'mergeBase'
+
+const MAX_LINES = 80
+const MAX_OUTPUT = 4000
+const MAX_TEXT = 1000
+
+export type EvidenceInput =
+  | { kind: 'source'; stage: Stage; path: string; startLine: number; endLine: number; at: Revision; supports?: string }
+  | { kind: 'command'; stage: Stage; command: string; exitCode: number; output: string; environment: string; inputs: string[]; supports?: string }
+  | { kind: 'unchecked'; stage: Stage; what: string; reason: (typeof UNCHECKED_REASONS)[number]; required: boolean }
+
+export type EvidenceRecord =
+  | { kind: 'source'; path: string; startLine: number; endLine: number; at: Revision; rev: string; blob: string; excerpt: string; supports?: string }
+  | { kind: 'command'; command: string; exitCode: number; output: string; environment: string; head: string; inputs: Record<string, string | null>; supports?: string }
+  | { kind: 'unchecked'; what: string; reason: (typeof UNCHECKED_REASONS)[number]; required: boolean }
+
+export interface Evidence {
+  evidenceId: string
+  /** The run id that recorded it. */
+  run: string
+  stage: Stage
+  /** A test file, or an execution result: withheld from the blind stages. */
+  test: boolean
+  record: EvidenceRecord
+}
+
+export type Status = 'valid' | 'stale' | 'unconfirmed' | 'open'
+export type Listed = Evidence & { status: Status; reason?: string }
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+function text(value: unknown, field: string, max = MAX_TEXT): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${field} must be non-empty text`)
+  if (value.length > max) throw new Error(`${field} is longer than ${max} characters; record a shorter excerpt`)
+  // SQLite binds UTF-8 text, which would replace an unpaired surrogate.
+  if (value !== toUSVString(value)) throw new Error(`${field} must contain well-formed Unicode`)
+  return value
+}
+
+function filePath(value: unknown, field = 'path'): string {
+  if (typeof value !== 'string' || value.includes('\0') || value.split('/').some((part) => !part || part === '.' || part === '..')) {
+    throw new Error(`${field} must be a repository-relative file path`)
+  }
+  return text(value, field)
+}
+
+export function parseEvidence(input: unknown): EvidenceInput {
+  if (!isObject(input)) throw new Error('expected one evidence object')
+  const { kind, stage, ...rest } = input
+  if (typeof stage !== 'string' || !isStage(stage)) throw new Error('stage must name the stage recording this evidence')
+  const allow = (fields: string[]) => {
+    const extra = Object.keys(rest).find((key) => !fields.includes(key))
+    if (extra) throw new Error(`unknown ${String(kind)} evidence field: ${extra}`)
+  }
+  const supports = rest.supports === undefined ? {} : { supports: text(rest.supports, 'supports') }
+  switch (kind) {
+    case 'source': {
+      allow(['path', 'startLine', 'endLine', 'at', 'supports'])
+      const { startLine, endLine } = rest
+      if (typeof startLine !== 'number' || typeof endLine !== 'number' || !Number.isSafeInteger(startLine) ||
+          !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
+        throw new Error('line range must be positive integers with startLine <= endLine')
+      }
+      if (endLine - startLine + 1 > MAX_LINES) throw new Error(`record at most ${MAX_LINES} lines per item; cite the relevant range`)
+      const at = rest.at ?? 'head'
+      if (at !== 'head' && at !== 'base' && at !== 'mergeBase') throw new Error('at must be head, base or mergeBase')
+      return { kind, stage, path: filePath(rest.path), startLine, endLine, at, ...supports }
+    }
+    case 'command': {
+      allow(['command', 'exitCode', 'output', 'environment', 'inputs', 'supports'])
+      if (typeof rest.exitCode !== 'number' || !Number.isSafeInteger(rest.exitCode)) throw new Error('exitCode must be an integer')
+      const inputs = rest.inputs ?? []
+      if (!Array.isArray(inputs)) throw new Error('inputs must list the repository paths the result depends on')
+      return {
+        kind, stage, command: text(rest.command, 'command'), exitCode: rest.exitCode,
+        output: text(rest.output, 'output', MAX_OUTPUT), environment: text(rest.environment, 'environment'),
+        inputs: [...new Set(inputs.map((path) => filePath(path, 'inputs')))], ...supports,
+      }
+    }
+    case 'unchecked': {
+      allow(['what', 'reason', 'required'])
+      if (!UNCHECKED_REASONS.includes(rest.reason as (typeof UNCHECKED_REASONS)[number])) {
+        throw new Error(`reason must be one of ${UNCHECKED_REASONS.join(', ')}`)
+      }
+      if (rest.required !== undefined && typeof rest.required !== 'boolean') throw new Error('required must be a boolean')
+      return { kind, stage, what: text(rest.what, 'what'), reason: rest.reason as (typeof UNCHECKED_REASONS)[number], required: rest.required === true }
+    }
+    default:
+      throw new Error('kind must be source, command or unchecked')
+  }
+}
+
+/** What git can tell the ledger. Injected so the rules can be tested without a repository. */
+export interface Git {
+  blob(rev: string, path: string): string | null
+  show(rev: string, path: string): string
+}
+
+export function repoGit(root: string): Git {
+  const git = (args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 })
+  return {
+    blob(rev, path) {
+      try {
+        return git(['rev-parse', '--verify', '--quiet', `${rev}:${path}`]).trim() || null
+      } catch {
+        return null
+      }
+    },
+    show: (rev, path) => git(['show', `${rev}:${path}`]),
+  }
+}
+
+const revisionOf = (run: Run, at: Revision) => (at === 'head' ? run.head : at === 'base' ? run.base : run.mergeBase)
+
+/** Resolve an input into what the ledger stores, refusing what its stage may not record. */
+export function recordOf(run: Run, input: EvidenceInput, git: Git, isTest: (path: string) => boolean): { record: EvidenceRecord; test: boolean } {
+  const blind = BLIND_STAGES.includes(input.stage)
+  switch (input.kind) {
+    case 'source': {
+      const test = isTest(input.path)
+      if (test && blind) throw new Refused(`${input.stage} works before the PR's tests are read; it may not record test files`)
+      const rev = revisionOf(run, input.at)
+      const blob = git.blob(rev, input.path)
+      if (!blob) throw new Refused(`${input.path} does not exist at the run's ${input.at} (${rev.slice(0, 12)})`)
+      const lines = git.show(rev, input.path).split('\n')
+      if (lines.at(-1) === '') lines.pop()
+      if (input.endLine > lines.length) throw new Refused(`${input.path} has ${lines.length} lines at the run's ${input.at}`)
+      const excerpt = lines.slice(input.startLine - 1, input.endLine).join('\n')
+      const { kind, path, startLine, endLine, at, supports } = input
+      return { test, record: { kind, path, startLine, endLine, at, rev, blob, excerpt, ...(supports ? { supports } : {}) } }
+    }
+    case 'command': {
+      if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not run commands for evidence`)
+      const inputs = Object.fromEntries(input.inputs.map((path) => [path, git.blob(run.head, path)]))
+      const { kind, command, exitCode, output, environment, supports } = input
+      return { test: true, record: { kind, command, exitCode, output, environment, head: run.head, inputs, ...(supports ? { supports } : {}) } }
+    }
+    case 'unchecked': {
+      const { kind, what, reason, required } = input
+      return { test: !blind, record: { kind, what, reason, required } }
+    }
+  }
+}
+
+interface EvidenceRow { evidence_id: string; run_id: string; stage: Stage; test: number; record: string }
+
+export function evidenceOf(db: Db, run: number): Evidence[] {
+  const rows = db.prepare(
+    `SELECT e.evidence_id, r.id AS run_id, e.stage, e.test, e.record FROM evidence e JOIN runs r ON r.key = e.run
+     WHERE e.run = ? ORDER BY e.rowid`,
+  ).all(run) as unknown as EvidenceRow[]
+  return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) as EvidenceRecord }))
+}
+
+export function addEvidence(db: Db, repo: number, id: string, input: EvidenceInput, git: Git, isTest: (path: string) => boolean): Evidence {
+  return transaction(db, () => {
+    const run = getRun(db, repo, id)
+    if (!run || run.state !== 'active') throw new Refused(`run ${id} is ${run?.state ?? 'missing'}; evidence requires an active run`)
+    const stage = stagesOf(db, run.key).find((row) => row.stage === input.stage)
+    if (stage?.state !== 'running') throw new Refused(`${input.stage} is ${stage?.state ?? 'pending'}, not running; only a running stage records evidence`)
+    const { record, test } = recordOf(run, input, git, isTest)
+    const existing = evidenceOf(db, run.key)
+    // A retry returns the item already recorded.
+    const same = existing.find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record))
+    if (same) return same
+    const evidenceId = `E${existing.length + 1}`
+    db.prepare('INSERT INTO evidence (run, evidence_id, stage, kind, test, record, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(run.key, evidenceId, input.stage, record.kind, test ? 1 : 0, JSON.stringify(record), new Date().toISOString())
+    return { evidenceId, run: run.id, stage: input.stage, test, record }
+  })
+}
+
+/**
+ * Whether `item` may be shown to `stage` of `run`. The blind stages see only
+ * non-test source excerpts that blind stages recorded, in this run or its
+ * baseline. Unchecked items from a baseline describe another revision's scope.
+ */
+export function visibleTo(stage: Stage, run: Run, item: Evidence): boolean {
+  if (item.record.kind === 'unchecked' && item.run !== run.id) return false
+  if (!BLIND_STAGES.includes(stage)) return true
+  return !item.test && BLIND_STAGES.includes(item.stage)
+}
+
+/** Is the item still true for `run`? Compares content, not just revisions. */
+export function statusOf(run: Run, item: Evidence, git: Git, environment?: string): { status: Status; reason?: string } {
+  const { record } = item
+  if (record.kind === 'unchecked') return { status: 'open' }
+  if (record.kind === 'source') {
+    const rev = revisionOf(run, record.at)
+    if (rev === record.rev) return { status: 'valid' }
+    const blob = git.blob(rev, record.path)
+    return blob === record.blob ? { status: 'valid' }
+      : { status: 'stale', reason: `${record.path} ${blob ? 'changed' : 'is gone'} at this run's ${record.at}; read it again` }
+  }
+  if (item.run !== run.id) return { status: 'stale', reason: 'execution results are not reused across runs; run it again' }
+  const changed = Object.entries(record.inputs).filter(([path, blob]) => git.blob(run.head, path) !== blob).map(([path]) => path)
+  if (changed.length) return { status: 'stale', reason: `inputs changed: ${changed.join(', ')}` }
+  if (environment === undefined) {
+    return { status: 'unconfirmed', reason: 'same run and inputs; confirm the environment matches (--environment) or run it again before citing it as proof' }
+  }
+  return environment === record.environment ? { status: 'valid' } : { status: 'stale', reason: `recorded in a different environment: ${record.environment}` }
+}
+
+/** The ledger as `stage` of `run` may use it: this run's items and, for an incremental run, its baseline's. */
+export function listEvidence(db: Db, repo: number, run: Run, stage: Stage, git: Git, environment?: string): { items: Listed[]; withheld: number } {
+  const previous = run.incremental && run.previous ? getRun(db, repo, run.previous) : undefined
+  const all = [...(previous && previous.pr === run.pr ? evidenceOf(db, previous.key) : []), ...evidenceOf(db, run.key)]
+  const visible = all.filter((item) => visibleTo(stage, run, item))
+  const withheld = all.filter((item) => !visibleTo(stage, run, item) && !(item.record.kind === 'unchecked' && item.run !== run.id)).length
+  return { items: visible.map((item) => ({ ...item, ...statusOf(run, item, git, environment) })), withheld }
+}
+
+/** Work the run left unchecked, for the report. */
+export function uncheckedOf(db: Db, run: number): { stage: Stage; what: string; reason: (typeof UNCHECKED_REASONS)[number]; required: boolean }[] {
+  return evidenceOf(db, run).flatMap(({ stage, record }) =>
+    record.kind === 'unchecked' ? [{ stage, what: record.what, reason: record.reason, required: record.required }] : [])
+}
+
+function describe(item: Listed): string {
+  const { record } = item
+  const where = record.kind === 'source' ? `${record.path}:${record.startLine}-${record.endLine} at ${record.at}`
+    : record.kind === 'command' ? `\`${record.command}\` → exit ${record.exitCode}` : `not checked: ${record.what} (${record.reason})`
+  return `${item.evidenceId} ${item.run} ${item.stage} ${item.status}  ${where}${item.reason ? `  — ${item.reason}` : ''}`
+}
+
+export function main({ positionals, values }: Args): void {
+  const [action, id] = positionals
+  const stage = typeof values.stage === 'string' ? values.stage : undefined
+  const environment = typeof values.environment === 'string' ? values.environment : undefined
+  const add = action === 'add' && positionals.length === 2 && values.json && !stage && environment === undefined
+  const list = action === 'list' && positionals.length === 2 && stage !== undefined
+  if (!add && !list) usageError('usage: reviewkit evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json]')
+  if (list && !isStage(stage!)) usageError(`not a stage: ${stage}`)
+  let input: EvidenceInput | undefined
+  if (add) {
+    try {
+      input = parseEvidence(JSON.parse(readFileSync(0, 'utf8')))
+    } catch (error) {
+      usageError(`reviewkit evidence: ${(error as Error).message}`)
+    }
+  }
+  const { db, repo, run } = openRun(id)
+  try {
+    const git = repoGit(run.root)
+    if (add) {
+      const config = loadConfig(run.root)
+      console.log(JSON.stringify(addEvidence(db, repo, id, input!, git, (path) => classifyPath(path, config) === 'test')))
+      return
+    }
+    const result = listEvidence(db, repo, run, stage as Stage, git, environment)
+    if (values.json) console.log(JSON.stringify({ run: run.id, stage, ...result }, null, 2))
+    else {
+      console.log(result.items.length ? result.items.map(describe).join('\n') : 'no recorded evidence for this stage')
+      if (result.withheld) console.log(`(${result.withheld} item(s) withheld: ${stage} works before the PR's tests are read)`)
+    }
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error
+    console.error(`reviewkit evidence refused: ${error.message}`)
+    process.exitCode = 1
+  } finally {
+    db.close()
+  }
+}

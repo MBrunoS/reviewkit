@@ -307,6 +307,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     config: {
       schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
       subagents: settings.subagents, stages: settings.stages, models: settings.models,
+      budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits: settings.budget.limits, headless: settings.budget.headless },
     },
   }
   const startWorkspace = () => {

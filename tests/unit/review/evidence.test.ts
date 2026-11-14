@@ -1,0 +1,133 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { addEvidence, listEvidence, parseEvidence, repoGit, uncheckedOf, type EvidenceInput } from '../../../scripts/review/evidence'
+import { classifyPath } from '../../../scripts/review/paths'
+import type { Stage } from '../../../scripts/review/runs'
+import { ensureRepo, openDb, Refused, stageStep, startRun, type Db, type Run, type StartRun } from '../../../scripts/review/state'
+
+let dir: string
+let db: Db
+let repo: number
+const isTest = (path: string) => classifyPath(path) === 'test'
+
+const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
+function commit(files: Record<string, string>): string {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(dir, path, '..'), { recursive: true })
+    writeFileSync(join(dir, path), text)
+  }
+  git('add', '-A')
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'c')
+  return git('rev-parse', 'HEAD')
+}
+
+let base: string
+let head: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'reviewkit-evidence-'))
+  git('init', '-q')
+  base = commit({ 'src/task.ts': 'export function save(task) {\n  return db.insert(task)\n}\n', 'src/other.ts': 'export const other = 1\n' })
+  head = commit({ 'src/task.ts': 'export function save(task) {\n  return db.upsert(task)\n}\n', 'tests/task.test.ts': 'it("saves", () => {})\n' })
+  db = openDb(join(dir, 'state.db'))
+  repo = ensureRepo(db, 'example.com/o/r')
+})
+afterEach(() => {
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const start = (over: Partial<StartRun> = {}): Run => {
+  const result = startRun(db, { repo, pr: 42, root: dir, base, mergeBase: base, head, level: 'standard', incremental: false, previous: null, skip: {}, ...over })
+  if (!('started' in result)) throw new Error('expected a new run')
+  return result.started
+}
+const begin = (run: Run, ...stages: Stage[]) => stages.forEach((stage) => stageStep(db, run.key, 'begin', stage))
+const add = (run: Run, input: Record<string, unknown>) => addEvidence(db, repo, run.id, parseEvidence(input) as EvidenceInput, repoGit(dir), isTest)
+const source = { kind: 'source', path: 'src/task.ts', startLine: 2, endLine: 2 }
+const command = { kind: 'command', command: 'pnpm vitest run tests/task.test.ts', exitCode: 1, output: 'FAIL saves', environment: 'node 22, sqlite', inputs: ['src/task.ts', 'tests/task.test.ts'] }
+
+describe('the evidence ledger', () => {
+  it('reads the excerpt itself at the recorded revision and returns the same item on retry', () => {
+    const run = start()
+    begin(run, 'explain')
+    const item = add(run, { ...source, stage: 'explain', supports: 'save now upserts' })
+    expect(item).toMatchObject({ evidenceId: 'E1', run: run.id, stage: 'explain', test: false })
+    expect(item.record).toMatchObject({ kind: 'source', rev: head, excerpt: '  return db.upsert(task)', supports: 'save now upserts' })
+    expect(add(run, { ...source, stage: 'explain', supports: 'save now upserts' })).toEqual(item)
+    expect(add(run, { ...source, stage: 'explain', at: 'base' }).record).toMatchObject({ rev: base, excerpt: '  return db.insert(task)' })
+  })
+
+  it('refuses evidence from a stage that is not running, and ranges the file does not have', () => {
+    const run = start()
+    expect(() => add(run, { ...source, stage: 'plan' })).toThrow(Refused)
+    begin(run, 'plan')
+    expect(() => add(run, { ...source, stage: 'plan', endLine: 9 })).toThrow(/has 3 lines/)
+    expect(() => add(run, { ...source, stage: 'plan', path: 'src/missing.ts' })).toThrow(/does not exist/)
+  })
+
+  it('keeps tests and execution results away from the blind stages, both ways', () => {
+    const run = start()
+    begin(run, 'plan', 'explain')
+    expect(() => add(run, { ...source, stage: 'plan', path: 'tests/task.test.ts', startLine: 1, endLine: 1 })).toThrow(/may not record test files/)
+    expect(() => add(run, { ...command, stage: 'explain' })).toThrow(/does not run commands/)
+    add(run, { ...source, stage: 'plan' })
+    stageStep(db, run.key, 'done', 'plan')
+    begin(run, 'audit')
+    add(run, { ...source, stage: 'audit', path: 'tests/task.test.ts', startLine: 1, endLine: 1 })
+    add(run, { ...command, stage: 'audit' })
+    add(run, { kind: 'unchecked', stage: 'audit', what: 'retry after a lost response', reason: 'limit' })
+    // Audit sees everything, plan only what a blind stage wrote.
+    expect(listEvidence(db, repo, run, 'audit', repoGit(dir)).items.map((item) => item.evidenceId)).toEqual(['E1', 'E2', 'E3', 'E4'])
+    const blind = listEvidence(db, repo, run, 'explain', repoGit(dir))
+    expect(blind.items.map((item) => item.evidenceId)).toEqual(['E1'])
+    expect(blind.withheld).toBe(3)
+  })
+
+  it('reuses an execution result only in its own run, with unchanged inputs, in a confirmed environment', () => {
+    const run = start()
+    begin(run, 'plan')
+    stageStep(db, run.key, 'done', 'plan')
+    begin(run, 'audit')
+    add(run, { ...command, stage: 'audit' })
+    const status = (environment?: string) => listEvidence(db, repo, run, 'report', repoGit(dir), environment).items[0]
+    expect(status()).toMatchObject({ status: 'unconfirmed' })
+    expect(status('node 22, sqlite')).toMatchObject({ status: 'valid' })
+    expect(status('node 24, postgres')).toMatchObject({ status: 'stale', reason: expect.stringMatching(/different environment/) })
+  })
+
+  it("revalidates a baseline's evidence by content: unchanged files stay valid, changed ones and executions go stale", () => {
+    const first = start()
+    begin(first, 'plan', 'explain')
+    add(first, { ...source, stage: 'plan' })
+    add(first, { kind: 'source', stage: 'explain', path: 'src/other.ts', startLine: 1, endLine: 1 })
+    stageStep(db, first.key, 'done', 'plan')
+    begin(first, 'audit')
+    add(first, { ...command, stage: 'audit' })
+    add(first, { kind: 'unchecked', stage: 'audit', what: 'concurrent saves', reason: 'budget' })
+
+    const next = commit({ 'src/task.ts': 'export function save(task) {\n  return db.upsert(task, { retry: true })\n}\n' })
+    const second = start({ base: head, head: next, incremental: true, previous: first.id })
+    const items = listEvidence(db, repo, second, 'audit', repoGit(dir)).items
+    expect(items.map((item) => [item.evidenceId, item.run, item.status])).toEqual([
+      ['E1', first.id, 'stale'], ['E2', first.id, 'valid'], ['E3', first.id, 'stale'],
+    ])
+    expect(items[2].reason).toMatch(/not reused across runs/)
+    // A baseline's unchecked items describe another revision; they are not this run's gaps.
+    expect(uncheckedOf(db, second.key)).toEqual([])
+    expect(listEvidence(db, repo, second, 'plan', repoGit(dir)).items.map((item) => item.evidenceId)).toEqual(['E1', 'E2'])
+  })
+
+  it('validates input shapes before touching the database', () => {
+    expect(() => parseEvidence({ ...source })).toThrow(/stage/)
+    expect(() => parseEvidence({ ...source, stage: 'plan', startLine: 3, endLine: 2 })).toThrow(/line range/)
+    expect(() => parseEvidence({ ...source, stage: 'plan', startLine: 1, endLine: 200 })).toThrow(/at most 80 lines/)
+    expect(() => parseEvidence({ ...source, stage: 'plan', path: '../x' })).toThrow(/repository-relative/)
+    expect(() => parseEvidence({ ...source, stage: 'plan', at: 'tip' })).toThrow(/head, base or mergeBase/)
+    expect(() => parseEvidence({ ...command, stage: 'audit', environment: '' })).toThrow(/environment/)
+    expect(() => parseEvidence({ ...command, stage: 'audit', output: 'x'.repeat(5000) })).toThrow(/shorter excerpt/)
+    expect(() => parseEvidence({ kind: 'unchecked', stage: 'audit', what: 'x', reason: 'tired' })).toThrow(/reason/)
+    expect(() => parseEvidence({ ...source, stage: 'plan', excerpt: 'trust me' })).toThrow(/unknown source evidence field: excerpt/)
+  })
+})

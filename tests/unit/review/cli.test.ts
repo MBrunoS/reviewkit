@@ -963,6 +963,8 @@ describe('a run, through the CLI', () => {
 
     const { db } = openState()
     db.exec(`
+      DROP TABLE evidence;
+      DROP TABLE run_budgets;
       DROP TABLE usage_collections;
       ALTER TABLE runs DROP COLUMN config_json;
       DROP TABLE review_records;
@@ -1191,7 +1193,7 @@ describe('structured reports', () => {
     step('check-review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
-      specVersion: '0.3', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      specVersion: '0.4', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
       verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
       findings: [
         { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
@@ -1393,7 +1395,7 @@ esac`)
     }))
     step('report', r.id)
     const legacy = JSON.stringify({
-      ...JSON.parse(artifact(r.id, 'review.json')), specVersion: '0.1', verification: undefined,
+      ...JSON.parse(artifact(r.id, 'review.json')), specVersion: '0.1', verification: undefined, coverage: undefined,
     })
     write(r.id, 'review.json', legacy)
     expect(JSON.parse(legacy)).toMatchObject({
@@ -2022,4 +2024,64 @@ it('uses valid legacy settings and routes empty nearby leads inline', () => {
   expect(nearby().instructions.join(' ')).toContain('found no nearby leads')
   write(r.id, 'explain.md', '## Nearby leads\n- src/caller.ts:42: retry can duplicate a save')
   expect(nearby().execution.mode).toBe('subagent')
+})
+
+describe('evidence and budgets, through the bundle', () => {
+  it('records evidence, withholds it from the planner, and carries unchecked work into the report', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, head })
+    intent(r.id)
+    const evidence = (data: unknown) => invoke(['evidence', 'add', r.id, '--json'], JSON.stringify(data))
+    const list = (stage: string) => JSON.parse(run('evidence', 'list', r.id, '--stage', stage, '--json').stdout)
+
+    expect(evidence({ kind: 'source', stage: 'plan', path: finding.path, startLine: 12, endLine: 12 }).stderr).toContain('plan is pending, not running')
+    step('stage', 'begin', r.id, 'plan')
+    const added = evidence({ kind: 'source', stage: 'plan', path: finding.path, startLine: 12, endLine: 12, supports: 'save is unguarded' })
+    expect(added.status, added.stderr).toBe(0)
+    expect(JSON.parse(added.stdout).record.excerpt).toBe('  return  save(task)')
+    expect(evidence({ kind: 'command', stage: 'plan', command: 'pnpm test', exitCode: 0, output: 'ok', environment: 'local' }).status).toBe(1)
+    write(r.id, 'plan.md')
+    step('stage', 'done', r.id, 'plan')
+    step('stage', 'skip', r.id, 'explain', 'execute', 'nearby', 'handoff', '--reason', 'test')
+    step('stage', 'begin', r.id, 'audit')
+    expect(evidence({ kind: 'command', stage: 'audit', command: 'pnpm vitest run', exitCode: 1, output: 'FAIL', environment: 'node 22' }).status).toBe(0)
+    expect(evidence({ kind: 'unchecked', stage: 'audit', what: 'retry after a lost response', reason: 'limit' }).status).toBe(0)
+    expect(evidence({ kind: 'unchecked', stage: 'audit', what: 'the migration rollback', reason: 'blocked', required: true }).status).toBe(0)
+    expect(list('audit').items.map((item: { evidenceId: string; status: string }) => `${item.evidenceId} ${item.status}`))
+      .toEqual(['E1 valid', 'E2 unconfirmed', 'E3 open', 'E4 open'])
+    expect(list('plan')).toMatchObject({ items: [{ evidenceId: 'E1' }], withheld: 3 })
+    expect(run('evidence', 'list', r.id, '--stage', 'audit').stdout).toContain('E1 7-1 plan valid  src/task.ts:12-12 at head')
+
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
+    expect(run('report', r.id).status).toBe(0)
+    const review = JSON.parse(artifact(r.id, 'review.json'))
+    expect(review.specVersion).toBe('0.4')
+    expect(review.coverage).toEqual({
+      complete: false,
+      unchecked: [
+        { stage: 'audit', what: 'retry after a lost response', reason: 'limit', required: false },
+        { stage: 'audit', what: 'the migration rollback', reason: 'blocked', required: true },
+      ],
+    })
+    const report = artifact(r.id, 'report.md')
+    expect(report).toContain('Incomplete: required work was not done (the migration rollback)')
+    expect(report).toContain('Not checked: retry after a lost response (audit, limit); the migration rollback (audit, blocked)')
+    step('check-review', r.id)
+    step('check-report', r.id)
+  })
+
+  it('raises the budget, then stops optional work at the reviewer’s request without touching required stages', () => {
+    const r = seed()
+    expect(run('budget', r.id).stdout).toMatch(/has no token budget/)
+    expect(JSON.parse(run('next', r.id, '--json').stdout).budget).toBeUndefined()
+    expect(run('budget', r.id, '--continue', 'lots').status).toBe(2)
+    const raised = JSON.parse(run('budget', r.id, '--continue', '2_000_000', '--json').stdout)
+    expect(raised).toMatchObject({ tokens: 2_000_000, state: 'unmeasured', decisionRequired: false })
+    expect(JSON.parse(run('next', r.id, '--json').stdout)).toMatchObject({ ready: ['plan', 'explain'], budget: { state: 'unmeasured' } })
+    const finished = JSON.parse(run('budget', r.id, '--finish', '--json').stdout)
+    expect(finished).toMatchObject({ decision: 'finish', optionalPending: [] })
+    const stages = JSON.parse(run('status', r.id, '--json').stdout).runs[0].stages
+    expect(stages.filter((s: { state: string }) => s.state === 'skipped').map((s: { stage: string }) => s.stage)).toEqual(['execute', 'nearby'])
+    expect(stages.find((s: { stage: string }) => s.stage === 'audit').state).toBe('pending')
+  })
 })

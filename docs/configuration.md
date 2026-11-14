@@ -4,7 +4,7 @@
 
 | Layer | File | Decides | Written by |
 | --- | --- | --- | --- |
-| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagent use, models per host, and review retention | Plugin setup or Manual installation creates it. You can edit it. |
+| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagent use, models per host, review budgets, and review retention | Plugin setup or Manual installation creates it. You can edit it. |
 | Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `review init`, then whoever maintains it |
 | Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `review init`, then whoever maintains it |
 
@@ -53,6 +53,29 @@ reviewkit cleanup --retention --dry-run
 ```
 
 Interactive and headless starts apply the limits. Run `reviewkit cleanup --retention` to apply them immediately to the current repository.
+
+### Review budgets
+
+`budget` bounds optional work. A review settles its budget when it starts, so changing settings mid-review doesn't change a running review. See [Budgets and evidence reuse](budgets.md) for how the checks work and what they can't promise.
+
+```json
+{ "budget": { "tokens": { "deep": 2000000 }, "limits": { "additionalFiles": 5, "leads": 2, "probes": 6, "checks": 8 }, "headless": "skip-optional" } }
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `budget.tokens.quick`, `.standard`, `.deep` | unset | Soft input-token budget for a review at that level. Unset: no token budget, and no usage is measured mid-review |
+| `budget.limits.additionalFiles` | 5 | Non-test files plan and explain may open beyond the diff and listed callers |
+| `budget.limits.leads` | 2 | Nearby leads investigated at the merge base |
+| `budget.limits.probes` | 6 | Cases execute probes on the local app |
+| `budget.limits.checks` | 8 | Checks the hand-off prepares |
+| `budget.headless` | `skip-optional` | What a headless review does once its token budget is spent: `skip-optional` skips nearby and execute, `continue` keeps going and records the overrun |
+
+Limits can be `0`, which means no optional work of that kind. Set a token budget to `null` in a settings patch to clear it. Token budgets are off by default: measure with `reviewkit compare` before picking one.
+
+```bash
+printf '%s' '{"budget":{"tokens":{"standard":800000,"deep":2000000}}}' | reviewkit settings set --json
+```
 
 ## Project notes (`project.md`)
 
