@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assess, budgetNote, checkpoint, continueBudget, finishBudget, type Measure } from '../../../scripts/review/budget'
+import { uncheckedOf } from '../../../scripts/review/evidence'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, Refused, stagesOf, stageStep, startRun, type Db, type Run, type RunConfig, type StartRun } from '../../../scripts/review/state'
 
@@ -81,6 +82,13 @@ describe('budget checkpoints', () => {
     expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'review budget spent (~2k of 1k input tokens)' })
     expect(state(run, 'nearby')?.state).toBe('skipped')
     expect(state(run, 'report')?.state).toBe('pending')
+    // The structured export must say which investigation the budget curtailed, not only the Markdown.
+    expect(uncheckedOf(db, run.key)).toEqual([
+      { stage: 'execute', what: 'no high-risk case was probed on the running app: review budget spent (~2k of 1k input tokens)', reason: 'budget', required: false },
+      { stage: 'nearby', what: 'nearby leads were not investigated: review budget spent (~2k of 1k input tokens)', reason: 'budget', required: false },
+    ])
+    checkpoint(db, run, used(1600))
+    expect(uncheckedOf(db, run.key)).toHaveLength(2)
     expect(budgetNote(db, run)).toMatch(/^Review budget: ~2k of 1k input tokens \(soft limit, checked between stages\); optional work stopped$/)
   })
 
@@ -108,6 +116,26 @@ describe('budget checkpoints', () => {
     expect(finishBudget(db, run, 3100)).toMatchObject({ decision: 'finish', decisionRequired: false, optionalPending: [] })
     expect(state(run, 'nearby')).toMatchObject({ state: 'skipped', reason: 'reviewer finished at the review budget (~3k of 3k input tokens)' })
     expect(checkpoint(db, run, used(3200)).decisionRequired).toBe(false)
+  })
+
+  it('records the stages a reviewer stops as unchecked work too', () => {
+    const run = start()
+    throughAudit(run)
+    finishBudget(db, run, null)
+    expect(uncheckedOf(db, run.key).map(({ stage, reason }) => `${stage} ${reason}`)).toEqual(['execute budget', 'nearby budget'])
+  })
+
+  it('keeps a budget raised while the checkpoint was scanning logs', () => {
+    const run = start()
+    throughAudit(run)
+    // Another session runs `budget --continue` while this checkpoint reads the logs.
+    const racing: Measure = (_db, current) => {
+      continueBudget(db, current, 5000, 1200)
+      return { used: 1200, gaps: [] }
+    }
+    expect(checkpoint(db, run, racing)).toMatchObject({ tokens: 5000, state: 'within', decisionRequired: false })
+    expect(checkpoint(db, run, used(1300))).toMatchObject({ tokens: 5000, state: 'within' })
+    expect(state(run, 'execute')?.state).toBe('pending')
   })
 
   it('never skips a stage that has already begun', () => {

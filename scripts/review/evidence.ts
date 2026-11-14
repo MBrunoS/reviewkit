@@ -10,18 +10,25 @@
  *   CLI reads the excerpt itself with `git show` and keeps the file's blob hash,
  *   so an item is valid exactly while that file is unchanged at that revision.
  * - `command`: a command, its exit code, a short output excerpt, the
- *   environment it ran in, and the blob hashes of the files it depends on. A
- *   matching head alone doesn't make a result reproducible: it is reused only
- *   within its own run, with unchanged inputs, in the same environment.
+ *   environment it ran in, the directory it ran in, and the content hashes of
+ *   the files it depends on, read from that directory. A matching head alone
+ *   doesn't make a result reproducible: the command may have run in a local
+ *   app checkout or a revert worktree whose files differ from the head. It is
+ *   valid only within its own run, while those files are unchanged in that
+ *   directory, in a confirmed environment. Without a directory it is never
+ *   more than unconfirmed.
  * - `unchecked`: work a limit, the budget or a blocker stopped. The report
- *   lists these as "Not checked".
+ *   lists these as "Not checked" until a later attempt resolves them with
+ *   newer evidence (`evidence resolve`).
  *
  * Reading restrictions are enforced here, not in each coordinator: plan and
  * explain run before anyone reads the PR's tests, so they never receive test
  * files or execution results, and may not record them either.
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
 import { loadConfig } from './config'
@@ -41,13 +48,26 @@ const MAX_TEXT = 1000
 
 export type EvidenceInput =
   | { kind: 'source'; stage: Stage; path: string; startLine: number; endLine: number; at: Revision; supports?: string }
-  | { kind: 'command'; stage: Stage; command: string; exitCode: number; output: string; environment: string; inputs: string[]; supports?: string }
+  | { kind: 'command'; stage: Stage; command: string; exitCode: number; output: string; environment: string; cwd?: string; inputs: string[]; supports?: string }
   | { kind: 'unchecked'; stage: Stage; what: string; reason: (typeof UNCHECKED_REASONS)[number]; required: boolean }
+
+export type UncheckedReason = (typeof UNCHECKED_REASONS)[number]
 
 export type EvidenceRecord =
   | { kind: 'source'; path: string; startLine: number; endLine: number; at: Revision; rev: string; blob: string; excerpt: string; supports?: string }
-  | { kind: 'command'; command: string; exitCode: number; output: string; environment: string; head: string; inputs: Record<string, string | null>; supports?: string }
-  | { kind: 'unchecked'; what: string; reason: (typeof UNCHECKED_REASONS)[number]; required: boolean }
+  | {
+    kind: 'command'; command: string; exitCode: number; output: string; environment: string; head: string
+    /** The absolute directory the command ran in; null when the recorder didn't say. */
+    cwd: string | null
+    /** Content hashes of the inputs in `cwd` when recorded; null for a file that was missing. */
+    inputs: Record<string, string | null>
+    supports?: string
+  }
+  | {
+    kind: 'unchecked'; what: string; reason: UncheckedReason; required: boolean
+    /** Set when a later attempt supplied the missing evidence. */
+    resolved?: { stage: Stage; by: string; at: string }
+  }
 
 export interface Evidence {
   evidenceId: string
@@ -59,7 +79,7 @@ export interface Evidence {
   record: EvidenceRecord
 }
 
-export type Status = 'valid' | 'stale' | 'unconfirmed' | 'open'
+export type Status = 'valid' | 'stale' | 'unconfirmed' | 'open' | 'resolved'
 export type Listed = Evidence & { status: Status; reason?: string }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -103,13 +123,15 @@ export function parseEvidence(input: unknown): EvidenceInput {
       return { kind, stage, path: filePath(rest.path), startLine, endLine, at, ...supports }
     }
     case 'command': {
-      allow(['command', 'exitCode', 'output', 'environment', 'inputs', 'supports'])
+      allow(['command', 'exitCode', 'output', 'environment', 'cwd', 'inputs', 'supports'])
       if (typeof rest.exitCode !== 'number' || !Number.isSafeInteger(rest.exitCode)) throw new Error('exitCode must be an integer')
       const inputs = rest.inputs ?? []
-      if (!Array.isArray(inputs)) throw new Error('inputs must list the repository paths the result depends on')
+      if (!Array.isArray(inputs)) throw new Error('inputs must list the paths, relative to cwd, the result depends on')
+      if (rest.cwd !== undefined && (typeof rest.cwd !== 'string' || !isAbsolute(rest.cwd))) throw new Error('cwd must be the absolute directory the command ran in')
       return {
         kind, stage, command: text(rest.command, 'command'), exitCode: rest.exitCode,
         output: text(rest.output, 'output', MAX_OUTPUT), environment: text(rest.environment, 'environment'),
+        ...(rest.cwd === undefined ? {} : { cwd: text(rest.cwd, 'cwd') }),
         inputs: [...new Set(inputs.map((path) => filePath(path, 'inputs')))], ...supports,
       }
     }
@@ -130,6 +152,8 @@ export function parseEvidence(input: unknown): EvidenceInput {
 export interface Git {
   blob(rev: string, path: string): string | null
   show(rev: string, path: string): string
+  /** The content hash of a file on disk, or null when it isn't a readable file. */
+  hashFile(path: string): string | null
 }
 
 export function repoGit(root: string): Git {
@@ -143,6 +167,15 @@ export function repoGit(root: string): Git {
       }
     },
     show: (rev, path) => git(['show', `${rev}:${path}`]),
+    hashFile,
+  }
+}
+
+export function hashFile(path: string): string | null {
+  try {
+    return statSync(path).isFile() ? createHash('sha256').update(readFileSync(path)).digest('hex') : null
+  } catch {
+    return null
   }
 }
 
@@ -167,9 +200,13 @@ export function recordOf(run: Run, input: EvidenceInput, git: Git, isTest: (path
     }
     case 'command': {
       if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not run commands for evidence`)
-      const inputs = Object.fromEntries(input.inputs.map((path) => [path, git.blob(run.head, path)]))
+      // Hash the files where the command ran, not at the head: a probe or a
+      // revert check runs against a working tree that can differ from it.
+      const cwd = input.cwd ?? null
+      if (cwd !== null && !existsSync(cwd)) throw new Refused(`cwd ${cwd} does not exist; record where the command ran`)
+      const inputs = Object.fromEntries(input.inputs.map((path) => [path, cwd === null ? null : git.hashFile(join(cwd, path))]))
       const { kind, command, exitCode, output, environment, supports } = input
-      return { test: true, record: { kind, command, exitCode, output, environment, head: run.head, inputs, ...(supports ? { supports } : {}) } }
+      return { test: true, record: { kind, command, exitCode, output, environment, head: run.head, cwd, inputs, ...(supports ? { supports } : {}) } }
     }
     case 'unchecked': {
       const { kind, what, reason, required } = input
@@ -199,9 +236,7 @@ export function addEvidence(db: Db, repo: number, id: string, input: EvidenceInp
     // A retry returns the item already recorded.
     const same = existing.find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record))
     if (same) return same
-    const evidenceId = `E${existing.length + 1}`
-    db.prepare('INSERT INTO evidence (run, evidence_id, stage, kind, test, record, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(run.key, evidenceId, input.stage, record.kind, test ? 1 : 0, JSON.stringify(record), new Date().toISOString())
+    const evidenceId = insert(db, run.key, input.stage, record, test, existing)
     return { evidenceId, run: run.id, stage: input.stage, test, record }
   })
 }
@@ -220,7 +255,9 @@ export function visibleTo(stage: Stage, run: Run, item: Evidence): boolean {
 /** Is the item still true for `run`? Compares content, not just revisions. */
 export function statusOf(run: Run, item: Evidence, git: Git, environment?: string): { status: Status; reason?: string } {
   const { record } = item
-  if (record.kind === 'unchecked') return { status: 'open' }
+  if (record.kind === 'unchecked') {
+    return record.resolved ? { status: 'resolved', reason: `resolved by ${record.resolved.by} in ${record.resolved.stage}` } : { status: 'open' }
+  }
   if (record.kind === 'source') {
     const rev = revisionOf(run, record.at)
     if (rev === record.rev) return { status: 'valid' }
@@ -229,8 +266,14 @@ export function statusOf(run: Run, item: Evidence, git: Git, environment?: strin
       : { status: 'stale', reason: `${record.path} ${blob ? 'changed' : 'is gone'} at this run's ${record.at}; read it again` }
   }
   if (item.run !== run.id) return { status: 'stale', reason: 'execution results are not reused across runs; run it again' }
-  const changed = Object.entries(record.inputs).filter(([path, blob]) => git.blob(run.head, path) !== blob).map(([path]) => path)
-  if (changed.length) return { status: 'stale', reason: `inputs changed: ${changed.join(', ')}` }
+  if (record.cwd === null) {
+    return { status: 'unconfirmed', reason: 'no execution directory was recorded, so its inputs cannot be checked; run it again before citing it as proof' }
+  }
+  if (!existsSync(record.cwd)) {
+    return { status: 'unconfirmed', reason: `its execution directory ${record.cwd} is gone, so its inputs cannot be checked; run it again before citing it as proof` }
+  }
+  const changed = Object.entries(record.inputs).filter(([path, hash]) => git.hashFile(join(record.cwd!, path)) !== hash).map(([path]) => path)
+  if (changed.length) return { status: 'stale', reason: `inputs changed in ${record.cwd}: ${changed.join(', ')}` }
   if (environment === undefined) {
     return { status: 'unconfirmed', reason: 'same run and inputs; confirm the environment matches (--environment) or run it again before citing it as proof' }
   }
@@ -246,27 +289,74 @@ export function listEvidence(db: Db, repo: number, run: Run, stage: Stage, git: 
   return { items: visible.map((item) => ({ ...item, ...statusOf(run, item, git, environment) })), withheld }
 }
 
-/** Work the run left unchecked, for the report. */
-export function uncheckedOf(db: Db, run: number): { stage: Stage; what: string; reason: (typeof UNCHECKED_REASONS)[number]; required: boolean }[] {
+function insert(db: Db, run: number, stage: Stage, record: EvidenceRecord, test: boolean, existing = evidenceOf(db, run)): string {
+  const evidenceId = `E${existing.length + 1}`
+  db.prepare('INSERT INTO evidence (run, evidence_id, stage, kind, test, record, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(run, evidenceId, stage, record.kind, test ? 1 : 0, JSON.stringify(record), new Date().toISOString())
+  return evidenceId
+}
+
+/** Record unchecked work on the CLI's own behalf, such as a stage the budget skipped. Idempotent. */
+export function recordUnchecked(db: Db, run: number, stage: Stage, what: string, reason: UncheckedReason, required = false): void {
+  transaction(db, () => {
+    const existing = evidenceOf(db, run)
+    if (existing.some((item) => item.stage === stage && item.record.kind === 'unchecked' && item.record.what === what && !item.record.resolved)) return
+    insert(db, run, stage, { kind: 'unchecked', what, reason, required }, !BLIND_STAGES.includes(stage), existing)
+  })
+}
+
+const sequence = (evidenceId: string) => Number(evidenceId.slice(1))
+
+/**
+ * Close an unchecked item with newer evidence from this run: a retried stage
+ * or a later one did the work. The evidence must postdate the item, so an
+ * excerpt recorded before the gap can't paper over it, and the resolving
+ * stage must be allowed to see both.
+ */
+export function resolveUnchecked(db: Db, repo: number, id: string, target: string, stage: Stage, by: string): Evidence {
+  return transaction(db, () => {
+    const run = getRun(db, repo, id)
+    if (!run || run.state !== 'active') throw new Refused(`run ${id} is ${run?.state ?? 'missing'}; evidence requires an active run`)
+    if (stagesOf(db, run.key).find((row) => row.stage === stage)?.state !== 'running') throw new Refused(`${stage} is not running; only a running stage resolves unchecked work`)
+    const items = evidenceOf(db, run.key)
+    const item = items.find((e) => e.evidenceId === target)
+    const proof = items.find((e) => e.evidenceId === by)
+    if (item?.record.kind !== 'unchecked') throw new Refused(`${target} is not unchecked work in run ${id}`)
+    if (item.record.resolved) throw new Refused(`${target} was already resolved by ${item.record.resolved.by}`)
+    if (!proof || proof.record.kind === 'unchecked') throw new Refused(`${by} is not source or command evidence in run ${id}`)
+    if (sequence(by) <= sequence(target)) throw new Refused(`${by} was recorded before ${target}; record the evidence the new attempt produced`)
+    if (!visibleTo(stage, run, item) || !visibleTo(stage, run, proof)) throw new Refused(`${stage} works before the PR's tests are read; it can't resolve with test or execution evidence`)
+    const record = { ...item.record, resolved: { stage, by, at: new Date().toISOString() } }
+    db.prepare('UPDATE evidence SET record = ? WHERE run = ? AND evidence_id = ?').run(JSON.stringify(record), run.key, target)
+    return { ...item, record }
+  })
+}
+
+/** Work the run left unchecked and nothing later resolved, for the report. */
+export function uncheckedOf(db: Db, run: number): { stage: Stage; what: string; reason: UncheckedReason; required: boolean }[] {
   return evidenceOf(db, run).flatMap(({ stage, record }) =>
-    record.kind === 'unchecked' ? [{ stage, what: record.what, reason: record.reason, required: record.required }] : [])
+    record.kind === 'unchecked' && !record.resolved ? [{ stage, what: record.what, reason: record.reason, required: record.required }] : [])
 }
 
 function describe(item: Listed): string {
   const { record } = item
   const where = record.kind === 'source' ? `${record.path}:${record.startLine}-${record.endLine} at ${record.at}`
-    : record.kind === 'command' ? `\`${record.command}\` → exit ${record.exitCode}` : `not checked: ${record.what} (${record.reason})`
+    : record.kind === 'command' ? `\`${record.command}\` → exit ${record.exitCode}${record.cwd ? ` in ${record.cwd}` : ''}` : `not checked: ${record.what} (${record.reason})`
   return `${item.evidenceId} ${item.run} ${item.stage} ${item.status}  ${where}${item.reason ? `  — ${item.reason}` : ''}`
 }
 
+export const USAGE = 'evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id>'
+
 export function main({ positionals, values }: Args): void {
-  const [action, id] = positionals
+  const [action, id, target] = positionals
   const stage = typeof values.stage === 'string' ? values.stage : undefined
   const environment = typeof values.environment === 'string' ? values.environment : undefined
-  const add = action === 'add' && positionals.length === 2 && values.json && !stage && environment === undefined
-  const list = action === 'list' && positionals.length === 2 && stage !== undefined
-  if (!add && !list) usageError('usage: reviewkit evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json]')
-  if (list && !isStage(stage!)) usageError(`not a stage: ${stage}`)
+  const by = typeof values.by === 'string' ? values.by : undefined
+  const add = action === 'add' && positionals.length === 2 && values.json && !stage && environment === undefined && by === undefined
+  const list = action === 'list' && positionals.length === 2 && stage !== undefined && by === undefined
+  const resolve = action === 'resolve' && positionals.length === 3 && stage !== undefined && by !== undefined && !values.json && environment === undefined
+  if (!add && !list && !resolve) usageError(`usage: reviewkit ${USAGE}`)
+  if (stage !== undefined && !isStage(stage)) usageError(`not a stage: ${stage}`)
   let input: EvidenceInput | undefined
   if (add) {
     try {
@@ -281,6 +371,10 @@ export function main({ positionals, values }: Args): void {
     if (add) {
       const config = loadConfig(run.root)
       console.log(JSON.stringify(addEvidence(db, repo, id, input!, git, (path) => classifyPath(path, config) === 'test')))
+      return
+    }
+    if (resolve) {
+      console.log(JSON.stringify(resolveUnchecked(db, repo, id, target, stage as Stage, by!)))
       return
     }
     const result = listEvidence(db, repo, run, stage as Stage, git, environment)

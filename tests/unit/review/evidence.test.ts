@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addEvidence, listEvidence, parseEvidence, repoGit, uncheckedOf, type EvidenceInput } from '../../../scripts/review/evidence'
+import { addEvidence, listEvidence, parseEvidence, recordUnchecked, repoGit, resolveUnchecked, uncheckedOf, type EvidenceInput } from '../../../scripts/review/evidence'
 import { classifyPath } from '../../../scripts/review/paths'
 import type { Stage } from '../../../scripts/review/runs'
 import { ensureRepo, openDb, Refused, stageStep, startRun, type Db, type Run, type StartRun } from '../../../scripts/review/state'
@@ -46,7 +46,7 @@ const start = (over: Partial<StartRun> = {}): Run => {
 const begin = (run: Run, ...stages: Stage[]) => stages.forEach((stage) => stageStep(db, run.key, 'begin', stage))
 const add = (run: Run, input: Record<string, unknown>) => addEvidence(db, repo, run.id, parseEvidence(input) as EvidenceInput, repoGit(dir), isTest)
 const source = { kind: 'source', path: 'src/task.ts', startLine: 2, endLine: 2 }
-const command = { kind: 'command', command: 'pnpm vitest run tests/task.test.ts', exitCode: 1, output: 'FAIL saves', environment: 'node 22, sqlite', inputs: ['src/task.ts', 'tests/task.test.ts'] }
+const command = () => ({ kind: 'command', command: 'pnpm vitest run tests/task.test.ts', exitCode: 1, output: 'FAIL saves', environment: 'node 22, sqlite', cwd: dir, inputs: ['src/task.ts', 'tests/task.test.ts'] })
 
 describe('the evidence ledger', () => {
   it('reads the excerpt itself at the recorded revision and returns the same item on retry', () => {
@@ -71,12 +71,12 @@ describe('the evidence ledger', () => {
     const run = start()
     begin(run, 'plan', 'explain')
     expect(() => add(run, { ...source, stage: 'plan', path: 'tests/task.test.ts', startLine: 1, endLine: 1 })).toThrow(/may not record test files/)
-    expect(() => add(run, { ...command, stage: 'explain' })).toThrow(/does not run commands/)
+    expect(() => add(run, { ...command(), stage: 'explain' })).toThrow(/does not run commands/)
     add(run, { ...source, stage: 'plan' })
     stageStep(db, run.key, 'done', 'plan')
     begin(run, 'audit')
     add(run, { ...source, stage: 'audit', path: 'tests/task.test.ts', startLine: 1, endLine: 1 })
-    add(run, { ...command, stage: 'audit' })
+    add(run, { ...command(), stage: 'audit' })
     add(run, { kind: 'unchecked', stage: 'audit', what: 'retry after a lost response', reason: 'limit' })
     // Audit sees everything, plan only what a blind stage wrote.
     expect(listEvidence(db, repo, run, 'audit', repoGit(dir)).items.map((item) => item.evidenceId)).toEqual(['E1', 'E2', 'E3', 'E4'])
@@ -90,11 +90,85 @@ describe('the evidence ledger', () => {
     begin(run, 'plan')
     stageStep(db, run.key, 'done', 'plan')
     begin(run, 'audit')
-    add(run, { ...command, stage: 'audit' })
+    add(run, { ...command(), stage: 'audit' })
     const status = (environment?: string) => listEvidence(db, repo, run, 'report', repoGit(dir), environment).items[0]
     expect(status()).toMatchObject({ status: 'unconfirmed' })
     expect(status('node 22, sqlite')).toMatchObject({ status: 'valid' })
     expect(status('node 24, postgres')).toMatchObject({ status: 'stale', reason: expect.stringMatching(/different environment/) })
+  })
+
+  it('checks a result against the files where it ran, not the head', () => {
+    // A revert check runs in a worktree whose source differs from the head.
+    const tree = join(dir, 'revert-tree')
+    git('worktree', 'add', '-q', '--detach', tree, base)
+    const run = start()
+    begin(run, 'plan')
+    stageStep(db, run.key, 'done', 'plan')
+    begin(run, 'audit')
+    const reverted = add(run, { ...command(), stage: 'audit', cwd: tree, inputs: ['src/task.ts'] })
+    add(run, { ...command(), stage: 'audit', command: 'curl /tasks', cwd: undefined })
+    const local = add(run, { ...command(), stage: 'audit', command: 'pnpm vitest run -t local' })
+    const status = (id: string) => listEvidence(db, repo, run, 'report', repoGit(dir), 'node 22, sqlite').items.find((item) => item.evidenceId === id)!
+    expect(status(reverted.evidenceId)).toMatchObject({ status: 'valid' })
+    expect(status('E2')).toMatchObject({ status: 'unconfirmed', reason: expect.stringMatching(/no execution directory/) })
+    expect(status(local.evidenceId)).toMatchObject({ status: 'valid' })
+
+    // The head never changes during a run, but the checkouts the commands ran in can.
+    writeFileSync(join(dir, 'src/task.ts'), 'edited locally\n')
+    expect(status(local.evidenceId)).toMatchObject({ status: 'stale', reason: expect.stringMatching(/inputs changed in .*: src\/task\.ts/) })
+    expect(status(reverted.evidenceId).status).toBe('valid')
+    git('worktree', 'remove', '--force', tree)
+    expect(status(reverted.evidenceId)).toMatchObject({ status: 'unconfirmed', reason: expect.stringMatching(/is gone/) })
+    expect(() => add(run, { ...command(), stage: 'audit', cwd: tree })).toThrow(/does not exist/)
+  })
+
+  it('resolves unchecked work only with newer evidence the resolving stage may see', () => {
+    const run = start()
+    begin(run, 'plan')
+    const early = add(run, { ...source, stage: 'plan' })
+    stageStep(db, run.key, 'done', 'plan')
+    begin(run, 'audit')
+    const gap = add(run, { kind: 'unchecked', stage: 'audit', what: 'the rollback check', reason: 'blocked', required: true })
+    const testExcerpt = add(run, { ...source, stage: 'audit', path: 'tests/task.test.ts', startLine: 1, endLine: 1 })
+    stageStep(db, run.key, 'fail', 'audit')
+    expect(uncheckedOf(db, run.key)).toEqual([{ stage: 'audit', what: 'the rollback check', reason: 'blocked', required: true }])
+    expect(() => resolveUnchecked(db, repo, run.id, gap.evidenceId, 'audit', testExcerpt.evidenceId)).toThrow(/not running/)
+
+    // The retry does the work.
+    begin(run, 'audit')
+    expect(() => resolveUnchecked(db, repo, run.id, gap.evidenceId, 'audit', early.evidenceId)).toThrow(/recorded before/)
+    expect(() => resolveUnchecked(db, repo, run.id, gap.evidenceId, 'audit', gap.evidenceId)).toThrow(/not source or command/)
+    const proof = add(run, { ...command(), stage: 'audit' })
+    const resolved = resolveUnchecked(db, repo, run.id, gap.evidenceId, 'audit', proof.evidenceId)
+    expect(resolved.record).toMatchObject({ kind: 'unchecked', resolved: { stage: 'audit', by: proof.evidenceId } })
+    expect(uncheckedOf(db, run.key)).toEqual([])
+    expect(listEvidence(db, repo, run, 'report', repoGit(dir)).items.find((item) => item.evidenceId === gap.evidenceId))
+      .toMatchObject({ status: 'resolved' })
+    expect(() => resolveUnchecked(db, repo, run.id, gap.evidenceId, 'audit', proof.evidenceId)).toThrow(/already resolved/)
+  })
+
+  it('keeps a blind stage from resolving work with test or execution evidence', () => {
+    const run = start()
+    begin(run, 'explain')
+    const gap = add(run, { kind: 'unchecked', stage: 'explain', what: 'the caller in jobs/', reason: 'limit' })
+    stageStep(db, run.key, 'done', 'explain')
+    begin(run, 'plan')
+    const ownProof = add(run, { kind: 'source', stage: 'plan', path: 'src/other.ts', startLine: 1, endLine: 1 })
+    stageStep(db, run.key, 'done', 'plan')
+    begin(run, 'audit')
+    const testProof = add(run, { ...source, stage: 'audit', path: 'tests/task.test.ts', startLine: 1, endLine: 1 })
+    stageStep(db, run.key, 'done', 'audit')
+    // A blind stage can't be running now, so check the rule as it would apply.
+    db.prepare("UPDATE stages SET state = 'running' WHERE run = ? AND stage = 'explain'").run(run.key)
+    expect(() => resolveUnchecked(db, repo, run.id, gap.evidenceId, 'explain', testProof.evidenceId)).toThrow(/before the PR's tests are read/)
+    expect(resolveUnchecked(db, repo, run.id, gap.evidenceId, 'explain', ownProof.evidenceId).record).toMatchObject({ resolved: { by: ownProof.evidenceId } })
+  })
+
+  it('records unchecked work on the CLI’s behalf once', () => {
+    const run = start()
+    recordUnchecked(db, run.key, 'nearby', 'nearby leads were not investigated', 'budget')
+    recordUnchecked(db, run.key, 'nearby', 'nearby leads were not investigated', 'budget')
+    expect(uncheckedOf(db, run.key)).toEqual([{ stage: 'nearby', what: 'nearby leads were not investigated', reason: 'budget', required: false }])
   })
 
   it("revalidates a baseline's evidence by content: unchanged files stay valid, changed ones and executions go stale", () => {
@@ -104,7 +178,7 @@ describe('the evidence ledger', () => {
     add(first, { kind: 'source', stage: 'explain', path: 'src/other.ts', startLine: 1, endLine: 1 })
     stageStep(db, first.key, 'done', 'plan')
     begin(first, 'audit')
-    add(first, { ...command, stage: 'audit' })
+    add(first, { ...command(), stage: 'audit' })
     add(first, { kind: 'unchecked', stage: 'audit', what: 'concurrent saves', reason: 'budget' })
 
     const next = commit({ 'src/task.ts': 'export function save(task) {\n  return db.upsert(task, { retry: true })\n}\n' })
@@ -125,8 +199,9 @@ describe('the evidence ledger', () => {
     expect(() => parseEvidence({ ...source, stage: 'plan', startLine: 1, endLine: 200 })).toThrow(/at most 80 lines/)
     expect(() => parseEvidence({ ...source, stage: 'plan', path: '../x' })).toThrow(/repository-relative/)
     expect(() => parseEvidence({ ...source, stage: 'plan', at: 'tip' })).toThrow(/head, base or mergeBase/)
-    expect(() => parseEvidence({ ...command, stage: 'audit', environment: '' })).toThrow(/environment/)
-    expect(() => parseEvidence({ ...command, stage: 'audit', output: 'x'.repeat(5000) })).toThrow(/shorter excerpt/)
+    expect(() => parseEvidence({ ...command(), stage: 'audit', environment: '' })).toThrow(/environment/)
+    expect(() => parseEvidence({ ...command(), stage: 'audit', cwd: 'relative/dir' })).toThrow(/absolute directory/)
+    expect(() => parseEvidence({ ...command(), stage: 'audit', output: 'x'.repeat(5000) })).toThrow(/shorter excerpt/)
     expect(() => parseEvidence({ kind: 'unchecked', stage: 'audit', what: 'x', reason: 'tired' })).toThrow(/reason/)
     expect(() => parseEvidence({ ...source, stage: 'plan', excerpt: 'trust me' })).toThrow(/unknown source evidence field: excerpt/)
   })

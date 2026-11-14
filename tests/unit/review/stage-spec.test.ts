@@ -69,6 +69,7 @@ it('gives each stage its own investigation limits from the run, and the evidence
   expect(spec('audit').evidence).toEqual({
     list: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence list 42-1 --stage audit --json`,
     add: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence add 42-1 --json`,
+    resolve: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence resolve 42-1 <unchecked-id> --stage audit --by <evidence-id>`,
   })
 })
 

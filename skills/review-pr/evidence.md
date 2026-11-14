@@ -8,10 +8,11 @@ Run `evidence.list`. Each item has a `status`:
 
 | Status | Meaning | Use |
 | --- | --- | --- |
-| `valid` | The file is unchanged at that revision, or the execution ran in this run with the same inputs and the environment you confirmed | Cite it instead of reading or running it again |
-| `unconfirmed` | An execution result from this run with unchanged inputs, but the environment is not confirmed | Treat it as a lead. Pass `--environment` with the current environment, or run it again before citing it as proof |
+| `valid` | The file is unchanged at that revision, or the execution ran in this run, its input files are unchanged in the directory it ran in, and you confirmed the environment | Cite it instead of reading or running it again |
+| `unconfirmed` | An execution result whose inputs can't be checked (no directory was recorded, or it is gone), or whose environment you haven't confirmed | Treat it as a lead. Pass `--environment` with the current environment, or run it again before citing it as proof |
 | `stale` | The file changed, the result came from another run, or the environment differs | Get fresh evidence |
-| `open` | Work someone could not do | Do it if your stage can, or leave it for the report |
+| `open` | Work someone could not do | Do it if your stage can, then resolve it (below), or leave it for the report |
+| `resolved` | Unchecked work a later attempt did | Nothing: the report no longer lists it |
 
 A matching head alone never makes an old execution result reproducible. Results are reused only within their own run.
 
@@ -28,16 +29,24 @@ Pipe one JSON object into `evidence.add`. `stage` is the stage you are running; 
 `at` is `head` (default), `base` or `mergeBase`. The CLI reads the excerpt itself at the run's recorded revision; you don't send it. At most 80 lines per item: cite the relevant range.
 
 ```json
-{ "kind": "command", "stage": "audit", "command": "pnpm vitest run tests/task.test.ts", "exitCode": 1, "output": "FAIL saves twice", "environment": "node 22.13, sqlite, no network", "inputs": ["src/task.ts", "tests/task.test.ts"], "supports": "retry case" }
+{ "kind": "command", "stage": "audit", "command": "pnpm vitest run tests/task.test.ts", "exitCode": 1, "output": "FAIL saves twice", "environment": "node 22.13, sqlite, no network", "cwd": "/tmp/reviewkit-app-42", "inputs": ["src/task.ts", "tests/task.test.ts"], "supports": "retry case" }
 ```
 
-`output` is a short excerpt (4000 characters at most). `inputs` lists the files the result depends on; if any changes, the item goes stale.
+`output` is a short excerpt (4000 characters at most). `cwd` is the absolute directory the command ran in: the app worktree, the revert-check worktree, or the repository. `inputs` lists the files, relative to `cwd`, the result depends on. The CLI hashes them there, not at the PR head, because those directories can differ from it. If any file changes, the item goes stale. Without `cwd`, or once that directory is gone, the result stays `unconfirmed`.
 
 ```json
 { "kind": "unchecked", "stage": "nearby", "what": "the second lead: stale cache on logout", "reason": "limit", "required": false }
 ```
 
-`reason` is `limit`, `budget`, `blocked` or `headless`. Set `required` when the review cannot be called complete without it. The report lists every unchecked item under "Not checked", and a required one also marks the review incomplete.
+`reason` is `limit`, `budget`, `blocked` or `headless`. Set `required` when the review cannot be called complete without it. The report lists every open unchecked item under "Not checked", and a required one also marks the review incomplete. The CLI records the stages a spent budget skips the same way.
+
+When a retry or a later stage does the work, record the evidence it produced, then close the item:
+
+```bash
+"<cli>" evidence resolve R E4 --stage audit --by E7
+```
+
+The resolving stage must be running and the evidence must be newer than the item, so an earlier excerpt can't close a later gap. Plan and explain can't resolve with test or execution evidence.
 
 ## Rules
 

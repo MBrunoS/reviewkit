@@ -69,9 +69,9 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./findings'),
   },
   evidence: {
-    usage: 'evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json]',
-    summary: 'record evidence a stage established, or list what a stage may reuse',
-    options: { json: flag, stage: value, environment: value },
+    usage: 'evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id>',
+    summary: 'record evidence a stage established, list what a stage may reuse, or resolve unchecked work',
+    options: { json: flag, stage: value, environment: value, by: value },
     load: () => import('./evidence'),
   },
   budget: {

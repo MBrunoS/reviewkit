@@ -21,7 +21,8 @@
 import { usageError, type Args } from './args'
 import { openRun } from './run-context'
 import type { Stage } from './runs'
-import { getRun, Refused, stagesOf, stageStep, type Db, type Run } from './state'
+import { recordUnchecked } from './evidence'
+import { getRun, Refused, stagesOf, stageStep, transaction, type Db, type Run } from './state'
 import { collectUsage, formatTokens, inputOf } from './usage'
 import type { UserSettings } from './settings'
 
@@ -102,51 +103,75 @@ export const measureFromLogs: Measure = (db, run) => {
 export const skipReason = (status: Pick<BudgetStatus, 'used' | 'tokens'>, chosen: boolean) =>
   `${chosen ? 'reviewer finished at the review budget' : 'review budget spent'}${status.used !== null && status.tokens !== null ? ` (~${formatTokens(status.used)} of ${formatTokens(status.tokens)} input tokens)` : ''}`
 
-/** Skip the optional stages not yet begun. Begun stages finish: the budget is checked only between stages. */
+/**
+ * Skip the optional stages not yet begun, and record each as unchecked work,
+ * so `review.json` coverage says which investigation the budget curtailed.
+ * Begun stages finish: the budget is checked only between stages.
+ */
 function stopOptional(db: Db, run: Run, stages: Stage[], reason: string): void {
-  for (const stage of stages) stageStep(db, run.key, 'skip', stage, reason)
+  for (const stage of stages) {
+    stageStep(db, run.key, 'skip', stage, reason)
+    recordUnchecked(db, run.key, stage, `${STAGE_WORK[stage] ?? stage}: ${reason}`, 'budget')
+  }
 }
+
+const STAGE_WORK: Partial<Record<Stage, string>> = {
+  nearby: 'nearby leads were not investigated',
+  execute: 'no high-risk case was probed on the running app',
+}
+
+const policyOf = (run: Run) => run.config?.budget?.headless ?? 'skip-optional'
 
 /**
  * The check at a stage boundary. Reads host logs only when the run has a
  * token budget. A headless run applies its policy here; an interactive run
  * returns `decisionRequired` for the coordinator to ask.
+ *
+ * Usage is measured before taking the write lock: scanning logs is slow. The
+ * budget and decision are then read again under the lock, so a reviewer who
+ * raised the budget during the scan isn't overwritten or asked again.
  */
 export function checkpoint(db: Db, run: Run, measure: Measure = measureFromLogs): BudgetStatus {
-  const tokens = tokensOf(db, run)
-  const row = budgetRowOf(db, run.key)
   const stages = () => stagesOf(db, run.key)
-  if (tokens === null || run.state !== 'active') {
-    return assess({ tokens, used: row?.used ?? null, decision: row?.decision ?? null, mode: run.mode, policy: run.config?.budget?.headless ?? 'skip-optional', stages: stages() }).status
+  if (tokensOf(db, run) === null || run.state !== 'active') {
+    const row = budgetRowOf(db, run.key)
+    return assess({ tokens: tokensOf(db, run), used: row?.used ?? null, decision: row?.decision ?? null, mode: run.mode, policy: policyOf(run), stages: stages() }).status
   }
-  const { used, gaps } = measure(db, run)
-  // Each skip holds its own write lock, and skipping is idempotent, so two
-  // coordinators checking at once reach the same state.
-  const policy = run.config?.budget?.headless ?? 'skip-optional'
-  const decision = budgetRowOf(db, run.key)?.decision ?? null
-  const { status, action } = assess({ tokens, used, decision, mode: run.mode, policy, stages: stages(), gaps })
-  let next = decision
-  if (action === 'skip-optional') {
-    stopOptional(db, run, status.optionalPending, skipReason(status, false))
-    next = 'finish'
-  } else if (action === 'continue') next = 'continue'
-  saveBudget(db, run.key, { tokens, decision: next, used: used ?? row?.used ?? null })
-  return next === decision ? status : assess({ tokens, used, decision: next, mode: run.mode, policy, stages: stages(), gaps }).status
+  const { used: measured, gaps } = measure(db, run)
+  return transaction(db, () => {
+    const tokens = tokensOf(db, run)
+    const row = budgetRowOf(db, run.key)
+    const decision = row?.decision ?? null
+    const used = measured ?? row?.used ?? null
+    if (tokens === null) return assess({ tokens, used, decision, mode: run.mode, policy: policyOf(run), stages: stages(), gaps }).status
+    const { status, action } = assess({ tokens, used: measured, decision, mode: run.mode, policy: policyOf(run), stages: stages(), gaps })
+    let next = decision
+    if (action === 'skip-optional') {
+      stopOptional(db, run, status.optionalPending, skipReason(status, false))
+      next = 'finish'
+    } else if (action === 'continue') next = 'continue'
+    saveBudget(db, run.key, { tokens, decision: next, used })
+    return next === decision ? status : assess({ tokens, used: measured, decision: next, mode: run.mode, policy: policyOf(run), stages: stages(), gaps }).status
+  })
 }
 
 export function continueBudget(db: Db, run: Run, tokens: number, used: number | null): BudgetStatus {
   if (used !== null && tokens <= used) throw new Refused(`the run has already used ~${formatTokens(used)} input tokens; choose a budget above that`)
-  // A new budget clears the earlier decision, so spending it asks again.
-  saveBudget(db, run.key, { tokens, decision: null, used })
-  return assess({ tokens, used, decision: null, mode: run.mode, policy: run.config?.budget?.headless ?? 'skip-optional', stages: stagesOf(db, run.key) }).status
+  return transaction(db, () => {
+    // A new budget clears the earlier decision, so spending it asks again.
+    saveBudget(db, run.key, { tokens, decision: null, used: used ?? budgetRowOf(db, run.key)?.used ?? null })
+    return assess({ tokens, used, decision: null, mode: run.mode, policy: policyOf(run), stages: stagesOf(db, run.key) }).status
+  })
 }
 
 export function finishBudget(db: Db, run: Run, used: number | null): BudgetStatus {
-  const tokens = tokensOf(db, run)
-  const pending = assess({ tokens, used, decision: null, mode: run.mode, policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
-  stopOptional(db, run, pending.optionalPending, skipReason({ used, tokens }, true))
-  saveBudget(db, run.key, { tokens, decision: 'finish', used })
-  return assess({ tokens, used, decision: 'finish', mode: run.mode, policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
+  return transaction(db, () => {
+    const tokens = tokensOf(db, run)
+    const pending = assess({ tokens, used, decision: null, mode: run.mode, policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
+    stopOptional(db, run, pending.optionalPending, skipReason({ used, tokens }, true))
+    saveBudget(db, run.key, { tokens, decision: 'finish', used: used ?? budgetRowOf(db, run.key)?.used ?? null })
+    return assess({ tokens, used, decision: 'finish', mode: run.mode, policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
+  })
 }
 
 /** The report's budget line, or '' when the budget never constrained the review. */

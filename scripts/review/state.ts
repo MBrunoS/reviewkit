@@ -314,9 +314,21 @@ function enableWal(db: Db): void {
   }
 }
 
-/** Run `fn` holding the write lock, so a check and the write it guards can't interleave with another session. */
+const openTransactions = new WeakMap<Db, number>()
+
+/**
+ * Run `fn` holding the write lock, so a check and the write it guards can't
+ * interleave with another session. A nested call joins the outer transaction:
+ * the outer one already holds the lock, and commits or rolls back everything.
+ */
 export function transaction<T>(db: Db, fn: () => T): T {
+  const depth = openTransactions.get(db) ?? 0
+  if (depth) {
+    openTransactions.set(db, depth + 1)
+    try { return fn() } finally { openTransactions.set(db, depth) }
+  }
   db.exec('BEGIN IMMEDIATE')
+  openTransactions.set(db, 1)
   try {
     const result = fn()
     db.exec('COMMIT')
@@ -324,6 +336,8 @@ export function transaction<T>(db: Db, fn: () => T): T {
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
+  } finally {
+    openTransactions.delete(db)
   }
 }
 

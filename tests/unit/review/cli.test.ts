@@ -396,6 +396,13 @@ describe('headless review and watch', () => {
 run="$REVIEWKIT_HEADLESS_RUN"
 for stage in plan explain audit; do
   "$REVIEWKIT_TEST_CLI" stage begin "$run" "$stage"
+  "$REVIEWKIT_TEST_CLI" evidence list "$run" --stage "$stage" --json > /dev/null
+  if [ "$stage" = explain ]; then
+    printf '{"kind":"source","stage":"explain","path":"src/task.ts","startLine":2,"endLine":2}' | "$REVIEWKIT_TEST_CLI" evidence add "$run" --json > /dev/null
+  fi
+  if [ "$stage" = audit ]; then
+    printf '{"kind":"unchecked","stage":"audit","what":"running the tests","reason":"headless"}' | "$REVIEWKIT_TEST_CLI" evidence add "$run" --json > /dev/null
+  fi
   printf 'Test stage\n' > "$stage.md"
   "$REVIEWKIT_TEST_CLI" stage done "$run" "$stage"
 done
@@ -493,11 +500,19 @@ ${commands}
     const launch = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
     expect(launch).toContain('--print')
     expect(launch).toContain(JSON.stringify(`Bash("${env.REVIEWKIT_TEST_CLI}" finding *)`))
+    expect(launch).toContain(JSON.stringify(`Bash("${env.REVIEWKIT_TEST_CLI}" evidence *)`))
+    expect(launch).toContain(JSON.stringify('Bash(reviewkit evidence *)'))
     expect(JSON.parse(readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8')).present)
       .toEqual([...claudeAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/) })
     expect(artifact('7-1', 'report.md')).toContain('Headless')
-    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'headless', phase: 'draft', subject: { head } })
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
+      mode: 'headless', phase: 'draft', subject: { head },
+      coverage: { complete: true, unchecked: [{ stage: 'audit', what: 'running the tests', reason: 'headless', required: false }] },
+    })
+    expect(JSON.parse(run('evidence', 'list', '7-1', '--stage', 'report', '--json').stdout).items
+      .map((item: { evidenceId: string; stage: string; status: string }) => `${item.evidenceId} ${item.stage} ${item.status}`))
+      .toEqual(['E1 explain valid', 'E2 audit open'])
     step('check-review', '7-1')
     expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     expect(run('revert-check', '7-1').stderr).toContain('headless Phase A does not execute PR code')
@@ -2068,6 +2083,19 @@ describe('evidence and budgets, through the bundle', () => {
     expect(report).toContain('Not checked: retry after a lost response (audit, limit); the migration rollback (audit, blocked)')
     step('check-review', r.id)
     step('check-report', r.id)
+
+    // A retry does the blocked check: newer evidence resolves it, and the review is complete again.
+    expect(run('evidence', 'resolve', r.id, 'E4', '--stage', 'audit', '--by', 'E2').stderr).toContain('recorded before E4')
+    const rollback = evidence({ kind: 'source', stage: 'audit', path: finding.path, startLine: 12, endLine: 12, supports: 'rollback checked' })
+    const proof = JSON.parse(rollback.stdout).evidenceId
+    const resolved = run('evidence', 'resolve', r.id, 'E4', '--stage', 'audit', '--by', proof)
+    expect(resolved.status, resolved.stderr).toBe(0)
+    expect(run('evidence', 'resolve', r.id, 'E4', '--stage', 'audit').status).toBe(2)
+    step('report', r.id)
+    expect(JSON.parse(artifact(r.id, 'review.json')).coverage).toEqual({
+      complete: true, unchecked: [{ stage: 'audit', what: 'retry after a lost response', reason: 'limit', required: false }],
+    })
+    expect(artifact(r.id, 'report.md')).not.toContain('Incomplete:')
   })
 
   it('raises the budget, then stops optional work at the reviewer’s request without touching required stages', () => {

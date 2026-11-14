@@ -14,13 +14,14 @@ A review has two ways to keep its work bounded without losing what it proved:
 | Kind | What's stored | Valid while |
 | --- | --- | --- |
 | `source` | A line range at the run's recorded head, base or merge base. The CLI reads the excerpt itself and keeps the file's blob hash | The file is unchanged at the matching revision of the run that reads it, even across runs |
-| `command` | A command, exit code, short output, the environment it ran in, and the blob hashes of the files it depends on | Same run, unchanged inputs, and an environment the reader confirms with `--environment`. Without that, it's `unconfirmed` |
-| `unchecked` | Work a limit, the budget, a blocker or a headless run stopped, and whether it was required | Always listed for its own run. The report shows it |
+| `command` | A command, exit code, short output, the environment and directory it ran in, and the content hashes of the files it depends on, read in that directory | Same run, input files unchanged in that directory, and an environment the reader confirms with `--environment`. With no recorded directory, a directory that is gone, or no confirmed environment, it's `unconfirmed` |
+| `unchecked` | Work a limit, the budget, a blocker or a headless run stopped, and whether it was required | Open until `evidence resolve` closes it with newer evidence from this run. The report shows open items |
 
 Rules the CLI enforces, so coordinators don't each repeat them:
 
 - **The blind planner stays blind.** Plan and explain work before anyone reads the PR's tests. `evidence list` withholds test files and execution results from them, and `evidence add` refuses to record those from them.
-- **Fresh evidence when the context changes.** A source excerpt goes stale when its file changes at that revision. An execution result is never reused across runs: a matching head alone doesn't make it reproducible, because the database, dependencies and environment can differ.
+- **Fresh evidence when the context changes.** A source excerpt goes stale when its file changes at that revision. An execution result is never reused across runs: a matching head alone doesn't make it reproducible, because the database, dependencies and environment can differ. Within a run, its inputs are checked where it ran, not at the head: a probe runs in a local app worktree and a revert check runs against reverted source, and either can change while the head stays fixed.
+- **Retries can close gaps.** `evidence resolve <run> <item> --stage <stage> --by <evidence>` closes unchecked work with evidence recorded after it, by a running stage that may see both.
 - **Incremental runs** see their baseline's evidence, revalidated against the new revisions. Baseline `unchecked` items describe another revision, so they're not carried.
 - **Verification stays independent.** The verifier gets only the verification input and the code at the pinned commits, never ledger evidence or earlier conclusions. It confirms a claim only by inspecting the cited code.
 
@@ -36,9 +37,9 @@ These limits are instructions. Nothing can count the files an agent opens.
 
 `budget.tokens.<level>` sets a soft input-token budget for reviews at that level. It's off by default.
 
-- **When it's checked.** `reviewkit next` is the stage boundary. With a token budget, it measures the run's usage from the host logs, the same way `reviewkit usage` does. Without one, it reads no logs.
+- **When it's checked.** `reviewkit next` is the stage boundary. With a token budget, it measures the run's usage from the host logs, the same way `reviewkit usage` does. Without one, it reads no logs. It reads the logs before taking the database lock, then rereads the budget under the lock, so a budget a reviewer raised meanwhile is kept.
 - **What it can't promise.** A stage that is already running can overshoot. There is no hard token or money cap, because the host owns a running stage. If usage can't be measured, the state is `unmeasured` and the review continues.
-- **What stops.** Only optional investigation: nearby and execute. A stage that has already begun finishes. Plan, explain, audit and the report always run, and proven findings always reach the report.
+- **What stops.** Only optional investigation: nearby and execute. Each stage it skips is also recorded as unchecked work with reason `budget`, so `review.json` says which investigation was curtailed. A stage that has already begun finishes. Plan, explain, audit and the report always run, and proven findings always reach the report.
 
 When the budget is spent and optional work remains:
 
