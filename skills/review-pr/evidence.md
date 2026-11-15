@@ -8,7 +8,7 @@ Run `evidence.list`. Each item has a `status`:
 
 | Status | Meaning | Use |
 | --- | --- | --- |
-| `valid` | The file is unchanged at that revision, or the execution ran in this run, its input files are unchanged in the directory it ran in, and you confirmed the environment | Cite it instead of reading or running it again |
+| `valid` | The file is unchanged at that revision, or the execution ran in this run on input files that are unchanged (in the directory it ran in, or for a revert-check pass at the revisions it pinned), and you confirmed the environment | Cite it instead of reading or running it again |
 | `unconfirmed` | An execution result whose inputs can't be checked (no directory was recorded, or it is gone), or whose environment you haven't confirmed | Treat it as a lead. Pass `--environment` with the current environment, or run it again before citing it as proof |
 | `stale` | The file changed, the result came from another run, or the environment differs | Get fresh evidence |
 | `open` | Work someone could not do | Do it if your stage can, then resolve it (below), or leave it for the report |
@@ -32,7 +32,15 @@ Pipe one JSON object into `evidence.add`. `stage` is the stage you are running; 
 { "kind": "command", "stage": "audit", "command": "pnpm vitest run tests/task.test.ts", "exitCode": 1, "output": "FAIL saves twice", "environment": "node 22.13, sqlite, no network", "cwd": "/tmp/reviewkit-app-42", "inputs": ["src/task.ts", "tests/task.test.ts"], "supports": "retry case" }
 ```
 
-`output` is a short excerpt (4000 characters at most). `cwd` is the absolute directory the command ran in: the app worktree, the revert-check worktree, or the repository. `inputs` lists the files, relative to `cwd`, the result depends on. The CLI hashes them there, not at the PR head, because those directories can differ from it. If any file changes, the item goes stale. Without `cwd`, or once that directory is gone, the result stays `unconfirmed`.
+`output` is a short excerpt (4000 characters at most). `cwd` is the absolute directory the command ran in: the app worktree or the repository. `inputs` lists the files, relative to `cwd`, the result depends on. The CLI hashes them there, not at the PR head, because those directories can differ from it. If any file changes, the item goes stale. Without `cwd`, or once that directory is gone, the result stays `unconfirmed`.
+
+A revert-check pass is recorded from the check's own report, not by hand. Its worktree is gone by the time you read the results, so don't give a `cwd`:
+
+```json
+{ "kind": "revert-check", "stage": "audit", "pass": "reverted", "environment": "node 22.13, sqlite, no network", "supports": "the retry test detects the change" }
+```
+
+`pass` is `head` or `reverted`. The CLI takes the command, exit code, output and input hashes from `revert-check.json`. The revert check captured each pass's inputs before running it, and the item stays valid while they match what the pass pinned: reverted source at the base, everything else at the head.
 
 ```json
 { "kind": "unchecked", "stage": "nearby", "what": "the second lead: stale cache on logout", "reason": "limit", "required": false }
@@ -43,10 +51,10 @@ Pipe one JSON object into `evidence.add`. `stage` is the stage you are running; 
 When a retry or a later stage does the work, record the evidence it produced, then close the item:
 
 ```bash
-"<cli>" evidence resolve R E4 --stage audit --by E7
+"<cli>" evidence resolve R E4 --stage audit --by E7 --environment "node 22.13, sqlite, no network"
 ```
 
-The resolving stage must be running and the evidence must be newer than the item, so an earlier excerpt can't close a later gap. Plan and explain can't resolve with test or execution evidence.
+The resolving stage must be running, the evidence must be newer than the item, so an earlier excerpt can't close a later gap, and it must be `valid`: a stale or unconfirmed result never closes a gap, so pass `--environment` for an execution result. Recording what you already recorded returns the same item, unless unchecked work was recorded since: a retry that gets the same result after the gap gets a new item, which can close it. Plan and explain can't resolve with test or execution evidence.
 
 ## Rules
 

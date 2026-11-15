@@ -31,6 +31,13 @@
  * e2e suites are listed, never run: they hit a running app, which only reverts
  * if it's restarted from the temp tree.
  *
+ * Before each pass runs, and so before the source is switched or the worktree
+ * removed, it captures the git blob ids of that pass's inputs (the test files
+ * and the reverted source). `revert-check.json` keeps them per pass, so audit
+ * can record a pass in the evidence ledger after the worktree is gone
+ * (`kind: "revert-check"`), and the ledger checks them against the revisions
+ * the pass pinned.
+ *
  * Your checkout, its .env and the shared git stash are never touched.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -236,7 +243,17 @@ export function main({ positionals, values }: Args): void {
     if (r.status !== 0) throw new Error(`${label} failed:\n${(r.stderr || r.stdout).slice(-4000)}`)
   }
 
+  /** Blob ids of files in the worktree now, as git would store them; null for a missing file. */
+  function captureInputs(paths: string[]): Record<string, string | null> {
+    const present = paths.filter((p) => existsSync(join(wt, p)))
+    const ids = present.length ? git(['hash-object', '--', ...present], wt).split('\n') : []
+    return Object.fromEntries(paths.map((p) => [p, present.includes(p) ? ids[present.indexOf(p)] : null]))
+  }
+  const passInputs = [...new Set([...runnable, ...sourcePaths])].sort()
+
+  let vitestExit = 0
   function runVitest(label: string): FileResult[] {
+    vitestExit = 0
     const results: FileResult[] = []
     const groups = new Map<string, string[]>()
     for (const f of runnable) {
@@ -261,9 +278,10 @@ export function main({ positionals, values }: Args): void {
       console.log(`→ vitest (${label}): ${files.length} file(s), ${config || 'vitest defaults'}`)
       // From the config's own directory, as the project runs it; absolute file
       // filters match wherever its root is.
-      spawnSync(execVitest[0], [...execVitest[1], 'run', '--config', wrapper, '--reporter=json', `--outputFile=${out}`, ...files.map((f) => join(wt, f))], {
+      const ran = spawnSync(execVitest[0], [...execVitest[1], 'run', '--config', wrapper, '--reporter=json', `--outputFile=${out}`, ...files.map((f) => join(wt, f))], {
         cwd: dir, env, stdio: 'ignore', maxBuffer: 256 * 1024 * 1024,
       })
+      if (ran.status !== 0 && vitestExit === 0) vitestExit = ran.status ?? 1
       if (!existsSync(out)) throw new Error(`vitest (${label}) produced no report — try --keep and run it by hand in ${wt}`)
       const json = JSON.parse(readFileSync(out, 'utf8'))
       for (const tr of json.testResults ?? []) {
@@ -298,17 +316,24 @@ export function main({ positionals, values }: Args): void {
 
   let headRun: FileResult[] = []
   let revertedRun: FileResult[] = []
+  const captured: { pass: 'head' | 'reverted'; inputs: Record<string, string | null>; exitCode: number }[] = []
   try {
     console.log(`worktree: ${wt}`)
     git(['worktree', 'add', '--detach', wt, head], root)
     step(`${installCmd} install`, installCmd, installArgs)
+    // Each pass's inputs are captured before it runs: the source is switched
+    // between passes, and the worktree is removed afterwards.
+    const headInputs = captureInputs(passInputs)
     headRun = runVitest('head')
+    captured.push({ pass: 'head', inputs: headInputs, exitCode: vitestExit })
 
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git(['checkout', base, '--', p], wt)
       else rmSync(join(wt, p), { force: true })
     }
+    const revertedInputs = captureInputs(passInputs)
     revertedRun = runVitest('reverted')
+    captured.push({ pass: 'reverted', inputs: revertedInputs, exitCode: vitestExit })
   } finally {
     if (!keep) {
       spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root })
@@ -356,6 +381,19 @@ export function main({ positionals, values }: Args): void {
   // ── report ──────────────────────────────────────────────────────────────────
   const count = (v: Verdict) => rows.filter((r) => r.verdict === v).length
   const pick = (v: Verdict, isNew?: boolean) => rows.filter((r) => r.verdict === v && (isNew === undefined || r.isNew === isNew))
+  const tally = (run: FileResult[]) => {
+    const cases = run.flatMap((f) => f.cases)
+    const by = (status: Status) => cases.filter((c) => c.status === status).length
+    const unloaded = run.filter((f) => f.loadError).length
+    return `${by('passed')} passed, ${by('failed')} failed, ${cases.length - by('passed') - by('failed')} skipped` + (unloaded ? `, ${unloaded} file(s) failed to load` : '')
+  }
+  const passCommand = (pass: string) => `reviewkit revert-check: vitest on ${runnable.length} changed test file(s), ${pass}`
+  const verdictLines = rows.map((r) => `${r.verdict}${r.verdict === 'still-passes' ? (r.isNew ? ' (new)' : ' (edited)') : ''}: ${r.file} › ${r.name}`)
+  const passes = captured.map(({ pass, inputs, exitCode }) => ({
+    pass, exitCode, inputs,
+    command: passCommand(pass === 'head' ? 'at the PR head' : `with ${sourcePaths.length} source file(s) reverted to ${base.slice(0, 12)}`),
+    output: (pass === 'head' ? tally(headRun) : [tally(revertedRun), ...verdictLines].join('\n')).slice(0, 4000),
+  }))
   const report = {
     base, head, applicable: true,
     revertedSource: sourcePaths,
@@ -372,6 +410,7 @@ export function main({ positionals, values }: Args): void {
     headLoadErrors,
     e2eTests,
     cases: rows,
+    passes,
   }
   writeFileSync(join(outDir, 'revert-check.json'), JSON.stringify(report, null, 2) + '\n')
 

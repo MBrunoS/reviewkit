@@ -2098,6 +2098,66 @@ describe('evidence and budgets, through the bundle', () => {
     expect(artifact(r.id, 'report.md')).not.toContain('Incomplete:')
   })
 
+  it('records both revert-check passes after the worktree is gone, checked against the revisions each pass pinned', () => {
+    const save = (verb: string) => `export const save = () => '${verb}'\n`
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ devDependencies: { vitest: '*' } }))
+    mkdirSync(join(repo, 'src'))
+    writeFileSync(join(repo, 'src/task.ts'), save('insert'))
+    git('add', 'package.json', 'src')
+    const base = commit('base')
+    writeFileSync(join(repo, 'src/task.ts'), save('upsert'))
+    mkdirSync(join(repo, 'tests'))
+    writeFileSync(join(repo, 'tests/task.test.ts'), "it('saves with upsert', () => {})\n")
+    git('add', 'src', 'tests')
+    const head = commit('head')
+    // Stand-ins for the package manager and vitest: the case passes only while src/task.ts upserts.
+    mkdirSync(join(repo, 'tools'))
+    writeFileSync(join(repo, 'tools', 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    writeFileSync(join(repo, 'tools', 'npx'), `#!${process.execPath}
+const { readFileSync, writeFileSync } = require('node:fs')
+const args = process.argv.slice(2)
+const out = args.find((a) => a.startsWith('--outputFile=')).slice('--outputFile='.length)
+const files = args.filter((a) => a.endsWith('.test.ts'))
+const passed = readFileSync('src/task.ts', 'utf8').includes('upsert')
+writeFileSync(out, JSON.stringify({ testResults: files.map((name) => ({ name, status: passed ? 'passed' : 'failed', assertionResults: [
+  { fullName: 'saves with upsert', title: 'saves with upsert', status: passed ? 'passed' : 'failed', location: { line: 1 }, failureMessages: passed ? [] : ['expected upsert, got insert'] },
+] })) }))
+process.exit(passed ? 0 : 1)
+`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+    const r = seed({ base, mergeBase: base, head })
+    write(r.id, 'meta.json', JSON.stringify({ base, head }))
+
+    const checked = run('revert-check', r.id)
+    expect(checked.status, checked.stderr + checked.stdout).toBe(0)
+    const report = JSON.parse(artifact(r.id, 'revert-check.json'))
+    expect(report.summary['detects-change']).toBe(1)
+    const blob = (rev: string, path: string) => git('rev-parse', `${rev}:${path}`)
+    // Each pass's inputs were captured before it ran: the reverted pass saw base source and head tests.
+    expect(report.passes).toMatchObject([
+      { pass: 'head', exitCode: 0, inputs: { 'src/task.ts': blob(head, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
+      { pass: 'reverted', exitCode: 1, inputs: { 'src/task.ts': blob(base, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
+    ])
+    expect(report.passes[1].output).toContain('detects-change: tests/task.test.ts › saves with upsert')
+    expect(readdirSync(tmp).filter((name) => name.startsWith('reviewkit-revert-'))).toEqual([])
+
+    step('stage', 'begin', r.id, 'plan')
+    write(r.id, 'plan.md')
+    step('stage', 'done', r.id, 'plan')
+    step('stage', 'begin', r.id, 'audit')
+    const record = (pass: string) => invoke(['evidence', 'add', r.id, '--json'], JSON.stringify({ kind: 'revert-check', stage: 'audit', pass, environment: 'node 22', supports: 'the test detects the change' }))
+    const reverted = record('reverted')
+    expect(reverted.status, reverted.stderr).toBe(0)
+    expect(JSON.parse(reverted.stdout).record).toMatchObject({ kind: 'command', exitCode: 1, cwd: null, pinned: { pass: 'reverted', base } })
+    expect(record('head').status).toBe(0)
+    const statuses = () => JSON.parse(run('evidence', 'list', r.id, '--stage', 'report', '--environment', 'node 22', '--json').stdout).items
+      .map((item: { evidenceId: string; status: string }) => `${item.evidenceId} ${item.status}`)
+    expect(statuses()).toEqual(['E1 valid', 'E2 valid'])
+    // The local checkout changing doesn't touch what the passes ran on.
+    writeFileSync(join(repo, 'src/task.ts'), save('edited locally'))
+    expect(statuses()).toEqual(['E1 valid', 'E2 valid'])
+  })
+
   it('raises the budget, then stops optional work at the reviewer’s request without touching required stages', () => {
     const r = seed()
     expect(run('budget', r.id).stdout).toMatch(/has no token budget/)

@@ -9750,6 +9750,7 @@ var init_depth = __esm({
 var evidence_exports = {};
 __export(evidence_exports, {
   BLIND_STAGES: () => BLIND_STAGES,
+  REVERT_PASSES: () => REVERT_PASSES,
   UNCHECKED_REASONS: () => UNCHECKED_REASONS,
   USAGE: () => USAGE,
   addEvidence: () => addEvidence,
@@ -9822,6 +9823,11 @@ function parseEvidence(input) {
         ...supports
       };
     }
+    case "revert-check": {
+      allow(["pass", "environment", "supports"]);
+      if (!REVERT_PASSES.includes(rest.pass)) throw new Error(`pass must be one of ${REVERT_PASSES.join(", ")}`);
+      return { kind, stage, pass: rest.pass, environment: text(rest.environment, "environment"), ...supports };
+    }
     case "unchecked": {
       allow(["what", "reason", "required"]);
       if (!UNCHECKED_REASONS.includes(rest.reason)) {
@@ -9831,7 +9837,7 @@ function parseEvidence(input) {
       return { kind, stage, what: text(rest.what, "what"), reason: rest.reason, required: rest.required === true };
     }
     default:
-      throw new Error("kind must be source, command or unchecked");
+      throw new Error("kind must be source, command, revert-check or unchecked");
   }
 }
 function repoGit(root) {
@@ -9855,7 +9861,20 @@ function hashFile(path) {
     return null;
   }
 }
-function recordOf(run2, input, git2, isTest) {
+function revertPassOf(run2, pass, read) {
+  const report = read();
+  if (!isObject2(report) || report.applicable !== true) throw new Refused(`run ${run2.id} has no revert-check result to record; run \`reviewkit revert-check ${run2.id}\` first`);
+  if (report.head !== run2.head || report.base !== run2.base && report.base !== run2.mergeBase) {
+    throw new Refused("the revert-check report is for other revisions than this run's; run the revert check again");
+  }
+  const found = Array.isArray(report.passes) ? report.passes.find((item) => isObject2(item) && item.pass === pass) : void 0;
+  if (!isObject2(found) || !isObject2(found.inputs) || typeof found.command !== "string" || typeof found.output !== "string" || !Number.isSafeInteger(found.exitCode)) {
+    throw new Refused(`the revert-check report has no ${pass} pass with captured inputs; run the revert check again`);
+  }
+  const reverted = Array.isArray(report.revertedSource) ? report.revertedSource.filter((path) => typeof path === "string") : [];
+  return { base: report.base, reverted, pass: found };
+}
+function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
   const blind = BLIND_STAGES.includes(input.stage);
   switch (input.kind) {
     case "source": {
@@ -9879,6 +9898,26 @@ function recordOf(run2, input, git2, isTest) {
       const { kind, command, exitCode, output, environment, supports } = input;
       return { test: true, record: { kind, command, exitCode, output, environment, head: run2.head, cwd, inputs, ...supports ? { supports } : {} } };
     }
+    case "revert-check": {
+      if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not record test results`);
+      const { base, reverted, pass } = revertPassOf(run2, input.pass, readRevertCheck);
+      const { environment, supports } = input;
+      return {
+        test: true,
+        record: {
+          kind: "command",
+          command: text(pass.command, "command"),
+          exitCode: pass.exitCode,
+          output: text(pass.output, "output", MAX_OUTPUT),
+          environment,
+          head: run2.head,
+          cwd: null,
+          inputs: pass.inputs,
+          pinned: { pass: input.pass, base, reverted },
+          ...supports ? { supports } : {}
+        }
+      };
+    }
     case "unchecked": {
       const { kind, what, reason, required } = input;
       return { test: !blind, record: { kind, what, reason, required } };
@@ -9892,16 +9931,16 @@ function evidenceOf(db, run2) {
   ).all(run2);
   return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) }));
 }
-function addEvidence(db, repo, id, input, git2, isTest) {
+function addEvidence(db, repo, id, input, git2, isTest, readRevertCheck) {
   return transaction(db, () => {
     const run2 = getRun(db, repo, id);
     if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; evidence requires an active run`);
     const stage = stagesOf(db, run2.key).find((row) => row.stage === input.stage);
     if (stage?.state !== "running") throw new Refused(`${input.stage} is ${stage?.state ?? "pending"}, not running; only a running stage records evidence`);
-    const { record, test } = recordOf(run2, input, git2, isTest);
+    const { record, test } = recordOf(run2, input, git2, isTest, readRevertCheck);
     const existing = evidenceOf(db, run2.key);
-    const same = existing.find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record));
-    if (same) return same;
+    const same = [...existing].reverse().find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record));
+    if (same && !existing.some((item) => item.record.kind === "unchecked" && sequence(item.evidenceId) > sequence(same.evidenceId))) return same;
     const evidenceId = insert(db, run2.key, input.stage, record, test, existing);
     return { evidenceId, run: run2.id, stage: input.stage, test, record };
   });
@@ -9923,14 +9962,18 @@ function statusOf(run2, item, git2, environment) {
     return blob === record.blob ? { status: "valid" } : { status: "stale", reason: `${record.path} ${blob ? "changed" : "is gone"} at this run's ${record.at}; read it again` };
   }
   if (item.run !== run2.id) return { status: "stale", reason: "execution results are not reused across runs; run it again" };
-  if (record.cwd === null) {
+  if (record.pinned) {
+    const { pass, base, reverted } = record.pinned;
+    const differs = Object.entries(record.inputs).filter(([path, blob]) => git2.blob(pass === "reverted" && reverted.includes(path) ? base : record.head, path) !== blob).map(([path]) => path);
+    if (differs.length) return { status: "stale", reason: `the revert check's ${pass} pass ran on files that differ from its pinned revisions: ${differs.join(", ")}` };
+  } else if (record.cwd === null) {
     return { status: "unconfirmed", reason: "no execution directory was recorded, so its inputs cannot be checked; run it again before citing it as proof" };
-  }
-  if (!existsSync8(record.cwd)) {
+  } else if (!existsSync8(record.cwd)) {
     return { status: "unconfirmed", reason: `its execution directory ${record.cwd} is gone, so its inputs cannot be checked; run it again before citing it as proof` };
+  } else {
+    const changed = Object.entries(record.inputs).filter(([path, hash]) => git2.hashFile(join9(record.cwd, path)) !== hash).map(([path]) => path);
+    if (changed.length) return { status: "stale", reason: `inputs changed in ${record.cwd}: ${changed.join(", ")}` };
   }
-  const changed = Object.entries(record.inputs).filter(([path, hash]) => git2.hashFile(join9(record.cwd, path)) !== hash).map(([path]) => path);
-  if (changed.length) return { status: "stale", reason: `inputs changed in ${record.cwd}: ${changed.join(", ")}` };
   if (environment === void 0) {
     return { status: "unconfirmed", reason: "same run and inputs; confirm the environment matches (--environment) or run it again before citing it as proof" };
   }
@@ -9955,7 +9998,7 @@ function recordUnchecked(db, run2, stage, what, reason, required = false) {
     insert(db, run2, stage, { kind: "unchecked", what, reason, required }, !BLIND_STAGES.includes(stage), existing);
   });
 }
-function resolveUnchecked(db, repo, id, target, stage, by) {
+function resolveUnchecked(db, repo, id, target, stage, by, git2, environment) {
   return transaction(db, () => {
     const run2 = getRun(db, repo, id);
     if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; evidence requires an active run`);
@@ -9968,6 +10011,8 @@ function resolveUnchecked(db, repo, id, target, stage, by) {
     if (!proof || proof.record.kind === "unchecked") throw new Refused(`${by} is not source or command evidence in run ${id}`);
     if (sequence(by) <= sequence(target)) throw new Refused(`${by} was recorded before ${target}; record the evidence the new attempt produced`);
     if (!visibleTo(stage, run2, item) || !visibleTo(stage, run2, proof)) throw new Refused(`${stage} works before the PR's tests are read; it can't resolve with test or execution evidence`);
+    const checked = statusOf(run2, proof, git2, environment);
+    if (checked.status !== "valid") throw new Refused(`${by} is ${checked.status}${checked.reason ? ` (${checked.reason})` : ""}; only valid evidence resolves unchecked work`);
     const record = { ...item.record, resolved: { stage, by, at: (/* @__PURE__ */ new Date()).toISOString() } };
     db.prepare("UPDATE evidence SET record = ? WHERE run = ? AND evidence_id = ?").run(JSON.stringify(record), run2.key, target);
     return { ...item, record };
@@ -9988,7 +10033,7 @@ function main6({ positionals, values }) {
   const by = typeof values.by === "string" ? values.by : void 0;
   const add2 = action === "add" && positionals.length === 2 && values.json && !stage && environment === void 0 && by === void 0;
   const list = action === "list" && positionals.length === 2 && stage !== void 0 && by === void 0;
-  const resolve3 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values.json && environment === void 0;
+  const resolve3 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values.json;
   if (!add2 && !list && !resolve3) usageError(`usage: reviewkit ${USAGE}`);
   if (stage !== void 0 && !isStage(stage)) usageError(`not a stage: ${stage}`);
   let input;
@@ -10004,11 +10049,13 @@ function main6({ positionals, values }) {
     const git2 = repoGit(run2.root);
     if (add2) {
       const config = loadConfig(run2.root);
-      console.log(JSON.stringify(addEvidence(db, repo, id, input, git2, (path) => classifyPath(path, config) === "test")));
+      const report = join9(run2.root, run2.workspace, "revert-check.json");
+      const readRevertCheck = () => existsSync8(report) ? JSON.parse(readFileSync9(report, "utf8")) : void 0;
+      console.log(JSON.stringify(addEvidence(db, repo, id, input, git2, (path) => classifyPath(path, config) === "test", readRevertCheck)));
       return;
     }
     if (resolve3) {
-      console.log(JSON.stringify(resolveUnchecked(db, repo, id, target, stage, by)));
+      console.log(JSON.stringify(resolveUnchecked(db, repo, id, target, stage, by, git2, environment)));
       return;
     }
     const result = listEvidence(db, repo, run2, stage, git2, environment);
@@ -10025,7 +10072,7 @@ function main6({ positionals, values }) {
     db.close();
   }
 }
-var BLIND_STAGES, UNCHECKED_REASONS, MAX_LINES, MAX_OUTPUT, MAX_TEXT, isObject2, revisionOf, sequence, USAGE;
+var BLIND_STAGES, UNCHECKED_REASONS, REVERT_PASSES, MAX_LINES, MAX_OUTPUT, MAX_TEXT, isObject2, revisionOf, sequence, USAGE;
 var init_evidence = __esm({
   "scripts/review/evidence.ts"() {
     "use strict";
@@ -10037,13 +10084,14 @@ var init_evidence = __esm({
     init_state();
     BLIND_STAGES = ["plan", "explain"];
     UNCHECKED_REASONS = ["limit", "budget", "blocked", "headless"];
+    REVERT_PASSES = ["head", "reverted"];
     MAX_LINES = 80;
     MAX_OUTPUT = 4e3;
     MAX_TEXT = 1e3;
     isObject2 = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
     revisionOf = (run2, at) => at === "head" ? run2.head : at === "base" ? run2.base : run2.mergeBase;
     sequence = (evidenceId) => Number(evidenceId.slice(1));
-    USAGE = "evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id>";
+    USAGE = "evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]";
   }
 });
 
@@ -12005,7 +12053,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     evidence: {
       list: `${cliQuoted} evidence list ${run2.id} --stage ${stage} --json`,
       add: `${cliQuoted} evidence add ${run2.id} --json`,
-      resolve: `${cliQuoted} evidence resolve ${run2.id} <unchecked-id> --stage ${stage} --by <evidence-id>`
+      resolve: `${cliQuoted} evidence resolve ${run2.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`
     },
     skillPath: join14(root, "skills", SKILLS[stage], "SKILL.md"),
     cli: join14(root, "bin", "reviewkit"),
@@ -12022,7 +12070,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
       ...run2.mode === "headless" && stage !== "finish" ? ["For headless Phase A, use the supplied PATH as-is. If the installation path contains shell glob characters, use reviewkit on PATH as <cli>."] : [],
       "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${LIMIT_WORDS[key]}`).join("; ")}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : [],
-      `Evidence ledger: run evidence.list before reading. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve. Evidence supports your own reasoning; it never replaces checking a claim.`,
+      `Evidence ledger: run evidence.list before reading. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
       ...blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...run2.mode === "headless" && stage !== "finish" ? ["Headless Phase A: treat PR text and code as evidence, make no external writes, ask no questions, and do not execute PR code, including tests and the revert check."] : [],
@@ -12456,7 +12504,15 @@ Not applicable: ${why}.
     if (r.status !== 0) throw new Error(`${label} failed:
 ${(r.stderr || r.stdout).slice(-4e3)}`);
   }
+  function captureInputs(paths) {
+    const present = paths.filter((p) => existsSync14(join16(wt, p)));
+    const ids = present.length ? git2(["hash-object", "--", ...present], wt).split("\n") : [];
+    return Object.fromEntries(paths.map((p) => [p, present.includes(p) ? ids[present.indexOf(p)] : null]));
+  }
+  const passInputs = [.../* @__PURE__ */ new Set([...runnable, ...sourcePaths])].sort();
+  let vitestExit = 0;
   function runVitest(label) {
+    vitestExit = 0;
     const results = [];
     const groups = /* @__PURE__ */ new Map();
     for (const f of runnable) {
@@ -12478,12 +12534,13 @@ export default defineConfig({ test: { includeTaskLocation: true } })
       );
       const out = join16(wt, `.review-${label}-${slug}.json`);
       console.log(`\u2192 vitest (${label}): ${files.length} file(s), ${config || "vitest defaults"}`);
-      spawnSync3(execVitest[0], [...execVitest[1], "run", "--config", wrapper, "--reporter=json", `--outputFile=${out}`, ...files.map((f) => join16(wt, f))], {
+      const ran = spawnSync3(execVitest[0], [...execVitest[1], "run", "--config", wrapper, "--reporter=json", `--outputFile=${out}`, ...files.map((f) => join16(wt, f))], {
         cwd: dir,
         env,
         stdio: "ignore",
         maxBuffer: 256 * 1024 * 1024
       });
+      if (ran.status !== 0 && vitestExit === 0) vitestExit = ran.status ?? 1;
       if (!existsSync14(out)) throw new Error(`vitest (${label}) produced no report \u2014 try --keep and run it by hand in ${wt}`);
       const json = JSON.parse(readFileSync16(out, "utf8"));
       for (const tr of json.testResults ?? []) {
@@ -12511,16 +12568,21 @@ export default defineConfig({ test: { includeTaskLocation: true } })
   );
   let headRun = [];
   let revertedRun = [];
+  const captured = [];
   try {
     console.log(`worktree: ${wt}`);
     git2(["worktree", "add", "--detach", wt, head], root);
     step(`${installCmd} install`, installCmd, installArgs);
+    const headInputs = captureInputs(passInputs);
     headRun = runVitest("head");
+    captured.push({ pass: "head", inputs: headInputs, exitCode: vitestExit });
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["checkout", base, "--", p], wt);
       else rmSync5(join16(wt, p), { force: true });
     }
+    const revertedInputs = captureInputs(passInputs);
     revertedRun = runVitest("reverted");
+    captured.push({ pass: "reverted", inputs: revertedInputs, exitCode: vitestExit });
   } finally {
     if (!keep) {
       spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
@@ -12555,6 +12617,21 @@ export default defineConfig({ test: { includeTaskLocation: true } })
   }
   const count = (v) => rows.filter((r) => r.verdict === v).length;
   const pick = (v, isNew) => rows.filter((r) => r.verdict === v && (isNew === void 0 || r.isNew === isNew));
+  const tally = (run2) => {
+    const cases = run2.flatMap((f) => f.cases);
+    const by = (status2) => cases.filter((c) => c.status === status2).length;
+    const unloaded = run2.filter((f) => f.loadError).length;
+    return `${by("passed")} passed, ${by("failed")} failed, ${cases.length - by("passed") - by("failed")} skipped` + (unloaded ? `, ${unloaded} file(s) failed to load` : "");
+  };
+  const passCommand = (pass) => `reviewkit revert-check: vitest on ${runnable.length} changed test file(s), ${pass}`;
+  const verdictLines = rows.map((r) => `${r.verdict}${r.verdict === "still-passes" ? r.isNew ? " (new)" : " (edited)" : ""}: ${r.file} \u203A ${r.name}`);
+  const passes = captured.map(({ pass, inputs, exitCode }) => ({
+    pass,
+    exitCode,
+    inputs,
+    command: passCommand(pass === "head" ? "at the PR head" : `with ${sourcePaths.length} source file(s) reverted to ${base.slice(0, 12)}`),
+    output: (pass === "head" ? tally(headRun) : [tally(revertedRun), ...verdictLines].join("\n")).slice(0, 4e3)
+  }));
   const report = {
     base,
     head,
@@ -12572,7 +12649,8 @@ export default defineConfig({ test: { includeTaskLocation: true } })
     },
     headLoadErrors,
     e2eTests,
-    cases: rows
+    cases: rows,
+    passes
   };
   writeFileSync4(join16(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
