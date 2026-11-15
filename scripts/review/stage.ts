@@ -17,6 +17,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { spec } from './stage-spec'
+import { checkpoint, describeBudget } from './budget'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { usageError, type Args } from './args'
 import { openRun, repoRoot } from './run-context'
@@ -111,15 +112,23 @@ const AFTER_WORD: Record<StageAction, string> = { begin: 'begun', done: 'done', 
 export function next({ positionals, values }: Args): void {
   if (positionals.length !== 1) usageError('usage: reviewkit next <run> [--json]')
   const { db, run } = openRun(positionals[0])
-  const result = nextStages(run.state, stagesOf(db, run.key))
-  if (values.json) {
-    console.log(JSON.stringify({ run: run.id, state: run.state, ...result }, null, 2))
-    return
+  try {
+    // The stage boundary: a headless run applies its budget policy here, an interactive one asks.
+    const budget = run.state === 'active' ? checkpoint(db, run) : undefined
+    const settled = nextStages(run.state, stagesOf(db, run.key))
+    const result = budget?.decisionRequired ? { ...settled, ready: [] } : settled
+    if (values.json) {
+      console.log(JSON.stringify({ run: run.id, state: run.state, ...result, ...(budget && budget.state !== 'none' ? { budget } : {}) }, null, 2))
+      return
+    }
+    if (run.state !== 'active') console.log(`run ${run.id} is ${run.state}`)
+    else if (budget?.decisionRequired) console.log(describeBudget(budget, run.id))
+    else if (result.done) console.log('done')
+    else if (!result.ready.length) console.log(`wait for ${result.running.join(', ')}`)
+    else console.log(`${result.ready.join(', ')}${result.running.length ? ` (running: ${result.running.join(', ')})` : ''}`)
+  } finally {
+    db.close()
   }
-  if (run.state !== 'active') console.log(`run ${run.id} is ${run.state}`)
-  else if (result.done) console.log('done')
-  else if (!result.ready.length) console.log(`wait for ${result.running.join(', ')}`)
-  else console.log(`${result.ready.join(', ')}${result.running.length ? ` (running: ${result.running.join(', ')})` : ''}`)
 }
 
 /** A PR's runs, newest first. Stale: an active run that a newer run of the PR has overtaken. */

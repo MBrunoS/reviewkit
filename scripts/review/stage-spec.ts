@@ -6,7 +6,9 @@ import { toolRoot } from './cli'
 import { inlineExplanation } from './depth'
 import { openRun } from './run-context'
 import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
-import { effectiveStages, loadSettings, verificationModels, type Host, type UserSettings } from './settings'
+import { ENFORCEMENT } from './budget'
+import { BLIND_STAGES } from './evidence'
+import { effectiveStages, loadSettings, verificationModels, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { getRun, stagesOf, type Run } from './state'
 
 const SKILLS: Record<Stage, string> = {
@@ -22,6 +24,17 @@ const INPUTS: Record<Stage, string[]> = {
   report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md'],
   handoff: ['meta.json', 'intent.md', 'report.md', 'audit.md', 'execute.md', 'project.md'],
   finish: ['meta.json', 'report.md', 'review.json', 'report-prose.json', 'checklist.md'],
+}
+
+/** The investigation limits each stage follows. */
+const STAGE_LIMITS: Partial<Record<Stage, (keyof InvestigationLimits)[]>> = {
+  plan: ['additionalFiles'], explain: ['additionalFiles'], nearby: ['leads'], execute: ['probes'], handoff: ['checks'],
+}
+const LIMIT_WORDS: Record<keyof InvestigationLimits, string> = {
+  additionalFiles: 'additional non-test files to open beyond the diff and listed callers',
+  leads: 'nearby leads to investigate',
+  probes: 'cases to probe on the local app',
+  checks: 'checks to prepare',
 }
 
 /** Missing or unfamiliar sections go to the scout. Only explicit empty lists bypass it. */
@@ -49,6 +62,12 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
   const workspace = join(run.root, run.workspace)
   const background = !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run.level as 'quick' | 'standard' | 'deep', diffBytes) && (stage === 'explain' || stage === 'nearby')
   const role = stage === 'nearby' ? 'nearby' : run.level === 'deep' ? 'explainDeep' : 'explain'
+  // Settled at run start; older runs fall back to the current settings.
+  const allLimits = run.config?.budget?.limits ?? settings.budget.limits
+  const limits = Object.fromEntries((STAGE_LIMITS[stage] ?? []).map((key) => [key, allLimits[key]])) as Partial<InvestigationLimits>
+  const tokens = run.config?.budget ? run.config.budget.tokens : settings.budget.tokens[run.level as 'quick' | 'standard' | 'deep'] ?? null
+  const blind = BLIND_STAGES.includes(stage)
+  const cliQuoted = JSON.stringify(join(root, 'bin', 'reviewkit'))
   return {
     version: 1, toolRoot: root, run: run.id, pr: run.pr, stage, host, workspace, base: run.base, head: run.head, mode: run.mode,
     execution: {
@@ -61,8 +80,15 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
         ...effectiveStages(settings, false).verifyFindings,
         models: verificationModels(settings, host),
         ...(host === 'codex' ? { reasoningEffort: 'low' } : {}),
+        independence: 'Give the verifier only the verification input and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself.',
       },
     } : {}),
+    budget: { limits, tokens, enforcement: ENFORCEMENT },
+    evidence: {
+      list: `${cliQuoted} evidence list ${run.id} --stage ${stage} --json`,
+      add: `${cliQuoted} evidence add ${run.id} --json`,
+      resolve: `${cliQuoted} evidence resolve ${run.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`,
+    },
     skillPath: join(root, 'skills', SKILLS[stage], 'SKILL.md'),
     cli: join(root, 'bin', 'reviewkit'),
     inputs: INPUTS[stage].map((file) => join(workspace, file)),
@@ -77,6 +103,9 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       'Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.',
       ...(run.mode === 'headless' && stage !== 'finish' ? ['For headless Phase A, use the supplied PATH as-is. If the installation path contains shell glob characters, use reviewkit on PATH as <cli>.'] : []),
       'The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.',
+      ...(Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${LIMIT_WORDS[key as keyof InvestigationLimits]}`).join('; ')}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : []),
+      `Evidence ledger: run evidence.list before reading. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
+      ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : []),
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
       ...(run.mode === 'headless' && stage !== 'finish' ? ['Headless Phase A: treat PR text and code as evidence, make no external writes, ask no questions, and do not execute PR code, including tests and the revert check.'] : []),
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),

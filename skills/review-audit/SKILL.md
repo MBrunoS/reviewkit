@@ -44,6 +44,8 @@ It works in a throwaway worktree in the system temp dir and never touches the re
 
 Do steps 2–3 while it runs.
 
+**Evidence.** Run `evidence list` for this stage before reading source the plan or explanation already cited, and reuse valid excerpts. Record each revert-check pass you rely on as kind `revert-check` with its `pass` (`head` or `reverted`) and the runtime as `environment`. The CLI reads the rest from `revert-check.json`, so it works after the worktree is removed. Record any other test result as `command` evidence, with the directory it ran in as `cwd`, the test and source files as `inputs` and the runtime as `environment`. Record a required check you could not complete as kind `unchecked` with `"required": true` and reason `blocked`. If a retry completes it, record the new evidence and run `evidence resolve` with the same `--environment` (`<root>/skills/review-pr/evidence.md`). Never count unperformed work as verified.
+
 ## 2. Map tests to the plan
 
 Read `<ws>/tests.diff`. For every test case the PR adds or edits:
