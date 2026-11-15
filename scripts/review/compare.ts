@@ -169,6 +169,7 @@ function differences(before: RunDetails, after: RunDetails): string[] {
         (host && next.host && !isDeepStrictEqual(models[host], next.models[next.host]))) {
       warnings.push('Different settings or configured models.')
     }
+    if (!isDeepStrictEqual(before.config.budget ?? null, next.budget ?? null)) warnings.push('Different review budgets or investigation limits.')
   }
   if (!isDeepStrictEqual(before.stages, after.stages)) warnings.push('Different recorded stage outcomes or models.')
   const loggedModels = (run: RunDetails) => [...new Set(run.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort()

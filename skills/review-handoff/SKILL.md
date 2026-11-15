@@ -23,7 +23,9 @@ Everything an agent could prove has been proved. What's left needs a person: how
 - **Ask what to prepare.** After collecting the checks in step 1, show the whole draft report and the checks grouped by web, device and staging, with counts. Offer only applicable choices: web, device, both or nothing. Say that a device needs a bundler and simulator/emulator. Never start or seed before the reviewer chooses. Prepare only the chosen kinds. With no checks or on "nothing", return without a hand-off. Staging-only checks remain for after deploy.
 - After writing the checklist, show the whole draft report followed by the checklist, URL, logins and mobile command. Recommend recording results in checklist.md and resuming with `<entry> N --finish`. Return **pause for reviewer** to the coordinator: it marks this stage done, then stops without trimming or running finish. Resume only when the reviewer supplies results or asks to finish.
 
-## 1. Collect the checks (at most 8)
+## 1. Collect the checks (at most `budget.limits.checks`)
+
+Use the stage spec's limit (eight without a spec). Checks beyond it stay in the report's "Check manually" and "On device" lists, marked not prepared.
 
 Take, H risk first:
 - the draft report's "Check manually" and "On device" items;

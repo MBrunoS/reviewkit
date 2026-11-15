@@ -44,7 +44,8 @@ If the trivial claim doesn't hold up, or the conflict line is present, put that 
 - `<ws>/signals.md`, especially "Removed behaviour" and "Applicable review rules". Apply the rules listed there and cite their IDs on the affected cases.
 - `<ws>/org-misses.md` if present. Use it as historical examples when deriving cases.
 - Read `callers.md` for source-only caller candidates. Follow the relevant entries at the PR head with `git show <head>:<path>`.
-- For leads the diff and callers list cannot answer, open at most five additional non-test source files. Record any material coverage limits in the plan. Keep tests closed, including during searches.
+- For leads the diff and callers list cannot answer, open at most `budget.limits.additionalFiles` additional non-test source files (the stage spec's limit; five without a spec). Record any material coverage limits in the plan, and record each with `evidence add` as kind `unchecked`, reason `limit`. Keep tests closed, including during searches.
+- Before opening a file, check `evidence list` for a valid excerpt of it. Record the source excerpts your cases rest on with `evidence add` (`<root>/skills/review-pr/evidence.md`). The ledger never shows the planner tests or execution results.
 
 **Do not open** `tests.diff`, `revert-check.*`, or any test file: paths under `tests/`, `test/`, `spec/`, `e2e/`, `__tests__/`, files matching `*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py`, `*_spec.rb`, and any test path the project notes add. That rule holds until `plan.md` is written. If a grep hit lands in a test file, ignore it.
 

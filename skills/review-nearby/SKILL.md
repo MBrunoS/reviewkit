@@ -32,7 +32,7 @@ Keep a lead only if **all** of these hold:
 - **It's a real bug or risk with a concrete failure scenario.** "Old code has no tests" counts only for high-risk paths. Style and refactor wishes never count.
 - **It's our code.** A library bug counts only when our code fails to guard against it, or a file in `patches/` is wrong.
 
-Deduplicate leads and rank by risk. Investigate at most two concrete leads. For each, make one focused, batched read at the merge base to check the failure scenario. If that read leaves the proof unclear, record the lead as unproven and move on. Leave remaining leads in the notes for the reviewer.
+Deduplicate leads and rank by risk. Investigate at most `budget.limits.leads` concrete leads (the stage spec's limit; two without a spec). Record each lead left uninvestigated with `evidence add` as kind `unchecked`, reason `limit`, and the merge-base excerpts that prove a kept lead as `source` evidence with `"at": "mergeBase"` (`<root>/skills/review-pr/evidence.md`). For each, make one focused, batched read at the merge base to check the failure scenario. If that read leaves the proof unclear, record the lead as unproven and move on. Leave remaining leads in the notes for the reviewer.
 
 ## 2. Draft
 

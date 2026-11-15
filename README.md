@@ -46,6 +46,7 @@ You need git, Node 22.13+, and the `gh` CLI logged in.
 | [How it works](docs/how-it-works.md) | The idea, the two phases, each stage, and the rules behind the findings |
 | [Reading the report](docs/the-report.md) | The verdict line, the finding categories, every section |
 | [The revert check](docs/revert-check.md) | How a test is proven to depend on the change |
+| [Budgets and evidence reuse](docs/budgets.md) | Investigation limits, the soft token budget, and how stages reuse what they found |
 | [Configuration](docs/configuration.md) | Your settings, a project's `.reviewkit/` files, `review init`, `check-config` |
 | [Running the app](docs/running-the-app.md) | Execute and the hand-off: probing the PR running locally, and a prepared app for your manual checks |
 | [Architecture](docs/architecture.md) | The pieces, the workspace, the installer, isolation and cleanup |

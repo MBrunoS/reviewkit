@@ -52,3 +52,31 @@ it('resolves an incremental baseline to its recorded worktree, without preloadin
   expect(spec.previousWorkspace).toBe('/other worktree/.review/pr-42/runs/1')
   expect(spec.inputs.some((p) => p.endsWith('review.json'))).toBe(false)
 })
+
+it('gives each stage its own investigation limits from the run, and the evidence commands', () => {
+  const settings = mergeSettings({ budget: { limits: { additionalFiles: 9 } } })
+  const limits = { additionalFiles: 3, leads: 1, probes: 4, checks: 2 }
+  const pinned: Run = { ...run, config: { schema: 1, version: '0', host: 'claude', diffBytes: 1, subagents: true, stages: settings.stages, models: settings.models, budget: { tokens: 500_000, limits, headless: 'skip-optional' } } }
+  const spec = (stage: (typeof STAGES)[number], r = pinned) => stageSpec(r, stage, 'claude', settings, root, 1000)
+  expect(spec('plan').budget).toMatchObject({ limits: { additionalFiles: 3 }, tokens: 500_000, enforcement: expect.stringMatching(/soft/) })
+  expect(spec('nearby').budget.limits).toEqual({ leads: 1 })
+  expect(spec('execute').budget.limits).toEqual({ probes: 4 })
+  expect(spec('handoff').budget.limits).toEqual({ checks: 2 })
+  expect(spec('audit').budget.limits).toEqual({})
+  expect(spec('nearby').instructions.join(' ')).toContain('at most 1 nearby leads to investigate')
+  // A run from before budgets uses the current settings.
+  expect(spec('plan', run).budget).toMatchObject({ limits: { additionalFiles: 9 }, tokens: null })
+  expect(spec('audit').evidence).toEqual({
+    list: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence list 42-1 --stage audit --json`,
+    add: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence add 42-1 --json`,
+    resolve: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence resolve 42-1 <unchecked-id> --stage audit --by <evidence-id> [--environment <text>]`,
+  })
+})
+
+it('tells the blind stages that tests and executions are withheld, and keeps the verifier independent', () => {
+  for (const stage of ['plan', 'explain'] as const) {
+    expect(stageSpec(run, stage, 'codex', mergeSettings({}), root, 1000).instructions.join(' ')).toMatch(/withholds test files and execution results/)
+  }
+  expect(stageSpec(run, 'audit', 'codex', mergeSettings({}), root, 1000).instructions.join(' ')).not.toMatch(/withholds/)
+  expect(stageSpec(run, 'report', 'claude', mergeSettings({}), root, 1000).verification?.independence).toMatch(/Never pass ledger evidence/)
+})

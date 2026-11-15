@@ -32,8 +32,33 @@ export interface Retention {
   days?: number
 }
 
+export type BudgetLevel = 'quick' | 'standard' | 'deep'
+
+/** Bounds on optional investigation. Stage specs carry them; stage skills follow them. */
+export interface InvestigationLimits {
+  /** Non-test files plan and explain may open beyond the diff and listed callers. */
+  additionalFiles: number
+  /** Nearby leads investigated at the merge base. */
+  leads: number
+  /** Cases execute probes on the local app. */
+  probes: number
+  /** Checks the hand-off prepares. */
+  checks: number
+}
+
+export interface Budget {
+  /** Soft input-token budget per review level, checked at stage boundaries. Unset: no token budget. */
+  tokens: Partial<Record<BudgetLevel, number>>
+  limits: InvestigationLimits
+  /** What a headless review does once its token budget is spent. Interactive reviews ask the reviewer. */
+  headless: 'skip-optional' | 'continue'
+}
+
+export const HEADLESS_BUDGET_POLICIES = ['skip-optional', 'continue'] as const
+
 export interface UserSettings {
   retention: Retention
+  budget: Budget
   models: Models
   /** Allow model-specific subagents for explain, nearby and finding verification. */
   subagents: boolean
@@ -49,6 +74,7 @@ export interface UserSettings {
 
 export const DEFAULT_SETTINGS: UserSettings = {
   retention: {},
+  budget: { tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8 }, headless: 'skip-optional' },
   subagents: true,
   models: {
     claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
@@ -69,7 +95,10 @@ export function configDir(env: NodeJS.ProcessEnv = process.env): string {
 
 export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(configDir(env), 'settings.json')
 
-export type SettingsPatch = { retention?: { [Key in keyof Retention]: number | null }; subagents?: boolean; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
+export type SettingsPatch = {
+  retention?: { [Key in keyof Retention]: number | null }
+  budget?: { tokens?: Partial<Record<BudgetLevel, number | null>>; limits?: Partial<InvestigationLimits>; headless?: Budget['headless'] }
+  subagents?: boolean; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -94,6 +123,9 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
     }
   } else if (strict && partial.retention !== undefined) throw new Error('retention must be an object')
 
+  if (isObject(partial.budget)) mergeBudget(settings.budget, partial.budget, strict)
+  else if (strict && partial.budget !== undefined) throw new Error('budget must be an object')
+
   if (isObject(partial.stages)) {
     for (const [key, value] of Object.entries(partial.stages)) {
       if (Object.hasOwn(settings.stages, key) && typeof value === 'boolean') {
@@ -117,6 +149,31 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
     }
   } else if (strict && partial.models !== undefined) throw new Error('models must be an object')
   return settings
+}
+
+const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
+function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: boolean): void {
+  for (const [key, value] of Object.entries(partial)) {
+    if (key === 'headless' && HEADLESS_BUDGET_POLICIES.includes(value as Budget['headless'])) {
+      budget.headless = value as Budget['headless']
+    } else if (key === 'tokens' && isObject(value)) {
+      for (const [level, tokens] of Object.entries(value)) {
+        if (!['quick', 'standard', 'deep'].includes(level)) {
+          if (strict) throw new Error(`invalid budget level: ${level}`)
+        } else if (tokens === null) delete budget.tokens[level as BudgetLevel]
+        else if (positive(tokens)) budget.tokens[level as BudgetLevel] = tokens
+        else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`)
+      }
+    } else if (key === 'limits' && isObject(value)) {
+      for (const [limit, count] of Object.entries(value)) {
+        // Zero is a valid limit: no optional investigation of that kind.
+        if (Object.hasOwn(budget.limits, limit) && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
+          budget.limits[limit as keyof InvestigationLimits] = count
+        } else if (strict) throw new Error(`invalid budget limit: ${limit}`)
+      }
+    } else if (strict) throw new Error(`invalid budget setting: ${key}`)
+  }
 }
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): UserSettings {
@@ -211,6 +268,11 @@ export function main({ positionals, values }: Args): void {
     const current = loadSettings()
     const next = mergeSettings({ ...current, ...patch,
       retention: { ...current.retention, ...patch.retention },
+      budget: {
+        ...current.budget, ...patch.budget,
+        tokens: { ...current.budget.tokens, ...patch.budget?.tokens },
+        limits: { ...current.budget.limits, ...patch.budget?.limits },
+      },
       stages: { ...current.stages, ...patch.stages },
       models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },
     })
@@ -223,6 +285,6 @@ export function main({ positionals, values }: Args): void {
     root = undefined
   }
   const settings = loadSettings()
-  console.log(JSON.stringify({ settingsFile: settingsPath(), models: settings.models, retention: settings.retention, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2))
+  console.log(JSON.stringify({ settingsFile: settingsPath(), models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2))
 }
 

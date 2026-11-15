@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, mkdirSync } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { configDir, DEFAULT_SETTINGS, effectiveStages, loadSettings, setupSettings } from '../../../scripts/review/settings'
+import { configDir, DEFAULT_SETTINGS, effectiveStages, loadSettings, mergeSettings, setupSettings } from '../../../scripts/review/settings'
 
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })))
@@ -67,5 +67,23 @@ describe('effectiveStages', () => {
     const e = effectiveStages({ ...DEFAULT_SETTINGS, stages: { ...DEFAULT_SETTINGS.stages, revertCheck: false, execute: false } }, true)
     expect(e.revertCheck.reason).toMatch(/your reviewkit settings/)
     expect(e.execute.reason).toMatch(/your reviewkit settings/)
+  })
+})
+
+describe('budget settings', () => {
+  it('has no token budget by default, and keeps the limits the skills used to hard-code', () => {
+    expect(DEFAULT_SETTINGS.budget).toEqual({ tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8 }, headless: 'skip-optional' })
+  })
+
+  it('merges per-level token budgets and limits, and clears a budget with null', () => {
+    const s = mergeSettings({ budget: { tokens: { deep: 2_000_000, quick: null }, limits: { leads: 0 }, headless: 'continue' } })
+    expect(s.budget).toEqual({ tokens: { deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0 }, headless: 'continue' })
+  })
+
+  it('rejects malformed budgets in a patch, and ignores them in a stale file', () => {
+    for (const budget of [[], { tokens: { deep: 0 } }, { tokens: { huge: 1 } }, { limits: { leads: -1 } }, { limits: { files: 3 } }, { headless: 'wait' }, { cap: 1 }]) {
+      expect(() => mergeSettings({ budget }), JSON.stringify(budget)).toThrow()
+    }
+    expect(mergeSettings({ budget: { tokens: { deep: 'lots' }, headless: 'wait' } }, false).budget).toEqual(DEFAULT_SETTINGS.budget)
   })
 })
