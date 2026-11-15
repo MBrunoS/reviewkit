@@ -109,6 +109,7 @@ async function ask(start: Choices): Promise<Choices> {
     binDir: binDir.trim().replace(/^~(?=\/|$)/, env.home),
     settings: {
       retention: start.settings.retention,
+      budget: start.settings.budget,
       models,
       subagents,
       stages: {

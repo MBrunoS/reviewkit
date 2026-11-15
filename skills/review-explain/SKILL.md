@@ -24,7 +24,7 @@ Read these:
 - `signals.md`
 - `source.diff`
 
-Use `callers.md` for source-only caller leads and the removed export and route candidates in `signals.md` when accounting for removed behaviour. Beyond changed files and listed callers, open at most five additional non-test files and state any resulting coverage limits.
+Use `callers.md` for source-only caller leads and the removed export and route candidates in `signals.md` when accounting for removed behaviour. Beyond changed files and listed callers, open at most `budget.limits.additionalFiles` additional non-test files (the stage spec's limit; five without a spec). State any resulting coverage limits, and record each with `evidence add` as kind `unchecked`, reason `limit`. Check `evidence list` before reading and record the excerpts your claims rest on (`<root>/skills/review-pr/evidence.md`).
 
 Read source at the PR head with `git show <head from meta.json>:<path>`, and at the comparison base with `git show <base from meta.json>:<path>`. Never read through `refs/review/pr-<N>`: another run can move it to a newer push, and the diff you are explaining belongs to the recorded `head`.
 

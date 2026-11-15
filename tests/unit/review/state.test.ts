@@ -100,7 +100,7 @@ describe('runs', () => {
   it('keeps stored reviews when upgrading a schema 10 database for cleanup claims', () => {
     const run = finish(started(startRun(db, start())).key)
     saveReviewRecord(db, run.key, { markdown: 'Trivial: typo.\n' })
-    db.exec('DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
+    db.exec('DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
     const upgraded = openDb(path)
     try {
       expect(reviewRecordOf(upgraded, run.key)).toEqual({ markdown: 'Trivial: typo.\n' })
@@ -316,7 +316,21 @@ describe('schema', () => {
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
   })
 
-  it('deletes a run with its child rows', () => {
+  it('upgrades a schema 12 database, keeping its usage records, and adds the evidence and budget tables', () => {
+    const run = finish(started(startRun(db, start())).key)
+    db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, '{}')").run(run.key)
+    db.exec('DROP TABLE evidence; DROP TABLE run_budgets; PRAGMA user_version = 12;')
+    db.close()
+    db = openDb(path)
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM usage_collections').get()).toEqual({ n: 1 })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM evidence').get()).toEqual({ n: 0 })
+    db.prepare("INSERT INTO run_budgets (run, tokens, decision, used, updated_at) VALUES (?, 10, 'finish', 12, 'now')").run(run.key)
+    db.prepare('DELETE FROM runs WHERE key = ?').run(run.key)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM run_budgets').get()).toEqual({ n: 0 })
+  })
+
+    it('deletes a run with its child rows', () => {
     const run = started(startRun(db, start()))
     stageStep(db, run.key, 'begin', 'plan')
     db.prepare('DELETE FROM runs WHERE key = ?').run(run.key)

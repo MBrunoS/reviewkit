@@ -68,6 +68,18 @@ export const COMMANDS: Record<string, Command> = {
     options: { json: flag },
     load: () => import('./findings'),
   },
+  evidence: {
+    usage: 'evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id>',
+    summary: 'record evidence a stage established, list what a stage may reuse, or resolve unchecked work',
+    options: { json: flag, stage: value, environment: value, by: value },
+    load: () => import('./evidence'),
+  },
+  budget: {
+    usage: 'budget <run> [--json] | budget <run> --continue <tokens> | budget <run> --finish',
+    summary: "a run's soft token budget: check it, raise it, or stop optional work",
+    options: { json: flag, continue: value, finish: flag },
+    load: () => import('./budget'),
+  },
   'revert-check': {
     usage: 'revert-check <run> | --base <rev> --head <rev> [--keep] [--database-url <url>]',
     summary: "do the PR's tests fail with its source reverted?",

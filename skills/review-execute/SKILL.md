@@ -21,7 +21,9 @@ The audit says which plan cases nobody proved. You prove or disprove a few of th
 - `<ws>/plan.md` and `audit.md` must exist. If either is missing, stop and say which stage to run first. In a coordinated review, both already exist.
 - Read both before choosing cases, and read the project's "Running the app" section.
 
-## 1. Choose the cases (at most 6)
+## 1. Choose the cases (at most `budget.limits.probes`)
+
+Use the stage spec's limit (six without a spec). Record each qualifying case you leave unprobed with `evidence add` as kind `unchecked`, reason `limit`. Record each probe you judge as `command` evidence: the probe script as `command`, the status line and key response as `output`, the app's commit, database and environment as `environment`, the app worktree (`$app`) as `cwd`, and the source files it exercises as `inputs`, relative to it (`<root>/skills/review-pr/evidence.md`).
 
 Take them from the audit, H risk first:
 - plan cases with no covering test, or covered only at the wrong level, including `removed` and `condition` cases;

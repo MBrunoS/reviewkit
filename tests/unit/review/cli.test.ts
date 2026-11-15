@@ -396,6 +396,13 @@ describe('headless review and watch', () => {
 run="$REVIEWKIT_HEADLESS_RUN"
 for stage in plan explain audit; do
   "$REVIEWKIT_TEST_CLI" stage begin "$run" "$stage"
+  "$REVIEWKIT_TEST_CLI" evidence list "$run" --stage "$stage" --json > /dev/null
+  if [ "$stage" = explain ]; then
+    printf '{"kind":"source","stage":"explain","path":"src/task.ts","startLine":2,"endLine":2}' | "$REVIEWKIT_TEST_CLI" evidence add "$run" --json > /dev/null
+  fi
+  if [ "$stage" = audit ]; then
+    printf '{"kind":"unchecked","stage":"audit","what":"running the tests","reason":"headless"}' | "$REVIEWKIT_TEST_CLI" evidence add "$run" --json > /dev/null
+  fi
   printf 'Test stage\n' > "$stage.md"
   "$REVIEWKIT_TEST_CLI" stage done "$run" "$stage"
 done
@@ -493,11 +500,19 @@ ${commands}
     const launch = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
     expect(launch).toContain('--print')
     expect(launch).toContain(JSON.stringify(`Bash("${env.REVIEWKIT_TEST_CLI}" finding *)`))
+    expect(launch).toContain(JSON.stringify(`Bash("${env.REVIEWKIT_TEST_CLI}" evidence *)`))
+    expect(launch).toContain(JSON.stringify('Bash(reviewkit evidence *)'))
     expect(JSON.parse(readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8')).present)
       .toEqual([...claudeAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/) })
     expect(artifact('7-1', 'report.md')).toContain('Headless')
-    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'headless', phase: 'draft', subject: { head } })
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
+      mode: 'headless', phase: 'draft', subject: { head },
+      coverage: { complete: true, unchecked: [{ stage: 'audit', what: 'running the tests', reason: 'headless', required: false }] },
+    })
+    expect(JSON.parse(run('evidence', 'list', '7-1', '--stage', 'report', '--json').stdout).items
+      .map((item: { evidenceId: string; stage: string; status: string }) => `${item.evidenceId} ${item.stage} ${item.status}`))
+      .toEqual(['E1 explain valid', 'E2 audit open'])
     step('check-review', '7-1')
     expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     expect(run('revert-check', '7-1').stderr).toContain('headless Phase A does not execute PR code')
@@ -963,6 +978,8 @@ describe('a run, through the CLI', () => {
 
     const { db } = openState()
     db.exec(`
+      DROP TABLE evidence;
+      DROP TABLE run_budgets;
       DROP TABLE usage_collections;
       ALTER TABLE runs DROP COLUMN config_json;
       DROP TABLE review_records;
@@ -1191,7 +1208,7 @@ describe('structured reports', () => {
     step('check-review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
-      specVersion: '0.3', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      specVersion: '0.4', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
       verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
       findings: [
         { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
@@ -1393,7 +1410,7 @@ esac`)
     }))
     step('report', r.id)
     const legacy = JSON.stringify({
-      ...JSON.parse(artifact(r.id, 'review.json')), specVersion: '0.1', verification: undefined,
+      ...JSON.parse(artifact(r.id, 'review.json')), specVersion: '0.1', verification: undefined, coverage: undefined,
     })
     write(r.id, 'review.json', legacy)
     expect(JSON.parse(legacy)).toMatchObject({
@@ -2022,4 +2039,146 @@ it('uses valid legacy settings and routes empty nearby leads inline', () => {
   expect(nearby().instructions.join(' ')).toContain('found no nearby leads')
   write(r.id, 'explain.md', '## Nearby leads\n- src/caller.ts:42: retry can duplicate a save')
   expect(nearby().execution.mode).toBe('subagent')
+})
+
+describe('evidence and budgets, through the bundle', () => {
+  it('records evidence, withholds it from the planner, and carries unchecked work into the report', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, head })
+    intent(r.id)
+    const evidence = (data: unknown) => invoke(['evidence', 'add', r.id, '--json'], JSON.stringify(data))
+    const list = (stage: string) => JSON.parse(run('evidence', 'list', r.id, '--stage', stage, '--json').stdout)
+
+    expect(evidence({ kind: 'source', stage: 'plan', path: finding.path, startLine: 12, endLine: 12 }).stderr).toContain('plan is pending, not running')
+    step('stage', 'begin', r.id, 'plan')
+    const added = evidence({ kind: 'source', stage: 'plan', path: finding.path, startLine: 12, endLine: 12, supports: 'save is unguarded' })
+    expect(added.status, added.stderr).toBe(0)
+    expect(JSON.parse(added.stdout).record.excerpt).toBe('  return  save(task)')
+    expect(evidence({ kind: 'command', stage: 'plan', command: 'pnpm test', exitCode: 0, output: 'ok', environment: 'local' }).status).toBe(1)
+    write(r.id, 'plan.md')
+    step('stage', 'done', r.id, 'plan')
+    step('stage', 'skip', r.id, 'explain', 'execute', 'nearby', 'handoff', '--reason', 'test')
+    step('stage', 'begin', r.id, 'audit')
+    expect(evidence({ kind: 'command', stage: 'audit', command: 'pnpm vitest run', exitCode: 1, output: 'FAIL', environment: 'node 22' }).status).toBe(0)
+    expect(evidence({ kind: 'unchecked', stage: 'audit', what: 'retry after a lost response', reason: 'limit' }).status).toBe(0)
+    expect(evidence({ kind: 'unchecked', stage: 'audit', what: 'the migration rollback', reason: 'blocked', required: true }).status).toBe(0)
+    expect(list('audit').items.map((item: { evidenceId: string; status: string }) => `${item.evidenceId} ${item.status}`))
+      .toEqual(['E1 valid', 'E2 unconfirmed', 'E3 open', 'E4 open'])
+    expect(list('plan')).toMatchObject({ items: [{ evidenceId: 'E1' }], withheld: 3 })
+    expect(run('evidence', 'list', r.id, '--stage', 'audit').stdout).toContain('E1 7-1 plan valid  src/task.ts:12-12 at head')
+
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
+    expect(run('report', r.id).status).toBe(0)
+    const review = JSON.parse(artifact(r.id, 'review.json'))
+    expect(review.specVersion).toBe('0.4')
+    expect(review.coverage).toEqual({
+      complete: false,
+      unchecked: [
+        { stage: 'audit', what: 'retry after a lost response', reason: 'limit', required: false },
+        { stage: 'audit', what: 'the migration rollback', reason: 'blocked', required: true },
+      ],
+    })
+    const report = artifact(r.id, 'report.md')
+    expect(report).toContain('Incomplete: required work was not done (the migration rollback)')
+    expect(report).toContain('Not checked: retry after a lost response (audit, limit); the migration rollback (audit, blocked)')
+    step('check-review', r.id)
+    step('check-report', r.id)
+
+    // A retry does the blocked check: newer evidence resolves it, and the review is complete again.
+    expect(run('evidence', 'resolve', r.id, 'E4', '--stage', 'audit', '--by', 'E2').stderr).toContain('recorded before E4')
+    const rollback = evidence({ kind: 'source', stage: 'audit', path: finding.path, startLine: 12, endLine: 12, supports: 'rollback checked' })
+    const proof = JSON.parse(rollback.stdout).evidenceId
+    const resolved = run('evidence', 'resolve', r.id, 'E4', '--stage', 'audit', '--by', proof)
+    expect(resolved.status, resolved.stderr).toBe(0)
+    expect(run('evidence', 'resolve', r.id, 'E4', '--stage', 'audit').status).toBe(2)
+    step('report', r.id)
+    expect(JSON.parse(artifact(r.id, 'review.json')).coverage).toEqual({
+      complete: true, unchecked: [{ stage: 'audit', what: 'retry after a lost response', reason: 'limit', required: false }],
+    })
+    expect(artifact(r.id, 'report.md')).not.toContain('Incomplete:')
+  })
+
+  it('records both revert-check passes after the worktree is gone, checked against the revisions each pass pinned', () => {
+    const save = (verb: string) => `export const save = () => '${verb}'\n`
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ devDependencies: { vitest: '*' } }))
+    mkdirSync(join(repo, 'src'))
+    writeFileSync(join(repo, 'src/task.ts'), save('insert'))
+    // A symlink to a directory that the PR repoints: git stores its link text, not a file.
+    for (const version of ['v1', 'v2']) {
+      mkdirSync(join(repo, 'src', version))
+      writeFileSync(join(repo, 'src', version, 'index.ts'), `export const version = '${version}'\n`)
+    }
+    symlinkSync('v1', join(repo, 'src/current'))
+    git('add', 'package.json', 'src')
+    const base = commit('base')
+    rmSync(join(repo, 'src/current'))
+    symlinkSync('v2', join(repo, 'src/current'))
+    writeFileSync(join(repo, 'src/task.ts'), save('upsert'))
+    mkdirSync(join(repo, 'tests'))
+    writeFileSync(join(repo, 'tests/task.test.ts'), "it('saves with upsert', () => {})\n")
+    git('add', 'src', 'tests')
+    const head = commit('head')
+    // Stand-ins for the package manager and vitest: the case passes only while src/task.ts upserts.
+    mkdirSync(join(repo, 'tools'))
+    writeFileSync(join(repo, 'tools', 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    writeFileSync(join(repo, 'tools', 'npx'), `#!${process.execPath}
+const { readFileSync, writeFileSync } = require('node:fs')
+const args = process.argv.slice(2)
+const out = args.find((a) => a.startsWith('--outputFile=')).slice('--outputFile='.length)
+const files = args.filter((a) => a.endsWith('.test.ts'))
+const passed = readFileSync('src/task.ts', 'utf8').includes('upsert')
+writeFileSync(out, JSON.stringify({ testResults: files.map((name) => ({ name, status: passed ? 'passed' : 'failed', assertionResults: [
+  { fullName: 'saves with upsert', title: 'saves with upsert', status: passed ? 'passed' : 'failed', location: { line: 1 }, failureMessages: passed ? [] : ['expected upsert, got insert'] },
+] })) }))
+process.exit(passed ? 0 : 1)
+`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+    const r = seed({ base, mergeBase: base, head })
+    write(r.id, 'meta.json', JSON.stringify({ base, head }))
+
+    const checked = run('revert-check', r.id)
+    expect(checked.status, checked.stderr + checked.stdout).toBe(0)
+    const report = JSON.parse(artifact(r.id, 'revert-check.json'))
+    expect(report.summary['detects-change']).toBe(1)
+    const blob = (rev: string, path: string) => git('rev-parse', `${rev}:${path}`)
+    // Each pass's inputs were captured before it ran: the reverted pass saw base source and head tests.
+    expect(report.passes).toMatchObject([
+      { pass: 'head', exitCode: 0, inputs: { 'src/current': blob(head, 'src/current'), 'src/task.ts': blob(head, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
+      { pass: 'reverted', exitCode: 1, inputs: { 'src/current': blob(base, 'src/current'), 'src/task.ts': blob(base, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
+    ])
+    expect(Date.parse(report.passes[0].ranAt)).toBeLessThanOrEqual(Date.parse(report.passes[1].ranAt))
+    expect(report.passes[1].output).toContain('detects-change: tests/task.test.ts › saves with upsert')
+    expect(readdirSync(tmp).filter((name) => name.startsWith('reviewkit-revert-'))).toEqual([])
+
+    step('stage', 'begin', r.id, 'plan')
+    write(r.id, 'plan.md')
+    step('stage', 'done', r.id, 'plan')
+    step('stage', 'begin', r.id, 'audit')
+    const record = (pass: string) => invoke(['evidence', 'add', r.id, '--json'], JSON.stringify({ kind: 'revert-check', stage: 'audit', pass, environment: 'node 22', supports: 'the test detects the change' }))
+    const reverted = record('reverted')
+    expect(reverted.status, reverted.stderr).toBe(0)
+    expect(JSON.parse(reverted.stdout).record).toMatchObject({ kind: 'command', exitCode: 1, cwd: null, pinned: { pass: 'reverted', base } })
+    expect(record('head').status).toBe(0)
+    const statuses = () => JSON.parse(run('evidence', 'list', r.id, '--stage', 'report', '--environment', 'node 22', '--json').stdout).items
+      .map((item: { evidenceId: string; status: string }) => `${item.evidenceId} ${item.status}`)
+    expect(statuses()).toEqual(['E1 valid', 'E2 valid'])
+    // The local checkout changing doesn't touch what the passes ran on.
+    writeFileSync(join(repo, 'src/task.ts'), save('edited locally'))
+    expect(statuses()).toEqual(['E1 valid', 'E2 valid'])
+  })
+
+  it('raises the budget, then stops optional work at the reviewer’s request without touching required stages', () => {
+    const r = seed()
+    expect(run('budget', r.id).stdout).toMatch(/has no token budget/)
+    expect(JSON.parse(run('next', r.id, '--json').stdout).budget).toBeUndefined()
+    expect(run('budget', r.id, '--continue', 'lots').status).toBe(2)
+    const raised = JSON.parse(run('budget', r.id, '--continue', '2_000_000', '--json').stdout)
+    expect(raised).toMatchObject({ tokens: 2_000_000, state: 'unmeasured', decisionRequired: false })
+    expect(JSON.parse(run('next', r.id, '--json').stdout)).toMatchObject({ ready: ['plan', 'explain'], budget: { state: 'unmeasured' } })
+    const finished = JSON.parse(run('budget', r.id, '--finish', '--json').stdout)
+    expect(finished).toMatchObject({ decision: 'finish', optionalPending: [] })
+    const stages = JSON.parse(run('status', r.id, '--json').stdout).runs[0].stages
+    expect(stages.filter((s: { state: string }) => s.state === 'skipped').map((s: { stage: string }) => s.stage)).toEqual(['execute', 'nearby'])
+    expect(stages.find((s: { stage: string }) => s.stage === 'audit').state).toBe('pending')
+  })
 })

@@ -23,7 +23,10 @@ Independent verification: 2 checked, 1 refuted
 - **Removed behaviour** counts removed behaviour that nothing fully replaces. Each one is also a finding.
 - **Independent verification** counts claims the verifier confirmed or refuted. A refuted claim stays visible under **Also noted** as disputed and is excluded from the verdict. When the verifier never ran, the line says `not run` and why: verification is off in settings, subagents are off, or no verifier result was recorded. It is left out when there were no claims to verify.
 - **Excluded from verification** counts claims skipped because a producer was unknown or because the selected verifier was also a producer. When every configured model overlaps with the claim's producers, it counts under model overlap as well. Model overlap is only counted once a verifier was selected. Claims sent to the verifier without a decision remain active.
-- **Skipped** lists stages that didn't run, and why. The line only appears when a stage was skipped.
+- **Skipped** lists stages that didn't run, and why. The line only appears when a stage was skipped. A stage skipped for the review budget says so, with the tokens used.
+- **Review budget** appears when the run's soft token budget was spent or the reviewer stopped optional work early: tokens used against the budget, and whether optional work stopped or continued.
+- **Incomplete** lists required work that could not be done. The review isn't complete, and `review.json` says `coverage.complete: false`.
+- **Not checked** lists what a stage left unchecked, with the stage and why: an investigation limit, the budget, a blocker, or a headless run. Findings proven before work stopped stay in the report.
 
 ## Finding categories
 
