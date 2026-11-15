@@ -41,7 +41,7 @@
  * Your checkout, its .env and the shared git stash are never touched.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { REVERT_WORKTREE_PREFIX } from './cleanup'
@@ -243,11 +243,45 @@ export function main({ positionals, values }: Args): void {
     if (r.status !== 0) throw new Error(`${label} failed:\n${(r.stderr || r.stdout).slice(-4000)}`)
   }
 
-  /** Blob ids of files in the worktree now, as git would store them; null for a missing file. */
+  /**
+   * Blob ids of the paths in the worktree now, as git would store them; null
+   * for a missing path. A symlink is hashed by its link text, as git stores it,
+   * even when it points at a directory. A path git can't store as a blob (a
+   * submodule, say) gets a marker that never matches, so its pass reads as
+   * unverifiable instead of aborting the check.
+   */
   function captureInputs(paths: string[]): Record<string, string | null> {
-    const present = paths.filter((p) => existsSync(join(wt, p)))
-    const ids = present.length ? git(['hash-object', '--', ...present], wt).split('\n') : []
-    return Object.fromEntries(paths.map((p) => [p, present.includes(p) ? ids[present.indexOf(p)] : null]))
+    const ids: Record<string, string | null> = {}
+    const files: string[] = []
+    const hashObject = (args: string[], input?: Buffer) =>
+      execFileSync('git', ['hash-object', ...args], { cwd: wt, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+    for (const p of paths) {
+      const full = join(wt, p)
+      let stat
+      try {
+        stat = lstatSync(full)
+      } catch {
+        ids[p] = null
+        continue
+      }
+      if (stat.isSymbolicLink()) ids[p] = hashObject(['--stdin'], readlinkSync(full, { encoding: 'buffer' }))
+      else if (stat.isFile()) files.push(p)
+      else ids[p] = `unhashable: ${stat.isDirectory() ? 'a directory' : 'not a file'}`
+    }
+    if (files.length) {
+      try {
+        hashObject(['--', ...files]).split('\n').forEach((id, i) => (ids[files[i]] = id))
+      } catch {
+        for (const p of files) {
+          try {
+            ids[p] = hashObject(['--', p])
+          } catch {
+            ids[p] = 'unhashable: git could not hash it'
+          }
+        }
+      }
+    }
+    return Object.fromEntries(paths.map((p) => [p, ids[p]]))
   }
   const passInputs = [...new Set([...runnable, ...sourcePaths])].sort()
 
@@ -316,7 +350,7 @@ export function main({ positionals, values }: Args): void {
 
   let headRun: FileResult[] = []
   let revertedRun: FileResult[] = []
-  const captured: { pass: 'head' | 'reverted'; inputs: Record<string, string | null>; exitCode: number }[] = []
+  const captured: { pass: 'head' | 'reverted'; ranAt: string; inputs: Record<string, string | null>; exitCode: number }[] = []
   try {
     console.log(`worktree: ${wt}`)
     git(['worktree', 'add', '--detach', wt, head], root)
@@ -324,16 +358,18 @@ export function main({ positionals, values }: Args): void {
     // Each pass's inputs are captured before it runs: the source is switched
     // between passes, and the worktree is removed afterwards.
     const headInputs = captureInputs(passInputs)
+    const headAt = new Date().toISOString()
     headRun = runVitest('head')
-    captured.push({ pass: 'head', inputs: headInputs, exitCode: vitestExit })
+    captured.push({ pass: 'head', ranAt: headAt, inputs: headInputs, exitCode: vitestExit })
 
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git(['checkout', base, '--', p], wt)
       else rmSync(join(wt, p), { force: true })
     }
     const revertedInputs = captureInputs(passInputs)
+    const revertedAt = new Date().toISOString()
     revertedRun = runVitest('reverted')
-    captured.push({ pass: 'reverted', inputs: revertedInputs, exitCode: vitestExit })
+    captured.push({ pass: 'reverted', ranAt: revertedAt, inputs: revertedInputs, exitCode: vitestExit })
   } finally {
     if (!keep) {
       spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root })
@@ -389,8 +425,8 @@ export function main({ positionals, values }: Args): void {
   }
   const passCommand = (pass: string) => `reviewkit revert-check: vitest on ${runnable.length} changed test file(s), ${pass}`
   const verdictLines = rows.map((r) => `${r.verdict}${r.verdict === 'still-passes' ? (r.isNew ? ' (new)' : ' (edited)') : ''}: ${r.file} › ${r.name}`)
-  const passes = captured.map(({ pass, inputs, exitCode }) => ({
-    pass, exitCode, inputs,
+  const passes = captured.map(({ pass, ranAt, inputs, exitCode }) => ({
+    pass, ranAt, exitCode, inputs,
     command: passCommand(pass === 'head' ? 'at the PR head' : `with ${sourcePaths.length} source file(s) reverted to ${base.slice(0, 12)}`),
     output: (pass === 'head' ? tally(headRun) : [tally(revertedRun), ...verdictLines].join('\n')).slice(0, 4000),
   }))

@@ -2103,8 +2103,16 @@ describe('evidence and budgets, through the bundle', () => {
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ devDependencies: { vitest: '*' } }))
     mkdirSync(join(repo, 'src'))
     writeFileSync(join(repo, 'src/task.ts'), save('insert'))
+    // A symlink to a directory that the PR repoints: git stores its link text, not a file.
+    for (const version of ['v1', 'v2']) {
+      mkdirSync(join(repo, 'src', version))
+      writeFileSync(join(repo, 'src', version, 'index.ts'), `export const version = '${version}'\n`)
+    }
+    symlinkSync('v1', join(repo, 'src/current'))
     git('add', 'package.json', 'src')
     const base = commit('base')
+    rmSync(join(repo, 'src/current'))
+    symlinkSync('v2', join(repo, 'src/current'))
     writeFileSync(join(repo, 'src/task.ts'), save('upsert'))
     mkdirSync(join(repo, 'tests'))
     writeFileSync(join(repo, 'tests/task.test.ts'), "it('saves with upsert', () => {})\n")
@@ -2135,9 +2143,10 @@ process.exit(passed ? 0 : 1)
     const blob = (rev: string, path: string) => git('rev-parse', `${rev}:${path}`)
     // Each pass's inputs were captured before it ran: the reverted pass saw base source and head tests.
     expect(report.passes).toMatchObject([
-      { pass: 'head', exitCode: 0, inputs: { 'src/task.ts': blob(head, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
-      { pass: 'reverted', exitCode: 1, inputs: { 'src/task.ts': blob(base, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
+      { pass: 'head', exitCode: 0, inputs: { 'src/current': blob(head, 'src/current'), 'src/task.ts': blob(head, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
+      { pass: 'reverted', exitCode: 1, inputs: { 'src/current': blob(base, 'src/current'), 'src/task.ts': blob(base, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
     ])
+    expect(Date.parse(report.passes[0].ranAt)).toBeLessThanOrEqual(Date.parse(report.passes[1].ranAt))
     expect(report.passes[1].output).toContain('detects-change: tests/task.test.ts › saves with upsert')
     expect(readdirSync(tmp).filter((name) => name.startsWith('reviewkit-revert-'))).toEqual([])
 

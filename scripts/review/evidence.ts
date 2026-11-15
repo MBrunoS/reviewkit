@@ -74,7 +74,11 @@ export type EvidenceRecord =
      */
     inputs: Record<string, string | null>
     /** A revert-check pass: the files it ran on are pinned to revisions, so they can be checked after its worktree is gone. */
-    pinned?: { pass: RevertPass; base: string; reverted: string[] }
+    pinned?: {
+      pass: RevertPass; base: string; reverted: string[]
+      /** When the pass ran. A pass is as fresh as its execution, not as the time someone recorded it. */
+      ranAt: string
+    }
     supports?: string
   }
   | {
@@ -201,7 +205,7 @@ export function hashFile(path: string): string | null {
 const revisionOf = (run: Run, at: Revision) => (at === 'head' ? run.head : at === 'base' ? run.base : run.mergeBase)
 
 /** One pass as `reviewkit revert-check <run>` writes it to `revert-check.json`. */
-export interface RevertPassReport { pass: RevertPass; command: string; exitCode: number; output: string; inputs: Record<string, string | null> }
+export interface RevertPassReport { pass: RevertPass; ranAt: string; command: string; exitCode: number; output: string; inputs: Record<string, string | null> }
 
 /** Reads the run's revert-check report, or returns undefined when it has none. Injected for tests. */
 export type ReadRevertCheck = () => unknown
@@ -214,7 +218,8 @@ function revertPassOf(run: Run, pass: RevertPass, read: ReadRevertCheck): { base
     throw new Refused("the revert-check report is for other revisions than this run's; run the revert check again")
   }
   const found: unknown = Array.isArray(report.passes) ? report.passes.find((item) => isObject(item) && item.pass === pass) : undefined
-  if (!isObject(found) || !isObject(found.inputs) || typeof found.command !== 'string' || typeof found.output !== 'string' || !Number.isSafeInteger(found.exitCode)) {
+  if (!isObject(found) || !isObject(found.inputs) || typeof found.command !== 'string' || typeof found.output !== 'string' || !Number.isSafeInteger(found.exitCode) ||
+      typeof found.ranAt !== 'string' || Number.isNaN(Date.parse(found.ranAt))) {
     throw new Refused(`the revert-check report has no ${pass} pass with captured inputs; run the revert check again`)
   }
   const reverted = Array.isArray(report.revertedSource) ? report.revertedSource.filter((path): path is string => typeof path === 'string') : []
@@ -260,7 +265,7 @@ export function recordOf(
         test: true,
         record: {
           kind: 'command', command: text(pass.command, 'command'), exitCode: pass.exitCode, output: text(pass.output, 'output', MAX_OUTPUT), environment,
-          head: run.head, cwd: null, inputs: pass.inputs, pinned: { pass: input.pass, base, reverted }, ...(supports ? { supports } : {}),
+          head: run.head, cwd: null, inputs: pass.inputs, pinned: { pass: input.pass, base, reverted, ranAt: pass.ranAt }, ...(supports ? { supports } : {}),
         },
       }
     }
@@ -295,9 +300,11 @@ export function addEvidence(
     const existing = evidenceOf(db, run.key)
     // Recording the same thing again returns the item already recorded, unless
     // unchecked work was recorded since: then it is a new observation, made
-    // after the gap, and it can resolve it.
+    // after the gap, and it can resolve it. A revert-check pass carries its own
+    // execution time, so re-adding the same report is never a new observation.
     const same = [...existing].reverse().find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record))
-    if (same && !existing.some((item) => item.record.kind === 'unchecked' && sequence(item.evidenceId) > sequence(same.evidenceId))) return same
+    const executed = record.kind === 'command' && record.pinned !== undefined
+    if (same && (executed || !existing.some((item) => item.record.kind === 'unchecked' && sequence(item.evidenceId) > sequence(same.evidenceId)))) return same
     const evidenceId = insert(db, run.key, input.stage, record, test, existing)
     return { evidenceId, run: run.id, stage: input.stage, test, record }
   })
@@ -393,6 +400,13 @@ export function resolveUnchecked(db: Db, repo: number, id: string, target: strin
     if (item.record.resolved) throw new Refused(`${target} was already resolved by ${item.record.resolved.by}`)
     if (!proof || proof.record.kind === 'unchecked') throw new Refused(`${by} is not source or command evidence in run ${id}`)
     if (sequence(by) <= sequence(target)) throw new Refused(`${by} was recorded before ${target}; record the evidence the new attempt produced`)
+    if (proof.record.kind === 'command' && proof.record.pinned) {
+      // A cached report re-added after the gap is not a rerun: the pass itself must have run after it.
+      const opened = (db.prepare('SELECT created_at FROM evidence WHERE run = ? AND evidence_id = ?').get(run.key, target) as { created_at: string }).created_at
+      if (Date.parse(proof.record.pinned.ranAt) <= Date.parse(opened)) {
+        throw new Refused(`${by} is a revert-check pass that ran before ${target} was recorded; run the revert check again and record the new pass`)
+      }
+    }
     if (!visibleTo(stage, run, item) || !visibleTo(stage, run, proof)) throw new Refused(`${stage} works before the PR's tests are read; it can't resolve with test or execution evidence`)
     const checked = statusOf(run, proof, git, environment)
     if (checked.status !== 'valid') throw new Refused(`${by} is ${checked.status}${checked.reason ? ` (${checked.reason})` : ''}; only valid evidence resolves unchecked work`)

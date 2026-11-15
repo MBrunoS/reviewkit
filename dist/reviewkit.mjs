@@ -9868,7 +9868,7 @@ function revertPassOf(run2, pass, read) {
     throw new Refused("the revert-check report is for other revisions than this run's; run the revert check again");
   }
   const found = Array.isArray(report.passes) ? report.passes.find((item) => isObject2(item) && item.pass === pass) : void 0;
-  if (!isObject2(found) || !isObject2(found.inputs) || typeof found.command !== "string" || typeof found.output !== "string" || !Number.isSafeInteger(found.exitCode)) {
+  if (!isObject2(found) || !isObject2(found.inputs) || typeof found.command !== "string" || typeof found.output !== "string" || !Number.isSafeInteger(found.exitCode) || typeof found.ranAt !== "string" || Number.isNaN(Date.parse(found.ranAt))) {
     throw new Refused(`the revert-check report has no ${pass} pass with captured inputs; run the revert check again`);
   }
   const reverted = Array.isArray(report.revertedSource) ? report.revertedSource.filter((path) => typeof path === "string") : [];
@@ -9913,7 +9913,7 @@ function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
           head: run2.head,
           cwd: null,
           inputs: pass.inputs,
-          pinned: { pass: input.pass, base, reverted },
+          pinned: { pass: input.pass, base, reverted, ranAt: pass.ranAt },
           ...supports ? { supports } : {}
         }
       };
@@ -9940,7 +9940,8 @@ function addEvidence(db, repo, id, input, git2, isTest, readRevertCheck) {
     const { record, test } = recordOf(run2, input, git2, isTest, readRevertCheck);
     const existing = evidenceOf(db, run2.key);
     const same = [...existing].reverse().find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record));
-    if (same && !existing.some((item) => item.record.kind === "unchecked" && sequence(item.evidenceId) > sequence(same.evidenceId))) return same;
+    const executed = record.kind === "command" && record.pinned !== void 0;
+    if (same && (executed || !existing.some((item) => item.record.kind === "unchecked" && sequence(item.evidenceId) > sequence(same.evidenceId)))) return same;
     const evidenceId = insert(db, run2.key, input.stage, record, test, existing);
     return { evidenceId, run: run2.id, stage: input.stage, test, record };
   });
@@ -10010,6 +10011,12 @@ function resolveUnchecked(db, repo, id, target, stage, by, git2, environment) {
     if (item.record.resolved) throw new Refused(`${target} was already resolved by ${item.record.resolved.by}`);
     if (!proof || proof.record.kind === "unchecked") throw new Refused(`${by} is not source or command evidence in run ${id}`);
     if (sequence(by) <= sequence(target)) throw new Refused(`${by} was recorded before ${target}; record the evidence the new attempt produced`);
+    if (proof.record.kind === "command" && proof.record.pinned) {
+      const opened = db.prepare("SELECT created_at FROM evidence WHERE run = ? AND evidence_id = ?").get(run2.key, target).created_at;
+      if (Date.parse(proof.record.pinned.ranAt) <= Date.parse(opened)) {
+        throw new Refused(`${by} is a revert-check pass that ran before ${target} was recorded; run the revert check again and record the new pass`);
+      }
+    }
     if (!visibleTo(stage, run2, item) || !visibleTo(stage, run2, proof)) throw new Refused(`${stage} works before the PR's tests are read; it can't resolve with test or execution evidence`);
     const checked = statusOf(run2, proof, git2, environment);
     if (checked.status !== "valid") throw new Refused(`${by} is ${checked.status}${checked.reason ? ` (${checked.reason})` : ""}; only valid evidence resolves unchecked work`);
@@ -12355,7 +12362,7 @@ __export(revert_check_exports, {
   main: () => main13
 });
 import { execFileSync as execFileSync10, spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync14, mkdirSync as mkdirSync5, readFileSync as readFileSync16, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync14, lstatSync as lstatSync2, mkdirSync as mkdirSync5, readFileSync as readFileSync16, readlinkSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join16 } from "node:path";
 function main13({ positionals, values }) {
@@ -12505,9 +12512,36 @@ Not applicable: ${why}.
 ${(r.stderr || r.stdout).slice(-4e3)}`);
   }
   function captureInputs(paths) {
-    const present = paths.filter((p) => existsSync14(join16(wt, p)));
-    const ids = present.length ? git2(["hash-object", "--", ...present], wt).split("\n") : [];
-    return Object.fromEntries(paths.map((p) => [p, present.includes(p) ? ids[present.indexOf(p)] : null]));
+    const ids = {};
+    const files = [];
+    const hashObject = (args, input) => execFileSync10("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    for (const p of paths) {
+      const full = join16(wt, p);
+      let stat;
+      try {
+        stat = lstatSync2(full);
+      } catch {
+        ids[p] = null;
+        continue;
+      }
+      if (stat.isSymbolicLink()) ids[p] = hashObject(["--stdin"], readlinkSync(full, { encoding: "buffer" }));
+      else if (stat.isFile()) files.push(p);
+      else ids[p] = `unhashable: ${stat.isDirectory() ? "a directory" : "not a file"}`;
+    }
+    if (files.length) {
+      try {
+        hashObject(["--", ...files]).split("\n").forEach((id2, i) => ids[files[i]] = id2);
+      } catch {
+        for (const p of files) {
+          try {
+            ids[p] = hashObject(["--", p]);
+          } catch {
+            ids[p] = "unhashable: git could not hash it";
+          }
+        }
+      }
+    }
+    return Object.fromEntries(paths.map((p) => [p, ids[p]]));
   }
   const passInputs = [.../* @__PURE__ */ new Set([...runnable, ...sourcePaths])].sort();
   let vitestExit = 0;
@@ -12574,15 +12608,17 @@ export default defineConfig({ test: { includeTaskLocation: true } })
     git2(["worktree", "add", "--detach", wt, head], root);
     step(`${installCmd} install`, installCmd, installArgs);
     const headInputs = captureInputs(passInputs);
+    const headAt = (/* @__PURE__ */ new Date()).toISOString();
     headRun = runVitest("head");
-    captured.push({ pass: "head", inputs: headInputs, exitCode: vitestExit });
+    captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: vitestExit });
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["checkout", base, "--", p], wt);
       else rmSync5(join16(wt, p), { force: true });
     }
     const revertedInputs = captureInputs(passInputs);
+    const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
     revertedRun = runVitest("reverted");
-    captured.push({ pass: "reverted", inputs: revertedInputs, exitCode: vitestExit });
+    captured.push({ pass: "reverted", ranAt: revertedAt, inputs: revertedInputs, exitCode: vitestExit });
   } finally {
     if (!keep) {
       spawnSync3("git", ["worktree", "remove", "--force", wt], { cwd: root });
@@ -12625,8 +12661,9 @@ export default defineConfig({ test: { includeTaskLocation: true } })
   };
   const passCommand = (pass) => `reviewkit revert-check: vitest on ${runnable.length} changed test file(s), ${pass}`;
   const verdictLines = rows.map((r) => `${r.verdict}${r.verdict === "still-passes" ? r.isNew ? " (new)" : " (edited)" : ""}: ${r.file} \u203A ${r.name}`);
-  const passes = captured.map(({ pass, inputs, exitCode }) => ({
+  const passes = captured.map(({ pass, ranAt, inputs, exitCode }) => ({
     pass,
+    ranAt,
     exitCode,
     inputs,
     command: passCommand(pass === "head" ? "at the PR head" : `with ${sourcePaths.length} source file(s) reverted to ${base.slice(0, 12)}`),

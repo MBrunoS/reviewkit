@@ -191,12 +191,13 @@ describe('the evidence ledger', () => {
 
   it('records a revert-check pass from the report it captured before the worktree was removed', () => {
     const blob = (rev: string, path: string) => git('rev-parse', `${rev}:${path}`)
-    const report = (over: Record<string, unknown> = {}) => ({
+    const ranAt = new Date(Date.now() - 60_000).toISOString()
+    const report = (over: Record<string, unknown> = {}, at = ranAt) => ({
       base, head, applicable: true, revertedSource: ['src/task.ts'],
       passes: [
-        { pass: 'head', command: 'reviewkit revert-check: vitest at the PR head', exitCode: 0, output: '1 passed, 0 failed, 0 skipped',
+        { pass: 'head', ranAt: at, command: 'reviewkit revert-check: vitest at the PR head', exitCode: 0, output: '1 passed, 0 failed, 0 skipped',
           inputs: { 'src/task.ts': blob(head, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
-        { pass: 'reverted', command: 'reviewkit revert-check: vitest with source reverted', exitCode: 1, output: '0 passed, 1 failed\ndetects-change: tests/task.test.ts › saves',
+        { pass: 'reverted', ranAt: at, command: 'reviewkit revert-check: vitest with source reverted', exitCode: 1, output: '0 passed, 1 failed\ndetects-change: tests/task.test.ts › saves',
           inputs: { 'src/task.ts': blob(base, 'src/task.ts'), 'tests/task.test.ts': blob(head, 'tests/task.test.ts') } },
       ],
       ...over,
@@ -211,6 +212,7 @@ describe('the evidence ledger', () => {
     expect(() => addPass('audit', 'reverted', () => undefined)).toThrow(/no revert-check result/)
     expect(() => addPass('audit', 'reverted', () => report({ head: base }))).toThrow(/other revisions/)
     expect(() => addPass('audit', 'reverted', () => report({ passes: [] }))).toThrow(/no reverted pass with captured inputs/)
+    expect(() => addPass('audit', 'reverted', () => report({}, 'not a time'))).toThrow(/no reverted pass with captured inputs/)
 
     const reverted = addPass('audit', 'reverted', () => report())
     expect(reverted.record).toMatchObject({ kind: 'command', exitCode: 1, cwd: null, pinned: { pass: 'reverted', base, reverted: ['src/task.ts'] } })
@@ -228,6 +230,20 @@ describe('the evidence ledger', () => {
     writeFileSync(join(dir, 'src/task.ts'), 'edited locally\n')
     expect(status(reverted.evidenceId).status).toBe('valid')
     expect(listEvidence(db, repo, run, 'report', repoGit(dir)).items.find((item) => item.evidenceId === reverted.evidenceId)?.status).toBe('unconfirmed')
+    git('checkout', '--', 'src/task.ts')
+
+    // A required rerun: re-adding the cached report is not one, however late it is recorded.
+    const gap = add(run, { kind: 'unchecked', stage: 'audit', what: 'rerun the revert check on a clean database', reason: 'blocked', required: true })
+    expect(addPass('audit', 'reverted', () => report()).evidenceId).toBe(reverted.evidenceId)
+    expect(() => resolve(run, gap.evidenceId, 'audit', reverted.evidenceId)).toThrow(/recorded before/)
+    const cached = addPass('audit', 'reverted', () => report({ revertedSource: ['src/task.ts', 'src/other.ts'] }))
+    expect(cached.evidenceId).not.toBe(reverted.evidenceId)
+    expect(() => resolve(run, gap.evidenceId, 'audit', cached.evidenceId)).toThrow(/ran before .* run the revert check again/)
+    expect(uncheckedOf(db, run.key)).toHaveLength(1)
+    // A pass that actually ran after the gap closes it.
+    const rerun = addPass('audit', 'reverted', () => report({}, new Date(Date.now() + 1000).toISOString()))
+    expect(resolve(run, gap.evidenceId, 'audit', rerun.evidenceId).record).toMatchObject({ resolved: { by: rerun.evidenceId } })
+    expect(uncheckedOf(db, run.key)).toEqual([])
   })
 
   it('keeps a blind stage from resolving work with test or execution evidence', () => {

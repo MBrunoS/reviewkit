@@ -40,7 +40,7 @@ A revert-check pass is recorded from the check's own report, not by hand. Its wo
 { "kind": "revert-check", "stage": "audit", "pass": "reverted", "environment": "node 22.13, sqlite, no network", "supports": "the retry test detects the change" }
 ```
 
-`pass` is `head` or `reverted`. The CLI takes the command, exit code, output and input hashes from `revert-check.json`. The revert check captured each pass's inputs before running it, and the item stays valid while they match what the pass pinned: reverted source at the base, everything else at the head.
+`pass` is `head` or `reverted`. The CLI takes the command, exit code, output and input hashes from `revert-check.json`. The revert check captured each pass's inputs before running it, and the item stays valid while they match what the pass pinned: reverted source at the base, everything else at the head. A pass is as new as its execution: recording the same report again, even after a gap, is not a rerun and can't close it. To close a gap with a revert check, run it again and record the new pass.
 
 ```json
 { "kind": "unchecked", "stage": "nearby", "what": "the second lead: stale cache on logout", "reason": "limit", "required": false }
