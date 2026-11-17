@@ -32,7 +32,11 @@ The ledger holds excerpts, not transcripts: 80 lines per source item and 4000 ch
 
 `budget.limits` in your settings (see [Configuration](configuration.md#review-budgets)) bounds optional investigation: extra files for plan and explain, nearby leads, execute probes and hand-off checks. A run settles its limits when it starts and keeps them in its config snapshot, so `reviewkit compare` warns when two runs had different limits. Each stage spec carries only its own limits in `budget.limits`. The stage ranks by risk, stops at the limit and records what remains as `unchecked`.
 
-These limits are instructions. Nothing can count the files an agent opens.
+Investigation limits are instructions. Nothing can count the files an agent opens.
+
+Context limits are enforced by `run start`: `intentChars`, `signalsChars`, `callersChars` and `callerCandidates` under `budget.limits` have the defaults listed in [Configuration](configuration.md#review-budgets). Description and issue text share the intent allowance. PR identity, run warnings, the caller header and cut notices remain outside payload allowances so a zero limit still produces a usable report. Source/test diffs stay available at their recorded revisions.
+
+Caller candidates are symbol/path pairs, ranked by whether the caller changed, then whether it shares the defining file's directory, with lexical tie breaks. The candidate cap applies before the character cap. Every cut has a visible notice and an unchecked ledger item with reason `limit`, attributed to plan because context is prepared before stages begin. Reports render these in Not checked. A cut disables the trivial fast path; incomplete context cannot confirm a trivial claim.
 
 ## The token budget
 
@@ -58,3 +62,33 @@ The header gains up to three lines: **Review budget** (used against budget, and 
 ## Measuring a change
 
 Don't claim a saving from one run. Pin the same PR, base and head, change one setting, and compare with `reviewkit compare <before> <after>`: it reports token categories, calls, elapsed time, settings differences (budgets and limits included) and finding changes for a person to judge. See [Compare review runs](review-comparison.md).
+
+### Spec size measurement (issue 52)
+
+Measured against `4a2809572c3e1747e95d3b2e990e49f0be64c270` on 2026-11-17 with whitespace-separated word counts (the equivalent of `wc -w`). Counts include frontmatter. This is static instruction size, not observed input/output tokens or runtime section frequency.
+
+| Spec | Before | After |
+| --- | ---: | ---: |
+| `skills/review/SKILL.md` | 1575 | 1204 |
+| `skills/review-plan/SKILL.md` | 2149 | 640 |
+| `skills/review-explain/SKILL.md` | 1994 | 714 |
+| `skills/review-audit/SKILL.md` | 2379 | 718 |
+| `skills/review-execute/SKILL.md` | 1628 | 678 |
+| `skills/review-nearby/SKILL.md` | 824 | 824 |
+| `skills/review-report/SKILL.md` | 1731 | 673 |
+| `skills/review-handoff/SKILL.md` | 1743 | 722 |
+| `skills/review-finish/SKILL.md` | 1353 | 1353 |
+| `skills/review-pr/categories.md` | 1447 | 1447 |
+| `skills/review-pr/evidence.md` | 842 | 842 |
+
+| Mode | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| Quick | 15213 | 9063 | 40.4% |
+| Standard | 17665 | 10815 | 38.8% |
+| Deep | 17665 | 10815 | 38.8% |
+
+Mode totals count the coordinator, each active stage through finish, categories and evidence once, assuming app support and default stage settings. Quick omits execute and nearby. Standard and Deep load the same spec files; their investigation depth and models differ. After totals conservatively include output.rules on every stage dispatch, even when the host reuses context. Project context, CLI contract JSON, PR data and conditional references are excluded on both sides. Reproduce by summing `wc -w` for the listed files (omit execute/nearby for Quick), then adding the shared output-rule word count six times for Quick or eight for Standard/Deep.
+
+References are loaded on explicit triggers: direct calls, mobile changes, revert environment limitations, incremental report consolidation, verification candidates/exclusions, resume, and headless launch. No runtime usage-frequency measurements were collected. The verification reference adds 367 words when claims are eligible: Standard/Deep then load 11182 words, a 36.7% reduction from the baseline.
+
+Live acceptance remains pending: run two pinned PRs with matching base/head before and after, record per-stage output tokens with `reviewkit usage --record` and `reviewkit compare`, and have a person inspect missing, merged or downgraded findings. Include a long-description/many-callers PR to judge the context cuts. Static size reduction and automated tests do not establish that findings were retained.

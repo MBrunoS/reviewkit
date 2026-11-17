@@ -72,7 +72,7 @@ describe('effectiveStages', () => {
 
 describe('budget settings', () => {
   it('has no token budget by default, and keeps the limits the skills used to hard-code', () => {
-    expect(DEFAULT_SETTINGS.budget).toEqual({ tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8 }, headless: 'skip-optional' })
+    expect(DEFAULT_SETTINGS.budget).toEqual({ tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40 }, headless: 'skip-optional' })
   })
 
   it('merges per-level token budgets and limits, and clears a budget with null', () => {

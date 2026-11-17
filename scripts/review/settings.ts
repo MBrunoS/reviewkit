@@ -49,9 +49,20 @@ export interface InvestigationLimits {
 export interface Budget {
   /** Soft input-token budget per review level, checked at stage boundaries. Unset: no token budget. */
   tokens: Partial<Record<BudgetLevel, number>>
-  limits: InvestigationLimits
+  limits: InvestigationLimits & Partial<ContextLimits>
   /** What a headless review does once its token budget is spent. Interactive reviews ask the reviewer. */
   headless: 'skip-optional' | 'continue'
+}
+
+export interface ContextLimits {
+  intentChars: number
+  signalsChars: number
+  callersChars: number
+  callerCandidates: number
+}
+
+export const DEFAULT_CONTEXT_LIMITS: ContextLimits = {
+  intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40,
 }
 
 export const HEADLESS_BUDGET_POLICIES = ['skip-optional', 'continue'] as const
@@ -79,7 +90,7 @@ export interface UserSettings {
 
 export const DEFAULT_SETTINGS: UserSettings = {
   retention: {},
-  budget: { tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8 }, headless: 'skip-optional' },
+  budget: { tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS }, headless: 'skip-optional' },
   subagents: true,
   models: {
     claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
@@ -102,7 +113,7 @@ export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(confi
 
 export type SettingsPatch = {
   retention?: { [Key in keyof Retention]: number | null }
-  budget?: { tokens?: Partial<Record<BudgetLevel, number | null>>; limits?: Partial<InvestigationLimits>; headless?: Budget['headless'] }
+  budget?: { tokens?: Partial<Record<BudgetLevel, number | null>>; limits?: Partial<Budget['limits']>; headless?: Budget['headless'] }
   subagents?: boolean; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -177,7 +188,7 @@ function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: b
       for (const [limit, count] of Object.entries(value)) {
         // Zero is a valid limit: no optional investigation of that kind.
         if (Object.hasOwn(budget.limits, limit) && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
-          budget.limits[limit as keyof InvestigationLimits] = count
+          budget.limits[limit as keyof Budget['limits']] = count
         } else if (strict) throw new Error(`invalid budget limit: ${limit}`)
       }
     } else if (strict) throw new Error(`invalid budget setting: ${key}`)

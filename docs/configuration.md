@@ -75,9 +75,13 @@ Interactive and headless starts apply the limits. Run `reviewkit cleanup --reten
 | `budget.limits.leads` | 2 | Nearby leads investigated at the merge base |
 | `budget.limits.probes` | 6 | Cases execute probes on the local app |
 | `budget.limits.checks` | 8 | Checks the hand-off prepares |
+| `budget.limits.intentChars` | 12000 | Maximum characters of PR description and linked/referenced issue context; identity and run warnings are retained separately |
+| `budget.limits.signalsChars` | 16000 | Maximum characters of generated signals |
+| `budget.limits.callersChars` | 8000 | Maximum characters of caller entries; the fixed header and cut notices are retained separately |
+| `budget.limits.callerCandidates` | 40 | Maximum symbol/caller pairs, ranked by changed caller first, then proximity to the defining file |
 | `budget.headless` | `skip-optional` | What a headless review does once its token budget is spent: `skip-optional` skips nearby and execute, `continue` keeps going and records the overrun |
 
-Limits can be `0`, which means no optional work of that kind. Set a token budget to `null` in a settings patch to clear it. Token budgets are off by default: measure with `reviewkit compare` before picking one.
+Limits can be `0`, which means no optional work or context payload of that kind. Character counts use JavaScript string length; truncation does not split a surrogate pair. Context cut notices are outside the payload allowance. Set a token budget to `null` in a settings patch to clear it. Token budgets are off by default: measure with `reviewkit compare` before picking one.
 
 ```bash
 printf '%s' '{"budget":{"tokens":{"standard":800000,"deep":2000000}}}' | reviewkit settings set --json
