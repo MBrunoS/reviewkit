@@ -1,0 +1,91 @@
+# Export review stats
+
+> **Audience:** anyone who wants ReviewKit's measurements in a spreadsheet, a notebook or a team dashboard. It covers `reviewkit stats`, its filters, and the JSON and CSV formats, which are a public contract.
+
+The state database is internal, and its schema changes between versions. Don't query it. `reviewkit stats` reads the finished reviews it holds and writes them in a versioned format that stays stable.
+
+```sh
+reviewkit stats                          # a short summary
+reviewkit stats --json > stats.json      # one versioned document
+reviewkit stats --csv runs > runs.csv    # one flat table: runs, stages or findings
+reviewkit stats --csv findings --since 2026-11-01 --pr 42
+reviewkit stats --json --all-repos
+```
+
+## Filters
+
+| Flag | Keeps |
+| --- | --- |
+| `--since <date>` | Runs finished at or after the date. A bare date (`2026-11-01`) means midnight UTC. A time with an offset (`2026-11-01T09:00+02:00`) is also accepted |
+| `--pr <N>` | Runs of pull request N |
+| `--all-repos` | Every repository in the database, not only the current one. It also works outside a checkout |
+
+Only finished runs count. Filters apply to the finding outcome counts too: with `--since`, only statuses that runs in the window recorded count.
+
+## The summary
+
+`reviewkit stats` prints:
+- the number of reviews by level, full and incremental;
+- the median tokens per review for each level, over runs with recorded usage;
+- the stages and models that used the most tokens;
+- stages left failed. Stage retries replace the earlier attempt, so a failed stage that was retried is not counted;
+- filed, dismissed and resolved counts per rule and per model ([finding-lifecycle.md](finding-lifecycle.md)).
+
+Tokens here are uncached input, cache writes, cache reads and output added together.
+
+## The JSON document
+
+`--json` writes one document. [`spec/stats.schema.json`](../spec/stats.schema.json) is its schema. `statsProblems` in `scripts/review/stats-export.ts` validates against it.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | The export format version, `1`. It is separate from the database schema |
+| `generatedAt`, `generatedBy` | When, and which ReviewKit version, wrote it |
+| `filters` | `since` (ISO time or null), `pr` (number or null) and `allRepos` |
+| `repositories` | Repository keys covered: the normalised `origin` URL, such as `github.com/acme/app` |
+| `runs` | One entry per finished run, oldest finish first. See below |
+| `findingOutcomes` | `runs.tracked` and `runs.untracked` (runs with and without finding statuses), and `byRule` and `byModel` counts of `findings`, `filed`, `dismissed`, `resolved` and `unknown` |
+
+Each run has:
+
+| Field | Meaning |
+| --- | --- |
+| `repository`, `id`, `pr` | Where the run belongs, and its run ID (`42-2`) |
+| `base`, `mergeBase`, `head` | The revisions reviewed |
+| `level`, `mode`, `incremental`, `previous` | Review level, interactive or headless, and for an incremental run the baseline run |
+| `scope` | Expected paths and changed paths outside them, or null when none were stated or the run predates scope checks |
+| `version`, `settings` | The ReviewKit version and the settings captured at start: host, diff size, subagents, optional stages, configured models and budget. Null for runs that predate them |
+| `startedAt`, `finishedAt` | ISO times |
+| `timing` | `automatedMs`, `concurrentMs`, `handoffMs`, `beforeFinishMs`, `finishMs` and the stages with `missing` timing, as in [review-comparison.md](review-comparison.md) |
+| `stages` | Each run stage: `state`, `reason`, recorded `model`, `startedAt`, `endedAt`, `elapsedMs` |
+| `usage` | The saved usage record: `collectedAt`, `phase`, `sessions`, `total` and `rows` of calls and tokens per stage, host and model. Null when none was recorded |
+| `gaps` | Why usage is missing or incomplete, in words. The wording can change; don't parse it |
+| `estimate` | The estimate made at run start: `basis`, `inputTokens`, `samples`, and `tokens` by category when every stage had history. Null for runs started before estimates were stored |
+| `findings` | `total`, `byCategory`, and `items`: each finding's ID, category, risk, rule, path, lines, quote, verification outcome, source models, lifecycle `status`, reviewer `decision` and `reason`. Null for older reviews kept only as Markdown |
+| `outcomes` | What the run recorded: `new`, `stillThere`, `resolved`, `filed`, `dismissed`. Null when the run predates finding statuses |
+
+`stats` reads what is stored and does not read host logs. Run `reviewkit usage <run> --record` while the logs exist to save a run's usage.
+
+## The CSV tables
+
+`--csv <kind>` writes one table with a header row. Cells are RFC 4180: quoted when they contain a comma, quote or line break. Lines end with LF. Booleans are `true` and `false`. Lists are joined with `;`.
+
+**A missing measurement is an empty cell, never zero.** A run without a usage record has empty token cells. A stage with no usage attributed to it has empty token cells even when the run has a record. A run without statuses has empty outcome cells.
+
+Text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'`, so a spreadsheet doesn't run them as formulas. Quotes and reasons come from pull requests and reviewers.
+
+| Kind | One row per | Columns |
+| --- | --- | --- |
+| `runs` | finished run | `repository`, `run`, `pr`, `base`, `merge_base`, `head`, `level`, `mode`, `incremental`, `previous`, `version`, `host`, `subagents`, `diff_bytes`, `budget_tokens`, `expected_paths`, `outside_paths`, `started_at`, `finished_at`, `automated_ms`, `concurrent_ms`, `handoff_ms`, `before_finish_ms`, `finish_ms`, `usage_collected_at`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_gaps`, `findings`, `blocker`, `should_fix`, `test_improvement`, `follow_up`, `new`, `still_there`, `resolved`, `filed`, `dismissed`, `estimate_basis`, `estimated_input_tokens` |
+| `stages` | run stage, then usage outside the run's stages (`setup`, `other`) | `repository`, `run`, `pr`, `level`, `incremental`, `stage`, `state`, `reason`, `model`, `started_at`, `ended_at`, `elapsed_ms`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_models` |
+| `findings` | finding of a run | `repository`, `run`, `pr`, `head`, `level`, `incremental`, `finding_id`, `category`, `risk`, `rule`, `path`, `start_line`, `end_line`, `quote`, `verification`, `models`, `status`, `decision`, `reason` |
+
+`expected_paths` and `outside_paths` are counts. `usage_gaps` joins the run's gaps with ` | `. A stage's tokens are summed over hosts and models; `usage_models` lists them as `host/model`. A finding raised again by a later run has a row for each run.
+
+## Versioning
+
+The JSON `version` and the CSV columns change together:
+- **Additive changes keep the version.** A new JSON field, or a new CSV column appended at the end of its table. Consumers should ignore fields and columns they don't know, and read CSV columns by name.
+- **Breaking changes bump the version.** A renamed, removed or reordered CSV column, or a JSON field whose meaning or type changes.
+
+Code that embeds the export, such as a report page, calls `statsExport(db, filter)` in `scripts/review/stats-export.ts` for the document, and `statsCsv(doc, kind)` for a table.

@@ -8,6 +8,7 @@ Every `.md` under `docs/` (other than this index) is listed here exactly once. N
 - [`review-spec.md`](review-spec.md) — the versioned JSON contract for review consumers.
 - `the-report.md` — How to read `report.md`: the verdict line, the four finding categories, and every section
 - [Compare review runs](review-comparison.md) — Usage, timing, finding differences and cost estimates
+- [Export review stats](stats-export.md) — `reviewkit stats`: the summary, and the versioned JSON and CSV export contract
 - [Finding lifecycle](finding-lifecycle.md) — What happened to each finding across runs, and filed, dismissed and resolved counts per rule and model
 - `budgets.md` — Investigation limits, the soft token budget, and how stages reuse evidence without unblinding the planner
 - `revert-check.md` — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports

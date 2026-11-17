@@ -1,0 +1,261 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReviewKit stats export v1",
+  "description": "What `reviewkit stats --json` writes. A public contract, separate from the state database schema. See docs/stats-export.md.",
+  "type": "object",
+  "required": ["version", "generatedAt", "generatedBy", "filters", "repositories", "runs", "findingOutcomes"],
+  "properties": {
+    "version": { "const": 1 },
+    "generatedAt": { "$ref": "#/$defs/timestamp" },
+    "generatedBy": {
+      "type": "object",
+      "required": ["tool", "version"],
+      "properties": {
+        "tool": { "const": "reviewkit" },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "filters": {
+      "type": "object",
+      "required": ["since", "pr", "allRepos"],
+      "properties": {
+        "since": { "oneOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "pr": { "oneOf": [{ "$ref": "#/$defs/pr" }, { "type": "null" }] },
+        "allRepos": { "type": "boolean" }
+      }
+    },
+    "repositories": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } },
+    "findingOutcomes": {
+      "type": "object",
+      "required": ["runs", "byRule", "byModel"],
+      "properties": {
+        "runs": {
+          "type": "object",
+          "required": ["tracked", "untracked"],
+          "properties": {
+            "tracked": { "$ref": "#/$defs/count" },
+            "untracked": { "$ref": "#/$defs/count" }
+          }
+        },
+        "byRule": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/outcomeCounts" }, { "type": "object", "required": ["rule"], "properties": { "rule": { "type": "string" } } }] } },
+        "byModel": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/outcomeCounts" }, { "type": "object", "required": ["model"], "properties": { "model": { "type": "string" } } }] } }
+      }
+    }
+  },
+  "$defs": {
+    "timestamp": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" },
+    "count": { "type": "integer", "minimum": 0 },
+    "pr": { "type": "integer", "minimum": 1 },
+    "ms": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+    "nullableString": { "oneOf": [{ "type": "string" }, { "type": "null" }] },
+    "tokens": {
+      "type": "object",
+      "required": ["input", "cacheWrite", "cacheRead", "output"],
+      "properties": {
+        "input": { "type": "number", "minimum": 0 },
+        "cacheWrite": { "type": "number", "minimum": 0 },
+        "cacheRead": { "type": "number", "minimum": 0 },
+        "output": { "type": "number", "minimum": 0 }
+      }
+    },
+    "outcomeCounts": {
+      "type": "object",
+      "required": ["findings", "filed", "dismissed", "resolved", "unknown"],
+      "properties": {
+        "findings": { "$ref": "#/$defs/count" },
+        "filed": { "$ref": "#/$defs/count" },
+        "dismissed": { "$ref": "#/$defs/count" },
+        "resolved": { "$ref": "#/$defs/count" },
+        "unknown": { "$ref": "#/$defs/count" }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "required": ["stage", "state", "reason", "model", "startedAt", "endedAt", "elapsedMs"],
+      "properties": {
+        "stage": { "type": "string" },
+        "state": { "enum": ["pending", "running", "done", "failed", "skipped"] },
+        "reason": { "$ref": "#/$defs/nullableString" },
+        "model": { "$ref": "#/$defs/nullableString" },
+        "startedAt": { "$ref": "#/$defs/nullableString" },
+        "endedAt": { "$ref": "#/$defs/nullableString" },
+        "elapsedMs": { "$ref": "#/$defs/ms" }
+      }
+    },
+    "usageRow": {
+      "type": "object",
+      "required": ["stage", "agent", "model", "calls", "tokens"],
+      "properties": {
+        "stage": { "type": "string" },
+        "agent": { "enum": ["claude", "codex"] },
+        "model": { "type": "string" },
+        "calls": { "$ref": "#/$defs/count" },
+        "tokens": { "$ref": "#/$defs/tokens" }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["findingId", "category", "risk", "rule", "path", "startLine", "endLine", "quote", "verification", "models", "status", "decision", "reason"],
+      "properties": {
+        "findingId": { "type": "string", "minLength": 1 },
+        "category": { "enum": ["Blocker", "Should fix", "Test improvement", "Follow-up"] },
+        "risk": { "enum": ["H", "M", "L"] },
+        "rule": { "type": "string" },
+        "path": { "$ref": "#/$defs/nullableString" },
+        "startLine": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+        "endLine": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+        "quote": { "$ref": "#/$defs/nullableString" },
+        "verification": { "enum": ["confirmed", "disputed", null] },
+        "models": { "type": "array", "items": { "type": "string" } },
+        "status": { "enum": ["new", "still there", "unknown"] },
+        "decision": { "enum": ["filed", "dismissed", null] },
+        "reason": { "$ref": "#/$defs/nullableString" }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "repository", "id", "pr", "base", "mergeBase", "head", "level", "mode", "incremental", "previous",
+        "scope", "version", "settings", "startedAt", "finishedAt", "timing", "stages", "usage", "gaps", "estimate", "findings", "outcomes"
+      ],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "pattern": "^[1-9]\\d*-[1-9]\\d*$" },
+        "pr": { "$ref": "#/$defs/pr" },
+        "base": { "type": "string" },
+        "mergeBase": { "type": "string" },
+        "head": { "type": "string" },
+        "level": { "type": "string" },
+        "mode": { "enum": ["interactive", "headless"] },
+        "incremental": { "type": "boolean" },
+        "previous": { "$ref": "#/$defs/nullableString" },
+        "scope": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["expectedPaths", "outsidePaths"],
+              "properties": {
+                "expectedPaths": { "type": "array", "items": { "type": "string" } },
+                "outsidePaths": { "type": "array", "items": { "type": "string" } }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "version": { "$ref": "#/$defs/nullableString" },
+        "settings": {
+          "description": "Settings captured at run start: host, diff size, subagents, optional stages, configured models and budget. Its inner fields follow the settings version in `schema`.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["schema", "version", "host", "diffBytes", "subagents", "stages", "models"],
+              "properties": {
+                "schema": { "const": 1 },
+                "version": { "type": "string" },
+                "host": { "enum": ["claude", "codex", null] },
+                "diffBytes": { "type": "integer", "minimum": 0 },
+                "subagents": { "type": "boolean" },
+                "stages": { "type": "object", "additionalProperties": { "type": "boolean" } },
+                "models": { "type": "object" },
+                "budget": { "type": "object" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "startedAt": { "$ref": "#/$defs/timestamp" },
+        "finishedAt": { "oneOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "timing": {
+          "type": "object",
+          "required": ["automatedMs", "concurrentMs", "handoffMs", "beforeFinishMs", "finishMs", "missing"],
+          "properties": {
+            "automatedMs": { "$ref": "#/$defs/ms" },
+            "concurrentMs": { "$ref": "#/$defs/ms" },
+            "handoffMs": { "$ref": "#/$defs/ms" },
+            "beforeFinishMs": { "$ref": "#/$defs/ms" },
+            "finishMs": { "$ref": "#/$defs/ms" },
+            "missing": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "stages": { "type": "array", "items": { "$ref": "#/$defs/stage" } },
+        "usage": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["collectedAt", "phase", "sessions", "total", "rows"],
+              "properties": {
+                "collectedAt": { "$ref": "#/$defs/timestamp" },
+                "phase": { "enum": ["draft", "closeout", null] },
+                "sessions": {
+                  "type": "object",
+                  "required": ["claude", "codex"],
+                  "properties": { "claude": { "$ref": "#/$defs/count" }, "codex": { "$ref": "#/$defs/count" } }
+                },
+                "total": {
+                  "type": "object",
+                  "required": ["calls", "tokens"],
+                  "properties": { "calls": { "$ref": "#/$defs/count" }, "tokens": { "$ref": "#/$defs/tokens" } }
+                },
+                "rows": { "type": "array", "items": { "$ref": "#/$defs/usageRow" } }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "gaps": { "type": "array", "items": { "type": "string" } },
+        "estimate": {
+          "description": "The estimate made at run start, for comparison with usage. Null for runs started before estimates were stored.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["madeAt", "basis", "inputTokens", "samples", "tokens"],
+              "properties": {
+                "madeAt": { "$ref": "#/$defs/timestamp" },
+                "basis": { "enum": ["stages", "fallback", "total"] },
+                "inputTokens": { "type": "number", "minimum": 0 },
+                "samples": { "$ref": "#/$defs/count" },
+                "tokens": { "oneOf": [{ "$ref": "#/$defs/tokens" }, { "type": "null" }] }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "findings": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["total", "byCategory", "items"],
+              "properties": {
+                "total": { "$ref": "#/$defs/count" },
+                "byCategory": {
+                  "type": "object",
+                  "required": ["Blocker", "Should fix", "Test improvement", "Follow-up"],
+                  "additionalProperties": { "$ref": "#/$defs/count" }
+                },
+                "items": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "outcomes": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["new", "stillThere", "resolved", "filed", "dismissed"],
+              "properties": {
+                "new": { "$ref": "#/$defs/count" },
+                "stillThere": { "$ref": "#/$defs/count" },
+                "resolved": { "$ref": "#/$defs/count" },
+                "filed": { "$ref": "#/$defs/count" },
+                "dismissed": { "$ref": "#/$defs/count" }
+              }
+            },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

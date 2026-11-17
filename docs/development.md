@@ -23,6 +23,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/cleanup.test.ts` | Cleanup selection, trimming, stopping a local app, and leftover worktrees |
 | `tests/unit/review/cli.test.ts` | The committed bundle, in a temp repository: one command at a time, flags refused the same way, a run moved through its stages, an earlier run's folder left untouched, `cleanup` deleting a PR's records, `purge` keeping finished runs and other repos' records, and `purge` leaving other repos' temp worktrees alone. Each test gets its own `TMPDIR` |
 | `tests/unit/review/runs.test.ts` | Every allowed and refused stage step, the next stages, run ids, the stages skipped up front |
+| `tests/unit/review/stats.test.ts` | The stats export: an empty history, older runs without usage, settings or statuses, Markdown-only reviews, incremental runs, every CSV kind, the `--pr`, `--since` and all-repositories filters, schema validation, CSV quoting |
 | `tests/unit/review/state.test.ts` | The database: runs and their numbering, joining an active run, replacing one, two connections and three racing processes on one file, usage history, deletion |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
