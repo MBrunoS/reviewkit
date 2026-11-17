@@ -39,10 +39,11 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 
 | Command | Script | What it does |
 | --- | --- | --- |
-| `reviewkit run start <N> [--quick\|--deep] [--since-last] [--join\|--replace] [--exclude <glob>]…` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
+| `reviewkit run start <N> [--quick\|--deep] [--since-last] [--join\|--replace\|--replace-run <run>] [--session <uuid>] [--exclude <glob>]…` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
+| `reviewkit run cancel\|wait\|resume <run>` | `run-start.ts` | Cancels a run, records a wait, or resumes ownership |
 | `reviewkit next <run> [--json]` | `stage.ts` | The stages that can begin now, or `done`. It is also the budget checkpoint: with a token budget, it measures usage and applies the headless policy or asks for an interactive decision |
 | `reviewkit stage begin\|done\|fail <run> <stage>`, `stage skip <run> <stage>… --reason <why>` | `stage.ts` | Moves a run through its stages. Refuses a step out of order, or on a finished or replaced run |
-| `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs and their stages: active, stale, finished, abandoned |
+| `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs, activity, stages and disposition. Open runs can be active, stale or interrupted |
 | `reviewkit finding add <run> --json` | `findings.ts` | Records one finding from standard input and returns its stored data with a `findingId` |
 | `reviewkit finding file\|dismiss <run> <id>… [--reason <text>]`, `finding status <run> [--json]` | `findings.ts`, `lifecycle.ts` | Records the reviewer's decision on findings, and shows each finding's status ([finding-lifecycle.md](finding-lifecycle.md)) |
 | `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
@@ -88,8 +89,10 @@ The modules that decide things are pure (data in, data out), so they're unit-tes
 
 Each review of a PR is a **run**, recorded in a database rather than inferred from which files exist. Its id is `<N>-<seq>`, such as `42-3`: PR 42, its third run. The PR stays readable in the agents' logs, which `reviewkit usage` matches on.
 
-- **A run is keyed by PR, base and head.** `run start` records it before writing anything, and the run writes only into its own folder. A rerun for a new head starts a new run and never reads or changes an earlier run's files.
-- **One run per head at a time.** If an active run already has this PR, base and head, `run start` refuses and names it. `--join` continues that run in this session, and `--replace` abandons it when its session is gone. The check and the insert hold one write lock (`BEGIN IMMEDIATE`), and a unique index on active runs backs it up, so two sessions can't both start.
+- **A run is keyed by PR, base and head.** `run start` prepares inputs in a private directory and commits a run ID, then installs the workspace outside the database write transaction. An installer that stops leaves its ID reserved. Workspace setup holds a two-minute reservation for the comparison, or for the entire head during a headless launch. A process check can reclaim it earlier when both launchers share a PID namespace. PR-wide cleanup waits for live reservations because it removes the shared PR workspace and Git ref. A replacement takes effect after its workspace installs successfully.
+- **One active run per PR, base and head.** The check and insert share a write lock and a unique index. `--replace` selects that exact comparison tuple. For an unowned run, use it after confirming the previous worker has stopped. `--replace-run R` explicitly selects a run of the PR across comparison bases. An active managed run can be replaced by its own coordinator. A reviewer can use `reviewkit run cancel R` to abandon a specific run while retaining its workspace, findings, evidence and usage, then name it in `--replace-run R`. A competing active run at the new base and head blocks the replacement.
+- **Interactive ownership and waiting.** The plugin creates a UUID per coordinating session, scopes run and stage lifecycle commands with `REVIEWKIT_SESSION`, and records waits for confirmation or reviewer input. Manual CLI starts can opt in with `--session`. A coordinator can claim an unowned active run by marking it waiting if it has no running stages. A new session uses `run resume R --recover <previous-session>` after confirming the previous coordinator and workers stopped. The previous session id is checked inside the write transaction and only running stages move to failed with an interruption reason. Interactive silence alone does not change the run.
+- **Headless ownership.** A launcher renews a lease bound to its attempt UUID. Expiration means the claim was lost. SIGINT and SIGTERM interrupt an unfinished launcher run and preserve its stages for resumption. After confirming the previous worker stopped, `reviewkit review N --headless --resume R` claims the pinned run with a fresh attempt UUID and keeps its completed stages. A validated draft releases the lease and waits for human closeout. `status` and `next` expose waiting, draft and interruption separately from current stage state.
 - **Stages.** Each run has the eight stages plan, explain, audit, execute, nearby, report, handoff and finish, each `pending`, `running`, `done`, `failed` or `skipped`. `runs.ts` holds what each needs first:
 
   | Stage | Needs done or skipped first |
@@ -144,8 +147,8 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 
 | File | Written by | Read by |
 | --- | --- | --- |
-| `meta.json` | run start | everything: the run id, base and head commits, the run it builds on, trivial flag, mobile platforms, excluded patterns and files |
-| `intent.md` | run start | plan, explain: the PR body (bot summaries and template comments stripped) and the linked or referenced issues |
+| `meta.json` | run start | everything: the run id, base and head commits, the run it builds on, intent boundary, trivial flag, mobile platforms, excluded patterns and files |
+| `intent.md` | run start | plan, explain: nonce-bound PR title and description (bot summaries and template comments stripped) and linked or referenced issue text |
 | `files.md` | run start | plan, explain: changed files by kind, with line counts, and the excluded files |
 | `source.diff` | run start | plan, explain: everything except tests, generated and excluded files |
 | `tests.diff` | run start | audit only |

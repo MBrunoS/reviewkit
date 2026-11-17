@@ -50,30 +50,35 @@ import { describeEstimate, estimateReview } from './estimate'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
 import { plannedSkips } from './runs'
-import { repoRoot } from './run-context'
+import { openRun, repoRoot } from './run-context'
+import { parseRunId } from './runs'
+import { RUN_COMMANDS } from './cli'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { capContext, rankCallers } from './context-limits'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, loadSettings, type Host } from './settings'
-import { abandonRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
+import { cancelRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
-  const [sub, pr] = positionals
+  const [pr] = positionals
+  const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`
+  const session = coordinatorSession(values.session)
   const quick = values.quick === true
   const deep = values.deep === true
   const sinceLast = values['since-last'] === true
   const joinExisting = values.join === true
   const replace = values.replace === true
+  const replaceRun = values['replace-run']
   const host = values.host
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
-  if (sub !== 'start' || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || (quick && deep) || (joinExisting && replace)) {
-    usageError('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace] [--host claude|codex] [--exclude <glob>]…')
-  }
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || (quick && deep) ||
+      (replaceRun !== undefined && (typeof replaceRun !== 'string' || !parseRunId(replaceRun))) ||
+      [joinExisting, replace, replaceRun !== undefined].filter(Boolean).length > 1) usageError(usage)
   const exclude = Array.isArray(values.exclude) ? values.exclude : []
   for (const glob of exclude) {
     const problem = excludeProblem(glob)
@@ -82,27 +87,92 @@ export function main({ positionals, values }: Args): void {
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, host, exclude })
+    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, replaceRun, session, host, exclude })
     if (!('active' in result)) return
     const { active } = result
+    if (active.state === 'preparing') {
+      console.error(`reviewkit run refused: run ${active.id} is preparing its workspace; retry after setup settles`)
+      process.exitCode = 1
+      return
+    }
     if (active.headlessLeaseUntil !== undefined) {
       console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of PR #${pr}`)
       process.exitCode = 1
       return
     }
-    if (joinExisting) {
+    if (joinExisting && (active.coordinatorSession === undefined || active.coordinatorSession === session)) {
       console.log(`PR #${pr} → joined run ${active.id}, workspace ${active.workspace}`)
       return
     }
     console.error(
       `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` +
-        'Pass --join to continue it in this session, or --replace if the session running it is gone',
+        (active.coordinatorSession && active.coordinatorSession !== session
+          ? 'Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run.'
+          : 'Pass --join to continue it, or --replace after confirming its worker stopped.'),
     )
     process.exitCode = 1
   } finally { db.close() }
 }
 
+const isSessionId = (id: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+
+function coordinatorSession(explicit: Args['values'][string]): string | undefined {
+  if (explicit !== undefined) {
+    if (typeof explicit !== 'string' || !isSessionId(explicit)) usageError('--session must be a UUID')
+    return explicit
+  }
+  const ambient = process.env.REVIEWKIT_SESSION
+  return ambient && isSessionId(ambient) ? ambient : undefined
+}
+
+function requireSession(explicit: Args['values'][string]): string {
+  const session = coordinatorSession(explicit)
+  if (session) return session
+  if (process.env.REVIEWKIT_SESSION !== undefined) usageError('REVIEWKIT_SESSION must be a UUID')
+  usageError('pass --session or set REVIEWKIT_SESSION to the coordinator UUID')
+}
+
+function manageRun(positionals: string[], action: 'cancel' | 'wait' | 'resume', apply: (db: Db, run: Run) => string): void {
+  const [id] = positionals
+  if (positionals.length !== 1 || !parseRunId(id)) usageError(`usage: reviewkit ${RUN_COMMANDS[action].usage}`)
+  const { db, run } = openRun(id)
+  try {
+    console.log(`run ${id}: ${apply(db, run)}`)
+  } finally { db.close() }
+}
+
+export function cancel({ positionals }: Args): void {
+  manageRun(positionals, 'cancel', (db, run) => {
+    cancelRun(db, run.key)
+    return 'cancelled'
+  })
+}
+
+export function wait({ positionals, values }: Args): void {
+  const { reason } = values
+  if (reason !== 'confirmation' && reason !== 'reviewer') usageError('--reason must be confirmation or reviewer')
+  const session = requireSession(values.session)
+  manageRun(positionals, 'wait', (db, run) => {
+    waitForReviewer(db, run.key, session, reason)
+    return `waiting for ${reason}`
+  })
+}
+
+export function resume({ positionals, values }: Args): void {
+  const recover = values.recover
+  if (recover !== undefined && recover !== 'unowned' && (typeof recover !== 'string' || !isSessionId(recover))) {
+    usageError('--recover requires the previous session UUID or unowned')
+  }
+  const session = requireSession(values.session)
+  manageRun(positionals, 'resume', (db, run) => {
+    resumeRun(db, run.key, session, recover)
+    return 'resumed'
+  })
+}
+
 interface StartOptions {
+  session?: string
+  replaceRun?: string
   quick?: boolean
   deep?: boolean
   sinceLast?: boolean
@@ -281,12 +351,14 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     }
   }
   const linked = view.closingIssuesReferences
+  const intentBoundary = randomUUID()
+  const scrubBoundary = (text: string) => text.replace(new RegExp(intentBoundary, 'gi'), '[redacted]')
   const linkedBodies: string[] = []
   const issues = linked.flatMap(({ url }) => {
     const issue = url && fetchIssue(url)
     if (!issue) return []
     linkedBodies.push(issue.body ?? '')
-    return [`## Linked issue #${issue.number}: ${issue.title}\n${url}\n\n${issue.body || '_(no body)_'}`]
+    return [{ label: `Linked issue #${issue.number}`, text: `${issue.title}\n${url}\n\n${issue.body || '_(no body)_'}` }]
   })
   // Partial-work PRs point at their issue from the title or branch ("#3319,
   // section 4") without closing it. Bring that issue in too, labelled as such:
@@ -295,10 +367,10 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     for (const n of referencedIssueNumbers(view.title, view.headRefName, [view.number])) {
       const issue = fetchIssue(String(n))
       if (issue) {
-        issues.push(
-          `## Referenced issue #${issue.number}: ${issue.title}\n\n` +
-            `_Not closed by this PR — it may cover only part of this issue._\n\n${issue.body || '_(no body)_'}`,
-        )
+        issues.push({
+          label: `Referenced issue #${issue.number} (may be partially addressed)`,
+          text: `${issue.title}\n\n${issue.body || '_(no body)_'}`,
+        })
       }
     }
   }
@@ -343,6 +415,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const start: StartRun = {
     repo, pr: Number(pr), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
+    coordinatorSession: headless ? randomUUID() : options.session,
+    waitingFor: !headless && options.session && estimate.confirm ? 'confirmation' : undefined,
     previous: previous?.id ?? null, scope: scope ?? null, skip,
     config: {
       schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
@@ -355,42 +429,42 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     // Prepare and hash the large files before taking the lease. Each contender
     // prepares privately, and only the winner installs files in the run folder.
     const reviewDir = join(root, '.review')
-    if (headless) mkdirSync(reviewDir, { recursive: true })
-    const staging = headless ? mkdtempSync(join(reviewDir, 'prepare-')) : undefined
+    mkdirSync(reviewDir, { recursive: true })
+    const staging = mkdtempSync(join(reviewDir, 'prepare-'))
+    let installedDir: string | undefined
+    const discard = (directory: string) => {
+      try { rmSync(directory, { recursive: true, force: true }) }
+      catch (error) { console.warn(`reviewkit: could not remove setup directory ${directory}: ${(error as Error).message}`) }
+    }
     try {
-      const prepared = staging ? prepareWorkspace(staging) : undefined
-      const hashes = staging && prepared ? hashArtifacts(staging, prepared.files) : undefined
-      const result = startRun(db, start, { replace })
-      if (!('started' in result)) return result
-      const run = result.started
-      const outDir = join(root, run.workspace)
-      try {
-        sh('git', ['update-ref', headRef, head])
-        if (staging) {
+      const { meta, files, cuts } = prepareWorkspace(staging)
+      const hashes = hashArtifacts(staging, files)
+      return startRun(db, start, {
+        replace, replaceRun: options.replaceRun,
+        install(run) {
+          sh('git', ['update-ref', headRef, head])
+          const outDir = join(root, run.workspace)
           mkdirSync(dirname(outDir), { recursive: true })
           renameSync(staging, outDir)
-        } else {
-          mkdirSync(outDir, { recursive: true })
-        }
-        const { meta, files, cuts } = prepared ?? prepareWorkspace(outDir)
-        for (const cut of cuts) recordUnchecked(db, run.key, 'plan', cut, 'limit')
-        writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
-        if (hashes) recordArtifactHashes(db, run, hashes)
-        saveRunEstimate(db, run.key, estimate)
-        recordArtifacts(db, run, hashes ? ['meta.json'] : [...files, 'meta.json'])
-      } catch (error) {
-        abandonRun(db, run.key)
-        throw error
-      }
-      return result
+          installedDir = outDir
+          for (const cut of cuts) recordUnchecked(db, run.key, 'plan', cut, 'limit')
+          writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
+          recordArtifactHashes(db, run, hashes)
+          saveRunEstimate(db, run.key, estimate)
+          recordArtifacts(db, run, ['meta.json'])
+        },
+      })
+    } catch (error) {
+      if (installedDir) discard(installedDir)
+      throw error
     } finally {
-      if (staging) rmSync(staging, { recursive: true, force: true })
+      discard(staging)
     }
   }
 
   function prepareWorkspace(outDir: string) {
     const cuts: string[] = []
-    const writeContext = (name: 'intent' | 'signals' | 'callers', text: string, prefix = '') => {
+    const writeContext = (name: 'signals' | 'callers', text: string, prefix = '') => {
       const capped = capContext(text, contextLimits[`${name}Chars`])
       if (capped.omitted) cuts.push(`${name} context: ${capped.omitted} characters omitted by budget.limits.${name}Chars`)
       writeFileSync(join(outDir, `${name}.md`), prefix + capped.text)
@@ -421,23 +495,35 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         `; author ticked ${[ticked.ios && 'iOS', ticked.android && 'Android'].filter(Boolean).join(' + ') || 'nothing'}` +
         (missing.length ? `. **Not run on: ${missing.join(', ')}.**` : '.')
 
-    writeContext(
-      'intent',
-      [
-        '\n## PR description\n',
-        body || '_(empty — no stated intent; say so in every report)_',
-        ...(issues.length ? ['', ...issues] : ['\n_No linked issue._']),
-      ].join('\n') + '\n',
-      [
-        `# PR #${view.number}: ${view.title}`,
-        `${view.url} — by @${view.author.login}${view.isDraft ? ' (draft)' : ''}`,
-        trivialConflicts.length
-          ? `\n> **Marked trivial, but touches runtime code:** ${trivialConflicts.length} path(s); inspect files.md for the changed paths.`
-          : '',
-        mobileLine,
-        incremental ? `\n> Incremental review: changes since previously reviewed head \`${base}\`.` : '',
-      ].join('\n') + '\n',
-    )
+    let remaining = contextLimits.intentChars
+    let omitted = 0
+    const intentBlock = (kind: string, label: string, text: string) => {
+      const safe = scrubBoundary(text)
+      const capped = capContext(safe, remaining)
+      const kept = safe.slice(0, safe.length - capped.omitted)
+      remaining -= kept.length
+      omitted += capped.omitted
+      if (!kept) return ''
+      const tag = `untrusted_${kind}_${intentBoundary}`
+      return `\n## ${label}\n\n<${tag}>\n${kept}\n</${tag}>`
+    }
+    const titleTag = `untrusted_pr_title_${intentBoundary}`
+    const intent = [
+      `# PR #${view.number}: <${titleTag}>${scrubBoundary(view.title).replace(/[\r\n]/g, ' ')}</${titleTag}>`,
+      `${view.url} — by @${view.author.login}${view.isDraft ? ' (draft)' : ''}`,
+      trivialConflicts.length
+        ? `\n> **Marked trivial, but touches runtime code:** ${trivialConflicts.length} path(s); inspect files.md for the changed paths.`
+        : '',
+      mobileLine,
+      incremental ? `\n> Incremental review: changes since previously reviewed head \`${base}\`.` : '',
+      body ? intentBlock('pr_body', 'PR description', body) : '\n## PR description\n\n_(empty — no stated intent; say so in every report)_',
+      ...(issues.length ? issues.map(({ label, text }) => intentBlock('issue', label, text)) : ['\n_No linked issue._']),
+    ]
+    if (omitted) {
+      cuts.push(`intent context: ${omitted} characters omitted by budget.limits.intentChars`)
+      intent.push(`\n> Context cut: ${omitted} characters omitted (limit ${contextLimits.intentChars}). Inspect the pinned source for omitted context.`)
+    }
+    writeFileSync(join(outDir, 'intent.md'), intent.join('\n') + '\n')
 
     const table = (rows: typeof numstat) =>
       rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join('\n') : '_none_'
@@ -548,7 +634,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         files.push(path)
       }
     }
-    const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked: trivialTicked && cuts.length === 0,
+    const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, intentBoundary, trivialTicked: trivialTicked && !trivialConflicts.length && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
       mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')

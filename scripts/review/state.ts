@@ -15,7 +15,8 @@
  * that never touch it don't load it.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
+import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { reviewProblems, type Review } from './check-review'
@@ -131,7 +132,10 @@ const USAGE_COLLECTIONS_SCHEMA_VERSION = 12
 const EVIDENCE_SCHEMA_VERSION = 13
 const FINDING_STATUS_SCHEMA_VERSION = 14
 const RUN_ESTIMATES_SCHEMA_VERSION = 15
-export const SCHEMA_VERSION = 15
+const RUN_OWNERSHIP_SCHEMA_VERSION = 16
+const RUN_SETUP_SCHEMA_VERSION = 17
+const SETUP_SCOPE_SCHEMA_VERSION = 18
+export const SCHEMA_VERSION = SETUP_SCOPE_SCHEMA_VERSION
 
 export interface RunConfig {
   schema: 1
@@ -313,6 +317,16 @@ export function openDb(path: string): Db {
             record TEXT NOT NULL
           );
         `)
+        if (version < RUN_OWNERSHIP_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN coordinator_session TEXT;
+          ALTER TABLE runs ADD COLUMN waiting_for TEXT;
+          ALTER TABLE runs ADD COLUMN disposition TEXT;
+          ALTER TABLE runs ADD COLUMN disposition_at TEXT;
+          ALTER TABLE runs ADD COLUMN disposition_detail TEXT;
+          ALTER TABLE runs ADD COLUMN replaced_by TEXT;
+        `)
+        if (version < RUN_SETUP_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_pid INTEGER')
+        if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_scope TEXT')
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
@@ -390,6 +404,9 @@ export function transaction<T>(db: Db, fn: () => T): T {
 
 const now = () => new Date().toISOString()
 
+export type WaitingFor = 'confirmation' | 'reviewer'
+type Disposition = 'cancelled' | 'replaced' | 'setup failed' | 'failed' | 'interrupted'
+
 export interface Run {
   /** Internal: what stages, files, findings and usage reference. */
   key: number
@@ -408,6 +425,12 @@ export interface Run {
   mode: 'interactive' | 'headless'
   /** Present until the launcher validates and publishes Phase A. */
   headlessLeaseUntil?: number
+  coordinatorSession?: string
+  waitingFor?: WaitingFor
+  disposition?: Disposition
+  dispositionAt?: string
+  dispositionDetail?: string
+  replacedBy?: string
   previous: string | null
   /** Null means no stated scope. Undefined means the run predates scope checks. */
   scope?: Scope | null
@@ -433,11 +456,19 @@ interface RunRow {
   incremental: number
   mode: Run['mode']
   headless_lease_until: number | null
+  coordinator_session: string | null
+  waiting_for: WaitingFor | null
+  disposition: Disposition | null
+  disposition_at: string | null
+  disposition_detail: string | null
+  replaced_by: string | null
   previous: string | null
   scope_json: string | null
   config_json?: string | null
   state: RunState
   created_at: string
+  setup_pid: number | null
+  setup_scope: string | null
   finished_at: string | null
 }
 
@@ -455,6 +486,12 @@ const toRun = (r: RunRow): Run => ({
   incremental: r.incremental === 1,
   mode: r.mode,
   ...(r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until }),
+  coordinatorSession: r.coordinator_session ?? undefined,
+  waitingFor: r.waiting_for ?? undefined,
+  disposition: r.disposition ?? undefined,
+  dispositionAt: r.disposition_at ?? undefined,
+  dispositionDetail: r.disposition_detail ?? undefined,
+  replacedBy: r.replaced_by ?? undefined,
   previous: r.previous,
   ...(r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) as Scope | null }),
   ...(r.config_json ? { config: JSON.parse(r.config_json) as RunConfig } : {}),
@@ -498,7 +535,13 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
   })
 }
 
+export function reportDone(db: Db, key: number): boolean {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== undefined
+}
+
 export interface StartRun {
+  coordinatorSession?: string
+  waitingFor?: WaitingFor
   repo: number
   pr: number
   root: string
@@ -526,7 +569,7 @@ export function reviewOfHead(db: Db, repo: number, pr: number, head: string): Ex
   const row = db.prepare(
     `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
      LEFT JOIN stages s ON s.run = r.key AND s.stage = 'report'
-     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state <> 'abandoned'
+     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished')
        AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
      ORDER BY reviewed DESC, r.seq DESC LIMIT 1`,
   ).get(repo, pr, head, Date.now()) as (RunRow & { reviewed: number }) | undefined
@@ -546,29 +589,56 @@ function completeReview(db: Db, { repo, pr, head }: Run): void {
   ).run(repo, pr, head)
 }
 
-export function renewHeadlessLease(db: Db, run: number): boolean {
+export function renewHeadlessLease(db: Db, run: number, session?: string): boolean {
   const at = Date.now()
   return db.prepare(
-    "UPDATE runs SET headless_lease_until = ? WHERE key = ? AND state = 'active' AND headless_lease_until > ?",
-  ).run(at + HEADLESS_LEASE_MS, run, at).changes === 1
+    "UPDATE runs SET headless_lease_until = ? WHERE key = ? AND state = 'active' AND headless_lease_until > ? AND coordinator_session IS ?",
+  ).run(at + HEADLESS_LEASE_MS, run, at, session ?? null).changes === 1
 }
 
-export function publishHeadlessReview<T>(db: Db, key: number, validate: (run: Run) => T): T {
+export function publishHeadlessReview<T>(db: Db, key: number, validate: (run: Run) => T, session?: string): T {
   return transaction(db, () => {
     const run = runByKey(db, key)
-    if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.headlessLeaseUntil <= Date.now()) {
+    if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.headlessLeaseUntil <= Date.now() || run.coordinatorSession !== session) {
       throw new Refused(`run ${run?.id ?? key} lost its headless claim`)
     }
     const output = validate(run)
     completeReview(db, run)
-    db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE key = ?').run(key)
+    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL, waiting_for = 'reviewer' WHERE key = ?").run(key)
     return output
   })
 }
 
-export function releaseHeadlessClaim(db: Db, run: number): void {
-  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE key = ? AND state = 'active' AND headless_lease_until IS NOT NULL")
-    .run(now(), run)
+export function releaseHeadlessClaim(db: Db, key: number, session: string | undefined, reason: 'failed' | 'interrupted', detail: string, invalidReport = false): void {
+  transaction(db, () => {
+    const run = runByKey(db, key)
+    if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.coordinatorSession !== session) return
+    const expired = leaseExpired(run)
+    interruptRun(db, key, expired ? 'interrupted' : reason, expired ? 'Headless coordinator lease expired' : detail)
+    if (invalidReport) {
+      db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND stage = 'report' AND state = 'done'")
+        .run(detail, now(), key)
+    }
+  })
+}
+
+/** Claim a pinned, unpublished run after the operator confirms its previous worker stopped. */
+export function resumeHeadlessRun(db: Db, repo: number, id: string, session: string): Run {
+  return transaction(db, () => {
+    const run = getRun(db, repo, id)
+    if (!run || run.mode !== 'headless' || (run.state !== 'interrupted' && !(run.state === 'active' && leaseExpired(run)))) {
+      throw new Refused(`run ${id} has no interrupted headless attempt to resume`)
+    }
+    if (prCleanupInProgress(db, repo, run.pr)) throw new Refused(`PR #${run.pr} is being cleaned up; retry after cleanup`)
+    const preparing = preparingRun(db, repo, run.pr, run)
+    if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`)
+    if (reviewOfHead(db, repo, run.pr, run.head)) throw new Refused(`PR #${run.pr} already has an active or completed review of this head`)
+    if (run.state === 'active') interruptRun(db, run.key, 'interrupted', 'Headless coordinator lease expired')
+    db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`)
+      .run(Date.now() + HEADLESS_LEASE_MS, session, run.key)
+    return runByKey(db, run.key)!
+  })
 }
 
 /** Record matching open heads before launching agents. Concurrent watchers share the run lock. Only this repo's queue. */
@@ -588,18 +658,59 @@ export function enqueueReviews(db: Db, repo: number, open: QueuedReview[], selec
   })
 }
 
-/**
- * Start a run, unless one is already active for this PR, base and head: then
- * return it untouched. `replace` abandons that run first (its session is gone).
- * The check and the insert hold one write lock, so two sessions can't both start.
- */
-export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = {}): StartResult {
-  return transaction(db, () => {
-    const { repo } = start
-    if (prCleanupInProgress(db, repo, start.pr)) throw new Refused(`PR #${start.pr} is being cleaned up; retry run start`)
-    db.prepare(
-      "UPDATE runs SET state = 'abandoned', finished_at = ? WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
-    ).run(now(), repo, start.pr, start.head, Date.now())
+const SETUP_TIMEOUT_MS = 120_000
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ESRCH') return false
+    if (code === 'EPERM') return true
+    throw error
+  }
+}
+
+// A PID is meaningful only within the same kernel boot and PID namespace.
+function localPidScope(): string | null {
+  try {
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+    const namespace = readlinkSync('/proc/self/ns/pid')
+    return `${boot}/${namespace}`
+  } catch { return null }
+}
+
+const setupExpired = ({ createdAt }: Pick<Run, 'createdAt'>) => Date.now() - Date.parse(createdAt) >= SETUP_TIMEOUT_MS
+
+/** Called under the write lock. A foreign installer can only be reclaimed after its deadline. */
+function preparingRun(db: Db, repo: number, pr: number, scope?: { head: string; base?: string; mode?: Run['mode'] }): Run | undefined {
+  const rows = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq")
+    .all(repo, pr) as unknown as RunRow[]
+  const local = rows.length ? localPidScope() : null
+  for (const row of rows) {
+    if (scope && (row.head !== scope.head ||
+        (row.base !== scope.base && row.mode !== 'headless' && scope.mode !== 'headless'))) continue
+    const pending = toRun(row)
+    const dead = local !== null && row.setup_scope === local && row.setup_pid !== null && !processAlive(row.setup_pid)
+    if (!setupExpired(pending) && !dead) return pending
+    abandonRun(db, row.key, 'setup failed', dead ? 'Workspace installer stopped' : 'Workspace reservation expired')
+  }
+}
+
+/** Commit the run id before installing files, then activate the completed workspace. */
+export function startRun(
+  db: Db, start: StartRun, opts: { replace?: boolean; replaceRun?: string; install?: (run: Run) => void } = {},
+): StartResult {
+  const { repo, pr } = start
+  const reservation = transaction(db, () => {
+    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`PR #${pr} is being cleaned up; retry run start`)
+    const preparing = preparingRun(db, repo, pr, start)
+    if (preparing) return { active: preparing }
+    const expired = db.prepare(
+      "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
+    ).all(repo, start.pr, start.head, Date.now()) as { key: number }[]
+    for (const { key } of expired) interruptRun(db, key, 'interrupted', 'Headless coordinator lease expired')
     if (start.mode === 'headless') {
       // Another launcher can complete the head while this one prepares its workspace.
       const existing = reviewOfHead(db, repo, start.pr, start.head)
@@ -612,35 +723,150 @@ export function startRun(db: Db, start: StartRun, opts: { replace?: boolean } = 
     const active = db
       .prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND base = ? AND head = ? AND state = 'active'")
       .get(repo, start.pr, start.base, start.head) as RunRow | undefined
-    if (active && !opts.replace) return { active: toRun(active) }
+    const selected = opts.replaceRun === undefined ? undefined : getRun(db, repo, opts.replaceRun)
+    if (opts.replaceRun !== undefined && (!selected || selected.pr !== start.pr ||
+        selected.replacedBy || (selected.state !== 'active' && selected.disposition !== 'cancelled'))) {
+      throw new Refused(`run ${opts.replaceRun} is not an active or cancelled replacement target for PR #${start.pr}`)
+    }
+    if (active && (selected ? active.key !== selected.key : !opts.replace)) return { active: toRun(active) }
+    const replacement = selected ?? (active && toRun(active))
+    if (replacement?.state === 'active' && (replacement.headlessLeaseUntil !== undefined ||
+        (replacement.coordinatorSession !== undefined && replacement.coordinatorSession !== start.coordinatorSession))) {
+      return { active: replacement }
+    }
     if (start.incremental && start.previous && !db.prepare('SELECT 1 FROM runs WHERE repo = ? AND id = ?').get(repo, start.previous)) {
       throw new Refused(`baseline run ${start.previous} was removed while preparing this review; retry run start`)
     }
-    if (active) db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE key = ?").run(now(), active.key)
     // An abandoned worker may still be unwinding after cleanup. Never reuse its run id.
     const { seq } = db.prepare(
       'INSERT INTO run_sequences (repo, pr, seq) VALUES (?, ?, 1) ON CONFLICT (repo, pr) DO UPDATE SET seq = seq + 1 RETURNING seq',
     ).get(repo, start.pr) as { seq: number }
     const id = runId(start.pr, seq)
+    // Reserve the run id without taking the active slot until installation succeeds.
+    const createdAt = new Date(Date.now()).toISOString()
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until, config_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?) RETURNING key",
-    ).get(repo, id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now(),
+      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key",
+    ).get(repo, id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, createdAt,
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
-      start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null,
-      start.config ? JSON.stringify(start.config) : null) as { key: number }
+      start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null, process.pid, localPidScope()) as { key: number }
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now())
     }
-    return { started: runByKey(db, key)! }
+    return { reserved: runByKey(db, key)!, replacement, replacementStages: replacement && stagesOf(db, replacement.key) }
+  })
+  if (!('reserved' in reservation)) return reservation
+
+  const { reserved, replacement, replacementStages } = reservation
+  try {
+    opts.install?.(reserved)
+    return transaction(db, () => {
+      const pending = runByKey(db, reserved.key)
+      if (pending?.disposition === 'cancelled') throw new Refused(`run ${reserved.id} was cancelled during workspace setup`)
+      if (pending?.state !== 'preparing' || setupExpired(pending) || prCleanupInProgress(db, repo, pr)) {
+        throw new Refused(`workspace reservation for run ${reserved.id} was lost; retry run start`)
+      }
+      if (replacement) {
+        const current = runByKey(db, replacement.key)
+        if (!current || current.state !== replacement.state || current.coordinatorSession !== replacement.coordinatorSession ||
+            current.waitingFor !== replacement.waitingFor || current.replacedBy !== replacement.replacedBy ||
+            !isDeepStrictEqual(stagesOf(db, current.key), replacementStages)) {
+          throw new Refused(`replacement target ${replacement.id} changed during setup; check status and retry`)
+        }
+        if (current.state === 'active') abandonRun(db, current.key, 'replaced')
+        db.prepare('UPDATE runs SET replaced_by = ? WHERE key = ?').run(reserved.id, current.key)
+      }
+      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL, headless_lease_until = ? WHERE key = ?")
+        .run(start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key)
+      return { started: runByKey(db, reserved.key)! }
+    })
+  } catch (error) {
+    try {
+      abandonRun(db, reserved.key, 'setup failed', (error as Error).message)
+    } catch (cleanupError) {
+      console.warn(`reviewkit: could not record setup failure for run ${reserved.id}: ${(cleanupError as Error).message}`)
+    }
+    throw error
+  }
+}
+
+export function abandonRun(db: Db, run: number, disposition: 'cancelled' | 'replaced' | 'setup failed', detail?: string): void {
+  transaction(db, () => {
+    const at = now()
+    const updated = db.prepare(`UPDATE runs SET state = 'abandoned', finished_at = ?, disposition = ?, disposition_at = ?,
+      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL, setup_scope = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`)
+      .run(at, disposition, at, detail ?? null, run)
+    if (updated.changes) interruptStages(db, run, `Run ${disposition}`, at)
   })
 }
 
-/** Mark a run that failed to build its workspace, so it doesn't hold the lock on its head. */
-export function abandonRun(db: Db, run: number): void {
-  db.prepare("UPDATE runs SET state = 'abandoned', finished_at = ? WHERE key = ? AND state = 'active'").run(now(), run)
+function interruptStages(db: Db, key: number, detail: string, at: string): void {
+  db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at, key)
+}
+
+function interruptRun(db: Db, key: number, disposition: 'failed' | 'interrupted', detail: string): void {
+  const at = now()
+  interruptStages(db, key, detail, at)
+  db.prepare("UPDATE runs SET state = 'interrupted', disposition = ?, disposition_at = ?, disposition_detail = ? WHERE key = ?")
+    .run(disposition, at, detail, key)
 }
 
 export class Refused extends Error {}
+
+export const leaseExpired = (run: Run) => run.headlessLeaseUntil !== undefined && run.headlessLeaseUntil <= Date.now()
+
+export function assertCoordinator(run: Run, session?: string): void {
+  if (run.coordinatorSession !== undefined && run.coordinatorSession !== session) throw new Refused('another coordinator owns this run')
+  if (leaseExpired(run)) throw new Refused('the headless claim expired; resume the interrupted run or start a new review')
+  if (run.waitingFor && run.coordinatorSession) throw new Refused(`run ${run.id} is waiting for ${run.waitingFor}; resume it first`)
+}
+
+export function cancelRun(db: Db, key: number): Run {
+  return transaction(db, () => {
+    const run = runByKey(db, key)
+    if (run?.state === 'abandoned' && run.disposition === 'cancelled') return run
+    if (!run || (run.state !== 'active' && run.state !== 'interrupted' && run.state !== 'preparing')) throw new Refused('only an active, preparing or interrupted run can be cancelled')
+    abandonRun(db, key, 'cancelled')
+    return runByKey(db, key)!
+  })
+}
+
+function hasRunningStage(db: Db, key: number): boolean {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND state = 'running' LIMIT 1").get(key) !== undefined
+}
+
+export function waitForReviewer(db: Db, key: number, session: string, waitingFor: WaitingFor): Run {
+  return transaction(db, () => {
+    const run = runByKey(db, key)
+    if (run?.state !== 'active' || run.headlessLeaseUntil !== undefined ||
+        (run.coordinatorSession !== undefined && run.coordinatorSession !== session)) {
+      throw new Refused('only the current interactive coordinator can mark this run waiting')
+    }
+    if (run.coordinatorSession === undefined && hasRunningStage(db, key)) {
+      throw new Refused(`run ${run.id} has running work; after confirming the workers stopped, use run resume ${run.id} --recover unowned`)
+    }
+    db.prepare('UPDATE runs SET waiting_for = ?, coordinator_session = ? WHERE key = ?').run(waitingFor, session, key)
+    return runByKey(db, key)!
+  })
+}
+
+export function resumeRun(db: Db, key: number, session: string, recover?: string): Run {
+  return transaction(db, () => {
+    const run = runByKey(db, key)
+    if (run?.state !== 'active' || run.headlessLeaseUntil !== undefined) throw new Refused('only an active interactive run or published headless draft can be resumed here')
+    const previous = run.coordinatorSession ?? 'unowned'
+    if (recover !== undefined && (recover !== previous || recover === session)) {
+      throw new Refused('the expected previous coordinator does not match; check status before recovering')
+    }
+    const takingOver = run.coordinatorSession !== session
+    if (takingOver && recover === undefined && (run.coordinatorSession || hasRunningStage(db, key))) {
+      throw new Refused(`run ${run.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`)
+    }
+    if (takingOver && recover !== undefined) interruptStages(db, key, 'Coordinator ownership interrupted', now())
+    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, key)
+    return runByKey(db, key)!
+  })
+}
 
 /**
  * Apply one stage step. Throws `Refused` with the reason when the step isn't
@@ -648,15 +874,16 @@ export class Refused extends Error {}
  */
 export function stageStep(
   db: Db, key: number, action: StageAction, stage: Stage, reason?: string,
-  { beforeDone, model }: { beforeDone?: (run: Run) => void; model?: string } = {},
+  { beforeDone, model, session }: { beforeDone?: (run: Run) => void; model?: string; session?: string } = {},
 ): Run {
   return transaction(db, () => {
     const run = runByKey(db, key)
     if (!run) throw new Refused("the run was removed while this step ran. `reviewkit status <pr>` lists a PR's runs")
-    if (run.headlessLeaseUntil !== undefined && run.state === 'active') {
-      if (run.headlessLeaseUntil <= Date.now()) throw new Refused('the headless claim expired; start a new review')
-      if (stage === 'finish') throw new Refused('wait for the headless launcher to validate Phase A')
+    if (run.state === 'active') {
+      assertCoordinator(run, session)
+      if (run.headlessLeaseUntil !== undefined && stage === 'finish') throw new Refused('wait for the headless launcher to validate Phase A')
     }
+    if (run.state === 'abandoned' && run.disposition) throw new Refused(`this run was ${run.disposition}`)
     const stages = stagesOf(db, key)
     const why = refusal(run.state, stages, action, stage)
     if (why) throw new Refused(why)
@@ -668,10 +895,10 @@ export function stageStep(
       `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
          started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model`,
-    ).run(key, stage, state, reason ?? null, action === 'begin' ? at : null, action === 'begin' ? null : at,
+    ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), action === 'begin' ? at : null, action === 'begin' ? null : at,
       action === 'done' ? model ?? null : null)
     if (action === 'done' && stage === 'finish') {
-      db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(at, key)
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key)
     }
     if (action === 'done' && stage === 'report' && run.mode === 'interactive') completeReview(db, run)
     return runByKey(db, key)!
@@ -846,7 +1073,7 @@ export function retentionCandidates(
       ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
       MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
       EXISTS (SELECT 1 FROM runs successor
-              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state = 'active') AS baseline
+              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.pr, rank
   `).all(repo) as unknown as (RunRow & { rank: number; newest_seq: number; baseline: number })[]
@@ -874,7 +1101,7 @@ function prCleanupInProgress(db: Db, repo: number, pr: number): boolean {
 
 export function claimPrCleanup(db: Db, repo: number, pr: number, protectActive: boolean): boolean {
   return transaction(db, () => {
-    if (prCleanupInProgress(db, repo, pr)) return false
+    if (prCleanupInProgress(db, repo, pr) || preparingRun(db, repo, pr)) return false
     if (protectActive && db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active'").get(repo, pr)) return false
     db.prepare('INSERT INTO pr_cleanup (repo, pr, pid) VALUES (?, ?, ?)').run(repo, pr, process.pid)
     return true

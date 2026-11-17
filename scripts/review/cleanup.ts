@@ -190,10 +190,16 @@ export function removePr(root: string, n: number, log = console.log, { history =
   const { db, repo } = openRepoDb(root)
   let unfiled: string[]
   try {
-    if (!claimPrCleanup(db, repo, n, protectActive)) return false
+    if (!claimPrCleanup(db, repo, n, protectActive)) {
+      if (!protectActive) log(`pr-${n}: cleanup deferred while workspace setup or another cleanup is in progress`)
+      return false
+    }
     try {
       const local = localPrs(root, history)
-      if (!local.all.includes(n)) return false
+      if (!local.all.includes(n)) {
+        if (!protectActive) log(`pr-${n}: nothing to remove`)
+        return false
+      }
       unfiled = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)))
       if (local.refs.includes(n)) deleteRef(root, n)
       stopApp(root, n, log)
@@ -360,7 +366,7 @@ export function main({ positionals, values }: Args): void {
   const targets = selectPrs(local, { explicit, all, open })
   for (const n of targets) {
     if (dryRun) console.log(local.includes(n) ? `would remove pr-${n}${history ? ' including finished reviews' : ''}` : `pr-${n}: nothing to remove`)
-    else if (!removePr(root, n, console.log, { history })) console.log(`pr-${n}: nothing to remove`)
+    else removePr(root, n, console.log, { history })
   }
   if (!targets.length) console.log(local.length ? 'nothing to remove: every reviewed PR is still open' : 'nothing to remove')
 }

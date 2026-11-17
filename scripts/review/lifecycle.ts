@@ -16,7 +16,7 @@
 import type { Review } from './check-review'
 import { fingerprint, matchFindings } from './fingerprint'
 import { findingsOf, type Finding } from './findings'
-import { Refused, reviewRecordOf, runFilterSql, stagesOf, transaction, type Db, type Run, type RunFilter } from './state'
+import { Refused, reviewRecordOf, runFilterSql, reportDone, transaction, type Db, type Run, type RunFilter } from './state'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
 export const DECISIONS = ['filed', 'dismissed'] as const
@@ -208,9 +208,9 @@ export function recordDecision(db: Db, run: Run, findingIds: string[], status: D
   transaction(db, () => {
     const current = db.prepare('SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?').get(run.key) as
       { state: Run['state']; headless_lease_until: number | null; findings_tracked_at: string | null } | undefined
-    if (!current || current.state === 'abandoned') throw new Refused(`run ${run.id} is ${current?.state ?? 'missing'}`)
+    if (!current || (current.state !== 'active' && current.state !== 'finished')) throw new Refused(`run ${run.id} is ${current?.state ?? 'missing'}`)
     if (current.state === 'active' && current.headless_lease_until !== null) throw new Refused('headless Phase A cannot file or dismiss findings; the reviewer does at finish')
-    if (current.state === 'active' && stagesOf(db, run.key).find(({ stage }) => stage === 'report')?.state !== 'done') {
+    if (current.state === 'active' && !reportDone(db, run.key)) {
       throw new Refused(`run ${run.id} has no completed report yet; file or dismiss findings at finish`)
     }
     const known = new Map([...findingsOf(db, run.key).map(snapshot), ...runFindings(db, run.key)].map((f) => [f.findingId, f]))

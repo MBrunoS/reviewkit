@@ -50,7 +50,7 @@ describe('stage transitions', () => {
 
   it.each(['begin', 'done', 'fail', 'skip'] as const)('refuses %s on a finished or replaced run', (action) => {
     expect(refusal('finished', run({}), action, 'plan')).toMatch(/finished/)
-    expect(refusal('abandoned', run({}), action, 'plan')).toMatch(/replaced/)
+    expect(refusal('abandoned', run({}), action, 'plan')).toMatch(/abandoned/)
   })
 })
 
