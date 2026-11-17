@@ -27,6 +27,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/runs.test.ts` | Every allowed and refused stage step, the next stages, run ids, the stages skipped up front |
 | `tests/unit/review/stats.test.ts` | The stats export: an empty history, older runs without usage, settings or statuses, Markdown-only reviews, incremental runs, every CSV kind, the `--pr`, `--since` and all-repositories filters, schema validation, CSV quoting |
 | `tests/unit/review/analytics.test.ts` | The analytics page: an empty database, runs without usage, settings or statuses, Markdown-only reviews, the page's own script run against a stub document, JSON that no quote can break out of, no external references, the tracked-tree guard, and the opener with its fallbacks |
+| `tests/unit/review/trace-check.test.ts` | The trace checker on review logs written in Claude Code's and Codex's formats, in `tests/fixtures/traces/`: one review that keeps every rule, and one that breaks each, per host |
 | `tests/unit/review/state.test.ts` | The database: runs and their numbering, joining an active run, replacing one, two connections and three racing processes on one file, usage history, deletion |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
@@ -38,14 +39,33 @@ The sample config in `tests/fixtures/review-config.json` exercises every config 
 
 ## Changing a skill
 
-The skills are prose, so the only real test is a review.
+The skills are prose. A review is still the real test, but `reviewkit trace-check <run>` checks afterwards the rules that show in the agents' logs (below, "Checking a review's logs").
 - **Compact output.** `skills/review-pr/output-rules.md` is included as `output.rules` in every stage spec, including report. Required explanation and machine-read tables remain; empty optional report sections are omitted.
 - **Conditional references.** Stage specs keep common work in SKILL.md. Open references only when their named condition applies: direct calls, mobile changes, revert environment failures, incremental consolidation, nonempty verification, resume or headless launch.
 - **One source of truth.** A stage's logic lives in its `SKILL.md`. The CLI stage spec points at it; workers are generic. `categories.md` is the single definition of the finding categories.
 - **Mechanical rules beat prose rules.** Agents reliably downgrade findings to softer buckets late in a long session. When a rule matters, make a script check it, as `check-report` does for the removed-behaviour count.
-- **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session.
+- **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session. `trace-check` reports a read that breaks it.
 - **Project-specific knowledge goes in `.reviewkit/project.md`,** never in a skill. The skills stay generic, with defaults that work when the file is missing.
 - **A new skill folder** must be added to `SKILLS` in `scripts/install/plan.ts`, and, for a public entry point, given an `agents/openai.yaml`.
+
+## Checking a review's logs
+
+`reviewkit trace-check <run>` reads the run's Claude Code and Codex session logs, the same logs and the same part of them as `reviewkit usage`, and lists each tool call in time order with the paths it read or wrote. Each rule is a small function over that list (`scripts/review/trace-check.ts`):
+
+| Rule | Fails when |
+| --- | --- |
+| `blind-plan` | Any agent reads `tests.diff`, or a file the project's config classifies as a test, before `plan.md` is written (or, if the write isn't seen, before plan is marked done) |
+| `subagents` | Explain's or nearby's stage spec said `subagent`, and no subagent opened the stage's skill or wrote its output; the coordinator did that work itself; or the coordinator read the output (`explain.md`, `nearby.md`, `issues/*.md`) before the subagent's log ended |
+| `no-polling` | The coordinator runs `sleep` or `watch`, or makes the same call three times in a row. Codex's wait for its agents is the completion event, not polling |
+| `worker-lifecycle` | A subagent runs `reviewkit stage begin`, `done` or `fail` |
+
+It prints the violations and exits 1 when there are any. `--json` gives them with the call counts and the stages checked for subagents. Run it after a review that changed a skill, and on a review that went wrong.
+
+What it can't see:
+- **Paths built at run time.** Shell commands are split, not run: a path in a variable, a glob, or a script the agent wrote and then ran is missed. Reads through tools it doesn't know aren't counted.
+- **Calls the host doesn't log.** Subagents a host logs nowhere, and logs pruned or never written, leave holes. A run whose logs are gone can't be checked.
+- **Expectations without a spec.** Subagent stages are taken from the stage spec output in the coordinator's log. A log without that output checks no subagent stage; a stage run inline because the host couldn't spawn one is reported, for a person to judge.
+- **What the agent understood.** It checks order and who did what, not whether a plan or a finding is any good. That still needs a review.
 
 ## Reporting a miss
 
@@ -87,6 +107,7 @@ These docs follow the same rules throughout:
 - **The installer's prompts** have only been exercised through `--yes` and `--dry-run`, not interactively.
 - **`review init`** has been followed by hand on one repository. It hasn't been run as a skill yet.
 - **Live plugin-host reviews** still need a manual smoke test in Claude Code and Codex; automated checks exercise the committed bundle, both host specs, installer migration, package paths and quiet hook behavior.
+- **`reviewkit trace-check`** has only been run on the logs in `tests/fixtures/traces/`, written by hand in each host's format. It hasn't been run on a real review yet.
 - **`reviewkit usage`** has been checked against a real Claude Code log and against synthetic review logs. Its Codex reader follows Codex's rollout format (cumulative `token_count` events) but hasn't been run on a real Codex review yet.
 
 

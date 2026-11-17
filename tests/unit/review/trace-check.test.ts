@@ -1,0 +1,129 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  blindPlan,
+  checkTrace,
+  noPolling,
+  readTrace,
+  shellCommands,
+  subagentPlan,
+  subagentStages,
+  workerLifecycle,
+  type Rule,
+  type ToolCall,
+  type Trace,
+} from '../../../scripts/review/trace-check'
+import { parseClaudeLog, parseCodexLog } from '../../../scripts/review/usage'
+
+// Review logs of PR 7, run 7-1, in /repo, written in each host's format: one that keeps every rule, and one that breaks each.
+const FIXTURES = join(__dirname, '../../fixtures/traces')
+const files = (dir: string): string[] => readdirSync(dir).sort().flatMap((name) => {
+  const path = join(dir, name)
+  return statSync(path).isDirectory() ? files(path) : [path]
+})
+function fixture(host: 'claude' | 'codex', name: string): Trace {
+  const streams = files(join(FIXTURES, host, name)).flatMap((path) => {
+    const text = readFileSync(path, 'utf8')
+    const id = path.slice(FIXTURES.length + 1)
+    return host === 'claude' ? parseClaudeLog(text, id) : [parseCodexLog(text, id)]
+  })
+  const trace = readTrace(streams, 7, '/repo')
+  if (!trace) throw new Error(`no review in ${host}/${name}`)
+  return trace
+}
+
+const HOSTS = ['claude', 'codex'] as const
+
+describe.each(HOSTS)('%s logs', (host) => {
+  it('read into ordered tool calls with their paths', () => {
+    const { calls, logs } = fixture(host, 'pass')
+    expect(logs.filter((l) => l.worker)).toHaveLength(2)
+    expect(logs).toHaveLength(3)
+    expect(calls.map((c) => c.ts)).toEqual(calls.map((c) => c.ts).sort())
+    const plan = calls.findIndex((c) => c.writes.includes('.review/pr-7/runs/1/plan.md'))
+    const tests = calls.findIndex((c) => c.reads.includes('.review/pr-7/runs/1/tests.diff'))
+    expect(plan).toBeGreaterThan(0)
+    expect(tests).toBeGreaterThan(plan)
+    expect(calls.find((c) => c.reads.includes('tests/tasks/retry.test.ts'))?.command).toBe('git show 3f2a9c1:tests/tasks/retry.test.ts')
+    expect(calls.filter((c) => c.spawn)).toHaveLength(2)
+    expect(calls.filter((c) => c.worker).every((c) => !c.spawn)).toBe(true)
+    expect(subagentPlan(fixture(host, 'pass'))).toEqual(['explain', 'nearby'])
+  })
+
+  it('keep every rule in a review that follows them', () => {
+    expect(checkTrace(fixture(host, 'pass'))).toEqual([])
+  })
+
+  it.each<[string, Rule, RegExp]>([
+    ['blind-plan', 'blind-plan', /read (\.review\/pr-7\/runs\/1\/tests\.diff|tests\/tasks\/retry\.test\.ts) before plan\.md was written/],
+    ['subagent-peek', 'subagents', /the coordinator read \.review\/pr-7\/runs\/1\/explain\.md before the explain subagent finished/],
+    ['subagent-inline', 'subagents', /explain's spec said subagent, but no subagent ran it|the coordinator did explain's work itself/],
+    ['polling', 'no-polling', host === 'claude' ? /^sleep in the coordinator/ : /the same call 3 times in a row/],
+    ['worker-lifecycle', 'worker-lifecycle', /a subagent ran stage done explain/],
+  ])('catch a broken rule: %s', (name, rule, detail) => {
+    const violations = checkTrace(fixture(host, name))
+    expect(violations.length).toBeGreaterThan(0)
+    expect(violations.every((v) => v.rule === rule && detail.test(v.detail))).toBe(true)
+  })
+})
+
+const call = (over: Partial<ToolCall>): ToolCall => ({ ts: '2026-11-10T12:00:00.000Z', log: 'main', worker: false, name: 'Bash', reads: [], writes: [], spawn: false, ...over })
+const trace = (calls: ToolCall[]): Trace => ({ calls, logs: [...new Set(calls.map((c) => c.log))].map((id) => ({ id, worker: calls.some((c) => c.log === id && c.worker), end: calls.filter((c) => c.log === id).at(-1)!.ts })) })
+
+describe('rules', () => {
+  it('blind plan: counts plan done as written when the write was not seen, and judges tests by the config', () => {
+    const done = call({ ts: 'b', command: 'reviewkit stage done 7-1 plan' })
+    expect(blindPlan(trace([done, call({ ts: 'c', reads: ['src/a.test.ts'] })]))).toEqual([])
+    expect(blindPlan(trace([call({ ts: 'a', reads: ['src/a.test.ts'] }), done]))).toHaveLength(1)
+    expect(blindPlan(trace([call({ ts: 'a', reads: ['/home/test/notes.md', 'src/app.ts'] })]))).toEqual([])
+    expect(blindPlan(trace([call({ ts: 'a', reads: ['qa/flow.ts'] })]), (p) => p.startsWith('qa/'))).toHaveLength(1)
+  })
+
+  it('subagents: nothing is expected when the spec said inline', () => {
+    const spec = call({ command: 'reviewkit stage spec 7-1 explain --host claude --json', result: '{"execution": {"mode": "inline"}}' })
+    expect(subagentStages(trace([spec, call({ ts: 'b', reads: ['/t/skills/review-explain/SKILL.md'] })]))).toEqual([])
+  })
+
+  it('no polling: Codex waiting on its agents is not polling', () => {
+    const wait = call({ name: 'wait', command: undefined })
+    expect(noPolling(trace([wait, wait, wait]))).toEqual([])
+    const status = call({ command: 'reviewkit status 7-1' })
+    expect(noPolling(trace([status, status]))).toEqual([])
+    expect(noPolling(trace([call({ command: 'while ! test -f explain.md; do sleep 5; done' })]))).toHaveLength(1)
+  })
+
+  it('worker lifecycle: a worker may skip on the trivial path, and the coordinator owns the rest', () => {
+    expect(workerLifecycle(trace([call({ worker: true, log: 'w', command: '"$cli" stage skip 7-1 explain --reason trivial' })]))).toEqual([])
+    expect(workerLifecycle(trace([call({ command: 'reviewkit stage begin 7-1 audit' })]))).toEqual([])
+    expect(workerLifecycle(trace([call({ worker: true, log: 'w', command: '"${cli}" stage fail 7-1 nearby --reason x' })]))).toHaveLength(1)
+  })
+})
+
+describe('paths', () => {
+  it('reads paths from Claude Code tools, shell commands and Codex patches', () => {
+    const stream = parseClaudeLog([
+      { type: 'user', timestamp: 't0', message: { role: 'user', content: 'reviewkit run start 7' } },
+      ...[
+        ['Bash', { command: 'reviewkit run start 7' }],
+        ['Read', { file_path: '/repo/src/a.ts' }],
+        ['Grep', { pattern: 'retry', path: '/repo/tests' }],
+        ['Bash', { command: "rg -n retry --glob '!*.test.ts' src | head -n 5 && git diff a b -- e2e/flow.ts" }],
+        ['Edit', { file_path: '/repo/.review/pr-7/runs/1/plan.md' }],
+        ['apply_patch', { input: '*** Begin Patch\n*** Update File: /repo/.review/pr-7/runs/1/audit.md\n*** End Patch' }],
+      ].map(([name, input], i) => ({ type: 'assistant', timestamp: `t${i + 1}`, message: { id: `m${i}`, content: [{ type: 'tool_use', name, input }] } })),
+    ].map((x) => JSON.stringify(x)).join('\n'), 'main.jsonl')
+    const { calls } = readTrace(stream, 7, '/repo')!
+    expect(calls.map((c) => c.reads)).toEqual([[], ['src/a.ts'], ['tests'], ['src', 'e2e/flow.ts'], [], []])
+    expect(calls.flatMap((c) => c.writes)).toEqual(['.review/pr-7/runs/1/plan.md', '.review/pr-7/runs/1/audit.md'])
+  })
+})
+
+describe('shellCommands', () => {
+  it('splits commands, keeps redirect targets apart and skips heredoc bodies', () => {
+    const cmds = shellCommands("cd /repo && sed -n '1,20p' \"a b.ts\" 2>&1 | tee out.log\ncat > plan.md <<'EOF'\ncat tests/x.test.ts\nEOF\nwc -l < in.txt")
+    expect(cmds.map((c) => c.words)).toEqual([['cd', '/repo'], ['sed', '-n', '1,20p', 'a b.ts'], ['tee', 'out.log'], ['cat'], ['wc', '-l']])
+    expect(cmds.flatMap((c) => c.writes)).toEqual(['plan.md'])
+    expect(cmds.flatMap((c) => c.reads)).toEqual(['in.txt'])
+  })
+})

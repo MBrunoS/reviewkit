@@ -1,0 +1,387 @@
+/**
+ * Did a review follow its own rules? Read from the agents' session logs.
+ *
+ *   reviewkit trace-check 3355-2         # violations, if any; exit 1 when found
+ *   reviewkit trace-check 3355-2 --json
+ *
+ * It reads the same Claude Code and Codex logs as `reviewkit usage`, and the
+ * same part of them (`reviewSlices`), and turns them into ordered tool calls
+ * with the paths each one read or wrote. Each rule is a small function over
+ * that list:
+ *   - blindPlan: nothing reads `tests.diff` or a test file before `plan.md` is written.
+ *   - subagentStages: when explain's or nearby's stage spec says `subagent`,
+ *     the stage runs in a subagent, and the coordinator doesn't read its
+ *     output before that subagent's log ends.
+ *   - noPolling: the coordinator never sleeps, watches, or repeats the same call
+ *     three times in a row.
+ *   - workerLifecycle: a subagent never runs `reviewkit stage begin|done|fail`.
+ *
+ * Paths come from tool arguments and a best-effort reading of shell commands
+ * (no expansion: a path built from a variable isn't seen).
+ */
+import { basename, isAbsolute } from 'node:path'
+
+import { usageError, type Args } from './args'
+import { loadConfig, type ReviewConfig } from './config'
+import { classifyPath } from './paths'
+import { openRun } from './run-context'
+import { OUTPUT } from './runs'
+import { CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
+import type { Run } from './state'
+
+export interface ToolCall {
+  ts: string
+  /** The log it came from. */
+  log: string
+  /** Made by a subagent, not the coordinator. */
+  worker: boolean
+  /** The tool's name as logged: `Read`, `Bash`, `exec_command`, `apply_patch`… */
+  name: string
+  /** The shell command line, for a shell call. */
+  command?: string
+  /** The start of what the call printed, when the log has it. */
+  result?: string
+  /** Repository-relative when under the root, else as logged. */
+  reads: string[]
+  writes: string[]
+  /** Starts a subagent. */
+  spawn: boolean
+}
+
+export interface Trace {
+  /** In time order. */
+  calls: ToolCall[]
+  logs: { id: string; worker: boolean; /** Its last event. */ end: string }[]
+}
+
+export const RULES = ['blind-plan', 'subagents', 'no-polling', 'worker-lifecycle'] as const
+export type Rule = (typeof RULES)[number]
+
+export interface Violation {
+  rule: Rule
+  ts: string
+  log: string
+  detail: string
+}
+
+// ---- shell commands ----
+
+export interface ShellCommand {
+  words: string[]
+  /** `< file` */
+  reads: string[]
+  /** `> file`, `>> file` */
+  writes: string[]
+}
+
+/**
+ * Split a command line into simple commands. Quotes are removed, heredoc
+ * bodies skipped, and redirect targets kept apart. No expansion.
+ */
+export function shellCommands(line: string): ShellCommand[] {
+  const out: ShellCommand[] = []
+  let words: string[] = []
+  let reads: string[] = []
+  let writes: string[] = []
+  let word: string | null = null
+  let redirect: 'in' | 'out' | 'heredoc' | 'skip' | null = null
+  const heredocs: string[] = []
+  const endWord = () => {
+    if (word === null) return
+    if (redirect === 'in') reads.push(word)
+    else if (redirect === 'out') writes.push(word)
+    else if (redirect === 'heredoc') heredocs.push(word)
+    else if (redirect === null) words.push(word)
+    redirect = null
+    word = null
+  }
+  const endCommand = () => {
+    endWord()
+    if (words.length || reads.length || writes.length) out.push({ words, reads, writes })
+    words = []
+    reads = []
+    writes = []
+  }
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (c === "'") {
+      const j = line.indexOf("'", i + 1)
+      word = (word ?? '') + line.slice(i + 1, j < 0 ? undefined : j)
+      i = j < 0 ? line.length : j
+    } else if (c === '"') {
+      let j = i + 1
+      let v = ''
+      while (j < line.length && line[j] !== '"') {
+        if (line[j] === '\\' && j + 1 < line.length) {
+          v += line[j + 1]
+          j += 2
+        } else v += line[j++]
+      }
+      word = (word ?? '') + v
+      i = j
+    } else if (c === '\\' && i + 1 < line.length) {
+      if (line[i + 1] !== '\n') word = (word ?? '') + line[i + 1]
+      i++
+    } else if (c === '\n') {
+      endCommand()
+      // Skip each pending heredoc's body, up to its delimiter line.
+      for (const delimiter of heredocs.splice(0)) {
+        let j = i + 1
+        while (j < line.length) {
+          const k = line.indexOf('\n', j)
+          const body = line.slice(j, k < 0 ? undefined : k)
+          j = k < 0 ? line.length : k + 1
+          if (body.trim() === delimiter) break
+        }
+        i = j - 1
+      }
+    } else if (/\s/.test(c)) endWord()
+    else if (';|&()`'.includes(c)) endCommand()
+    else if (c === '>' || c === '<') {
+      if (word !== null && /^\d+$/.test(word)) word = null // a file descriptor: `2>`
+      else endWord()
+      if (c === '<' && line[i + 1] === '<') {
+        i++
+        if (line[i + 1] === '<') {
+          i++
+          redirect = 'skip' // a here-string: text, not a file
+        } else {
+          if (line[i + 1] === '-') i++
+          redirect = 'heredoc'
+        }
+        continue
+      }
+      if (line[i + 1] === '>' || line[i + 1] === '|') i++
+      if (line[i + 1] === '&') { // `>&2`, `2>&1`: a descriptor, not a file
+        i++
+        while (/[\d-]/.test(line[i + 1] ?? '')) i++
+        continue
+      }
+      redirect = c === '<' ? 'in' : 'out'
+    } else word = (word ?? '') + c
+  }
+  endCommand()
+  return out
+}
+
+const PREFIXES = ['sudo', 'command', 'env', 'exec', 'time', 'nice', '!', '{', 'if', 'then', 'else', 'elif', 'while', 'until', 'do']
+
+/** The program a simple command runs, past variable assignments, wrappers and shell keywords. */
+function programOf(words: string[]): { program: string; args: string[] } {
+  let i = 0
+  while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) || PREFIXES.includes(words[i]))) i++
+  return { program: basename(words[i] ?? ''), args: words.slice(i + 1) }
+}
+
+const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'nl', 'bat', 'wc', 'sed', 'awk', 'grep', 'egrep', 'rg', 'jq', 'diff', 'strings'])
+/** Their first plain argument is a script or pattern, not a file. */
+const PATTERN_FIRST = new Set(['sed', 'awk', 'grep', 'egrep', 'rg', 'jq'])
+/** Flags whose value is the next word. */
+const VALUE_FLAGS = new Set(['-g', '--glob', '--iglob', '--include', '--exclude', '--exclude-dir', '-t', '--type', '-T', '--type-not', '-A', '-B', '-C', '-m', '--max-count', '-c', '--bytes', '--lines'])
+
+/** The files a simple command reads, as written in it. */
+function readsOf({ words, reads }: ShellCommand): string[] {
+  const { program, args } = programOf(words)
+  const plain: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--') {
+      plain.push(...args.slice(i + 1))
+      break
+    }
+    if (args[i].startsWith('-')) {
+      if (VALUE_FLAGS.has(args[i]) || (args[i] === '-n' && (program === 'head' || program === 'tail'))) i++
+    } else plain.push(args[i])
+  }
+  if (program === 'git') {
+    const [sub, ...rest] = plain
+    // `git show <rev>:<path>`, `git cat-file -p <rev>:<path>`, `git diff <a> <b> -- <path>`
+    if (sub === 'show' || sub === 'cat-file') return [...reads, ...rest.flatMap((a) => /^[^:\s]*:(.+)$/.exec(a)?.[1] ?? [])]
+    const dashes = args.indexOf('--')
+    return [...reads, ...(dashes >= 0 && ['diff', 'log', 'grep'].includes(sub) ? args.slice(dashes + 1) : [])]
+  }
+  if (!READERS.has(program)) return reads
+  return [...reads, ...(PATTERN_FIRST.has(program) ? plain.slice(1) : plain)]
+}
+
+/** The files a simple command writes: its redirects, and `tee`'s files. */
+function writesOf({ words, writes }: ShellCommand): string[] {
+  const { program, args } = programOf(words)
+  return [...writes, ...(program === 'tee' ? args.filter((a) => !a.startsWith('-')) : [])]
+}
+
+/** A shell call's command line: Claude Code's `command`, Codex's `cmd`, or an argument array (`bash -lc <script>` gives the script). */
+function shellLine(input: unknown): string | undefined {
+  const args = input as { cmd?: unknown; command?: unknown } | null
+  if (typeof args?.cmd === 'string') return args.cmd
+  const c = args?.command
+  if (typeof c === 'string') return c
+  if (!Array.isArray(c) || !c.length || !c.every((a) => typeof a === 'string')) return undefined
+  if (/^(ba|z|da)?sh$/.test(basename(c[0])) && /^-\w*c$/.test(c[1] ?? '')) return c.slice(2).join(' ')
+  return c.map((a) => (/[\s'"]/.test(a) ? `'${a.replace(/'/g, `'\\''`)}'` : a)).join(' ')
+}
+
+/** The files an `apply_patch` patch adds, changes or deletes. */
+const patchFiles = (patch: string) => [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim())
+
+// ---- the trace ----
+
+function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, root?: string): ToolCall {
+  const name = e.name ?? ''
+  const input = e.input as Record<string, unknown> | string | undefined
+  const command = shellLine(input)
+  const reads: string[] = []
+  const writes: string[] = []
+  if (command !== undefined) {
+    for (const c of shellCommands(command)) {
+      reads.push(...readsOf(c))
+      writes.push(...writesOf(c))
+    }
+  } else if (typeof input === 'string') writes.push(...patchFiles(input))
+  else if (input && typeof input === 'object') {
+    const path = input.file_path ?? input.notebook_path
+    if (typeof path === 'string' && name === 'Read') reads.push(path)
+    if (typeof path === 'string' && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) writes.push(path)
+    if (name === 'Grep' && typeof input.path === 'string') reads.push(input.path)
+    if (typeof input.input === 'string') writes.push(...patchFiles(input.input))
+  }
+  const local = (p: string) => {
+    const path = root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p
+    return path.replace(/^(\.\/)+/, '')
+  }
+  return {
+    ts: e.ts, log: stream.id, worker: !!stream.subagent, name,
+    ...(command !== undefined && { command }), ...(e.result !== undefined && { result: e.result }),
+    reads: reads.map(local), writes: writes.map(local),
+    spawn: /^(Task|Agent|spawn_agent)$/.test(name),
+  }
+}
+
+/** The review's tool calls, in time order, from the parts of the logs that joined it. */
+export function traceOf(slices: ReviewSlice[], root?: string): Trace {
+  const calls = slices.flatMap(({ stream, events }) =>
+    events.flatMap((e) => (e.kind === 'call' ? [toolCall(e, stream, root)] : [])))
+  return {
+    calls: calls.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)),
+    logs: slices.map(({ stream, events }) => ({ id: stream.id, worker: !!stream.subagent, end: events.reduce((end, e) => (e.ts > end ? e.ts : end), '') })),
+  }
+}
+
+/** A run's trace: the logs `reviewkit usage` attributes to it. `null` when none did. */
+export function readTrace(streams: LogStream[], pr: number, root?: string, run?: Pick<Run, 'id' | 'mode' | 'config' | 'createdAt'>): Trace | null {
+  const review = reviewSlices(streams, pr, run?.createdAt, run)
+  return review ? traceOf(review.slices, root) : null
+}
+
+// ---- the rules ----
+
+const STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z]+)`)
+const STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z]+)`)
+const violation = (rule: Rule, c: ToolCall, detail: string): Violation => ({ rule, ts: c.ts, log: c.log, detail })
+
+/** A path that is a test, or the PR's tests: `tests.diff` anywhere, else a repository-relative path the config classifies as a test. */
+export const testPath = (cfg?: ReviewConfig) => (path: string) =>
+  basename(path) === 'tests.diff' || (!isAbsolute(path) && classifyPath(path, cfg) === 'test')
+
+/** Nothing reads `tests.diff` or a test file before `plan.md` is written (or, failing that, before plan is marked done). */
+export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
+  const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename(p) === 'plan.md') ||
+    (!c.worker && STAGE_STEP.exec(c.command ?? '')?.slice(1, 3).join(' ') === 'done plan'))
+  const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned)
+  return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation('blind-plan', c, `read ${p} before plan.md was written`)))
+}
+
+const SUBAGENT_STAGES = ['explain', 'nearby'] as const
+
+/** The stages whose stage spec, as the coordinator received it, said to run them in a subagent. The spec applies the settings. */
+export function subagentPlan(trace: Trace): (typeof SUBAGENT_STAGES)[number][] {
+  return SUBAGENT_STAGES.filter((stage) => trace.calls.some((c) =>
+    !c.worker && STAGE_SPEC.exec(c.command ?? '')?.[1] === stage && /"mode":\s*"subagent"/.test(c.result ?? '')))
+}
+
+/**
+ * Explain and nearby run in a subagent when their spec says so: a subagent
+ * opens the stage's skill or writes its output, and the coordinator does
+ * neither. The coordinator doesn't read that output before the subagent's
+ * log ends.
+ */
+export function subagentStages(trace: Trace): Violation[] {
+  const out: Violation[] = []
+  for (const stage of subagentPlan(trace)) {
+    const file = OUTPUT[stage]!
+    const skill = `skills/review-${stage}/SKILL.md`
+    const does = (c: ToolCall) => c.reads.some((p) => p.endsWith(skill)) || c.writes.some((p) => basename(p) === file)
+    const spec = trace.calls.find((c) => !c.worker && STAGE_SPEC.exec(c.command ?? '')?.[1] === stage)!
+    const workers = new Set(trace.calls.filter((c) => c.worker && does(c)).map((c) => c.log))
+    if (!workers.size) out.push(violation('subagents', spec, `${stage}'s spec said subagent, but no subagent ran it`))
+    for (const c of trace.calls) if (!c.worker && does(c)) out.push(violation('subagents', c, `the coordinator did ${stage}'s work itself`))
+    const output = (p: string) => basename(p) === file || (stage === 'nearby' && /(^|\/)issues\/[^/]+\.md$/.test(p))
+    for (const log of trace.logs.filter(({ id }) => workers.has(id))) {
+      for (const c of trace.calls) {
+        if (c.worker || c.ts >= log.end) continue
+        for (const p of c.reads.filter(output)) out.push(violation('subagents', c, `the coordinator read ${p} before the ${stage} subagent finished`))
+      }
+    }
+  }
+  return out
+}
+
+/** The same call this many times in a row is polling. */
+const REPEATS = 3
+
+/** The coordinator never sleeps, watches, or repeats a call: it waits for a worker's completion event. Codex's own wait tool is that event. */
+export function noPolling(trace: Trace): Violation[] {
+  const out: Violation[] = []
+  const last = new Map<string, { key: string; times: number }>()
+  for (const c of trace.calls) {
+    if (c.worker) continue
+    const programs = shellCommands(c.command ?? '').map(({ words }) => programOf(words).program)
+    const waits = programs.filter((p) => p === 'sleep' || p === 'watch')
+    if (waits.length) out.push(violation('no-polling', c, `${waits[0]} in the coordinator: ${c.command}`))
+    if (/^wait/.test(c.name)) continue
+    const key = `${c.name}\u0000${c.command ?? JSON.stringify([c.reads, c.writes])}`
+    const seen = last.get(c.log)
+    const times = seen?.key === key ? seen.times + 1 : 1
+    last.set(c.log, { key, times })
+    if (times === REPEATS) out.push(violation('no-polling', c, `the same call ${REPEATS} times in a row: ${c.command ?? `${c.name} ${c.reads.join(' ')}`}`))
+  }
+  return out
+}
+
+/** A subagent never runs `reviewkit stage begin|done|fail`: the coordinator owns the lifecycle. */
+export function workerLifecycle(trace: Trace): Violation[] {
+  return trace.calls.flatMap((c) => {
+    const step = c.worker ? STAGE_STEP.exec(c.command ?? '') : null
+    return step ? [violation('worker-lifecycle', c, `a subagent ran stage ${step[1]} ${step[2]}`)] : []
+  })
+}
+
+/** Every rule, violations in time order. */
+export function checkTrace(trace: Trace, isTest = testPath()): Violation[] {
+  return [...blindPlan(trace, isTest), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)]
+    .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
+}
+
+/** The command, run by cli.ts with its arguments already parsed. */
+export function main({ positionals, values }: Args): void {
+  if (positionals.length !== 1) usageError('usage: reviewkit trace-check <run> [--json]')
+  const { db, run, root } = openRun(positionals[0])
+  db.close()
+  const trace = readTrace(readStreams(root, run), run.pr, root, run)
+  if (!trace) throw new Error(`no session logs found for run ${run.id}. trace-check reads the Claude Code and Codex logs \`reviewkit usage\` reads.`)
+  const violations = checkTrace(trace, testPath(loadConfig(root)))
+  const workers = trace.logs.filter((l) => l.worker).length
+  const subagents = subagentPlan(trace)
+  if (values.json) {
+    console.log(JSON.stringify({ run: run.id, state: run.state, calls: trace.calls.length, logs: { coordinator: trace.logs.length - workers, subagents: workers }, subagentStages: subagents, violations }, null, 2))
+  } else {
+    if (run.state !== 'finished') console.log(`Run ${run.id} is ${run.state}; its logs may be incomplete.`)
+    console.log(`Run ${run.id}: ${trace.calls.length} tool calls in ${trace.logs.length} log${trace.logs.length === 1 ? '' : 's'} (${trace.logs.length - workers} coordinator, ${workers} subagent).`)
+    console.log(`Subagent stages checked: ${subagents.join(', ') || 'none (no stage spec said subagent)'}.`)
+    if (!violations.length) console.log('No violations.')
+    else {
+      console.log(`${violations.length} violation${violations.length === 1 ? '' : 's'}:`)
+      for (const v of violations) console.log(`  ${v.rule}  ${v.ts}  ${v.log}\n    ${v.detail}`)
+    }
+  }
+  if (violations.length) process.exitCode = 1
+}

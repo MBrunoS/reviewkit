@@ -173,6 +173,12 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { line: flag, json: flag, record: flag },
     load: () => import('./usage'),
   },
+  'trace-check': {
+    usage: 'trace-check <run> [--json]',
+    summary: "check a run's session logs against the review's rules: blind plan, subagents, no polling",
+    options: { json: flag },
+    load: () => import('./trace-check'),
+  },
   compare: {
     usage: 'compare <before-run> <after-run> [--rates <file>] [--json]',
     summary: 'compare usage, timing, settings and findings of two completed reviews',
