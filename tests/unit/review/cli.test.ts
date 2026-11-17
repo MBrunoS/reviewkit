@@ -289,6 +289,40 @@ describe('saved review analytics', () => {
     } finally { db.close() }
   })
 
+  it('stores the start-time estimate and shows it against actual usage in usage and compare', () => {
+    taskCommit(12)
+    const setPr = mockPr()
+    const head = taskCommit(14)
+    setPr(head, 'Save the task.')
+    const rates = join(repo, 'rates.json')
+    writeFileSync(rates, JSON.stringify({ currency: 'USD', source: 'Example rates', asOf: '2026-11-13',
+      models: { 'claude-test': { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } } }))
+    expect(invoke(['settings', 'set', '--json'], JSON.stringify({ rates: 'rates.json' })).stderr).toContain('rates must be an absolute path')
+    expect(invoke(['settings', 'set', '--json'], JSON.stringify({ rates })).status).toBe(0)
+    const started = run('run', 'start', '7', '--quick')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toMatch(/Estimated input: ~[\d,]+ tokens \(rough guess: no past review at this level to compare; no per-stage history from Quick full review\(s\) here yet\)/)
+    expect(started.stdout).toContain('API-equivalent estimate unavailable: no per-stage history for setup, plan, explain, audit, report, finish, other.')
+    const { db, repoId } = openState()
+    const review = getRun(db, repoId, '7-1')!
+    try {
+      db.prepare("UPDATE runs SET state = 'finished' WHERE key = ?").run(review.key)
+    } finally { db.close() }
+    mockUsage(review, 'claude-test')
+    const usage = json('usage', review.id, '--record')
+    expect(usage.estimate).toMatchObject({ schema: 1, level: 'quick', basis: 'total', skipped: ['nearby', 'execute', 'handoff'],
+      cost: { currency: 'USD', source: 'Example rates', amount: null } })
+    const table = run('usage', review.id)
+    expect(table.stdout).toMatch(/Estimate at run start \(whole-review model: no per-stage history\): input ~[\d.]+k estimated, 620 used \(0\.00\d+× the estimate\)/)
+    expect(table.stdout).toContain('setup no history, 620 used; plan no history, 0 used')
+    const compared = json('compare', review.id, review.id)
+    expect(compared.before.estimate).toEqual(usage.estimate)
+    expect(run('compare', review.id, review.id).stdout).toContain('Estimate at run start (whole-review model')
+    expect(JSON.parse(run('settings').stdout).rates).toBe(rates)
+    expect(invoke(['settings', 'set', '--json'], '{"rates":null}').status).toBe(0)
+    expect(JSON.parse(run('settings').stdout)).not.toHaveProperty('rates')
+  })
+
   it.each([false, true])('reuses usage recorded during finish after closeout (retry: %s)', (retry) => {
     const review = seed()
     mockUsage(review, 'claude-test')
@@ -986,6 +1020,7 @@ describe('a run, through the CLI', () => {
 
     const { db } = openState()
     db.exec(`
+      DROP TABLE run_estimates;
       DROP TABLE finding_status;
       ALTER TABLE runs DROP COLUMN findings_tracked_at;
       DROP TABLE evidence;

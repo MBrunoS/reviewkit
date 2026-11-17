@@ -37,6 +37,12 @@ For example:
 printf '%s' '{"stages":{"verifyFindings":false}}' | reviewkit settings set --json
 ```
 
+- **Rates:** `rates` is the absolute path of a rates file in the `compare --rates` format ([Compare review runs](review-comparison.md)). When it's set, `run start` adds a labelled API-equivalent amount to its estimate. Set it to `null` to remove it. A rates file that doesn't parse is reported and ignored; the review still starts.
+
+```bash
+printf '%s' '{"rates":"/home/me/reviewkit-rates.json"}' | reviewkit settings set --json
+```
+
 - **What's in force here:** `reviewkit settings` prints what a review in the current repository will run, each optional stage with a reason when it's off. The `review` entry point reads it first.
 
 ### Review retention
