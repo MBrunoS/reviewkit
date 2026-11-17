@@ -973,6 +973,47 @@ describe('a run, through the CLI', () => {
     }
   })
 
+  it('refuses to claim an unowned run through wait while its stage is running', () => {
+    const running = seed()
+    const owner = '37bfc437-c05d-4f2c-9441-91b897c25f24'
+    step('stage', 'begin', running.id, 'plan')
+    const waiting = run('run', 'wait', running.id, '--session', owner, '--reason', 'reviewer')
+    expect(waiting.status).toBe(1)
+    expect(waiting.stderr).toContain('--recover unowned')
+    const status = JSON.parse(run('status', running.id, '--json').stdout).runs[0]
+    expect(status).not.toHaveProperty('coordinatorSession')
+    expect(status.stages).toContainEqual({ stage: 'plan', state: 'running' })
+  })
+
+  it('removes the unactivated workspace and reports cancellation during setup', () => {
+    taskCommit(12)
+    const view = mockPr()
+    view(taskCommit(13), '')
+    const hook = join(repo, 'cancel-after-install.cjs')
+    writeFileSync(hook, `
+const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
+const rename = fs.renameSync
+fs.renameSync = (from, to) => {
+  rename(from, to)
+  if (String(to).endsWith('/pr-7/runs/1')) {
+    const env = { ...process.env }
+    delete env.NODE_OPTIONS
+    execFileSync(process.execPath, [process.argv[1], 'run', 'cancel', '7-1'], { env })
+  }
+}
+require('node:module').syncBuiltinESMExports()
+`)
+    env.NODE_OPTIONS = '--require=' + hook
+    const result = run('run', 'start', '7')
+    delete env.NODE_OPTIONS
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('run 7-1 was cancelled during workspace setup')
+    expect(result.stderr).not.toContain('retry run start')
+    expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '1'))).toBe(false)
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({ disposition: 'cancelled' })
+  })
+
   it('keeps an installed workspace id after the setup process is killed', () => {
     taskCommit(12)
     const view = mockPr()
@@ -991,6 +1032,11 @@ require('node:module').syncBuiltinESMExports()
     expect(run('run', 'start', '7').signal).toBe('SIGKILL')
     delete env.NODE_OPTIONS
     expect(artifact('7-1', 'intent.md')).toContain('Save task')
+    if (process.platform !== 'linux') {
+      const { db } = openState()
+      db.prepare("UPDATE runs SET created_at = '2000-01-01' WHERE id = '7-1'").run()
+      db.close()
+    }
     step('run', 'start', '7')
     expect(artifact('7-2', 'intent.md')).toContain('Save task')
     expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({

@@ -140,7 +140,9 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
     }
   }
   if ('active' in result) {
-    const message = `PR #${pr}: review already in progress in run ${result.active.id}`
+    const { id, state } = result.active
+    const message = state === 'preparing' ? `PR #${pr}: run ${id} is preparing a workspace for this head`
+      : `PR #${pr}: review already in progress in run ${id}`
     if (!selection.watch) throw new Error(message)
     console.error(message)
     return

@@ -431,6 +431,11 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     const reviewDir = join(root, '.review')
     mkdirSync(reviewDir, { recursive: true })
     const staging = mkdtempSync(join(reviewDir, 'prepare-'))
+    let installedDir: string | undefined
+    const discard = (directory: string) => {
+      try { rmSync(directory, { recursive: true, force: true }) }
+      catch (error) { console.warn(`reviewkit: could not remove setup directory ${directory}: ${(error as Error).message}`) }
+    }
     try {
       const { meta, files, cuts } = prepareWorkspace(staging)
       const hashes = hashArtifacts(staging, files)
@@ -441,6 +446,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
           const outDir = join(root, run.workspace)
           mkdirSync(dirname(outDir), { recursive: true })
           renameSync(staging, outDir)
+          installedDir = outDir
           for (const cut of cuts) recordUnchecked(db, run.key, 'plan', cut, 'limit')
           writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
           recordArtifactHashes(db, run, hashes)
@@ -448,8 +454,11 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
           recordArtifacts(db, run, ['meta.json'])
         },
       })
+    } catch (error) {
+      if (installedDir) discard(installedDir)
+      throw error
     } finally {
-      rmSync(staging, { recursive: true, force: true })
+      discard(staging)
     }
   }
 

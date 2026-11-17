@@ -9076,7 +9076,8 @@ var init_repo = __esm({
 
 // scripts/review/state.ts
 import { createHash as createHash4 } from "node:crypto";
-import { existsSync as existsSync6, mkdirSync as mkdirSync3, readFileSync as readFileSync7 } from "node:fs";
+import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
+import { existsSync as existsSync6, mkdirSync as mkdirSync3, readFileSync as readFileSync7, readlinkSync } from "node:fs";
 import { dirname as dirname2, join as join7 } from "node:path";
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
@@ -9209,6 +9210,7 @@ function openDb(path) {
           ALTER TABLE runs ADD COLUMN replaced_by TEXT;
         `);
         if (version < RUN_SETUP_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_pid INTEGER");
+        if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_scope TEXT");
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -9354,9 +9356,10 @@ function resumeHeadlessRun(db, repo, id, session) {
     if (!run2 || run2.mode !== "headless" || run2.state !== "interrupted" && !(run2.state === "active" && leaseExpired(run2))) {
       throw new Refused(`run ${id} has no interrupted headless attempt to resume`);
     }
-    if (prCleanupInProgress(db, repo, run2.pr) || preparingRun(db, repo, run2.pr) || reviewOfHead(db, repo, run2.pr, run2.head)) {
-      throw new Refused(`PR #${run2.pr} is being cleaned up or this head has another active or completed review`);
-    }
+    if (prCleanupInProgress(db, repo, run2.pr)) throw new Refused(`PR #${run2.pr} is being cleaned up; retry after cleanup`);
+    const preparing = preparingRun(db, repo, run2.pr, run2);
+    if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`);
+    if (reviewOfHead(db, repo, run2.pr, run2.head)) throw new Refused(`PR #${run2.pr} already has an active or completed review of this head`);
     if (run2.state === "active") interruptRun(db, run2.key, "interrupted", "Headless coordinator lease expired");
     db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?,
       disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(Date.now() + HEADLESS_LEASE_MS, session, run2.key);
@@ -9389,17 +9392,31 @@ function processAlive(pid) {
     throw error;
   }
 }
-function preparingRun(db, repo, pr) {
-  const pending = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing'").get(repo, pr);
-  if (!pending) return;
-  if (pending.setup_pid && Date.now() - Date.parse(pending.created_at) < SETUP_TIMEOUT_MS && processAlive(pending.setup_pid)) return toRun(pending);
-  abandonRun(db, pending.key, "setup failed", "Workspace installer stopped or its reservation expired");
+function localPidScope() {
+  try {
+    const boot = readFileSync7("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const namespace = readlinkSync("/proc/self/ns/pid");
+    return `${boot}/${namespace}`;
+  } catch {
+    return null;
+  }
+}
+function preparingRun(db, repo, pr, scope) {
+  const rows = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq").all(repo, pr);
+  const local = rows.length ? localPidScope() : null;
+  for (const row of rows) {
+    if (scope && (row.head !== scope.head || row.base !== scope.base && row.mode !== "headless" && scope.mode !== "headless")) continue;
+    const pending = toRun(row);
+    const dead = local !== null && row.setup_scope === local && row.setup_pid !== null && !processAlive(row.setup_pid);
+    if (!setupExpired(pending) && !dead) return pending;
+    abandonRun(db, row.key, "setup failed", dead ? "Workspace installer stopped" : "Workspace reservation expired");
+  }
 }
 function startRun(db, start, opts = {}) {
   const { repo, pr } = start;
   const reservation = transaction(db, () => {
     if (prCleanupInProgress(db, repo, pr)) throw new Refused(`PR #${pr} is being cleaned up; retry run start`);
-    const preparing = preparingRun(db, repo, pr);
+    const preparing = preparingRun(db, repo, pr, start);
     if (preparing) return { active: preparing };
     const expired = db.prepare(
       "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?"
@@ -9432,7 +9449,7 @@ function startRun(db, start, opts = {}) {
     const id = runId(start.pr, seq);
     const createdAt = new Date(Date.now()).toISOString();
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?) RETURNING key"
+      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key"
     ).get(
       repo,
       id,
@@ -9451,34 +9468,41 @@ function startRun(db, start, opts = {}) {
       start.config ? JSON.stringify(start.config) : null,
       start.coordinatorSession ?? null,
       start.waitingFor ?? null,
-      process.pid
+      process.pid,
+      localPidScope()
     );
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now());
     }
-    return { reserved: runByKey(db, key), replacement: replacement2 };
+    return { reserved: runByKey(db, key), replacement: replacement2, replacementStages: replacement2 && stagesOf(db, replacement2.key) };
   });
   if (!("reserved" in reservation)) return reservation;
-  const { reserved, replacement } = reservation;
+  const { reserved, replacement, replacementStages } = reservation;
   try {
     opts.install?.(reserved);
     return transaction(db, () => {
-      if (prCleanupInProgress(db, repo, pr) || preparingRun(db, repo, pr)?.key !== reserved.key) {
+      const pending = runByKey(db, reserved.key);
+      if (pending?.disposition === "cancelled") throw new Refused(`run ${reserved.id} was cancelled during workspace setup`);
+      if (pending?.state !== "preparing" || setupExpired(pending) || prCleanupInProgress(db, repo, pr)) {
         throw new Refused(`workspace reservation for run ${reserved.id} was lost; retry run start`);
       }
       if (replacement) {
         const current = runByKey(db, replacement.key);
-        if (!current || current.state !== replacement.state || current.coordinatorSession !== replacement.coordinatorSession) {
+        if (!current || current.state !== replacement.state || current.coordinatorSession !== replacement.coordinatorSession || current.waitingFor !== replacement.waitingFor || current.replacedBy !== replacement.replacedBy || !isDeepStrictEqual3(stagesOf(db, current.key), replacementStages)) {
           throw new Refused(`replacement target ${replacement.id} changed during setup; check status and retry`);
         }
         if (current.state === "active") abandonRun(db, current.key, "replaced");
         db.prepare("UPDATE runs SET replaced_by = ? WHERE key = ?").run(reserved.id, current.key);
       }
-      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, headless_lease_until = ? WHERE key = ?").run(start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key);
+      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL, headless_lease_until = ? WHERE key = ?").run(start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key);
       return { started: runByKey(db, reserved.key) };
     });
   } catch (error) {
-    abandonRun(db, reserved.key, "setup failed", error.message);
+    try {
+      abandonRun(db, reserved.key, "setup failed", error.message);
+    } catch (cleanupError) {
+      console.warn(`reviewkit: could not record setup failure for run ${reserved.id}: ${cleanupError.message}`);
+    }
     throw error;
   }
 }
@@ -9486,7 +9510,7 @@ function abandonRun(db, run2, disposition, detail) {
   transaction(db, () => {
     const at = now();
     const updated = db.prepare(`UPDATE runs SET state = 'abandoned', finished_at = ?, disposition = ?, disposition_at = ?,
-      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`).run(at, disposition, at, detail ?? null, run2);
+      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL, setup_scope = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`).run(at, disposition, at, detail ?? null, run2);
     if (updated.changes) interruptStages(db, run2, `Run ${disposition}`, at);
   });
 }
@@ -9512,11 +9536,17 @@ function cancelRun(db, key) {
     return runByKey(db, key);
   });
 }
+function hasRunningStage(db, key) {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND state = 'running' LIMIT 1").get(key) !== void 0;
+}
 function waitForReviewer(db, key, session, waitingFor) {
   return transaction(db, () => {
     const run2 = runByKey(db, key);
     if (run2?.state !== "active" || run2.headlessLeaseUntil !== void 0 || run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) {
       throw new Refused("only the current interactive coordinator can mark this run waiting");
+    }
+    if (run2.coordinatorSession === void 0 && hasRunningStage(db, key)) {
+      throw new Refused(`run ${run2.id} has running work; after confirming the workers stopped, use run resume ${run2.id} --recover unowned`);
     }
     db.prepare("UPDATE runs SET waiting_for = ?, coordinator_session = ? WHERE key = ?").run(waitingFor, session, key);
     return runByKey(db, key);
@@ -9531,8 +9561,7 @@ function resumeRun(db, key, session, recover) {
       throw new Refused("the expected previous coordinator does not match; check status before recovering");
     }
     const takingOver = run2.coordinatorSession !== session;
-    const running = stagesOf(db, key).some((stage) => stage.state === "running");
-    if (takingOver && recover === void 0 && (run2.coordinatorSession || running)) {
+    if (takingOver && recover === void 0 && (run2.coordinatorSession || hasRunningStage(db, key))) {
       throw new Refused(`run ${run2.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`);
     }
     if (takingOver && recover !== void 0) interruptStages(db, key, "Coordinator ownership interrupted", now());
@@ -9759,7 +9788,7 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, Refused, leaseExpired, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -9855,7 +9884,8 @@ CREATE TABLE run_sequences (
     RUN_ESTIMATES_SCHEMA_VERSION = 15;
     RUN_OWNERSHIP_SCHEMA_VERSION = 16;
     RUN_SETUP_SCHEMA_VERSION = 17;
-    SCHEMA_VERSION = RUN_SETUP_SCHEMA_VERSION;
+    SETUP_SCOPE_SCHEMA_VERSION = 18;
+    SCHEMA_VERSION = SETUP_SCOPE_SCHEMA_VERSION;
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
@@ -9889,6 +9919,7 @@ CREATE TABLE run_sequences (
     HEADLESS_LEASE_MS = 12e4;
     HEADLESS_HEARTBEAT_MS = 2e4;
     SETUP_TIMEOUT_MS = 12e4;
+    setupExpired = ({ createdAt }) => Date.now() - Date.parse(createdAt) >= SETUP_TIMEOUT_MS;
     Refused = class extends Error {
     };
     leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
@@ -10022,10 +10053,16 @@ function removePr(root, n, log = console.log, { history = false, protectActive =
   const { db, repo } = openRepoDb(root);
   let unfiled;
   try {
-    if (!claimPrCleanup(db, repo, n, protectActive)) return false;
+    if (!claimPrCleanup(db, repo, n, protectActive)) {
+      if (!protectActive) log(`pr-${n}: cleanup deferred while workspace setup or another cleanup is in progress`);
+      return false;
+    }
     try {
       const local = localPrs(root, history);
-      if (!local.all.includes(n)) return false;
+      if (!local.all.includes(n)) {
+        if (!protectActive) log(`pr-${n}: nothing to remove`);
+        return false;
+      }
       unfiled = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)));
       if (local.refs.includes(n)) deleteRef(root, n);
       stopApp(root, n, log);
@@ -10167,7 +10204,7 @@ function main5({ positionals, values: values2 }) {
   const targets = selectPrs(local, { explicit, all, open });
   for (const n of targets) {
     if (dryRun) console.log(local.includes(n) ? `would remove pr-${n}${history ? " including finished reviews" : ""}` : `pr-${n}: nothing to remove`);
-    else if (!removePr(root, n, console.log, { history })) console.log(`pr-${n}: nothing to remove`);
+    else removePr(root, n, console.log, { history });
   }
   if (!targets.length) console.log(local.length ? "nothing to remove: every reviewed PR is still open" : "nothing to remove");
 }
@@ -11101,7 +11138,7 @@ __export(compare_exports, {
   predatesFinish: () => predatesFinish,
   reviewTiming: () => reviewTiming
 });
-import { isDeepStrictEqual as isDeepStrictEqual3, stripVTControlCharacters } from "node:util";
+import { isDeepStrictEqual as isDeepStrictEqual4, stripVTControlCharacters } from "node:util";
 function reviewTiming(stages) {
   const missing = [];
   const spans = /* @__PURE__ */ new Map();
@@ -11148,7 +11185,7 @@ function compareFindings(before, after) {
     matched: matched.map(({ before: previous, after: current }) => {
       const { findingId: _before, ...previousFields } = previous;
       const { findingId: _after, ...currentFields } = current;
-      return { before: previous, after: current, changed: !isDeepStrictEqual3(previousFields, currentFields) };
+      return { before: previous, after: current, changed: !isDeepStrictEqual4(previousFields, currentFields) };
     })
   };
 }
@@ -11184,7 +11221,7 @@ function describeRun({ run: run2, review, stages, usage: stored, estimate }, rat
 }
 function differences(before, after) {
   const fields = ["pr", "base", "mergeBase", "head", "scope", "incremental", "previous", "level", "mode", "phase", "version"];
-  const warnings = fields.filter((key) => !isDeepStrictEqual3(before[key], after[key])).map((key) => `Different ${key}.`);
+  const warnings = fields.filter((key) => !isDeepStrictEqual4(before[key], after[key])).map((key) => `Different ${key}.`);
   if (!before.config || !after.config) warnings.push("Run settings or version may be unavailable.");
   else {
     const { host, subagents, stages, models, diffBytes } = before.config;
@@ -11192,15 +11229,15 @@ function differences(before, after) {
     if (host === null || next2.host === null) warnings.push("Host unavailable for at least one run.");
     if (host && next2.host && host !== next2.host) warnings.push("Different hosts.");
     if (diffBytes !== next2.diffBytes) warnings.push("Different diff sizes.");
-    if (subagents !== next2.subagents || !isDeepStrictEqual3(stages, next2.stages) || host && next2.host && !isDeepStrictEqual3(models[host], next2.models[next2.host])) {
+    if (subagents !== next2.subagents || !isDeepStrictEqual4(stages, next2.stages) || host && next2.host && !isDeepStrictEqual4(models[host], next2.models[next2.host])) {
       warnings.push("Different settings or configured models.");
     }
-    if (!isDeepStrictEqual3(before.config.budget ?? null, next2.budget ?? null)) warnings.push("Different review budgets or investigation limits.");
-    if (!isDeepStrictEqual3(before.config.exclude?.patterns ?? [], next2.exclude?.patterns ?? [])) warnings.push("Different exclude patterns.");
+    if (!isDeepStrictEqual4(before.config.budget ?? null, next2.budget ?? null)) warnings.push("Different review budgets or investigation limits.");
+    if (!isDeepStrictEqual4(before.config.exclude?.patterns ?? [], next2.exclude?.patterns ?? [])) warnings.push("Different exclude patterns.");
   }
-  if (!isDeepStrictEqual3(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
+  if (!isDeepStrictEqual4(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
   const loggedModels = (run2) => [...new Set(run2.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort();
-  if (!isDeepStrictEqual3(loggedModels(before), loggedModels(after))) warnings.push("Different models in collected usage.");
+  if (!isDeepStrictEqual4(loggedModels(before), loggedModels(after))) warnings.push("Different models in collected usage.");
   return warnings;
 }
 function main7({ positionals, values: values2 }) {
@@ -13612,6 +13649,14 @@ ${issue.body || "_(no body)_"}`
     const reviewDir = join14(root, ".review");
     mkdirSync5(reviewDir, { recursive: true });
     const staging = mkdtempSync2(join14(reviewDir, "prepare-"));
+    let installedDir;
+    const discard = (directory) => {
+      try {
+        rmSync4(directory, { recursive: true, force: true });
+      } catch (error) {
+        console.warn(`reviewkit: could not remove setup directory ${directory}: ${error.message}`);
+      }
+    };
     try {
       const { meta, files, cuts } = prepareWorkspace(staging);
       const hashes = hashArtifacts(staging, files);
@@ -13623,6 +13668,7 @@ ${issue.body || "_(no body)_"}`
           const outDir = join14(root, run3.workspace);
           mkdirSync5(dirname6(outDir), { recursive: true });
           renameSync3(staging, outDir);
+          installedDir = outDir;
           for (const cut of cuts) recordUnchecked(db, run3.key, "plan", cut, "limit");
           writeFileSync4(join14(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
           recordArtifactHashes(db, run3, hashes);
@@ -13630,8 +13676,11 @@ ${issue.body || "_(no body)_"}`
           recordArtifacts(db, run3, ["meta.json"]);
         }
       });
+    } catch (error) {
+      if (installedDir) discard(installedDir);
+      throw error;
     } finally {
-      rmSync4(staging, { recursive: true, force: true });
+      discard(staging);
     }
   };
   function prepareWorkspace(outDir) {
@@ -14045,7 +14094,8 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
     }
   }
   if ("active" in result) {
-    const message = `PR #${pr}: review already in progress in run ${result.active.id}`;
+    const { id, state } = result.active;
+    const message = state === "preparing" ? `PR #${pr}: run ${id} is preparing a workspace for this head` : `PR #${pr}: review already in progress in run ${id}`;
     if (!selection.watch) throw new Error(message);
     console.error(message);
     return;
@@ -14376,7 +14426,7 @@ __export(stage_exports, {
 });
 import { existsSync as existsSync14, readFileSync as readFileSync16, statSync as statSync5 } from "node:fs";
 import { join as join17 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
+import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function refuse(why) {
   console.error(`reviewkit stage refused: ${why}`);
   process.exit(1);
@@ -14441,7 +14491,7 @@ function main14({ positionals, values: values2 }) {
             if (stage === "finish") {
               const saved = reviewRecordOf(db, current.key);
               const review = JSON.parse(readFileSync16(join17(ws, "review.json"), "utf8"));
-              if (!saved || !("prose" in saved) || !isDeepStrictEqual4(saved.review, review) || renderRecord(saved) !== readFileSync16(join17(ws, "report.md"), "utf8")) {
+              if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync16(join17(ws, "report.md"), "utf8")) {
                 throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
               }
               recordLifecycle(db, current);
@@ -15030,7 +15080,7 @@ __export(revert_check_exports, {
   main: () => main15
 });
 import { execFileSync as execFileSync10, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync15, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync17, readlinkSync, realpathSync as realpathSync5, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync15, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync17, readlinkSync as readlinkSync2, realpathSync as realpathSync5, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join18 } from "node:path";
 function main15({ positionals, values: values2 }) {
@@ -15200,7 +15250,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
         ids[p] = null;
         continue;
       }
-      if (stat.isSymbolicLink()) ids[p] = hashObject(["--stdin"], readlinkSync(full, { encoding: "buffer" }));
+      if (stat.isSymbolicLink()) ids[p] = hashObject(["--stdin"], readlinkSync2(full, { encoding: "buffer" }));
       else if (stat.isFile()) files.push(p);
       else ids[p] = `unhashable: ${stat.isDirectory() ? "a directory" : "not a file"}`;
     }

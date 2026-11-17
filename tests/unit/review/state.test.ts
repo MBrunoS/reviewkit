@@ -169,11 +169,50 @@ describe('runs', () => {
           expect(getRun(other, repo, run.id)?.state).toBe('preparing')
           expect(claimPrCleanup(other, repo, run.pr, false)).toBe(false)
           expect(startRun(other, start())).toMatchObject({ active: { id: run.id, state: 'preparing' } })
+          expect(started(startRun(other, start({ head: 'another-head' }))).state).toBe('active')
           expect(started(startRun(other, start({ pr: 7 }))).state).toBe('active')
         },
       }))
       expect(installed.state).toBe('active')
     } finally { other.close() }
+  })
+
+  it('protects a replacement target whose stages advance while its successor is installing', () => {
+    const first = started(startRun(db, start()))
+    expect(() => startRun(db, start(), {
+      replace: true,
+      install() { stageStep(db, first.key, 'begin', 'plan') },
+    })).toThrow(/replacement target .* changed during setup/)
+    expect(getRun(db, repo, first.id)).toMatchObject({ state: 'active' })
+    expect(stagesOf(db, first.key)[0]).toMatchObject({ stage: 'plan', state: 'running' })
+  })
+
+  it('uses the deadline for an installer in a different PID namespace', () => {
+    const install = (run: ReturnType<typeof started>) => {
+      db.prepare("UPDATE runs SET setup_pid = 2147483647, setup_scope = 'foreign-namespace' WHERE key = ?").run(run.key)
+      expect(startRun(db, start())).toMatchObject({ active: { id: run.id, state: 'preparing' } })
+      db.prepare('UPDATE runs SET created_at = ? WHERE key = ?').run(new Date(Date.now() - 120_001).toISOString(), run.key)
+      expect(started(startRun(db, start())).id).toBe('42-2')
+    }
+    expect(() => startRun(db, start(), { install })).toThrow(/workspace reservation .* was lost/)
+    expect(getRun(db, repo, '42-1')).toMatchObject({ state: 'abandoned', disposition: 'setup failed' })
+    expect(getRun(db, repo, '42-2')).toMatchObject({ state: 'active' })
+  })
+
+  it('keeps the installer error when recording the failure also fails', () => {
+    const failure = new Error('original installation error')
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(() => startRun(db, start(), {
+        install() {
+          vi.spyOn(db, 'exec').mockImplementationOnce(() => { throw new Error('database is busy') })
+          throw failure
+        },
+      })).toThrow(failure)
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('database is busy'))
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 
   it('starts a new run of the same head once the earlier one finished', () => {
@@ -429,7 +468,7 @@ describe('schema', () => {
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(17)
+    expect(SCHEMA_VERSION).toBe(18)
     expect(getRun(db, repo, run.id)?.key).toBe(run.key)
     expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
     expect(db.prepare('SELECT COUNT(*) AS n FROM finding_status').get()).toEqual({ n: 0 })
