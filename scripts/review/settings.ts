@@ -16,7 +16,7 @@
  */
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
@@ -62,6 +62,11 @@ export interface UserSettings {
   models: Models
   /** Allow model-specific subagents for explain, nearby and finding verification. */
   subagents: boolean
+  /**
+   * Absolute path of a rates file (the `compare --rates` format). Set, `run start`
+   * adds a labelled API-equivalent amount to its estimate. Unset: tokens only.
+   */
+  rates?: string
   stages: {
     nearby: boolean
     verifyFindings: boolean
@@ -98,7 +103,7 @@ export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(confi
 export type SettingsPatch = {
   retention?: { [Key in keyof Retention]: number | null }
   budget?: { tokens?: Partial<Record<BudgetLevel, number | null>>; limits?: Partial<InvestigationLimits>; headless?: Budget['headless'] }
-  subagents?: boolean; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
+  subagents?: boolean; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -109,6 +114,9 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
   const settings = structuredClone(DEFAULT_SETTINGS)
   if (typeof partial.subagents === 'boolean') settings.subagents = partial.subagents
   else if (strict && partial.subagents !== undefined) throw new Error('subagents must be a boolean')
+
+  if (typeof partial.rates === 'string' && isAbsolute(partial.rates)) settings.rates = partial.rates
+  else if (strict && partial.rates !== undefined && partial.rates !== null) throw new Error('rates must be an absolute path to a rates file, or null')
 
   if (isObject(partial.retention)) {
     for (const [key, value] of Object.entries(partial.retention)) {
@@ -285,6 +293,6 @@ export function main({ positionals, values }: Args): void {
     root = undefined
   }
   const settings = loadSettings()
-  console.log(JSON.stringify({ settingsFile: settingsPath(), models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2))
+  console.log(JSON.stringify({ settingsFile: settingsPath(), ...(settings.rates && { rates: settings.rates }), models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2))
 }
 

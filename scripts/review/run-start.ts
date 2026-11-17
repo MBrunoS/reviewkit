@@ -41,14 +41,16 @@ import {
 } from './paths'
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
-import { chooseDepth, estimateInput, inlineExplanation, riskPathRules, TOKEN_NOTE } from './depth'
+import { chooseDepth, inlineExplanation, riskPathRules, TOKEN_NOTE } from './depth'
+import { describeEstimate, estimateReview } from './estimate'
+import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
 import { plannedSkips } from './runs'
 import { repoRoot } from './run-context'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings, type Host } from './settings'
-import { abandonRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
+import { abandonRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
@@ -248,8 +250,6 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
   const history = usageHistory(db, repo)
   const explainInline = inlineExplanation(depth.level, diffBytes)
-  const estimate = estimateInput(depth.level, diffBytes, history)
-  const quickEstimate = estimateInput('quick', diffBytes, history)
 
   const fetchIssue = (ref: string): { number: number; title: string; body: string } | null => {
     try {
@@ -299,6 +299,24 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     skip.execute = 'headless review does not run PR code'
     skip.handoff = 'headless Phase A'
   }
+  // The money estimate needs explicit rates. A broken rates file costs the
+  // estimate, not the review.
+  let rates: Rates | undefined
+  if (settings.rates) {
+    try {
+      rates = ratesFrom(settings.rates)
+    } catch (error) {
+      console.warn(`warning: rates file ${settings.rates} not used: ${(error as Error).message}`)
+    }
+  }
+  const stageSamples = stageHistory(db, repo)
+  const estimateFor = (level: typeof depth.level, skips: Partial<Record<string, string>>) => estimateReview({
+    level, incremental, diffBytes, skip: skips, history, stageHistory: stageSamples, rates,
+    explainInline: !settings.subagents || inlineExplanation(level, diffBytes),
+  })
+  const estimate = estimateFor(depth.level, skip)
+  const quickEstimate = depth.level === 'quick' ? estimate
+    : estimateFor('quick', { ...plannedSkips('quick', effectiveStages(settings, projectRunsApp(root))), ...skip })
 
   const start: StartRun = {
     repo, pr: Number(pr), root, base, mergeBase, head, level: depth.level, incremental,
@@ -334,6 +352,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         const { meta, files } = prepared ?? prepareWorkspace(outDir)
         writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
         if (hashes) recordArtifactHashes(db, run, hashes)
+        saveRunEstimate(db, run.key, estimate)
         recordArtifacts(db, run, hashes ? ['meta.json'] : [...files, 'meta.json'])
       } catch (error) {
         abandonRun(db, run.key)
@@ -506,7 +525,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
       `  Review level: ${depth.level} (${depth.reason})\n` +
       `  Explanation: ${explainInline ? 'inline' : 'eligible for a background explainer'}\n` +
-      `  Estimated input: ~${estimate.inputTokens.toLocaleString('en-US')} tokens${estimate.usual ? `, ${estimate.usual}` : ''} (${estimate.samples ? `${estimate.samples === 1 ? 'provisional, ' : ''}from ${estimate.samples} past review(s) at this level` : 'rough guess: no past review at this level to compare'})\n` +
+      describeEstimate(estimate).map((line) => `  ${line}\n`).join('') +
       (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
       `  ${TOKEN_NOTE}\n` +
       (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +

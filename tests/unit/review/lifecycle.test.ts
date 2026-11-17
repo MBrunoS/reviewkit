@@ -139,7 +139,7 @@ describe('upgrading to finding statuses', () => {
     const saved = addFinding(db, repo, first.id, input())
     reportDone(first)
     finish(first, false)
-    db.exec('DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; PRAGMA user_version = 13;')
+    db.exec('DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; PRAGMA user_version = 13;')
     db.close()
     db = openDb(path)
     const old = getRun(db, repo, first.id)!

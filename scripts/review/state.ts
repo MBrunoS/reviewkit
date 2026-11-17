@@ -19,7 +19,8 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { reviewProblems, type Review } from './check-review'
-import type { UsageSample } from './depth'
+import { inlineExplanation, type ReviewLevel, type UsageSample } from './depth'
+import type { ReviewEstimate, StageSample } from './estimate'
 import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
 import type { Host, UserSettings } from './settings'
@@ -128,7 +129,9 @@ const REVIEW_RECORDS_SCHEMA_VERSION = 10
 const PR_CLEANUP_SCHEMA_VERSION = 11
 const USAGE_COLLECTIONS_SCHEMA_VERSION = 12
 const EVIDENCE_SCHEMA_VERSION = 13
-export const SCHEMA_VERSION = 14
+const FINDING_STATUS_SCHEMA_VERSION = 14
+const RUN_ESTIMATES_SCHEMA_VERSION = 15
+export const SCHEMA_VERSION = 15
 
 export interface RunConfig {
   schema: 1
@@ -268,7 +271,7 @@ export function openDb(path: string): Db {
           );
         `)
         // Existing runs keep a null findings_tracked_at: their findings' status is unknown, not new.
-        db.exec(`
+        if (version < FINDING_STATUS_SCHEMA_VERSION) db.exec(`
           ALTER TABLE runs ADD COLUMN findings_tracked_at TEXT;
           CREATE TABLE finding_status (
             id INTEGER PRIMARY KEY,
@@ -290,8 +293,14 @@ export function openDb(path: string): Db {
             CHECK ((kind = 'lifecycle') = (status IN ('new', 'still there', 'resolved')))
           );
           CREATE INDEX finding_status_run ON finding_status (run, kind);
-          PRAGMA user_version = ${SCHEMA_VERSION};
         `)
+        if (version < RUN_ESTIMATES_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE run_estimates (
+            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+            record TEXT NOT NULL
+          );
+        `)
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
   } catch (error) {
@@ -723,6 +732,49 @@ export function usageHistory(db: Db, repo: number, except?: number): UsageSample
     )
     .all(repo, except ?? null) as unknown as { level: UsageSample['level']; diff_bytes: number; input_tokens: number }[]
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }))
+}
+
+/**
+ * Per-stage history for estimates: for each PR, its newest finished full run
+ * and its newest finished incremental run with a usable usage record and a
+ * settings snapshot. Records collected before closeout are left out.
+ */
+export function stageHistory(db: Db, repo: number): StageSample[] {
+  const rows = db.prepare(
+    `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
+     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL ORDER BY r.pr, r.seq DESC`,
+  ).all(repo) as unknown as { key: number; pr: number; level: string; incremental: number; config_json: string; record: string }[]
+  const seen = new Set<string>()
+  const samples: StageSample[] = []
+  const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'")
+  for (const row of rows) {
+    const record = JSON.parse(row.record) as UsageCollection
+    const config = JSON.parse(row.config_json) as RunConfig
+    const kind = `${row.pr}:${row.incremental}`
+    if (seen.has(kind) || record.schema !== 1 || !record.summary?.rows.length || record.phase === 'draft' ||
+        !['quick', 'standard', 'deep'].includes(row.level) || !Number.isFinite(config.diffBytes)) continue
+    seen.add(kind)
+    const level = row.level as ReviewLevel
+    samples.push({
+      pr: row.pr, level, incremental: row.incremental === 1, diffBytes: config.diffBytes,
+      explainInline: !config.subagents || inlineExplanation(level, config.diffBytes),
+      done: (done.all(row.key) as { stage: string }[]).map(({ stage }) => stage),
+      rows: record.summary.rows,
+    })
+  }
+  return samples
+}
+
+/** The estimate `run start` made for a run, if it made one. */
+export function runEstimateOf(db: Db, run: number): ReviewEstimate | undefined {
+  const row = db.prepare('SELECT record FROM run_estimates WHERE run = ?').get(run) as { record: string } | undefined
+  const record = row && JSON.parse(row.record) as ReviewEstimate
+  return record?.schema === 1 ? record : undefined
+}
+
+export function saveRunEstimate(db: Db, run: number, estimate: ReviewEstimate): void {
+  db.prepare('INSERT INTO run_estimates (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record')
+    .run(run, JSON.stringify(estimate))
 }
 
 /** Finished reviews in this repository, newest first. */
