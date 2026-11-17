@@ -242,6 +242,24 @@ export function runStatus(db: Db, run: Run) {
   return { run: run.id, tracked, findings, resolved }
 }
 
+/**
+ * Each finding's lifecycle track in a finished run, and the findings the run
+ * resolved. A track is the ID the finding had in the first run of the PR that
+ * raised it, so it links one finding across runs. Empty for a run that
+ * predates statuses.
+ */
+export function runTracks(db: Db, run: Run): { tracks: Map<string, string>; resolved: { findingId: string; track: string; rule: string }[] } {
+  const rows = db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id")
+    .all(run.key) as unknown as Pick<StatusRow, 'finding_id' | 'status' | 'track' | 'rule'>[]
+  const tracks = new Map<string, string>()
+  const resolved: { findingId: string; track: string; rule: string }[] = []
+  for (const row of rows) {
+    if (row.status === 'resolved') resolved.push({ findingId: row.finding_id, track: row.track!, rule: row.rule })
+    else tracks.set(row.finding_id, row.track!)
+  }
+  return { tracks, resolved }
+}
+
 type Counts = { findings: number; filed: number; dismissed: number; resolved: number; unknown: number }
 const zero = (): Counts => ({ findings: 0, filed: 0, dismissed: 0, resolved: 0, unknown: 0 })
 
