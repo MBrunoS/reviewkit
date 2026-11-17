@@ -15,7 +15,9 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 
 | Tests | Cover |
 | --- | --- |
-| `tests/unit/review/paths.test.ts` | Path kinds with no config and with a sample monorepo's config, the vitest config lookup, mobile platforms |
+| `tests/unit/review/paths.test.ts` | Path kinds with no config and with a sample monorepo's config, mobile platforms |
+| `tests/unit/review/runners.test.ts` | The revert check's runner detection, commands, and each result parser on recorded reporter output in `tests/fixtures/runners/` |
+| `tests/unit/review/revert-check.test.ts` | The revert check end to end, through the bundle, on throwaway repositories: node:test always, bun test where bun is installed, and jest, vitest, mocha and a JUnit command with `REVIEWKIT_E2E_INSTALL=1`, since they install from the npm registry |
 | `tests/unit/review/signals.test.ts` | Diff parsing, env vars across languages, changed symbols, removed behaviour, signal rules |
 | `tests/unit/review/check-report.test.ts` | The report validator, including a report from a project without a runnable app, and the hand-off |
 | `tests/unit/review/check-config.test.ts` | Config validation and classification warnings |
@@ -28,7 +30,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/state.test.ts` | The database: runs and their numbering, joining an active run, replacing one, two connections and three racing processes on one file, usage history, deletion |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
-The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and vitest config overrides.
+The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and revert check runner overrides.
 
 **Never test against the real home folder, or this checkout's `.git`.** Tests that touch the state database set `REVIEWKIT_STATE_DB` to a temp file, and run in temp repositories. Anything that installs points every target at a temp folder, through the variables in `architecture.md`, "Installer". A test command once pointed the installer at the real folders instead.
 
@@ -78,7 +80,7 @@ These docs follow the same rules throughout:
 ## Not covered yet
 
 - **JavaScript and TypeScript repositories only.** Nothing outside them has been tried. The path rules already recognise test files in other languages (`paths.ts`), but the revert check can't run their tests.
-- **The revert check runs vitest only.** Other runners get "not applicable", and the auditor reasons about those tests by hand (`revert-check.md`).
+- **The revert check runs JS/TS runners only:** vitest, jest, node:test, mocha, bun test, and JUnit commands. Tests in other languages are listed as not revert-checked, and the auditor reasons about them by hand (`revert-check.md`).
 - **Execute and the hand-off** follow each project's `## Running the app` notes (`running-the-app.md`); they haven't been run end to end in this form yet.
 - **The installer's prompts** have only been exercised through `--yes` and `--dry-run`, not interactively.
 - **`review init`** has been followed by hand on one repository. It hasn't been run as a skill yet.

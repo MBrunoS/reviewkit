@@ -6,11 +6,9 @@ import {
   hasMobileSection,
   isExcluded,
   referencedIssueNumbers,
-  isVitestFile,
   mobilePlatformsRequired,
   platformsTicked,
   trivialClaimConflicts,
-  vitestConfigFor,
 } from '../../../scripts/review/paths'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -42,27 +40,6 @@ describe('classifyPath', () => {
     ['scripts/seed-roles.sql', 'source'],
   ])('%s -> %s', (path, kind) => {
     expect(classifyPath(path, PP)).toBe(kind)
-  })
-})
-
-describe('isVitestFile / vitestConfigFor', () => {
-  it('runs package and unit tests in-process', () => {
-    expect(isVitestFile('packages/shared/tests/utils/plain-date.test.ts')).toBe(true)
-  })
-
-  it('treats fixtures and helpers as non-runnable', () => {
-    expect(isVitestFile('tests/integration/test-fixtures/order.ts')).toBe(false)
-  })
-
-  it('never runs e2e specs', () => {
-    expect(isVitestFile('e2e/specs/orders/create.spec.ts')).toBe(false)
-  })
-
-  it('routes merge-queue script tests to their own config', () => {
-    // packages/client has its own vite.config.ts; the project runs every test with the root config.
-    const exists = (p: string) => p === 'vitest.config.ts' || p === 'packages/client/vite.config.ts'
-    expect(vitestConfigFor('.github/scripts/__tests__/stack.test.mjs', exists, PP)).toBe('vitest.scripts.config.ts')
-    expect(vitestConfigFor('packages/client/tests/lib/x.test.ts', exists, PP)).toBe('vitest.config.ts')
   })
 })
 
@@ -167,14 +144,6 @@ describe('with no project config', () => {
     ['src/server.ts', 'source'],
   ])('%s -> %s', (path, kind) => {
     expect(classifyPath(path, DEFAULT_CONFIG)).toBe(kind)
-  })
-
-  it('finds the nearest vitest config, then vite config, else none', () => {
-    const files = new Set(['packages/api/vitest.config.mts', 'vite.config.ts'])
-    const exists = (p: string) => files.has(p)
-    expect(vitestConfigFor('packages/api/src/a.test.ts', exists)).toBe('packages/api/vitest.config.mts')
-    expect(vitestConfigFor('packages/web/src/a.test.ts', exists)).toBe('vite.config.ts')
-    expect(vitestConfigFor('src/a.test.ts', () => false)).toBeNull()
   })
 
   it('has no mobile or trivial-conflict rules', () => {

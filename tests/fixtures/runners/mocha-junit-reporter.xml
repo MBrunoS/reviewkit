@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="Mocha Tests" time="0.004" tests="5" failures="2" skipped="2">
+  <testsuite name="Root Suite" timestamp="2026-11-17T09:35:34" tests="0" time="0.000" failures="0">
+  </testsuite>
+  <testsuite name="sum" timestamp="2026-11-17T09:35:34" tests="4" file="/ROOT/sum.test.js" time="0.000" failures="1">
+    <testcase name="sum adds" time="0.000" classname="adds">
+    </testcase>
+    <testcase name="sum fails" time="0.000" classname="fails">
+      <failure message="2 == 3" type="AssertionError"><![CDATA[AssertionError [ERR_ASSERTION]: 2 == 3
+    at Context.<anonymous> (sum.test.js:8:23)
+    at process.processImmediate (node:internal/timers:484:21)
+
+      + expected - actual
+
+      -2
+      +3
+      ]]></failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="nested" timestamp="2026-11-17T09:35:34" tests="1" file="/ROOT/sum.test.js" time="0.000" failures="1">
+    <testcase name="sum nested crashes" time="0.000" classname="crashes">
+      <failure message="sum.nope is not a function" type="TypeError"><![CDATA[TypeError: sum.nope is not a function
+    at Context.<anonymous> (sum.test.js:12:11)
+    at process.processImmediate (node:internal/timers:484:21)]]></failure>
+    </testcase>
+  </testsuite>
+</testsuites>

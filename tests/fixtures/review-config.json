@@ -28,9 +28,10 @@
   ],
   "mobileRoot": "packages/mobile/",
   "revert": {
-    "vitestConfigs": [
-      { "match": "^\\.github/scripts/", "config": "vitest.scripts.config.ts" },
-      { "match": ".", "config": "vitest.config.ts" }
+    "runners": [
+      { "match": "^\\.github/scripts/", "runner": "vitest", "config": "vitest.scripts.config.ts" },
+      { "match": "^packages/legacy/", "command": "pnpm exec mocha {files} --reporter mocha-junit-reporter --reporter-options mochaFile={report}", "format": "junit" },
+      { "match": ".", "runner": "vitest", "config": "vitest.config.ts" }
     ]
   }
 }

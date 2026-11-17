@@ -104,36 +104,6 @@ export function isExcluded(path: string, patterns: string[], cfg: ReviewConfig =
   return patterns.length > 0 && classifyPath(path, cfg) !== 'generated' && patterns.some((pattern) => matchesPath(path, pattern))
 }
 
-/** Is this a test file vitest can run (not a helper, fixture or e2e flow)? */
-export function isVitestFile(path: string): boolean {
-  return /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) && !/(^|\/)e2e\//.test(path)
-}
-
-const VITEST_CONFIG_NAMES = ['vitest.config.ts', 'vitest.config.mts', 'vitest.config.js', 'vitest.config.mjs', 'vitest.config.cts', 'vitest.config.cjs']
-const VITE_CONFIG_NAMES = ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs']
-
-/**
- * Which vitest config a runnable test belongs to, relative to the repo root:
- * the project's override when one matches, else the nearest `vitest.config.*`
- * (then `vite.config.*`) walking up from the test file. `null` when there is
- * none: vitest's own defaults apply. `exists` checks a repo-relative path.
- */
-export function vitestConfigFor(path: string, exists: (p: string) => boolean, cfg: ReviewConfig = DEFAULT_CONFIG): string | null {
-  const override = cfg.revert.vitestConfigs.find((v) => new RegExp(v.match).test(path))
-  if (override) return override.config
-  const parts = path.split('/').slice(0, -1)
-  for (const names of [VITEST_CONFIG_NAMES, VITE_CONFIG_NAMES]) {
-    for (let i = parts.length; i >= 0; i--) {
-      const dir = parts.slice(0, i).join('/')
-      for (const n of names) {
-        const candidate = dir ? `${dir}/${n}` : n
-        if (exists(candidate)) return candidate
-      }
-    }
-  }
-  return null
-}
-
 export type MobilePlatforms = 'none' | 'either' | 'ios' | 'android' | 'both'
 
 /**
