@@ -1,12 +1,12 @@
-import { readFileSync } from 'node:fs'
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util'
 import { usageError, type Args } from './args'
 import type { Review } from './check-review'
+import type { ReviewEstimate } from './estimate'
+import { estimateCost, ratesFrom, type Rates } from './rates'
 import { repoRoot } from './run-context'
 import { parseRunId, type StageRow } from './runs'
-import { getRun, openRepoDb, reviewRecordOf, stagesOf, usageCollectionOf, type Db, type Run } from './state'
-import { collectUsage, formatTable, recordCollection, type Tokens, type UsageCollection, type UsageSummary } from './usage'
-import { knownModel } from './verification'
+import { getRun, openRepoDb, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Run } from './state'
+import { collectUsage, estimateAgainstActual, formatTable, recordCollection, type UsageCollection } from './usage'
 
 type TimedStage = Pick<StageRow, 'state'> & { stage: string; startedAt: string | null; endedAt: string | null }
 
@@ -92,37 +92,6 @@ export function compareFindings<T extends ComparableFinding>(before: T[], after:
   return { added: [...remaining], removed, matched }
 }
 
-type Rates = { currency: string; source: string; asOf: string; models: Record<string, Tokens> }
-const tokenKinds = ['input', 'cacheWrite', 'cacheRead', 'output'] as const
-
-function ratesFrom(path: string): Rates {
-  const data = JSON.parse(readFileSync(path, 'utf8')) as Partial<Rates> | null
-  const date = data?.asOf && Date.parse(data.asOf)
-  if (!data || typeof data.currency !== 'string' || !/^[A-Z]{3}$/.test(data.currency) ||
-      typeof data.source !== 'string' || !data.source.trim() || typeof data.asOf !== 'string' ||
-      typeof date !== 'number' || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf ||
-      !data.models || typeof data.models !== 'object' || Array.isArray(data.models) ||
-      !Object.entries(data.models).length || Object.values(data.models).some((rates) =>
-        !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
-    throw new Error('rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category')
-  }
-  return data as Rates
-}
-
-export function estimateCost(summary: UsageSummary | null, rates: Rates) {
-  if (!summary?.rows.length) return { amount: null, missingModels: [] }
-  let amount = 0
-  const missing = new Set<string>()
-  for (const { model, tokens } of summary.rows) {
-    if (!knownModel(model) || !Object.hasOwn(rates.models, model)) {
-      missing.add(model || 'unknown')
-      continue
-    }
-    for (const kind of tokenKinds) amount += tokens[kind] / 1_000_000 * rates.models[model][kind]
-  }
-  return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() }
-}
-
 function predatesFinish(run: Run, usage: UsageCollection, stages: ReturnType<typeof stagesOf>): boolean {
   if (run.state !== 'finished') return false
   if (usage.phase) return usage.phase === 'draft'
@@ -136,9 +105,10 @@ interface RunSnapshot {
   review?: Review
   stages: ReturnType<typeof stagesOf>
   usage?: UsageCollection
+  estimate?: ReviewEstimate
 }
 
-function describeRun({ run, review, stages, usage: stored }: RunSnapshot, rates?: Rates) {
+function describeRun({ run, review, stages, usage: stored, estimate }: RunSnapshot, rates?: Rates) {
   const usage = stored && predatesFinish(run, stored, stages)
     ? { ...stored, gaps: [...stored.gaps, 'Saved usage was collected before closeout.'] }
     : stored ?? null
@@ -148,7 +118,7 @@ function describeRun({ run, review, stages, usage: stored }: RunSnapshot, rates?
     phase: review?.phase ?? (run.state === 'finished' ? 'final' : 'draft'),
     version: run.config?.version ?? review?.verdict.producedBy.version ?? null, config: run.config ?? null,
     stages: stages.map(({ stage, state, reason, model }) => ({ stage, state, reason, model })),
-    timing: reviewTiming(stages), usage,
+    timing: reviewTiming(stages), usage, estimate: estimate ?? null,
     ...(rates && { cost: estimateCost(usage?.summary ?? null, rates) }),
     findings: review?.findings ?? null,
   }
@@ -200,7 +170,7 @@ export function main({ positionals, values }: Args): void {
           !stages.some(({ stage, state }) => stage === 'report' && state === 'done'))) {
         throw new Error(`run ${id} has no completed review`)
       }
-      return { run, stages, review: reviewRecordOf(db, run.key)?.review, usage: usageCollectionOf(db, run.key) }
+      return { run, stages, review: reviewRecordOf(db, run.key)?.review, usage: usageCollectionOf(db, run.key), estimate: runEstimateOf(db, run.key) }
     }
     db.exec('BEGIN')
     const first = load(left)
@@ -238,6 +208,9 @@ export function main({ positionals, values }: Args): void {
       if (run.usage?.summary) lines.push(formatTable(run.usage.summary))
       else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit usage ${run.id} --record.`)
       run.usage?.gaps.forEach((gap) => lines.push(`  ${gap}`))
+      if (run.estimate && run.usage?.summary) estimateAgainstActual(run.estimate, run.usage.summary).forEach((line) => lines.push(`  ${line}`))
+      else if (run.estimate) lines.push(`  Estimate at run start: ~${run.estimate.inputTokens.toLocaleString('en-US')} input tokens; actual usage unavailable.`)
+      else lines.push('  No estimate was stored at run start.')
       if (run.cost) {
         const { amount, missingModels } = run.cost
         lines.push(`  API-equivalent estimate: ${amount === null ? 'unavailable' : `${amount.toFixed(6)} ${rates?.currency} for recorded tokens`}`)

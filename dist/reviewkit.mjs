@@ -429,7 +429,7 @@ __export(settings_exports, {
 });
 import { chmodSync, existsSync as existsSync3, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync3, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join as join3 } from "node:path";
+import { dirname, isAbsolute as isAbsolute2, join as join3 } from "node:path";
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 function verificationModels(settings, host) {
@@ -445,6 +445,8 @@ function mergeSettings(partial, strict = true) {
   const settings = structuredClone(DEFAULT_SETTINGS);
   if (typeof partial.subagents === "boolean") settings.subagents = partial.subagents;
   else if (strict && partial.subagents !== void 0) throw new Error("subagents must be a boolean");
+  if (typeof partial.rates === "string" && isAbsolute2(partial.rates)) settings.rates = partial.rates;
+  else if (strict && partial.rates !== void 0 && partial.rates !== null) throw new Error("rates must be an absolute path to a rates file, or null");
   if (isObject(partial.retention)) {
     for (const [key, value2] of Object.entries(partial.retention)) {
       if (key === "perPr" || key === "days") {
@@ -593,7 +595,7 @@ function main({ positionals, values }) {
     root = void 0;
   }
   const settings = loadSettings();
-  console.log(JSON.stringify({ settingsFile: settingsPath(), models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2));
+  console.log(JSON.stringify({ settingsFile: settingsPath(), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2));
 }
 var HEADLESS_BUDGET_POLICIES, DEFAULT_SETTINGS, settingsPath, isObject, positive;
 var init_settings = __esm({
@@ -8613,6 +8615,81 @@ var init_check_review = __esm({
   }
 });
 
+// scripts/review/depth.ts
+function riskPathRules(notes) {
+  const patterns = [];
+  const errors = [];
+  let inSection = false;
+  notes.split(/\r?\n/).forEach((line, i) => {
+    const heading = /^#{1,2} (.*)$/.exec(line);
+    if (heading) inSection = /^Risk paths\s*$/.test(heading[1]);
+    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
+    if (!bullet) return;
+    try {
+      patterns.push(new RegExp(bullet[1]));
+    } catch (e) {
+      errors.push(`line ${i + 1}: Risk paths bullet \`${bullet[1]}\` is not a valid regex (${e.message})`);
+    }
+  });
+  return { patterns, errors };
+}
+function chooseDepth(places, paths, patterns, override) {
+  const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
+  const level = risk || places >= 16 ? "deep" : places <= 3 ? "quick" : "standard";
+  const reason = risk ? `risk path ${risk}` : `${places} separate diff locations`;
+  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})` } : { level, reason };
+}
+function inlineExplanation(level, diffBytes) {
+  return level === "quick" || level === "deep" && diffBytes <= 64 * 1024;
+}
+function sizeNote(diffBytes, history) {
+  const sizes = history.map((sample) => sample.diffBytes);
+  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
+  const times = diffBytes / Math.max(median(sizes), 1);
+  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
+}
+function compareToUsual(inputTokens, level, history) {
+  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
+  if (!same.length) return null;
+  const times = inputTokens / median(same);
+  const what = `your usual ${levelName(level)} review here`;
+  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
+}
+function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
+  if (sampleInput <= 0) return 1;
+  const fixed = Math.min(BASELINE[level], sampleInput);
+  return (fixed + (sampleInput - fixed) * (diffBytes + 16384) / (sampleDiffBytes + 16384)) / sampleInput;
+}
+function confirmation(inputTokens, level, diffBytes, history) {
+  const usual = compareToUsual(inputTokens, level, history);
+  const size = sizeNote(diffBytes, history);
+  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES;
+  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ""}` : `${size}, with no past ${levelName(level)} review here to compare`;
+  return { usual: usual?.text ?? null, size, confirm, why };
+}
+function estimateInput(level, diffBytes, history) {
+  const comparable = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes)).sort((a, b) => a - b);
+  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : BASELINE[level] + 12 * diffBytes;
+  const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
+  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
+}
+var defaultRiskPaths, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
+var init_depth = __esm({
+  "scripts/review/depth.ts"() {
+    "use strict";
+    defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i;
+    BIG_DIFF_BYTES = 2e5;
+    TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
+    median = (xs) => {
+      const sorted = [...xs].sort((a, b) => a - b);
+      return sorted[Math.floor(sorted.length / 2)];
+    };
+    levelName = (level) => level[0].toUpperCase() + level.slice(1);
+    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+    BASELINE = { quick: 15e4, standard: 65e4, deep: 15e5 };
+  }
+});
+
 // scripts/review/repo.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
 import { homedir as homedir2 } from "node:os";
@@ -8742,7 +8819,7 @@ function openDb(path) {
             record TEXT NOT NULL
           );
         `);
-        db.exec(`
+        if (version < EVIDENCE_SCHEMA_VERSION) db.exec(`
           CREATE TABLE evidence (
             run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
             evidence_id TEXT NOT NULL,
@@ -8760,8 +8837,14 @@ function openDb(path) {
             used INTEGER,
             updated_at TEXT NOT NULL
           );
-          PRAGMA user_version = ${SCHEMA_VERSION};
         `);
+        if (version < RUN_ESTIMATES_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE run_estimates (
+            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+            record TEXT NOT NULL
+          );
+        `);
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
   } catch (error) {
@@ -9038,6 +9121,41 @@ function usageHistory(db, repo, except) {
   ).all(repo, except ?? null);
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
 }
+function stageHistory(db, repo) {
+  const rows = db.prepare(
+    `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
+     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL ORDER BY r.pr, r.seq DESC`
+  ).all(repo);
+  const seen = /* @__PURE__ */ new Set();
+  const samples = [];
+  const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'");
+  for (const row of rows) {
+    const record = JSON.parse(row.record);
+    const config = JSON.parse(row.config_json);
+    const kind = `${row.pr}:${row.incremental}`;
+    if (seen.has(kind) || record.schema !== 1 || !record.summary?.rows.length || record.phase === "draft" || !["quick", "standard", "deep"].includes(row.level) || !Number.isFinite(config.diffBytes)) continue;
+    seen.add(kind);
+    const level = row.level;
+    samples.push({
+      pr: row.pr,
+      level,
+      incremental: row.incremental === 1,
+      diffBytes: config.diffBytes,
+      explainInline: !config.subagents || inlineExplanation(level, config.diffBytes),
+      done: done.all(row.key).map(({ stage }) => stage),
+      rows: record.summary.rows
+    });
+  }
+  return samples;
+}
+function runEstimateOf(db, run2) {
+  const row = db.prepare("SELECT record FROM run_estimates WHERE run = ?").get(run2);
+  const record = row && JSON.parse(row.record);
+  return record?.schema === 1 ? record : void 0;
+}
+function saveRunEstimate(db, run2, estimate) {
+  db.prepare("INSERT INTO run_estimates (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(estimate));
+}
 function finishedRuns(db, repo) {
   const rows = db.prepare(`
     SELECT r.*, COALESCE(
@@ -9118,11 +9236,12 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
     init_check_review();
+    init_depth();
     init_repo();
     init_runs();
     SCHEMA = `
@@ -9208,7 +9327,9 @@ CREATE TABLE run_sequences (
     REVIEW_RECORDS_SCHEMA_VERSION = 10;
     PR_CLEANUP_SCHEMA_VERSION = 11;
     USAGE_COLLECTIONS_SCHEMA_VERSION = 12;
-    SCHEMA_VERSION = 13;
+    EVIDENCE_SCHEMA_VERSION = 13;
+    RUN_ESTIMATES_SCHEMA_VERSION = 14;
+    SCHEMA_VERSION = 14;
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
@@ -9676,429 +9797,36 @@ var init_signals = __esm({
   }
 });
 
-// scripts/review/depth.ts
-function riskPathRules(notes) {
-  const patterns = [];
-  const errors = [];
-  let inSection = false;
-  notes.split(/\r?\n/).forEach((line, i) => {
-    const heading = /^#{1,2} (.*)$/.exec(line);
-    if (heading) inSection = /^Risk paths\s*$/.test(heading[1]);
-    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
-    if (!bullet) return;
-    try {
-      patterns.push(new RegExp(bullet[1]));
-    } catch (e) {
-      errors.push(`line ${i + 1}: Risk paths bullet \`${bullet[1]}\` is not a valid regex (${e.message})`);
+// scripts/review/rates.ts
+import { readFileSync as readFileSync9 } from "node:fs";
+function ratesFrom(path) {
+  const data = JSON.parse(readFileSync9(path, "utf8"));
+  const date = data?.asOf && Date.parse(data.asOf);
+  if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
+    throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
+  }
+  return data;
+}
+function estimateCost(summary, rates) {
+  if (!summary?.rows.length) return { amount: null, missingModels: [] };
+  let amount = 0;
+  const missing = /* @__PURE__ */ new Set();
+  for (const { model, tokens } of summary.rows) {
+    if (!knownModel(model) || !Object.hasOwn(rates.models, model)) {
+      missing.add(model || "unknown");
+      continue;
     }
-  });
-  return { patterns, errors };
+    for (const kind of tokenKinds) amount += tokens[kind] / 1e6 * rates.models[model][kind];
+  }
+  return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
 }
-function chooseDepth(places, paths, patterns, override) {
-  const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
-  const level = risk || places >= 16 ? "deep" : places <= 3 ? "quick" : "standard";
-  const reason = risk ? `risk path ${risk}` : `${places} separate diff locations`;
-  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})` } : { level, reason };
-}
-function inlineExplanation(level, diffBytes) {
-  return level === "quick" || level === "deep" && diffBytes <= 64 * 1024;
-}
-function sizeNote(diffBytes, history) {
-  const sizes = history.map((sample) => sample.diffBytes);
-  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
-  const times = diffBytes / Math.max(median(sizes), 1);
-  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
-}
-function compareToUsual(inputTokens, level, history) {
-  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
-  if (!same.length) return null;
-  const times = inputTokens / median(same);
-  const what = `your usual ${levelName(level)} review here`;
-  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
-}
-function estimateInput(level, diffBytes, history) {
-  const baseline = { quick: 15e4, standard: 65e4, deep: 15e5 };
-  const comparable = history.filter((sample) => sample.level === level).map((sample) => {
-    const fixed = Math.min(baseline[level], sample.inputTokens);
-    return fixed + (sample.inputTokens - fixed) * (diffBytes + 16384) / (sample.diffBytes + 16384);
-  }).sort((a, b) => a - b);
-  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : baseline[level] + 12 * diffBytes;
-  const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
-  const usual = compareToUsual(inputTokens, level, history);
-  const size = sizeNote(diffBytes, history);
-  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES;
-  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ""}` : `${size}, with no past ${levelName(level)} review here to compare`;
-  return { inputTokens, samples: comparable.length, usual: usual?.text ?? null, size, confirm, why };
-}
-var defaultRiskPaths, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes;
-var init_depth = __esm({
-  "scripts/review/depth.ts"() {
+var tokenKinds, formatAmount;
+var init_rates = __esm({
+  "scripts/review/rates.ts"() {
     "use strict";
-    defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i;
-    BIG_DIFF_BYTES = 2e5;
-    TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
-    median = (xs) => {
-      const sorted = [...xs].sort((a, b) => a - b);
-      return sorted[Math.floor(sorted.length / 2)];
-    };
-    levelName = (level) => level[0].toUpperCase() + level.slice(1);
-    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
-  }
-});
-
-// scripts/review/evidence.ts
-var evidence_exports = {};
-__export(evidence_exports, {
-  BLIND_STAGES: () => BLIND_STAGES,
-  REVERT_PASSES: () => REVERT_PASSES,
-  UNCHECKED_REASONS: () => UNCHECKED_REASONS,
-  USAGE: () => USAGE,
-  addEvidence: () => addEvidence,
-  evidenceOf: () => evidenceOf,
-  hashFile: () => hashFile,
-  listEvidence: () => listEvidence,
-  main: () => main6,
-  parseEvidence: () => parseEvidence,
-  recordOf: () => recordOf,
-  recordUnchecked: () => recordUnchecked,
-  repoGit: () => repoGit,
-  resolveUnchecked: () => resolveUnchecked,
-  statusOf: () => statusOf,
-  uncheckedOf: () => uncheckedOf,
-  visibleTo: () => visibleTo
-});
-import { execFileSync as execFileSync6 } from "node:child_process";
-import { createHash as createHash4 } from "node:crypto";
-import { existsSync as existsSync8, readFileSync as readFileSync9, statSync as statSync3 } from "node:fs";
-import { isAbsolute as isAbsolute2, join as join9 } from "node:path";
-import { toUSVString as toUSVString2 } from "node:util";
-function text(value2, field, max = MAX_TEXT) {
-  if (typeof value2 !== "string" || !value2.trim()) throw new Error(`${field} must be non-empty text`);
-  if (value2.length > max) throw new Error(`${field} is longer than ${max} characters; record a shorter excerpt`);
-  if (value2 !== toUSVString2(value2)) throw new Error(`${field} must contain well-formed Unicode`);
-  return value2;
-}
-function filePath(value2, field = "path") {
-  if (typeof value2 !== "string" || value2.includes("\0") || value2.split("/").some((part) => !part || part === "." || part === "..")) {
-    throw new Error(`${field} must be a repository-relative file path`);
-  }
-  return text(value2, field);
-}
-function parseEvidence(input) {
-  if (!isObject2(input)) throw new Error("expected one evidence object");
-  const { kind, stage, ...rest } = input;
-  if (typeof stage !== "string" || !isStage(stage)) throw new Error("stage must name the stage recording this evidence");
-  const allow = (fields) => {
-    const extra2 = Object.keys(rest).find((key) => !fields.includes(key));
-    if (extra2) throw new Error(`unknown ${String(kind)} evidence field: ${extra2}`);
-  };
-  const supports = rest.supports === void 0 ? {} : { supports: text(rest.supports, "supports") };
-  switch (kind) {
-    case "source": {
-      allow(["path", "startLine", "endLine", "at", "supports"]);
-      const { startLine, endLine } = rest;
-      if (typeof startLine !== "number" || typeof endLine !== "number" || !Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
-        throw new Error("line range must be positive integers with startLine <= endLine");
-      }
-      if (endLine - startLine + 1 > MAX_LINES) throw new Error(`record at most ${MAX_LINES} lines per item; cite the relevant range`);
-      const at = rest.at ?? "head";
-      if (at !== "head" && at !== "base" && at !== "mergeBase") throw new Error("at must be head, base or mergeBase");
-      return { kind, stage, path: filePath(rest.path), startLine, endLine, at, ...supports };
-    }
-    case "command": {
-      allow(["command", "exitCode", "output", "environment", "cwd", "inputs", "supports"]);
-      if (typeof rest.exitCode !== "number" || !Number.isSafeInteger(rest.exitCode)) throw new Error("exitCode must be an integer");
-      const inputs = rest.inputs ?? [];
-      if (!Array.isArray(inputs)) throw new Error("inputs must list the paths, relative to cwd, the result depends on");
-      if (rest.cwd !== void 0 && (typeof rest.cwd !== "string" || !isAbsolute2(rest.cwd))) throw new Error("cwd must be the absolute directory the command ran in");
-      return {
-        kind,
-        stage,
-        command: text(rest.command, "command"),
-        exitCode: rest.exitCode,
-        output: text(rest.output, "output", MAX_OUTPUT),
-        environment: text(rest.environment, "environment"),
-        ...rest.cwd === void 0 ? {} : { cwd: text(rest.cwd, "cwd") },
-        inputs: [...new Set(inputs.map((path) => filePath(path, "inputs")))],
-        ...supports
-      };
-    }
-    case "revert-check": {
-      allow(["pass", "environment", "supports"]);
-      if (!REVERT_PASSES.includes(rest.pass)) throw new Error(`pass must be one of ${REVERT_PASSES.join(", ")}`);
-      return { kind, stage, pass: rest.pass, environment: text(rest.environment, "environment"), ...supports };
-    }
-    case "unchecked": {
-      allow(["what", "reason", "required"]);
-      if (!UNCHECKED_REASONS.includes(rest.reason)) {
-        throw new Error(`reason must be one of ${UNCHECKED_REASONS.join(", ")}`);
-      }
-      if (rest.required !== void 0 && typeof rest.required !== "boolean") throw new Error("required must be a boolean");
-      return { kind, stage, what: text(rest.what, "what"), reason: rest.reason, required: rest.required === true };
-    }
-    default:
-      throw new Error("kind must be source, command, revert-check or unchecked");
-  }
-}
-function repoGit(root) {
-  const git2 = (args) => execFileSync6("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
-  return {
-    blob(rev, path) {
-      try {
-        return git2(["rev-parse", "--verify", "--quiet", `${rev}:${path}`]).trim() || null;
-      } catch {
-        return null;
-      }
-    },
-    show: (rev, path) => git2(["show", `${rev}:${path}`]),
-    hashFile
-  };
-}
-function hashFile(path) {
-  try {
-    return statSync3(path).isFile() ? createHash4("sha256").update(readFileSync9(path)).digest("hex") : null;
-  } catch {
-    return null;
-  }
-}
-function revertPassOf(run2, pass, read) {
-  const report = read();
-  if (!isObject2(report) || report.applicable !== true) throw new Refused(`run ${run2.id} has no revert-check result to record; run \`reviewkit revert-check ${run2.id}\` first`);
-  if (report.head !== run2.head || report.base !== run2.base && report.base !== run2.mergeBase) {
-    throw new Refused("the revert-check report is for other revisions than this run's; run the revert check again");
-  }
-  const found = Array.isArray(report.passes) ? report.passes.find((item) => isObject2(item) && item.pass === pass) : void 0;
-  if (!isObject2(found) || !isObject2(found.inputs) || typeof found.command !== "string" || typeof found.output !== "string" || !Number.isSafeInteger(found.exitCode) || typeof found.ranAt !== "string" || Number.isNaN(Date.parse(found.ranAt))) {
-    throw new Refused(`the revert-check report has no ${pass} pass with captured inputs; run the revert check again`);
-  }
-  const reverted = Array.isArray(report.revertedSource) ? report.revertedSource.filter((path) => typeof path === "string") : [];
-  return { base: report.base, reverted, pass: found };
-}
-function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
-  const blind = BLIND_STAGES.includes(input.stage);
-  switch (input.kind) {
-    case "source": {
-      const test = isTest(input.path);
-      if (test && blind) throw new Refused(`${input.stage} works before the PR's tests are read; it may not record test files`);
-      const rev = revisionOf(run2, input.at);
-      const blob = git2.blob(rev, input.path);
-      if (!blob) throw new Refused(`${input.path} does not exist at the run's ${input.at} (${rev.slice(0, 12)})`);
-      const lines = git2.show(rev, input.path).split("\n");
-      if (lines.at(-1) === "") lines.pop();
-      if (input.endLine > lines.length) throw new Refused(`${input.path} has ${lines.length} lines at the run's ${input.at}`);
-      const excerpt2 = lines.slice(input.startLine - 1, input.endLine).join("\n");
-      const { kind, path, startLine, endLine, at, supports } = input;
-      return { test, record: { kind, path, startLine, endLine, at, rev, blob, excerpt: excerpt2, ...supports ? { supports } : {} } };
-    }
-    case "command": {
-      if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not run commands for evidence`);
-      const cwd = input.cwd ?? null;
-      if (cwd !== null && !existsSync8(cwd)) throw new Refused(`cwd ${cwd} does not exist; record where the command ran`);
-      const inputs = Object.fromEntries(input.inputs.map((path) => [path, cwd === null ? null : git2.hashFile(join9(cwd, path))]));
-      const { kind, command, exitCode, output, environment, supports } = input;
-      return { test: true, record: { kind, command, exitCode, output, environment, head: run2.head, cwd, inputs, ...supports ? { supports } : {} } };
-    }
-    case "revert-check": {
-      if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not record test results`);
-      const { base, reverted, pass } = revertPassOf(run2, input.pass, readRevertCheck);
-      const { environment, supports } = input;
-      return {
-        test: true,
-        record: {
-          kind: "command",
-          command: text(pass.command, "command"),
-          exitCode: pass.exitCode,
-          output: text(pass.output, "output", MAX_OUTPUT),
-          environment,
-          head: run2.head,
-          cwd: null,
-          inputs: pass.inputs,
-          pinned: { pass: input.pass, base, reverted, ranAt: pass.ranAt },
-          ...supports ? { supports } : {}
-        }
-      };
-    }
-    case "unchecked": {
-      const { kind, what, reason, required } = input;
-      return { test: !blind, record: { kind, what, reason, required } };
-    }
-  }
-}
-function evidenceOf(db, run2) {
-  const rows = db.prepare(
-    `SELECT e.evidence_id, r.id AS run_id, e.stage, e.test, e.record FROM evidence e JOIN runs r ON r.key = e.run
-     WHERE e.run = ? ORDER BY e.rowid`
-  ).all(run2);
-  return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) }));
-}
-function addEvidence(db, repo, id, input, git2, isTest, readRevertCheck) {
-  return transaction(db, () => {
-    const run2 = getRun(db, repo, id);
-    if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; evidence requires an active run`);
-    const stage = stagesOf(db, run2.key).find((row) => row.stage === input.stage);
-    if (stage?.state !== "running") throw new Refused(`${input.stage} is ${stage?.state ?? "pending"}, not running; only a running stage records evidence`);
-    const { record, test } = recordOf(run2, input, git2, isTest, readRevertCheck);
-    const existing = evidenceOf(db, run2.key);
-    const same = [...existing].reverse().find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record));
-    const executed = record.kind === "command" && record.pinned !== void 0;
-    if (same && (executed || !existing.some((item) => item.record.kind === "unchecked" && sequence(item.evidenceId) > sequence(same.evidenceId)))) return same;
-    const evidenceId = insert(db, run2.key, input.stage, record, test, existing);
-    return { evidenceId, run: run2.id, stage: input.stage, test, record };
-  });
-}
-function visibleTo(stage, run2, item) {
-  if (item.record.kind === "unchecked" && item.run !== run2.id) return false;
-  if (!BLIND_STAGES.includes(stage)) return true;
-  return !item.test && BLIND_STAGES.includes(item.stage);
-}
-function statusOf(run2, item, git2, environment) {
-  const { record } = item;
-  if (record.kind === "unchecked") {
-    return record.resolved ? { status: "resolved", reason: `resolved by ${record.resolved.by} in ${record.resolved.stage}` } : { status: "open" };
-  }
-  if (record.kind === "source") {
-    const rev = revisionOf(run2, record.at);
-    if (rev === record.rev) return { status: "valid" };
-    const blob = git2.blob(rev, record.path);
-    return blob === record.blob ? { status: "valid" } : { status: "stale", reason: `${record.path} ${blob ? "changed" : "is gone"} at this run's ${record.at}; read it again` };
-  }
-  if (item.run !== run2.id) return { status: "stale", reason: "execution results are not reused across runs; run it again" };
-  if (record.pinned) {
-    const { pass, base, reverted } = record.pinned;
-    const differs = Object.entries(record.inputs).filter(([path, blob]) => git2.blob(pass === "reverted" && reverted.includes(path) ? base : record.head, path) !== blob).map(([path]) => path);
-    if (differs.length) return { status: "stale", reason: `the revert check's ${pass} pass ran on files that differ from its pinned revisions: ${differs.join(", ")}` };
-  } else if (record.cwd === null) {
-    return { status: "unconfirmed", reason: "no execution directory was recorded, so its inputs cannot be checked; run it again before citing it as proof" };
-  } else if (!existsSync8(record.cwd)) {
-    return { status: "unconfirmed", reason: `its execution directory ${record.cwd} is gone, so its inputs cannot be checked; run it again before citing it as proof` };
-  } else {
-    const changed = Object.entries(record.inputs).filter(([path, hash]) => git2.hashFile(join9(record.cwd, path)) !== hash).map(([path]) => path);
-    if (changed.length) return { status: "stale", reason: `inputs changed in ${record.cwd}: ${changed.join(", ")}` };
-  }
-  if (environment === void 0) {
-    return { status: "unconfirmed", reason: "same run and inputs; confirm the environment matches (--environment) or run it again before citing it as proof" };
-  }
-  return environment === record.environment ? { status: "valid" } : { status: "stale", reason: `recorded in a different environment: ${record.environment}` };
-}
-function listEvidence(db, repo, run2, stage, git2, environment) {
-  const previous = run2.incremental && run2.previous ? getRun(db, repo, run2.previous) : void 0;
-  const all = [...previous && previous.pr === run2.pr ? evidenceOf(db, previous.key) : [], ...evidenceOf(db, run2.key)];
-  const visible = all.filter((item) => visibleTo(stage, run2, item));
-  const withheld = all.filter((item) => !visibleTo(stage, run2, item) && !(item.record.kind === "unchecked" && item.run !== run2.id)).length;
-  return { items: visible.map((item) => ({ ...item, ...statusOf(run2, item, git2, environment) })), withheld };
-}
-function insert(db, run2, stage, record, test, existing = evidenceOf(db, run2)) {
-  const evidenceId = `E${existing.length + 1}`;
-  db.prepare("INSERT INTO evidence (run, evidence_id, stage, kind, test, record, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(run2, evidenceId, stage, record.kind, test ? 1 : 0, JSON.stringify(record), (/* @__PURE__ */ new Date()).toISOString());
-  return evidenceId;
-}
-function recordUnchecked(db, run2, stage, what, reason, required = false) {
-  transaction(db, () => {
-    const existing = evidenceOf(db, run2);
-    if (existing.some((item) => item.stage === stage && item.record.kind === "unchecked" && item.record.what === what && !item.record.resolved)) return;
-    insert(db, run2, stage, { kind: "unchecked", what, reason, required }, !BLIND_STAGES.includes(stage), existing);
-  });
-}
-function resolveUnchecked(db, repo, id, target, stage, by, git2, environment) {
-  return transaction(db, () => {
-    const run2 = getRun(db, repo, id);
-    if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; evidence requires an active run`);
-    if (stagesOf(db, run2.key).find((row) => row.stage === stage)?.state !== "running") throw new Refused(`${stage} is not running; only a running stage resolves unchecked work`);
-    const items = evidenceOf(db, run2.key);
-    const item = items.find((e) => e.evidenceId === target);
-    const proof = items.find((e) => e.evidenceId === by);
-    if (item?.record.kind !== "unchecked") throw new Refused(`${target} is not unchecked work in run ${id}`);
-    if (item.record.resolved) throw new Refused(`${target} was already resolved by ${item.record.resolved.by}`);
-    if (!proof || proof.record.kind === "unchecked") throw new Refused(`${by} is not source or command evidence in run ${id}`);
-    if (sequence(by) <= sequence(target)) throw new Refused(`${by} was recorded before ${target}; record the evidence the new attempt produced`);
-    if (proof.record.kind === "command" && proof.record.pinned) {
-      const opened = db.prepare("SELECT created_at FROM evidence WHERE run = ? AND evidence_id = ?").get(run2.key, target).created_at;
-      if (Date.parse(proof.record.pinned.ranAt) <= Date.parse(opened)) {
-        throw new Refused(`${by} is a revert-check pass that ran before ${target} was recorded; run the revert check again and record the new pass`);
-      }
-    }
-    if (!visibleTo(stage, run2, item) || !visibleTo(stage, run2, proof)) throw new Refused(`${stage} works before the PR's tests are read; it can't resolve with test or execution evidence`);
-    const checked = statusOf(run2, proof, git2, environment);
-    if (checked.status !== "valid") throw new Refused(`${by} is ${checked.status}${checked.reason ? ` (${checked.reason})` : ""}; only valid evidence resolves unchecked work`);
-    const record = { ...item.record, resolved: { stage, by, at: (/* @__PURE__ */ new Date()).toISOString() } };
-    db.prepare("UPDATE evidence SET record = ? WHERE run = ? AND evidence_id = ?").run(JSON.stringify(record), run2.key, target);
-    return { ...item, record };
-  });
-}
-function uncheckedOf(db, run2) {
-  return evidenceOf(db, run2).flatMap(({ stage, record }) => record.kind === "unchecked" && !record.resolved ? [{ stage, what: record.what, reason: record.reason, required: record.required }] : []);
-}
-function describe(item) {
-  const { record } = item;
-  const where = record.kind === "source" ? `${record.path}:${record.startLine}-${record.endLine} at ${record.at}` : record.kind === "command" ? `\`${record.command}\` \u2192 exit ${record.exitCode}${record.cwd ? ` in ${record.cwd}` : ""}` : `not checked: ${record.what} (${record.reason})`;
-  return `${item.evidenceId} ${item.run} ${item.stage} ${item.status}  ${where}${item.reason ? `  \u2014 ${item.reason}` : ""}`;
-}
-function main6({ positionals, values }) {
-  const [action, id, target] = positionals;
-  const stage = typeof values.stage === "string" ? values.stage : void 0;
-  const environment = typeof values.environment === "string" ? values.environment : void 0;
-  const by = typeof values.by === "string" ? values.by : void 0;
-  const add2 = action === "add" && positionals.length === 2 && values.json && !stage && environment === void 0 && by === void 0;
-  const list = action === "list" && positionals.length === 2 && stage !== void 0 && by === void 0;
-  const resolve3 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values.json;
-  if (!add2 && !list && !resolve3) usageError(`usage: reviewkit ${USAGE}`);
-  if (stage !== void 0 && !isStage(stage)) usageError(`not a stage: ${stage}`);
-  let input;
-  if (add2) {
-    try {
-      input = parseEvidence(JSON.parse(readFileSync9(0, "utf8")));
-    } catch (error) {
-      usageError(`reviewkit evidence: ${error.message}`);
-    }
-  }
-  const { db, repo, run: run2 } = openRun(id);
-  try {
-    const git2 = repoGit(run2.root);
-    if (add2) {
-      const config = loadConfig(run2.root);
-      const report = join9(run2.root, run2.workspace, "revert-check.json");
-      const readRevertCheck = () => existsSync8(report) ? JSON.parse(readFileSync9(report, "utf8")) : void 0;
-      console.log(JSON.stringify(addEvidence(db, repo, id, input, git2, (path) => classifyPath(path, config) === "test", readRevertCheck)));
-      return;
-    }
-    if (resolve3) {
-      console.log(JSON.stringify(resolveUnchecked(db, repo, id, target, stage, by, git2, environment)));
-      return;
-    }
-    const result = listEvidence(db, repo, run2, stage, git2, environment);
-    if (values.json) console.log(JSON.stringify({ run: run2.id, stage, ...result }, null, 2));
-    else {
-      console.log(result.items.length ? result.items.map(describe).join("\n") : "no recorded evidence for this stage");
-      if (result.withheld) console.log(`(${result.withheld} item(s) withheld: ${stage} works before the PR's tests are read)`);
-    }
-  } catch (error) {
-    if (!(error instanceof Refused)) throw error;
-    console.error(`reviewkit evidence refused: ${error.message}`);
-    process.exitCode = 1;
-  } finally {
-    db.close();
-  }
-}
-var BLIND_STAGES, UNCHECKED_REASONS, REVERT_PASSES, MAX_LINES, MAX_OUTPUT, MAX_TEXT, isObject2, revisionOf, sequence, USAGE;
-var init_evidence = __esm({
-  "scripts/review/evidence.ts"() {
-    "use strict";
-    init_args();
-    init_config();
-    init_paths();
-    init_run_context();
-    init_runs();
-    init_state();
-    BLIND_STAGES = ["plan", "explain"];
-    UNCHECKED_REASONS = ["limit", "budget", "blocked", "headless"];
-    REVERT_PASSES = ["head", "reverted"];
-    MAX_LINES = 80;
-    MAX_OUTPUT = 4e3;
-    MAX_TEXT = 1e3;
-    isObject2 = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
-    revisionOf = (run2, at) => at === "head" ? run2.head : at === "base" ? run2.base : run2.mergeBase;
-    sequence = (evidenceId) => Number(evidenceId.slice(1));
-    USAGE = "evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]";
+    init_verification();
+    tokenKinds = ["input", "cacheWrite", "cacheRead", "output"];
+    formatAmount = (n) => n >= 1 || n === 0 ? n.toFixed(2) : n.toPrecision(2);
   }
 });
 
@@ -10125,22 +9853,23 @@ __export(usage_exports, {
   claudeLogCwd: () => claudeLogCwd,
   claudeProjectDir: () => claudeProjectDir,
   collectUsage: () => collectUsage,
+  estimateAgainstActual: () => estimateAgainstActual,
   explainUsage: () => explainUsage,
   findLogs: () => findLogs,
   formatLine: () => formatLine,
   formatTable: () => formatTable,
   formatTokens: () => formatTokens,
   inputOf: () => inputOf,
-  main: () => main7,
+  main: () => main6,
   parseClaudeLog: () => parseClaudeLog,
   parseCodexLog: () => parseCodexLog,
   recordCollection: () => recordCollection,
   stageMarker: () => stageMarker,
   summarize: () => summarize
 });
-import { existsSync as existsSync9, readdirSync as readdirSync2, readFileSync as readFileSync11, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync8, readdirSync as readdirSync2, readFileSync as readFileSync11, statSync as statSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join10 } from "node:path";
+import { join as join9 } from "node:path";
 function parseJsonl(text2) {
   const out = [];
   for (const line of text2.split("\n")) {
@@ -10504,8 +10233,33 @@ function formatTable(s, c) {
     fmt(total),
     "",
     `${explainUsage(s, c).join("; ")}.`.replace(/^./, (x) => x.toUpperCase()),
+    ...c?.estimate && "schema" in c.estimate ? estimateAgainstActual(c.estimate, s) : [],
     `input = everything the model read, cached re-reads included. ${TOKEN_NOTE} Stages are approximate: explicit markers indicate stage transitions in new reviews.`
   ].join("\n");
+}
+function estimateAgainstActual(estimate, s) {
+  const actual = inputOf(s.total.tokens);
+  const basis = estimate.basis === "stages" ? `from per-stage history, fewest samples ${estimate.samples}` : estimate.basis === "fallback" ? `whole-review fallback: no history for ${estimate.missingStages.join(", ")}` : "whole-review model: no per-stage history";
+  const ratio = estimate.inputTokens ? ` (${(actual / estimate.inputTokens).toPrecision(2)}\xD7 the estimate)` : "";
+  const lines = [`Estimate at run start (${basis}): input ${versus(estimate.inputTokens, actual)}${ratio}`];
+  const t = s.total.tokens;
+  if (estimate.tokens) {
+    const e = estimate.tokens;
+    lines.push(`  uncached ${versus(e.input, t.input)}; cache writes ${versus(e.cacheWrite, t.cacheWrite)}; cache reads ${versus(e.cacheRead, t.cacheRead)}; output ${versus(e.output, t.output)}`);
+  }
+  const used = /* @__PURE__ */ new Map();
+  for (const row of s.rows) used.set(row.stage, (used.get(row.stage) ?? 0) + inputOf(row.tokens));
+  const stages = [.../* @__PURE__ */ new Set([...estimate.stages.map(({ stage }) => stage), ...used.keys()])].sort((a, b) => STAGES2.indexOf(a) - STAGES2.indexOf(b));
+  lines.push(`  By stage: ${stages.map((stage) => {
+    const planned = estimate.stages.find((row) => row.stage === stage);
+    const spent = formatTokens(used.get(stage) ?? 0);
+    return !planned ? `${stage} not estimated, ${spent} used` : planned.tokens ? `${stage} ${versus(inputOf(planned.tokens), used.get(stage) ?? 0)}` : `${stage} no history, ${spent} used`;
+  }).join("; ")}`);
+  if (estimate.cost) {
+    const { amount, currency, source, asOf, unavailable } = estimate.cost;
+    lines.push(amount === null ? `  API-equivalent estimate at run start: unavailable (${unavailable}).` : `  API-equivalent estimate at run start: ~${formatAmount(amount)} ${currency} at rates from ${source} (${asOf}). Not a subscription charge.`);
+  }
+  return lines;
 }
 function walk(dir, keep, since, out = []) {
   let names;
@@ -10515,10 +10269,10 @@ function walk(dir, keep, since, out = []) {
     return out;
   }
   for (const name of names) {
-    const p = join10(dir, name);
+    const p = join9(dir, name);
     let st;
     try {
-      st = statSync4(p);
+      st = statSync3(p);
     } catch {
       continue;
     }
@@ -10537,16 +10291,16 @@ function claudeLogCwd(text2) {
   }
 }
 function findLogs(repoRoot2, since, env = process.env) {
-  const claudeRoot = join10(env.CLAUDE_CONFIG_DIR || join10(homedir3(), ".claude"), "projects");
+  const claudeRoot = join9(env.CLAUDE_CONFIG_DIR || join9(homedir3(), ".claude"), "projects");
   const prefix = claudeProjectDir(repoRoot2);
   const candidates = [];
-  if (existsSync9(claudeRoot)) {
+  if (existsSync8(claudeRoot)) {
     for (const name of readdirSync2(claudeRoot)) {
-      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join10(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
+      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join9(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
     }
   }
   const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync11(p, "utf8")), repoRoot2));
-  const codexRoot = join10(env.CODEX_HOME || join10(homedir3(), ".codex"), "sessions");
+  const codexRoot = join9(env.CODEX_HOME || join9(homedir3(), ".codex"), "sessions");
   const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
     const first = readFileSync11(p, "utf8").split("\n", 1)[0];
     try {
@@ -10609,7 +10363,7 @@ function readUsage(root, pr, run2) {
   ];
   return summarize(streams, pr, run2?.createdAt, run2);
 }
-function main7({ positionals, values }) {
+function main6({ positionals, values }) {
   const target = positionals[0];
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
     usageError("usage: reviewkit usage <run|pr> [--line | --json] [--record]");
@@ -10622,16 +10376,18 @@ function main7({ positionals, values }) {
     console.error(`reviewkit usage: no run ${target} in this repository`);
     process.exit(1);
   }
-  const workspace = run2 ? readJson(join10(run2.root, run2.workspace, "meta.json")) : void 0;
+  const workspace = run2 ? readJson(join9(run2.root, run2.workspace, "meta.json")) : void 0;
   const live = run2 ? collectUsage(db, run2) : void 0;
   const stored = run2 ? usageCollectionOf(db, run2.key) : void 0;
   const collection = run2 && live && values.record ? recordCollection(db, run2, live, { diffBytes: workspace?.diffBytes }) : live && preferStored(stored, live) ? stored : live;
   const summary = run2 ? collection?.summary : readUsage(root, pr);
   const fromRecord = collection !== void 0 && collection !== live;
+  const estimate = run2 ? runEstimateOf(db, run2.key) : void 0;
   if (values.json && collection) {
     console.log(JSON.stringify({
       ...summary,
-      collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps }
+      collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps },
+      ...estimate && { estimate }
     }, null, 2));
     if (!summary) process.exitCode = 1;
     return;
@@ -10642,7 +10398,7 @@ function main7({ positionals, values }) {
   const own = run2 ? usageOf(db, run2.key) : void 0;
   const level = workspace?.depth?.level ?? own?.level;
   const diffBytes = run2?.config?.diffBytes ?? workspace?.diffBytes ?? own?.diffBytes;
-  const comparison = level && diffBytes !== void 0 ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: workspace?.estimate } : void 0;
+  const comparison = level && diffBytes !== void 0 ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: estimate ?? workspace?.estimate } : void 0;
   if (values.json) console.log(JSON.stringify(summary, null, 2));
   else if (values.line) console.log(formatLine(summary, comparison) + (fromRecord ? ` From the record of ${collection.collectedAt}.` : ""));
   else {
@@ -10651,7 +10407,7 @@ function main7({ positionals, values }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
-var STAGES2, zero, add, inputOf, num, RANK, CLI, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, claudeProjectDir, inRepo;
+var STAGES2, zero, add, inputOf, num, RANK, CLI, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, versus, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -10661,6 +10417,7 @@ var init_usage = __esm({
     init_runs();
     init_state();
     init_depth();
+    init_rates();
     init_verification();
     STAGES2 = ["setup", "plan", "explain", "nearby", "audit", "execute", "report", "handoff", "finish", "other"];
     zero = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
@@ -10685,8 +10442,467 @@ var init_usage = __esm({
     });
     touches = (pr) => new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`);
     pct = (part, whole) => whole ? `${Math.round(part / whole * 100)}%` : "0%";
+    versus = (estimated, actual) => `~${formatTokens(estimated)} estimated, ${formatTokens(actual)} used`;
     claudeProjectDir = (repoRoot2) => repoRoot2.replace(/[^a-zA-Z0-9]/g, "-");
     inRepo = (cwd, repoRoot2) => typeof cwd === "string" && (cwd === repoRoot2 || cwd.startsWith(`${repoRoot2}/`));
+  }
+});
+
+// scripts/review/estimate.ts
+function stagesToEstimate(skip) {
+  const skipped = new Set(Array.isArray(skip) ? skip : Object.keys(skip));
+  return STAGES2.filter((stage) => !skipped.has(stage));
+}
+function estimateReview(input) {
+  const { level, incremental, diffBytes, explainInline, history, stageHistory: stageHistory2, rates } = input;
+  const skipped = (Array.isArray(input.skip) ? input.skip : Object.keys(input.skip)).filter((stage) => runStage(stage));
+  const comparable = stageHistory2.filter((sample) => sample.level === level && sample.incremental === incremental);
+  const stages = stagesToEstimate(skipped).map((stage) => {
+    const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
+      const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
+      const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens2 }) => ({ agent, model, tokens: scaled(tokens2, by) }));
+      return { rows, input: inputOf(sum(rows)) };
+    }).sort((a, b) => a.input - b.input);
+    const median2 = candidates[Math.floor(candidates.length / 2)];
+    return { stage, samples: candidates.length, tokens: median2 ? sum(median2.rows) : null, rows: median2?.rows ?? [] };
+  });
+  const missingStages = stages.filter(({ tokens: tokens2 }) => tokens2 === null).map(({ stage }) => stage);
+  const whole = estimateInput(level, diffBytes, history);
+  const known = stages.filter(({ tokens: tokens2 }) => tokens2);
+  const knownInput = Math.ceil(inputOf(sum(known.map(({ tokens: tokens2 }) => ({ tokens: tokens2 })))) / 1e3) * 1e3;
+  const basis = !known.length ? "total" : missingStages.length ? "fallback" : "stages";
+  const inputTokens = basis === "stages" ? knownInput : Math.max(whole.inputTokens, basis === "fallback" ? knownInput : 0);
+  const tokens = basis === "stages" ? sum(known.map(({ tokens: tokens2 }) => ({ tokens: tokens2 }))) : null;
+  const estimate = {
+    schema: 1,
+    madeAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
+    level,
+    incremental,
+    diffBytes,
+    explainInline,
+    skipped,
+    basis,
+    inputTokens,
+    samples: basis === "stages" ? Math.min(...stages.map(({ samples }) => samples)) : whole.samples,
+    tokens,
+    stages,
+    missingStages,
+    wholeReview: { inputTokens: whole.inputTokens, samples: whole.samples },
+    ...confirmation(inputTokens, level, diffBytes, history)
+  };
+  if (rates) {
+    const rows = stages.flatMap(({ rows: rows2 }) => rows2);
+    const cost = basis === "stages" ? estimateCost({ rows }, rates) : { amount: null, missingModels: [] };
+    estimate.cost = {
+      currency: rates.currency,
+      source: rates.source,
+      asOf: rates.asOf,
+      amount: cost.amount,
+      unavailable: basis !== "stages" ? `no per-stage history for ${missingStages.join(", ")}` : cost.missingModels.length ? `no rates for ${cost.missingModels.join(", ")}` : cost.amount === null ? "no recorded tokens" : null,
+      missingModels: cost.missingModels,
+      models: [...new Set(rows.map(({ model }) => model))].sort()
+    };
+  }
+  return estimate;
+}
+function describeEstimate(estimate) {
+  const { basis, inputTokens, usual, wholeReview, tokens, stages, missingStages, cost } = estimate;
+  const scope = estimate.incremental ? "incremental" : "full";
+  const where = `${levelName2(estimate.level)} ${scope} review(s)`;
+  const head = `Estimated input: ~${inputTokens.toLocaleString("en-US")} tokens${usual ? `, ${usual}` : ""}`;
+  const whole = wholeReview.samples ? `whole-review model, ${wholeReview.samples === 1 ? "provisional, " : ""}from ${wholeReview.samples} past full review(s) at this level` : "rough guess: no past review at this level to compare";
+  const lines = [`${head} (${basis === "stages" ? `sum of ${stages.length} stages from per-stage history of past ${where}` : basis === "fallback" ? `whole-review fallback: some stages have no per-stage history from past ${where}` : `${whole}; no per-stage history from ${where} here yet`})`];
+  if (tokens) {
+    lines.push(`  Uncached input ~${formatK(tokens.input)}, cache writes ~${formatK(tokens.cacheWrite)}, cache reads ~${formatK(tokens.cacheRead)}, output ~${formatK(tokens.output)}`);
+  }
+  if (basis !== "total") {
+    lines.push(`  By stage: ${stages.map(({ stage, samples, tokens: tokens2 }) => tokens2 ? `${stage} ~${formatK(inputOf(tokens2))} (${samplesText(samples)})` : `${stage} no history`).join(", ")}`);
+  }
+  if (basis === "fallback") {
+    const known = stages.reduce((total, { tokens: tokens2 }) => total + (tokens2 ? inputOf(tokens2) : 0), 0);
+    lines.push(`  No comparable history for ${missingStages.join(", ")}: the total is the larger of the whole-review model (~${wholeReview.inputTokens.toLocaleString("en-US")}; ${whole}) and the stages with history (~${formatK(known)}). Token categories are unavailable.`);
+  }
+  if (cost) {
+    lines.push(cost.amount === null ? `  API-equivalent estimate unavailable: ${cost.unavailable}.` : `  API-equivalent estimate: ~${formatAmount(cost.amount)} ${cost.currency} at rates from ${cost.source} (${cost.asOf}), assuming the models past runs used (${cost.models.join(", ")}). Not a subscription charge.`);
+  }
+  return lines;
+}
+var zero2, sum, scaled, runStage, routed, formatK, samplesText, levelName2;
+var init_estimate = __esm({
+  "scripts/review/estimate.ts"() {
+    "use strict";
+    init_depth();
+    init_rates();
+    init_runs();
+    init_usage();
+    zero2 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+    sum = (rows) => {
+      const total = zero2();
+      for (const { tokens } of rows) for (const kind of tokenKinds) total[kind] += tokens[kind];
+      return total;
+    };
+    scaled = (tokens, by) => Object.fromEntries(tokenKinds.map((kind) => [kind, Math.round(tokens[kind] * by)]));
+    runStage = (stage) => STAGES.includes(stage);
+    routed = (stage) => stage === "explain" || stage === "nearby";
+    formatK = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+    samplesText = (n) => `${n} sample${n === 1 ? ", provisional" : "s"}`;
+    levelName2 = (level) => level[0].toUpperCase() + level.slice(1);
+  }
+});
+
+// scripts/review/evidence.ts
+var evidence_exports = {};
+__export(evidence_exports, {
+  BLIND_STAGES: () => BLIND_STAGES,
+  REVERT_PASSES: () => REVERT_PASSES,
+  UNCHECKED_REASONS: () => UNCHECKED_REASONS,
+  USAGE: () => USAGE,
+  addEvidence: () => addEvidence,
+  evidenceOf: () => evidenceOf,
+  hashFile: () => hashFile,
+  listEvidence: () => listEvidence,
+  main: () => main7,
+  parseEvidence: () => parseEvidence,
+  recordOf: () => recordOf,
+  recordUnchecked: () => recordUnchecked,
+  repoGit: () => repoGit,
+  resolveUnchecked: () => resolveUnchecked,
+  statusOf: () => statusOf,
+  uncheckedOf: () => uncheckedOf,
+  visibleTo: () => visibleTo
+});
+import { execFileSync as execFileSync6 } from "node:child_process";
+import { createHash as createHash4 } from "node:crypto";
+import { existsSync as existsSync9, readFileSync as readFileSync12, statSync as statSync4 } from "node:fs";
+import { isAbsolute as isAbsolute3, join as join10 } from "node:path";
+import { toUSVString as toUSVString2 } from "node:util";
+function text(value2, field, max = MAX_TEXT) {
+  if (typeof value2 !== "string" || !value2.trim()) throw new Error(`${field} must be non-empty text`);
+  if (value2.length > max) throw new Error(`${field} is longer than ${max} characters; record a shorter excerpt`);
+  if (value2 !== toUSVString2(value2)) throw new Error(`${field} must contain well-formed Unicode`);
+  return value2;
+}
+function filePath(value2, field = "path") {
+  if (typeof value2 !== "string" || value2.includes("\0") || value2.split("/").some((part) => !part || part === "." || part === "..")) {
+    throw new Error(`${field} must be a repository-relative file path`);
+  }
+  return text(value2, field);
+}
+function parseEvidence(input) {
+  if (!isObject2(input)) throw new Error("expected one evidence object");
+  const { kind, stage, ...rest } = input;
+  if (typeof stage !== "string" || !isStage(stage)) throw new Error("stage must name the stage recording this evidence");
+  const allow = (fields) => {
+    const extra2 = Object.keys(rest).find((key) => !fields.includes(key));
+    if (extra2) throw new Error(`unknown ${String(kind)} evidence field: ${extra2}`);
+  };
+  const supports = rest.supports === void 0 ? {} : { supports: text(rest.supports, "supports") };
+  switch (kind) {
+    case "source": {
+      allow(["path", "startLine", "endLine", "at", "supports"]);
+      const { startLine, endLine } = rest;
+      if (typeof startLine !== "number" || typeof endLine !== "number" || !Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
+        throw new Error("line range must be positive integers with startLine <= endLine");
+      }
+      if (endLine - startLine + 1 > MAX_LINES) throw new Error(`record at most ${MAX_LINES} lines per item; cite the relevant range`);
+      const at = rest.at ?? "head";
+      if (at !== "head" && at !== "base" && at !== "mergeBase") throw new Error("at must be head, base or mergeBase");
+      return { kind, stage, path: filePath(rest.path), startLine, endLine, at, ...supports };
+    }
+    case "command": {
+      allow(["command", "exitCode", "output", "environment", "cwd", "inputs", "supports"]);
+      if (typeof rest.exitCode !== "number" || !Number.isSafeInteger(rest.exitCode)) throw new Error("exitCode must be an integer");
+      const inputs = rest.inputs ?? [];
+      if (!Array.isArray(inputs)) throw new Error("inputs must list the paths, relative to cwd, the result depends on");
+      if (rest.cwd !== void 0 && (typeof rest.cwd !== "string" || !isAbsolute3(rest.cwd))) throw new Error("cwd must be the absolute directory the command ran in");
+      return {
+        kind,
+        stage,
+        command: text(rest.command, "command"),
+        exitCode: rest.exitCode,
+        output: text(rest.output, "output", MAX_OUTPUT),
+        environment: text(rest.environment, "environment"),
+        ...rest.cwd === void 0 ? {} : { cwd: text(rest.cwd, "cwd") },
+        inputs: [...new Set(inputs.map((path) => filePath(path, "inputs")))],
+        ...supports
+      };
+    }
+    case "revert-check": {
+      allow(["pass", "environment", "supports"]);
+      if (!REVERT_PASSES.includes(rest.pass)) throw new Error(`pass must be one of ${REVERT_PASSES.join(", ")}`);
+      return { kind, stage, pass: rest.pass, environment: text(rest.environment, "environment"), ...supports };
+    }
+    case "unchecked": {
+      allow(["what", "reason", "required"]);
+      if (!UNCHECKED_REASONS.includes(rest.reason)) {
+        throw new Error(`reason must be one of ${UNCHECKED_REASONS.join(", ")}`);
+      }
+      if (rest.required !== void 0 && typeof rest.required !== "boolean") throw new Error("required must be a boolean");
+      return { kind, stage, what: text(rest.what, "what"), reason: rest.reason, required: rest.required === true };
+    }
+    default:
+      throw new Error("kind must be source, command, revert-check or unchecked");
+  }
+}
+function repoGit(root) {
+  const git2 = (args) => execFileSync6("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+  return {
+    blob(rev, path) {
+      try {
+        return git2(["rev-parse", "--verify", "--quiet", `${rev}:${path}`]).trim() || null;
+      } catch {
+        return null;
+      }
+    },
+    show: (rev, path) => git2(["show", `${rev}:${path}`]),
+    hashFile
+  };
+}
+function hashFile(path) {
+  try {
+    return statSync4(path).isFile() ? createHash4("sha256").update(readFileSync12(path)).digest("hex") : null;
+  } catch {
+    return null;
+  }
+}
+function revertPassOf(run2, pass, read) {
+  const report = read();
+  if (!isObject2(report) || report.applicable !== true) throw new Refused(`run ${run2.id} has no revert-check result to record; run \`reviewkit revert-check ${run2.id}\` first`);
+  if (report.head !== run2.head || report.base !== run2.base && report.base !== run2.mergeBase) {
+    throw new Refused("the revert-check report is for other revisions than this run's; run the revert check again");
+  }
+  const found = Array.isArray(report.passes) ? report.passes.find((item) => isObject2(item) && item.pass === pass) : void 0;
+  if (!isObject2(found) || !isObject2(found.inputs) || typeof found.command !== "string" || typeof found.output !== "string" || !Number.isSafeInteger(found.exitCode) || typeof found.ranAt !== "string" || Number.isNaN(Date.parse(found.ranAt))) {
+    throw new Refused(`the revert-check report has no ${pass} pass with captured inputs; run the revert check again`);
+  }
+  const reverted = Array.isArray(report.revertedSource) ? report.revertedSource.filter((path) => typeof path === "string") : [];
+  return { base: report.base, reverted, pass: found };
+}
+function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
+  const blind = BLIND_STAGES.includes(input.stage);
+  switch (input.kind) {
+    case "source": {
+      const test = isTest(input.path);
+      if (test && blind) throw new Refused(`${input.stage} works before the PR's tests are read; it may not record test files`);
+      const rev = revisionOf(run2, input.at);
+      const blob = git2.blob(rev, input.path);
+      if (!blob) throw new Refused(`${input.path} does not exist at the run's ${input.at} (${rev.slice(0, 12)})`);
+      const lines = git2.show(rev, input.path).split("\n");
+      if (lines.at(-1) === "") lines.pop();
+      if (input.endLine > lines.length) throw new Refused(`${input.path} has ${lines.length} lines at the run's ${input.at}`);
+      const excerpt2 = lines.slice(input.startLine - 1, input.endLine).join("\n");
+      const { kind, path, startLine, endLine, at, supports } = input;
+      return { test, record: { kind, path, startLine, endLine, at, rev, blob, excerpt: excerpt2, ...supports ? { supports } : {} } };
+    }
+    case "command": {
+      if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not run commands for evidence`);
+      const cwd = input.cwd ?? null;
+      if (cwd !== null && !existsSync9(cwd)) throw new Refused(`cwd ${cwd} does not exist; record where the command ran`);
+      const inputs = Object.fromEntries(input.inputs.map((path) => [path, cwd === null ? null : git2.hashFile(join10(cwd, path))]));
+      const { kind, command, exitCode, output, environment, supports } = input;
+      return { test: true, record: { kind, command, exitCode, output, environment, head: run2.head, cwd, inputs, ...supports ? { supports } : {} } };
+    }
+    case "revert-check": {
+      if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not record test results`);
+      const { base, reverted, pass } = revertPassOf(run2, input.pass, readRevertCheck);
+      const { environment, supports } = input;
+      return {
+        test: true,
+        record: {
+          kind: "command",
+          command: text(pass.command, "command"),
+          exitCode: pass.exitCode,
+          output: text(pass.output, "output", MAX_OUTPUT),
+          environment,
+          head: run2.head,
+          cwd: null,
+          inputs: pass.inputs,
+          pinned: { pass: input.pass, base, reverted, ranAt: pass.ranAt },
+          ...supports ? { supports } : {}
+        }
+      };
+    }
+    case "unchecked": {
+      const { kind, what, reason, required } = input;
+      return { test: !blind, record: { kind, what, reason, required } };
+    }
+  }
+}
+function evidenceOf(db, run2) {
+  const rows = db.prepare(
+    `SELECT e.evidence_id, r.id AS run_id, e.stage, e.test, e.record FROM evidence e JOIN runs r ON r.key = e.run
+     WHERE e.run = ? ORDER BY e.rowid`
+  ).all(run2);
+  return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) }));
+}
+function addEvidence(db, repo, id, input, git2, isTest, readRevertCheck) {
+  return transaction(db, () => {
+    const run2 = getRun(db, repo, id);
+    if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; evidence requires an active run`);
+    const stage = stagesOf(db, run2.key).find((row) => row.stage === input.stage);
+    if (stage?.state !== "running") throw new Refused(`${input.stage} is ${stage?.state ?? "pending"}, not running; only a running stage records evidence`);
+    const { record, test } = recordOf(run2, input, git2, isTest, readRevertCheck);
+    const existing = evidenceOf(db, run2.key);
+    const same = [...existing].reverse().find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record));
+    const executed = record.kind === "command" && record.pinned !== void 0;
+    if (same && (executed || !existing.some((item) => item.record.kind === "unchecked" && sequence(item.evidenceId) > sequence(same.evidenceId)))) return same;
+    const evidenceId = insert(db, run2.key, input.stage, record, test, existing);
+    return { evidenceId, run: run2.id, stage: input.stage, test, record };
+  });
+}
+function visibleTo(stage, run2, item) {
+  if (item.record.kind === "unchecked" && item.run !== run2.id) return false;
+  if (!BLIND_STAGES.includes(stage)) return true;
+  return !item.test && BLIND_STAGES.includes(item.stage);
+}
+function statusOf(run2, item, git2, environment) {
+  const { record } = item;
+  if (record.kind === "unchecked") {
+    return record.resolved ? { status: "resolved", reason: `resolved by ${record.resolved.by} in ${record.resolved.stage}` } : { status: "open" };
+  }
+  if (record.kind === "source") {
+    const rev = revisionOf(run2, record.at);
+    if (rev === record.rev) return { status: "valid" };
+    const blob = git2.blob(rev, record.path);
+    return blob === record.blob ? { status: "valid" } : { status: "stale", reason: `${record.path} ${blob ? "changed" : "is gone"} at this run's ${record.at}; read it again` };
+  }
+  if (item.run !== run2.id) return { status: "stale", reason: "execution results are not reused across runs; run it again" };
+  if (record.pinned) {
+    const { pass, base, reverted } = record.pinned;
+    const differs = Object.entries(record.inputs).filter(([path, blob]) => git2.blob(pass === "reverted" && reverted.includes(path) ? base : record.head, path) !== blob).map(([path]) => path);
+    if (differs.length) return { status: "stale", reason: `the revert check's ${pass} pass ran on files that differ from its pinned revisions: ${differs.join(", ")}` };
+  } else if (record.cwd === null) {
+    return { status: "unconfirmed", reason: "no execution directory was recorded, so its inputs cannot be checked; run it again before citing it as proof" };
+  } else if (!existsSync9(record.cwd)) {
+    return { status: "unconfirmed", reason: `its execution directory ${record.cwd} is gone, so its inputs cannot be checked; run it again before citing it as proof` };
+  } else {
+    const changed = Object.entries(record.inputs).filter(([path, hash]) => git2.hashFile(join10(record.cwd, path)) !== hash).map(([path]) => path);
+    if (changed.length) return { status: "stale", reason: `inputs changed in ${record.cwd}: ${changed.join(", ")}` };
+  }
+  if (environment === void 0) {
+    return { status: "unconfirmed", reason: "same run and inputs; confirm the environment matches (--environment) or run it again before citing it as proof" };
+  }
+  return environment === record.environment ? { status: "valid" } : { status: "stale", reason: `recorded in a different environment: ${record.environment}` };
+}
+function listEvidence(db, repo, run2, stage, git2, environment) {
+  const previous = run2.incremental && run2.previous ? getRun(db, repo, run2.previous) : void 0;
+  const all = [...previous && previous.pr === run2.pr ? evidenceOf(db, previous.key) : [], ...evidenceOf(db, run2.key)];
+  const visible = all.filter((item) => visibleTo(stage, run2, item));
+  const withheld = all.filter((item) => !visibleTo(stage, run2, item) && !(item.record.kind === "unchecked" && item.run !== run2.id)).length;
+  return { items: visible.map((item) => ({ ...item, ...statusOf(run2, item, git2, environment) })), withheld };
+}
+function insert(db, run2, stage, record, test, existing = evidenceOf(db, run2)) {
+  const evidenceId = `E${existing.length + 1}`;
+  db.prepare("INSERT INTO evidence (run, evidence_id, stage, kind, test, record, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(run2, evidenceId, stage, record.kind, test ? 1 : 0, JSON.stringify(record), (/* @__PURE__ */ new Date()).toISOString());
+  return evidenceId;
+}
+function recordUnchecked(db, run2, stage, what, reason, required = false) {
+  transaction(db, () => {
+    const existing = evidenceOf(db, run2);
+    if (existing.some((item) => item.stage === stage && item.record.kind === "unchecked" && item.record.what === what && !item.record.resolved)) return;
+    insert(db, run2, stage, { kind: "unchecked", what, reason, required }, !BLIND_STAGES.includes(stage), existing);
+  });
+}
+function resolveUnchecked(db, repo, id, target, stage, by, git2, environment) {
+  return transaction(db, () => {
+    const run2 = getRun(db, repo, id);
+    if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; evidence requires an active run`);
+    if (stagesOf(db, run2.key).find((row) => row.stage === stage)?.state !== "running") throw new Refused(`${stage} is not running; only a running stage resolves unchecked work`);
+    const items = evidenceOf(db, run2.key);
+    const item = items.find((e) => e.evidenceId === target);
+    const proof = items.find((e) => e.evidenceId === by);
+    if (item?.record.kind !== "unchecked") throw new Refused(`${target} is not unchecked work in run ${id}`);
+    if (item.record.resolved) throw new Refused(`${target} was already resolved by ${item.record.resolved.by}`);
+    if (!proof || proof.record.kind === "unchecked") throw new Refused(`${by} is not source or command evidence in run ${id}`);
+    if (sequence(by) <= sequence(target)) throw new Refused(`${by} was recorded before ${target}; record the evidence the new attempt produced`);
+    if (proof.record.kind === "command" && proof.record.pinned) {
+      const opened = db.prepare("SELECT created_at FROM evidence WHERE run = ? AND evidence_id = ?").get(run2.key, target).created_at;
+      if (Date.parse(proof.record.pinned.ranAt) <= Date.parse(opened)) {
+        throw new Refused(`${by} is a revert-check pass that ran before ${target} was recorded; run the revert check again and record the new pass`);
+      }
+    }
+    if (!visibleTo(stage, run2, item) || !visibleTo(stage, run2, proof)) throw new Refused(`${stage} works before the PR's tests are read; it can't resolve with test or execution evidence`);
+    const checked = statusOf(run2, proof, git2, environment);
+    if (checked.status !== "valid") throw new Refused(`${by} is ${checked.status}${checked.reason ? ` (${checked.reason})` : ""}; only valid evidence resolves unchecked work`);
+    const record = { ...item.record, resolved: { stage, by, at: (/* @__PURE__ */ new Date()).toISOString() } };
+    db.prepare("UPDATE evidence SET record = ? WHERE run = ? AND evidence_id = ?").run(JSON.stringify(record), run2.key, target);
+    return { ...item, record };
+  });
+}
+function uncheckedOf(db, run2) {
+  return evidenceOf(db, run2).flatMap(({ stage, record }) => record.kind === "unchecked" && !record.resolved ? [{ stage, what: record.what, reason: record.reason, required: record.required }] : []);
+}
+function describe(item) {
+  const { record } = item;
+  const where = record.kind === "source" ? `${record.path}:${record.startLine}-${record.endLine} at ${record.at}` : record.kind === "command" ? `\`${record.command}\` \u2192 exit ${record.exitCode}${record.cwd ? ` in ${record.cwd}` : ""}` : `not checked: ${record.what} (${record.reason})`;
+  return `${item.evidenceId} ${item.run} ${item.stage} ${item.status}  ${where}${item.reason ? `  \u2014 ${item.reason}` : ""}`;
+}
+function main7({ positionals, values }) {
+  const [action, id, target] = positionals;
+  const stage = typeof values.stage === "string" ? values.stage : void 0;
+  const environment = typeof values.environment === "string" ? values.environment : void 0;
+  const by = typeof values.by === "string" ? values.by : void 0;
+  const add2 = action === "add" && positionals.length === 2 && values.json && !stage && environment === void 0 && by === void 0;
+  const list = action === "list" && positionals.length === 2 && stage !== void 0 && by === void 0;
+  const resolve3 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values.json;
+  if (!add2 && !list && !resolve3) usageError(`usage: reviewkit ${USAGE}`);
+  if (stage !== void 0 && !isStage(stage)) usageError(`not a stage: ${stage}`);
+  let input;
+  if (add2) {
+    try {
+      input = parseEvidence(JSON.parse(readFileSync12(0, "utf8")));
+    } catch (error) {
+      usageError(`reviewkit evidence: ${error.message}`);
+    }
+  }
+  const { db, repo, run: run2 } = openRun(id);
+  try {
+    const git2 = repoGit(run2.root);
+    if (add2) {
+      const config = loadConfig(run2.root);
+      const report = join10(run2.root, run2.workspace, "revert-check.json");
+      const readRevertCheck = () => existsSync9(report) ? JSON.parse(readFileSync12(report, "utf8")) : void 0;
+      console.log(JSON.stringify(addEvidence(db, repo, id, input, git2, (path) => classifyPath(path, config) === "test", readRevertCheck)));
+      return;
+    }
+    if (resolve3) {
+      console.log(JSON.stringify(resolveUnchecked(db, repo, id, target, stage, by, git2, environment)));
+      return;
+    }
+    const result = listEvidence(db, repo, run2, stage, git2, environment);
+    if (values.json) console.log(JSON.stringify({ run: run2.id, stage, ...result }, null, 2));
+    else {
+      console.log(result.items.length ? result.items.map(describe).join("\n") : "no recorded evidence for this stage");
+      if (result.withheld) console.log(`(${result.withheld} item(s) withheld: ${stage} works before the PR's tests are read)`);
+    }
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    console.error(`reviewkit evidence refused: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    db.close();
+  }
+}
+var BLIND_STAGES, UNCHECKED_REASONS, REVERT_PASSES, MAX_LINES, MAX_OUTPUT, MAX_TEXT, isObject2, revisionOf, sequence, USAGE;
+var init_evidence = __esm({
+  "scripts/review/evidence.ts"() {
+    "use strict";
+    init_args();
+    init_config();
+    init_paths();
+    init_run_context();
+    init_runs();
+    init_state();
+    BLIND_STAGES = ["plan", "explain"];
+    UNCHECKED_REASONS = ["limit", "budget", "blocked", "headless"];
+    REVERT_PASSES = ["head", "reverted"];
+    MAX_LINES = 80;
+    MAX_OUTPUT = 4e3;
+    MAX_TEXT = 1e3;
+    isObject2 = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
+    revisionOf = (run2, at) => at === "head" ? run2.head : at === "base" ? run2.base : run2.mergeBase;
+    sequence = (evidenceId) => Number(evidenceId.slice(1));
+    USAGE = "evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]";
   }
 });
 
@@ -10862,10 +11078,10 @@ __export(report_exports, {
 });
 import { execFileSync as execFileSync7 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync10, readFileSync as readFileSync12, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync10, readFileSync as readFileSync13, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join11 } from "node:path";
 function readProse(ws) {
-  const prose = JSON.parse(readFileSync12(join11(ws, "report-prose.json"), "utf8"));
+  const prose = JSON.parse(readFileSync13(join11(ws, "report-prose.json"), "utf8"));
   if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("report-prose.json must be an object");
   for (const field of ["summary", "header", "notes", "usage", "trivial"]) {
     const text2 = prose[field];
@@ -11018,10 +11234,10 @@ function main9({ positionals, values }) {
       if (run2.state !== "active") throw new Error(`run ${id} is ${run2.state}`);
       const ws = join11(run2.root, run2.workspace);
       const intentFile = join11(ws, "intent.md");
-      const subject = existsSync10(intentFile) ? pullRequestFromIntent(readFileSync12(intentFile, "utf8")) : void 0;
+      const subject = existsSync10(intentFile) ? pullRequestFromIntent(readFileSync13(intentFile, "utf8")) : void 0;
       const reportFile = join11(ws, "report.md");
       if (values.final && existsSync10(reportFile) && !hasStructuredReview(db, run2)) {
-        const report2 = readFileSync12(reportFile, "utf8");
+        const report2 = readFileSync13(reportFile, "utf8");
         const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin });
         if (issues2.length) throw new Error(issues2.join("\n"));
         saveReviewRecord(db, run2.key, { markdown: report2 });
@@ -11039,7 +11255,7 @@ function main9({ positionals, values }) {
       }
       const findings = findingsOf(db, run2.key);
       const explainFile = join11(ws, "explain.md");
-      const explain = existsSync10(explainFile) ? readFileSync12(explainFile, "utf8") : void 0;
+      const explain = existsSync10(explainFile) ? readFileSync13(explainFile, "utf8") : void 0;
       const removals = removedBehaviourVerdicts(explain ?? "");
       const gaps = removals.filter((r) => isGap(r.verdict));
       for (const finding of findings) {
@@ -11280,7 +11496,7 @@ __export(run_start_exports, {
 });
 import { execFileSync as execFileSync8, spawnSync as spawnSync2 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync11, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync13, renameSync as renameSync3, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync14, renameSync as renameSync3, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname as dirname4, join as join12 } from "node:path";
 function main10({ positionals, values }) {
   const [sub, pr] = positionals;
@@ -11381,7 +11597,7 @@ function startReview(db, repo, root, pr, options) {
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync13(join12(previousDir, file), "utf8");
+      return readFileSync14(join12(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -11427,7 +11643,7 @@ function startReview(db, repo, root, pr, options) {
   const places = routingDiff.split(/^diff --git /m).slice(1).reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0);
   const localFile = (file) => {
     const path = join12(root, file);
-    return existsSync11(path) ? readFileSync13(path, "utf8") : "";
+    return existsSync11(path) ? readFileSync14(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -11437,8 +11653,6 @@ function startReview(db, repo, root, pr, options) {
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff);
   const history = usageHistory(db, repo);
   const explainInline = inlineExplanation(depth.level, diffBytes);
-  const estimate = estimateInput(depth.level, diffBytes, history);
-  const quickEstimate = estimateInput("quick", diffBytes, history);
   const fetchIssue = (ref) => {
     try {
       return JSON.parse(sh("gh", ["issue", "view", ref, "--json", "number,title,body"]));
@@ -11480,6 +11694,27 @@ ${issue.body || "_(no body)_"}`
     skip.execute = "headless review does not run PR code";
     skip.handoff = "headless Phase A";
   }
+  let rates;
+  if (settings.rates) {
+    try {
+      rates = ratesFrom(settings.rates);
+    } catch (error) {
+      console.warn(`warning: rates file ${settings.rates} not used: ${error.message}`);
+    }
+  }
+  const stageSamples = stageHistory(db, repo);
+  const estimateFor = (level, skips) => estimateReview({
+    level,
+    incremental,
+    diffBytes,
+    skip: skips,
+    history,
+    stageHistory: stageSamples,
+    rates,
+    explainInline: !settings.subagents || inlineExplanation(level, diffBytes)
+  });
+  const estimate = estimateFor(depth.level, skip);
+  const quickEstimate = depth.level === "quick" ? estimate : estimateFor("quick", { ...plannedSkips("quick", effectiveStages(settings, projectRunsApp(root))), ...skip });
   const start = {
     repo,
     pr: Number(pr),
@@ -11526,6 +11761,7 @@ ${issue.body || "_(no body)_"}`
         const { meta, files } = prepared ?? prepareWorkspace(outDir);
         writeFileSync3(join12(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
         if (hashes) recordArtifactHashes(db, run3, hashes);
+        saveRunEstimate(db, run3.key, estimate);
         recordArtifacts(db, run3, hashes ? ["meta.json"] : [...files, "meta.json"]);
       } catch (error) {
         abandonRun(db, run3.key);
@@ -11705,8 +11941,8 @@ ${shown}${more}`;
 ` : "") + (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(", ")}
 ` : "") + `  Review level: ${depth.level} (${depth.reason})
   Explanation: ${explainInline ? "inline" : "eligible for a background explainer"}
-  Estimated input: ~${estimate.inputTokens.toLocaleString("en-US")} tokens${estimate.usual ? `, ${estimate.usual}` : ""} (${estimate.samples ? `${estimate.samples === 1 ? "provisional, " : ""}from ${estimate.samples} past review(s) at this level` : "rough guess: no past review at this level to compare"})
-` + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
+` + describeEstimate(estimate).map((line) => `  ${line}
+`).join("") + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
 ` : "") + `  ${TOKEN_NOTE}
 ` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString("en-US")} tokens.
 ` : "") + `  source/config/docs: ${visible.length} files, ${lines("source") + lines("config") + lines("docs")} lines changed
@@ -11726,6 +11962,8 @@ var init_run_start = __esm({
     init_cleanup();
     init_signals();
     init_depth();
+    init_estimate();
+    init_rates();
     init_report();
     init_runs();
     init_run_context();
@@ -12002,11 +12240,11 @@ var init_headless = __esm({
 });
 
 // scripts/review/stage-spec.ts
-import { existsSync as existsSync12, readFileSync as readFileSync14 } from "node:fs";
+import { existsSync as existsSync12, readFileSync as readFileSync15 } from "node:fs";
 import { join as join14 } from "node:path";
 function emptyLeadSection(path, heading, optional = false) {
   if (!existsSync12(path)) return false;
-  const lines = readFileSync14(path, "utf8").split(/\r?\n/);
+  const lines = readFileSync15(path, "utf8").split(/\r?\n/);
   const label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
   const matches = lines.flatMap((line, index2) => {
     const value2 = label(line);
@@ -12101,11 +12339,11 @@ function spec({ positionals, values }) {
     const why = refusal(run2.state, stages, "begin", name);
     if (why) throw new Error(`reviewkit stage spec refused: ${why}`);
     const metaPath = join14(run2.root, run2.workspace, "meta.json");
-    const meta = JSON.parse(readFileSync14(metaPath, "utf8"));
+    const meta = JSON.parse(readFileSync15(metaPath, "utf8"));
     if (meta.run !== id || meta.head !== run2.head || meta.base !== run2.base) throw new Error("run workspace metadata does not match its recorded run/base/head");
     if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Error("run metadata has no valid diffBytes");
     const intentPath = join14(run2.root, run2.workspace, "intent.md");
-    const trivialCandidate = meta.trivialTicked === true && existsSync12(intentPath) && !readFileSync14(intentPath, "utf8").includes("Marked trivial, but touches runtime code");
+    const trivialCandidate = meta.trivialTicked === true && existsSync12(intentPath) && !readFileSync15(intentPath, "utf8").includes("Marked trivial, but touches runtime code");
     const previous = run2.previous ? getRun(db, repo, run2.previous) : void 0;
     const workspace = join14(run2.root, run2.workspace);
     const noNearbyLeads = name === "nearby" && emptyLeadSection(join14(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join14(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join14(workspace, "execute.md"), "Nearby leads", true));
@@ -12176,7 +12414,7 @@ __export(stage_exports, {
   next: () => next,
   status: () => status
 });
-import { existsSync as existsSync13, readFileSync as readFileSync15, statSync as statSync5 } from "node:fs";
+import { existsSync as existsSync13, readFileSync as readFileSync16, statSync as statSync5 } from "node:fs";
 import { join as join15 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 function refuse(why) {
@@ -12226,7 +12464,7 @@ function main12({ positionals, values }) {
           if (stage !== "report" && stage !== "finish") return;
           if (!hasStructuredReview(db, current)) {
             recordArtifacts(db, current, ["report.md"]);
-            if (stage === "finish") saveReviewRecord(db, current.key, { markdown: readFileSync15(join15(ws, "report.md"), "utf8") });
+            if (stage === "finish") saveReviewRecord(db, current.key, { markdown: readFileSync16(join15(ws, "report.md"), "utf8") });
             return;
           }
           try {
@@ -12234,8 +12472,8 @@ function main12({ positionals, values }) {
             if (problems.length) throw new Refused(problems.join("\n"));
             if (stage === "finish") {
               const saved = reviewRecordOf(db, current.key);
-              const review = JSON.parse(readFileSync15(join15(ws, "review.json"), "utf8"));
-              if (!saved || !("prose" in saved) || !isDeepStrictEqual3(saved.review, review) || renderRecord(saved) !== readFileSync15(join15(ws, "report.md"), "utf8")) {
+              const review = JSON.parse(readFileSync16(join15(ws, "review.json"), "utf8"));
+              if (!saved || !("prose" in saved) || !isDeepStrictEqual3(saved.review, review) || renderRecord(saved) !== readFileSync16(join15(ws, "report.md"), "utf8")) {
                 throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
               }
             }
@@ -12362,7 +12600,7 @@ __export(revert_check_exports, {
   main: () => main13
 });
 import { execFileSync as execFileSync10, spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync14, lstatSync as lstatSync2, mkdirSync as mkdirSync5, readFileSync as readFileSync16, readlinkSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync14, lstatSync as lstatSync2, mkdirSync as mkdirSync5, readFileSync as readFileSync17, readlinkSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join16 } from "node:path";
 function main13({ positionals, values }) {
@@ -12399,7 +12637,7 @@ function main13({ positionals, values }) {
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync16(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync17(metaPath, "utf8")));
   } else {
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
@@ -12493,7 +12731,7 @@ Not applicable: ${why}.
     }
     const envFile = join16(root, ".env");
     if (existsSync14(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync16(envFile, "utf8"))?.[1];
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync17(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
@@ -12576,7 +12814,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
       });
       if (ran.status !== 0 && vitestExit === 0) vitestExit = ran.status ?? 1;
       if (!existsSync14(out)) throw new Error(`vitest (${label}) produced no report \u2014 try --keep and run it by hand in ${wt}`);
-      const json = JSON.parse(readFileSync16(out, "utf8"));
+      const json = JSON.parse(readFileSync17(out, "utf8"));
       for (const tr of json.testResults ?? []) {
         const file = String(tr.name).slice(wt.length + 1);
         const cases = (tr.assertionResults ?? []).map((a) => ({
@@ -12755,7 +12993,7 @@ __export(purge_exports, {
   main: () => main14
 });
 import { execFileSync as execFileSync11, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync15, readdirSync as readdirSync3, readFileSync as readFileSync17, realpathSync as realpathSync4, rmSync as rmSync6 } from "node:fs";
+import { existsSync as existsSync15, readdirSync as readdirSync3, readFileSync as readFileSync18, realpathSync as realpathSync4, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join17 } from "node:path";
 function main14({ values }) {
@@ -12788,7 +13026,7 @@ function main14({ values }) {
   const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
   const unfiled = folders.filter(({ ws, f }) => existsSync15(join17(ws, f, "issues"))).flatMap(({ ws, f }) => {
     const dir = join17(ws, f, "issues");
-    const drafts = Object.fromEntries(readdirSync3(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync17(join17(dir, n), "utf8")]));
+    const drafts = Object.fromEntries(readdirSync3(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync18(join17(dir, n), "utf8")]));
     return unfiledDrafts(drafts).map((n) => `${f}/issues/${n}`);
   });
   const plan = [
@@ -12855,7 +13093,7 @@ __export(check_config_exports, {
   validateShape: () => validateShape
 });
 import { execFileSync as execFileSync12 } from "node:child_process";
-import { existsSync as existsSync16, readFileSync as readFileSync18 } from "node:fs";
+import { existsSync as existsSync16, readFileSync as readFileSync19 } from "node:fs";
 import { join as join18 } from "node:path";
 function validateShape(raw) {
   const errors = [];
@@ -12947,7 +13185,7 @@ function main15({ positionals, values }) {
   let raw = null;
   if (report.configFile) {
     try {
-      raw = JSON.parse(readFileSync18(file, "utf8"));
+      raw = JSON.parse(readFileSync19(file, "utf8"));
       report.errors = validateShape(raw);
     } catch (e) {
       report.errors = [`not valid JSON: ${e.message}`];
@@ -12960,8 +13198,8 @@ function main15({ positionals, values }) {
   }
   const notes = typeof values.notes === "string" ? values.notes : join18(root, PROJECT_NOTES_PATH);
   const org = join18(root, ORG_RULES_PATH);
-  const projectNotes = existsSync16(notes) ? readFileSync18(notes, "utf8") : "";
-  const orgRules = existsSync16(org) ? readFileSync18(org, "utf8") : "";
+  const projectNotes = existsSync16(notes) ? readFileSync19(notes, "utf8") : "";
+  const orgRules = existsSync16(org) ? readFileSync19(org, "utf8") : "";
   if (!report.errors.length) {
     const titles = raw?.signals?.map(({ title }) => title) ?? [];
     report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) => `${error.startsWith("org:") ? org : notes}: ${error}`));
@@ -12997,11 +13235,9 @@ var init_check_config = __esm({
 var compare_exports = {};
 __export(compare_exports, {
   compareFindings: () => compareFindings,
-  estimateCost: () => estimateCost,
   main: () => main16,
   reviewTiming: () => reviewTiming
 });
-import { readFileSync as readFileSync19 } from "node:fs";
 import { isDeepStrictEqual as isDeepStrictEqual4, stripVTControlCharacters } from "node:util";
 function reviewTiming(stages) {
   const missing = [];
@@ -13060,34 +13296,13 @@ function compareFindings(before, after) {
   }
   return { added: [...remaining], removed, matched };
 }
-function ratesFrom(path) {
-  const data = JSON.parse(readFileSync19(path, "utf8"));
-  const date = data?.asOf && Date.parse(data.asOf);
-  if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
-    throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
-  }
-  return data;
-}
-function estimateCost(summary, rates) {
-  if (!summary?.rows.length) return { amount: null, missingModels: [] };
-  let amount = 0;
-  const missing = /* @__PURE__ */ new Set();
-  for (const { model, tokens } of summary.rows) {
-    if (!knownModel(model) || !Object.hasOwn(rates.models, model)) {
-      missing.add(model || "unknown");
-      continue;
-    }
-    for (const kind of tokenKinds) amount += tokens[kind] / 1e6 * rates.models[model][kind];
-  }
-  return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
-}
 function predatesFinish(run2, usage, stages) {
   if (run2.state !== "finished") return false;
   if (usage.phase) return usage.phase === "draft";
   const closeout = stages.find(({ stage }) => stage === "finish")?.startedAt ?? run2.finishedAt;
   return closeout !== null && usage.collectedAt < closeout;
 }
-function describeRun({ run: run2, review, stages, usage: stored }, rates) {
+function describeRun({ run: run2, review, stages, usage: stored, estimate }, rates) {
   const usage = stored && predatesFinish(run2, stored, stages) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before closeout."] } : stored ?? null;
   return {
     id: run2.id,
@@ -13106,6 +13321,7 @@ function describeRun({ run: run2, review, stages, usage: stored }, rates) {
     stages: stages.map(({ stage, state, reason, model }) => ({ stage, state, reason, model })),
     timing: reviewTiming(stages),
     usage,
+    estimate: estimate ?? null,
     ...rates && { cost: estimateCost(usage?.summary ?? null, rates) },
     findings: review?.findings ?? null
   };
@@ -13145,7 +13361,7 @@ function main16({ positionals, values }) {
       if (run2.state !== "finished" && (run2.state !== "active" || run2.headlessLeaseUntil !== void 0 || !stages.some(({ stage, state }) => stage === "report" && state === "done"))) {
         throw new Error(`run ${id} has no completed review`);
       }
-      return { run: run2, stages, review: reviewRecordOf(db, run2.key)?.review, usage: usageCollectionOf(db, run2.key) };
+      return { run: run2, stages, review: reviewRecordOf(db, run2.key)?.review, usage: usageCollectionOf(db, run2.key), estimate: runEstimateOf(db, run2.key) };
     };
     db.exec("BEGIN");
     const first = load(left);
@@ -13182,6 +13398,9 @@ function main16({ positionals, values }) {
       if (run2.usage?.summary) lines.push(formatTable(run2.usage.summary));
       else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit usage ${run2.id} --record.`);
       run2.usage?.gaps.forEach((gap) => lines.push(`  ${gap}`));
+      if (run2.estimate && run2.usage?.summary) estimateAgainstActual(run2.estimate, run2.usage.summary).forEach((line) => lines.push(`  ${line}`));
+      else if (run2.estimate) lines.push(`  Estimate at run start: ~${run2.estimate.inputTokens.toLocaleString("en-US")} input tokens; actual usage unavailable.`);
+      else lines.push("  No estimate was stored at run start.");
       if (run2.cost) {
         const { amount, missingModels } = run2.cost;
         lines.push(`  API-equivalent estimate: ${amount === null ? "unavailable" : `${amount.toFixed(6)} ${rates?.currency} for recorded tokens`}`);
@@ -13200,19 +13419,18 @@ function main16({ positionals, values }) {
     db.close();
   }
 }
-var normalize2, fingerprint, tokenKinds, ms, findingLabel;
+var normalize2, fingerprint, ms, findingLabel;
 var init_compare = __esm({
   "scripts/review/compare.ts"() {
     "use strict";
     init_args();
+    init_rates();
     init_run_context();
     init_runs();
     init_state();
     init_usage();
-    init_verification();
     normalize2 = (text2) => text2?.trim().replace(/\s+/g, " ");
     fingerprint = (finding) => JSON.stringify(finding.path ? [finding.rule, finding.path, normalize2(finding.quote)] : [finding.rule, normalize2(finding.evidence?.text)]);
-    tokenKinds = ["input", "cacheWrite", "cacheRead", "output"];
     ms = (value2) => value2 === null ? "unavailable" : `${(value2 / 1e3).toFixed(3)}s`;
     findingLabel = (finding) => {
       const location2 = "path" in finding ? `${finding.path}:${finding.startLine} ${JSON.stringify(finding.quote)}` : "";

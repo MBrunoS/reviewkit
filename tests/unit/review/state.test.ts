@@ -19,7 +19,11 @@ import {
   renewHeadlessLease,
   releasePrCleanup,
   reviewRecordOf,
+  runEstimateOf,
   runsOf,
+  saveRunEstimate,
+  saveUsageCollection,
+  stageHistory,
   stagesOf,
   stageStep,
   SCHEMA_VERSION,
@@ -100,7 +104,7 @@ describe('runs', () => {
   it('keeps stored reviews when upgrading a schema 10 database for cleanup claims', () => {
     const run = finish(started(startRun(db, start())).key)
     saveReviewRecord(db, run.key, { markdown: 'Trivial: typo.\n' })
-    db.exec('DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
+    db.exec('DROP TABLE run_estimates; DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
     const upgraded = openDb(path)
     try {
       expect(reviewRecordOf(upgraded, run.key)).toEqual({ markdown: 'Trivial: typo.\n' })
@@ -307,7 +311,58 @@ describe('findings', () => {
   })
 })
 
+describe('per-stage estimate history', () => {
+  const config = { schema: 1 as const, version: '0', host: null, diffBytes: 1000, subagents: true,
+    stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true },
+    models: { claude: { explain: 'a', explainDeep: 'a', nearby: 'a', verify: 'a' }, codex: { explain: 'a', explainDeep: 'a', nearby: 'a', verify: 'a' } } }
+  const collected = (key: number, input: number, phase: 'draft' | 'closeout' = 'closeout') => saveUsageCollection(db, key, {
+    schema: 1, collectedAt: 'now', phase, gaps: [], summary: {
+      pr: 42, start: 'now', sessions: { claude: 1, codex: 0 },
+      rows: [{ stage: 'plan', agent: 'claude', model: 'm', calls: 1, tokens: { input, cacheWrite: 0, cacheRead: 0, output: 0 } }],
+      total: { calls: 1, tokens: { input, cacheWrite: 0, cacheRead: 0, output: 0 } },
+    },
+  })
+
+  it('keeps the newest finished full and incremental run per PR apart, and leaves out drafts and unfinished runs', () => {
+    const old = finish(started(startRun(db, start({ config }))).key)
+    collected(old.key, 10)
+    const full = finish(started(startRun(db, start({ config, head: 'n'.repeat(40) }))).key)
+    collected(full.key, 20)
+    const delta = finish(started(startRun(db, start({ config, head: 'i'.repeat(40), incremental: true, previous: full.id }))).key)
+    collected(delta.key, 5)
+    const draft = finish(started(startRun(db, start({ config, pr: 43 }))).key)
+    collected(draft.key, 99, 'draft')
+    const active = started(startRun(db, start({ config, pr: 44 })))
+    collected(active.key, 99)
+    const history = stageHistory(db, repo)
+    expect(history.map(({ pr, incremental, rows }) => [pr, incremental, rows[0].tokens.input])).toEqual([[42, true, 5], [42, false, 20]])
+    expect(history[1]).toMatchObject({ level: 'standard', diffBytes: 1000, explainInline: false, done: expect.arrayContaining(['plan', 'report', 'finish']) })
+  })
+
+  it('stores a run estimate and deletes it with the run', () => {
+    const run = started(startRun(db, start()))
+    expect(runEstimateOf(db, run.key)).toBeUndefined()
+    const estimate = { schema: 1, inputTokens: 1000 } as Parameters<typeof saveRunEstimate>[2]
+    saveRunEstimate(db, run.key, estimate)
+    saveRunEstimate(db, run.key, { ...estimate, inputTokens: 2000 })
+    expect(runEstimateOf(db, run.key)).toMatchObject({ inputTokens: 2000 })
+    db.prepare('DELETE FROM runs WHERE key = ?').run(run.key)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
+  })
+})
+
 describe('schema', () => {
+  it('upgrades a schema 13 database with a run estimates table, keeping its runs', () => {
+    const run = started(startRun(db, start()))
+    db.exec('DROP TABLE run_estimates; PRAGMA user_version = 13;')
+    db.close()
+    db = openDb(path)
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
+    expect(getRun(db, repo, run.id)?.key).toBe(run.key)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
+  })
+
+
   it('refuses databases from before the supported per-user schema', () => {
     db.exec('PRAGMA user_version = 7')
     db.close()
@@ -319,7 +374,7 @@ describe('schema', () => {
   it('upgrades a schema 12 database, keeping its usage records, and adds the evidence and budget tables', () => {
     const run = finish(started(startRun(db, start())).key)
     db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, '{}')").run(run.key)
-    db.exec('DROP TABLE evidence; DROP TABLE run_budgets; PRAGMA user_version = 12;')
+    db.exec('DROP TABLE run_estimates; DROP TABLE evidence; DROP TABLE run_budgets; PRAGMA user_version = 12;')
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })

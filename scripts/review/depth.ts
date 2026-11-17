@@ -82,20 +82,39 @@ export function compareToUsual(inputTokens: number, level: ReviewLevel, history:
   return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}× ${what}` }
 }
 
-export function estimateInput(level: ReviewLevel, diffBytes: number, history: UsageSample[]) {
-  const baseline = { quick: 150_000, standard: 650_000, deep: 1_500_000 }
-  const comparable = history.filter((sample) => sample.level === level).map((sample) => {
-    // Planning, setup and validation have a cost even when the patch is small.
-    const fixed = Math.min(baseline[level], sample.inputTokens)
-    return fixed + (sample.inputTokens - fixed) * (diffBytes + 16_384) / (sample.diffBytes + 16_384)
-  }).sort((a, b) => a - b)
-  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : baseline[level] + 12 * diffBytes
-  const inputTokens = Math.ceil(predicted / 1_000) * 1_000
-  // Ask only when this review is unusual: twice the usual at its level, or,
-  // with nothing to compare, a big diff. A normal review starts without a question.
+/** Typical input for a review at each level, used for its fixed part and when nothing here compares. */
+const BASELINE: Record<ReviewLevel, number> = { quick: 150_000, standard: 650_000, deep: 1_500_000 }
+
+/**
+ * How much a past review's input scales to a diff of `diffBytes`: its fixed
+ * part stays, the rest grows with the diff. A ratio, so stage and token
+ * category breakdowns scale the same way as the total.
+ */
+export function scaleFactor(level: ReviewLevel, sampleInput: number, sampleDiffBytes: number, diffBytes: number): number {
+  if (sampleInput <= 0) return 1
+  // Planning, setup and validation have a cost even when the patch is small.
+  const fixed = Math.min(BASELINE[level], sampleInput)
+  return (fixed + (sampleInput - fixed) * (diffBytes + 16_384) / (sampleDiffBytes + 16_384)) / sampleInput
+}
+
+/**
+ * Ask only when this review is unusual: twice the usual at its level, or,
+ * with nothing to compare, a big diff. A normal review starts without a question.
+ */
+export function confirmation(inputTokens: number, level: ReviewLevel, diffBytes: number, history: UsageSample[]) {
   const usual = compareToUsual(inputTokens, level, history)
   const size = sizeNote(diffBytes, history)
   const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES
   const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ''}` : `${size}, with no past ${levelName(level)} review here to compare`
-  return { inputTokens, samples: comparable.length, usual: usual?.text ?? null, size, confirm, why }
+  return { usual: usual?.text ?? null, size, confirm, why }
+}
+
+/** The whole-review model: past total input at this level, scaled by diff size. */
+export function estimateInput(level: ReviewLevel, diffBytes: number, history: UsageSample[]) {
+  const comparable = history.filter((sample) => sample.level === level)
+    .map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes))
+    .sort((a, b) => a - b)
+  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : BASELINE[level] + 12 * diffBytes
+  const inputTokens = Math.ceil(predicted / 1_000) * 1_000
+  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) }
 }

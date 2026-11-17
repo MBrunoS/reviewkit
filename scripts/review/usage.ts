@@ -40,8 +40,10 @@ import { readJson } from './json'
 import { usageError, type Args } from './args'
 import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
-import { getRun, openRepoDb, recordUsage, runsOf, saveUsageCollection, stagesOf, transaction, usageCollectionOf, usageHistory, usageOf, type Db, type Run } from './state'
+import { getRun, openRepoDb, recordUsage, runEstimateOf, runsOf, saveUsageCollection, stagesOf, transaction, usageCollectionOf, usageHistory, usageOf, type Db, type Run } from './state'
 import { compareToUsual, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
+import type { ReviewEstimate } from './estimate'
+import { formatAmount } from './rates'
 import { knownModel } from './verification'
 
 export interface Tokens {
@@ -516,7 +518,8 @@ export interface Comparison {
   level: ReviewLevel
   diffBytes: number
   history: UsageSample[]
-  estimate?: InputEstimate
+  /** What `run start` estimated: the stored record, or the older total-only estimate from meta.json. */
+  estimate?: InputEstimate | ReviewEstimate
 }
 
 /** How the review compares, and what made it big: the words the footer and the table lead with. */
@@ -575,8 +578,43 @@ export function formatTable(s: UsageSummary, c?: Comparison): string {
     fmt(total),
     '',
     `${explainUsage(s, c).join('; ')}.`.replace(/^./, (x) => x.toUpperCase()),
+    ...(c?.estimate && 'schema' in c.estimate ? estimateAgainstActual(c.estimate, s) : []),
     `input = everything the model read, cached re-reads included. ${TOKEN_NOTE} Stages are approximate: explicit markers indicate stage transitions in new reviews.`,
   ].join('\n')
+}
+
+const versus = (estimated: number, actual: number) => `~${formatTokens(estimated)} estimated, ${formatTokens(actual)} used`
+
+/** The estimate `run start` stored, against what the run used: total, token categories, stages and the money estimate. */
+export function estimateAgainstActual(estimate: ReviewEstimate, s: UsageSummary): string[] {
+  const actual = inputOf(s.total.tokens)
+  const basis = estimate.basis === 'stages' ? `from per-stage history, fewest samples ${estimate.samples}`
+    : estimate.basis === 'fallback' ? `whole-review fallback: no history for ${estimate.missingStages.join(', ')}`
+    : 'whole-review model: no per-stage history'
+  const ratio = estimate.inputTokens ? ` (${(actual / estimate.inputTokens).toPrecision(2)}× the estimate)` : ''
+  const lines = [`Estimate at run start (${basis}): input ${versus(estimate.inputTokens, actual)}${ratio}`]
+  const t = s.total.tokens
+  if (estimate.tokens) {
+    const e = estimate.tokens
+    lines.push(`  uncached ${versus(e.input, t.input)}; cache writes ${versus(e.cacheWrite, t.cacheWrite)}; ` +
+      `cache reads ${versus(e.cacheRead, t.cacheRead)}; output ${versus(e.output, t.output)}`)
+  }
+  const used = new Map<Stage, number>()
+  for (const row of s.rows) used.set(row.stage, (used.get(row.stage) ?? 0) + inputOf(row.tokens))
+  const stages = [...new Set([...estimate.stages.map(({ stage }) => stage), ...used.keys()])]
+    .sort((a, b) => STAGES.indexOf(a) - STAGES.indexOf(b))
+  lines.push(`  By stage: ${stages.map((stage) => {
+    const planned = estimate.stages.find((row) => row.stage === stage)
+    const spent = formatTokens(used.get(stage) ?? 0)
+    return !planned ? `${stage} not estimated, ${spent} used`
+      : planned.tokens ? `${stage} ${versus(inputOf(planned.tokens), used.get(stage) ?? 0)}` : `${stage} no history, ${spent} used`
+  }).join('; ')}`)
+  if (estimate.cost) {
+    const { amount, currency, source, asOf, unavailable } = estimate.cost
+    lines.push(amount === null ? `  API-equivalent estimate at run start: unavailable (${unavailable}).`
+      : `  API-equivalent estimate at run start: ~${formatAmount(amount)} ${currency} at rates from ${source} (${asOf}). Not a subscription charge.`)
+  }
+  return lines
 }
 
 // ---- finding the logs ----
@@ -735,9 +773,11 @@ export function main({ positionals, values }: Args): void {
     : live && preferStored(stored, live) ? stored : live
   const summary = run ? collection?.summary : readUsage(root, pr)
   const fromRecord = collection !== undefined && collection !== live
+  const estimate = run ? runEstimateOf(db, run.key) : undefined
   if (values.json && collection) {
     console.log(JSON.stringify({
       ...summary, collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps },
+      ...(estimate && { estimate }),
     }, null, 2))
     if (!summary) process.exitCode = 1
     return
@@ -748,7 +788,7 @@ export function main({ positionals, values }: Args): void {
   const own = run ? usageOf(db, run.key) : undefined
   const level = workspace?.depth?.level ?? own?.level
   const diffBytes = run?.config?.diffBytes ?? workspace?.diffBytes ?? own?.diffBytes
-  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: workspace?.estimate } : undefined
+  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: estimate ?? workspace?.estimate } : undefined
   if (values.json) console.log(JSON.stringify(summary, null, 2))
   else if (values.line) console.log(formatLine(summary, comparison) + (fromRecord ? ` From the record of ${collection.collectedAt}.` : ''))
   else {
