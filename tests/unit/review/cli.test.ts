@@ -8,6 +8,7 @@ import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
 import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
+import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
 import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
@@ -967,7 +968,22 @@ describe('a run, through the CLI', () => {
     const stats = run('stats')
     expect(stats.status, stats.stderr).toBe(0)
     expect(stats.stdout).toContain(`${finding.rule}\t1\t0\t1\t0\t0`)
-    expect(JSON.parse(run('stats', '--json').stdout).byRule).toContainEqual({ rule: finding.rule, findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 })
+    const exported = JSON.parse(run('stats', '--json').stdout)
+    expect(statsProblems(exported)).toEqual([])
+    expect(exported.findingOutcomes.byRule).toContainEqual({ rule: finding.rule, findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 })
+    expect(exported.runs).toMatchObject([{ id: first.id, findings: { total: 1, items: [{ findingId: saved.findingId, decision: 'dismissed', reason: 'Covered by the queue.' }] } }])
+    const findingsCsv = run('stats', '--csv', 'findings')
+    expect(findingsCsv.status, findingsCsv.stderr).toBe(0)
+    expect(findingsCsv.stdout.split('\n')[0]).toBe(CSV_COLUMNS.findings.join(','))
+    expect(findingsCsv.stdout).toContain(`${saved.findingId},Should fix,M,${finding.rule},src/task.ts,12,12,return save(task),,,new,dismissed,Covered by the queue.`)
+    expect(run('stats', '--csv', 'runs').stdout.split('\n').filter(Boolean)).toHaveLength(2)
+    expect(run('stats', '--csv', 'stages').stdout.split('\n')[0]).toBe(CSV_COLUMNS.stages.join(','))
+    expect(run('stats', '--csv', 'nope').status).toBe(2)
+    expect(run('stats', '--json', '--csv', 'runs').status).toBe(2)
+    expect(run('stats', '--since', 'yesterday').status).toBe(2)
+    expect(JSON.parse(run('stats', '--json', '--pr', '8').stdout).runs).toEqual([])
+    expect(JSON.parse(run('stats', '--json', '--since', '2999-01-01').stdout).runs).toEqual([])
+    expect(JSON.parse(run('stats', '--json', '--all-repos').stdout)).toMatchObject({ filters: { allRepos: true }, runs: [{ id: first.id }] })
 
     const final = artifact(first.id, 'report.md')
     rmSync(join(repo, '.review'), { recursive: true })

@@ -1,0 +1,426 @@
+/**
+ * The stats export: finished reviews as one versioned document, and as flat
+ * CSV tables for spreadsheets. Unlike the state database, the document is a
+ * public contract: spec/stats.schema.json and docs/stats-export.md.
+ *
+ *   statsExport(db, filter)   the document (version 1), for `stats --json` and reports
+ *   statsCsv(doc, kind)       one table of it: runs, stages or findings
+ *   statsSummary(doc)         the short text `reviewkit stats` prints
+ *
+ * Reads only what is stored. A measurement that was never recorded is null in
+ * the document and an empty CSV cell, never zero.
+ */
+import Ajv, { type ValidateFunction } from 'ajv'
+import versionInfo from '../../package.json'
+import schema from '../../spec/stats.schema.json'
+import type { Review } from './check-review'
+import { predatesFinish, reviewTiming } from './compare'
+import { CATEGORIES, findingsOf, type Finding } from './findings'
+import { findingStats, runStatus, type Decision, type Status } from './lifecycle'
+import type { Scope } from './scope'
+import { finishedRunsWhere, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
+import { inputOf, type Tokens, type UsageRow } from './usage'
+
+export const STATS_VERSION = 1
+
+export interface StatsFilters {
+  /** ISO timestamp: runs finished at or after it. */
+  since: string | null
+  pr: number | null
+  allRepos: boolean
+}
+
+export interface StageUsage {
+  calls: number
+  tokens: Tokens
+}
+
+export interface StatsStage {
+  stage: string
+  state: string
+  reason: string | null
+  /** The model recorded when the stage was marked done. */
+  model: string | null
+  startedAt: string | null
+  endedAt: string | null
+  elapsedMs: number | null
+}
+
+export interface StatsFinding {
+  findingId: string
+  category: string
+  risk: string
+  rule: string
+  path: string | null
+  startLine: number | null
+  endLine: number | null
+  quote: string | null
+  verification: 'confirmed' | 'disputed' | null
+  /** Models that raised the finding, when attributed. */
+  models: string[]
+  status: Status
+  decision: Decision | null
+  reason: string | null
+}
+
+export interface StatsRun {
+  repository: string
+  id: string
+  pr: number
+  base: string
+  mergeBase: string
+  head: string
+  level: string
+  mode: 'interactive' | 'headless'
+  incremental: boolean
+  previous: string | null
+  /** Expected paths and changed paths outside them; null when not stated or not recorded. */
+  scope: Scope | null
+  /** ReviewKit version that ran the review, when known. */
+  version: string | null
+  /** Settings captured at run start; null for runs that predate them. */
+  settings: RunConfig | null
+  startedAt: string
+  finishedAt: string | null
+  timing: Omit<ReturnType<typeof reviewTiming>, 'stages'>
+  stages: StatsStage[]
+  /** The saved usage record; null when none was recorded. */
+  usage: {
+    collectedAt: string
+    phase: 'draft' | 'closeout' | null
+    sessions: { claude: number; codex: number }
+    total: StageUsage
+    rows: UsageRow[]
+  } | null
+  /** Why usage is missing or incomplete, in words. */
+  gaps: string[]
+  /** The estimate made at run start (estimate.ts); null for runs started before estimates were stored. */
+  estimate: {
+    madeAt: string
+    basis: 'stages' | 'fallback' | 'total'
+    inputTokens: number
+    samples: number
+    /** By token category; null unless every stage had history. */
+    tokens: Tokens | null
+  } | null
+  /** Null for older reviews kept only as Markdown. */
+  findings: {
+    total: number
+    byCategory: Record<(typeof CATEGORIES)[number], number>
+    items: StatsFinding[]
+  } | null
+  /** What this run recorded about findings; null when the run predates statuses. */
+  outcomes: { new: number; stillThere: number; resolved: number; filed: number; dismissed: number } | null
+}
+
+type Outcomes = ReturnType<typeof findingStats>
+
+export interface StatsExport {
+  version: typeof STATS_VERSION
+  generatedAt: string
+  generatedBy: { tool: 'reviewkit'; version: string }
+  filters: StatsFilters
+  repositories: string[]
+  runs: StatsRun[]
+  /** Filed, dismissed and resolved per rule and per model (finding-lifecycle.md). */
+  findingOutcomes: Omit<Outcomes, 'schema'>
+}
+
+type ReviewFinding = Review['findings'][number]
+
+function findingItems(db: Db, run: Parameters<typeof runStatus>[1], review: Review | undefined): StatsRun['findings'] {
+  const recorded: (ReviewFinding | Finding)[] = review?.findings ?? findingsOf(db, run.key)
+  // Older reviews kept only as Markdown have no structured findings.
+  const record = reviewRecordOf(db, run.key)
+  if (!review && !recorded.length && record && 'markdown' in record && record.markdown !== undefined) return null
+  const status = new Map(runStatus(db, run).findings.map((f) => [f.findingId, f]))
+  const items = recorded.map((finding): StatsFinding => {
+    const known = status.get(finding.findingId)
+    const code = 'path' in finding && finding.path ? finding : undefined
+    return {
+      findingId: finding.findingId,
+      category: finding.category,
+      risk: finding.risk,
+      rule: finding.rule,
+      path: code?.path ?? null,
+      startLine: code?.startLine ?? null,
+      endLine: code?.endLine ?? null,
+      quote: code?.quote ?? null,
+      verification: ('verification' in finding && finding.verification?.outcome) || null,
+      models: known?.models ?? [],
+      status: known?.status ?? 'unknown',
+      decision: (known?.decision as Decision | null | undefined) ?? null,
+      reason: known?.reason ?? null,
+    }
+  })
+  const byCategory = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<(typeof CATEGORIES)[number], number>
+  for (const { category } of items) if (Object.hasOwn(byCategory, category)) byCategory[category as keyof typeof byCategory]++
+  return { total: items.length, byCategory, items }
+}
+
+const addTokens = (a: Tokens, b: Tokens) => {
+  a.input += b.input
+  a.cacheWrite += b.cacheWrite
+  a.cacheRead += b.cacheRead
+  a.output += b.output
+}
+const noTokens = (): Tokens => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 })
+/** Every token a call used: what the model read, cached or not, and what it wrote. */
+export const allTokens = (t: Tokens) => inputOf(t) + t.output
+
+function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): StatsRun {
+  const stages = stagesOf(db, run.key)
+  const { stages: spans, ...timing } = reviewTiming(stages)
+  const elapsed = new Map(spans.map(({ stage, elapsedMs }) => [stage, elapsedMs]))
+  const collection = usageCollectionOf(db, run.key)
+  const gaps = collection
+    ? [...collection.gaps, ...(predatesFinish(run, collection, stages) ? ['Saved usage was collected before closeout.'] : [])]
+    : ['No usage was recorded for this run.']
+  const summary = collection?.summary
+  const review = reviewRecordOf(db, run.key)?.review
+  const status = runStatus(db, run)
+  const estimate = runEstimateOf(db, run.key)
+  const decided = (decision: Decision) => status.findings.filter((f) => f.decision === decision).length
+  return {
+    repository: run.repository,
+    id: run.id, pr: run.pr, base: run.base, mergeBase: run.mergeBase, head: run.head,
+    level: run.level, mode: run.mode, incremental: run.incremental, previous: run.previous,
+    scope: run.scope ?? null,
+    version: run.config?.version ?? review?.verdict.producedBy.version ?? null,
+    settings: run.config ?? null,
+    startedAt: run.createdAt, finishedAt: run.finishedAt,
+    timing,
+    stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => ({
+      stage, state, reason: reason ?? null, model, startedAt, endedAt, elapsedMs: elapsed.get(stage) ?? null,
+    })),
+    usage: summary && collection
+      ? {
+          collectedAt: collection.collectedAt, phase: collection.phase ?? null, sessions: summary.sessions,
+          total: { calls: summary.total.calls, tokens: summary.total.tokens }, rows: summary.rows,
+        }
+      : null,
+    gaps,
+    estimate: estimate ? { madeAt: estimate.madeAt, basis: estimate.basis, inputTokens: estimate.inputTokens, samples: estimate.samples, tokens: estimate.tokens } : null,
+    findings: findingItems(db, run, review),
+    outcomes: status.tracked
+      ? {
+          new: status.findings.filter((f) => f.status === 'new').length,
+          stillThere: status.findings.filter((f) => f.status === 'still there').length,
+          resolved: status.resolved.length,
+          filed: decided('filed'),
+          dismissed: decided('dismissed'),
+        }
+      : null,
+  }
+}
+
+/**
+ * The export document for the finished runs `filter` selects, oldest first.
+ * `filter.repo` absent means every repository in the database.
+ */
+export function statsExport(db: Db, filter: RunFilter): StatsExport {
+  const runs = finishedRunsWhere(db, filter).map((run) => describe(db, run))
+  const { schema: _schema, ...findingOutcomes } = findingStats(db, filter)
+  const repositories = filter.repo === undefined
+    ? [...new Set(runs.map(({ repository }) => repository))].sort()
+    : [(db.prepare('SELECT key FROM repos WHERE id = ?').get(filter.repo) as { key: string }).key]
+  return {
+    version: STATS_VERSION,
+    generatedAt: new Date().toISOString(),
+    generatedBy: { tool: 'reviewkit', version: versionInfo.version },
+    filters: { since: filter.since ?? null, pr: filter.pr ?? null, allRepos: filter.repo === undefined },
+    repositories,
+    runs,
+    findingOutcomes,
+  }
+}
+
+let validate: ValidateFunction<StatsExport> | undefined
+
+/** Where a document departs from spec/stats.schema.json; empty when it conforms. */
+export function statsProblems(input: unknown): string[] {
+  validate ??= new Ajv({ allErrors: true }).compile<StatsExport>(schema)
+  return validate(input) ? [] : (validate.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`)
+}
+
+// ---- CSV ----
+
+type Cell = string | number | boolean | null | undefined
+
+const TOKEN_COLUMNS = ['calls', 'input_tokens', 'cache_write_tokens', 'cache_read_tokens', 'output_tokens', 'total_tokens'] as const
+const tokenCells = (usage: StageUsage | null): Cell[] => usage
+  ? [usage.calls, usage.tokens.input, usage.tokens.cacheWrite, usage.tokens.cacheRead, usage.tokens.output, allTokens(usage.tokens)]
+  : TOKEN_COLUMNS.map(() => null)
+
+/** Column names per CSV kind. Stable: a new column is only ever appended, and a rename or removal bumps STATS_VERSION. */
+export const CSV_COLUMNS = {
+  runs: [
+    'repository', 'run', 'pr', 'base', 'merge_base', 'head', 'level', 'mode', 'incremental', 'previous',
+    'version', 'host', 'subagents', 'diff_bytes', 'budget_tokens', 'expected_paths', 'outside_paths',
+    'started_at', 'finished_at', 'automated_ms', 'concurrent_ms', 'handoff_ms', 'before_finish_ms', 'finish_ms',
+    'usage_collected_at', ...TOKEN_COLUMNS, 'usage_gaps',
+    'findings', 'blocker', 'should_fix', 'test_improvement', 'follow_up',
+    'new', 'still_there', 'resolved', 'filed', 'dismissed',
+    'estimate_basis', 'estimated_input_tokens',
+  ],
+  stages: [
+    'repository', 'run', 'pr', 'level', 'incremental', 'stage', 'state', 'reason', 'model',
+    'started_at', 'ended_at', 'elapsed_ms', ...TOKEN_COLUMNS, 'usage_models',
+  ],
+  findings: [
+    'repository', 'run', 'pr', 'head', 'level', 'incremental', 'finding_id', 'category', 'risk', 'rule',
+    'path', 'start_line', 'end_line', 'quote', 'verification', 'models', 'status', 'decision', 'reason',
+  ],
+} as const
+export type CsvKind = keyof typeof CSV_COLUMNS
+export const CSV_KINDS = Object.keys(CSV_COLUMNS) as CsvKind[]
+
+/**
+ * One RFC 4180 cell. Null is an empty cell. Text that a spreadsheet would read
+ * as a formula (=, +, -, @, tab or carriage return first) gets a leading `'`,
+ * since quotes and reasons come from pull requests and reviewers.
+ */
+export function csvCell(value: Cell): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value !== 'string') return String(value)
+  const text = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+const join = (values: string[]) => values.length ? values.join(';') : null
+
+function runCells(run: StatsRun): Cell[] {
+  const { settings, timing, findings, outcomes } = run
+  return [
+    run.repository, run.id, run.pr, run.base, run.mergeBase, run.head, run.level, run.mode, run.incremental, run.previous,
+    run.version, settings?.host, settings?.subagents, settings?.diffBytes, settings?.budget?.tokens,
+    run.scope ? run.scope.expectedPaths.length : null, run.scope ? run.scope.outsidePaths.length : null,
+    run.startedAt, run.finishedAt, timing.automatedMs, timing.concurrentMs, timing.handoffMs, timing.beforeFinishMs, timing.finishMs,
+    run.usage?.collectedAt, ...tokenCells(run.usage?.total ?? null), run.gaps.length ? run.gaps.join(' | ') : null,
+    findings?.total, findings?.byCategory.Blocker, findings?.byCategory['Should fix'],
+    findings?.byCategory['Test improvement'], findings?.byCategory['Follow-up'],
+    outcomes?.new, outcomes?.stillThere, outcomes?.resolved, outcomes?.filed, outcomes?.dismissed,
+    run.estimate?.basis, run.estimate?.inputTokens,
+  ]
+}
+
+/** A run's usage per stage name, summed over hosts and models, with the models seen. */
+function usageByStage(run: StatsRun): Map<string, StageUsage & { models: Set<string> }> {
+  const out = new Map<string, StageUsage & { models: Set<string> }>()
+  for (const row of run.usage?.rows ?? []) {
+    const entry = out.get(row.stage) ?? { calls: 0, tokens: noTokens(), models: new Set<string>() }
+    entry.calls += row.calls
+    addTokens(entry.tokens, row.tokens)
+    entry.models.add(`${row.agent}/${row.model}`)
+    out.set(row.stage, entry)
+  }
+  return out
+}
+
+function stageCells(run: StatsRun): Cell[][] {
+  const usage = usageByStage(run)
+  const stage = (name: string, recorded?: StatsStage): Cell[] => {
+    const used = usage.get(name)
+    return [
+      run.repository, run.id, run.pr, run.level, run.incremental, name, recorded?.state, recorded?.reason, recorded?.model,
+      recorded?.startedAt, recorded?.endedAt, recorded?.elapsedMs, ...tokenCells(used ?? null), join(used ? [...used.models].sort() : []),
+    ]
+  }
+  const known = new Set(run.stages.map(({ stage: name }) => name))
+  // Usage outside the run's own stages: setup before the first marker, and calls with no stage.
+  const extra = [...usage.keys()].filter((name) => !known.has(name))
+  return [...run.stages.map((s) => stage(s.stage, s)), ...extra.map((name) => stage(name))]
+}
+
+const findingCells = (run: StatsRun): Cell[][] => (run.findings?.items ?? []).map((f) => [
+  run.repository, run.id, run.pr, run.head, run.level, run.incremental, f.findingId, f.category, f.risk, f.rule,
+  f.path, f.startLine, f.endLine, f.quote, f.verification, join(f.models), f.status, f.decision, f.reason,
+])
+
+/** One CSV table of the export: a header row, then a row per run, per run stage, or per finding. */
+export function statsCsv(doc: StatsExport, kind: CsvKind): string {
+  const rows: Cell[][] = kind === 'runs' ? doc.runs.map(runCells)
+    : kind === 'stages' ? doc.runs.flatMap(stageCells)
+    : doc.runs.flatMap(findingCells)
+  return [CSV_COLUMNS[kind] as readonly string[], ...rows].map((row) => row.map(csvCell).join(',')).join('\n') + '\n'
+}
+
+// ---- summary ----
+
+function median(values: number[]): number | null {
+  if (!values.length) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2)
+}
+
+const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n)
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** The text `reviewkit stats` prints: reviews by level and scope, median tokens, heaviest stages and models, stage failures, finding outcomes. */
+export function statsSummary(doc: StatsExport): string[] {
+  const where = !doc.filters.allRepos ? doc.repositories[0]
+    : `${doc.repositories.length} ${doc.repositories.length === 1 ? 'repository' : 'repositories'}`
+  const window = [doc.filters.pr !== null && `PR #${doc.filters.pr}`, doc.filters.since && `finished since ${doc.filters.since}`].filter(Boolean).join(', ')
+  const lines = [`${plural(doc.runs.length, 'finished review')} in ${where}${window ? ` (${window})` : ''}.`]
+  if (!doc.runs.length) return lines
+
+  const levels = [...new Set(doc.runs.map(({ level }) => level))].sort()
+  lines.push('', ['LEVEL', 'FULL', 'INCREMENTAL', 'WITH USAGE', 'MEDIAN TOKENS'].join('\t'))
+  for (const level of levels) {
+    const runs = doc.runs.filter((run) => run.level === level)
+    const measured = runs.filter(({ usage }) => usage).map(({ usage }) => allTokens(usage!.total.tokens))
+    const middle = median(measured)
+    lines.push([level, runs.filter((r) => !r.incremental).length, runs.filter((r) => r.incremental).length,
+      measured.length, middle === null ? 'unavailable' : tokens(middle)].join('\t'))
+  }
+
+  const stageTotals = new Map<string, number>()
+  const modelTotals = new Map<string, number>()
+  for (const run of doc.runs) {
+    for (const row of run.usage?.rows ?? []) {
+      const used = allTokens(row.tokens)
+      stageTotals.set(row.stage, (stageTotals.get(row.stage) ?? 0) + used)
+      const model = `${row.agent}/${row.model}`
+      modelTotals.set(model, (modelTotals.get(model) ?? 0) + used)
+    }
+  }
+  const top = (totals: Map<string, number>) =>
+    [...totals].sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).slice(0, 5).map(([name, n]) => `${name} ${tokens(n)}`).join(', ')
+  const withUsage = doc.runs.filter(({ usage }) => usage).length
+  lines.push('')
+  if (withUsage) {
+    lines.push(`Most tokens, over ${plural(withUsage, 'review')} with recorded usage:`, `  stages: ${top(stageTotals)}`, `  models: ${top(modelTotals)}`)
+  } else lines.push('No usage recorded. reviewkit usage <run> --record saves it while host logs are available.')
+
+  const ran = new Map<string, { ran: number; failed: number }>()
+  for (const run of doc.runs) {
+    for (const { stage, state } of run.stages) {
+      if (state === 'pending' || state === 'skipped') continue
+      const entry = ran.get(stage) ?? { ran: 0, failed: 0 }
+      entry.ran++
+      if (state === 'failed') entry.failed++
+      ran.set(stage, entry)
+    }
+  }
+  const failed = [...ran].filter(([, { failed: n }]) => n)
+  lines.push(failed.length
+    ? `Stages left failed: ${failed.map(([stage, { ran: n, failed: f }]) => `${stage} ${f} of ${n} (${Math.round(100 * f / n)}%)`).join(', ')}`
+    : 'Stages left failed: none. A failed stage that was retried is not counted.')
+
+  const { runs: tracked, byRule, byModel } = doc.findingOutcomes
+  lines.push('', `Finding outcomes from ${plural(tracked.tracked, 'run')} with statuses` +
+    (tracked.untracked ? ` and ${plural(tracked.untracked, 'older run')} without (counted as unknown)` : '') +
+    '. Counts per PR finding, not a quality score.')
+  if (!byRule.length) lines.push('No findings recorded.')
+  else {
+    const columns = ['findings', 'filed', 'dismissed', 'resolved', 'unknown'] as const
+    const table = (title: string, rows: { name: string; counts: Record<(typeof columns)[number], number> }[]) => [
+      [title, ...columns.map((c) => c.toUpperCase())].join('\t'),
+      ...rows.map(({ name, counts }) => [name, ...columns.map((c) => counts[c])].join('\t')),
+    ]
+    lines.push('', ...table('RULE', byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))))
+    lines.push('', ...table('MODEL', byModel.map(({ model, ...counts }) => ({ name: model, counts }))))
+  }
+  return lines
+}

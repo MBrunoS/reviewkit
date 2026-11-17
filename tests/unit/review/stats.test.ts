@@ -1,0 +1,280 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { addFinding, type FindingInput } from '../../../scripts/review/findings'
+import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
+import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
+import {
+  ensureRepo, openDb, saveReviewRecord, saveUsageCollection, stageStep, startRun, type Db, type Run, type RunConfig, type StartRun,
+} from '../../../scripts/review/state'
+import { parseSince } from '../../../scripts/review/stats'
+import {
+  CSV_COLUMNS, CSV_KINDS, csvCell, statsCsv, statsExport, statsProblems, statsSummary, STATS_VERSION,
+} from '../../../scripts/review/stats-export'
+import type { UsageCollection } from '../../../scripts/review/usage'
+
+let dir: string
+let db: Db
+let repo: number
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'reviewkit-stats-'))
+  db = openDb(join(dir, 'state.db'))
+  repo = ensureRepo(db, 'example.com/o/r')
+})
+afterEach(() => {
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const config: RunConfig = {
+  schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1200, subagents: true,
+  stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models, budget: { tokens: 500_000, limits: DEFAULT_SETTINGS.budget.limits, headless: DEFAULT_SETTINGS.budget.headless },
+}
+
+const start = (over: Partial<StartRun> = {}): Run => {
+  const result = startRun(db, {
+    repo, pr: 42, root: '/repo', base: 'b', mergeBase: 'b', head: 'h1', level: 'standard', incremental: false, previous: null, skip: {}, ...over,
+  })
+  if (!('started' in result)) throw new Error('expected a new run')
+  return result.started
+}
+
+/** Walk a run to finish. `track` false finishes it the way a version before statuses did. */
+function finish(run: Run, { track = true, finishedAt }: { track?: boolean; finishedAt?: string } = {}) {
+  for (const stage of ['plan', 'explain', 'audit'] as const) {
+    stageStep(db, run.key, 'begin', stage)
+    stageStep(db, run.key, 'done', stage, undefined, { model: 'claude-test' })
+  }
+  stageStep(db, run.key, 'skip', 'execute', 'off')
+  stageStep(db, run.key, 'skip', 'nearby', 'off')
+  stageStep(db, run.key, 'begin', 'report')
+  stageStep(db, run.key, 'done', 'report')
+  stageStep(db, run.key, 'skip', 'handoff', 'off')
+  stageStep(db, run.key, 'begin', 'finish')
+  stageStep(db, run.key, 'done', 'finish', undefined, { beforeDone: (current) => track && recordLifecycle(db, current) })
+  if (finishedAt) db.prepare('UPDATE runs SET finished_at = ? WHERE key = ?').run(finishedAt, run.key)
+}
+
+const input = (over: Partial<FindingInput> = {}): FindingInput => ({
+  category: 'Should fix', risk: 'M', path: 'src/task.ts', startLine: 3, endLine: 4, quote: 'task.save()',
+  rule: 'retry', evidence: 'Verify that retries do not create extra tasks.', ...over,
+})
+
+const tokens = (input: number, output: number) => ({ input, cacheWrite: 0, cacheRead: input * 10, output })
+const usage = (rows: UsageCollection['summary'] extends infer S ? S extends { rows: infer R } ? R : never : never): UsageCollection => {
+  const total = { calls: 0, tokens: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 } }
+  for (const row of rows) {
+    total.calls += row.calls
+    for (const key of ['input', 'cacheWrite', 'cacheRead', 'output'] as const) total.tokens[key] += row.tokens[key]
+  }
+  return {
+    schema: 1, collectedAt: '2026-11-10T12:00:00.000Z', phase: 'closeout',
+    summary: { pr: 42, start: '2026-11-10T10:00:00.000Z', sessions: { claude: 1, codex: 0 }, rows, total },
+    gaps: ['Collection may omit calls after the closeout snapshot.'],
+  }
+}
+
+/** Parse our own CSV output: no cell in these fixtures spans lines. */
+const table = (csv: string) => {
+  const [header, ...rows] = csv.trimEnd().split('\n').map((line) => line.split(','))
+  return rows.map((row) => Object.fromEntries(header.map((name, i) => [name, row[i]])))
+}
+
+describe('stats export', () => {
+  it('exports an empty, valid document and header-only tables when there is no history', () => {
+    const doc = statsExport(db, { repo })
+    expect(doc).toMatchObject({
+      version: STATS_VERSION, repositories: ['example.com/o/r'], runs: [],
+      filters: { since: null, pr: null, allRepos: false },
+      findingOutcomes: { runs: { tracked: 0, untracked: 0 }, byRule: [], byModel: [] },
+    })
+    expect(statsProblems(doc)).toEqual([])
+    for (const kind of CSV_KINDS) expect(statsCsv(doc, kind)).toBe(`${CSV_COLUMNS[kind].join(',')}\n`)
+    expect(statsSummary(doc)).toEqual(['0 finished reviews in example.com/o/r.'])
+  })
+
+  it('leaves measurements an older run never recorded empty, not zero', () => {
+    const old = start()
+    addFinding(db, repo, old.id, input())
+    finish(old, { track: false })
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    expect(doc.runs).toMatchObject([{
+      id: old.id, settings: null, version: null, usage: null, estimate: null, outcomes: null,
+      gaps: ['No usage was recorded for this run.'],
+      findings: { total: 1, byCategory: { 'Should fix': 1, Blocker: 0 }, items: [{ status: 'unknown', decision: null, models: [] }] },
+    }])
+    const [row] = table(statsCsv(doc, 'runs'))
+    for (const column of ['host', 'subagents', 'budget_tokens', 'calls', 'input_tokens', 'total_tokens', 'usage_collected_at', 'new', 'filed', 'estimated_input_tokens']) {
+      expect(row[column], column).toBe('')
+    }
+    expect(row).toMatchObject({ findings: '1', should_fix: '1', blocker: '0', expected_paths: '' })
+    const stages = table(statsCsv(doc, 'stages'))
+    expect(stages.map(({ stage }) => stage)).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'])
+    expect(stages.every(({ calls, input_tokens }) => calls === '' && input_tokens === '')).toBe(true)
+    expect(stages.find(({ stage }) => stage === 'execute')).toMatchObject({ state: 'skipped', reason: 'off', elapsed_ms: '' })
+    expect(table(statsCsv(doc, 'findings'))).toMatchObject([{ run: old.id, status: 'unknown', decision: '', models: '' }])
+    expect(doc.findingOutcomes).toMatchObject({ runs: { tracked: 0, untracked: 1 }, byRule: [{ rule: 'retry', unknown: 1, findings: 0 }] })
+  })
+
+  it('treats a review kept only as Markdown as having unknown findings', () => {
+    const old = start()
+    finish(old, { track: false })
+    saveReviewRecord(db, old.key, { markdown: '# Review\n' })
+    const doc = statsExport(db, { repo })
+    expect(doc.runs[0].findings).toBeNull()
+    expect(statsProblems(doc)).toEqual([])
+    expect(table(statsCsv(doc, 'runs'))[0]).toMatchObject({ findings: '', blocker: '' })
+    expect(statsCsv(doc, 'findings')).toBe(`${CSV_COLUMNS.findings.join(',')}\n`)
+  })
+
+  it('exports settings, usage by stage and model, and an incremental run’s finding outcomes', () => {
+    const first = start({ config, scope: { expectedPaths: ['src/'], outsidePaths: ['docs/a.md'] } })
+    const kept = addFinding(db, repo, first.id, input())
+    const fixed = addFinding(db, repo, first.id, input({ rule: 'tests', quote: 'it.skip(', category: 'Blocker', risk: 'H' }))
+    saveUsageCollection(db, first.key, usage([
+      { stage: 'setup', agent: 'claude', model: 'claude-test', calls: 2, tokens: tokens(100, 10) },
+      { stage: 'audit', agent: 'claude', model: 'claude-test', calls: 3, tokens: tokens(1000, 100) },
+      { stage: 'audit', agent: 'codex', model: 'codex-test', calls: 1, tokens: tokens(500, 50) },
+    ]))
+    finish(first)
+    recordDecision(db, first, [kept.findingId], 'filed', 'https://example.com/issues/1')
+
+    const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id, config })
+    addFinding(db, repo, second.id, input({ startLine: 9, endLine: 10 }))
+    finish(second)
+
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    const [one, two] = doc.runs
+    expect(one).toMatchObject({
+      id: first.id, incremental: false, version: '0.2.0', settings: { host: 'claude', subagents: true },
+      scope: { expectedPaths: ['src/'] },
+      usage: { phase: 'closeout', total: { calls: 6 } },
+      findings: { total: 2, byCategory: { Blocker: 1, 'Should fix': 1 } },
+      outcomes: { new: 2, stillThere: 0, resolved: 0, filed: 1, dismissed: 0 },
+    })
+    expect(two).toMatchObject({
+      id: second.id, incremental: true, previous: first.id, usage: null,
+      outcomes: { new: 0, stillThere: 1, resolved: 1, filed: 0, dismissed: 0 },
+      findings: { items: [{ findingId: kept.findingId, status: 'still there', startLine: 9 }] },
+    })
+    expect(doc.findingOutcomes.byRule).toEqual([
+      { rule: 'retry', findings: 1, filed: 1, dismissed: 0, resolved: 0, unknown: 0 },
+      { rule: 'tests', findings: 1, filed: 0, dismissed: 0, resolved: 1, unknown: 0 },
+    ])
+    expect(fixed.findingId).not.toBe(kept.findingId)
+
+    const runs = table(statsCsv(doc, 'runs'))
+    expect(runs[0]).toMatchObject({
+      run: first.id, host: 'claude', subagents: 'true', diff_bytes: '1200', budget_tokens: '500000', expected_paths: '1', outside_paths: '1',
+      calls: '6', input_tokens: '1600', cache_read_tokens: '16000', output_tokens: '160', total_tokens: '17760',
+      blocker: '1', should_fix: '1', new: '2', filed: '1',
+    })
+    expect(runs[1]).toMatchObject({ run: second.id, incremental: 'true', previous: first.id, calls: '', still_there: '1', resolved: '1' })
+
+    const stages = table(statsCsv(doc, 'stages')).filter(({ run }) => run === first.id)
+    expect(stages.find(({ stage }) => stage === 'audit')).toMatchObject({
+      state: 'done', model: 'claude-test', calls: '4', input_tokens: '1500', usage_models: 'claude/claude-test;codex/codex-test',
+    })
+    expect(stages.find(({ stage }) => stage === 'plan')).toMatchObject({ state: 'done', calls: '' })
+    expect(stages.at(-1)).toMatchObject({ stage: 'setup', state: '', calls: '2' })
+    expect(Number(stages.find(({ stage }) => stage === 'plan')!.elapsed_ms)).toBeGreaterThanOrEqual(0)
+
+    const findings = table(statsCsv(doc, 'findings'))
+    expect(findings.map(({ run, rule, status, decision }) => [run, rule, status, decision])).toEqual([
+      [first.id, 'retry', 'new', 'filed'],
+      [first.id, 'tests', 'new', ''],
+      [second.id, 'retry', 'still there', ''],
+    ])
+
+    const summary = statsSummary(doc).join('\n')
+    expect(summary).toContain('2 finished reviews in example.com/o/r.')
+    expect(summary).toMatch(/standard\t1\t1\t1\t17\.8k/)
+    expect(summary).toContain('stages: audit 16.6k, setup 1.1k')
+    expect(summary).toContain('models: claude/claude-test 12.2k, codex/codex-test 5.5k')
+    expect(summary).toContain('Stages left failed: none.')
+    expect(summary).toContain('retry\t1\t1\t0\t0\t0')
+  })
+
+  it('filters by PR, by finish date and by repository', () => {
+    const early = start({ pr: 1 })
+    addFinding(db, repo, early.id, input({ rule: 'early' }))
+    finish(early, { finishedAt: '2026-10-01T09:00:00.000Z' })
+    const late = start({ pr: 2 })
+    addFinding(db, repo, late.id, input({ rule: 'late' }))
+    finish(late, { finishedAt: '2026-11-05T09:00:00.000Z' })
+    const other = ensureRepo(db, 'example.com/o/other')
+    const elsewhere = start({ repo: other, pr: 1 })
+    addFinding(db, other, elsewhere.id, input({ rule: 'elsewhere' }))
+    finish(elsewhere, { finishedAt: '2026-11-06T09:00:00.000Z' })
+
+    const ids = (doc: ReturnType<typeof statsExport>) => doc.runs.map(({ repository, id }) => `${repository} ${id}`)
+    const rules = (doc: ReturnType<typeof statsExport>) => doc.findingOutcomes.byRule.map(({ rule }) => rule)
+
+    const here = statsExport(db, { repo })
+    expect(ids(here)).toEqual(['example.com/o/r 1-1', 'example.com/o/r 2-1'])
+    expect(rules(here)).toEqual(['early', 'late'])
+
+    const byPr = statsExport(db, { repo, pr: 1 })
+    expect(ids(byPr)).toEqual(['example.com/o/r 1-1'])
+    expect(rules(byPr)).toEqual(['early'])
+    expect(byPr.filters).toEqual({ since: null, pr: 1, allRepos: false })
+
+    const since = statsExport(db, { repo, since: parseSince('2026-11-01') })
+    expect(ids(since)).toEqual(['example.com/o/r 2-1'])
+    expect(rules(since)).toEqual(['late'])
+    expect(since.filters.since).toBe('2026-11-01T00:00:00.000Z')
+
+    const all = statsExport(db, {})
+    expect(all.repositories).toEqual(['example.com/o/other', 'example.com/o/r'])
+    expect(ids(all)).toEqual(['example.com/o/r 1-1', 'example.com/o/r 2-1', 'example.com/o/other 1-1'])
+    expect(rules(all)).toEqual(['early', 'elsewhere', 'late'])
+    expect(all.findingOutcomes.runs).toEqual({ tracked: 3, untracked: 0 })
+    expect(statsProblems(all)).toEqual([])
+    expect(table(statsCsv(all, 'findings')).map(({ repository, rule }) => `${repository} ${rule}`)).toEqual([
+      'example.com/o/r early', 'example.com/o/r late', 'example.com/o/other elsewhere',
+    ])
+    expect(statsSummary(all)[0]).toBe('3 finished reviews in 2 repositories.')
+
+    const allPr1 = statsExport(db, { pr: 1, since: parseSince('2026-11-01T00:00Z') })
+    expect(ids(allPr1)).toEqual(['example.com/o/other 1-1'])
+    expect(statsSummary(allPr1)[0]).toBe('1 finished review in 1 repository (PR #1, finished since 2026-11-01T00:00:00.000Z).')
+  })
+
+  it('leaves out runs that have not finished', () => {
+    start()
+    expect(statsExport(db, { repo }).runs).toEqual([])
+  })
+
+  it('rejects documents that break the schema', () => {
+    const doc = statsExport(db, { repo })
+    expect(statsProblems({ ...doc, version: 2 })).not.toEqual([])
+    expect(statsProblems({ ...doc, runs: [{ id: '1-1' }] })).not.toEqual([])
+  })
+})
+
+describe('stats CSV cells', () => {
+  it('quotes RFC 4180 specials, keeps empty for null and defuses formulas', () => {
+    expect(csvCell(null)).toBe('')
+    expect(csvCell(undefined)).toBe('')
+    expect(csvCell(0)).toBe('0')
+    expect(csvCell(false)).toBe('false')
+    expect(csvCell('a,b')).toBe('"a,b"')
+    expect(csvCell('say "hi"')).toBe('"say ""hi"""')
+    expect(csvCell('two\nlines')).toBe('"two\nlines"')
+    expect(csvCell('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`)
+    expect(csvCell('-1 + 2')).toBe("'-1 + 2")
+    expect(csvCell('@sum')).toBe("'@sum")
+  })
+})
+
+describe('--since', () => {
+  it('reads a date as midnight UTC and a time as given', () => {
+    expect(parseSince('2026-11-01')).toBe('2026-11-01T00:00:00.000Z')
+    expect(parseSince('2026-11-01T09:30:00+02:00')).toBe('2026-11-01T07:30:00.000Z')
+    expect(parseSince('2026-02-30')).toBeUndefined()
+    expect(parseSince('yesterday')).toBeUndefined()
+    expect(parseSince('1700000000')).toBeUndefined()
+  })
+})
