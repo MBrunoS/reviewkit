@@ -422,7 +422,7 @@ export function uncheckedOf(db: Db, run: number): { stage: Stage; what: string; 
     record.kind === 'unchecked' && !record.resolved ? [{ stage, what: record.what, reason: record.reason, required: record.required }] : [])
 }
 
-function describe(item: Listed): string {
+export function describe(item: Listed): string {
   const { record } = item
   const where = record.kind === 'source' ? `${record.path}:${record.startLine}-${record.endLine} at ${record.at}`
     : record.kind === 'command' ? `\`${record.command}\` → exit ${record.exitCode}${record.cwd ? ` in ${record.cwd}` : ''}` : `not checked: ${record.what} (${record.reason})`

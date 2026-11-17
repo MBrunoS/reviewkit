@@ -53,7 +53,7 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
   const cli = join(root, 'bin', 'reviewkit')
   const quotedCli = '"' + cli.replace(/["\\$`]/g, '\\$&') + '"'
   // Stage specs tell workers to list and record evidence, so the ledger must be reachable here too.
-  const commands = ['next', 'stage', 'report', 'finding', 'evidence', 'check-review', 'check-report', 'status']
+  const commands = ['work', 'submit', 'next', 'stage', 'report', 'finding', 'evidence', 'check-review', 'check-report', 'status']
   const cliForms = ['reviewkit', '"reviewkit"']
   if (!/[*?]/.test(cli)) cliForms.push(quotedCli)
   if (/^[\w./-]+$/.test(cli)) cliForms.push(cli)

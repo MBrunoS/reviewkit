@@ -14,7 +14,7 @@
  * `node:sqlite` is loaded when a database opens, not at import, so commands
  * that never touch it don't load it.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -135,7 +135,8 @@ const RUN_ESTIMATES_SCHEMA_VERSION = 15
 const RUN_OWNERSHIP_SCHEMA_VERSION = 16
 const RUN_SETUP_SCHEMA_VERSION = 17
 const SETUP_SCOPE_SCHEMA_VERSION = 18
-export const SCHEMA_VERSION = SETUP_SCOPE_SCHEMA_VERSION
+const STAGE_ATTEMPTS_SCHEMA_VERSION = 19
+export const SCHEMA_VERSION = STAGE_ATTEMPTS_SCHEMA_VERSION
 
 export interface RunConfig {
   schema: 1
@@ -327,6 +328,8 @@ export function openDb(path: string): Db {
         `)
         if (version < RUN_SETUP_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_pid INTEGER')
         if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_scope TEXT')
+        // Stages begun before attempts have none: only a new begin binds one.
+        if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec('ALTER TABLE stages ADD COLUMN attempt TEXT')
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
@@ -517,20 +520,21 @@ export function runsOf(db: Db, repo: number, pr: number): Run[] {
   return (db.prepare('SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC').all(repo, pr) as unknown as RunRow[]).map(toRun)
 }
 
-export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null })[] {
-  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model FROM stages WHERE run = ?').all(run) as unknown as {
+export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null; attempt: string | null })[] {
+  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt FROM stages WHERE run = ?').all(run) as unknown as {
     stage: Stage
     state: StageState
     reason: string | null
     started_at: string | null
     ended_at: string | null
     model: string | null
+    attempt: string | null
   }[]
   return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage)
     return {
       stage, state: r?.state ?? 'pending', reason: r?.reason ?? null,
-      startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null, model: r?.model ?? null,
+      startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null, model: r?.model ?? null, attempt: r?.attempt ?? null,
     }
   })
 }
@@ -871,10 +875,14 @@ export function resumeRun(db: Db, key: number, session: string, recover?: string
 /**
  * Apply one stage step. Throws `Refused` with the reason when the step isn't
  * allowed (see runs.ts). Finishing the `finish` stage finishes the run.
+ *
+ * `begin` binds a new attempt id to the stage (the caller's, or a fresh one).
+ * `done` and `fail` given an `attempt` refuse unless it is the running stage's
+ * current attempt, so a stale worker or an earlier claim can't settle a later one.
  */
 export function stageStep(
   db: Db, key: number, action: StageAction, stage: Stage, reason?: string,
-  { beforeDone, model, session }: { beforeDone?: (run: Run) => void; model?: string; session?: string } = {},
+  { beforeDone, model, session, attempt }: { beforeDone?: (run: Run) => void; model?: string; session?: string; attempt?: string } = {},
 ): Run {
   return transaction(db, () => {
     const run = runByKey(db, key)
@@ -887,16 +895,21 @@ export function stageStep(
     const stages = stagesOf(db, key)
     const why = refusal(run.state, stages, action, stage)
     if (why) throw new Refused(why)
-    if (action === 'skip' && stages.find((s) => s.stage === stage)?.state === 'skipped') return run // keeps its first reason
+    const current = stages.find((s) => s.stage === stage)!
+    if (attempt !== undefined && (action === 'done' || action === 'fail') && current.attempt !== attempt) {
+      throw new Refused(`attempt ${attempt} is not ${stage}'s current attempt${current.attempt ? ` (${current.attempt})` : ''}; claim the stage again`)
+    }
+    if (action === 'skip' && current.state === 'skipped') return run // keeps its first reason
     if (action === 'done') beforeDone?.(run)
     const state = AFTER[action]
     const at = now()
     db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
-         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model`,
+         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model,
+         attempt = COALESCE(excluded.attempt, attempt)`,
     ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), action === 'begin' ? at : null, action === 'begin' ? null : at,
-      action === 'done' ? model ?? null : null)
+      action === 'done' ? model ?? null : null, action === 'begin' ? attempt ?? randomUUID() : null)
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key)
     }

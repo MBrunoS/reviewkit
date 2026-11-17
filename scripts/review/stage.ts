@@ -6,6 +6,8 @@
  *   reviewkit stage fail <run> <stage>
  *   reviewkit stage skip <run> <stage>… --reason <why>
  *   reviewkit next <run> [--json]                      → the stages that can begin now, or "done"
+ *
+ * `reviewkit work` and `submit` (work.ts) combine these steps for the coordinator.
  *   reviewkit status <pr|run> [--json]                 → a PR's runs and their stages
  *
  * The rules live in runs.ts, and the records in state.ts. `stage done` needs
@@ -54,6 +56,8 @@ export function main({ positionals, values }: Args): void {
   const bad = names.find((n) => !isStage(n))
   if (bad !== undefined) usageError(`not a stage: ${bad}. The stages: plan, explain, audit, execute, nearby, report, handoff, finish`)
   const stages = names as Stage[]
+  const attempt = typeof values.attempt === 'string' ? values.attempt : undefined
+  if (attempt !== undefined && action !== 'done' && action !== 'fail') usageError('--attempt is only for stage done and stage fail')
 
   const { db, run, root } = openRun(id)
   if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === id && stages.includes('finish')) {
@@ -63,58 +67,68 @@ export function main({ positionals, values }: Args): void {
   if (run.mode === 'headless' && run.headlessLeaseUntil === undefined && action === 'begin' && stages.includes('finish')) {
     try { requireHumanConfirmation(ws) } catch (error) { refuse((error as Error).message) }
   }
-  if (action === 'done') {
-    const file = OUTPUT[stages[0]]
-    if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
-      refuse(`${stages[0]} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
-    }
-  }
   let after = run
-  for (const stage of stages) {
-    try {
-      after = stageStep(db, run.key, action as StageAction, stage, reason, {
-        model: model?.trim(),
-        session,
-        beforeDone(current) {
-          if (stage !== 'report' && stage !== 'finish') return
-          // Runs begun before structured rendering can still finish their Markdown report.
-          if (!hasStructuredReview(db, current)) {
-            recordArtifacts(db, current, ['report.md'])
-            if (stage === 'finish') {
-              saveReviewRecord(db, current.key, { markdown: readFileSync(join(ws, 'report.md'), 'utf8') })
-              recordLifecycle(db, current)
-            }
-            return
-          }
-          try {
-            const problems = checkRunReview(db, current, stage === 'finish')
-            if (problems.length) throw new Refused(problems.join('\n'))
-            if (stage === 'finish') {
-              const saved = reviewRecordOf(db, current.key)
-              const review = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
-              if (!saved || !('prose' in saved) || !isDeepStrictEqual(saved.review, review) ||
-                  renderRecord(saved) !== readFileSync(join(ws, 'report.md'), 'utf8')) {
-                throw new Refused('stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final')
-              }
-              recordLifecycle(db, current)
-            }
-          } catch (error) {
-            throw new Refused((error as Error).message)
-          }
-        },
-      })
-    } catch (error) {
-      if (error instanceof Refused) refuse(error.message)
-      throw error
-    }
+  try {
+    if (action === 'done') after = completeStage(db, run, root, stages[0], { model: model?.trim(), session, attempt })
+    else for (const stage of stages) after = stageStep(db, run.key, action as StageAction, stage, reason, { session, attempt })
+  } catch (error) {
+    if (error instanceof Refused) refuse(error.message)
+    throw error
   }
-  if (action === 'done' && OUTPUT[stages[0]] && stages[0] !== 'report') recordArtifacts(db, run, [OUTPUT[stages[0]]!])
-  if (action === 'done' && stages[0] === 'finish') recordArtifacts(db, run, Object.values(OUTPUT).filter((file) => file !== 'report.md'))
 
   const next = nextStages(after.state, stagesOf(db, run.key))
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
   const what = action === 'begin' ? `${stages[0]} stage` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
   console.log(`PR #${run.pr}: ${what} (run ${id}; ${then})`)
+}
+
+/**
+ * Mark a running stage done: its output file must exist, report and finish
+ * must pass their review checks, and with an `attempt` it must be the stage's
+ * current attempt. Records the output's hash. Throws `Refused` and changes
+ * nothing when a check fails, so the stage stays running and can be fixed.
+ */
+export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt }: { model?: string; session?: string; attempt?: string } = {}): Run {
+  const ws = join(run.root, run.workspace)
+  const file = OUTPUT[stage]
+  if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
+    throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
+  }
+  const after = stageStep(db, run.key, 'done', stage, undefined, {
+    model,
+    session,
+    attempt,
+    beforeDone(current) {
+      if (stage !== 'report' && stage !== 'finish') return
+      // Runs begun before structured rendering can still finish their Markdown report.
+      if (!hasStructuredReview(db, current)) {
+        recordArtifacts(db, current, ['report.md'])
+        if (stage === 'finish') {
+          saveReviewRecord(db, current.key, { markdown: readFileSync(join(ws, 'report.md'), 'utf8') })
+          recordLifecycle(db, current)
+        }
+        return
+      }
+      try {
+        const problems = checkRunReview(db, current, stage === 'finish')
+        if (problems.length) throw new Refused(problems.join('\n'))
+        if (stage === 'finish') {
+          const saved = reviewRecordOf(db, current.key)
+          const review = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
+          if (!saved || !('prose' in saved) || !isDeepStrictEqual(saved.review, review) ||
+              renderRecord(saved) !== readFileSync(join(ws, 'report.md'), 'utf8')) {
+            throw new Refused('stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final')
+          }
+          recordLifecycle(db, current)
+        }
+      } catch (error) {
+        throw new Refused((error as Error).message)
+      }
+    },
+  })
+  if (file && stage !== 'report') recordArtifacts(db, run, [file])
+  if (stage === 'finish') recordArtifacts(db, run, Object.values(OUTPUT).filter((f) => f !== 'report.md'))
+  return after
 }
 
 const AFTER_WORD: Record<StageAction, string> = { begin: 'begun', done: 'done', fail: 'failed', skip: 'skipped' }
@@ -148,7 +162,7 @@ export function next({ positionals, values }: Args): void {
   }
 }
 
-function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>) {
+export function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>) {
   const expired = run.state === 'active' && leaseExpired(run)
   const state: RunState = expired ? 'interrupted' : run.state
   const draft = run.mode === 'headless' && run.headlessLeaseUntil === undefined && !run.coordinatorSession

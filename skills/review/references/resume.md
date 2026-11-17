@@ -4,6 +4,6 @@ For a different coordinator, or an unowned run with a running stage, ask the rev
 
 An unpublished headless run with an expired lease or failed attempt can be resumed with `reviewkit review N --headless --resume R --host <host>` after the operator confirms the previous worker has stopped. It uses the run's pinned revisions. A published draft uses interactive finish instead.
 
-Before beginning `finish` on a headless run, collect the human reviewer's results and identity. If either is missing, show the draft path and leave the run available for later. Once the reviewer supplies both, add `confirmedBy` (their identity) and `humanResults` (their observations as text) to `report-prose.json` before calling `stage begin R finish`. Preserve the existing fields.
+Before beginning `finish` on a headless run, collect the human reviewer's results and identity. If either is missing, show the draft path and leave the run available for later. Once the reviewer supplies both, add `confirmedBy` (their identity) and `humanResults` (their observations as text) to `report-prose.json` before claiming finish with `reviewkit work R --host <host> --stage finish`. Preserve the existing fields.
 
-If human results are missing after you claimed the draft, mark the run waiting with `reviewkit run wait R --reason reviewer`. Once the results are ready, check that `next` offers finish before proceeding.
+If human results are missing after you claimed the draft, mark the run waiting with `reviewkit run wait R --reason reviewer`. Once the results are ready, resume the run and claim finish; `work` refuses it while the results are missing.
