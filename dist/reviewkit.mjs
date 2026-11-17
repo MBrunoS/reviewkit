@@ -326,6 +326,7 @@ var init_paths = __esm({
 function refusal(run2, stages, action, stage) {
   if (run2 === "finished") return "this run is finished. Start a new run to review again";
   if (run2 === "abandoned") return "this run was abandoned";
+  if (run2 === "preparing") return "this run is still preparing its workspace";
   if (run2 === "interrupted") return "this run was interrupted; resume it before continuing";
   const state = (s) => stages.find((row) => row.stage === s)?.state;
   const current = state(stage) ?? "pending";
@@ -8279,9 +8280,9 @@ function recordLifecycle(db, run2) {
 function recordDecision(db, run2, findingIds, status2, reason) {
   transaction(db, () => {
     const current = db.prepare("SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?").get(run2.key);
-    if (!current || current.state === "abandoned") throw new Refused(`run ${run2.id} is ${current?.state ?? "missing"}`);
+    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run2.id} is ${current?.state ?? "missing"}`);
     if (current.state === "active" && current.headless_lease_until !== null) throw new Refused("headless Phase A cannot file or dismiss findings; the reviewer does at finish");
-    if (current.state === "active" && stagesOf(db, run2.key).find(({ stage }) => stage === "report")?.state !== "done") {
+    if (current.state === "active" && !reportDone(db, run2.key)) {
       throw new Refused(`run ${run2.id} has no completed report yet; file or dismiss findings at finish`);
     }
     const known = new Map([...findingsOf(db, run2.key).map(snapshot), ...runFindings(db, run2.key)].map((f) => [f.findingId, f]));
@@ -9207,6 +9208,7 @@ function openDb(path) {
           ALTER TABLE runs ADD COLUMN disposition_detail TEXT;
           ALTER TABLE runs ADD COLUMN replaced_by TEXT;
         `);
+        if (version < RUN_SETUP_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_pid INTEGER");
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -9295,6 +9297,9 @@ function stagesOf(db, run2) {
     };
   });
 }
+function reportDone(db, key) {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
+}
 function reviewOfHead(db, repo, pr, head) {
   const row = db.prepare(
     `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
@@ -9336,13 +9341,10 @@ function releaseHeadlessClaim(db, key, session, reason, detail, invalidReport = 
   transaction(db, () => {
     const run2 = runByKey(db, key);
     if (run2?.state !== "active" || run2.headlessLeaseUntil === void 0 || run2.coordinatorSession !== session) return;
-    if (reason === "cancelled") abandonRun(db, key, reason);
-    else if (leaseExpired(run2)) interruptRun(db, key, "interrupted", "Headless coordinator lease expired");
-    else {
-      interruptRun(db, key, reason, detail);
-      if (invalidReport) {
-        db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND stage = 'report' AND state = 'done'").run(detail, now(), key);
-      }
+    const expired = leaseExpired(run2);
+    interruptRun(db, key, expired ? "interrupted" : reason, expired ? "Headless coordinator lease expired" : detail);
+    if (invalidReport) {
+      db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND stage = 'report' AND state = 'done'").run(detail, now(), key);
     }
   });
 }
@@ -9352,11 +9354,12 @@ function resumeHeadlessRun(db, repo, id, session) {
     if (!run2 || run2.mode !== "headless" || run2.state !== "interrupted" && !(run2.state === "active" && leaseExpired(run2))) {
       throw new Refused(`run ${id} has no interrupted headless attempt to resume`);
     }
-    if (prCleanupInProgress(db, repo, run2.pr) || reviewOfHead(db, repo, run2.pr, run2.head)) {
+    if (prCleanupInProgress(db, repo, run2.pr) || preparingRun(db, repo, run2.pr) || reviewOfHead(db, repo, run2.pr, run2.head)) {
       throw new Refused(`PR #${run2.pr} is being cleaned up or this head has another active or completed review`);
     }
     if (run2.state === "active") interruptRun(db, run2.key, "interrupted", "Headless coordinator lease expired");
-    db.prepare("UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ? WHERE key = ?").run(Date.now() + HEADLESS_LEASE_MS, session, run2.key);
+    db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(Date.now() + HEADLESS_LEASE_MS, session, run2.key);
     return runByKey(db, run2.key);
   });
 }
@@ -9375,10 +9378,29 @@ function enqueueReviews(db, repo, open, selected) {
     });
   });
 }
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = error.code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    throw error;
+  }
+}
+function preparingRun(db, repo, pr) {
+  const pending = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing'").get(repo, pr);
+  if (!pending) return;
+  if (pending.setup_pid && Date.now() - Date.parse(pending.created_at) < SETUP_TIMEOUT_MS && processAlive(pending.setup_pid)) return toRun(pending);
+  abandonRun(db, pending.key, "setup failed", "Workspace installer stopped or its reservation expired");
+}
 function startRun(db, start, opts = {}) {
-  const result = transaction(db, () => {
-    const { repo } = start;
-    if (prCleanupInProgress(db, repo, start.pr)) throw new Refused(`PR #${start.pr} is being cleaned up; retry run start`);
+  const { repo, pr } = start;
+  const reservation = transaction(db, () => {
+    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`PR #${pr} is being cleaned up; retry run start`);
+    const preparing = preparingRun(db, repo, pr);
+    if (preparing) return { active: preparing };
     const expired = db.prepare(
       "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?"
     ).all(repo, start.pr, start.head, Date.now());
@@ -9397,9 +9419,9 @@ function startRun(db, start, opts = {}) {
       throw new Refused(`run ${opts.replaceRun} is not an active or cancelled replacement target for PR #${start.pr}`);
     }
     if (active && (selected ? active.key !== selected.key : !opts.replace)) return { active: toRun(active) };
-    const replacement = selected ?? (active && toRun(active));
-    if (replacement?.state === "active" && (replacement.headlessLeaseUntil !== void 0 || replacement.coordinatorSession !== void 0 && replacement.coordinatorSession !== start.coordinatorSession || replacement.coordinatorSession === void 0 && stagesOf(db, replacement.key).some((stage) => stage.state === "running"))) {
-      return { active: replacement };
+    const replacement2 = selected ?? (active && toRun(active));
+    if (replacement2?.state === "active" && (replacement2.headlessLeaseUntil !== void 0 || replacement2.coordinatorSession !== void 0 && replacement2.coordinatorSession !== start.coordinatorSession)) {
+      return { active: replacement2 };
     }
     if (start.incremental && start.previous && !db.prepare("SELECT 1 FROM runs WHERE repo = ? AND id = ?").get(repo, start.previous)) {
       throw new Refused(`baseline run ${start.previous} was removed while preparing this review; retry run start`);
@@ -9408,8 +9430,9 @@ function startRun(db, start, opts = {}) {
       "INSERT INTO run_sequences (repo, pr, seq) VALUES (?, ?, 1) ON CONFLICT (repo, pr) DO UPDATE SET seq = seq + 1 RETURNING seq"
     ).get(repo, start.pr);
     const id = runId(start.pr, seq);
+    const createdAt = new Date(Date.now()).toISOString();
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until, config_json, coordinator_session, waiting_for) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'interrupted', ?, ?, ?, ?, ?, ?, ?) RETURNING key"
+      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?) RETURNING key"
     ).get(
       repo,
       id,
@@ -9422,38 +9445,48 @@ function startRun(db, start, opts = {}) {
       start.level,
       start.incremental ? 1 : 0,
       start.previous,
-      now(),
+      createdAt,
       start.scope === void 0 ? null : JSON.stringify(start.scope),
       start.mode ?? "interactive",
-      start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null,
       start.config ? JSON.stringify(start.config) : null,
       start.coordinatorSession ?? null,
-      start.waitingFor ?? null
+      start.waitingFor ?? null,
+      process.pid
     );
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now());
     }
-    try {
-      if (opts.install) opts.install(runByKey(db, key));
-    } catch (error) {
-      abandonRun(db, key, "setup failed", error.message);
-      return { setupError: error };
-    }
-    if (replacement) {
-      if (replacement.state === "active") abandonRun(db, replacement.key, "replaced");
-      db.prepare("UPDATE runs SET replaced_by = ? WHERE key = ?").run(id, replacement.key);
-    }
-    db.prepare("UPDATE runs SET state = 'active' WHERE key = ?").run(key);
-    return { started: runByKey(db, key) };
+    return { reserved: runByKey(db, key), replacement: replacement2 };
   });
-  if ("setupError" in result) throw result.setupError;
-  return result;
+  if (!("reserved" in reservation)) return reservation;
+  const { reserved, replacement } = reservation;
+  try {
+    opts.install?.(reserved);
+    return transaction(db, () => {
+      if (prCleanupInProgress(db, repo, pr) || preparingRun(db, repo, pr)?.key !== reserved.key) {
+        throw new Refused(`workspace reservation for run ${reserved.id} was lost; retry run start`);
+      }
+      if (replacement) {
+        const current = runByKey(db, replacement.key);
+        if (!current || current.state !== replacement.state || current.coordinatorSession !== replacement.coordinatorSession) {
+          throw new Refused(`replacement target ${replacement.id} changed during setup; check status and retry`);
+        }
+        if (current.state === "active") abandonRun(db, current.key, "replaced");
+        db.prepare("UPDATE runs SET replaced_by = ? WHERE key = ?").run(reserved.id, current.key);
+      }
+      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, headless_lease_until = ? WHERE key = ?").run(start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key);
+      return { started: runByKey(db, reserved.key) };
+    });
+  } catch (error) {
+    abandonRun(db, reserved.key, "setup failed", error.message);
+    throw error;
+  }
 }
 function abandonRun(db, run2, disposition, detail) {
   transaction(db, () => {
     const at = now();
     const updated = db.prepare(`UPDATE runs SET state = 'abandoned', finished_at = ?, disposition = ?, disposition_at = ?,
-      disposition_detail = ?, waiting_for = NULL WHERE key = ? AND state IN ('active', 'interrupted')`).run(at, disposition, at, detail ?? null, run2);
+      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`).run(at, disposition, at, detail ?? null, run2);
     if (updated.changes) interruptStages(db, run2, `Run ${disposition}`, at);
   });
 }
@@ -9474,7 +9507,7 @@ function cancelRun(db, key) {
   return transaction(db, () => {
     const run2 = runByKey(db, key);
     if (run2?.state === "abandoned" && run2.disposition === "cancelled") return run2;
-    if (!run2 || run2.state !== "active" && run2.state !== "interrupted") throw new Refused("only an active or interrupted run can be cancelled");
+    if (!run2 || run2.state !== "active" && run2.state !== "interrupted" && run2.state !== "preparing") throw new Refused("only an active, preparing or interrupted run can be cancelled");
     abandonRun(db, key, "cancelled");
     return runByKey(db, key);
   });
@@ -9482,10 +9515,10 @@ function cancelRun(db, key) {
 function waitForReviewer(db, key, session, waitingFor) {
   return transaction(db, () => {
     const run2 = runByKey(db, key);
-    if (run2?.state !== "active" || run2.headlessLeaseUntil !== void 0 || run2.coordinatorSession !== session) {
+    if (run2?.state !== "active" || run2.headlessLeaseUntil !== void 0 || run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) {
       throw new Refused("only the current interactive coordinator can mark this run waiting");
     }
-    db.prepare("UPDATE runs SET waiting_for = ? WHERE key = ?").run(waitingFor, key);
+    db.prepare("UPDATE runs SET waiting_for = ?, coordinator_session = ? WHERE key = ?").run(waitingFor, session, key);
     return runByKey(db, key);
   });
 }
@@ -9502,12 +9535,9 @@ function resumeRun(db, key, session, recover) {
     if (takingOver && recover === void 0 && (run2.coordinatorSession || running)) {
       throw new Refused(`run ${run2.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`);
     }
-    if (takingOver && recover !== void 0) {
-      const at = now();
-      interruptStages(db, key, "Coordinator ownership interrupted", at);
-      db.prepare("UPDATE runs SET disposition = 'interrupted', disposition_at = ?, disposition_detail = ? WHERE key = ?").run(at, "Reviewer confirmed the previous coordinator and workers stopped", key);
-    }
-    db.prepare("UPDATE runs SET coordinator_session = ?, waiting_for = NULL WHERE key = ?").run(session, key);
+    if (takingOver && recover !== void 0) interruptStages(db, key, "Coordinator ownership interrupted", now());
+    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, key);
     return runByKey(db, key);
   });
 }
@@ -9668,7 +9698,7 @@ function retentionCandidates(db, repo, open, policy, except) {
       ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
       MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
       EXISTS (SELECT 1 FROM runs successor
-              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state = 'active') AS baseline
+              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.pr, rank
   `).all(repo);
@@ -9691,7 +9721,7 @@ function prCleanupInProgress(db, repo, pr) {
 }
 function claimPrCleanup(db, repo, pr, protectActive) {
   return transaction(db, () => {
-    if (prCleanupInProgress(db, repo, pr)) return false;
+    if (prCleanupInProgress(db, repo, pr) || preparingRun(db, repo, pr)) return false;
     if (protectActive && db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active'").get(repo, pr)) return false;
     db.prepare("INSERT INTO pr_cleanup (repo, pr, pid) VALUES (?, ?, ?)").run(repo, pr, process.pid);
     return true;
@@ -9729,7 +9759,7 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, leaseExpired, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, Refused, leaseExpired, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -9824,7 +9854,8 @@ CREATE TABLE run_sequences (
     FINDING_STATUS_SCHEMA_VERSION = 14;
     RUN_ESTIMATES_SCHEMA_VERSION = 15;
     RUN_OWNERSHIP_SCHEMA_VERSION = 16;
-    SCHEMA_VERSION = RUN_OWNERSHIP_SCHEMA_VERSION;
+    RUN_SETUP_SCHEMA_VERSION = 17;
+    SCHEMA_VERSION = RUN_SETUP_SCHEMA_VERSION;
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
@@ -9857,6 +9888,7 @@ CREATE TABLE run_sequences (
     });
     HEADLESS_LEASE_MS = 12e4;
     HEADLESS_HEARTBEAT_MS = 2e4;
+    SETUP_TIMEOUT_MS = 12e4;
     Refused = class extends Error {
     };
     leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
@@ -10521,10 +10553,11 @@ function summarize(streams, pr, startedBy, run2) {
   const joinsRun = (e) => e.kind === "call" && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? "");
   const touchesPr = touches(pr);
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`);
-  const headlessPrompt = run2?.mode === "headless" && `Run ReviewKit headless Phase A for existing run ${run2.id} of PR #${pr}.`;
-  const launchesHeadless = (e) => e.kind === "prompt" && !!headlessPrompt && e.text.startsWith(headlessPrompt);
+  const headlessRun = (e) => e.kind === "prompt" ? /^Run ReviewKit headless Phase A for existing run ((\d+)-\d+) of PR #\2\./.exec(e.text)?.[1] : void 0;
+  const headless = run2?.mode === "headless";
+  const launchesHeadless = (e) => headlessRun(e) === run2?.id;
   const startsRun = (e) => {
-    if (headlessPrompt) return launchesHeadless(e);
+    if (headless) return launchesHeadless(e);
     if (e.kind !== "call" || !isContext.test(e.text, e) || startedBy !== void 0 && e.ts > startedBy) return false;
     if (!run2) return true;
     const loggedRun = /→ run (\d+-\d+), workspace/.exec(e.result ?? "")?.[1];
@@ -10533,13 +10566,13 @@ function summarize(streams, pr, startedBy, run2) {
   let start = "";
   for (const s of streams)
     for (const e of s.events) {
-      if (startsRun(e) && (!start || (headlessPrompt ? e.ts < start : e.ts > start))) start = e.ts;
+      if (startsRun(e) && (!start || (headless ? e.ts < start : e.ts > start))) start = e.ts;
     }
   if (!start) return null;
   const isFinish = finishOf(pr);
   const finishRun = new RegExp(`${CLI}\\s+stage\\s+begin\\s+(${pr}-\\d+)\\s+finish\\b|${CLI}\\s+check-report\\s+(${pr}-\\d+)(?!\\d)[^"\\n]*--final`);
   const resumeRun2 = new RegExp(`${CLI}\\s+run\\s+resume\\s+(${pr}-\\d+)(?!\\d)`);
-  const isLaunch = (event) => (headlessPrompt || event.ts === start) && startsRun(event);
+  const isLaunch = (event) => headless ? launchesHeadless(event) : event.ts === start && startsRun(event);
   let newerStart;
   if (run2) {
     for (const { events } of streams) {
@@ -10561,9 +10594,10 @@ function summarize(streams, pr, startedBy, run2) {
   };
   const anchors = /* @__PURE__ */ new Set();
   for (const { events } of streams) {
+    const hasHeadlessLaunch = events.some((event) => headlessRun(event) !== void 0);
     let turn = [];
     const addAnchors = () => {
-      const allowLegacy = !run2 || !turn.some((event) => event.kind === "call" && (isContext.test(event.text, event) || finishRun.test(event.text) || resumeRun2.test(event.text)));
+      const allowLegacy = !run2 || !hasHeadlessLaunch && !turn.some((event) => event.kind === "call" && (isContext.test(event.text, event) || finishRun.test(event.text) || resumeRun2.test(event.text)));
       for (const event of turn) {
         if (event.ts < start) continue;
         if (isLaunch(event) || (run2 ? joinsRecordedRun(run2, event, allowLegacy) : joinsLegacy(event))) anchors.add(event);
@@ -10612,7 +10646,10 @@ function summarize(streams, pr, startedBy, run2) {
       if (next2 >= 0) to = next2;
     }
     const other = s.events.findIndex((e, i) => {
-      if (i <= anchor || i >= to || e.kind !== "call" || NOTHING_NEW.test(e.result ?? "")) return false;
+      if (i <= anchor || i >= to) return false;
+      const launched = headlessRun(e);
+      if (launched && run2 && launched !== run2.id) return true;
+      if (e.kind !== "call" || NOTHING_NEW.test(e.result ?? "")) return false;
       const m = e.text.match(otherContext);
       return m !== null && (Number(m[1]) !== pr || isContext.test(e.text, e) && e.ts > start);
     });
@@ -13247,36 +13284,20 @@ var init_context_limits = __esm({
 var run_start_exports = {};
 __export(run_start_exports, {
   HeadChanged: () => HeadChanged,
+  cancel: () => cancel,
   main: () => main12,
-  startReview: () => startReview
+  resume: () => resume,
+  startReview: () => startReview,
+  wait: () => wait
 });
 import { execFileSync as execFileSync8, spawnSync as spawnSync3 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { existsSync as existsSync12, mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, readFileSync as readFileSync14, renameSync as renameSync3, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname6, join as join14 } from "node:path";
 function main12({ positionals, values: values2 }) {
-  const [sub, pr] = positionals;
-  const usage = `usage: reviewkit ${COMMANDS.run.usage}`;
-  const session = values2.session ?? process.env.REVIEWKIT_SESSION;
-  if (typeof session !== "undefined" && (typeof session !== "string" || !isSessionId(session))) usageError("--session must be a UUID");
-  if (sub === "cancel" || sub === "wait" || sub === "resume") {
-    const reason = values2.reason;
-    const recover = values2.recover;
-    if (positionals.length !== 2 || !parseRunId(pr) || Object.keys(values2).some(
-      (flag2) => !(sub === "cancel" ? [] : sub === "wait" ? ["session", "reason"] : ["session", "recover"]).includes(flag2)
-    )) usageError(usage);
-    if (sub !== "cancel" && !session) usageError("--session is required");
-    if (sub === "wait" && reason !== "confirmation" && reason !== "reviewer") usageError("--reason must be confirmation or reviewer");
-    if (recover !== void 0 && recover !== "unowned" && (typeof recover !== "string" || !isSessionId(recover))) usageError("--recover requires the previous session UUID or unowned");
-    const { db: db2, run: run2 } = openRun(pr);
-    try {
-      const updated = sub === "cancel" ? cancelRun(db2, run2.key) : sub === "wait" ? waitForReviewer(db2, run2.key, session, reason) : resumeRun(db2, run2.key, session, recover);
-      console.log(`run ${updated.id}: ${sub === "cancel" ? "cancelled" : sub === "wait" ? `waiting for ${updated.waitingFor}` : "resumed"}`);
-    } finally {
-      db2.close();
-    }
-    return;
-  }
+  const [pr] = positionals;
+  const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`;
+  const session = coordinatorSession(values2.session);
   const quick = values2.quick === true;
   const deep = values2.deep === true;
   const sinceLast = values2["since-last"] === true;
@@ -13285,7 +13306,7 @@ function main12({ positionals, values: values2 }) {
   const replaceRun = values2["replace-run"];
   const host = values2.host;
   if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
-  if (sub !== "start" || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || quick && deep || values2.reason !== void 0 || values2.recover !== void 0 || replaceRun !== void 0 && (typeof replaceRun !== "string" || !parseRunId(replaceRun)) || [joinExisting, replace, replaceRun !== void 0].filter(Boolean).length > 1) usageError(usage);
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || quick && deep || replaceRun !== void 0 && (typeof replaceRun !== "string" || !parseRunId(replaceRun)) || [joinExisting, replace, replaceRun !== void 0].filter(Boolean).length > 1) usageError(usage);
   const exclude = Array.isArray(values2.exclude) ? values2.exclude : [];
   for (const glob of exclude) {
     const problem = excludeProblem(glob);
@@ -13297,6 +13318,11 @@ function main12({ positionals, values: values2 }) {
     const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, replaceRun, session, host, exclude });
     if (!("active" in result)) return;
     const { active } = result;
+    if (active.state === "preparing") {
+      console.error(`reviewkit run refused: run ${active.id} is preparing its workspace; retry after setup settles`);
+      process.exitCode = 1;
+      return;
+    }
     if (active.headlessLeaseUntil !== void 0) {
       console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of PR #${pr}`);
       process.exitCode = 1;
@@ -13307,12 +13333,62 @@ function main12({ positionals, values: values2 }) {
       return;
     }
     console.error(
-      `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` + (active.coordinatorSession && active.coordinatorSession !== session ? "Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run." : "Pass --join to continue it, or replace the selected run if its worker has stopped.")
+      `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` + (active.coordinatorSession && active.coordinatorSession !== session ? "Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run." : "Pass --join to continue it, or --replace after confirming its worker stopped.")
     );
     process.exitCode = 1;
   } finally {
     db.close();
   }
+}
+function coordinatorSession(explicit) {
+  if (explicit !== void 0) {
+    if (typeof explicit !== "string" || !isSessionId(explicit)) usageError("--session must be a UUID");
+    return explicit;
+  }
+  const ambient = process.env.REVIEWKIT_SESSION;
+  return ambient && isSessionId(ambient) ? ambient : void 0;
+}
+function requireSession(explicit) {
+  const session = coordinatorSession(explicit);
+  if (session) return session;
+  if (process.env.REVIEWKIT_SESSION !== void 0) usageError("REVIEWKIT_SESSION must be a UUID");
+  usageError("pass --session or set REVIEWKIT_SESSION to the coordinator UUID");
+}
+function manageRun(positionals, action, apply) {
+  const [id] = positionals;
+  if (positionals.length !== 1 || !parseRunId(id)) usageError(`usage: reviewkit ${RUN_COMMANDS[action].usage}`);
+  const { db, run: run2 } = openRun(id);
+  try {
+    console.log(`run ${id}: ${apply(db, run2)}`);
+  } finally {
+    db.close();
+  }
+}
+function cancel({ positionals }) {
+  manageRun(positionals, "cancel", (db, run2) => {
+    cancelRun(db, run2.key);
+    return "cancelled";
+  });
+}
+function wait({ positionals, values: values2 }) {
+  const { reason } = values2;
+  if (reason !== "confirmation" && reason !== "reviewer") usageError("--reason must be confirmation or reviewer");
+  const session = requireSession(values2.session);
+  manageRun(positionals, "wait", (db, run2) => {
+    waitForReviewer(db, run2.key, session, reason);
+    return `waiting for ${reason}`;
+  });
+}
+function resume({ positionals, values: values2 }) {
+  const recover = values2.recover;
+  if (recover !== void 0 && recover !== "unowned" && (typeof recover !== "string" || !isSessionId(recover))) {
+    usageError("--recover requires the previous session UUID or unowned");
+  }
+  const session = requireSession(values2.session);
+  manageRun(positionals, "resume", (db, run2) => {
+    resumeRun(db, run2.key, session, recover);
+    return "resumed";
+  });
 }
 function startReview(db, repo, root, pr, options) {
   const { quick, deep, sinceLast, replace, headless, expectedHead } = options;
@@ -13988,10 +14064,9 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
   let invalidReport = false;
   try {
     if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`);
-    const reportDone = stagesOf(db, started.key).some((stage) => stage.stage === "report" && stage.state === "done");
-    const error = reportDone ? void 0 : await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]));
+    const error = reportDone(db, started.key) ? void 0 : await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]));
     const artifacts = publishHeadlessReview(db, started.key, (run2) => {
-      if (!stagesOf(db, run2.key).some((stage) => stage.stage === "report" && stage.state === "done")) {
+      if (!reportDone(db, run2.key)) {
         throw new Error(`run ${run2.id} ended without completing the report${error ? `: ${error}` : ""}`);
       }
       try {
@@ -14010,12 +14085,13 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
     throw error;
   } finally {
     clearInterval(heartbeat);
+    const interrupted = lostClaim.signal.aborted || signal.aborted;
     releaseHeadlessClaim(
       db,
       started.key,
       started.coordinatorSession,
-      lostClaim.signal.aborted ? "interrupted" : signal.aborted ? "cancelled" : "failed",
-      failure,
+      interrupted ? "interrupted" : "failed",
+      signal.aborted ? "Headless launcher stopped by a signal" : failure,
       invalidReport
     );
   }
@@ -14039,13 +14115,13 @@ async function inRepository(work) {
 async function main13({ positionals, values: values2 }) {
   const [pr] = positionals;
   const expectedHead = typeof values2.head === "string" ? values2.head : void 0;
-  const resume = typeof values2.resume === "string" ? values2.resume : void 0;
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values2.headless || expectedHead !== void 0 && !isHead(expectedHead) || resume !== void 0 && (parseRunId(resume)?.pr !== Number(pr) || expectedHead || values2.quick || values2.deep)) {
+  const resume2 = typeof values2.resume === "string" ? values2.resume : void 0;
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values2.headless || expectedHead !== void 0 && !isHead(expectedHead) || resume2 !== void 0 && (parseRunId(resume2)?.pr !== Number(pr) || expectedHead || values2.quick || values2.deep)) {
     usageError(`usage: reviewkit ${COMMANDS.review.usage}`);
   }
   const options = optionsOf(values2);
   await inRepository(async (db, repo, root, database, signal) => {
-    const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead, resume });
+    const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead, resume: resume2 });
     if (!result) return;
     const description = result.phase === "final" ? "final review" : result.phase === "draft" ? `${result.mode} draft` : "review";
     const incomplete = "complete" in result && result.complete === false ? ' \u2014 incomplete: required work was not done; see "Not checked" in the report' : "";
@@ -14392,7 +14468,7 @@ function next({ positionals, values: values2 }) {
   const { db, run: run2 } = openRun(positionals[0]);
   try {
     const stages = stagesOf(db, run2.key);
-    const details = runDetails(run2, stages);
+    const details = runDetails(db, run2, stages);
     const { state } = details;
     const owns = !run2.coordinatorSession || run2.coordinatorSession === process.env.REVIEWKIT_SESSION;
     const budget = state === "active" && owns && (!run2.waitingFor || !run2.coordinatorSession) ? checkpoint(db, run2) : void 0;
@@ -14414,19 +14490,20 @@ function next({ positionals, values: values2 }) {
     db.close();
   }
 }
-function runDetails(run2, stages) {
+function runDetails(db, run2, stages) {
   const expired = run2.state === "active" && leaseExpired(run2);
   const state = expired ? "interrupted" : run2.state;
-  const draft = run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && !run2.coordinatorSession && stages.some((row) => row.stage === "report" && row.state === "done");
+  const draft = run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && !run2.coordinatorSession && reportDone(db, run2.key);
+  const stopped = state === "abandoned" || state === "interrupted";
   const activity = state !== "active" ? void 0 : draft ? "draft" : run2.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
   return {
     state,
     activity,
     coordinatorSession: run2.coordinatorSession,
     waitingFor: state === "active" ? run2.waitingFor : void 0,
-    disposition: expired ? "interrupted" : run2.disposition,
-    dispositionDetail: expired ? "Headless coordinator lease expired" : run2.dispositionDetail,
-    dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : run2.dispositionAt,
+    disposition: expired ? "interrupted" : stopped ? run2.disposition : void 0,
+    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run2.dispositionDetail : void 0,
+    dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : stopped ? run2.dispositionAt : void 0,
     replacedBy: run2.replacedBy,
     finishedAt: run2.finishedAt
   };
@@ -14444,8 +14521,8 @@ function status({ positionals, values: values2 }) {
   const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all;
   const rows = runs.map((run2) => {
     const stages = stagesOf(db, run2.key);
-    const newest = all[0].id === run2.id;
-    const details = runDetails(run2, stages);
+    const newest = all.find(({ state }) => state === "active" || state === "finished")?.id === run2.id;
+    const details = runDetails(db, run2, stages);
     const next2 = nextStages(details.state, stages);
     if (run2.waitingFor && run2.coordinatorSession) next2.ready = [];
     return {
@@ -15659,6 +15736,13 @@ function parseCommand(command, argv) {
   const { values: values2, positionals } = parseArgs({ args: argv, options: command.options ?? {}, allowPositionals: true, strict: true });
   return { values: values2, positionals };
 }
+function commandHelp(command) {
+  if ("subcommands" in command) {
+    return Object.values(command.subcommands).map((entry) => `usage: reviewkit ${entry.usage}`).join("\n");
+  }
+  return `usage: reviewkit ${command.usage}
+  ${command.summary}`;
+}
 async function run(argv) {
   const [major, minor] = process.versions.node.split(".").map(Number);
   if (major < 22 || major === 22 && minor < 13) {
@@ -15667,40 +15751,70 @@ async function run(argv) {
   }
   const [name, ...rest] = argv;
   if (name === void 0 || name === "help" || name === "-h" || name === "--help") {
-    const about = rest[0] !== void 0 && Object.hasOwn(COMMANDS, rest[0]) ? COMMANDS[rest[0]] : void 0;
-    console.log(about ? `usage: reviewkit ${about.usage}
-  ${about.summary}` : helpText());
+    const group2 = rest[0] !== void 0 && Object.hasOwn(COMMANDS, rest[0]) ? COMMANDS[rest[0]] : void 0;
+    const about = group2 && "subcommands" in group2 && Object.hasOwn(group2.subcommands, rest[1]) ? group2.subcommands[rest[1]] : group2;
+    console.log(about ? commandHelp(about) : helpText());
     return;
   }
   if (!Object.hasOwn(COMMANDS, name)) {
     console.error(`reviewkit: unknown command '${name}' (reviewkit help)`);
     process.exit(2);
   }
-  const command = COMMANDS[name];
+  const group = COMMANDS[name];
+  const sub = "subcommands" in group ? rest.shift() : void 0;
+  const command = "subcommands" in group ? sub && Object.hasOwn(group.subcommands, sub) ? group.subcommands[sub] : void 0 : group;
+  if (!command) {
+    console.error(commandHelp(group));
+    process.exit(2);
+  }
   let args;
   try {
     args = parseCommand(command, rest);
   } catch (error) {
     const message = error.message.replace(/\. To specify a positional argument[\s\S]*$/, "");
-    console.error(`reviewkit ${name}: ${message}
+    console.error(`reviewkit ${sub ? `${name} ${sub}` : name}: ${message}
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
   const { main: main18 } = await command.load();
   await main18(args);
 }
-var flag, value, values, COMMANDS;
+var flag, value, values, RUN_COMMANDS, COMMANDS;
 var init_cli = __esm({
   "scripts/review/cli.ts"() {
     flag = { type: "boolean" };
     value = { type: "string" };
     values = { type: "string", multiple: true };
+    RUN_COMMANDS = {
+      start: {
+        usage: "run start <pr> [--quick|--deep] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026",
+        summary: "prepare a review workspace and estimate input",
+        options: { quick: flag, deep: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
+        load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
+      },
+      cancel: {
+        usage: "run cancel <run>",
+        summary: "cancel a specific run and retain its work",
+        load: async () => ({ main: (await Promise.resolve().then(() => (init_run_start(), run_start_exports))).cancel })
+      },
+      wait: {
+        usage: "run wait <run> [--session <uuid>] --reason confirmation|reviewer",
+        summary: "record a wait for confirmation or reviewer input",
+        options: { session: value, reason: value },
+        load: async () => ({ main: (await Promise.resolve().then(() => (init_run_start(), run_start_exports))).wait })
+      },
+      resume: {
+        usage: "run resume <run> [--session <uuid>] [--recover <previous-session|unowned>]",
+        summary: "resume a waiting run or recover ownership",
+        options: { session: value, recover: value },
+        load: async () => ({ main: (await Promise.resolve().then(() => (init_run_start(), run_start_exports))).resume })
+      }
+    };
     COMMANDS = {
       run: {
-        usage: "run start <pr> [--quick|--deep] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026 | run cancel <run> | run wait <run> --session <uuid> --reason confirmation|reviewer | run resume <run> --session <uuid> [--recover <previous-session|unowned>]",
-        summary: "start a review run: build its workspace, estimate input",
-        options: { quick: flag, deep: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value, reason: value, recover: value },
-        load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
+        usage: "run <start|cancel|wait|resume> [options]",
+        summary: "start or manage a review run",
+        subcommands: RUN_COMMANDS
       },
       review: {
         usage: "review <pr> --headless [--host claude|codex] [--quick|--deep] [--head <sha> | --resume <run>] [--json]",
@@ -15853,6 +15967,7 @@ var init_cli = __esm({
 init_cli();
 export {
   COMMANDS,
+  RUN_COMMANDS,
   helpText,
   parseCommand,
   toolRoot

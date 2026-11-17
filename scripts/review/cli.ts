@@ -17,16 +17,47 @@ interface Command {
   load: () => Promise<{ main: (args: Args) => void | Promise<void> }>
 }
 
+interface CommandGroup {
+  usage: string
+  summary: string
+  subcommands: Record<string, Command>
+}
+
 const flag = { type: 'boolean' } as const
 const value = { type: 'string' } as const
 const values = { type: 'string', multiple: true } as const
 
-export const COMMANDS: Record<string, Command> = {
-  run: {
-    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]… | run cancel <run> | run wait <run> --session <uuid> --reason confirmation|reviewer | run resume <run> --session <uuid> [--recover <previous-session|unowned>]',
-    summary: "start a review run: build its workspace, estimate input",
-    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, host: value, exclude: values, session: value, reason: value, recover: value },
+export const RUN_COMMANDS: Record<string, Command> = {
+  start: {
+    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…',
+    summary: 'prepare a review workspace and estimate input',
+    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, host: value, exclude: values, session: value },
     load: () => import('./run-start'),
+  },
+  cancel: {
+    usage: 'run cancel <run>',
+    summary: 'cancel a specific run and retain its work',
+    load: async () => ({ main: (await import('./run-start')).cancel }),
+  },
+  wait: {
+    usage: 'run wait <run> [--session <uuid>] --reason confirmation|reviewer',
+    summary: 'record a wait for confirmation or reviewer input',
+    options: { session: value, reason: value },
+    load: async () => ({ main: (await import('./run-start')).wait }),
+  },
+  resume: {
+    usage: 'run resume <run> [--session <uuid>] [--recover <previous-session|unowned>]',
+    summary: 'resume a waiting run or recover ownership',
+    options: { session: value, recover: value },
+    load: async () => ({ main: (await import('./run-start')).resume }),
+  },
+}
+
+export const COMMANDS: Record<string, Command | CommandGroup> = {
+  run: {
+    usage: 'run <start|cancel|wait|resume> [options]',
+    summary: 'start or manage a review run',
+    subcommands: RUN_COMMANDS,
   },
   review: {
     usage: 'review <pr> --headless [--host claude|codex] [--quick|--deep] [--head <sha> | --resume <run>] [--json]',
@@ -181,6 +212,13 @@ export function parseCommand(command: Command, argv: string[]): Args {
   return { values: values as Args['values'], positionals }
 }
 
+function commandHelp(command: Command | CommandGroup): string {
+  if ('subcommands' in command) {
+    return Object.values(command.subcommands).map((entry) => `usage: reviewkit ${entry.usage}`).join('\n')
+  }
+  return `usage: reviewkit ${command.usage}\n  ${command.summary}`
+}
+
 async function run(argv: string[]): Promise<void> {
   const [major, minor] = process.versions.node.split('.').map(Number)
   if (major < 22 || (major === 22 && minor < 13)) {
@@ -189,22 +227,29 @@ async function run(argv: string[]): Promise<void> {
   }
   const [name, ...rest] = argv
   if (name === undefined || name === 'help' || name === '-h' || name === '--help') {
-    const about = rest[0] !== undefined && Object.hasOwn(COMMANDS, rest[0]) ? COMMANDS[rest[0]] : undefined
-    console.log(about ? `usage: reviewkit ${about.usage}\n  ${about.summary}` : helpText())
+    const group = rest[0] !== undefined && Object.hasOwn(COMMANDS, rest[0]) ? COMMANDS[rest[0]] : undefined
+    const about = group && 'subcommands' in group && Object.hasOwn(group.subcommands, rest[1]) ? group.subcommands[rest[1]] : group
+    console.log(about ? commandHelp(about) : helpText())
     return
   }
   if (!Object.hasOwn(COMMANDS, name)) {
     console.error(`reviewkit: unknown command '${name}' (reviewkit help)`)
     process.exit(2)
   }
-  const command = COMMANDS[name]
+  const group = COMMANDS[name]
+  const sub = 'subcommands' in group ? rest.shift() : undefined
+  const command = 'subcommands' in group ? (sub && Object.hasOwn(group.subcommands, sub) ? group.subcommands[sub] : undefined) : group
+  if (!command) {
+    console.error(commandHelp(group))
+    process.exit(2)
+  }
   let args: Args
   try {
     args = parseCommand(command, rest)
   } catch (error) {
     // Node appends advice about `--` to every unknown-option message; keep the first sentence.
     const message = (error as Error).message.replace(/\. To specify a positional argument[\s\S]*$/, '')
-    console.error(`reviewkit ${name}: ${message}\nusage: reviewkit ${command.usage}`)
+    console.error(`reviewkit ${sub ? `${name} ${sub}` : name}: ${message}\nusage: reviewkit ${command.usage}`)
     process.exit(2)
   }
   const { main } = await command.load()

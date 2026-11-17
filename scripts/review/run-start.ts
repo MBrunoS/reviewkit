@@ -52,7 +52,7 @@ import { renderRecord } from './report'
 import { plannedSkips } from './runs'
 import { openRun, repoRoot } from './run-context'
 import { parseRunId } from './runs'
-import { COMMANDS } from './cli'
+import { RUN_COMMANDS } from './cli'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { capContext, rankCallers } from './context-limits'
@@ -65,29 +65,9 @@ const isAncestor = (ancestor: string, head: string) =>
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
-  const [sub, pr] = positionals
-  const usage = `usage: reviewkit ${COMMANDS.run.usage}`
-  const session = values.session ?? process.env.REVIEWKIT_SESSION
-  if (typeof session !== 'undefined' && (typeof session !== 'string' || !isSessionId(session))) usageError('--session must be a UUID')
-  if (sub === 'cancel' || sub === 'wait' || sub === 'resume') {
-    const reason = values.reason
-    const recover = values.recover
-    if (positionals.length !== 2 || !parseRunId(pr) || Object.keys(values).some(
-      (flag) => !(sub === 'cancel' ? [] : sub === 'wait' ? ['session', 'reason'] : ['session', 'recover']).includes(flag),
-    )) usageError(usage)
-    if (sub !== 'cancel' && !session) usageError('--session is required')
-    if (sub === 'wait' && reason !== 'confirmation' && reason !== 'reviewer') usageError('--reason must be confirmation or reviewer')
-    if (recover !== undefined && recover !== 'unowned' && (typeof recover !== 'string' || !isSessionId(recover))) usageError('--recover requires the previous session UUID or unowned')
-    const { db, run } = openRun(pr)
-    try {
-      const updated = sub === 'cancel' ? cancelRun(db, run.key)
-        : sub === 'wait' ? waitForReviewer(db, run.key, session!, reason as 'confirmation' | 'reviewer')
-        : resumeRun(db, run.key, session!, recover as string | undefined)
-      console.log(`run ${updated.id}: ${sub === 'cancel' ? 'cancelled' : sub === 'wait' ? `waiting for ${updated.waitingFor}` : 'resumed'}`)
-    } finally { db.close() }
-    return
-  }
-
+  const [pr] = positionals
+  const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`
+  const session = coordinatorSession(values.session)
   const quick = values.quick === true
   const deep = values.deep === true
   const sinceLast = values['since-last'] === true
@@ -96,7 +76,7 @@ export function main({ positionals, values }: Args): void {
   const replaceRun = values['replace-run']
   const host = values.host
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
-  if (sub !== 'start' || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || (quick && deep) || values.reason !== undefined || values.recover !== undefined ||
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || (quick && deep) ||
       (replaceRun !== undefined && (typeof replaceRun !== 'string' || !parseRunId(replaceRun))) ||
       [joinExisting, replace, replaceRun !== undefined].filter(Boolean).length > 1) usageError(usage)
   const exclude = Array.isArray(values.exclude) ? values.exclude : []
@@ -110,6 +90,11 @@ export function main({ positionals, values }: Args): void {
     const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, replaceRun, session, host, exclude })
     if (!('active' in result)) return
     const { active } = result
+    if (active.state === 'preparing') {
+      console.error(`reviewkit run refused: run ${active.id} is preparing its workspace; retry after setup settles`)
+      process.exitCode = 1
+      return
+    }
     if (active.headlessLeaseUntil !== undefined) {
       console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of PR #${pr}`)
       process.exitCode = 1
@@ -123,13 +108,67 @@ export function main({ positionals, values }: Args): void {
       `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` +
         (active.coordinatorSession && active.coordinatorSession !== session
           ? 'Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run.'
-          : 'Pass --join to continue it, or replace the selected run if its worker has stopped.'),
+          : 'Pass --join to continue it, or --replace after confirming its worker stopped.'),
     )
     process.exitCode = 1
   } finally { db.close() }
 }
 
 const isSessionId = (id: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+
+function coordinatorSession(explicit: Args['values'][string]): string | undefined {
+  if (explicit !== undefined) {
+    if (typeof explicit !== 'string' || !isSessionId(explicit)) usageError('--session must be a UUID')
+    return explicit
+  }
+  const ambient = process.env.REVIEWKIT_SESSION
+  return ambient && isSessionId(ambient) ? ambient : undefined
+}
+
+function requireSession(explicit: Args['values'][string]): string {
+  const session = coordinatorSession(explicit)
+  if (session) return session
+  if (process.env.REVIEWKIT_SESSION !== undefined) usageError('REVIEWKIT_SESSION must be a UUID')
+  usageError('pass --session or set REVIEWKIT_SESSION to the coordinator UUID')
+}
+
+function manageRun(positionals: string[], action: 'cancel' | 'wait' | 'resume', apply: (db: Db, run: Run) => string): void {
+  const [id] = positionals
+  if (positionals.length !== 1 || !parseRunId(id)) usageError(`usage: reviewkit ${RUN_COMMANDS[action].usage}`)
+  const { db, run } = openRun(id)
+  try {
+    console.log(`run ${id}: ${apply(db, run)}`)
+  } finally { db.close() }
+}
+
+export function cancel({ positionals }: Args): void {
+  manageRun(positionals, 'cancel', (db, run) => {
+    cancelRun(db, run.key)
+    return 'cancelled'
+  })
+}
+
+export function wait({ positionals, values }: Args): void {
+  const { reason } = values
+  if (reason !== 'confirmation' && reason !== 'reviewer') usageError('--reason must be confirmation or reviewer')
+  const session = requireSession(values.session)
+  manageRun(positionals, 'wait', (db, run) => {
+    waitForReviewer(db, run.key, session, reason)
+    return `waiting for ${reason}`
+  })
+}
+
+export function resume({ positionals, values }: Args): void {
+  const recover = values.recover
+  if (recover !== undefined && recover !== 'unowned' && (typeof recover !== 'string' || !isSessionId(recover))) {
+    usageError('--recover requires the previous session UUID or unowned')
+  }
+  const session = requireSession(values.session)
+  manageRun(positionals, 'resume', (db, run) => {
+    resumeRun(db, run.key, session, recover)
+    return 'resumed'
+  })
+}
 
 interface StartOptions {
   session?: string

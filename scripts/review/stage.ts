@@ -24,7 +24,7 @@ import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type RunState, type Stage, type StageAction } from './runs'
-import { finishedRuns, leaseExpired, openRepoDb, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Run } from './state'
+import { finishedRuns, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
@@ -125,7 +125,7 @@ export function next({ positionals, values }: Args): void {
   try {
     // The stage boundary: a headless run applies its budget policy here, an interactive one asks.
     const stages = stagesOf(db, run.key)
-    const details = runDetails(run, stages)
+    const details = runDetails(db, run, stages)
     const { state } = details
     const owns = !run.coordinatorSession || run.coordinatorSession === process.env.REVIEWKIT_SESSION
     const budget = state === 'active' && owns && (!run.waitingFor || !run.coordinatorSession) ? checkpoint(db, run) : undefined
@@ -148,18 +148,19 @@ export function next({ positionals, values }: Args): void {
   }
 }
 
-function runDetails(run: Run, stages: ReturnType<typeof stagesOf>) {
+function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>) {
   const expired = run.state === 'active' && leaseExpired(run)
   const state: RunState = expired ? 'interrupted' : run.state
   const draft = run.mode === 'headless' && run.headlessLeaseUntil === undefined && !run.coordinatorSession
-    && stages.some((row) => row.stage === 'report' && row.state === 'done')
+    && reportDone(db, run.key)
+  const stopped = state === 'abandoned' || state === 'interrupted'
   const activity = state !== 'active' ? undefined : draft ? 'draft' : run.waitingFor ? 'waiting'
     : stages.some((row) => row.state === 'running') ? 'analyzing' : 'ready'
   return {
     state, activity, coordinatorSession: run.coordinatorSession, waitingFor: state === 'active' ? run.waitingFor : undefined,
-    disposition: expired ? 'interrupted' : run.disposition,
-    dispositionDetail: expired ? 'Headless coordinator lease expired' : run.dispositionDetail,
-    dispositionAt: expired ? new Date(run.headlessLeaseUntil!).toISOString() : run.dispositionAt,
+    disposition: expired ? 'interrupted' : stopped ? run.disposition : undefined,
+    dispositionDetail: expired ? 'Headless coordinator lease expired' : stopped ? run.dispositionDetail : undefined,
+    dispositionAt: expired ? new Date(run.headlessLeaseUntil!).toISOString() : stopped ? run.dispositionAt : undefined,
     replacedBy: run.replacedBy, finishedAt: run.finishedAt,
   }
 }
@@ -181,8 +182,8 @@ export function status({ positionals, values }: Args): void {
   const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all
   const rows = runs.map((run) => {
     const stages = stagesOf(db, run.key)
-    const newest = all[0].id === run.id
-    const details = runDetails(run, stages)
+    const newest = all.find(({ state }) => state === 'active' || state === 'finished')?.id === run.id
+    const details = runDetails(db, run, stages)
     const next = nextStages(details.state, stages)
     if (run.waitingFor && run.coordinatorSession) next.ready = []
     return {

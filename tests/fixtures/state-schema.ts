@@ -2,7 +2,7 @@ import type { Db } from '../../scripts/review/state'
 
 // Old-schema fixtures start from a current database and remove later migrations.
 export function dropOwnershipColumns(db: Db): void {
-  for (const column of ['coordinator_session', 'waiting_for', 'disposition', 'disposition_at', 'disposition_detail', 'replaced_by']) {
+  for (const column of ['setup_pid', 'coordinator_session', 'waiting_for', 'disposition', 'disposition_at', 'disposition_detail', 'replaced_by']) {
     db.exec(`ALTER TABLE runs DROP COLUMN ${column}`)
   }
 }

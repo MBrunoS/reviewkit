@@ -132,7 +132,8 @@ const EVIDENCE_SCHEMA_VERSION = 13
 const FINDING_STATUS_SCHEMA_VERSION = 14
 const RUN_ESTIMATES_SCHEMA_VERSION = 15
 const RUN_OWNERSHIP_SCHEMA_VERSION = 16
-export const SCHEMA_VERSION = RUN_OWNERSHIP_SCHEMA_VERSION
+const RUN_SETUP_SCHEMA_VERSION = 17
+export const SCHEMA_VERSION = RUN_SETUP_SCHEMA_VERSION
 
 export interface RunConfig {
   schema: 1
@@ -322,6 +323,7 @@ export function openDb(path: string): Db {
           ALTER TABLE runs ADD COLUMN disposition_detail TEXT;
           ALTER TABLE runs ADD COLUMN replaced_by TEXT;
         `)
+        if (version < RUN_SETUP_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_pid INTEGER')
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
@@ -462,6 +464,7 @@ interface RunRow {
   config_json?: string | null
   state: RunState
   created_at: string
+  setup_pid?: number | null
   finished_at: string | null
 }
 
@@ -526,6 +529,10 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
       startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null, model: r?.model ?? null,
     }
   })
+}
+
+export function reportDone(db: Db, key: number): boolean {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== undefined
 }
 
 export interface StartRun {
@@ -598,18 +605,15 @@ export function publishHeadlessReview<T>(db: Db, key: number, validate: (run: Ru
   })
 }
 
-export function releaseHeadlessClaim(db: Db, key: number, session: string | undefined, reason: 'failed' | 'cancelled' | 'interrupted', detail: string, invalidReport = false): void {
+export function releaseHeadlessClaim(db: Db, key: number, session: string | undefined, reason: 'failed' | 'interrupted', detail: string, invalidReport = false): void {
   transaction(db, () => {
     const run = runByKey(db, key)
     if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.coordinatorSession !== session) return
-    if (reason === 'cancelled') abandonRun(db, key, reason)
-    else if (leaseExpired(run)) interruptRun(db, key, 'interrupted', 'Headless coordinator lease expired')
-    else {
-      interruptRun(db, key, reason, detail)
-      if (invalidReport) {
-        db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND stage = 'report' AND state = 'done'")
-          .run(detail, now(), key)
-      }
+    const expired = leaseExpired(run)
+    interruptRun(db, key, expired ? 'interrupted' : reason, expired ? 'Headless coordinator lease expired' : detail)
+    if (invalidReport) {
+      db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND stage = 'report' AND state = 'done'")
+        .run(detail, now(), key)
     }
   })
 }
@@ -621,11 +625,12 @@ export function resumeHeadlessRun(db: Db, repo: number, id: string, session: str
     if (!run || run.mode !== 'headless' || (run.state !== 'interrupted' && !(run.state === 'active' && leaseExpired(run)))) {
       throw new Refused(`run ${id} has no interrupted headless attempt to resume`)
     }
-    if (prCleanupInProgress(db, repo, run.pr) || reviewOfHead(db, repo, run.pr, run.head)) {
+    if (prCleanupInProgress(db, repo, run.pr) || preparingRun(db, repo, run.pr) || reviewOfHead(db, repo, run.pr, run.head)) {
       throw new Refused(`PR #${run.pr} is being cleaned up or this head has another active or completed review`)
     }
     if (run.state === 'active') interruptRun(db, run.key, 'interrupted', 'Headless coordinator lease expired')
-    db.prepare("UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ? WHERE key = ?")
+    db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`)
       .run(Date.now() + HEADLESS_LEASE_MS, session, run.key)
     return runByKey(db, run.key)!
   })
@@ -648,17 +653,37 @@ export function enqueueReviews(db: Db, repo: number, open: QueuedReview[], selec
   })
 }
 
-/**
- * Start a run, unless one is already active for this PR, base and head: then
- * return it untouched. `replace` abandons that run first (its session is gone).
- * The check and the insert hold one write lock, so two sessions can't both start.
- */
+const SETUP_TIMEOUT_MS = 120_000
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ESRCH') return false
+    if (code === 'EPERM') return true
+    throw error
+  }
+}
+
+/** Called under the write lock. An expired or dead installer cannot activate its reservation. */
+function preparingRun(db: Db, repo: number, pr: number): Run | undefined {
+  const pending = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing'").get(repo, pr) as RunRow | undefined
+  if (!pending) return
+  if (pending.setup_pid && Date.now() - Date.parse(pending.created_at) < SETUP_TIMEOUT_MS && processAlive(pending.setup_pid)) return toRun(pending)
+  abandonRun(db, pending.key, 'setup failed', 'Workspace installer stopped or its reservation expired')
+}
+
+/** Commit the run id before installing files, then activate the completed workspace. */
 export function startRun(
   db: Db, start: StartRun, opts: { replace?: boolean; replaceRun?: string; install?: (run: Run) => void } = {},
 ): StartResult {
-  const result = transaction(db, (): StartResult | { setupError: unknown } => {
-    const { repo } = start
-    if (prCleanupInProgress(db, repo, start.pr)) throw new Refused(`PR #${start.pr} is being cleaned up; retry run start`)
+  const { repo, pr } = start
+  const reservation = transaction(db, () => {
+    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`PR #${pr} is being cleaned up; retry run start`)
+    const preparing = preparingRun(db, repo, pr)
+    if (preparing) return { active: preparing }
     const expired = db.prepare(
       "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
     ).all(repo, start.pr, start.head, Date.now()) as { key: number }[]
@@ -683,8 +708,7 @@ export function startRun(
     if (active && (selected ? active.key !== selected.key : !opts.replace)) return { active: toRun(active) }
     const replacement = selected ?? (active && toRun(active))
     if (replacement?.state === 'active' && (replacement.headlessLeaseUntil !== undefined ||
-        (replacement.coordinatorSession !== undefined && replacement.coordinatorSession !== start.coordinatorSession) ||
-        (replacement.coordinatorSession === undefined && stagesOf(db, replacement.key).some((stage) => stage.state === 'running')))) {
+        (replacement.coordinatorSession !== undefined && replacement.coordinatorSession !== start.coordinatorSession))) {
       return { active: replacement }
     }
     if (start.incremental && start.previous && !db.prepare('SELECT 1 FROM runs WHERE repo = ? AND id = ?').get(repo, start.previous)) {
@@ -696,37 +720,49 @@ export function startRun(
     ).get(repo, start.pr) as { seq: number }
     const id = runId(start.pr, seq)
     // Reserve the run id without taking the active slot until installation succeeds.
+    const createdAt = new Date(Date.now()).toISOString()
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, headless_lease_until, config_json, coordinator_session, waiting_for) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'interrupted', ?, ?, ?, ?, ?, ?, ?) RETURNING key",
-    ).get(repo, id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, now(),
+      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?) RETURNING key",
+    ).get(repo, id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, createdAt,
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
-      start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null,
-      start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null) as { key: number }
+      start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null, process.pid) as { key: number }
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now())
     }
-    try {
-      if (opts.install) opts.install(runByKey(db, key)!)
-    } catch (error) {
-      abandonRun(db, key, 'setup failed', (error as Error).message)
-      return { setupError: error }
-    }
-    if (replacement) {
-      if (replacement.state === 'active') abandonRun(db, replacement.key, 'replaced')
-      db.prepare('UPDATE runs SET replaced_by = ? WHERE key = ?').run(id, replacement.key)
-    }
-    db.prepare("UPDATE runs SET state = 'active' WHERE key = ?").run(key)
-    return { started: runByKey(db, key)! }
+    return { reserved: runByKey(db, key)!, replacement }
   })
-  if ('setupError' in result) throw result.setupError
-  return result
+  if (!('reserved' in reservation)) return reservation
+
+  const { reserved, replacement } = reservation
+  try {
+    opts.install?.(reserved)
+    return transaction(db, () => {
+      if (prCleanupInProgress(db, repo, pr) || preparingRun(db, repo, pr)?.key !== reserved.key) {
+        throw new Refused(`workspace reservation for run ${reserved.id} was lost; retry run start`)
+      }
+      if (replacement) {
+        const current = runByKey(db, replacement.key)
+        if (!current || current.state !== replacement.state || current.coordinatorSession !== replacement.coordinatorSession) {
+          throw new Refused(`replacement target ${replacement.id} changed during setup; check status and retry`)
+        }
+        if (current.state === 'active') abandonRun(db, current.key, 'replaced')
+        db.prepare('UPDATE runs SET replaced_by = ? WHERE key = ?').run(reserved.id, current.key)
+      }
+      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, headless_lease_until = ? WHERE key = ?")
+        .run(start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key)
+      return { started: runByKey(db, reserved.key)! }
+    })
+  } catch (error) {
+    abandonRun(db, reserved.key, 'setup failed', (error as Error).message)
+    throw error
+  }
 }
 
 export function abandonRun(db: Db, run: number, disposition: 'cancelled' | 'replaced' | 'setup failed', detail?: string): void {
   transaction(db, () => {
     const at = now()
     const updated = db.prepare(`UPDATE runs SET state = 'abandoned', finished_at = ?, disposition = ?, disposition_at = ?,
-      disposition_detail = ?, waiting_for = NULL WHERE key = ? AND state IN ('active', 'interrupted')`)
+      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`)
       .run(at, disposition, at, detail ?? null, run)
     if (updated.changes) interruptStages(db, run, `Run ${disposition}`, at)
   })
@@ -757,7 +793,7 @@ export function cancelRun(db: Db, key: number): Run {
   return transaction(db, () => {
     const run = runByKey(db, key)
     if (run?.state === 'abandoned' && run.disposition === 'cancelled') return run
-    if (!run || (run.state !== 'active' && run.state !== 'interrupted')) throw new Refused('only an active or interrupted run can be cancelled')
+    if (!run || (run.state !== 'active' && run.state !== 'interrupted' && run.state !== 'preparing')) throw new Refused('only an active, preparing or interrupted run can be cancelled')
     abandonRun(db, key, 'cancelled')
     return runByKey(db, key)!
   })
@@ -766,10 +802,11 @@ export function cancelRun(db: Db, key: number): Run {
 export function waitForReviewer(db: Db, key: number, session: string, waitingFor: WaitingFor): Run {
   return transaction(db, () => {
     const run = runByKey(db, key)
-    if (run?.state !== 'active' || run.headlessLeaseUntil !== undefined || run.coordinatorSession !== session) {
+    if (run?.state !== 'active' || run.headlessLeaseUntil !== undefined ||
+        (run.coordinatorSession !== undefined && run.coordinatorSession !== session)) {
       throw new Refused('only the current interactive coordinator can mark this run waiting')
     }
-    db.prepare('UPDATE runs SET waiting_for = ? WHERE key = ?').run(waitingFor, key)
+    db.prepare('UPDATE runs SET waiting_for = ?, coordinator_session = ? WHERE key = ?').run(waitingFor, session, key)
     return runByKey(db, key)!
   })
 }
@@ -787,13 +824,9 @@ export function resumeRun(db: Db, key: number, session: string, recover?: string
     if (takingOver && recover === undefined && (run.coordinatorSession || running)) {
       throw new Refused(`run ${run.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`)
     }
-    if (takingOver && recover !== undefined) {
-      const at = now()
-      interruptStages(db, key, 'Coordinator ownership interrupted', at)
-      db.prepare("UPDATE runs SET disposition = 'interrupted', disposition_at = ?, disposition_detail = ? WHERE key = ?")
-        .run(at, 'Reviewer confirmed the previous coordinator and workers stopped', key)
-    }
-    db.prepare('UPDATE runs SET coordinator_session = ?, waiting_for = NULL WHERE key = ?').run(session, key)
+    if (takingOver && recover !== undefined) interruptStages(db, key, 'Coordinator ownership interrupted', now())
+    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, key)
     return runByKey(db, key)!
   })
 }
@@ -1003,7 +1036,7 @@ export function retentionCandidates(
       ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
       MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
       EXISTS (SELECT 1 FROM runs successor
-              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state = 'active') AS baseline
+              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.pr, rank
   `).all(repo) as unknown as (RunRow & { rank: number; newest_seq: number; baseline: number })[]
@@ -1031,7 +1064,7 @@ function prCleanupInProgress(db: Db, repo: number, pr: number): boolean {
 
 export function claimPrCleanup(db: Db, repo: number, pr: number, protectActive: boolean): boolean {
   return transaction(db, () => {
-    if (prCleanupInProgress(db, repo, pr)) return false
+    if (prCleanupInProgress(db, repo, pr) || preparingRun(db, repo, pr)) return false
     if (protectActive && db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active'").get(repo, pr)) return false
     db.prepare('INSERT INTO pr_cleanup (repo, pr, pid) VALUES (?, ?, ?)').run(repo, pr, process.pid)
     return true

@@ -498,6 +498,11 @@ describe('headless review and watch', () => {
     const commands = complete ? `
 run="$REVIEWKIT_HEADLESS_RUN"
 for stage in plan explain audit; do
+  if [ "$stage" = plan ] && [ "${'\${REVIEWKIT_TEST_KEEP_PLAN:-}'}" = 1 ]; then continue; fi
+  if [ "$stage" = explain ] && [ -n "${'\${REVIEWKIT_TEST_PAUSE_AFTER_PLAN:-}'}" ]; then
+    touch "$REVIEWKIT_TEST_PAUSE_AFTER_PLAN"
+    exec sleep 30
+  fi
   "$REVIEWKIT_TEST_CLI" stage begin "$run" "$stage"
   "$REVIEWKIT_TEST_CLI" evidence list "$run" --stage "$stage" --json > /dev/null
   if [ "$stage" = explain ]; then
@@ -859,6 +864,30 @@ ${commands}
     expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(1)
   }, 12_000)
 
+  it('resumes the same headless run after SIGTERM without repeating completed stages', async () => {
+    prepare('codex')
+    const pause = join(repo, 'plan-done')
+    const args = ['--disable-warning=ExperimentalWarning', bundle, 'review', '7', '--headless', '--host', 'codex']
+    let launcher: ReturnType<typeof execFile>
+    const stopped = new Promise<void>((resolve) => {
+      launcher = execFile(process.execPath, args, { cwd: repo, env: { ...env, REVIEWKIT_TEST_PAUSE_AFTER_PLAN: pause } }, () => resolve())
+    })
+    try {
+      await vi.waitFor(() => expect(existsSync(pause)).toBe(true), { timeout: 5000 })
+    } finally {
+      launcher!.kill('SIGTERM')
+      await stopped
+    }
+    const status = () => JSON.parse(run('status', '7-1', '--json').stdout).runs[0]
+    expect(status()).toMatchObject({ state: 'interrupted', dispositionDetail: 'Headless launcher stopped by a signal' })
+    expect(status().stages).toContainEqual({ stage: 'plan', state: 'done' })
+    env.REVIEWKIT_TEST_KEEP_PLAN = '1'
+    step('review', '7', '--headless', '--host', 'codex', '--resume', '7-1')
+    expect(status()).toMatchObject({ state: 'active', activity: 'draft' })
+    expect(status()).not.toHaveProperty('disposition')
+    step('check-review', '7-1')
+  }, 12_000)
+
   it('takes the lease after preparing a slow workspace', () => {
     prepare('codex')
     const clock = join(repo, 'slow-workspace.cjs')
@@ -895,7 +924,6 @@ describe('a run, through the CLI', () => {
     const owner = '37bfc437-c05d-4f2c-9441-91b897c25f24'
     const successor = '63ff0c60-e451-4b52-8346-ee966cec81ba'
     const r = seed()
-    step('run', 'resume', r.id, '--session', owner)
     step('run', 'wait', r.id, '--session', owner, '--reason', 'reviewer')
     const status = () => JSON.parse(run('status', r.id, '--json').stdout).runs[0]
     expect(status()).toMatchObject({ coordinatorSession: owner, activity: 'waiting', waitingFor: 'reviewer' })
@@ -909,7 +937,8 @@ describe('a run, through the CLI', () => {
     step('stage', 'begin', r.id, 'explain', '--session', owner)
     expect(run('stage', 'fail', r.id, 'explain', '--session', successor).status).toBe(1)
     step('run', 'resume', r.id, '--session', successor, '--recover', owner)
-    expect(status()).toMatchObject({ coordinatorSession: successor, disposition: 'interrupted', dispositionAt: expect.any(String) })
+    expect(status()).toMatchObject({ state: 'active', coordinatorSession: successor })
+    expect(status()).not.toHaveProperty('disposition')
     expect(status().stages).toEqual(expect.arrayContaining([
       expect.objectContaining({ stage: 'plan', state: 'done' }),
       expect.objectContaining({ stage: 'explain', state: 'failed', reason: 'Coordinator ownership interrupted', endedAt: expect.any(String) }),
@@ -917,6 +946,56 @@ describe('a run, through the CLI', () => {
     expect(run('run', 'resume', r.id, '--session', owner, '--recover', owner).status).toBe(1)
     expect(run('stage', 'begin', r.id, 'explain', '--session', owner).status).toBe(1)
     step('stage', 'begin', r.id, 'explain', '--session', successor)
+  })
+
+  it('ignores a malformed ambient session for start and cancel, and reports it when wait needs it', () => {
+    taskCommit(12)
+    const view = mockPr()
+    view(taskCommit(13), '')
+    env.REVIEWKIT_SESSION = 'inherited-invalid-value'
+    expect(run('run', 'start', '7', '--session', 'invalid').stderr).toContain('--session must be a UUID')
+    step('run', 'start', '7')
+    expect(run('run', 'wait', '7-1', '--reason', 'reviewer').stderr).toContain('REVIEWKIT_SESSION must be a UUID')
+    expect(run('run', 'cancel', '7-1', '--quick').stderr).toContain("Unknown option '--quick'")
+    step('run', 'cancel', '7-1')
+  })
+
+  it('refuses filing and dismissal on an interrupted run', () => {
+    const r = seed()
+    const { findingId } = JSON.parse(addFinding(r.id).stdout)
+    const { db } = openState()
+    db.prepare("UPDATE runs SET state = 'interrupted' WHERE key = ?").run(r.key)
+    db.close()
+    for (const action of ['file', 'dismiss']) {
+      const result = run('finding', action, r.id, findingId)
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('is interrupted')
+    }
+  })
+
+  it('keeps an installed workspace id after the setup process is killed', () => {
+    taskCommit(12)
+    const view = mockPr()
+    view(taskCommit(13), '')
+    const hook = join(repo, 'kill-after-install.cjs')
+    writeFileSync(hook, `
+const fs = require('node:fs')
+const rename = fs.renameSync
+fs.renameSync = (from, to) => {
+  rename(from, to)
+  if (String(to).endsWith('/pr-7/runs/1')) process.kill(process.pid, 'SIGKILL')
+}
+require('node:module').syncBuiltinESMExports()
+`)
+    env.NODE_OPTIONS = '--require=' + hook
+    expect(run('run', 'start', '7').signal).toBe('SIGKILL')
+    delete env.NODE_OPTIONS
+    expect(artifact('7-1', 'intent.md')).toContain('Save task')
+    step('run', 'start', '7')
+    expect(artifact('7-2', 'intent.md')).toContain('Save task')
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({
+      state: 'abandoned', disposition: 'setup failed',
+    })
   })
 
   it('cancels a specific run and replaces it across bases without cancelling a competing review', () => {

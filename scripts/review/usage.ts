@@ -319,10 +319,13 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   const joinsRun = (e: LogEvent) => e.kind === 'call' && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
   const touchesPr = touches(pr)
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
-  const headlessPrompt = run?.mode === 'headless' && `Run ReviewKit headless Phase A for existing run ${run.id} of PR #${pr}.`
-  const launchesHeadless = (e: LogEvent) => e.kind === 'prompt' && !!headlessPrompt && e.text.startsWith(headlessPrompt)
+  const headlessRun = (e: LogEvent) => e.kind === 'prompt'
+    ? /^Run ReviewKit headless Phase A for existing run ((\d+)-\d+) of PR #\2\./.exec(e.text)?.[1]
+    : undefined
+  const headless = run?.mode === 'headless'
+  const launchesHeadless = (e: LogEvent) => headlessRun(e) === run?.id
   const startsRun = (e: LogEvent) => {
-    if (headlessPrompt) return launchesHeadless(e)
+    if (headless) return launchesHeadless(e)
     if (e.kind !== 'call' || !isContext.test(e.text, e) || (startedBy !== undefined && e.ts > startedBy)) return false
     if (!run) return true
     const loggedRun = /→ run (\d+-\d+), workspace/.exec(e.result ?? '')?.[1]
@@ -331,7 +334,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   let start = ''
   for (const s of streams)
     for (const e of s.events) {
-      if (startsRun(e) && (!start || (headlessPrompt ? e.ts < start : e.ts > start))) start = e.ts
+      if (startsRun(e) && (!start || (headless ? e.ts < start : e.ts > start))) start = e.ts
     }
   if (!start) return null
 
@@ -342,7 +345,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   const isFinish = finishOf(pr)
   const finishRun = new RegExp(`${CLI}\\s+stage\\s+begin\\s+(${pr}-\\d+)\\s+finish\\b|${CLI}\\s+check-report\\s+(${pr}-\\d+)(?!\\d)[^"\\n]*--final`)
   const resumeRun = new RegExp(`${CLI}\\s+run\\s+resume\\s+(${pr}-\\d+)(?!\\d)`)
-  const isLaunch = (event: LogEvent) => (headlessPrompt || event.ts === start) && startsRun(event)
+  const isLaunch = (event: LogEvent) => headless ? launchesHeadless(event) : event.ts === start && startsRun(event)
   let newerStart: string | undefined
   if (run) {
     for (const { events } of streams) {
@@ -368,10 +371,11 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   // also join an older run when the same turn names a different exact run ID.
   const anchors = new Set<LogEvent>()
   for (const { events } of streams) {
+    const hasHeadlessLaunch = events.some((event) => headlessRun(event) !== undefined)
     let turn: LogEvent[] = []
     const addAnchors = () => {
-      const allowLegacy = !run || !turn.some((event) => event.kind === 'call' &&
-        (isContext.test(event.text, event) || finishRun.test(event.text) || resumeRun.test(event.text)))
+      const allowLegacy = !run || (!hasHeadlessLaunch && !turn.some((event) => event.kind === 'call' &&
+        (isContext.test(event.text, event) || finishRun.test(event.text) || resumeRun.test(event.text))))
       for (const event of turn) {
         if (event.ts < start) continue
         if (isLaunch(event) ||
@@ -426,7 +430,10 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
     }
     // A review of another PR, or a newer run of this PR, in the same session ends this one, from the prompt that asked for it.
     const other = s.events.findIndex((e, i) => {
-      if (i <= anchor || i >= to || e.kind !== 'call' || NOTHING_NEW.test(e.result ?? '')) return false
+      if (i <= anchor || i >= to) return false
+      const launched = headlessRun(e)
+      if (launched && run && launched !== run.id) return true
+      if (e.kind !== 'call' || NOTHING_NEW.test(e.result ?? '')) return false
       const m = e.text.match(otherContext)
       // Another PR's review, or a newer run of this one (only possible when measuring an older run).
       return m !== null && (Number(m[1]) !== pr || (isContext.test(e.text, e) && e.ts > start))

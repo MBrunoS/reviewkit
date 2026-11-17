@@ -10,7 +10,7 @@ import { repoRoot } from './run-context'
 import { HeadChanged, startReview } from './run-start'
 import { dbPath } from './repo'
 import type { Host } from './settings'
-import { enqueueReviews, HEADLESS_HEARTBEAT_MS, openRepoDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, resumeHeadlessRun, stagesOf, transaction, type Db, type Run } from './state'
+import { enqueueReviews, HEADLESS_HEARTBEAT_MS, openRepoDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, resumeHeadlessRun, reportDone, transaction, type Db, type Run } from './state'
 
 interface Options {
   host: Host
@@ -160,10 +160,9 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
   let invalidReport = false
   try {
     if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`)
-    const reportDone = stagesOf(db, started.key).some((stage) => stage.stage === 'report' && stage.state === 'done')
-    const error = reportDone ? undefined : await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]))
+    const error = reportDone(db, started.key) ? undefined : await launchAgent(started, options.host, database, AbortSignal.any([signal, lostClaim.signal]))
     const artifacts = publishHeadlessReview(db, started.key, (run) => {
-      if (!stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
+      if (!reportDone(db, run.key)) {
         throw new Error(`run ${run.id} ended without completing the report${error ? `: ${error}` : ''}`)
       }
       try {
@@ -182,8 +181,9 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
     throw error
   } finally {
     clearInterval(heartbeat)
-    releaseHeadlessClaim(db, started.key, started.coordinatorSession,
-      lostClaim.signal.aborted ? 'interrupted' : signal.aborted ? 'cancelled' : 'failed', failure, invalidReport)
+    const interrupted = lostClaim.signal.aborted || signal.aborted
+    releaseHeadlessClaim(db, started.key, started.coordinatorSession, interrupted ? 'interrupted' : 'failed',
+      signal.aborted ? 'Headless launcher stopped by a signal' : failure, invalidReport)
   }
 }
 
