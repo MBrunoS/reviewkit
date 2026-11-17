@@ -22,7 +22,7 @@ import { usageError, type Args } from './args'
 import { openRun } from './run-context'
 import type { Stage } from './runs'
 import { recordUnchecked } from './evidence'
-import { getRun, Refused, stagesOf, stageStep, transaction, type Db, type Run } from './state'
+import { assertCoordinator, getRun, Refused, stagesOf, stageStep, transaction, type Db, type Run } from './state'
 import { collectUsage, formatTokens, inputOf } from './usage'
 import type { UserSettings } from './settings'
 
@@ -110,7 +110,7 @@ export const skipReason = (status: Pick<BudgetStatus, 'used' | 'tokens'>, chosen
  */
 function stopOptional(db: Db, run: Run, stages: Stage[], reason: string): void {
   for (const stage of stages) {
-    stageStep(db, run.key, 'skip', stage, reason)
+    stageStep(db, run.key, 'skip', stage, reason, { session: process.env.REVIEWKIT_SESSION })
     recordUnchecked(db, run.key, stage, `${STAGE_WORK[stage] ?? stage}: ${reason}`, 'budget')
   }
 }
@@ -131,6 +131,12 @@ const policyOf = (run: Run) => run.config?.budget?.headless ?? 'skip-optional'
  * budget and decision are then read again under the lock, so a reviewer who
  * raised the budget during the scan isn't overwritten or asked again.
  */
+function checkBudgetOwner(db: Db, run: Run): void {
+  const current = getRun(db, run.repo, run.id)
+  if (!current || current.state !== 'active') throw new Refused(`run ${run.id} is no longer active`)
+  assertCoordinator(current, process.env.REVIEWKIT_SESSION)
+}
+
 export function checkpoint(db: Db, run: Run, measure: Measure = measureFromLogs): BudgetStatus {
   const stages = () => stagesOf(db, run.key)
   if (tokensOf(db, run) === null || run.state !== 'active') {
@@ -139,6 +145,7 @@ export function checkpoint(db: Db, run: Run, measure: Measure = measureFromLogs)
   }
   const { used: measured, gaps } = measure(db, run)
   return transaction(db, () => {
+    checkBudgetOwner(db, run)
     const tokens = tokensOf(db, run)
     const row = budgetRowOf(db, run.key)
     const decision = row?.decision ?? null
@@ -158,6 +165,7 @@ export function checkpoint(db: Db, run: Run, measure: Measure = measureFromLogs)
 export function continueBudget(db: Db, run: Run, tokens: number, used: number | null): BudgetStatus {
   if (used !== null && tokens <= used) throw new Refused(`the run has already used ~${formatTokens(used)} input tokens; choose a budget above that`)
   return transaction(db, () => {
+    checkBudgetOwner(db, run)
     // A new budget clears the earlier decision, so spending it asks again.
     saveBudget(db, run.key, { tokens, decision: null, used: used ?? budgetRowOf(db, run.key)?.used ?? null })
     return assess({ tokens, used, decision: null, mode: run.mode, policy: policyOf(run), stages: stagesOf(db, run.key) }).status
@@ -166,6 +174,7 @@ export function continueBudget(db: Db, run: Run, tokens: number, used: number | 
 
 export function finishBudget(db: Db, run: Run, used: number | null): BudgetStatus {
   return transaction(db, () => {
+    checkBudgetOwner(db, run)
     const tokens = tokensOf(db, run)
     const pending = assess({ tokens, used, decision: null, mode: run.mode, policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
     stopOptional(db, run, pending.optionalPending, skipReason({ used, tokens }, true))

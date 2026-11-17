@@ -315,7 +315,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   // Only a run that built the workspace starts a review.
   const builtNothing = (e?: LogEvent) => e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')
   const isContext = { test: (text: string, e?: LogEvent) => contextOf.test(text) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === 'call' && NOT_STARTED.test(e.result ?? '')) }
-  // A `--join` doesn't start the review, but its session takes part from there.
+  // A join or resume adds a session to an existing review.
   const joinsRun = (e: LogEvent) => e.kind === 'call' && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
   const touchesPr = touches(pr)
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
@@ -331,17 +331,18 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   let start = ''
   for (const s of streams)
     for (const e of s.events) {
-      if (startsRun(e) && e.ts > start) start = e.ts
+      if (startsRun(e) && (!start || (headlessPrompt ? e.ts < start : e.ts > start))) start = e.ts
     }
   if (!start) return null
 
-  // Only conversations that took part: the one that started the review, and a
-  // later `--finish`. Their subagents come along. Merely naming the PR, like a
+  // Attribute the launch, successful resumes, and finish sessions. Their subagents come along. Merely naming the PR, like a
   // later `reviewkit usage N`, doesn't make a session part of the review.
   // Each one joins at that event: what it did earlier, like a cost lookup
   // before a `--finish` in the same chat, isn't part of the review.
   const isFinish = finishOf(pr)
   const finishRun = new RegExp(`${CLI}\\s+stage\\s+begin\\s+(${pr}-\\d+)\\s+finish\\b|${CLI}\\s+check-report\\s+(${pr}-\\d+)(?!\\d)[^"\\n]*--final`)
+  const resumeRun = new RegExp(`${CLI}\\s+run\\s+resume\\s+(${pr}-\\d+)(?!\\d)`)
+  const isLaunch = (event: LogEvent) => (headlessPrompt || event.ts === start) && startsRun(event)
   let newerStart: string | undefined
   if (run) {
     for (const { events } of streams) {
@@ -356,6 +357,8 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   const joinsRecordedRun = (record: NonNullable<typeof run>, e: LogEvent, allowLegacy: boolean) => {
     if (e.kind === 'call') {
       if (joinsRun(e)) return !!e.result?.includes(`joined run ${record.id},`)
+      const resumed = resumeRun.exec(e.text)
+      if (resumed) return resumed[1] === record.id && !!e.result?.includes(`run ${record.id}: resumed`)
       const explicit = finishRun.exec(e.text)
       if (explicit) return (explicit[1] ?? explicit[2]) === record.id && !e.result?.includes('reviewkit stage refused:')
     }
@@ -368,10 +371,10 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
     let turn: LogEvent[] = []
     const addAnchors = () => {
       const allowLegacy = !run || !turn.some((event) => event.kind === 'call' &&
-        (isContext.test(event.text, event) || finishRun.test(event.text)))
+        (isContext.test(event.text, event) || finishRun.test(event.text) || resumeRun.test(event.text)))
       for (const event of turn) {
         if (event.ts < start) continue
-        if ((event.ts === start && startsRun(event)) ||
+        if (isLaunch(event) ||
             (run ? joinsRecordedRun(run, event, allowLegacy) : joinsLegacy(event))) anchors.add(event)
       }
     }
@@ -437,7 +440,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
         }
       }
     }
-    const main = s.events.some((e) => startsRun(e) && e.ts === start)
+    const main = s.events.some(isLaunch)
     let stage = (main ? 'setup' : null) as Stage | null // widened: `move` changes it
     let rank = stage === null ? -1 : RANK[stage]
     const before: Extract<LogEvent, { kind: 'usage' }>[] = []

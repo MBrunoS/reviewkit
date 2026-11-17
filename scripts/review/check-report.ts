@@ -29,7 +29,8 @@ const GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g
 export const GITHUB_ORIGIN = 'https://github.com'
 
 export function pullRequestFromIntent(intent: string) {
-  const [heading, urlLine] = intent.split(/\r?\n/, 2)
+  const [rawHeading, urlLine] = intent.split(/\r?\n/, 2)
+  const heading = rawHeading.replace(/^(# PR #\d+: )<(untrusted_pr_title_[a-f0-9-]{36})>(.*)<\/\2>$/, '$1$3')
   const url = URL.parse(urlLine?.split(/\s+/, 1)[0] ?? '')
   if (!url || url.protocol !== 'https:' || url.username || url.password) return
   const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url.pathname)

@@ -23,15 +23,15 @@ const values = { type: 'string', multiple: true } as const
 
 export const COMMANDS: Record<string, Command> = {
   run: {
-    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--host claude|codex] [--exclude <glob>]…',
+    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]… | run cancel <run> | run wait <run> --session <uuid> --reason confirmation|reviewer | run resume <run> --session <uuid> [--recover <previous-session|unowned>]',
     summary: "start a review run: build its workspace, estimate input",
-    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag, host: value, exclude: values },
+    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, host: value, exclude: values, session: value, reason: value, recover: value },
     load: () => import('./run-start'),
   },
   review: {
-    usage: 'review <pr> --headless [--host claude|codex] [--quick|--deep] [--head <sha>] [--json]',
+    usage: 'review <pr> --headless [--host claude|codex] [--quick|--deep] [--head <sha> | --resume <run>] [--json]',
     summary: 'run Phase A with a local agent and save the advisory review',
-    options: { headless: flag, host: value, quick: flag, deep: flag, head: value, json: flag },
+    options: { headless: flag, host: value, quick: flag, deep: flag, head: value, resume: value, json: flag },
     load: () => import('./headless'),
   },
   watch: {
@@ -49,7 +49,7 @@ export const COMMANDS: Record<string, Command> = {
   stage: {
     usage: 'stage spec <run> <stage> [--json] --host claude|codex | stage begin|fail <run> <stage> | stage done <run> <stage> [--model <id>] | stage skip <run> <stage>… --reason <why>',
     summary: 'move a run through its stages; refuses steps out of order',
-    options: { reason: value, json: flag, host: value, model: value },
+    options: { reason: value, json: flag, host: value, model: value, session: value },
     load: () => import('./stage'),
   },
   runs: {

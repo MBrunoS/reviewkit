@@ -1,3 +1,4 @@
+import { dropOwnershipColumns } from '../../fixtures/state-schema'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,6 +19,7 @@ import {
   Refused,
   renewHeadlessLease,
   releasePrCleanup,
+  resumeHeadlessRun,
   reviewRecordOf,
   runEstimateOf,
   runsOf,
@@ -104,6 +106,7 @@ describe('runs', () => {
   it('keeps stored reviews when upgrading a schema 10 database for cleanup claims', () => {
     const run = finish(started(startRun(db, start())).key)
     saveReviewRecord(db, run.key, { markdown: 'Trivial: typo.\n' })
+    dropOwnershipColumns(db)
     db.exec('DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
     const upgraded = openDb(path)
     try {
@@ -142,6 +145,18 @@ describe('runs', () => {
     expect(second.id).toBe('42-2')
     expect(getRun(db, repo, first.id)?.state).toBe('abandoned')
     expect(() => stageStep(db, first.key, 'begin', 'plan')).toThrow(/replaced/)
+  })
+
+  it('keeps the original active when replacement setup fails and records the failed attempt', () => {
+    const first = started(startRun(db, start()))
+    expect(() => startRun(db, start(), { replace: true, install() { throw new Error('workspace unavailable') } }))
+      .toThrow('workspace unavailable')
+    expect(getRun(db, repo, first.id)).toMatchObject({ state: 'active' })
+    expect(getRun(db, repo, first.id)?.replacedBy).toBeUndefined()
+    expect(getRun(db, repo, '42-2')).toMatchObject({
+      state: 'abandoned', disposition: 'setup failed', dispositionDetail: 'workspace unavailable',
+    })
+    expect(started(startRun(db, start(), { replace: true })).id).toBe('42-3')
   })
 
   it('starts a new run of the same head once the earlier one finished', () => {
@@ -185,8 +200,26 @@ describe('runs', () => {
     expect(renewHeadlessLease(db, first.key)).toBe(false)
     const retry = started(startRun(db, start({ mode: 'headless' })))
     expect(retry.id).not.toBe(first.id)
-    expect(getRun(db, repo, first.id)?.state).toBe('abandoned')
+    expect(getRun(db, repo, first.id)).toMatchObject({ state: 'interrupted', disposition: 'interrupted' })
     expect(() => publishHeadlessReview(db, first.key, () => { throw new Error('old run published') })).toThrow('lost its headless claim')
+  })
+
+  it('reclaims an expired headless attempt and rejects late lifecycle commands from the previous worker', () => {
+    const run = started(startRun(db, start({ mode: 'headless', coordinatorSession: 'first' })))
+    stageStep(db, run.key, 'begin', 'plan', undefined, { session: 'first' })
+    stageStep(db, run.key, 'done', 'plan', undefined, { session: 'first' })
+    stageStep(db, run.key, 'begin', 'explain', undefined, { session: 'first' })
+    expect(() => resumeHeadlessRun(db, repo, run.id, 'second')).toThrow(/no interrupted/)
+    db.prepare('UPDATE runs SET headless_lease_until = 0 WHERE key = ?').run(run.key)
+    expect(resumeHeadlessRun(db, repo, run.id, 'second')).toMatchObject({ state: 'active', coordinatorSession: 'second' })
+    expect(stagesOf(db, run.key)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'plan', state: 'done' }),
+      expect.objectContaining({ stage: 'explain', state: 'failed', reason: 'Headless coordinator lease expired' }),
+    ]))
+    expect(renewHeadlessLease(db, run.key, 'first')).toBe(false)
+    expect(() => stageStep(db, run.key, 'begin', 'explain', undefined, { session: 'first' })).toThrow(/another coordinator/)
+    expect(renewHeadlessLease(db, run.key, 'second')).toBe(true)
+    stageStep(db, run.key, 'begin', 'explain', undefined, { session: 'second' })
   })
 
   it('keeps the first reason when a skipped stage is skipped again', () => {
@@ -355,13 +388,15 @@ describe('schema', () => {
   it.each([
     [13, 'DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at;'],
     [14, 'DROP TABLE run_estimates;'],
+    [15, ''],
   ])('upgrades a schema %i database with a run estimates table, keeping its runs', (version, downgrade) => {
     const run = started(startRun(db, start()))
+    dropOwnershipColumns(db)
     db.exec(`${downgrade} PRAGMA user_version = ${version};`)
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(15)
+    expect(SCHEMA_VERSION).toBe(16)
     expect(getRun(db, repo, run.id)?.key).toBe(run.key)
     expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
     expect(db.prepare('SELECT COUNT(*) AS n FROM finding_status').get()).toEqual({ n: 0 })
@@ -382,6 +417,7 @@ describe('schema', () => {
   it('upgrades a schema 12 database, keeping its usage records, and adds the evidence and budget tables', () => {
     const run = finish(started(startRun(db, start())).key)
     db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, '{}')").run(run.key)
+    dropOwnershipColumns(db)
     db.exec('DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; DROP TABLE evidence; DROP TABLE run_budgets; PRAGMA user_version = 12;')
     db.close()
     db = openDb(path)

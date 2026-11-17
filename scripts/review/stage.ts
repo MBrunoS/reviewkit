@@ -23,8 +23,8 @@ import { usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
-import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
-import { finishedRuns, openRepoDb, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom } from './state'
+import { isStage, nextStages, OUTPUT, parseRunId, type RunState, type Stage, type StageAction } from './runs'
+import { finishedRuns, leaseExpired, openRepoDb, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Run } from './state'
 import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
@@ -40,7 +40,11 @@ export function main({ positionals, values }: Args): void {
   if (model !== undefined && (action !== 'done' || !knownModel(model))) {
     usageError('--model requires a known model ID and is only for stage done')
   }
-  if (action === 'spec') return spec({ positionals: positionals.slice(1), values })
+  if (action === 'spec') {
+    if (values.session !== undefined) usageError('--session is for stage lifecycle commands')
+    return spec({ positionals: positionals.slice(1), values })
+  }
+  const session = typeof values.session === 'string' ? values.session : process.env.REVIEWKIT_SESSION
   if (values.json || values.host) usageError('--json and --host are only for stage spec')
   const reason = typeof values.reason === 'string' ? values.reason.trim() : undefined
   const usage = 'usage: reviewkit stage begin|fail <run> <stage>, stage done <run> <stage> [--model <id>], or stage skip <run> <stage>… --reason <why>'
@@ -70,6 +74,7 @@ export function main({ positionals, values }: Args): void {
     try {
       after = stageStep(db, run.key, action as StageAction, stage, reason, {
         model: model?.trim(),
+        session,
         beforeDone(current) {
           if (stage !== 'report' && stage !== 'finish') return
           // Runs begun before structured rendering can still finish their Markdown report.
@@ -119,14 +124,21 @@ export function next({ positionals, values }: Args): void {
   const { db, run } = openRun(positionals[0])
   try {
     // The stage boundary: a headless run applies its budget policy here, an interactive one asks.
-    const budget = run.state === 'active' ? checkpoint(db, run) : undefined
-    const settled = nextStages(run.state, stagesOf(db, run.key))
+    const stages = stagesOf(db, run.key)
+    const details = runDetails(run, stages)
+    const { state } = details
+    const owns = !run.coordinatorSession || run.coordinatorSession === process.env.REVIEWKIT_SESSION
+    const budget = state === 'active' && owns && (!run.waitingFor || !run.coordinatorSession) ? checkpoint(db, run) : undefined
+    const next = nextStages(state, stagesOf(db, run.key))
+    const settled = (run.waitingFor && run.coordinatorSession) || !owns ? { ...next, ready: [] } : next
     const result = budget?.decisionRequired ? { ...settled, ready: [] } : settled
     if (values.json) {
-      console.log(JSON.stringify({ run: run.id, state: run.state, ...result, ...(budget && budget.state !== 'none' ? { budget } : {}) }, null, 2))
+      console.log(JSON.stringify({ run: run.id, ...details, ...result, ...(budget && budget.state !== 'none' ? { budget } : {}) }, null, 2))
       return
     }
-    if (run.state !== 'active') console.log(`run ${run.id} is ${run.state}`)
+    if (state !== 'active') console.log(`run ${run.id} is ${state}${dispositionText(details)}`)
+    else if (details.waitingFor) console.log(`run ${run.id} is waiting for ${details.waitingFor}`)
+    else if (!owns) console.log(`run ${run.id} is owned by another coordinator`)
     else if (budget?.decisionRequired) console.log(describeBudget(budget, run.id))
     else if (result.done) console.log('done')
     else if (!result.ready.length) console.log(`wait for ${result.running.join(', ')}`)
@@ -134,6 +146,28 @@ export function next({ positionals, values }: Args): void {
   } finally {
     db.close()
   }
+}
+
+function runDetails(run: Run, stages: ReturnType<typeof stagesOf>) {
+  const expired = run.state === 'active' && leaseExpired(run)
+  const state: RunState = expired ? 'interrupted' : run.state
+  const draft = run.mode === 'headless' && run.headlessLeaseUntil === undefined && !run.coordinatorSession
+    && stages.some((row) => row.stage === 'report' && row.state === 'done')
+  const activity = state !== 'active' ? undefined : draft ? 'draft' : run.waitingFor ? 'waiting'
+    : stages.some((row) => row.state === 'running') ? 'analyzing' : 'ready'
+  return {
+    state, activity, coordinatorSession: run.coordinatorSession, waitingFor: state === 'active' ? run.waitingFor : undefined,
+    disposition: expired ? 'interrupted' : run.disposition,
+    dispositionDetail: expired ? 'Headless coordinator lease expired' : run.dispositionDetail,
+    dispositionAt: expired ? new Date(run.headlessLeaseUntil!).toISOString() : run.dispositionAt,
+    replacedBy: run.replacedBy, finishedAt: run.finishedAt,
+  }
+}
+
+function dispositionText({ disposition, dispositionAt, dispositionDetail, replacedBy }: Pick<Run, 'disposition' | 'dispositionAt' | 'dispositionDetail' | 'replacedBy'>): string {
+  return (disposition ? ` · ${disposition}${dispositionAt ? ` at ${dispositionAt}` : ''}` : '')
+    + (dispositionDetail ? ` (${dispositionDetail})` : '')
+    + (replacedBy ? ` · superseded by ${replacedBy}` : '')
 }
 
 /** A PR's runs, newest first. Stale: an active run that a newer run of the PR has overtaken. */
@@ -148,9 +182,13 @@ export function status({ positionals, values }: Args): void {
   const rows = runs.map((run) => {
     const stages = stagesOf(db, run.key)
     const newest = all[0].id === run.id
+    const details = runDetails(run, stages)
+    const next = nextStages(details.state, stages)
+    if (run.waitingFor && run.coordinatorSession) next.ready = []
     return {
       run: run.id,
-      state: run.state === 'active' && !newest ? 'stale' : run.state,
+      ...details,
+      state: details.state === 'active' && !newest ? 'stale' : details.state,
       head: run.head,
       base: run.base,
       level: run.level,
@@ -159,9 +197,10 @@ export function status({ positionals, values }: Args): void {
       previous: run.previous,
       workspace: workspaceFrom(run, root),
       createdAt: run.createdAt,
-      next: nextStages(run.state, stages),
-      stages: stages.map(({ stage, state, reason, model }) => ({
+      next,
+      stages: stages.map(({ stage, state, reason, model, endedAt }) => ({
         stage, state, ...(reason ? { reason } : {}), ...(model ? { model } : {}),
+        ...(state === 'failed' && endedAt ? { endedAt } : {}),
       })),
     }
   })
@@ -174,9 +213,11 @@ export function status({ positionals, values }: Args): void {
     return
   }
   for (const r of rows) {
-    const next = r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
-    console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}`)
-    console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}`).join(' · ')}`)
+    const next = r.activity === 'draft' ? ' · headless draft'
+      : r.waitingFor ? ` · waiting for ${r.waitingFor}`
+      : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
+    console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
+    console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)
   }
 }
 
