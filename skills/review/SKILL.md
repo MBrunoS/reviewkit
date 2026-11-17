@@ -2,7 +2,7 @@
 name: review
 description: Review a GitHub PR, initialize project notes, inspect or change ReviewKit settings, show review cost, or clean review workspaces.
 disable-model-invocation: true
-argument-hint: <pr-number> [--finish] [--quick|--deep] [--since-last] [--post] | init | settings | cost <pr> | clean
+argument-hint: <pr-number> [--finish] [--quick|--deep] [--since-last] [--exclude <glob>]… [--post] | init | settings | cost <pr> | clean
 ---
 
 # ReviewKit: $ARGUMENTS
@@ -22,7 +22,7 @@ Run commands in the repository under review. For each `reviewkit` command below,
 
 ## Review or resume
 
-Determine the host (`claude` or `codex`) from the current runtime. Start with `reviewkit run start N --host <host>`, adding the requested `--quick`, `--deep`, `--since-last`. Show the printed level, reason, explanation routing and token estimate verbatim. If the output requires confirmation, wait for the reviewer's choice before any stage. If they choose Quick, replace the unstarted run with `--quick --replace`, keeping the host and `--since-last` if supplied. On a lock refusal, report it; use `--join` or `--replace` only when the reviewer authorizes continuing or replacing that run. If no new commits exist, show the report it names and stop.
+Determine the host (`claude` or `codex`) from the current runtime. Start with `reviewkit run start N --host <host>`, adding the requested `--quick`, `--deep`, `--since-last` and each requested `--exclude <glob>` (quoted, so the shell doesn't expand it). Show the printed level, reason, explanation routing and token estimate verbatim. If the output requires confirmation, wait for the reviewer's choice before any stage. If they choose Quick, replace the unstarted run with `--quick --replace`, keeping the host, `--since-last` and any `--exclude` flags if supplied. On a lock refusal, report it; use `--join` or `--replace` only when the reviewer authorizes continuing or replacing that run. If no new commits exist, show the report it names and stop.
 
 For `--finish`, an explicit resume, or a successful `--join`, use `reviewkit status N --json` to identify the selected active run. Report stale runs and require the reviewer to select one explicitly before continuing an older head. Keep the run id R and workspace from the CLI, plus the requested `--post` flag.
 

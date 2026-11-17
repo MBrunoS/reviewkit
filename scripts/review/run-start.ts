@@ -2,7 +2,7 @@
 /**
  * Start a review run for a PR, and build its workspace: `.review/pr-<N>/runs/<seq>/`.
  *
- *   reviewkit run start <pr> [--quick|--deep] [--since-last] [--join|--replace]
+ *   reviewkit run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--exclude <glob>]…
  *
  * Fetches the PR head into `refs/review/pr-<N>` (your checkout is never
  * touched), records the run in the state database (state.ts), and writes
@@ -11,9 +11,10 @@
  *
  *   meta.json      the run id and base/head SHAs, consumed by revert-check.ts
  *   intent.md      PR title + body + linked issue(s) — the stated intent
- *   source.diff    diff of everything EXCEPT tests and generated files.
- *                  This is all the test planner may read about the change.
- *   files.md       changed non-test files by kind, with line counts
+ *   source.diff    diff of everything EXCEPT tests, generated and excluded
+ *                  files. This is all the test planner may read about the change.
+ *   files.md       changed non-test files by kind, with line counts, and the
+ *                  excluded ones (the project's `exclude` and `--exclude`)
  *   tests.diff     the PR's test changes — for the auditor only
  *   callers.md     changed symbols and source-only caller candidates
  *   signals.md     facts from the diff (env vars, removed behaviour and
@@ -32,7 +33,10 @@ import { usageError, type Args } from './args'
 import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
 import {
   classifyPath,
+  excludePatterns,
+  excludeProblem,
   hasMobileSection,
+  isExcluded,
   mobilePlatformsRequired,
   platformsTicked,
   referencedIssueNumbers,
@@ -66,12 +70,17 @@ export function main({ positionals, values }: Args): void {
   const host = values.host
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
   if (sub !== 'start' || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || (quick && deep) || (joinExisting && replace)) {
-    usageError('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace] [--host claude|codex]')
+    usageError('usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace] [--host claude|codex] [--exclude <glob>]…')
+  }
+  const exclude = Array.isArray(values.exclude) ? values.exclude : []
+  for (const glob of exclude) {
+    const problem = excludeProblem(glob)
+    if (problem) usageError(`--exclude ${JSON.stringify(glob)} ${problem}`)
   }
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, host })
+    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, host, exclude })
     if (!('active' in result)) return
     const { active } = result
     if (active.headlessLeaseUntil !== undefined) {
@@ -98,6 +107,8 @@ interface StartOptions {
   replace?: boolean
   headless?: boolean
   host?: Host
+  /** This run's `--exclude` globs, added to the project's `exclude`. Never carried into a later run. */
+  exclude?: string[]
   expectedHead?: string
   beforeNewRun?: () => void
 }
@@ -113,6 +124,11 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     return trim ? output.trim() : output
   }
   const cfg = loadConfig(root)
+  for (const glob of cfg.exclude) {
+    const problem = excludeProblem(glob)
+    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check-config\``)
+  }
+  const excluded = excludePatterns(cfg, options.exclude)
   const settings = loadSettings()
   ensureReviewDirExcluded(root)
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
@@ -220,19 +236,22 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     .filter(Boolean)
     .map((line) => {
       const [add, del, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(line)!.slice(1)
-      return { path, add, del, kind: classifyPath(path, cfg) }
+      return { path, add, del, kind: classifyPath(path, cfg), excluded: isExcluded(path, excluded, cfg) }
     })
 
-  const byKind = (k: PathKind) => numstat.filter((f) => f.kind === k)
+  // Excluded files keep their kind, but no diff shows them and they don't count toward the depth.
+  const byKind = (k: PathKind) => numstat.filter((f) => f.kind === k && !f.excluded)
+  const excludedFiles = numstat.filter((f) => f.excluded)
+  const changedLines = (rows: typeof numstat) => rows.reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0)
   const diffOf = (paths: string[], renameMode: string) =>
     paths.length ? diff([renameMode, base, head, '--', ...paths]) : ''
 
-  const visible = numstat.filter((f) => f.kind === 'source' || f.kind === 'config' || f.kind === 'docs')
+  const visible = numstat.filter((f) => !f.excluded && (f.kind === 'source' || f.kind === 'config' || f.kind === 'docs'))
   const sourceDiff = diffOf(visible.map((f) => f.path), '--find-renames=100%')
   const testsDiff = diffOf(byKind('test').map((f) => f.path), '--no-renames')
 
   // Count locations independently of the full patch so pure renames are cheap.
-  const routedPaths = numstat.filter((f) => f.kind !== 'generated').map((f) => f.path)
+  const routedPaths = numstat.filter((f) => f.kind !== 'generated' && !f.excluded).map((f) => f.path)
   const routingDiff = routedPaths.length
     ? diff(['--find-renames', '--ignore-all-space', '--unified=0', base, head, '--', ...routedPaths])
     : ''
@@ -326,6 +345,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
       subagents: settings.subagents, stages: settings.stages, models: settings.models,
       budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits: settings.budget.limits, headless: settings.budget.headless },
+      exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
     },
   }
   const startWorkspace = () => {
@@ -409,6 +429,16 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
 
     const table = (rows: typeof numstat) =>
       rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join('\n') : '_none_'
+    // Excluded test paths are counted, not listed: the planner reads files.md and must not read tests.
+    const excludedTests = excludedFiles.filter((f) => f.kind === 'test')
+    const excludedOthers = excludedFiles.filter((f) => f.kind !== 'test')
+    const excludedSection = excludedFiles.length ? [
+      `\n## Excluded (not shown)\nLeft out of source.diff and tests.diff by ${excluded.map((glob) => `\`${glob}\``).join(', ')}. ` +
+        `Read one at the PR head with \`git show ${head}:<path>\` when a lead needs it.`,
+      ...(excludedOthers.length ? [table(excludedOthers)] : []),
+      ...(excludedTests.length ? [`- ${excludedTests.length} test file(s) (${changedLines(excludedTests)} lines), not listed: the planner must not read tests.`] : []),
+    ].join('\n') : ''
+
     writeFileSync(
       join(outDir, 'files.md'),
       [
@@ -418,6 +448,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         `\n## Docs\n${table(byKind('docs'))}`,
         `\n## Generated (not shown in diffs)\n${table(byKind('generated'))}`,
         `\n## Tests\n${byKind('test').length} file(s) changed — listed in tests.diff, which the planner must not read.`,
+        ...(excludedSection ? [excludedSection] : []),
       ].join('\n') + '\n',
     )
 
@@ -508,7 +539,9 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         files.push(path)
       }
     }
-    const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }
+    const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked,
+      exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
+      mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
     return { meta, files }
   }
@@ -517,7 +550,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   if (!('started' in started)) return started
   const run = started.started
   const skipped = stagesOf(db, run.key).filter((st) => st.state === 'skipped')
-  const lines = (k: PathKind) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0)
+  const lines = (k: PathKind) => changedLines(byKind(k))
   log(
     `PR #${pr} → run ${run.id}, workspace ${run.workspace}\n` +
       (previous ? `  Previous review: run ${previous.id}, baseline files in ${join(run.workspace, 'baseline')}\n` : '') +
@@ -531,7 +564,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
       `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
       `  tests: ${byKind('test').length} files, ${lines('test')} lines\n` +
-      `  generated (hidden): ${byKind('generated').length} files, ${lines('generated')} lines`,
+      `  generated (hidden): ${byKind('generated').length} files, ${lines('generated')} lines` +
+      (excluded.length ? `\n  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(', ')})` : ''),
   )
   return started
 }

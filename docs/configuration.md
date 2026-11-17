@@ -103,11 +103,12 @@ Every rule cites the file or doc it comes from.
 
 ## Project config (`config.json`)
 
-Every field is optional, and regexes are JSON strings: a backslash is written twice (`"\\.gen\\.ts$"`). The type is `ReviewConfig` in `scripts/review/config.ts`.
+Every field is optional, and regexes are JSON strings: a backslash is written twice (`"\\.gen\\.ts$"`). `exclude` alone takes globs, not regexes. The type is `ReviewConfig` in `scripts/review/config.ts`.
 
 | Field | What it does |
 | --- | --- |
 | `paths.test`, `paths.generated`, `paths.docs`, `paths.config` | Extra path regexes per kind, added to the built-in ones. See "Path kinds" |
+| `exclude` | Path globs for changed files to leave out of `source.diff` and `tests.diff`, to save tokens. See "Excluding files" |
 | `signals` | Rules for `signals.md`. See "Signal rules" |
 | `neverTrivial` | Paths that make a PR ticked "trivial" not trivial, however small |
 | `trivialCheckbox` | Regex for the PR template's "trivial change" box. `""` turns the trivial fast path off |
@@ -129,6 +130,34 @@ Every changed file is one of five kinds. The kind decides who sees the file and 
 The built-in patterns are in `scripts/review/paths.ts`. They cover common test layouts in JS/TS, Python, Go, Ruby and Java, lockfiles, snapshots and `*.gen.ts` files, and manifests and CI workflows.
 
 Migrations are **source** by default: in most repositories they're written by hand and they're risky, so the planner must see them. A repository whose CI generates its migrations adds them to `paths.generated`.
+
+### Excluding files
+
+Large changes that don't need review, such as vendored code, fixtures or a bulk rename, cost tokens at every stage. `exclude` leaves them out of the diffs:
+
+```json
+{ "exclude": ["vendor/**", "tests/fixtures/", "**/*.min.js"] }
+```
+
+Each entry is a repository-relative glob, matched like a review rule's `Paths:`: `*` stays within a folder, `**` crosses folders, and an entry ending in `/` matches everything under that folder. A leading `/` or `!`, a backslash, and `.` or `..` segments are refused.
+
+Exclusion is a flag on a file, not a path kind:
+
+- **The diffs:** an excluded file is in neither `source.diff` nor `tests.diff`, so no stage reads its changes there.
+- **`files.md`** still lists it, with its line counts, under "Excluded (not shown)", so an agent knows it changed and can read it at the PR head when a lead needs it. Excluded test files are counted there but not named, because the planner reads `files.md` and must not read tests.
+- **The kind still applies.** The revert check reverts an excluded source file to the base like any other source file. `paths.generated` is different: a generated file stays at the head. Use `exclude` to save tokens, and `paths.generated` for files only a tool writes. A generated file is never in a diff, so it's never counted as excluded.
+- **The review level and rules:** excluded files don't count toward choosing the level, or select a change-type review rule by path, the same as generated files. Scope checks still see them: an excluded file outside the expected paths is still reported.
+- **Records:** the run records its patterns and the files they matched, in `meta.json` and with the run's settings in the state database. `run start` prints how many files it excluded, and the report says "N files excluded from the diffs".
+
+To skip paths for one review only, pass `--exclude` to `run start`. It's repeatable, and adds to the config list for that run:
+
+```bash
+reviewkit run start 42 --exclude 'vendor/**' --exclude 'docs/generated/'
+```
+
+Quote each glob so the shell doesn't expand it. A later run, including a `--since-last` run, doesn't reuse the flags: pass them again.
+
+`reviewkit check-config` refuses an entry that isn't a valid glob, and warns about one that matches no tracked file.
 
 ### Signal rules
 
@@ -166,7 +195,7 @@ reviewkit check-config --config draft.json   # a draft
 reviewkit check-config --json                # for agents
 ```
 
-- **Errors** (exit 1): invalid JSON, an unknown field, a field of the wrong type, a regex that doesn't compile.
+- **Errors** (exit 1): invalid JSON, an unknown field, a field of the wrong type, a regex that doesn't compile, an `exclude` entry that isn't a valid glob.
 - **The classification:** how every tracked file is classified, with a count and samples per kind. With no config, this shows what the defaults make of the repository.
 - **Warnings:**
   - patterns that match no file;

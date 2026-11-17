@@ -143,6 +143,17 @@ export interface RunConfig {
   models: UserSettings['models']
   /** Absent for runs started before budgets. */
   budget?: RunBudget
+  /**
+   * What the run left out of its diffs: the project's `exclude` and this run's
+   * `--exclude` globs, and the changed files they matched. Absent for runs
+   * started before exclusions.
+   */
+  exclude?: RunExclusions
+}
+
+export interface RunExclusions {
+  patterns: string[]
+  files: string[]
 }
 
 /** A run's budget as settled at start: the token budget for its level, its investigation limits and headless policy. */
@@ -159,6 +170,8 @@ export interface RenderableReview {
   prose: import('./report').Prose
   stageNotes: string[]
   scopeUnknown: boolean
+  /** "N files excluded from the diffs (…)": absent when the run excluded nothing, or predates exclusions. */
+  exclusions?: string
 }
 
 export type ReviewRecord = RenderableReview | {

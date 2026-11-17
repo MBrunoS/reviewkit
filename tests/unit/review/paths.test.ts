@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   classifyPath,
+  excludePatterns,
+  excludeProblem,
   hasMobileSection,
+  isExcluded,
   referencedIssueNumbers,
   isVitestFile,
   mobilePlatformsRequired,
@@ -177,5 +180,51 @@ describe('with no project config', () => {
   it('has no mobile or trivial-conflict rules', () => {
     expect(mobilePlatformsRequired(['apps/mobile/src/screens/a.tsx'], '+x')).toBe('none')
     expect(trivialClaimConflicts(['apps/api/src/a.ts'])).toEqual([])
+  })
+})
+
+describe('exclude globs', () => {
+  it.each([
+    ['vendor/**', 'vendor/lib.js', true],
+    ['vendor/**', 'vendor/a/b/c.js', true],
+    ['vendor/**', 'src/vendor/lib.js', false],
+    ['**/vendor/**', 'packages/app/vendor/lib.js', true],
+    ['vendor/*', 'vendor/lib.js', true],
+    ['vendor/*', 'vendor/a/lib.js', false],
+    ['fixtures/', 'fixtures/notes/big.json', true],
+    ['fixtures/', 'src/fixtures/big.json', false],
+    ['**/*.min.js', 'public/app.min.js', true],
+    ['**/*.min.js', 'public/app.js', false],
+    ['src/app.ts', 'src/app.ts', true],
+    ['src/app.ts', 'src/app.tsx', false],
+    ['src/{a,b}.ts', 'src/b.ts', true],
+  ])('%s matches %s: %s', (glob, path, matches) => {
+    expect(isExcluded(path, [glob])).toBe(matches)
+  })
+
+  it('never excludes a generated file, and nothing without patterns', () => {
+    expect(isExcluded('vendor/pnpm-lock.yaml', ['vendor/**'])).toBe(false)
+    expect(isExcluded('src/app.ts', [])).toBe(false)
+  })
+
+  it('keeps the path kind: an excluded test is still a test, an excluded source file still source', () => {
+    for (const [path, kind] of [['tests/fixtures/big.json', 'test'], ['vendor/lib.js', 'source']] as const) {
+      expect(isExcluded(path, ['tests/fixtures/', 'vendor/**'])).toBe(true)
+      expect(classifyPath(path)).toBe(kind)
+    }
+  })
+
+  it('adds the run\'s flags to the config list, config first and without repeats', () => {
+    const cfg = mergeConfig({ exclude: ['vendor/**', 'fixtures/'] })
+    expect(excludePatterns(cfg)).toEqual(['vendor/**', 'fixtures/'])
+    expect(excludePatterns(cfg, ['docs/api/', 'vendor/**', 'docs/api/'])).toEqual(['vendor/**', 'fixtures/', 'docs/api/'])
+    expect(excludePatterns(DEFAULT_CONFIG, ['docs/api/'])).toEqual(['docs/api/'])
+    expect(excludePatterns(DEFAULT_CONFIG)).toEqual([])
+  })
+
+  it('accepts repository-relative globs and refuses the rest', () => {
+    for (const glob of ['vendor/**', 'fixtures/', '**/*.min.js', 'src/app.ts', 'a/[bc]/*.ts']) expect(excludeProblem(glob), glob).toBeUndefined()
+    for (const glob of ['', '/vendor/**', '!vendor/**', '../vendor', 'vendor/../src', './vendor', 'vendor\\lib.js', 'vendor//lib.js'])
+      expect(excludeProblem(glob), JSON.stringify(glob)).toMatch(/^is not a valid glob/)
   })
 })
