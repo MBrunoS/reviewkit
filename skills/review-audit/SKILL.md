@@ -48,7 +48,7 @@ Do steps 2–3 while it runs.
 
 ## 2. Map tests to the plan
 
-Read `<ws>/tests.diff`. For every test case the PR adds or edits:
+Read `<ws>/tests.diff`. Test files the run excluded (listed in `meta.json` under `exclude.files`) are not in it: the reviewer chose not to review them, so don't map or report them unless a plan case depends on one. For every test case the PR adds or edits:
 
 - Assign the plan ID(s) it covers, or `none`. A test with no plan case is either testing something the planner missed (add it as a new plan case and say so) or testing nothing that matters.
 - Note the level it runs at.

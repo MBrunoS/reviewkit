@@ -19,12 +19,13 @@ interface Command {
 
 const flag = { type: 'boolean' } as const
 const value = { type: 'string' } as const
+const values = { type: 'string', multiple: true } as const
 
 export const COMMANDS: Record<string, Command> = {
   run: {
-    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--host claude|codex]',
+    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--host claude|codex] [--exclude <glob>]…',
     summary: "start a review run: build its workspace, estimate input",
-    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag, host: value },
+    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag, host: value, exclude: values },
     load: () => import('./run-start'),
   },
   review: {

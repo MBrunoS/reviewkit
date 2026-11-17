@@ -27,6 +27,7 @@ Independent verification: 2 checked, 1 refuted
 - **Review budget** appears when the run's soft token budget was spent or the reviewer stopped optional work early: tokens used against the budget, and whether optional work stopped or continued.
 - **Incomplete** lists required work that could not be done. The review isn't complete, and `review.json` says `coverage.complete: false`.
 - **Not checked** lists what a stage left unchecked, with the stage and why: an investigation limit, the budget, a blocker, or a headless run. Findings proven before work stopped stay in the report.
+- **N files excluded from the diffs** appears when the project's `exclude` or the reviewer's `--exclude` left changed files out of `source.diff` and `tests.diff`, with the patterns. No stage read their changes in a diff; `files.md` lists them ([Configuration](configuration.md#excluding-files)). A trivial report adds it to its one line.
 
 ## Finding categories
 

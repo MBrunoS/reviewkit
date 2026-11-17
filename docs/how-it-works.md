@@ -68,7 +68,7 @@ Which optional stages run, and whether subagents are used, comes from your setti
 | Report (`review-report`) | Which findings should the reviewer act on? | stage results and cited code | `report.md`, `review.json` |
 | Hand-off (`review-handoff`) | What can only a person check, and how do they check it quickly? | draft report, audit, execute | `checklist.md` |
 
-- **Starting the run** is a script, not an agent. It splits the diff mechanically: the planner gets `source.diff`, and `tests.diff` is kept for the auditor. Generated files (lockfiles, snapshots) are left out of both. What counts as a test or generated file: `configuration.md`, "Path kinds".
+- **Starting the run** is a script, not an agent. It splits the diff mechanically: the planner gets `source.diff`, and `tests.diff` is kept for the auditor. Generated files (lockfiles, snapshots) are left out of both, and so are files the project or the reviewer excludes (`exclude`, `--exclude`). What counts as a test or generated file: `configuration.md`, "Path kinds".
 - **`signals.md`** lists facts pulled from the diff:
   - new and removed env vars;
   - removed export and route candidates;

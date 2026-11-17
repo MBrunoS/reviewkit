@@ -9,8 +9,9 @@
  *
  * Errors (exit 1): invalid JSON, a field of the wrong type, a regex that
  * doesn't compile (double escaping in JSON is the usual cause), including a
- * `Risk paths` bullet in project.md, reported with its line.
- * Warnings (exit 0): a path or signal rule that matches nothing, a file that
+ * `Risk paths` bullet in project.md, reported with its line, or an `exclude`
+ * entry that isn't a path glob.
+ * Warnings (exit 0): a path, exclude pattern or signal rule that matches nothing, a file that
  * looks like a test but is classed as source, or that looks hand-written but
  * is classed as generated. With no config file, it reports what the defaults
  * make of the repository, which is how review-init decides what to add.
@@ -21,8 +22,9 @@ import { join } from 'node:path'
 import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_RULES_PATH, PROJECT_NOTES_PATH, type ReviewConfig } from './config'
 import type { Args } from './args'
 import { riskPathRules } from './depth'
-import { classifyPath, type PathKind } from './paths'
+import { classifyPath, excludeProblem, type PathKind } from './paths'
 import { reviewRules } from './review-rules'
+import { matchesPath } from './scope'
 
 export interface ConfigReport {
   configFile: string | null
@@ -46,7 +48,7 @@ export function validateShape(raw: unknown): string[] {
       errors.push(`${where} is not a valid regex: ${(e as Error).message}`)
     }
   }
-  const known = new Set(['$schema', 'paths', 'neverTrivial', 'trivialCheckbox', 'signals', 'mobileRoot', 'revert'])
+  const known = new Set(['$schema', 'paths', 'exclude', 'neverTrivial', 'trivialCheckbox', 'signals', 'mobileRoot', 'revert'])
   for (const k of Object.keys(c)) if (!known.has(k)) errors.push(`unknown field "${k}"`)
   if (c.paths !== undefined) {
     if (typeof c.paths !== 'object' || c.paths === null) errors.push('paths must be an object')
@@ -56,6 +58,14 @@ export function validateShape(raw: unknown): string[] {
         else if (!isStringArray(v)) errors.push(`paths.${k} must be an array of regex strings`)
         else (v as string[]).forEach((r, i) => regex(`paths.${k}[${i}]`, r))
       }
+  }
+  if (c.exclude !== undefined) {
+    if (!isStringArray(c.exclude)) errors.push('exclude must be an array of glob strings')
+    else
+      (c.exclude as string[]).forEach((glob, i) => {
+        const problem = excludeProblem(glob)
+        if (problem) errors.push(`exclude[${i}] ${JSON.stringify(glob)} ${problem}`)
+      })
   }
   if (c.neverTrivial !== undefined) {
     if (!isStringArray(c.neverTrivial)) errors.push('neverTrivial must be an array of regex strings')
@@ -112,6 +122,7 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
   if (raw) {
     for (const k of ['test', 'generated', 'docs', 'config'] as const)
       for (const r of raw.paths?.[k] ?? []) if (!files.some((f) => new RegExp(r).test(f))) warnings.push(`paths.${k} pattern ${JSON.stringify(r)} matches no file in the repository`)
+    for (const glob of raw.exclude ?? []) if (!files.some((f) => matchesPath(f, glob))) warnings.push(`exclude pattern ${JSON.stringify(glob)} matches no file in the repository`)
     for (const r of raw.neverTrivial ?? []) if (!files.some((f) => new RegExp(r).test(f))) warnings.push(`neverTrivial pattern ${JSON.stringify(r)} matches no file`)
     for (const s of raw.signals ?? []) if (!files.some((f) => new RegExp(s.files).test(f))) warnings.push(`signal "${s.title}": files ${JSON.stringify(s.files)} matches no file`)
     for (const s of raw.signals ?? [])

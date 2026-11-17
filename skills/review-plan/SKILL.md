@@ -39,7 +39,7 @@ If the trivial claim doesn't hold up, or the conflict line is present, put that 
 ## 2. What you may read
 
 - `<ws>/intent.md` (PR body and linked issues)
-- `<ws>/files.md`
+- `<ws>/files.md`. Files under "Excluded (not shown)" changed, but the reviewer left them out of the diffs (vendored code, fixtures, bulk renames). Don't derive cases from them unless the intent or a lead points there; then reading one counts toward the additional-file limit below.
 - `<ws>/source.diff`
 - `<ws>/signals.md`, especially "Removed behaviour" and "Applicable review rules". Apply the rules listed there and cite their IDs on the affected cases.
 - `<ws>/org-misses.md` if present. Use it as historical examples when deriving cases.

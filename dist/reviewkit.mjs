@@ -124,6 +124,7 @@ var init_config = __esm({
     "use strict";
     DEFAULT_CONFIG = {
       paths: { test: [], generated: [], docs: [], config: [] },
+      exclude: [],
       neverTrivial: [],
       trivialCheckbox: "- \\[x\\] \\*\\*Trivial change\\*\\*",
       signals: [],
@@ -133,6 +134,85 @@ var init_config = __esm({
     PROJECT_NOTES_PATH = join(".reviewkit", "project.md");
     ORG_RULES_PATH = join(".reviewkit", "org", "rules.md");
     ORG_MISSES_PATH = join(".reviewkit", "org", "misses.md");
+  }
+});
+
+// scripts/review/markdown.ts
+function markdownHeadings(lines) {
+  let fence;
+  return lines.flatMap((line, index) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = void 0;
+      return [];
+    }
+    if (marker) {
+      fence = marker[1];
+      return [];
+    }
+    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line);
+    return heading ? [{ level: heading[1].length, title: heading[2].trim(), index }] : [];
+  });
+}
+var init_markdown = __esm({
+  "scripts/review/markdown.ts"() {
+    "use strict";
+  }
+});
+
+// scripts/review/scope.ts
+import { createHash } from "node:crypto";
+import { posix } from "node:path";
+function pathPattern(pattern) {
+  return !/[\\\x00-\x1f]/.test(pattern) && !pattern.startsWith("!") && pattern.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== "..");
+}
+function matchesPath(path, pattern) {
+  return pattern.endsWith("/") ? path.startsWith(pattern) : path === pattern || posix.matchesGlob(path, pattern);
+}
+function expectedPaths(markdown) {
+  const lines = markdown.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
+  const headings = markdownHeadings(lines);
+  const sections = headings.filter(({ title }) => title.toLowerCase() === "expected paths");
+  if (!sections.length) return void 0;
+  if (sections.length > 1) return [];
+  const [{ index, level }] = sections;
+  const end = headings.find((heading) => heading.index > index && heading.level <= level)?.index;
+  const list = lines.slice(index + 1, end).filter((line) => line.trim());
+  const paths = list.map((line) => /^ {0,3}[-*+]\s+(?:`([^`]+)`|(\S+))\s*$/.exec(line)).map((match) => match?.[1] ?? match?.[2] ?? "");
+  return paths.every(pathPattern) ? [...new Set(paths)] : [];
+}
+function scopeFromIntent(prBody, issueBodies) {
+  const explicit = expectedPaths(prBody);
+  if (explicit !== void 0) return explicit;
+  const lists = issueBodies.map(expectedPaths).filter((paths) => paths !== void 0);
+  const [first] = lists;
+  return first && lists.every((paths) => paths.length === first.length && paths.every((path) => first.includes(path))) ? first : [];
+}
+function assessScope(changedPaths, expected) {
+  if (!expected.length) return void 0;
+  return {
+    expectedPaths: expected,
+    outsidePaths: [...new Set(changedPaths)].filter((path) => !expected.some((pattern) => matchesPath(path, pattern))).sort()
+  };
+}
+function scopeFinding(scope, repository, pr, origin) {
+  if (!scope?.outsidePaths.length) return void 0;
+  const hash = createHash("sha256").update(JSON.stringify([SCOPE_RULE, origin, repository.toLowerCase(), pr])).digest("hex");
+  return {
+    findingId: `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`,
+    category: "Should fix",
+    risk: "M",
+    rule: SCOPE_RULE,
+    evidence: { kind: "proof", text: `Changed paths outside the expected scope: ${scope.outsidePaths.map((path) => JSON.stringify(path)).join(", ")}` }
+  };
+}
+var SCOPE_RULE, SCOPE_UNKNOWN;
+var init_scope = __esm({
+  "scripts/review/scope.ts"() {
+    "use strict";
+    init_markdown();
+    SCOPE_RULE = "scope:expected-paths";
+    SCOPE_UNKNOWN = "Scope could not be checked because there was no unambiguous expected path list.";
   }
 });
 
@@ -154,6 +234,16 @@ function classifyPath(path, cfg = DEFAULT_CONFIG) {
   if (hit(DOCS_PATTERNS, x.docs)) return "docs";
   if (hit(CONFIG_PATTERNS, x.config)) return "config";
   return "source";
+}
+function excludeProblem(pattern) {
+  if (pathPattern(pattern)) return void 0;
+  return 'is not a valid glob: use a repository-relative path pattern such as "vendor/**" or "fixtures/", without a leading "/" or "!", a backslash, or "." and ".." segments';
+}
+function excludePatterns(cfg, flags = []) {
+  return [.../* @__PURE__ */ new Set([...cfg.exclude, ...flags])];
+}
+function isExcluded(path, patterns, cfg = DEFAULT_CONFIG) {
+  return patterns.length > 0 && classifyPath(path, cfg) !== "generated" && patterns.some((pattern) => matchesPath(path, pattern));
 }
 function isVitestFile(path) {
   return /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) && !/(^|\/)e2e\//.test(path);
@@ -211,6 +301,7 @@ var init_paths = __esm({
   "scripts/review/paths.ts"() {
     "use strict";
     init_config();
+    init_scope();
     TEST_PATTERNS = [
       /(^|\/)tests?\//,
       // tests/**, test/**, packages/*/tests/** (incl. fixtures and helpers)
@@ -328,7 +419,7 @@ var init_runs = __esm({
 });
 
 // scripts/review/verification.ts
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
 import { join as join2 } from "node:path";
 function modelName(model) {
@@ -342,7 +433,7 @@ function knownSourceModels(models) {
 function verificationCandidate(run2, finding, details) {
   const { sourceModels, what } = details ?? {};
   if (finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
-  const fingerprint2 = createHash("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
+  const fingerprint2 = createHash2("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
   return { ...finding, what, sourceModels, fingerprint: fingerprint2 };
 }
 function independent(model, candidate) {
@@ -567,9 +658,9 @@ function effectiveStages(settings, projectRunsApp2) {
     handoff: appOnly(settings.stages.handoff)
   };
 }
-function main({ positionals, values }) {
+function main({ positionals, values: values2 }) {
   if (positionals.length) {
-    if (positionals.join(" ") !== "set" || !values.json) usageError("usage: reviewkit settings [set --json] (patch on stdin)");
+    if (positionals.join(" ") !== "set" || !values2.json) usageError("usage: reviewkit settings [set --json] (patch on stdin)");
     const patch = JSON.parse(readFileSync3(0, "utf8"));
     mergeSettings(patch);
     const current = loadSettings();
@@ -587,7 +678,7 @@ function main({ positionals, values }) {
       models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } }
     });
     setupSettings(process.env, { settings: next2 });
-  } else if (values.json) usageError("usage: reviewkit settings [set --json]");
+  } else if (values2.json) usageError("usage: reviewkit settings [set --json]");
   let root;
   try {
     root = execFileSync2("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -876,24 +967,24 @@ var require_scope = __commonJS({
           return;
         return vs.get(keyOrRef);
       }
-      scopeRefs(scopeName, values = this._values) {
-        return this._reduceValues(values, (name) => {
+      scopeRefs(scopeName, values2 = this._values) {
+        return this._reduceValues(values2, (name) => {
           if (name.scopePath === void 0)
             throw new Error(`CodeGen: name "${name}" has no value`);
           return (0, code_1._)`${scopeName}${name.scopePath}`;
         });
       }
-      scopeCode(values = this._values, usedValues, getCode) {
-        return this._reduceValues(values, (name) => {
+      scopeCode(values2 = this._values, usedValues, getCode) {
+        return this._reduceValues(values2, (name) => {
           if (name.value === void 0)
             throw new Error(`CodeGen: name "${name}" has no value`);
           return name.value.code;
         }, usedValues, getCode);
       }
-      _reduceValues(values, valueCode, usedValues = {}, getCode) {
+      _reduceValues(values2, valueCode, usedValues = {}, getCode) {
         let code = code_1.nil;
-        for (const prefix in values) {
-          const vs = values[prefix];
+        for (const prefix in values2) {
+          const vs = values2[prefix];
           if (!vs)
             continue;
           const nameSet = usedValues[prefix] = usedValues[prefix] || /* @__PURE__ */ new Map();
@@ -8000,10 +8091,10 @@ var init_review_schema = __esm({
 });
 
 // scripts/review/fingerprint.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 function fingerprint(finding) {
   const key = finding.path ? [finding.rule, finding.path, normalizeText(finding.quote)] : [finding.rule, normalizeText(evidenceText(finding.evidence))];
-  return createHash2("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
+  return createHash3("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
 }
 function matchFindings(before, after) {
   const prints = new Map([...before, ...after].map((f) => [f, fingerprint(f)]));
@@ -8069,85 +8160,6 @@ var init_run_context = __esm({
     init_runs();
     init_state();
     repoRoot = () => execFileSync3("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-  }
-});
-
-// scripts/review/markdown.ts
-function markdownHeadings(lines) {
-  let fence;
-  return lines.flatMap((line, index) => {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = void 0;
-      return [];
-    }
-    if (marker) {
-      fence = marker[1];
-      return [];
-    }
-    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line);
-    return heading ? [{ level: heading[1].length, title: heading[2].trim(), index }] : [];
-  });
-}
-var init_markdown = __esm({
-  "scripts/review/markdown.ts"() {
-    "use strict";
-  }
-});
-
-// scripts/review/scope.ts
-import { createHash as createHash3 } from "node:crypto";
-import { posix } from "node:path";
-function pathPattern(pattern) {
-  return !/[\\\x00-\x1f]/.test(pattern) && !pattern.startsWith("!") && pattern.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== "..");
-}
-function matchesPath(path, pattern) {
-  return pattern.endsWith("/") ? path.startsWith(pattern) : path === pattern || posix.matchesGlob(path, pattern);
-}
-function expectedPaths(markdown) {
-  const lines = markdown.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
-  const headings = markdownHeadings(lines);
-  const sections = headings.filter(({ title }) => title.toLowerCase() === "expected paths");
-  if (!sections.length) return void 0;
-  if (sections.length > 1) return [];
-  const [{ index, level }] = sections;
-  const end = headings.find((heading) => heading.index > index && heading.level <= level)?.index;
-  const list = lines.slice(index + 1, end).filter((line) => line.trim());
-  const paths = list.map((line) => /^ {0,3}[-*+]\s+(?:`([^`]+)`|(\S+))\s*$/.exec(line)).map((match) => match?.[1] ?? match?.[2] ?? "");
-  return paths.every(pathPattern) ? [...new Set(paths)] : [];
-}
-function scopeFromIntent(prBody, issueBodies) {
-  const explicit = expectedPaths(prBody);
-  if (explicit !== void 0) return explicit;
-  const lists = issueBodies.map(expectedPaths).filter((paths) => paths !== void 0);
-  const [first] = lists;
-  return first && lists.every((paths) => paths.length === first.length && paths.every((path) => first.includes(path))) ? first : [];
-}
-function assessScope(changedPaths, expected) {
-  if (!expected.length) return void 0;
-  return {
-    expectedPaths: expected,
-    outsidePaths: [...new Set(changedPaths)].filter((path) => !expected.some((pattern) => matchesPath(path, pattern))).sort()
-  };
-}
-function scopeFinding(scope, repository, pr, origin) {
-  if (!scope?.outsidePaths.length) return void 0;
-  const hash = createHash3("sha256").update(JSON.stringify([SCOPE_RULE, origin, repository.toLowerCase(), pr])).digest("hex");
-  return {
-    findingId: `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`,
-    category: "Should fix",
-    risk: "M",
-    rule: SCOPE_RULE,
-    evidence: { kind: "proof", text: `Changed paths outside the expected scope: ${scope.outsidePaths.map((path) => JSON.stringify(path)).join(", ")}` }
-  };
-}
-var SCOPE_RULE, SCOPE_UNKNOWN;
-var init_scope = __esm({
-  "scripts/review/scope.ts"() {
-    "use strict";
-    init_markdown();
-    SCOPE_RULE = "scope:expected-paths";
-    SCOPE_UNKNOWN = "Scope could not be checked because there was no unambiguous expected path list.";
   }
 });
 
@@ -8472,11 +8484,11 @@ function reviseFinding(db, repo, run2, id, input) {
     return { findingId: id, ...input };
   });
 }
-async function lifecycleCommand({ positionals, values }) {
+async function lifecycleCommand({ positionals, values: values2 }) {
   const [action, run2, ...ids] = positionals;
   const usage = "usage: reviewkit finding file|dismiss <run> <finding-id>\u2026 [--reason <text>] | finding status <run> [--json]";
-  if (action === "status" ? ids.length || values.reason !== void 0 : !ids.length || values.json) usageError(usage);
-  const reason = typeof values.reason === "string" ? values.reason.trim() || void 0 : void 0;
+  if (action === "status" ? ids.length || values2.reason !== void 0 : !ids.length || values2.json) usageError(usage);
+  const reason = typeof values2.reason === "string" ? values2.reason.trim() || void 0 : void 0;
   const { recordDecision: recordDecision2, runStatus: runStatus2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
   const { db, run: current } = openRun(run2);
   try {
@@ -8486,7 +8498,7 @@ async function lifecycleCommand({ positionals, values }) {
       return;
     }
     const status2 = runStatus2(db, current);
-    if (values.json) {
+    if (values2.json) {
       console.log(JSON.stringify(status2, null, 2));
       return;
     }
@@ -8505,13 +8517,13 @@ async function lifecycleCommand({ positionals, values }) {
   }
 }
 function main2(args) {
-  const { positionals, values } = args;
+  const { positionals, values: values2 } = args;
   if (positionals[0] === "file" || positionals[0] === "dismiss" || positionals[0] === "status") return lifecycleCommand(args);
-  if (values.reason !== void 0) usageError("--reason is only for finding file and finding dismiss");
+  if (values2.reason !== void 0) usageError("--reason is only for finding file and finding dismiss");
   const [action, run2, id] = positionals;
-  const add2 = action === "add" && positionals.length === 2 && values.json;
-  const update = action === "update" && positionals.length === 3 && values.json;
-  const remove = action === "remove" && positionals.length === 3 && !values.json;
+  const add2 = action === "add" && positionals.length === 2 && values2.json;
+  const update = action === "update" && positionals.length === 3 && values2.json;
+  const remove = action === "remove" && positionals.length === 3 && !values2.json;
   if (!add2 && !update && !remove) {
     usageError("usage: reviewkit finding add <run> --json | update <run> <finding-id> --json | remove <run> <finding-id> | file|dismiss <run> <finding-id>\u2026 [--reason <text>] | status <run> [--json]");
   }
@@ -8722,7 +8734,7 @@ function markdownProblems(ws, report, opts) {
     explain: existsSync4(explainFile) ? readFileSync5(explainFile, "utf8") : void 0
   });
 }
-function main3({ positionals, values }) {
+function main3({ positionals, values: values2 }) {
   if (positionals.length !== 1) {
     console.error("usage: reviewkit check-report <run> [--final|--trivial]");
     process.exit(2);
@@ -8738,7 +8750,7 @@ function main3({ positionals, values }) {
   const intentFile = join4(ws, "intent.md");
   const exportFile = join4(ws, "review.json");
   const origin = existsSync4(intentFile) ? pullRequestFromIntent(readFileSync5(intentFile, "utf8"))?.origin : existsSync4(exportFile) ? JSON.parse(readFileSync5(exportFile, "utf8")).subject?.origin : void 0;
-  const problems = values.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values.final === true, origin });
+  const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin });
   if (problems.length) {
     console.error(`report.md is incomplete:
 ${problems.map((p) => `- ${p}`).join("\n")}`);
@@ -9961,15 +9973,15 @@ function removeClosedPrs(root, except, log = console.log, policy = {}, env = pro
   for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true });
   if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : void 0);
 }
-function main5({ positionals, values }) {
-  const all = values.all === true;
-  const history = values.history === true;
-  const trim = values.trim === true;
-  const retention = values.retention === true;
-  const keepAudit = values["keep-audit"] === true;
-  const keepExecute = values["keep-execute"] === true;
-  const keepReview = values["keep-review"] === true;
-  const dryRun = values["dry-run"] === true;
+function main5({ positionals, values: values2 }) {
+  const all = values2.all === true;
+  const history = values2.history === true;
+  const trim = values2.trim === true;
+  const retention = values2.retention === true;
+  const keepAudit = values2["keep-audit"] === true;
+  const keepExecute = values2["keep-execute"] === true;
+  const keepReview = values2["keep-review"] === true;
+  const dryRun = values2["dry-run"] === true;
   const root = git(["rev-parse", "--show-toplevel"]);
   if (retention) {
     if (trim || all || history || positionals.length || keepAudit || keepExecute || keepReview) {
@@ -10739,7 +10751,7 @@ function readUsage(root, pr, run2) {
   ];
   return summarize(streams, pr, run2?.createdAt, run2);
 }
-function main6({ positionals, values }) {
+function main6({ positionals, values: values2 }) {
   const target = positionals[0];
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
     usageError("usage: reviewkit usage <run|pr> [--line | --json] [--record]");
@@ -10755,11 +10767,11 @@ function main6({ positionals, values }) {
   const workspace = run2 ? readJson(join9(run2.root, run2.workspace, "meta.json")) : void 0;
   const live = run2 ? collectUsage(db, run2) : void 0;
   const stored = run2 ? usageCollectionOf(db, run2.key) : void 0;
-  const collection = run2 && live && values.record ? recordCollection(db, run2, live, { diffBytes: workspace?.diffBytes }) : live && preferStored(stored, live) ? stored : live;
+  const collection = run2 && live && values2.record ? recordCollection(db, run2, live, { diffBytes: workspace?.diffBytes }) : live && preferStored(stored, live) ? stored : live;
   const summary = run2 ? collection?.summary : readUsage(root, pr);
   const fromRecord = collection !== void 0 && collection !== live;
   const estimate = run2 ? runEstimateOf(db, run2.key) : void 0;
-  if (values.json && collection) {
+  if (values2.json && collection) {
     console.log(JSON.stringify({
       ...summary,
       collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps },
@@ -10775,8 +10787,8 @@ function main6({ positionals, values }) {
   const level = workspace?.depth?.level ?? own?.level;
   const diffBytes = run2?.config?.diffBytes ?? workspace?.diffBytes ?? own?.diffBytes;
   const comparison = level && diffBytes !== void 0 ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: estimate ?? workspace?.estimate } : void 0;
-  if (values.json) console.log(JSON.stringify(summary, null, 2));
-  else if (values.line) console.log(formatLine(summary, comparison) + (fromRecord ? ` From the record of ${collection.collectedAt}.` : ""));
+  if (values2.json) console.log(JSON.stringify(summary, null, 2));
+  else if (values2.line) console.log(formatLine(summary, comparison) + (fromRecord ? ` From the record of ${collection.collectedAt}.` : ""));
   else {
     console.log(formatTable(summary, comparison));
     if (fromRecord) console.log(`From the record of ${collection.collectedAt}; live logs were missing or incomplete.`);
@@ -11029,18 +11041,19 @@ function differences(before, after) {
       warnings.push("Different settings or configured models.");
     }
     if (!isDeepStrictEqual3(before.config.budget ?? null, next2.budget ?? null)) warnings.push("Different review budgets or investigation limits.");
+    if (!isDeepStrictEqual3(before.config.exclude?.patterns ?? [], next2.exclude?.patterns ?? [])) warnings.push("Different exclude patterns.");
   }
   if (!isDeepStrictEqual3(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
   const loggedModels = (run2) => [...new Set(run2.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort();
   if (!isDeepStrictEqual3(loggedModels(before), loggedModels(after))) warnings.push("Different models in collected usage.");
   return warnings;
 }
-function main7({ positionals, values }) {
+function main7({ positionals, values: values2 }) {
   const [left, right] = positionals;
   if (positionals.length !== 2 || !parseRunId(left) || !parseRunId(right)) {
     usageError("usage: reviewkit compare <before-run> <after-run> [--rates <file>] [--json]");
   }
-  const rates = typeof values.rates === "string" ? ratesFrom(values.rates) : void 0;
+  const rates = typeof values2.rates === "string" ? ratesFrom(values2.rates) : void 0;
   const { db, repo } = openRepoDb(repoRoot());
   try {
     const load = (id) => {
@@ -11066,7 +11079,7 @@ function main7({ positionals, values }) {
     const after = describeRun(second, rates);
     const warnings = differences(before, after);
     const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null;
-    if (values.json) {
+    if (values2.json) {
       console.log(JSON.stringify({ before, after, warnings, findings, rates: rates ?? null }, null, 2));
       return;
     }
@@ -11320,9 +11333,9 @@ function statsCsv(doc, kind) {
   const rows = kind === "runs" ? doc.runs.map(runCells) : kind === "stages" ? doc.runs.flatMap(stageCells) : doc.runs.flatMap(findingCells);
   return [CSV_COLUMNS[kind], ...rows].map((row) => row.map(csvCell).join(",")).join("\n") + "\n";
 }
-function median2(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
+function median2(values2) {
+  if (!values2.length) return null;
+  const sorted = [...values2].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
 }
@@ -11489,7 +11502,7 @@ var init_stats_export = __esm({
       ]
     };
     CSV_KINDS = Object.keys(CSV_COLUMNS);
-    join10 = (values) => values.length ? values.join(";") : null;
+    join10 = (values2) => values2.length ? values2.join(";") : null;
     findingCells = (run2) => (run2.findings?.items ?? []).map((f) => [
       run2.repository,
       run2.id,
@@ -11533,28 +11546,28 @@ function parseSince(value2) {
   const at = Date.parse(value2);
   return Number.isFinite(at) ? new Date(at).toISOString() : void 0;
 }
-function main8({ positionals, values }) {
+function main8({ positionals, values: values2 }) {
   if (positionals.length) usageError(STATS_USAGE);
-  const csv = values.csv;
+  const csv = values2.csv;
   if (csv !== void 0 && (typeof csv !== "string" || !CSV_KINDS.includes(csv))) {
     usageError(`reviewkit stats: --csv takes one of ${CSV_KINDS.join(", ")}
 ${STATS_USAGE}`);
   }
-  if (csv !== void 0 && values.json) usageError(`reviewkit stats: choose --json or --csv
+  if (csv !== void 0 && values2.json) usageError(`reviewkit stats: choose --json or --csv
 ${STATS_USAGE}`);
   const filter = {};
-  if (values.since !== void 0) {
-    filter.since = parseSince(String(values.since));
+  if (values2.since !== void 0) {
+    filter.since = parseSince(String(values2.since));
     if (!filter.since) usageError(`reviewkit stats: --since takes a date (2026-11-01) or an ISO time (2026-11-01T09:00Z)
 ${STATS_USAGE}`);
   }
-  if (values.pr !== void 0) {
-    if (!/^[1-9]\d*$/.test(String(values.pr))) usageError(`reviewkit stats: --pr takes a pull request number
+  if (values2.pr !== void 0) {
+    if (!/^[1-9]\d*$/.test(String(values2.pr))) usageError(`reviewkit stats: --pr takes a pull request number
 ${STATS_USAGE}`);
-    filter.pr = Number(values.pr);
+    filter.pr = Number(values2.pr);
   }
   let db;
-  if (values["all-repos"]) db = openDb(dbPath());
+  if (values2["all-repos"]) db = openDb(dbPath());
   else {
     const opened = openRepoDb(repoRoot());
     db = opened.db;
@@ -11562,7 +11575,7 @@ ${STATS_USAGE}`);
   }
   try {
     const doc = statsExport(db, filter);
-    if (values.json) console.log(JSON.stringify(doc, null, 2));
+    if (values2.json) console.log(JSON.stringify(doc, null, 2));
     else if (csv) process.stdout.write(statsCsv(doc, csv));
     else console.log(stripVTControlCharacters2(statsSummary(doc).join("\n")));
   } finally {
@@ -11624,12 +11637,12 @@ function pageViews(doc) {
   const modelSeries = fold(totals((row) => `${row.agent}/${row.model}`));
   const split = (run2, series, key) => {
     if (!run2.usage) return null;
-    const values = series.map(() => 0);
+    const values2 = series.map(() => 0);
     for (const row of run2.usage.rows) {
       const at = series.indexOf(key(row));
-      values[at < 0 ? series.length - 1 : at] += sum2(row.tokens);
+      values2[at < 0 ? series.length - 1 : at] += sum2(row.tokens);
     }
-    return values;
+    return values2;
   };
   const breakdown = {
     stages: stageSeries.series,
@@ -12017,30 +12030,30 @@ function openFile(path, { platform = process.platform, env = process.env, spawn:
   if (result.status !== 0) return { opened: false, why: `${opener.command} exited with ${result.status ?? result.signal}` };
   return { opened: true };
 }
-function analyticsMain({ positionals, values }, deps = {}) {
+function analyticsMain({ positionals, values: values2 }, deps = {}) {
   const log = deps.log ?? ((line) => console.log(line));
-  if (positionals.length || values.final || values.show || values["verification-input"] || values.host !== void 0) {
+  if (positionals.length || values2.final || values2.show || values2["verification-input"] || values2.host !== void 0) {
     usageError(`reviewkit report: the analytics page takes no run and none of --show, --final, --verification-input, --host
 ${ANALYTICS_USAGE}`);
   }
-  if (values.out !== void 0 && (typeof values.out !== "string" || !values.out)) usageError(`reviewkit report: --out takes a file
+  if (values2.out !== void 0 && (typeof values2.out !== "string" || !values2.out)) usageError(`reviewkit report: --out takes a file
 ${ANALYTICS_USAGE}`);
   const filter = {};
-  if (values.since !== void 0) {
-    filter.since = parseSince(String(values.since));
+  if (values2.since !== void 0) {
+    filter.since = parseSince(String(values2.since));
     if (!filter.since) usageError(`reviewkit report: --since takes a date (2026-11-01) or an ISO time (2026-11-01T09:00Z)
 ${ANALYTICS_USAGE}`);
   }
-  if (values.pr !== void 0) {
-    if (!/^[1-9]\d*$/.test(String(values.pr))) usageError(`reviewkit report: --pr takes a pull request number
+  if (values2.pr !== void 0) {
+    if (!/^[1-9]\d*$/.test(String(values2.pr))) usageError(`reviewkit report: --pr takes a pull request number
 ${ANALYTICS_USAGE}`);
-    filter.pr = Number(values.pr);
+    filter.pr = Number(values2.pr);
   }
   const root = tryRepoRoot();
-  if (!values["all-repos"] && !root) usageError(`reviewkit report: run it inside a repository, or pass --all-repos
+  if (!values2["all-repos"] && !root) usageError(`reviewkit report: run it inside a repository, or pass --all-repos
 ${ANALYTICS_USAGE}`);
   let db;
-  if (values["all-repos"]) db = openDb(dbPath());
+  if (values2["all-repos"]) db = openDb(dbPath());
   else {
     const opened2 = openRepoDb(root);
     db = opened2.db;
@@ -12052,13 +12065,13 @@ ${ANALYTICS_USAGE}`);
   } finally {
     db.close();
   }
-  const out = values.out ? resolve2(String(values.out)) : defaultReportPath(values["all-repos"] ? null : doc.repositories[0]);
+  const out = values2.out ? resolve2(String(values2.out)) : defaultReportPath(values2["all-repos"] ? null : doc.repositories[0]);
   const problem = trackedTreeProblem(out, root);
   if (problem) usageError(`reviewkit report: ${problem}`);
   mkdirSync4(dirname4(out), { recursive: true });
   writeFileSync2(out, analyticsHtml(doc));
   log(`Wrote ${out} (${doc.runs.length} finished review${doc.runs.length === 1 ? "" : "s"})`);
-  if (!values.open) return;
+  if (!values2.open) return;
   const opened = (deps.open ?? openFile)(out);
   if (!opened.opened) log(`Could not open a browser: ${opened.why}. Open the file yourself: ${out}`);
 }
@@ -12421,14 +12434,14 @@ function describe2(item) {
   const where = record.kind === "source" ? `${record.path}:${record.startLine}-${record.endLine} at ${record.at}` : record.kind === "command" ? `\`${record.command}\` \u2192 exit ${record.exitCode}${record.cwd ? ` in ${record.cwd}` : ""}` : `not checked: ${record.what} (${record.reason})`;
   return `${item.evidenceId} ${item.run} ${item.stage} ${item.status}  ${where}${item.reason ? `  \u2014 ${item.reason}` : ""}`;
 }
-function main9({ positionals, values }) {
+function main9({ positionals, values: values2 }) {
   const [action, id, target] = positionals;
-  const stage = typeof values.stage === "string" ? values.stage : void 0;
-  const environment = typeof values.environment === "string" ? values.environment : void 0;
-  const by = typeof values.by === "string" ? values.by : void 0;
-  const add2 = action === "add" && positionals.length === 2 && values.json && !stage && environment === void 0 && by === void 0;
+  const stage = typeof values2.stage === "string" ? values2.stage : void 0;
+  const environment = typeof values2.environment === "string" ? values2.environment : void 0;
+  const by = typeof values2.by === "string" ? values2.by : void 0;
+  const add2 = action === "add" && positionals.length === 2 && values2.json && !stage && environment === void 0 && by === void 0;
   const list = action === "list" && positionals.length === 2 && stage !== void 0 && by === void 0;
-  const resolve4 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values.json;
+  const resolve4 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values2.json;
   if (!add2 && !list && !resolve4) usageError(`usage: reviewkit ${USAGE}`);
   if (stage !== void 0 && !isStage(stage)) usageError(`not a stage: ${stage}`);
   let input;
@@ -12454,7 +12467,7 @@ function main9({ positionals, values }) {
       return;
     }
     const result = listEvidence(db, repo, run2, stage, git2, environment);
-    if (values.json) console.log(JSON.stringify({ run: run2.id, stage, ...result }, null, 2));
+    if (values2.json) console.log(JSON.stringify({ run: run2.id, stage, ...result }, null, 2));
     else {
       console.log(result.items.length ? result.items.map(describe2).join("\n") : "no recorded evidence for this stage");
       if (result.withheld) console.log(`(${result.withheld} item(s) withheld: ${stage} works before the PR's tests are read)`);
@@ -12599,9 +12612,9 @@ function describeBudget(status2, id) {
   lines.push(...status2.gaps.map((gap) => `  ${gap}`));
   return lines.join("\n");
 }
-function main10({ positionals, values }) {
-  const raise = typeof values.continue === "string" ? values.continue : void 0;
-  if (positionals.length !== 1 || raise !== void 0 && values.finish) {
+function main10({ positionals, values: values2 }) {
+  const raise = typeof values2.continue === "string" ? values2.continue : void 0;
+  if (positionals.length !== 1 || raise !== void 0 && values2.finish) {
     usageError("usage: reviewkit budget <run> [--json] | budget <run> --continue <tokens> | budget <run> --finish");
   }
   const tokens2 = raise === void 0 ? void 0 : Number(raise.replace(/[_,]/g, ""));
@@ -12609,13 +12622,13 @@ function main10({ positionals, values }) {
   const { db, repo, run: opened } = openRun(positionals[0]);
   try {
     const run2 = getRun(db, repo, opened.id);
-    if ((tokens2 !== void 0 || values.finish) && run2.state !== "active") throw new Refused(`run ${run2.id} is ${run2.state}`);
+    if ((tokens2 !== void 0 || values2.finish) && run2.state !== "active") throw new Refused(`run ${run2.id} is ${run2.state}`);
     let status2;
-    if (tokens2 !== void 0 || values.finish) {
+    if (tokens2 !== void 0 || values2.finish) {
       const { used } = measureFromLogs(db, run2);
       status2 = tokens2 !== void 0 ? continueBudget(db, run2, tokens2, used) : finishBudget(db, run2, used);
     } else status2 = checkpoint(db, run2);
-    console.log(values.json ? JSON.stringify({ run: run2.id, ...status2 }, null, 2) : describeBudget(status2, run2.id));
+    console.log(values2.json ? JSON.stringify({ run: run2.id, ...status2 }, null, 2) : describeBudget(status2, run2.id));
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     console.error(`reviewkit budget refused: ${error.message}`);
@@ -12656,6 +12669,7 @@ var init_budget = __esm({
 var report_exports = {};
 __export(report_exports, {
   checkCitations: () => checkCitations,
+  exclusionNote: () => exclusionNote,
   main: () => main11,
   renderRecord: () => renderRecord,
   requireHumanConfirmation: () => requireHumanConfirmation
@@ -12728,9 +12742,14 @@ function validateRenderInputs({ review, prose }) {
     }
   }
 }
-function render({ review, title, prose, stageNotes, scopeUnknown }) {
+function exclusionNote(exclude) {
+  if (!exclude?.files.length) return void 0;
+  const count = exclude.files.length;
+  return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain(exclude.patterns.join(", "))}).`;
+}
+function render({ review, title, prose, stageNotes, scopeUnknown, exclusions }) {
   if (prose.trivial) {
-    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
+    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
   }
   const { counts, blocking } = review.verdict;
   const asks = counts["Should fix"];
@@ -12742,6 +12761,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown }) {
     review.mode === "headless" ? HEADLESS_NOTE : void 0,
     prose.header,
     ...stageNotes,
+    exclusions,
     `## What this PR does
 ${prose.summary?.trim() ?? ""}`
   ];
@@ -12796,18 +12816,18 @@ function publish(ws, report, review) {
     for (const [file] of files) rmSync3(join13(ws, file + suffix), { force: true });
   }
 }
-function main11({ positionals, values }) {
-  if (ANALYTICS_FLAGS.some((flag2) => values[flag2] !== void 0)) return analyticsMain({ positionals, values });
-  const host = values.host;
+function main11({ positionals, values: values2 }) {
+  if (ANALYTICS_FLAGS.some((flag2) => values2[flag2] !== void 0)) return analyticsMain({ positionals, values: values2 });
+  const host = values2.host;
   const validHost = host === "claude" || host === "codex";
-  if (positionals.length !== 1 || [values.final, values.show, values["verification-input"]].filter(Boolean).length > 1 || (values["verification-input"] ? !validHost : host !== void 0)) {
+  if (positionals.length !== 1 || [values2.final, values2.show, values2["verification-input"]].filter(Boolean).length > 1 || (values2["verification-input"] ? !validHost : host !== void 0)) {
     usageError(`usage: reviewkit report <run> [--show|--final|--verification-input --host claude|codex]
 ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
   }
   const [id] = positionals;
   const { db, repo, run: opened } = openRun(id);
   try {
-    if (values.show) {
+    if (values2.show) {
       const record = opened.state === "finished" ? reviewRecordOf(db, opened.key) : void 0;
       const markdown = record && renderRecord(record);
       if (markdown === void 0) throw new Error(`no finished report stored for run ${id}`);
@@ -12822,7 +12842,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
       const intentFile = join13(ws, "intent.md");
       const subject = existsSync11(intentFile) ? pullRequestFromIntent(readFileSync13(intentFile, "utf8")) : void 0;
       const reportFile = join13(ws, "report.md");
-      if (values.final && existsSync11(reportFile) && !hasStructuredReview(db, run2)) {
+      if (values2.final && existsSync11(reportFile) && !hasStructuredReview(db, run2)) {
         const report2 = readFileSync13(reportFile, "utf8");
         const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin });
         if (issues2.length) throw new Error(issues2.join("\n"));
@@ -12833,7 +12853,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
       const { heading, origin, repository } = subject;
       const title = heading.replace(/^# PR #\d+: /, "");
       const prose = readProse(ws);
-      if (run2.mode === "headless" && values.final) {
+      if (run2.mode === "headless" && values2.final) {
         if (process.env.REVIEWKIT_HEADLESS_RUN === id || run2.headlessLeaseUntil !== void 0 || !stagesOf(db, run2.key).some((stage) => stage.stage === "report" && stage.state === "done")) {
           throw new Error("finishing a headless review requires a published Phase A draft");
         }
@@ -12854,7 +12874,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
       const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind));
       const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
       const verifyStage = prose.trivial ? void 0 : effectiveStages(loadSettings(), false).verifyFindings;
-      if (values["verification-input"]) {
+      if (values2["verification-input"]) {
         if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] });
         const batch = selectVerificationBatch(verificationModels(loadSettings(), host), candidates);
         const citations = checkCitations(run2.root, run2.head, batch.candidates);
@@ -12894,9 +12914,9 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
         specVersion: "0.4",
         reviewId: run2.id,
         ...run2.incremental && run2.previous ? { supersedes: run2.previous } : {},
-        phase: values.final ? "final" : "draft",
-        mode: values.final ? "interactive" : run2.mode,
-        confirmedBy: run2.mode === "headless" && !values.final ? void 0 : prose.confirmedBy,
+        phase: values2.final ? "final" : "draft",
+        mode: values2.final ? "interactive" : run2.mode,
+        confirmedBy: run2.mode === "headless" && !values2.final ? void 0 : prose.confirmedBy,
         subject: {
           repository,
           pullRequest: run2.pr,
@@ -12938,11 +12958,12 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
           ...excluded.modelOverlap === void 0 ? [] : [`${excluded.modelOverlap} with model overlap`]
         ].join(", ")}` : ""
       ];
-      const record = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null };
+      const exclusions = exclusionNote(run2.config?.exclude);
+      const record = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, ...exclusions ? { exclusions } : {} };
       validateRenderInputs(record);
       const report = render(record);
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
-        final: values.final === true,
+        final: values2.final === true,
         origin,
         gapLinks: gapLinks(exportedFindings)
       });
@@ -13017,11 +13038,11 @@ function reviewRules(project, organization, paths, signals, knownSignals = signa
         if (!line.trim()) continue;
         const selector = /^(Paths|Signals):\s*(.*)$/.exec(line);
         if (!selector) break;
-        const [, type, values] = selector;
-        if (!/^`[^`]+`(?:\s*,\s*`[^`]+`)*\s*$/.test(values)) {
+        const [, type, values2] = selector;
+        if (!/^`[^`]+`(?:\s*,\s*`[^`]+`)*\s*$/.test(values2)) {
           fail(`${type} needs comma-separated values in backticks`);
         } else {
-          selectors[type].push(...[...values.matchAll(/`([^`]+)`/g)].map((match) => match[1]));
+          selectors[type].push(...[...values2.matchAll(/`([^`]+)`/g)].map((match) => match[1]));
         }
       }
       const text2 = body.slice(textStart).join("\n").trim();
@@ -13085,22 +13106,27 @@ import { execFileSync as execFileSync8, spawnSync as spawnSync3 } from "node:chi
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { existsSync as existsSync12, mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, readFileSync as readFileSync14, renameSync as renameSync3, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname5, join as join14 } from "node:path";
-function main12({ positionals, values }) {
+function main12({ positionals, values: values2 }) {
   const [sub, pr] = positionals;
-  const quick = values.quick === true;
-  const deep = values.deep === true;
-  const sinceLast = values["since-last"] === true;
-  const joinExisting = values.join === true;
-  const replace = values.replace === true;
-  const host = values.host;
+  const quick = values2.quick === true;
+  const deep = values2.deep === true;
+  const sinceLast = values2["since-last"] === true;
+  const joinExisting = values2.join === true;
+  const replace = values2.replace === true;
+  const host = values2.host;
   if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
   if (sub !== "start" || positionals.length !== 2 || !/^[1-9]\d*$/.test(pr) || quick && deep || joinExisting && replace) {
-    usageError("usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace] [--host claude|codex]");
+    usageError("usage: reviewkit run start <pr> [--quick | --deep] [--since-last] [--join | --replace] [--host claude|codex] [--exclude <glob>]\u2026");
+  }
+  const exclude = Array.isArray(values2.exclude) ? values2.exclude : [];
+  for (const glob of exclude) {
+    const problem = excludeProblem(glob);
+    if (problem) usageError(`--exclude ${JSON.stringify(glob)} ${problem}`);
   }
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   try {
-    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, host });
+    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, host, exclude });
     if (!("active" in result)) return;
     const { active } = result;
     if (active.headlessLeaseUntil !== void 0) {
@@ -13129,6 +13155,11 @@ function startReview(db, repo, root, pr, options) {
     return trim ? output.trim() : output;
   };
   const cfg = loadConfig(root);
+  for (const glob of cfg.exclude) {
+    const problem = excludeProblem(glob);
+    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check-config\``);
+  }
+  const excluded = excludePatterns(cfg, options.exclude);
   const settings = loadSettings();
   ensureReviewDirExcluded(root);
   pruneRevertWorktrees(log);
@@ -13218,14 +13249,16 @@ function startReview(db, repo, root, pr, options) {
   ], !args.includes("-z"));
   const numstat = diff(["--no-renames", "--numstat", "-z", base, head]).split("\0").filter(Boolean).map((line) => {
     const [add2, del, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(line).slice(1);
-    return { path, add: add2, del, kind: classifyPath(path, cfg) };
+    return { path, add: add2, del, kind: classifyPath(path, cfg), excluded: isExcluded(path, excluded, cfg) };
   });
-  const byKind = (k) => numstat.filter((f) => f.kind === k);
+  const byKind = (k) => numstat.filter((f) => f.kind === k && !f.excluded);
+  const excludedFiles = numstat.filter((f) => f.excluded);
+  const changedLines = (rows) => rows.reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0);
   const diffOf = (paths, renameMode) => paths.length ? diff([renameMode, base, head, "--", ...paths]) : "";
-  const visible = numstat.filter((f) => f.kind === "source" || f.kind === "config" || f.kind === "docs");
+  const visible = numstat.filter((f) => !f.excluded && (f.kind === "source" || f.kind === "config" || f.kind === "docs"));
   const sourceDiff = diffOf(visible.map((f) => f.path), "--find-renames=100%");
   const testsDiff = diffOf(byKind("test").map((f) => f.path), "--no-renames");
-  const routedPaths = numstat.filter((f) => f.kind !== "generated").map((f) => f.path);
+  const routedPaths = numstat.filter((f) => f.kind !== "generated" && !f.excluded).map((f) => f.path);
   const routingDiff = routedPaths.length ? diff(["--find-renames", "--ignore-all-space", "--unified=0", base, head, "--", ...routedPaths]) : "";
   const places = routingDiff.split(/^diff --git /m).slice(1).reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0);
   const localFile = (file) => {
@@ -13323,7 +13356,8 @@ ${issue.body || "_(no body)_"}`
       subagents: settings.subagents,
       stages: settings.stages,
       models: settings.models,
-      budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits: settings.budget.limits, headless: settings.budget.headless }
+      budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits: settings.budget.limits, headless: settings.budget.headless },
+      exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) }
     }
   };
   const startWorkspace = () => {
@@ -13387,6 +13421,15 @@ ${issue.body || "_(no body)_"}`
       ].join("\n") + "\n"
     );
     const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
+    const excludedTests = excludedFiles.filter((f) => f.kind === "test");
+    const excludedOthers = excludedFiles.filter((f) => f.kind !== "test");
+    const excludedSection = excludedFiles.length ? [
+      `
+## Excluded (not shown)
+Left out of source.diff and tests.diff by ${excluded.map((glob) => `\`${glob}\``).join(", ")}. Read one at the PR head with \`git show ${head}:<path>\` when a lead needs it.`,
+      ...excludedOthers.length ? [table(excludedOthers)] : [],
+      ...excludedTests.length ? [`- ${excludedTests.length} test file(s) (${changedLines(excludedTests)} lines), not listed: the planner must not read tests.`] : []
+    ].join("\n") : "";
     writeFileSync4(
       join14(outDir, "files.md"),
       [
@@ -13405,7 +13448,8 @@ ${table(byKind("docs"))}`,
 ${table(byKind("generated"))}`,
         `
 ## Tests
-${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the planner must not read.`
+${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the planner must not read.`,
+        ...excludedSection ? [excludedSection] : []
       ].join("\n") + "\n"
     );
     const parsedSource = parseDiff(sourceDiff);
@@ -13512,7 +13556,24 @@ ${shown}${more}`;
         files.push(path);
       }
     }
-    const meta = { baseline: baseline ? "baseline" : void 0, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked, mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== "none" && preTemplate } };
+    const meta = {
+      baseline: baseline ? "baseline" : void 0,
+      pr: Number(pr),
+      base,
+      head,
+      headRef,
+      mergeBase,
+      incremental,
+      previous: previous?.id ?? null,
+      depth,
+      diffBytes,
+      explainInline,
+      estimate,
+      baseRefName: baseBranch,
+      trivialTicked,
+      exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
+      mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== "none" && preTemplate }
+    };
     writeFileSync4(join14(outDir, "report-prose.json"), "{}\n");
     return { meta, files };
   }
@@ -13520,7 +13581,7 @@ ${shown}${more}`;
   if (!("started" in started)) return started;
   const run2 = started.started;
   const skipped = stagesOf(db, run2.key).filter((st) => st.state === "skipped");
-  const lines = (k) => byKind(k).reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0);
+  const lines = (k) => changedLines(byKind(k));
   log(
     `PR #${pr} \u2192 run ${run2.id}, workspace ${run2.workspace}
 ` + (previous ? `  Previous review: run ${previous.id}, baseline files in ${join14(run2.workspace, "baseline")}
@@ -13534,7 +13595,8 @@ ${shown}${more}`;
 ` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString("en-US")} tokens.
 ` : "") + `  source/config/docs: ${visible.length} files, ${lines("source") + lines("config") + lines("docs")} lines changed
   tests: ${byKind("test").length} files, ${lines("test")} lines
-  generated (hidden): ${byKind("generated").length} files, ${lines("generated")} lines`
+  generated (hidden): ${byKind("generated").length} files, ${lines("generated")} lines` + (excluded.length ? `
+  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(", ")})` : "")
   );
   return started;
 }
@@ -13586,8 +13648,8 @@ function installed(host) {
 function requireHost(host) {
   if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`);
 }
-function optionsOf(values) {
-  const { host, quick, deep } = values;
+function optionsOf(values2) {
+  const { host, quick, deep } = values2;
   if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
   if (quick && deep) usageError("choose either --quick or --deep");
   const selected = host ?? (installed("claude") ? "claude" : "codex");
@@ -13760,27 +13822,27 @@ async function inRepository(work) {
     db.close();
   }
 }
-async function main13({ positionals, values }) {
+async function main13({ positionals, values: values2 }) {
   const [pr] = positionals;
-  const expectedHead = typeof values.head === "string" ? values.head : void 0;
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values.headless || expectedHead !== void 0 && !isHead(expectedHead)) {
+  const expectedHead = typeof values2.head === "string" ? values2.head : void 0;
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values2.headless || expectedHead !== void 0 && !isHead(expectedHead)) {
     usageError(`usage: reviewkit ${COMMANDS.review.usage}`);
   }
-  const options = optionsOf(values);
+  const options = optionsOf(values2);
   await inRepository(async (db, repo, root, database, signal) => {
     const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead });
     if (!result) return;
     const description = result.phase === "final" ? "final review" : result.phase === "draft" ? `${result.mode} draft` : "review";
     const incomplete = "complete" in result && result.complete === false ? ' \u2014 incomplete: required work was not done; see "Not checked" in the report' : "";
     const message = (result.status === "created" ? `PR #${pr} (run ${result.run})` : `PR #${pr}: ${description} already exists for ${result.head}${result.run ? ` (run ${result.run})` : ""}`) + incomplete;
-    console.log(values.json ? JSON.stringify(result) : [message, result.report, result.review].filter(Boolean).join("\n"));
+    console.log(values2.json ? JSON.stringify(result) : [message, result.report, result.review].filter(Boolean).join("\n"));
   });
 }
-async function watch({ positionals, values }) {
-  const label = typeof values.label === "string" ? values.label.trim().toLowerCase() : "";
-  const author = typeof values.author === "string" ? values.author.trim().replace(/^@/, "").toLowerCase() : "";
+async function watch({ positionals, values: values2 }) {
+  const label = typeof values2.label === "string" ? values2.label.trim().toLowerCase() : "";
+  const author = typeof values2.author === "string" ? values2.author.trim().replace(/^@/, "").toLowerCase() : "";
   if (positionals.length || !label && !author) usageError(`usage: reviewkit ${COMMANDS.watch.usage} (select at least one filter)`);
-  const options = optionsOf(values);
+  const options = optionsOf(values2);
   requireHost(options.host);
   await inRepository(async (db, repo, root, database, signal) => {
     const pages = JSON.parse(execFileSync9("gh", [
@@ -13917,11 +13979,11 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     ]
   };
 }
-function spec({ positionals, values }) {
+function spec({ positionals, values: values2 }) {
   const [id, name] = positionals;
   if (positionals.length !== 2 || !isStage(name)) usageError("usage: reviewkit stage spec <run> <stage> [--json] --host claude|codex");
-  if (values.reason) usageError("--reason is only for stage skip");
-  const host = values.host;
+  if (values2.reason) usageError("--reason is only for stage skip");
+  const host = values2.host;
   if (host !== "claude" && host !== "codex") usageError("--host is required and must be claude or codex");
   const { db, repo, run: run2 } = openRun(id);
   try {
@@ -13952,7 +14014,7 @@ function spec({ positionals, values }) {
       run2.incremental ? baselineFindings(db, run2) : void 0
     );
     if (!existsSync13(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`);
-    console.log(values.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})
+    console.log(values2.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})
 ${result.skillPath}
 workspace: ${result.workspace}`);
   } finally {
@@ -14025,15 +14087,15 @@ function refuse(why) {
   console.error(`reviewkit stage refused: ${why}`);
   process.exit(1);
 }
-function main14({ positionals, values }) {
+function main14({ positionals, values: values2 }) {
   const [action, id, ...names] = positionals;
-  const model = values.model;
+  const model = values2.model;
   if (model !== void 0 && (action !== "done" || !knownModel(model))) {
     usageError("--model requires a known model ID and is only for stage done");
   }
-  if (action === "spec") return spec({ positionals: positionals.slice(1), values });
-  if (values.json || values.host) usageError("--json and --host are only for stage spec");
-  const reason = typeof values.reason === "string" ? values.reason.trim() : void 0;
+  if (action === "spec") return spec({ positionals: positionals.slice(1), values: values2 });
+  if (values2.json || values2.host) usageError("--json and --host are only for stage spec");
+  const reason = typeof values2.reason === "string" ? values2.reason.trim() : void 0;
   const usage = "usage: reviewkit stage begin|fail <run> <stage>, stage done <run> <stage> [--model <id>], or stage skip <run> <stage>\u2026 --reason <why>";
   if (!ACTIONS.includes(action) || !id || !names.length) usageError(usage);
   if (action !== "skip" && names.length !== 1) usageError(usage);
@@ -14102,14 +14164,14 @@ function main14({ positionals, values }) {
   const what = action === "begin" ? `${stages[0]} stage` : `${stages.join(", ")} ${AFTER_WORD[action]}`;
   console.log(`PR #${run2.pr}: ${what} (run ${id}; ${then})`);
 }
-function next({ positionals, values }) {
+function next({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit next <run> [--json]");
   const { db, run: run2 } = openRun(positionals[0]);
   try {
     const budget = run2.state === "active" ? checkpoint(db, run2) : void 0;
     const settled = nextStages(run2.state, stagesOf(db, run2.key));
     const result = budget?.decisionRequired ? { ...settled, ready: [] } : settled;
-    if (values.json) {
+    if (values2.json) {
       console.log(JSON.stringify({ run: run2.id, state: run2.state, ...result, ...budget && budget.state !== "none" ? { budget } : {} }, null, 2));
       return;
     }
@@ -14122,7 +14184,7 @@ function next({ positionals, values }) {
     db.close();
   }
 }
-function status({ positionals, values }) {
+function status({ positionals, values: values2 }) {
   const target = positionals[0];
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError("usage: reviewkit status <pr|run> [--json]");
   const root = repoRoot();
@@ -14153,7 +14215,7 @@ function status({ positionals, values }) {
       }))
     };
   });
-  if (values.json) {
+  if (values2.json) {
     console.log(JSON.stringify({ pr, runs: rows }, null, 2));
     return;
   }
@@ -14212,13 +14274,13 @@ import { execFileSync as execFileSync10, spawnSync as spawnSync4 } from "node:ch
 import { existsSync as existsSync15, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync17, readlinkSync, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join18 } from "node:path";
-function main15({ positionals, values }) {
+function main15({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
   const flag2 = (name) => {
-    const v = values[name];
+    const v = values2[name];
     return typeof v === "string" ? v : void 0;
   };
-  const keep = values.keep === true;
+  const keep = values2.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
   const git2 = (args, cwd) => execFileSync10("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
@@ -14605,9 +14667,9 @@ import { execFileSync as execFileSync11, spawnSync as spawnSync5 } from "node:ch
 import { existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync18, realpathSync as realpathSync5, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join19 } from "node:path";
-function main16({ values }) {
-  const dryRun = values["dry-run"] === true;
-  const history = values.history === true;
+function main16({ values: values2 }) {
+  const dryRun = values2["dry-run"] === true;
+  const history = values2.history === true;
   const git2 = (args, cwd) => execFileSync11("git", args, { cwd, encoding: "utf8" }).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
@@ -14716,7 +14778,7 @@ function validateShape(raw) {
       errors.push(`${where} is not a valid regex: ${e.message}`);
     }
   };
-  const known = /* @__PURE__ */ new Set(["$schema", "paths", "neverTrivial", "trivialCheckbox", "signals", "mobileRoot", "revert"]);
+  const known = /* @__PURE__ */ new Set(["$schema", "paths", "exclude", "neverTrivial", "trivialCheckbox", "signals", "mobileRoot", "revert"]);
   for (const k of Object.keys(c)) if (!known.has(k)) errors.push(`unknown field "${k}"`);
   if (c.paths !== void 0) {
     if (typeof c.paths !== "object" || c.paths === null) errors.push("paths must be an object");
@@ -14726,6 +14788,14 @@ function validateShape(raw) {
         else if (!isStringArray(v)) errors.push(`paths.${k} must be an array of regex strings`);
         else v.forEach((r, i) => regex(`paths.${k}[${i}]`, r));
       }
+  }
+  if (c.exclude !== void 0) {
+    if (!isStringArray(c.exclude)) errors.push("exclude must be an array of glob strings");
+    else
+      c.exclude.forEach((glob, i) => {
+        const problem = excludeProblem(glob);
+        if (problem) errors.push(`exclude[${i}] ${JSON.stringify(glob)} ${problem}`);
+      });
   }
   if (c.neverTrivial !== void 0) {
     if (!isStringArray(c.neverTrivial)) errors.push("neverTrivial must be an array of regex strings");
@@ -14776,6 +14846,7 @@ function inspect(files, cfg, raw) {
   if (raw) {
     for (const k of ["test", "generated", "docs", "config"])
       for (const r of raw.paths?.[k] ?? []) if (!files.some((f) => new RegExp(r).test(f))) warnings.push(`paths.${k} pattern ${JSON.stringify(r)} matches no file in the repository`);
+    for (const glob of raw.exclude ?? []) if (!files.some((f) => matchesPath(f, glob))) warnings.push(`exclude pattern ${JSON.stringify(glob)} matches no file in the repository`);
     for (const r of raw.neverTrivial ?? []) if (!files.some((f) => new RegExp(r).test(f))) warnings.push(`neverTrivial pattern ${JSON.stringify(r)} matches no file`);
     for (const s of raw.signals ?? []) if (!files.some((f) => new RegExp(s.files).test(f))) warnings.push(`signal "${s.title}": files ${JSON.stringify(s.files)} matches no file`);
     for (const s of raw.signals ?? [])
@@ -14785,11 +14856,11 @@ function inspect(files, cfg, raw) {
   }
   return { kinds, warnings };
 }
-function main17({ positionals, values }) {
-  const asJson = values.json === true;
+function main17({ positionals, values: values2 }) {
+  const asJson = values2.json === true;
   const root = execFileSync12("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   ensureReviewDirExcluded(root);
-  const file = typeof values.config === "string" ? values.config : join20(root, CONFIG_PATH);
+  const file = typeof values2.config === "string" ? values2.config : join20(root, CONFIG_PATH);
   const report = { configFile: existsSync17(file) ? file : null, errors: [], warnings: [], kinds: {} };
   let raw = null;
   if (report.configFile) {
@@ -14805,7 +14876,7 @@ function main17({ positionals, values }) {
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG;
     Object.assign(report, inspect(files, cfg, raw));
   }
-  const notes = typeof values.notes === "string" ? values.notes : join20(root, PROJECT_NOTES_PATH);
+  const notes = typeof values2.notes === "string" ? values2.notes : join20(root, PROJECT_NOTES_PATH);
   const org = join20(root, ORG_RULES_PATH);
   const projectNotes = existsSync17(notes) ? readFileSync19(notes, "utf8") : "";
   const orgRules = existsSync17(org) ? readFileSync19(org, "utf8") : "";
@@ -14834,6 +14905,7 @@ var init_check_config = __esm({
     init_depth();
     init_paths();
     init_review_rules();
+    init_scope();
     isStringArray = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
     LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i;
     LOOKS_GENERATED_BY_DEFAULT = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|go\.sum|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock)$|\.snap$|__snapshots__\/|\.(gen|generated)\.[cm]?[jt]sx?$/;
@@ -14857,8 +14929,8 @@ function helpText() {
   return ["usage: reviewkit <command> [args]", ...rows.map(([u, s]) => `  ${u.padEnd(width)}${s}`), "", "reviewkit help <command> shows its options"].join("\n");
 }
 function parseCommand(command, argv) {
-  const { values, positionals } = parseArgs({ args: argv, options: command.options ?? {}, allowPositionals: true, strict: true });
-  return { values, positionals };
+  const { values: values2, positionals } = parseArgs({ args: argv, options: command.options ?? {}, allowPositionals: true, strict: true });
+  return { values: values2, positionals };
 }
 async function run(argv) {
   const [major, minor] = process.versions.node.split(".").map(Number);
@@ -14890,16 +14962,17 @@ usage: reviewkit ${command.usage}`);
   const { main: main18 } = await command.load();
   await main18(args);
 }
-var flag, value, COMMANDS;
+var flag, value, values, COMMANDS;
 var init_cli = __esm({
   "scripts/review/cli.ts"() {
     flag = { type: "boolean" };
     value = { type: "string" };
+    values = { type: "string", multiple: true };
     COMMANDS = {
       run: {
-        usage: "run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--host claude|codex]",
+        usage: "run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--host claude|codex] [--exclude <glob>]\u2026",
         summary: "start a review run: build its workspace, estimate input",
-        options: { quick: flag, deep: flag, "since-last": flag, join: flag, replace: flag, host: value },
+        options: { quick: flag, deep: flag, "since-last": flag, join: flag, replace: flag, host: value, exclude: values },
         load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
       },
       review: {
