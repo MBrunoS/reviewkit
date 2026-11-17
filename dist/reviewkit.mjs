@@ -118,17 +118,18 @@ function ensureReviewDirExcluded(root) {
   mkdirSync(join(excludeFile, ".."), { recursive: true });
   appendFileSync(excludeFile, "\n# PR review workspaces (reviewkit)\n.review/\n");
 }
-var DEFAULT_CONFIG, CONFIG_PATH, PROJECT_NOTES_PATH, ORG_RULES_PATH, ORG_MISSES_PATH;
+var RUNNER_NAMES, DEFAULT_CONFIG, CONFIG_PATH, PROJECT_NOTES_PATH, ORG_RULES_PATH, ORG_MISSES_PATH;
 var init_config = __esm({
   "scripts/review/config.ts"() {
     "use strict";
+    RUNNER_NAMES = ["vitest", "jest", "node", "mocha", "bun"];
     DEFAULT_CONFIG = {
       paths: { test: [], generated: [], docs: [], config: [] },
       exclude: [],
       neverTrivial: [],
       trivialCheckbox: "- \\[x\\] \\*\\*Trivial change\\*\\*",
       signals: [],
-      revert: { vitestConfigs: [] }
+      revert: { runners: [] }
     };
     CONFIG_PATH = join(".reviewkit", "config.json");
     PROJECT_NOTES_PATH = join(".reviewkit", "project.md");
@@ -245,24 +246,6 @@ function excludePatterns(cfg, flags = []) {
 function isExcluded(path, patterns, cfg = DEFAULT_CONFIG) {
   return patterns.length > 0 && classifyPath(path, cfg) !== "generated" && patterns.some((pattern) => matchesPath(path, pattern));
 }
-function isVitestFile(path) {
-  return /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) && !/(^|\/)e2e\//.test(path);
-}
-function vitestConfigFor(path, exists, cfg = DEFAULT_CONFIG) {
-  const override = cfg.revert.vitestConfigs.find((v) => new RegExp(v.match).test(path));
-  if (override) return override.config;
-  const parts = path.split("/").slice(0, -1);
-  for (const names of [VITEST_CONFIG_NAMES, VITE_CONFIG_NAMES]) {
-    for (let i = parts.length; i >= 0; i--) {
-      const dir = parts.slice(0, i).join("/");
-      for (const n of names) {
-        const candidate = dir ? `${dir}/${n}` : n;
-        if (exists(candidate)) return candidate;
-      }
-    }
-  }
-  return null;
-}
 function mobilePlatformsRequired(paths, sourceDiff, cfg = DEFAULT_CONFIG) {
   const root = cfg.mobileRoot;
   if (!root) return "none";
@@ -296,7 +279,7 @@ function trivialClaimConflicts(paths, cfg = DEFAULT_CONFIG) {
   const never = cfg.neverTrivial.map((x) => new RegExp(x));
   return paths.filter((p) => never.some((re) => re.test(p)));
 }
-var TEST_PATTERNS, GENERATED_PATTERNS, DOCS_PATTERNS, CONFIG_PATTERNS, compiled, VITEST_CONFIG_NAMES, VITE_CONFIG_NAMES;
+var TEST_PATTERNS, GENERATED_PATTERNS, DOCS_PATTERNS, CONFIG_PATTERNS, compiled;
 var init_paths = __esm({
   "scripts/review/paths.ts"() {
     "use strict";
@@ -336,8 +319,6 @@ var init_paths = __esm({
       /(^|\/)(go\.mod|Cargo\.toml|pyproject\.toml|requirements[^/]*\.txt|Gemfile|composer\.json)$/
     ];
     compiled = /* @__PURE__ */ new WeakMap();
-    VITEST_CONFIG_NAMES = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs", "vitest.config.cts", "vitest.config.cjs"];
-    VITE_CONFIG_NAMES = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"];
   }
 });
 
@@ -8424,7 +8405,7 @@ function parseFinding(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new Error("expected one finding object");
   }
-  const { category, risk, path, startLine, endLine, quote, rule, evidence, ...extra2 } = input;
+  const { category, risk, path, startLine, endLine, quote: quote2, rule, evidence, ...extra2 } = input;
   if (Object.keys(extra2).length) throw new Error(`unknown finding field: ${Object.keys(extra2)[0]}`);
   if (!CATEGORIES.includes(category)) throw new Error(`category must be one of ${CATEGORIES.join(", ")}`);
   if (!RISKS.includes(risk)) throw new Error("risk must be H, M or L");
@@ -8434,14 +8415,14 @@ function parseFinding(input) {
   if (typeof startLine !== "number" || typeof endLine !== "number" || !Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
     throw new Error("line range must be positive integers with startLine <= endLine");
   }
-  if (typeof quote !== "string" || !quote.trim() || typeof rule !== "string" || !rule.trim() || typeof evidence !== "string" || !evidence.trim()) {
+  if (typeof quote2 !== "string" || !quote2.trim() || typeof rule !== "string" || !rule.trim() || typeof evidence !== "string" || !evidence.trim()) {
     throw new Error("quote, rule and evidence must be non-empty strings");
   }
   if (rule === SCOPE_RULE) throw new Error(`${SCOPE_RULE} is recorded automatically from the run's expected paths`);
-  for (const [field, text2] of Object.entries({ path, quote, rule, evidence })) {
+  for (const [field, text2] of Object.entries({ path, quote: quote2, rule, evidence })) {
     if (text2 !== toUSVString(text2)) throw new Error(`${field} must contain well-formed Unicode`);
   }
-  return { category, risk, path, startLine, endLine, quote, rule, evidence };
+  return { category, risk, path, startLine, endLine, quote: quote2, rule, evidence };
 }
 function findingsOf(db, run2) {
   return db.prepare(
@@ -12701,7 +12682,7 @@ function requireHumanConfirmation(ws, prose = readProse(ws)) {
 function checkCitations(root, head, findings) {
   const files = /* @__PURE__ */ new Map();
   const citations = /* @__PURE__ */ new Map();
-  for (const { findingId, path, startLine, endLine, quote } of findings) {
+  for (const { findingId, path, startLine, endLine, quote: quote2 } of findings) {
     const location2 = `${path}:${startLine}-${endLine}`;
     if (!files.has(path)) {
       try {
@@ -12713,7 +12694,7 @@ function checkCitations(root, head, findings) {
     }
     const lines = files.get(path);
     const code = lines.slice(startLine - 1, endLine).join("\n");
-    if (endLine > lines.length || !excerpt(code).includes(excerpt(quote))) {
+    if (endLine > lines.length || !excerpt(code).includes(excerpt(quote2))) {
       throw new Error(`${location2}: quote does not occur in the cited range at ${head}`);
     }
     citations.set(findingId, code);
@@ -14265,13 +14246,440 @@ var init_stage = __esm({
   }
 });
 
+// scripts/review/runners.ts
+import { posix as posix2 } from "node:path";
+function isRunnableTest(path, runner, text2 = "") {
+  if (E2E.test(path) || !JS_FILE.test(path)) return false;
+  if (SPEC_NAME.test(path)) return true;
+  if (runner === "jest" && /(^|\/)__tests__\//.test(path)) return true;
+  if (runner === "node" && NODE_TEST_NAME.test(path)) return true;
+  if (runner === "node" || runner === "mocha" || runner === "command") return CALLS_TESTS.test(text2);
+  return false;
+}
+function runnerInScript(script) {
+  const hits = [];
+  const find = (runner, re) => {
+    const m = re.exec(script);
+    if (m) hits.push({ at: m.index, runner });
+  };
+  find("vitest", /\bvitest\b/);
+  find("jest", /\bjest\b/);
+  find("mocha", /\bmocha\b/);
+  find("bun", /\bbun\s+test\b/);
+  find("node", /\bnode\b[^&|;]*\s--test\b/);
+  const first = hits.sort((a, b) => a.at - b.at)[0];
+  if (!first) return void 0;
+  return first.runner === "node" ? { runner: "node", nodeFlags: nodeFlags(script) } : { runner: first.runner };
+}
+function nodeFlags(script) {
+  const m = /\bnode\b([^&|;]*?)\s--test\b/.exec(script);
+  if (!m) return [];
+  const words = m[1].trim().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (/^(--import|--require|-r|--loader|--experimental-loader)$/.test(w) && words[i + 1]) out.push(w, words[++i]);
+    else if (/^(--import|--require|--loader|--experimental-loader|--env-file)=/.test(w) || /^--experimental-[\w-]+$/.test(w) || /^--no-warnings/.test(w)) out.push(w);
+  }
+  return out.map((w) => w.replace(/^(['"])(.*)\1$/, "$2"));
+}
+function packageJson(repo, dir) {
+  const text2 = repo.read(dir ? `${dir}/package.json` : "package.json");
+  if (text2 === void 0) return void 0;
+  try {
+    return JSON.parse(text2);
+  } catch {
+    return void 0;
+  }
+}
+function byDir(repo) {
+  let m = indexes.get(repo);
+  if (!m) {
+    m = /* @__PURE__ */ new Map();
+    for (const f of repo.files) {
+      const i = f.lastIndexOf("/");
+      const dir = i < 0 ? "" : f.slice(0, i);
+      m.set(dir, [...m.get(dir) ?? [], f.slice(i + 1)]);
+    }
+    indexes.set(repo, m);
+  }
+  return m;
+}
+function detectRunner(path, repo, cfg = DEFAULT_CONFIG) {
+  const found = detect(path, repo, cfg);
+  if (found.runner !== "jest") return found;
+  const script = ancestors(path).map((d) => packageJson(repo, d)?.scripts?.test).find((x) => typeof x === "string") ?? "";
+  return /--experimental-vm-modules\b/.test(script) ? { ...found, nodeOptions: ["--experimental-vm-modules"] } : found;
+}
+function detect(path, repo, cfg) {
+  const dirs = ancestors(path);
+  const exists = (p) => (byDir(repo).get(posix2.dirname(p) === "." ? "" : posix2.dirname(p)) ?? []).includes(posix2.basename(p));
+  const nearestPackage = (from = path) => ancestors(from).find((d) => exists(inDir(d, "package.json"))) ?? "";
+  const configDir2 = (config) => posix2.dirname(config) === "." ? "" : posix2.dirname(config);
+  const entry = cfg.revert.runners.find((r) => new RegExp(r.match).test(path));
+  if (entry) {
+    const why = `revert.runners entry ${JSON.stringify(entry.match)}`;
+    if (entry.command) return { runner: "command", command: entry.command, cwd: "", why };
+    if (!isRunnerName(entry.runner)) return { runner: null, reason: `${why} names no runner or command` };
+    const runner = entry.runner;
+    if (entry.config) return { runner, config: entry.config, cwd: configDir2(entry.config), why };
+    return { ...defaults(runner), why };
+  }
+  function defaults(runner) {
+    if (runner === "vitest") {
+      const config = vitestConfigFor(path, exists);
+      return config ? { runner, config, cwd: configDir2(config) } : { runner, cwd: nearestPackage() };
+    }
+    const cwd = nearestPackage();
+    if (runner === "node") return { runner, cwd, nodeFlags: nodeFlags(packageJson(repo, cwd)?.scripts?.test ?? "") };
+    return { runner, cwd };
+  }
+  const text2 = repo.read(path) ?? "";
+  for (const { runner, re } of IMPORTS) if (re.test(text2)) return { ...defaults(runner), why: `it imports ${runner}:test` };
+  for (const dir of dirs) {
+    const names = byDir(repo).get(dir) ?? [];
+    for (const { runner, re } of CONFIGS) {
+      const name = names.find((n) => re.test(n));
+      if (!name) continue;
+      if (runner === "vitest") return { ...defaults("vitest"), why: `nearest runner config is ${inDir(dir, name)}` };
+      return { runner, config: inDir(dir, name), cwd: dir, why: `nearest runner config is ${inDir(dir, name)}` };
+    }
+    const pkg = names.includes("package.json") ? packageJson(repo, dir) : void 0;
+    if (pkg?.jest) return { runner: "jest", cwd: dir, why: `${inDir(dir, "package.json")} has a jest config` };
+    if (pkg?.mocha) return { runner: "mocha", cwd: dir, why: `${inDir(dir, "package.json")} has a mocha config` };
+  }
+  for (const dir of dirs) {
+    const script = packageJson(repo, dir)?.scripts?.test;
+    const hit = typeof script === "string" ? runnerInScript(script) : void 0;
+    if (hit) {
+      const why = `${inDir(dir, "package.json")} test script runs ${RUNNER_LABEL[hit.runner]}`;
+      if (hit.runner === "vitest") return { ...defaults("vitest"), why };
+      return { runner: hit.runner, cwd: dir, ...hit.nodeFlags ? { nodeFlags: hit.nodeFlags } : {}, why };
+    }
+  }
+  for (const dir of dirs) {
+    const pkg = packageJson(repo, dir);
+    const dep = pkg && RUNNER_DEPS.find(({ dep: dep2 }) => dep2 in depsOf(pkg));
+    if (dep) return { ...defaults(dep.runner), why: `${inDir(dir, "package.json")} depends on ${dep.dep}` };
+  }
+  const used = /* @__PURE__ */ new Set();
+  for (const f of repo.files) {
+    if (!/(^|\/)package\.json$/.test(f) || f.includes("node_modules/")) continue;
+    const pkg = packageJson(repo, configDir2(f));
+    for (const { runner, dep } of RUNNER_DEPS) if (pkg && dep in depsOf(pkg)) used.add(runner);
+  }
+  if (used.size === 1) {
+    const [runner] = used;
+    return { ...defaults(runner), why: `the repository depends only on ${runner}` };
+  }
+  return {
+    runner: null,
+    reason: used.size ? `no runner config, test script or dependency near it says which of ${[...used].join(", ")} runs it (add a revert.runners entry)` : "no runner config, test script or dependency says which runner runs it (add a revert.runners entry)"
+  };
+}
+function vitestConfigFor(path, exists) {
+  const names = (re) => ["ts", "mts", "cts", "js", "mjs", "cjs"].map((ext) => `${re === VITEST_CONFIG ? "vitest" : "vite"}.config.${ext}`);
+  for (const re of [VITEST_CONFIG, VITE_CONFIG]) {
+    for (const dir of ancestors(path)) {
+      for (const n of names(re)) if (exists(inDir(dir, n))) return inDir(dir, n);
+    }
+  }
+  return null;
+}
+function groupKey(a) {
+  return JSON.stringify([a.runner, a.config ?? "", a.cwd, a.command ?? "", a.nodeFlags ?? [], a.nodeOptions ?? []]);
+}
+function invocation(g, ctx) {
+  const abs = (p) => posix2.join(ctx.wt, p);
+  const cwd = abs(g.cwd);
+  const files = g.files.map(abs);
+  const out = (ext) => abs(`.review-${ctx.slug}.${ext}`);
+  const withExec = (bin, args) => {
+    const [cmd, pre] = ctx.exec(bin);
+    return { cmd, args: [...pre, ...args] };
+  };
+  switch (g.runner) {
+    case "vitest": {
+      const dir = g.config ? abs(posix2.dirname(g.config)) : cwd;
+      const wrapper = posix2.join(dir, `.review-wrapper-${ctx.slug}.mts`);
+      const report = out("json");
+      const setup2 = {
+        [wrapper]: g.config ? `import { mergeConfig } from 'vitest/config'
+import base from './${posix2.basename(g.config)}'
+export default mergeConfig(base, { test: { includeTaskLocation: true } })
+` : `import { defineConfig } from 'vitest/config'
+export default defineConfig({ test: { includeTaskLocation: true } })
+`
+      };
+      return { ...withExec("vitest", ["run", "--config", wrapper, "--reporter=json", `--outputFile=${report}`, ...files]), cwd: dir, report, format: "jest-json", setup: setup2 };
+    }
+    case "jest": {
+      const report = out("json");
+      const config = g.config ? ["--config", abs(g.config)] : [];
+      return {
+        ...withExec("jest", ["--ci", "--no-watchman", "--json", "--testLocationInResults", `--outputFile=${report}`, ...config, "--runTestsByPath", ...files]),
+        cwd,
+        report,
+        format: "jest-json",
+        setup: {},
+        ...g.nodeOptions?.length ? { nodeOptions: g.nodeOptions } : {}
+      };
+    }
+    case "node": {
+      const report = out("jsonl");
+      const reporter = abs(".review-node-reporter.mjs");
+      return {
+        cmd: "node",
+        args: [...g.nodeFlags ?? [], "--test", `--test-reporter=${reporter}`, `--test-reporter-destination=${report}`, ...files],
+        cwd,
+        report,
+        format: "node-events",
+        setup: { [reporter]: NODE_REPORTER }
+      };
+    }
+    case "mocha": {
+      const report = out("xml");
+      const config = g.config ? ["--config", abs(g.config)] : [];
+      return { ...withExec("mocha", [...config, "--reporter", "xunit", "--reporter-option", `output=${report}`, ...files]), cwd, report, format: "junit", setup: {} };
+    }
+    case "bun": {
+      const report = out("xml");
+      return { cmd: "bun", args: ["test", "--reporter=junit", `--reporter-outfile=${report}`, ...files], cwd, report, format: "junit", setup: {} };
+    }
+    case "command": {
+      const report = out("xml");
+      const command = (g.command ?? "").replaceAll("{files}", files.map(quote).join(" ")).replaceAll("{report}", quote(report));
+      return { cmd: command, args: [], cwd, shell: true, report, format: "junit", setup: {} };
+    }
+  }
+}
+function relPath(p, ctx) {
+  const full = posix2.isAbsolute(p) ? p : posix2.join(ctx.cwd, p);
+  for (const root of ctx.roots) if (full.startsWith(`${root}/`)) return full.slice(root.length + 1);
+  return p;
+}
+function parseReport(format, text2, ctx) {
+  if (format === "jest-json") return parseJestJson(text2, ctx);
+  if (format === "node-events") return parseNodeEvents(text2, ctx);
+  return parseJunit(text2, ctx);
+}
+function parseJestJson(text2, ctx) {
+  const json = JSON.parse(text2);
+  return (json.testResults ?? []).map((tr) => {
+    const file = relPath(String(tr.name), ctx);
+    const cases = (tr.assertionResults ?? []).map((a) => ({
+      file,
+      name: a.fullName ?? a.title,
+      title: a.title,
+      status: a.status === "disabled" ? "skipped" : a.status,
+      line: a.location?.line ?? void 0,
+      failure: clip(a.failureMessages?.join("\n"))
+    }));
+    const message = String(tr.message ?? tr.failureMessage ?? "").replace(ANSI, "").replace(/^\s*● Test suite failed to run\s*/, "").trim();
+    return { file, cases, loadError: cases.length === 0 && tr.status === "failed" ? clip(message || "the file failed to load") : void 0 };
+  });
+}
+function parseNodeEvents(text2, ctx) {
+  const pending = /* @__PURE__ */ new Map();
+  const stderr = /* @__PURE__ */ new Map();
+  const loadErrors = /* @__PURE__ */ new Map();
+  for (const line of text2.split("\n")) {
+    if (!line.trim()) continue;
+    const e = JSON.parse(line);
+    if (!e.file) continue;
+    const file = relPath(String(e.file), ctx);
+    if (e.event === "stderr") {
+      const lines = stderr.get(file) ?? [];
+      if (lines.length < 200) stderr.set(file, [...lines, String(e.message)]);
+      continue;
+    }
+    if (e.nesting === 0 && (e.name === e.file || relPath(String(e.name), ctx) === file)) {
+      if (e.event === "fail") loadErrors.set(file, e.error ?? "the file failed to load");
+      continue;
+    }
+    const stack = pending.get(file) ?? [];
+    pending.set(file, stack);
+    let i = stack.length;
+    while (i > 0 && stack[i - 1].nesting > e.nesting) i--;
+    const children = stack.splice(i);
+    if (children.length || e.suite) {
+      stack.push({ nesting: e.nesting, cases: children.flatMap((c) => c.cases).map((c) => ({ ...c, name: `${e.name} > ${c.name}` })) });
+      continue;
+    }
+    const status2 = e.todo ? "todo" : e.skip ? "skipped" : e.event === "pass" ? "passed" : "failed";
+    stack.push({ nesting: e.nesting, cases: [{ file, name: e.name, title: e.name, status: status2, line: e.line, failure: status2 === "failed" ? clip(e.error) : void 0 }] });
+  }
+  const files = [.../* @__PURE__ */ new Set([...pending.keys(), ...loadErrors.keys()])];
+  return files.map((file) => {
+    const cases = (pending.get(file) ?? []).flatMap((c) => c.cases);
+    const why = loadErrors.get(file);
+    if (!why || cases.length) return { file, cases };
+    const out = (stderr.get(file) ?? []).join("").split("\n");
+    return { file, cases, loadError: clip(out.find((l) => /^\w*(Error|Exception)\b/.test(l.trim()))?.trim() ?? why) };
+  });
+}
+function parseXml(xml) {
+  const root = { name: "#document", attrs: {}, children: [], text: "" };
+  const stack = [root];
+  let i = 0;
+  while (i < xml.length) {
+    const lt = xml.indexOf("<", i);
+    if (lt < 0) break;
+    if (lt > i) stack[stack.length - 1].text += decode(xml.slice(i, lt));
+    if (xml.startsWith("<!--", lt)) i = end(xml.indexOf("-->", lt), 3);
+    else if (xml.startsWith("<![CDATA[", lt)) {
+      const close = xml.indexOf("]]>", lt);
+      stack[stack.length - 1].text += xml.slice(lt + 9, close < 0 ? xml.length : close);
+      i = end(close, 3);
+    } else if (xml.startsWith("<?", lt)) i = end(xml.indexOf("?>", lt), 2);
+    else if (xml.startsWith("<!", lt)) i = end(xml.indexOf(">", lt), 1);
+    else if (xml.startsWith("</", lt)) {
+      const gt = xml.indexOf(">", lt);
+      const name = xml.slice(lt + 2, gt).trim();
+      const at = stack.map((n) => n.name).lastIndexOf(name);
+      if (at > 0) stack.length = at;
+      i = end(gt, 1);
+    } else {
+      const tag = /^<([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/.exec(xml.slice(lt));
+      if (!tag) throw new Error(`malformed XML at offset ${lt}`);
+      const node = { name: tag[1], attrs: {}, children: [], text: "" };
+      for (const a of tag[2].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) node.attrs[a[1]] = decode(a[2] ?? a[3]);
+      stack[stack.length - 1].children.push(node);
+      if (!tag[3]) stack.push(node);
+      i = lt + tag[0].length;
+    }
+  }
+  return root.children.find((n) => n.name !== "#text") ?? root;
+  function end(at, len) {
+    return at < 0 ? xml.length : at + len;
+  }
+}
+function locateTitle(source, candidates, occurrence = 0) {
+  const lines = source.split("\n");
+  const tries = [];
+  for (const c of candidates) {
+    const words = c.trim().split(/\s+/);
+    for (let i = 0; i < words.length; i++) tries.push(words.slice(i).join(" "));
+  }
+  for (const t of [...new Set(tries)].filter((t2) => t2.length >= 2)) {
+    const quoted = ["'", '"', "`"].map((q) => `${q}${t}${q}`);
+    const hits = lines.flatMap((l, n) => quoted.some((q) => l.includes(q)) ? [n + 1] : []);
+    if (hits.length) return { line: hits[Math.min(occurrence, hits.length - 1)], title: t };
+  }
+  return void 0;
+}
+function parseJunit(text2, ctx) {
+  const results = new Map(ctx.files.map((f) => [f, []]));
+  const seen = /* @__PURE__ */ new Map();
+  const walk2 = (node, file) => {
+    const here = node.attrs.file ?? node.attrs.filepath ?? file;
+    if (node.name !== "testcase") {
+      for (const c of node.children) walk2(c, here);
+      return;
+    }
+    const name = node.attrs.name ?? "";
+    const classname = node.attrs.classname ?? "";
+    const failed = node.children.find((c) => c.name === "failure" || c.name === "error");
+    const skipped = node.children.some((c) => c.name === "skipped");
+    const candidates = [name, classname && name.startsWith(`${classname} `) ? name.slice(classname.length + 1) : "", classname].filter(Boolean);
+    const fromAttr = here ? relPath(here, ctx) : void 0;
+    const caseFile = (fromAttr && (results.has(fromAttr) ? fromAttr : ctx.files.find((f) => f.endsWith(`/${fromAttr}`)) ?? fromAttr)) ?? (ctx.files.length === 1 ? ctx.files[0] : ctx.files.find((f) => locateTitle(ctx.source(f) ?? "", [name]) !== void 0)) ?? ctx.files[0];
+    const fullName = classname && !name.includes(classname) ? `${classname} ${name}` : name;
+    const key = `${caseFile}\0${name}`;
+    const n = seen.get(key) ?? 0;
+    seen.set(key, n + 1);
+    const attrLine = Number(node.attrs.line);
+    const found = locateTitle(ctx.source(caseFile) ?? "", candidates, n);
+    results.set(caseFile, [
+      ...results.get(caseFile) ?? [],
+      {
+        file: caseFile,
+        name: fullName,
+        title: found?.title ?? name,
+        status: failed ? "failed" : skipped ? "skipped" : "passed",
+        line: Number.isFinite(attrLine) && attrLine > 0 ? attrLine : found?.line,
+        failure: failed ? clip((failed.attrs.message || failed.text).trim() || failed.text.trim()) : void 0
+      }
+    ]);
+  };
+  walk2(parseXml(text2));
+  return [...results].filter(([, cases]) => cases.length).map(([file, cases]) => ({ file, cases }));
+}
+var RUNNER_LABEL, SPEC_NAME, JS_FILE, E2E, NODE_TEST_NAME, CALLS_TESTS, CONFIGS, IMPORTS, depsOf, RUNNER_DEPS, ancestors, inDir, indexes, VITEST_CONFIG, VITE_CONFIG, NODE_REPORTER, quote, ANSI, clip, decode, isRunnerName;
+var init_runners = __esm({
+  "scripts/review/runners.ts"() {
+    "use strict";
+    init_config();
+    RUNNER_LABEL = {
+      vitest: "vitest",
+      jest: "jest",
+      node: "node:test",
+      mocha: "mocha",
+      bun: "bun test",
+      command: "JUnit command"
+    };
+    SPEC_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/;
+    JS_FILE = /\.[cm]?[jt]sx?$/;
+    E2E = /(^|\/)e2e\//;
+    NODE_TEST_NAME = /(^|\/)(test|test-[^/]+|[^/]+[-_]test)\.[cm]?[jt]s$/;
+    CALLS_TESTS = /^\s*(describe|it|test|suite)(\.\w+)?\s*\(/m;
+    CONFIGS = [
+      { runner: "vitest", re: /^vitest(\.[\w-]+)?\.(config|workspace)\.[cm]?[jt]s$/ },
+      { runner: "vitest", re: /^vite(\.[\w-]+)?\.config\.[cm]?[jt]s$/ },
+      { runner: "jest", re: /^jest(\.[\w-]+)?\.config\.([cm]?[jt]s|json)$/ },
+      { runner: "mocha", re: /^\.mocharc\.(js|cjs|mjs|json|jsonc|ya?ml)$/ }
+    ];
+    IMPORTS = [
+      { runner: "node", re: /(from\s+|require\(\s*|import\(\s*)['"]node:test['"]/ },
+      { runner: "bun", re: /(from\s+|require\(\s*|import\(\s*)['"]bun:test['"]/ }
+    ];
+    depsOf = (pkg) => ({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies });
+    RUNNER_DEPS = [
+      { runner: "vitest", dep: "vitest" },
+      { runner: "jest", dep: "jest" },
+      { runner: "mocha", dep: "mocha" }
+    ];
+    ancestors = (path) => {
+      const parts = path.split("/").slice(0, -1);
+      return Array.from({ length: parts.length + 1 }, (_, i) => parts.slice(0, parts.length - i).join("/"));
+    };
+    inDir = (dir, name) => dir ? `${dir}/${name}` : name;
+    indexes = /* @__PURE__ */ new WeakMap();
+    VITEST_CONFIG = /^vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/;
+    VITE_CONFIG = /^vite(\.[\w-]+)?\.config\.[cm]?[jt]s$/;
+    NODE_REPORTER = `export default async function* reviewkitReporter(source) {
+  for await (const { type, data } of source) {
+    if (type === 'test:pass' || type === 'test:fail') {
+      const error = data.details?.error
+      yield JSON.stringify({
+        event: type === 'test:pass' ? 'pass' : 'fail', file: data.file, line: data.line, name: data.name, nesting: data.nesting,
+        suite: data.details?.type === 'suite', skip: Boolean(data.skip), todo: Boolean(data.todo),
+        error: error ? String(error.cause?.message ?? error.message ?? error) : undefined,
+      }) + '\\n'
+    } else if (type === 'test:stderr' && data.file) {
+      yield JSON.stringify({ event: 'stderr', file: data.file, message: String(data.message) }) + '\\n'
+    }
+  }
+}
+`;
+    quote = (s) => /^[\w./@:=+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+    ANSI = /\u001b\[[0-9;]*m/g;
+    clip = (s) => s === void 0 ? void 0 : s.replace(ANSI, "").slice(0, 600);
+    decode = (s) => s.replace(
+      /&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi,
+      (_, e) => e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[e.toLowerCase()]
+    );
+    isRunnerName = (x) => typeof x === "string" && RUNNER_NAMES.includes(x);
+  }
+});
+
 // scripts/review/revert-check.ts
 var revert_check_exports = {};
 __export(revert_check_exports, {
   main: () => main15
 });
 import { execFileSync as execFileSync10, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync15, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync17, readlinkSync, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync15, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync17, readlinkSync, realpathSync as realpathSync5, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join18 } from "node:path";
 function main15({ positionals, values: values2 }) {
@@ -14318,14 +14726,36 @@ function main15({ positionals, values: values2 }) {
   mkdirSync6(outDir, { recursive: true });
   const changed = git2(["diff", "--no-renames", "--name-only", base, head]).split("\n").filter(Boolean);
   const sourcePaths = changed.filter((p) => classifyPath(p, cfg) === "source");
-  const headFiles = new Set(git2(["ls-tree", "-r", "--name-only", head]).split("\n"));
-  const vitestInRepo = usesVitest();
+  const headFiles = git2(["ls-tree", "-r", "--name-only", head]).split("\n").filter(Boolean);
+  const headText = /* @__PURE__ */ new Map();
+  const readAtHead = (p) => {
+    if (!headText.has(p)) {
+      const r = spawnSync4("git", ["show", `${head}:${p}`], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      headText.set(p, r.status === 0 ? r.stdout : void 0);
+    }
+    return headText.get(p);
+  };
+  const repo = { files: headFiles, read: readAtHead };
   const isTestFile = (p) => classifyPath(p, cfg) === "test" && existsAt(head, p);
-  const testFiles = changed.filter((p) => isTestFile(p) && isVitestFile(p) && runnerFor(p) === "vitest");
-  const otherTests = changed.filter(
-    (p) => isTestFile(p) && !testFiles.includes(p) && /(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p) && !/(^|\/)e2e\//.test(p)
-  );
-  const runnable = testFiles;
+  const assigned = /* @__PURE__ */ new Map();
+  const notChecked = [];
+  for (const p of changed) {
+    if (!isTestFile(p) || /(^|\/)e2e\//.test(p)) continue;
+    if (!/\.[cm]?[jt]sx?$/.test(p)) {
+      if (/(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p)) notChecked.push({ file: p, reason: "not JS/TS: no adapter runs it" });
+      continue;
+    }
+    const a = detectRunner(p, repo, cfg);
+    if (a.runner === null) {
+      if (isRunnableTest(p, "command", readAtHead(p))) notChecked.push({ file: p, reason: a.reason });
+      continue;
+    }
+    if (isRunnableTest(p, a.runner, readAtHead(p))) assigned.set(p, a);
+  }
+  const runnable = [...assigned.keys()];
+  if (cfg.revert.vitestConfigs !== void 0) {
+    console.warn('reviewkit revert-check: revert.vitestConfigs is ignored: it is now revert.runners ({ "match", "runner": "vitest", "config" })');
+  }
   const e2eTests = changed.filter((p) => /(^|\/)e2e\//.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p));
   const schemaChanged = changed.some((p) => /schema|migrations?\//i.test(p) && classifyPath(p, cfg) !== "test");
   function existsAt(rev, path) {
@@ -14339,20 +14769,6 @@ function main15({ positionals, values: values2 }) {
     }
     throw new Error("cannot tell the default branch: pass --base <rev>");
   }
-  function usesVitest() {
-    if ([...headFiles].some((f) => /(^|\/)vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/.test(f) || /(^|\/)vitest\.workspace\.[cm]?[jt]s$/.test(f))) return true;
-    return [...headFiles].filter((f) => /(^|\/)package\.json$/.test(f) && !f.includes("node_modules/")).some((f) => /"vitest"\s*:/.test(git2(["show", `${head}:${f}`])));
-  }
-  function runnerFor(path) {
-    const parts = path.split("/").slice(0, -1);
-    for (let i = parts.length; i >= 0; i--) {
-      const dir = parts.slice(0, i).join("/");
-      const inDir = (re) => [...headFiles].some((f) => f.startsWith(dir ? `${dir}/` : "") && !f.slice(dir ? dir.length + 1 : 0).includes("/") && re.test(f));
-      if (inDir(/(^|\/)(vitest|vite)(\.[\w-]+)?\.config\.[cm]?[jt]s$/)) return "vitest";
-      if (inDir(/(^|\/)jest\.config\.[cm]?[jt]s(on)?$/)) return "other";
-    }
-    return vitestInRepo ? "vitest" : "other";
-  }
   function installCommand() {
     if (existsAt(head, "pnpm-lock.yaml")) return ["pnpm", ["install", "--frozen-lockfile", "--prefer-offline"]];
     if (existsAt(head, "bun.lockb") || existsAt(head, "bun.lock")) return ["bun", ["install", "--frozen-lockfile"]];
@@ -14361,10 +14777,10 @@ function main15({ positionals, values: values2 }) {
     return ["npm", ["install", "--no-audit", "--no-fund"]];
   }
   const [installCmd, installArgs] = installCommand();
-  const execVitest = installCmd === "npm" ? ["npx", ["--no-install", "vitest"]] : installCmd === "bun" ? ["bunx", ["vitest"]] : [installCmd, ["exec", "vitest"]];
+  const exec = (bin) => installCmd === "npm" ? ["npx", ["--no-install", bin]] : installCmd === "bun" ? ["bunx", [bin]] : [installCmd, ["exec", bin]];
   if (sourcePaths.length === 0 || runnable.length === 0) {
-    const why = sourcePaths.length === 0 ? "the PR changes no source files" : testFiles.length === 0 && otherTests.length ? `its changed tests aren't vitest (${otherTests.slice(0, 3).join(", ")}${otherTests.length > 3 ? ", \u2026" : ""})${vitestInRepo ? "" : " and the repo does not use vitest"}; the revert check only runs vitest` : "the PR changes no vitest files the review can run";
-    const report2 = { base, head, applicable: false, reason: why, e2eTests, otherTests, cases: [] };
+    const why = sourcePaths.length === 0 ? "the PR changes no source files" : notChecked.length ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join("; ")}${notChecked.length > 3 ? "; \u2026" : ""})` : "the PR changes no test files the review can run";
+    const report2 = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] };
     writeFileSync5(join18(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
     writeFileSync5(join18(outDir, "revert-check.md"), `# Revert check
 
@@ -14453,55 +14869,52 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
     return Object.fromEntries(paths.map((p) => [p, ids[p]]));
   }
   const passInputs = [.../* @__PURE__ */ new Set([...runnable, ...sourcePaths])].sort();
-  let vitestExit = 0;
-  function runVitest(label) {
-    vitestExit = 0;
-    const results = [];
-    const groups = /* @__PURE__ */ new Map();
-    for (const f of runnable) {
-      const config = vitestConfigFor(f, (p) => existsSync15(join18(wt, p)), cfg) ?? "";
-      groups.set(config, [...groups.get(config) ?? [], f]);
-    }
-    for (const [config, files] of groups) {
-      const slug = (config || "default").replace(/[^\w.-]+/g, "_");
-      const dir = config ? join18(wt, config, "..") : wt;
-      const wrapper = join18(dir, `.review-wrapper-${slug}.mts`);
-      writeFileSync5(
-        wrapper,
-        config ? `import { mergeConfig } from 'vitest/config'
-import base from './${config.split("/").pop()}'
-export default mergeConfig(base, { test: { includeTaskLocation: true } })
-` : `import { defineConfig } from 'vitest/config'
-export default defineConfig({ test: { includeTaskLocation: true } })
-`
-      );
-      const out = join18(wt, `.review-${label}-${slug}.json`);
-      console.log(`\u2192 vitest (${label}): ${files.length} file(s), ${config || "vitest defaults"}`);
-      const ran = spawnSync4(execVitest[0], [...execVitest[1], "run", "--config", wrapper, "--reporter=json", `--outputFile=${out}`, ...files.map((f) => join18(wt, f))], {
-        cwd: dir,
-        env,
-        stdio: "ignore",
-        maxBuffer: 256 * 1024 * 1024
-      });
-      if (ran.status !== 0 && vitestExit === 0) vitestExit = ran.status ?? 1;
-      if (!existsSync15(out)) throw new Error(`vitest (${label}) produced no report \u2014 try --keep and run it by hand in ${wt}`);
-      const json = JSON.parse(readFileSync17(out, "utf8"));
-      for (const tr of json.testResults ?? []) {
-        const file = String(tr.name).slice(wt.length + 1);
-        const cases = (tr.assertionResults ?? []).map((a) => ({
-          file,
-          name: a.fullName ?? a.title,
-          title: a.title,
-          status: a.status,
-          line: a.location?.line,
-          failure: a.failureMessages?.join("\n").slice(0, 600)
-        }));
-        results.push({ file, cases, loadError: cases.length === 0 && tr.status === "failed" ? String(tr.message).slice(0, 600) : void 0 });
+  const groups = /* @__PURE__ */ new Map();
+  for (const [file, a] of assigned) {
+    const { why: _why, ...g } = a;
+    const key = groupKey(g);
+    groups.set(key, { ...g, files: [...groups.get(key)?.files ?? [], file] });
+  }
+  const runnersUsed = [...new Set([...groups.values()].map((g) => RUNNER_LABEL[g.runner]))];
+  let passExit = 0;
+  let runs = 0;
+  function runTests(label) {
+    passExit = 0;
+    return [...groups.values()].flatMap((g) => runGroup(g, label));
+  }
+  function runGroup(g, label) {
+    const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` });
+    for (const [path, text2] of Object.entries(inv.setup)) writeFileSync5(path, text2);
+    rmSync5(inv.report, { force: true });
+    const what = g.config ?? (g.runner === "command" ? g.command : `${RUNNER_LABEL[g.runner]} defaults`);
+    console.log(`\u2192 ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`);
+    const runEnv = inv.nodeOptions ? { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, ...inv.nodeOptions].filter(Boolean).join(" ") } : env;
+    const ran = spawnSync4(inv.cmd, inv.args, { cwd: inv.cwd, env: runEnv, shell: inv.shell, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    if (ran.status !== 0 && passExit === 0) passExit = ran.status ?? 1;
+    const output = `${ran.stderr ?? ""}
+${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
+    let results;
+    if (existsSync15(inv.report)) {
+      try {
+        results = parseReport(inv.format, readFileSync17(inv.report, "utf8"), {
+          roots: [.../* @__PURE__ */ new Set([wt, realpathSync5(wt)])],
+          cwd: inv.cwd,
+          files: g.files,
+          source: (f) => readAtHead(f)
+        });
+      } catch (e) {
+        console.log(`  could not read the ${RUNNER_LABEL[g.runner]} report: ${e.message}`);
       }
-      for (const f of files) {
-        if (!results.some((r) => r.file === f)) {
-          results.push({ file: f, cases: [], loadError: `not collected: ${config || "the default vitest config"} does not include this file (set revert.vitestConfigs in .reviewkit/config.json)` });
-        }
+    }
+    if (!results) {
+      if (g.files.length > 1) return g.files.flatMap((f) => runGroup({ ...g, files: [f] }, label));
+      const tail = output.split("\n").filter((l) => l.trim()).slice(-8).join("\n");
+      return [{ file: g.files[0], cases: [], loadError: `${RUNNER_LABEL[g.runner]} wrote no report (exit ${ran.status ?? "signal"}): ${tail}`.slice(0, 600) }];
+    }
+    results = results.filter((r) => g.files.includes(r.file));
+    for (const f of g.files) {
+      if (!results.some((r) => r.file === f)) {
+        results.push({ file: f, cases: [], loadError: `not collected: ${g.config ?? `the ${RUNNER_LABEL[g.runner]} defaults`} did not run this file (set revert.runners in .reviewkit/config.json)` });
       }
     }
     return results;
@@ -14515,24 +14928,26 @@ export default defineConfig({ test: { includeTaskLocation: true } })
   try {
     console.log(`worktree: ${wt}`);
     git2(["worktree", "add", "--detach", wt, head], root);
-    step(`${installCmd} install`, installCmd, installArgs);
+    if (existsAt(head, "package.json")) step(`${installCmd} install`, installCmd, installArgs);
+    else console.log("\u2192 no package.json at the root: nothing to install");
     const headInputs = captureInputs(passInputs);
     const headAt = (/* @__PURE__ */ new Date()).toISOString();
-    headRun = runVitest("head");
-    captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: vitestExit });
+    headRun = runTests("head");
+    captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: passExit });
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["checkout", base, "--", p], wt);
       else rmSync5(join18(wt, p), { force: true });
     }
     const revertedInputs = captureInputs(passInputs);
     const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
-    revertedRun = runVitest("reverted");
-    captured.push({ pass: "reverted", ranAt: revertedAt, inputs: revertedInputs, exitCode: vitestExit });
+    revertedRun = runTests("reverted");
+    captured.push({ pass: "reverted", ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit });
   } finally {
     if (!keep) {
       spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root });
     }
   }
+  const runnerOf = (file) => RUNNER_LABEL[assigned.get(file)?.runner ?? "command"];
   const rows = [];
   const headLoadErrors = [];
   for (const hf of headRun) {
@@ -14549,7 +14964,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
       const end = (sorted.slice(i + 1).find((n) => (n.line ?? 0) > start)?.line ?? Infinity) - 1;
       const ours = added === "all" || [...added].some((l) => l >= start && l <= end);
       if (!ours) return;
-      const push = (verdict, evidence) => rows.push({ file: c.file, name: c.name, isNew: added === "all" || !baseSource.includes(c.title), verdict, evidence });
+      const push = (verdict, evidence) => rows.push({ file: c.file, runner: runnerOf(c.file), name: c.name, isNew: added === "all" || !baseSource.includes(c.title), verdict, evidence });
       if (c.status === "failed") return push("broken-at-head", c.failure);
       if (c.status !== "passed") return push("not-run");
       if (rf?.loadError) return push("crashed", rf.loadError);
@@ -14568,7 +14983,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
     const unloaded = run2.filter((f) => f.loadError).length;
     return `${by("passed")} passed, ${by("failed")} failed, ${cases.length - by("passed") - by("failed")} skipped` + (unloaded ? `, ${unloaded} file(s) failed to load` : "");
   };
-  const passCommand = (pass) => `reviewkit revert-check: vitest on ${runnable.length} changed test file(s), ${pass}`;
+  const passCommand = (pass) => `reviewkit revert-check: ${runnersUsed.join(", ")} on ${runnable.length} changed test file(s), ${pass}`;
   const verdictLines = rows.map((r) => `${r.verdict}${r.verdict === "still-passes" ? r.isNew ? " (new)" : " (edited)" : ""}: ${r.file} \u203A ${r.name}`);
   const passes = captured.map(({ pass, ranAt, inputs, exitCode }) => ({
     pass,
@@ -14593,8 +15008,14 @@ export default defineConfig({ test: { includeTaskLocation: true } })
       "broken-at-head": count("broken-at-head"),
       "not-run": count("not-run")
     },
+    // Which runner ran each changed test file, and why that one.
+    files: runnable.map((file) => {
+      const a = assigned.get(file);
+      return { file, runner: RUNNER_LABEL[a.runner], ...a.config ? { config: a.config } : {}, ...a.command ? { command: a.command } : {}, why: a.why };
+    }),
     headLoadErrors,
     e2eTests,
+    notChecked,
     cases: rows,
     passes
   };
@@ -14603,9 +15024,9 @@ export default defineConfig({ test: { includeTaskLocation: true } })
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
 ${e2eTests.map((p) => `- \`${p}\``).join("\n")}
-` : "") + (otherTests.length ? `
-## Not revert-checked: not vitest (the revert check runs only vitest)
-${otherTests.map((p) => `- \`${p}\``).join("\n")}
+` : "") + (notChecked.length ? `
+## Not revert-checked: no adapter runs them
+${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join("\n")}
 ` : "");
   }
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
@@ -14615,6 +15036,9 @@ ${otherTests.map((p) => `- \`${p}\``).join("\n")}
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
+      `
+## Runners
+${report.files.map((f) => `- \`${f.file}\`: ${f.runner}${f.config ? ` (${f.config})` : ""}, because ${f.why}`).join("\n")}`,
       `
 | verdict | cases |
 |---|---|
@@ -14655,6 +15079,7 @@ var init_revert_check = __esm({
     init_runs();
     init_run_context();
     init_paths();
+    init_runners();
   }
 });
 
@@ -14664,7 +15089,7 @@ __export(purge_exports, {
   main: () => main16
 });
 import { execFileSync as execFileSync11, spawnSync as spawnSync5 } from "node:child_process";
-import { existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync18, realpathSync as realpathSync5, rmSync as rmSync6 } from "node:fs";
+import { existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync18, realpathSync as realpathSync6, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join19 } from "node:path";
 function main16({ values: values2 }) {
@@ -14675,7 +15100,7 @@ function main16({ values: values2 }) {
   const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
   const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
   const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf("/") + 1)));
-  const commonDir = realpathSync5(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"], root));
+  const commonDir = realpathSync6(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"], root));
   const tempEntries = (existsSync16(tmpdir3()) ? readdirSync3(tmpdir3()).filter(isOurs).map((n) => join19(tmpdir3(), n)) : []).filter((p) => {
     const owner = worktreeOwner(p);
     return owner === void 0 ? olderThan(p, 60 * 60 * 1e3) : owner === commonDir;
@@ -14815,14 +15240,38 @@ function validateShape(raw) {
   if (c.mobileRoot !== void 0 && typeof c.mobileRoot !== "string") errors.push("mobileRoot must be a string");
   if (c.revert !== void 0) {
     const r = c.revert;
-    if (r.vitestConfigs !== void 0) {
-      if (!Array.isArray(r.vitestConfigs)) errors.push("revert.vitestConfigs must be an array");
-      else
-        r.vitestConfigs.forEach((v, i) => {
-          regex(`revert.vitestConfigs[${i}].match`, v?.match);
-          if (typeof v?.config !== "string") errors.push(`revert.vitestConfigs[${i}].config must be a string`);
-        });
+    if (typeof r !== "object" || r === null || Array.isArray(r)) errors.push("revert must be an object");
+    else {
+      for (const k of Object.keys(r)) {
+        if (k === "vitestConfigs") errors.push('revert.vitestConfigs was replaced by revert.runners: write each entry as { "match", "runner": "vitest", "config" }');
+        else if (k !== "runners") errors.push(`revert.${k}: unknown field`);
+      }
+      if (r.runners !== void 0) {
+        if (!Array.isArray(r.runners)) errors.push("revert.runners must be an array");
+        else r.runners.forEach((v, i) => errors.push(...runnerEntryErrors(v, `revert.runners[${i}]`, regex)));
+      }
     }
+  }
+  return errors;
+}
+function runnerEntryErrors(v, where, regex) {
+  const errors = [];
+  if (typeof v !== "object" || v === null) return [`${where} must be an object`];
+  regex(`${where}.match`, v.match);
+  for (const k of Object.keys(v)) if (!["match", "runner", "config", "command", "format"].includes(k)) errors.push(`${where}.${k}: unknown field`);
+  if (v.runner === void 0 === (v.command === void 0)) errors.push(`${where} needs either runner (${RUNNER_NAMES.join(", ")}) or command`);
+  if (v.runner !== void 0 && !isRunnerName(v.runner)) errors.push(`${where}.runner must be one of ${RUNNER_NAMES.join(", ")}`);
+  if (v.config !== void 0) {
+    if (typeof v.config !== "string") errors.push(`${where}.config must be a string`);
+    else if (!["vitest", "jest", "mocha"].includes(v.runner)) errors.push(`${where}.config only goes with runner vitest, jest or mocha`);
+  }
+  if (v.command !== void 0) {
+    if (typeof v.command !== "string") errors.push(`${where}.command must be a string`);
+    else for (const p of ["{files}", "{report}"]) if (!v.command.includes(p)) errors.push(`${where}.command must contain ${p}`);
+  }
+  if (v.format !== void 0) {
+    if (v.format !== "junit") errors.push(`${where}.format must be "junit"`);
+    else if (v.command === void 0) errors.push(`${where}.format only goes with command`);
   }
   return errors;
 }
@@ -14852,7 +15301,10 @@ function inspect(files, cfg, raw) {
     for (const s of raw.signals ?? [])
       if (s.unlessFiles && !files.some((f) => new RegExp(s.unlessFiles).test(f))) warnings.push(`signal "${s.title}": unlessFiles ${JSON.stringify(s.unlessFiles)} matches no file, so its note always shows`);
     if (raw.mobileRoot && !files.some((f) => f.startsWith(raw.mobileRoot))) warnings.push(`mobileRoot "${raw.mobileRoot}" has no files`);
-    for (const v of raw.revert?.vitestConfigs ?? []) if (!files.includes(v.config)) warnings.push(`revert.vitestConfigs: ${v.config} does not exist`);
+    for (const v of raw.revert?.runners ?? []) {
+      if (v.config && !files.includes(v.config)) warnings.push(`revert.runners: ${v.config} does not exist`);
+      if (!files.some((f) => new RegExp(v.match).test(f))) warnings.push(`revert.runners pattern ${JSON.stringify(v.match)} matches no file`);
+    }
   }
   return { kinds, warnings };
 }
@@ -14905,6 +15357,7 @@ var init_check_config = __esm({
     init_depth();
     init_paths();
     init_review_rules();
+    init_runners();
     init_scope();
     isStringArray = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
     LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i;

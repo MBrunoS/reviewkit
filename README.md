@@ -36,7 +36,7 @@ Use `review init`, `review settings`, `review cost 123`, and `review clean` thro
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 
-**JavaScript and TypeScript only, for now.** The revert check runs vitest, and the defaults assume a Node project. In a repository in another language, a review still plans, explains and audits, but no test is proven by revert, so the report is weaker.
+**JavaScript and TypeScript only, for now.** The revert check runs JS/TS test runners (vitest, jest, node:test, mocha, bun test, or any that writes JUnit XML), and the defaults assume a Node project. In a repository in another language, a review still plans, explains and audits, but no test is proven by revert, so the report is weaker.
 
 ## Documentation
 

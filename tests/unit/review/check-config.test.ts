@@ -33,6 +33,28 @@ describe('validateShape', () => {
   it('rejects an unknown path kind', () => {
     expect(validateShape({ paths: { tests: [] } })).toEqual(['paths.tests: unknown kind (test, generated, docs, config)'])
   })
+
+  it('checks each revert.runners entry, and names the old vitestConfigs field', () => {
+    expect(validateShape({ revert: { runners: [{ match: '.', runner: 'vitest', config: 'vitest.config.ts' }, { match: '^api/', command: 'mocha {files} -O mochaFile={report}', format: 'junit' }] } })).toEqual([])
+    expect(validateShape({ revert: { vitestConfigs: [] } })).toEqual([expect.stringMatching(/^revert\.vitestConfigs was replaced by revert\.runners/)])
+    expect(validateShape({
+      revert: {
+        runners: [
+          { match: '(', runner: 'ava' },
+          { match: '.', runner: 'node', config: 'x.js' },
+          { match: '.', command: 'mocha {files}', format: 'xml' },
+          { match: '.' },
+        ],
+      },
+    })).toEqual([
+      expect.stringMatching(/^revert\.runners\[0\]\.match is not a valid regex/),
+      'revert.runners[0].runner must be one of vitest, jest, node, mocha, bun',
+      'revert.runners[1].config only goes with runner vitest, jest or mocha',
+      'revert.runners[2].command must contain {report}',
+      'revert.runners[2].format must be "junit"',
+      'revert.runners[3] needs either runner (vitest, jest, node, mocha, bun) or command',
+    ])
+  })
 })
 
 describe('inspect', () => {
@@ -62,5 +84,13 @@ describe('inspect', () => {
     const r = inspect(files, mergeConfig(raw), raw)
     expect(r.warnings).toContain('exclude pattern "vendor/**" matches no file in the repository')
     expect(r.warnings.join('\n')).not.toContain('"db/**"')
+  })
+
+  it('warns about a runner config that does not exist', () => {
+    const raw = { revert: { runners: [{ match: '^src/', runner: 'jest', config: 'jest.config.js' }, { match: '^lib/', runner: 'node' }] } }
+    expect(inspect(files, mergeConfig(raw as any), raw).warnings).toEqual(expect.arrayContaining([
+      'revert.runners: jest.config.js does not exist',
+      'revert.runners pattern "^lib/" matches no file',
+    ]))
   })
 })

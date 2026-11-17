@@ -43,9 +43,30 @@ export interface ReviewConfig {
   /** Mobile app root (e.g. `apps/mobile/`). Unset = no device-platform logic. */
   mobileRoot?: string
   revert: {
-    /** `{ match, config }`: run test files whose path matches with this vitest config, instead of the nearest one. */
-    vitestConfigs: { match: string; config: string }[]
+    /**
+     * Which runner runs a changed test file, instead of detecting it. The first
+     * entry whose `match` matches the path wins.
+     */
+    runners: RunnerEntry[]
   }
+}
+
+/** The test runners the revert check has a built-in adapter for. `node` is node:test. */
+export const RUNNER_NAMES = ['vitest', 'jest', 'node', 'mocha', 'bun'] as const
+export type RunnerName = (typeof RUNNER_NAMES)[number]
+
+/**
+ * A `revert.runners` entry. Either a built-in `runner`, with an optional
+ * `config` file for vitest, jest or mocha, or a `command` that writes JUnit XML:
+ * `{files}` becomes the test files, `{report}` the report path.
+ */
+export interface RunnerEntry {
+  /** Regex on the test file's repo-relative path. */
+  match: string
+  runner?: RunnerName
+  config?: string
+  command?: string
+  format?: 'junit'
 }
 
 export const DEFAULT_CONFIG: ReviewConfig = {
@@ -54,7 +75,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
   neverTrivial: [],
   trivialCheckbox: '- \\[x\\] \\*\\*Trivial change\\*\\*',
   signals: [],
-  revert: { vitestConfigs: [] },
+  revert: { runners: [] },
 }
 
 export const CONFIG_PATH = join('.reviewkit', 'config.json')

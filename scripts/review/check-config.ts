@@ -19,11 +19,12 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_RULES_PATH, PROJECT_NOTES_PATH, type ReviewConfig } from './config'
+import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_RULES_PATH, PROJECT_NOTES_PATH, RUNNER_NAMES, type ReviewConfig } from './config'
 import type { Args } from './args'
 import { riskPathRules } from './depth'
 import { classifyPath, excludeProblem, type PathKind } from './paths'
 import { reviewRules } from './review-rules'
+import { isRunnerName } from './runners'
 import { matchesPath } from './scope'
 
 export interface ConfigReport {
@@ -85,14 +86,41 @@ export function validateShape(raw: unknown): string[] {
   if (c.mobileRoot !== undefined && typeof c.mobileRoot !== 'string') errors.push('mobileRoot must be a string')
   if (c.revert !== undefined) {
     const r = c.revert
-    if (r.vitestConfigs !== undefined) {
-      if (!Array.isArray(r.vitestConfigs)) errors.push('revert.vitestConfigs must be an array')
-      else
-        r.vitestConfigs.forEach((v: any, i: number) => {
-          regex(`revert.vitestConfigs[${i}].match`, v?.match)
-          if (typeof v?.config !== 'string') errors.push(`revert.vitestConfigs[${i}].config must be a string`)
-        })
+    if (typeof r !== 'object' || r === null || Array.isArray(r)) errors.push('revert must be an object')
+    else {
+      for (const k of Object.keys(r)) {
+        if (k === 'vitestConfigs') errors.push('revert.vitestConfigs was replaced by revert.runners: write each entry as { "match", "runner": "vitest", "config" }')
+        else if (k !== 'runners') errors.push(`revert.${k}: unknown field`)
+      }
+      if (r.runners !== undefined) {
+        if (!Array.isArray(r.runners)) errors.push('revert.runners must be an array')
+        else r.runners.forEach((v: any, i: number) => errors.push(...runnerEntryErrors(v, `revert.runners[${i}]`, regex)))
+      }
     }
+  }
+  return errors
+}
+
+/** One `revert.runners` entry: a built-in runner (and its config), or a JUnit command. */
+// `regex` reports a bad `match` itself, into validateShape's list.
+function runnerEntryErrors(v: any, where: string, regex: (where: string, value: unknown) => unknown): string[] {
+  const errors: string[] = []
+  if (typeof v !== 'object' || v === null) return [`${where} must be an object`]
+  regex(`${where}.match`, v.match)
+  for (const k of Object.keys(v)) if (!['match', 'runner', 'config', 'command', 'format'].includes(k)) errors.push(`${where}.${k}: unknown field`)
+  if ((v.runner === undefined) === (v.command === undefined)) errors.push(`${where} needs either runner (${RUNNER_NAMES.join(', ')}) or command`)
+  if (v.runner !== undefined && !isRunnerName(v.runner)) errors.push(`${where}.runner must be one of ${RUNNER_NAMES.join(', ')}`)
+  if (v.config !== undefined) {
+    if (typeof v.config !== 'string') errors.push(`${where}.config must be a string`)
+    else if (!['vitest', 'jest', 'mocha'].includes(v.runner)) errors.push(`${where}.config only goes with runner vitest, jest or mocha`)
+  }
+  if (v.command !== undefined) {
+    if (typeof v.command !== 'string') errors.push(`${where}.command must be a string`)
+    else for (const p of ['{files}', '{report}']) if (!v.command.includes(p)) errors.push(`${where}.command must contain ${p}`)
+  }
+  if (v.format !== undefined) {
+    if (v.format !== 'junit') errors.push(`${where}.format must be "junit"`)
+    else if (v.command === undefined) errors.push(`${where}.format only goes with command`)
   }
   return errors
 }
@@ -128,7 +156,10 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
     for (const s of raw.signals ?? [])
       if (s.unlessFiles && !files.some((f) => new RegExp(s.unlessFiles).test(f))) warnings.push(`signal "${s.title}": unlessFiles ${JSON.stringify(s.unlessFiles)} matches no file, so its note always shows`)
     if (raw.mobileRoot && !files.some((f) => f.startsWith(raw.mobileRoot))) warnings.push(`mobileRoot "${raw.mobileRoot}" has no files`)
-    for (const v of raw.revert?.vitestConfigs ?? []) if (!files.includes(v.config)) warnings.push(`revert.vitestConfigs: ${v.config} does not exist`)
+    for (const v of raw.revert?.runners ?? []) {
+      if (v.config && !files.includes(v.config)) warnings.push(`revert.runners: ${v.config} does not exist`)
+      if (!files.some((f) => new RegExp(v.match).test(f))) warnings.push(`revert.runners pattern ${JSON.stringify(v.match)} matches no file`)
+    }
   }
   return { kinds, warnings }
 }
