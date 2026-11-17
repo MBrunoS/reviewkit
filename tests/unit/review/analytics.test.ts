@@ -130,8 +130,8 @@ describe('analytics page', () => {
     expect(externalReferences(html)).toEqual([])
     const page = runPage(html)
     expect(page).toBe(renderViews(pageViews(doc)))
-    expect(page.match(/<h2 /g)).toHaveLength(6)
-    expect(page.match(/No finished reviews to show\./g)).toHaveLength(5)
+    expect(page.match(/<h2 /g)).toHaveLength(7)
+    expect(page.match(/No finished reviews to show\./g)).toHaveLength(6)
     expect(page).not.toMatch(/NaN|undefined|Infinity/)
   })
 
@@ -205,9 +205,18 @@ describe('analytics page', () => {
     ])
     expect(model.stages.rows.find(({ stage }) => stage === 'execute')!.counts).toEqual([0, 1, 3, 0, 0])
 
+    // Yield: only the run with usage and statuses counts; findings without recorded stages are unattributed.
+    expect(model.yield!.runs).toEqual({ measured: 1, noUsage: 1, noStatuses: 2 })
+    expect(model.yield!.levels.map(({ level, total }) => [level, total.findings, total.accepted, total.dismissed, total.inputTokens])).toEqual([
+      ['standard', 3, 2, 1, 14_300],
+    ])
+
     const page = renderViews(model)
-    expect(page.match(/<h2 /g)).toHaveLength(6)
-    expect(page.match(/<strong>What this counts:<\/strong>/g)).toHaveLength(5)
+    expect(page.match(/<h2 /g)).toHaveLength(7)
+    expect(page.match(/<strong>What this counts:<\/strong>/g)).toHaveLength(6)
+    expect(page).toContain('Accepted findings per 1k input tokens, by level and stage')
+    expect(page).toContain('count under &#34;unattributed&#34;, which has no tokens')
+    expect(page).toContain('1 review without a usage record is left out.')
     expect(page).toContain('3 reviews of 4 have no usage record')
     expect(page).toContain('2 reviews predate stored settings, so their diff size is unknown')
     expect(page).toContain('no usage record</text>')

@@ -7,7 +7,7 @@ import { ANALYTICS_FLAGS, ANALYTICS_USAGE, analyticsMain } from './analytics'
 import { usageError, type Args } from './args'
 import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
 import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type Review } from './check-review'
-import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
+import { CATEGORIES, FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings, verificationModels, type Host } from './settings'
@@ -24,6 +24,8 @@ interface FindingProse {
   draft?: string
   evidenceKind?: 'claim' | 'proof' | 'red-green'
   sourceModels?: string[]
+  /** The stages that raised the finding (FINDING_STAGES). */
+  sourceStages?: string[]
   /** 1-based rows of explain.md's "Removed behaviour" table that this finding covers. */
   removedBehaviour?: number[]
 }
@@ -259,6 +261,14 @@ export function main({ positionals, values }: Args): void {
           throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
         }
       }
+      for (const finding of findings) {
+        const stages = prose.details?.[finding.findingId]?.sourceStages
+        if (stages === undefined) continue
+        if (!Array.isArray(stages) || !stages.length || new Set(stages).size !== stages.length ||
+            stages.some((stage) => !(FINDING_STAGES as readonly unknown[]).includes(stage))) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.sourceStages must list distinct stages from ${FINDING_STAGES.join(', ')}`)
+        }
+      }
       const claims = findings.filter((finding) =>
         isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind))
       const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
@@ -292,6 +302,7 @@ export function main({ positionals, values }: Args): void {
         return {
           ...f, ...(verification ? { verification } : {}),
           ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
+          ...(details?.sourceStages !== undefined ? { sourceStages: details.sourceStages as FindingStage[] } : {}),
           // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
           ...(details?.removedBehaviour !== undefined ? { removedBehaviour: details.removedBehaviour } : {}),
           evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence },

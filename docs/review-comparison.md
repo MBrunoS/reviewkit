@@ -25,6 +25,33 @@ The automated timing is the union of recorded intervals for plan through report.
 
 Code findings are matched by rule, path and whitespace-normalized quote, the same fingerprint `--since-last` uses to keep finding IDs and the [finding lifecycle](finding-lifecycle.md) uses to follow findings. Findings without a path are matched by rule and normalized evidence text. Where possible, line ranges distinguish repeated quotes. Edits to code, wording, or the rule can change the match, so inspect added and removed findings for equivalent observations. The comparison shows matched changes such as a different category, risk or verification outcome. Older Markdown-only reviews have no structured findings to compare. Counts describe the output. Judge each finding's technical correctness and value separately.
 
+## Findings per token by stage
+
+This is the metric for deciding what each review level keeps. Keep a stage at a level when it keeps finding things reviewers act on for what it costs. A stage that uses tokens and raises few accepted findings is a candidate to cut at that level. Measure first: compare levels and stages over many recorded runs, then change the workflow and compare again on the same PR revisions.
+
+```sh
+reviewkit stats                 # the table per level, after the finding outcomes
+reviewkit stats --json          # stageYield
+reviewkit report --open         # the same table on the analytics page
+```
+
+For each level, and for each stage within it, `stats` reports:
+
+| Measure | Meaning |
+| --- | --- |
+| Input tokens | Uncached input, cache writes and cache reads that `reviewkit usage` attributed to the stage |
+| Findings | Findings the stage raised for the first time in the PR: lifecycle status **new**. A finding raised again by a later run is not counted again |
+| Accepted | Filed, or resolved by a later head (fixed), and not dismissed. Filed and resolved are also counted separately |
+| Dismissed, open | The reviewer dismissed it, or nothing has happened to it yet |
+| Confirmed, disputed | The verifier's outcome in the run that raised it |
+| Accepted per 1k input tokens | Accepted findings divided by the stage's input tokens in thousands |
+
+**Which stage raised a finding.** The report records `sourceStages` on each finding in `review.json` ([review-spec.md](review-spec.md)): `explain`, `nearby`, `execute`, `report` for a claim the report raised itself, and `plan` and `audit` together for a test gap. A finding that more than one stage raised counts under each of them, and once in the level's total, so stage rows don't add up to the total. The scope finding counts under `setup`. Stages that raise no findings, such as setup, handoff and finish, still show their tokens: they are the fixed cost of a review.
+
+**Unattributed findings.** Reviews from before stages were recorded, and findings the report could not attribute, count under `unattributed`. They are never assigned to a guessed stage. That row has no tokens and no rate, and the level's total still includes them.
+
+**What counts.** Only finished runs with both a usage record and finding statuses are measured; the output counts the others as left out. A finding's level is the level of the run that first raised it. Its outcome is its latest decision and status across the runs in view, so with `--since` a decision recorded by a later run outside the window does not count. Usage attribution to stages is approximate (see above). A resolved finding may have been fixed for another reason, and an open one may still be acted on. Read the rate next to the counts it rests on: a rate over a handful of findings says little. Typed dismissal reasons can refine "dismissed" later.
+
 ## Optional API-equivalent estimate
 
 Pass `--rates rates.json` to estimate a monetary amount for recorded tokens using exact model IDs. Supply all four rates per million tokens in one currency. These are illustrative rates:

@@ -17,7 +17,8 @@ import type { Review } from './check-review'
 import { predatesFinish, reviewTiming } from './compare'
 import { CATEGORIES, findingsOf, type Finding } from './findings'
 import { findingStats, runStatus, runTracks, type Decision, type Status } from './lifecycle'
-import type { Scope } from './scope'
+import { SCOPE_RULE, type Scope } from './scope'
+import { stageYield, type StageYield } from './stage-yield'
 import { finishedRunsWhere, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
 import { inputOf, type Tokens, type UsageRow } from './usage'
 
@@ -68,6 +69,12 @@ export interface StatsFinding {
    * may lack it.
    */
   track?: string | null
+  /**
+   * The stages that raised the finding (FINDING_STAGES, or `setup` for the
+   * scope finding). Empty when the review did not record them. Added after
+   * version 1 shipped, so older documents may lack it.
+   */
+  stages?: string[]
 }
 
 export interface StatsRun {
@@ -137,6 +144,11 @@ export interface StatsExport {
   runs: StatsRun[]
   /** Filed, dismissed and resolved per rule and per model (finding-lifecycle.md). */
   findingOutcomes: Omit<Outcomes, 'schema'>
+  /**
+   * Findings, outcomes and input tokens per level and stage (stage-yield.ts).
+   * Added after version 1 shipped, so older documents may lack it.
+   */
+  stageYield?: StageYield
 }
 
 type ReviewFinding = Review['findings'][number]
@@ -165,6 +177,7 @@ function findingItems(db: Db, run: Parameters<typeof runStatus>[1], review: Revi
       decision: (known?.decision as Decision | null | undefined) ?? null,
       reason: known?.reason ?? null,
       track: tracks.get(finding.findingId) ?? null,
+      stages: finding.rule === SCOPE_RULE ? ['setup'] : 'sourceStages' in finding && finding.sourceStages ? [...finding.sourceStages] : [],
     }
   })
   const byCategory = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<(typeof CATEGORIES)[number], number>
@@ -248,6 +261,7 @@ export function statsExport(db: Db, filter: RunFilter): StatsExport {
     repositories,
     runs,
     findingOutcomes,
+    stageYield: stageYield(runs),
   }
 }
 
@@ -285,7 +299,7 @@ export const CSV_COLUMNS = {
   ],
   findings: [
     'repository', 'run', 'pr', 'head', 'level', 'incremental', 'finding_id', 'category', 'risk', 'rule',
-    'path', 'start_line', 'end_line', 'quote', 'verification', 'models', 'status', 'decision', 'reason',
+    'path', 'start_line', 'end_line', 'quote', 'verification', 'models', 'status', 'decision', 'reason', 'stages',
   ],
 } as const
 export type CsvKind = keyof typeof CSV_COLUMNS
@@ -350,7 +364,7 @@ function stageCells(run: StatsRun): Cell[][] {
 
 const findingCells = (run: StatsRun): Cell[][] => (run.findings?.items ?? []).map((f) => [
   run.repository, run.id, run.pr, run.head, run.level, run.incremental, f.findingId, f.category, f.risk, f.rule,
-  f.path, f.startLine, f.endLine, f.quote, f.verification, join(f.models), f.status, f.decision, f.reason,
+  f.path, f.startLine, f.endLine, f.quote, f.verification, join(f.models), f.status, f.decision, f.reason, join(f.stages ?? []),
 ])
 
 /** One CSV table of the export: a header row, then a row per run, per run stage, or per finding. */
@@ -437,6 +451,22 @@ export function statsSummary(doc: StatsExport): string[] {
     ]
     lines.push('', ...table('RULE', byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))))
     lines.push('', ...table('MODEL', byModel.map(({ model, ...counts }) => ({ name: model, counts }))))
+  }
+
+  const stageYield = doc.stageYield
+  if (stageYield) {
+    const { measured, noUsage, noStatuses } = stageYield.runs
+    const left = [noUsage && `${noUsage} without usage`, noStatuses && `${noStatuses} without statuses`].filter(Boolean)
+    lines.push('', `Accepted findings per 1k input tokens, over ${plural(measured, 'run')} with usage and statuses` +
+      (left.length ? ` (left out: ${left.join(', ')})` : '') + '. Accepted is filed or resolved, and not dismissed.')
+    const per1k = (r: number | null) => r === null ? 'n/a' : r.toFixed(3)
+    for (const { level, total, stages } of stageYield.levels) {
+      lines.push('', ['LEVEL ' + level, 'INPUT', 'FINDINGS', 'ACCEPTED', 'DISMISSED', 'OPEN', 'PER 1K'].join('\t'))
+      for (const row of [...stages, { stage: 'all stages', ...total }]) {
+        lines.push([row.stage, row.inputTokens === null ? 'n/a' : tokens(row.inputTokens), row.findings, row.accepted, row.dismissed, row.open,
+          per1k(row.acceptedPer1kInputTokens)].join('\t'))
+      }
+    }
   }
   return lines
 }
