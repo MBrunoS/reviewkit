@@ -54,7 +54,7 @@ Each run has:
 | `base`, `mergeBase`, `head` | The revisions reviewed |
 | `level`, `mode`, `incremental`, `previous` | Review level, interactive or headless, and for an incremental run the baseline run |
 | `scope` | Expected paths and changed paths outside them, or null when none were stated or the run predates scope checks |
-| `version`, `settings` | The ReviewKit version and the settings captured at start: host, diff size, subagents, optional stages, configured models and budget. Null for runs that predate them |
+| `version`, `settings` | The ReviewKit version and the settings captured at start: host, diff size, subagents, optional stages, configured models, budget and exclusions (`exclude`: patterns and matched files). Null for runs that predate them |
 | `startedAt`, `finishedAt` | ISO times |
 | `timing` | `automatedMs`, `concurrentMs`, `handoffMs`, `beforeFinishMs`, `finishMs` and the stages with `missing` timing, as in [review-comparison.md](review-comparison.md) |
 | `stages` | Each run stage: `state`, `reason`, recorded `model`, `startedAt`, `endedAt`, `elapsedMs` |

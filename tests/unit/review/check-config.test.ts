@@ -20,6 +20,16 @@ describe('validateShape', () => {
     ])
   })
 
+  it('accepts exclude globs and rejects one that is not a glob, or a list that is not strings', () => {
+    expect(validateShape({ exclude: ['vendor/**', 'fixtures/'] })).toEqual([])
+    expect(validateShape({ exclude: ['vendor/**', '../shared', '!keep/'] })).toEqual([
+      expect.stringMatching(/^exclude\[1\] "\.\.\/shared" is not a valid glob/),
+      expect.stringMatching(/^exclude\[2\] "!keep\/" is not a valid glob/),
+    ])
+    expect(validateShape({ exclude: 'vendor/**' })).toEqual(['exclude must be an array of glob strings'])
+    expect(validateShape({ exclude: [1] })).toEqual(['exclude must be an array of glob strings'])
+  })
+
   it('rejects an unknown path kind', () => {
     expect(validateShape({ paths: { tests: [] } })).toEqual(['paths.tests: unknown kind (test, generated, docs, config)'])
   })
@@ -45,5 +55,12 @@ describe('inspect', () => {
         expect.stringContaining('signal "Routes"'),
       ]),
     )
+  })
+
+  it('warns about an exclude glob that matches no file, and not about one that does', () => {
+    const raw: Record<string, any> = { exclude: ['db/**', 'vendor/**'] }
+    const r = inspect(files, mergeConfig(raw), raw)
+    expect(r.warnings).toContain('exclude pattern "vendor/**" matches no file in the repository')
+    expect(r.warnings.join('\n')).not.toContain('"db/**"')
   })
 })

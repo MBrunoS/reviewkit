@@ -1,5 +1,5 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
-import { renderRecord } from '../../../scripts/review/report'
+import { exclusionNote, renderRecord } from '../../../scripts/review/report'
 import type { RenderableReview } from '../../../scripts/review/state'
 
 const findings: Review['findings'] = [{
@@ -56,4 +56,16 @@ it('renders a stored trivial review with unknown scope', () => {
     "Trivial: a wording change. Scope could not be checked because there was no unambiguous expected path list.
     "
   `)
+})
+
+it('says how many files the run excluded from the diffs, in a full and a trivial report', () => {
+  expect(exclusionNote(undefined)).toBeUndefined()
+  expect(exclusionNote({ patterns: ['vendor/**'], files: [] })).toBeUndefined()
+  expect(exclusionNote({ patterns: ['vendor/**'], files: ['vendor/a.js'] })).toBe('1 file excluded from the diffs (vendor/\\*\\*).')
+  const exclusions = exclusionNote({ patterns: ['vendor/**', 'fixtures/'], files: ['vendor/a.js', 'fixtures/b.json', 'vendor/c.js'] })!
+  expect(exclusions).toBe('3 files excluded from the diffs (vendor/\\*\\*, fixtures/).')
+  expect(renderRecord(record({ exclusions }))).toContain(`Skipped: execute (off)\n\n${exclusions}\n\n## What this PR does`)
+  expect(renderRecord(record({ exclusions: undefined }))).not.toContain('excluded from the diffs')
+  const trivial = record({ exclusions, review: { ...record().review, findings: [] }, prose: { trivial: 'Trivial: bump a vendored library.' } })
+  expect(renderRecord(trivial)).toBe(`Trivial: bump a vendored library. ${exclusions}\n`)
 })

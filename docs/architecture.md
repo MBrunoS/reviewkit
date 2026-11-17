@@ -39,7 +39,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 
 | Command | Script | What it does |
 | --- | --- | --- |
-| `reviewkit run start <N> [--quick\|--deep] [--since-last] [--join\|--replace]` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
+| `reviewkit run start <N> [--quick\|--deep] [--since-last] [--join\|--replace] [--exclude <glob>]…` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
 | `reviewkit next <run> [--json]` | `stage.ts` | The stages that can begin now, or `done`. It is also the budget checkpoint: with a token budget, it measures usage and applies the headless policy or asks for an interactive decision |
 | `reviewkit stage begin\|done\|fail <run> <stage>`, `stage skip <run> <stage>… --reason <why>` | `stage.ts` | Moves a run through its stages. Refuses a step out of order, or on a finished or replaced run |
 | `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs and their stages: active, stale, finished, abandoned |
@@ -144,10 +144,10 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 
 | File | Written by | Read by |
 | --- | --- | --- |
-| `meta.json` | run start | everything: the run id, base and head commits, the run it builds on, trivial flag, mobile platforms |
+| `meta.json` | run start | everything: the run id, base and head commits, the run it builds on, trivial flag, mobile platforms, excluded patterns and files |
 | `intent.md` | run start | plan, explain: the PR body (bot summaries and template comments stripped) and the linked or referenced issues |
-| `files.md` | run start | plan, explain: changed files by kind, with line counts |
-| `source.diff` | run start | plan, explain: everything except tests and generated files |
+| `files.md` | run start | plan, explain: changed files by kind, with line counts, and the excluded files |
+| `source.diff` | run start | plan, explain: everything except tests, generated and excluded files |
 | `tests.diff` | run start | audit only |
 | `signals.md`, `callers.md` | run start | plan, explain |
 | `plan.md` | plan | audit, nearby, report; the next `--since-last` run |

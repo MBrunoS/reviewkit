@@ -146,7 +146,7 @@
         },
         "version": { "$ref": "#/$defs/nullableString" },
         "settings": {
-          "description": "Settings captured at run start: host, diff size, subagents, optional stages, configured models and budget. Its inner fields follow the settings version in `schema`.",
+          "description": "Settings captured at run start: host, diff size, subagents, optional stages, configured models, budget and exclusions. Its inner fields follow the settings version in `schema`.",
           "oneOf": [
             {
               "type": "object",
@@ -159,7 +159,16 @@
                 "subagents": { "type": "boolean" },
                 "stages": { "type": "object", "additionalProperties": { "type": "boolean" } },
                 "models": { "type": "object" },
-                "budget": { "type": "object" }
+                "budget": { "type": "object" },
+                "exclude": {
+                  "description": "The globs the run left out of its diffs (the project's `exclude` and the run's `--exclude` flags) and the changed files they matched. Absent for runs started before exclusions.",
+                  "type": "object",
+                  "required": ["patterns", "files"],
+                  "properties": {
+                    "patterns": { "type": "array", "items": { "type": "string" } },
+                    "files": { "type": "array", "items": { "type": "string" } }
+                  }
+                }
               }
             },
             { "type": "null" }

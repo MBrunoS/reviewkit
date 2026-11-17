@@ -13,7 +13,7 @@ import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings, verificationModels, type Host } from './settings'
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
-import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type RenderableReview, type ReviewRecord } from './state'
+import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type RenderableReview, type ReviewRecord, type RunExclusions } from './state'
 import { isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
 interface FindingProse {
@@ -121,9 +121,17 @@ function validateRenderInputs({ review, prose }: RenderableReview): void {
   }
 }
 
-function render({ review, title, prose, stageNotes, scopeUnknown }: RenderableReview): string {
+/** "3 files excluded from the diffs (`vendor/**`)." for a run that left files out, else undefined. */
+export function exclusionNote(exclude: RunExclusions | undefined): string | undefined {
+  if (!exclude?.files.length) return undefined
+  const count = exclude.files.length
+  return `${count} ${count === 1 ? 'file' : 'files'} excluded from the diffs (${plain(exclude.patterns.join(', '))}).`
+}
+
+function render({ review, title, prose, stageNotes, scopeUnknown, exclusions }: RenderableReview): string {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
+      (exclusions ? ` ${exclusions}` : '') +
       (review.mode === 'headless' ? ` ${HEADLESS_NOTE}.` : '') + '\n'
   }
   const { counts, blocking } = review.verdict
@@ -133,7 +141,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown }: RenderableRe
   const sections = [
     `# Review: PR #${review.subject.pullRequest}, ${plain(title)}\n**${countLine}**: ${verdict}`,
     review.mode === 'headless' ? HEADLESS_NOTE : undefined,
-    prose.header, ...stageNotes, `## What this PR does\n${prose.summary?.trim() ?? ''}`,
+    prose.header, ...stageNotes, exclusions, `## What this PR does\n${prose.summary?.trim() ?? ''}`,
   ]
   const overflow: string[] = []
   for (const [i, category] of CATEGORIES.entries()) {
@@ -336,7 +344,8 @@ export function main({ positionals, values }: Args): void {
           ...(excluded.modelOverlap === undefined ? [] : [`${excluded.modelOverlap} with model overlap`]),
         ].join(', ')}` : '',
       ]
-      const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null }
+      const exclusions = exclusionNote(run.config?.exclude)
+      const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, ...(exclusions ? { exclusions } : {}) }
       validateRenderInputs(record)
       const report = render(record)
       const issues = prose.trivial ? [] : markdownProblems(ws, report, {
