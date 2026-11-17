@@ -63,9 +63,9 @@ export const COMMANDS: Record<string, Command> = {
     load: async () => ({ main: (await import('./stage')).status }),
   },
   finding: {
-    usage: 'finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id>',
-    summary: 'record or revise a finding from JSON on stdin, or remove it',
-    options: { json: flag },
+    usage: 'finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id> | finding file|dismiss <run> <finding-id>… [--reason <text>] | finding status <run> [--json]',
+    summary: 'record, revise or remove a finding; record it filed or dismissed; show its status',
+    options: { json: flag, reason: value },
     load: () => import('./findings'),
   },
   evidence: {
@@ -143,6 +143,12 @@ export const COMMANDS: Record<string, Command> = {
     summary: 'compare usage, timing, settings and findings of two completed reviews',
     options: { rates: value, json: flag },
     load: () => import('./compare'),
+  },
+  stats: {
+    usage: 'stats [--json]',
+    summary: 'findings filed, dismissed and resolved, per rule and per model',
+    options: { json: flag },
+    load: () => import('./stats'),
   },
   root: {
     usage: 'root',

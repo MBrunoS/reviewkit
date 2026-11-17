@@ -127,7 +127,8 @@ const PER_USER_SCHEMA_VERSION = 9
 const REVIEW_RECORDS_SCHEMA_VERSION = 10
 const PR_CLEANUP_SCHEMA_VERSION = 11
 const USAGE_COLLECTIONS_SCHEMA_VERSION = 12
-export const SCHEMA_VERSION = 13
+const EVIDENCE_SCHEMA_VERSION = 13
+export const SCHEMA_VERSION = 14
 
 export interface RunConfig {
   schema: 1
@@ -247,7 +248,7 @@ export function openDb(path: string): Db {
             record TEXT NOT NULL
           );
         `)
-        db.exec(`
+        if (version < EVIDENCE_SCHEMA_VERSION) db.exec(`
           CREATE TABLE evidence (
             run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
             evidence_id TEXT NOT NULL,
@@ -265,6 +266,30 @@ export function openDb(path: string): Db {
             used INTEGER,
             updated_at TEXT NOT NULL
           );
+        `)
+        // Existing runs keep a null findings_tracked_at: their findings' status is unknown, not new.
+        db.exec(`
+          ALTER TABLE runs ADD COLUMN findings_tracked_at TEXT;
+          CREATE TABLE finding_status (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            finding_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('lifecycle', 'decision')),
+            status TEXT NOT NULL CHECK (status IN ('new', 'still there', 'resolved', 'filed', 'dismissed')),
+            track TEXT,
+            fingerprint TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            path TEXT,
+            start_line INTEGER,
+            end_line INTEGER,
+            quote TEXT,
+            evidence TEXT,
+            models TEXT NOT NULL,
+            reason TEXT,
+            created_at TEXT NOT NULL,
+            CHECK ((kind = 'lifecycle') = (status IN ('new', 'still there', 'resolved')))
+          );
+          CREATE INDEX finding_status_run ON finding_status (run, kind);
           PRAGMA user_version = ${SCHEMA_VERSION};
         `)
       })
