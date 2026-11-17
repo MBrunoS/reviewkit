@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addFinding, type FindingInput } from '../../../scripts/review/findings'
+import type { Review } from '../../../scripts/review/check-review'
+import { addFinding, type Finding, type FindingInput, type FindingStage } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import {
@@ -245,6 +246,81 @@ describe('stats export', () => {
     const allPr1 = statsExport(db, { pr: 1, since: parseSince('2026-11-01T00:00Z') })
     expect(ids(allPr1)).toEqual(['example.com/o/other 1-1'])
     expect(statsSummary(allPr1)[0]).toBe('1 finished review in 1 repository (PR #1, finished since 2026-11-01T00:00:00.000Z).')
+  })
+
+  it('measures findings and accepted findings per 1k input tokens by level and stage', () => {
+    /** A stored review whose findings record the stages that raised them. */
+    const record = (run: Run, findings: [Finding, FindingStage[] | undefined, ('confirmed' | 'disputed')?][]) => saveReviewRecord(db, run.key, {
+      review: {
+        verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
+        findings: findings.map(([{ evidence, ...f }, stages, outcome]) => ({
+          ...f, evidence: { kind: 'claim', text: evidence },
+          ...(stages ? { sourceStages: stages } : {}),
+          ...(outcome ? { verification: { model: 'haiku', outcome } } : {}),
+        })),
+      } as unknown as Review,
+    })
+    const old = start({ pr: 7 })
+    addFinding(db, repo, old.id, input({ rule: 'old' }))
+    finish(old, { track: false })
+
+    const first = start({ config })
+    const gap = addFinding(db, repo, first.id, input({ rule: 'gap', category: 'Test improvement' }))
+    const noise = addFinding(db, repo, first.id, input({ rule: 'noise', quote: 'let x' }))
+    const lead = addFinding(db, repo, first.id, input({ rule: 'lead', quote: 'retry()' }))
+    const fixed = addFinding(db, repo, first.id, input({ rule: 'fixed', quote: 'save()' }))
+    record(first, [[gap, ['plan', 'audit']], [noise, ['explain']], [lead, ['nearby'], 'confirmed'], [fixed, undefined]])
+    saveUsageCollection(db, first.key, usage([
+      { stage: 'plan', agent: 'claude', model: 'claude-test', calls: 1, tokens: tokens(100, 10) },
+      { stage: 'explain', agent: 'claude', model: 'sonnet', calls: 1, tokens: tokens(500, 10) },
+      { stage: 'audit', agent: 'claude', model: 'claude-test', calls: 2, tokens: tokens(1000, 10) },
+      { stage: 'report', agent: 'claude', model: 'claude-test', calls: 1, tokens: tokens(200, 10) },
+    ]))
+    finish(first)
+    recordDecision(db, first, [gap.findingId], 'filed')
+    recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended.')
+
+    // A later run without usage stops raising one finding (resolved) and raises a new one; it is not measured.
+    const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id, config })
+    const again = addFinding(db, repo, second.id, input({ rule: 'gap', category: 'Test improvement' }))
+    const open = addFinding(db, repo, second.id, input({ rule: 'lead', quote: 'retry()' }))
+    const late = addFinding(db, repo, second.id, input({ rule: 'late', quote: 'late()' }))
+    record(second, [[again, ['plan', 'audit']], [open, ['nearby']], [late, ['execute']]])
+    finish(second)
+
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    expect(doc.runs[1].findings!.items.map(({ rule, stages }) => [rule, stages])).toEqual([
+      ['gap', ['plan', 'audit']], ['noise', ['explain']], ['lead', ['nearby']], ['fixed', []],
+    ])
+    const { runs, levels } = doc.stageYield!
+    expect(runs).toEqual({ measured: 1, noUsage: 1, noStatuses: 1 })
+    expect(levels).toHaveLength(1)
+    const [{ level, total, stages }] = levels
+    expect(level).toBe('standard')
+    expect(total).toEqual({
+      runs: 1, findings: 4, filed: 1, resolved: 1, accepted: 2, dismissed: 1, open: 1, confirmed: 1, disputed: 0,
+      inputTokens: 19_800, acceptedPer1kInputTokens: 0.101,
+    })
+    const row = (stage: string) => stages.find((r) => r.stage === stage)
+    expect(stages.map(({ stage }) => stage)).toEqual(['plan', 'explain', 'nearby', 'audit', 'report', 'unattributed'])
+    // A test gap counts under both the plan and the audit.
+    expect(row('plan')).toMatchObject({ findings: 1, accepted: 1, filed: 1, inputTokens: 1_100, acceptedPer1kInputTokens: 0.9091 })
+    expect(row('audit')).toMatchObject({ findings: 1, accepted: 1, inputTokens: 11_000, acceptedPer1kInputTokens: 0.0909 })
+    expect(row('explain')).toMatchObject({ findings: 1, accepted: 0, dismissed: 1, acceptedPer1kInputTokens: 0 })
+    // No usage was attributed to nearby: its rate is unknown, not infinite.
+    expect(row('nearby')).toMatchObject({ findings: 1, open: 1, confirmed: 1, inputTokens: null, acceptedPer1kInputTokens: null })
+    expect(row('report')).toMatchObject({ runs: 1, findings: 0, inputTokens: 2_200, acceptedPer1kInputTokens: 0 })
+    // Never guessed: a finding without recorded stages is unattributed, and has no tokens.
+    expect(row('unattributed')).toMatchObject({ findings: 1, accepted: 1, resolved: 1, inputTokens: null, acceptedPer1kInputTokens: null })
+
+    const csv = table(statsCsv(doc, 'findings'))
+    expect(csv.filter(({ run }) => run === first.id).map(({ stages: s }) => s)).toEqual(['plan;audit', 'explain', 'nearby', ''])
+    const summary = statsSummary(doc).join('\n')
+    expect(summary).toContain('Accepted findings per 1k input tokens, over 1 run with usage and statuses (left out: 1 without usage, 1 without statuses)')
+    expect(summary).toContain('plan\t1.1k\t1\t1\t0\t0\t0.909')
+    expect(summary).toContain('unattributed\tn/a\t1\t1\t0\t0\tn/a')
+    expect(summary).toContain('all stages\t19.8k\t4\t2\t1\t1\t0.101')
   })
 
   it('leaves out runs that have not finished', () => {
