@@ -28,6 +28,13 @@ export interface SignalRule {
 export interface ReviewConfig {
   /** Regexes (strings) added to the defaults, per path kind. */
   paths: { test: string[]; generated: string[]; docs: string[]; config: string[] }
+  /**
+   * Globs (not regexes) for changed files to leave out of `source.diff` and
+   * `tests.diff`, to save tokens. Separate from the path kind: an excluded
+   * source file is still reverted by the revert check. `run start --exclude`
+   * adds to this list for one run.
+   */
+  exclude: string[]
   /** Changed paths that make a PR ticked "trivial" not trivial, however small. */
   neverTrivial: string[]
   /** The PR template checkbox that marks a PR trivial; regex on the body. Empty = no fast path. */
@@ -43,6 +50,7 @@ export interface ReviewConfig {
 
 export const DEFAULT_CONFIG: ReviewConfig = {
   paths: { test: [], generated: [], docs: [], config: [] },
+  exclude: [],
   neverTrivial: [],
   trivialCheckbox: '- \\[x\\] \\*\\*Trivial change\\*\\*',
   signals: [],

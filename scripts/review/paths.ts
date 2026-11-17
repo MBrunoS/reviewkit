@@ -11,6 +11,7 @@
 //      tests still load and run against the pre-change code.
 
 import { DEFAULT_CONFIG, type ReviewConfig } from './config'
+import { matchesPath, pathPattern } from './scope'
 
 export type PathKind = 'test' | 'generated' | 'docs' | 'config' | 'source'
 
@@ -75,6 +76,32 @@ export function classifyPath(path: string, cfg: ReviewConfig = DEFAULT_CONFIG): 
   if (hit(DOCS_PATTERNS, x.docs)) return 'docs'
   if (hit(CONFIG_PATTERNS, x.config)) return 'config'
   return 'source'
+}
+
+/**
+ * Why `pattern` can't be an `exclude` glob, or undefined when it can: a
+ * repository-relative path glob such as `vendor/**` or `fixtures/` (a folder),
+ * the same patterns as a review rule's `Paths:`.
+ */
+export function excludeProblem(pattern: string): string | undefined {
+  if (pathPattern(pattern)) return undefined
+  return 'is not a valid glob: use a repository-relative path pattern such as "vendor/**" or "fixtures/", ' +
+    'without a leading "/" or "!", a backslash, or "." and ".." segments'
+}
+
+/** The patterns a run excludes: the project's `exclude`, then this run's `--exclude` flags, without repeats. */
+export function excludePatterns(cfg: ReviewConfig, flags: string[] = []): string[] {
+  return [...new Set([...cfg.exclude, ...flags])]
+}
+
+/**
+ * Is this changed file left out of the diffs? A flag beside its kind, not a
+ * kind: the revert check still goes by the kind, so excluded source is
+ * reverted. Generated files are never in a diff, so they're never counted as
+ * excluded.
+ */
+export function isExcluded(path: string, patterns: string[], cfg: ReviewConfig = DEFAULT_CONFIG): boolean {
+  return patterns.length > 0 && classifyPath(path, cfg) !== 'generated' && patterns.some((pattern) => matchesPath(path, pattern))
 }
 
 /** Is this a test file vitest can run (not a helper, fixture or e2e flow)? */

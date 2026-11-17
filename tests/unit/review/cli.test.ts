@@ -1422,6 +1422,63 @@ esac`)
     })
   })
 
+  it('leaves excluded paths out of both diffs, lists them in files.md, and records them for this run only', () => {
+    taskCommit(12)
+    const view = mockPr()
+    for (const [path, text] of [
+      ['vendor/lib.js', 'export const lib = 1\n'],
+      ['tests/task.test.ts', 'it("saves", () => {})\n'],
+      ['tests/fixtures/big.json', '{\n"rows": []\n}\n'],
+    ]) {
+      mkdirSync(join(repo, path, '..'), { recursive: true })
+      writeFileSync(join(repo, path), text)
+    }
+    git('add', 'vendor', 'tests')
+    commit('Add vendored code, a test and a fixture')
+    const head = taskCommit(13)
+    view(head, '')
+    mkdirSync(join(repo, '.reviewkit'))
+    writeFileSync(join(repo, '.reviewkit', 'config.json'), JSON.stringify({ exclude: ['vendor/**'] }))
+
+    const bad = run('run', 'start', '7', '--exclude', '../outside')
+    expect(bad.status).toBe(2)
+    expect(bad.stderr).toContain('--exclude "../outside" is not a valid glob')
+
+    const started = run('run', 'start', '7', '--exclude', 'tests/fixtures/', '--exclude', 'vendor/**')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('excluded: 2 files, 4 lines (vendor/**, tests/fixtures/)')
+    const source = artifact('7-1', 'source.diff')
+    const tests = artifact('7-1', 'tests.diff')
+    expect(source).toContain('src/task.ts')
+    expect(tests).toContain('tests/task.test.ts')
+    for (const diff of [source, tests]) {
+      expect(diff).not.toContain('vendor/lib.js')
+      expect(diff).not.toContain('tests/fixtures/big.json')
+    }
+    const files = artifact('7-1', 'files.md')
+    expect(files).toContain('## Source\n- `src/task.ts` (+1/-0)\n')
+    expect(files).toContain('## Tests\n1 file(s) changed')
+    expect(files).toContain(`## Excluded (not shown)\nLeft out of source.diff and tests.diff by \`vendor/**\`, \`tests/fixtures/\`. Read one at the PR head with \`git show ${head}:<path>\` when a lead needs it.\n` +
+      '- `vendor/lib.js` (+1/-0)\n- 1 test file(s) (3 lines), not listed: the planner must not read tests.\n')
+    expect(files).not.toContain('big.json')
+    const exclude = { patterns: ['vendor/**', 'tests/fixtures/'], files: ['tests/fixtures/big.json', 'vendor/lib.js'] }
+    expect(JSON.parse(artifact('7-1', 'meta.json')).exclude).toEqual({ ...exclude, fromFlags: ['tests/fixtures/', 'vendor/**'] })
+    const { db, repoId } = openState()
+    try {
+      expect(getRun(db, repoId, '7-1')?.config?.exclude).toEqual(exclude)
+    } finally { db.close() }
+
+    write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13) }))
+    step('report', '7-1')
+    expect(artifact('7-1', 'report.md')).toContain('\n\n2 files excluded from the diffs (vendor/\\*\\*, tests/fixtures/).\n\n## What this PR does')
+
+    // The flags were for that run: a new run applies only the project's list.
+    step('run', 'start', '7', '--replace')
+    expect(artifact('7-2', 'tests.diff')).toContain('tests/fixtures/big.json')
+    expect(artifact('7-2', 'source.diff')).not.toContain('vendor/lib.js')
+    expect(JSON.parse(artifact('7-2', 'meta.json')).exclude).toEqual({ patterns: ['vendor/**'], fromFlags: [], files: ['vendor/lib.js'] })
+  })
+
   it('keeps legacy project rule bullets alongside signal-selected rules without organization files', () => {
     taskCommit(12)
     const view = mockPr()
