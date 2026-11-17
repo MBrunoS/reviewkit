@@ -24,6 +24,7 @@ import { repoRoot } from './run-context'
 import { openDb, openRepoDb, type Db, type RunFilter } from './state'
 import { parseSince } from './stats'
 import { statsExport, type StatsExport } from './stats-export'
+import type { StageYield } from './stage-yield'
 
 export const ANALYTICS_USAGE = 'usage: reviewkit report --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <n>]'
 
@@ -97,6 +98,8 @@ export interface PageModel {
     failures: { run: string; stage: string; reason: string | null }[]
     skips: { stage: string; reason: string | null; runs: string[] }[]
   }
+  /** Accepted findings per 1k input tokens by level and stage; null for a document without it. */
+  yield: StageYield | null
 }
 
 /**
@@ -260,6 +263,7 @@ export function pageViews(doc: StatsExport): PageModel {
       first: finished[0] ?? null, last: finished.at(-1) ?? null,
     },
     tokens, breakdown, timeline, rules, stages,
+    yield: doc.stageYield ?? null,
   }
 }
 
@@ -320,7 +324,7 @@ export function renderViews(model: PageModel): string {
   const nothing = (what: string) => `<p class="empty">${esc(what)}</p>`
   const noRuns = 'No finished reviews to show.'
 
-  const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv } = model
+  const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv, yield: yv } = model
   const parts: string[] = []
 
   const scope = header.allRepos
@@ -454,6 +458,24 @@ export function renderViews(model: PageModel): string {
         `<h3>Failures</h3>${sv.failures.length ? table('Stages left failed', ['Review', 'Stage', 'Reason'], sv.failures.map((f) => [f.run, f.stage, f.reason ?? 'no reason recorded'])) : nothing('No stage was left failed.')}` +
         `<h3>Skips</h3>${sv.skips.length ? table('Skipped stages by reason', ['Stage', 'Reason', 'Reviews', 'Which'], sv.skips.map((s) => [s.stage, s.reason ?? 'no reason recorded', s.runs.length, s.runs.join(', ')]), [2]) : nothing('No stage was skipped.')}`
       : nothing(header.runs ? 'No stage records in these reviews.' : noRuns)))
+
+  // 6. Accepted findings per 1k input tokens, by level and stage.
+  const per1k = (r: number | null) => r === null ? 'no tokens' : r.toFixed(3)
+  parts.push(section('yield', 'Accepted findings per 1k input tokens, by level and stage',
+    `Per review level and stage: input tokens (uncached input, cache writes and cache reads), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
+    yv ? [
+      ...(yv.runs.noUsage ? [`${plural(yv.runs.noUsage, 'review')} without a usage record ${yv.runs.noUsage === 1 ? 'is' : 'are'} left out.`] : []),
+      ...(yv.runs.noStatuses ? [`${plural(yv.runs.noStatuses, 'review')} that predate${yv.runs.noStatuses === 1 ? 's' : ''} finding statuses ${yv.runs.noStatuses === 1 ? 'is' : 'are'} left out.`] : []),
+      ...(yv.levels.some((l) => l.stages.some((r) => r.stage === 'unattributed')) ? ['Findings whose review did not record a source stage count under "unattributed", which has no tokens.'] : []),
+    ] : ['This document has no stage measurements.'],
+    !header.runs ? nothing(noRuns)
+      : yv && yv.levels.length ? yv.levels.map(({ level, total, stages }) => `<h3>Level: ${esc(level)}</h3>` +
+        table(`Findings per input token by stage, ${level} reviews (over ${plural(total.runs, 'review')})`,
+          ['Stage', 'Reviews', 'Input tokens', 'Findings', 'Accepted', 'Filed', 'Resolved', 'Dismissed', 'Open', 'Confirmed', 'Disputed', 'Accepted per 1k input'],
+          [...stages, { stage: 'all stages', ...total }].map((r) => [r.stage, r.runs, r.inputTokens === null ? 'not measured' : tokens(r.inputTokens),
+            r.findings, r.accepted, r.filed, r.resolved, r.dismissed, r.open, r.confirmed, r.disputed, per1k(r.acceptedPer1kInputTokens)]),
+          [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).join('')
+        : nothing('No review in this range has both a usage record and finding statuses.')))
 
   return parts.join('\n')
 }

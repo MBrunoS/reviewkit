@@ -1,6 +1,6 @@
 # The analytics page
 
-> **Audience:** anyone who wants to see trends across many reviews: what reviews cost against the size of the diff, which stages and models use the tokens, which rules fire and get dismissed, and which stages fail or are skipped. It covers `reviewkit report --html` and what each view counts.
+> **Audience:** anyone who wants to see trends across many reviews: what reviews cost against the size of the diff, which stages and models use the tokens, which rules fire and get dismissed, which stages fail or are skipped, and what each stage finds per token. It covers `reviewkit report --html` and what each view counts.
 
 ```sh
 reviewkit report --open                    # write the page for this repository and open it
@@ -50,6 +50,7 @@ Each view says what it counts. Each chart has a title and a description for scre
 | **Findings timeline per PR** | One row per finding and one column per review of the PR: new, still there or resolved, and filed or dismissed with the reason. A finding keeps its row across reviews through its lifecycle track ([finding-lifecycle.md](finding-lifecycle.md)) | The run predates statuses (unknown, and each finding gets its own row), or it was kept only as Markdown (not recorded) |
 | **Rule hit and dismissal rates** | Per rule, how many reviews raised it, and each PR finding once by its latest decision. The dismissal rate is dismissed findings over tracked findings. Per source model too | Findings of runs before statuses count as unknown and stay out of the rate |
 | **Stage failures and skips** | Each stage's final state across reviews, the stages left failed with their reasons, and skips grouped by reason | A failure or skip without a recorded reason says so |
+| **Accepted findings per 1k input tokens, by level and stage** | One table per level: each stage's input tokens, the findings it raised, how many were accepted (filed or resolved), dismissed or still open, the verifier's outcomes, and accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)) | The run has no usage record or predates finding statuses (left out and counted). Findings whose review recorded no source stage count under "unattributed", which has no tokens |
 
 The counts are inputs for judging a rule or a stage, not a quality score.
 

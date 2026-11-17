@@ -29,7 +29,8 @@ Only finished runs count. Filters apply to the finding outcome counts too: with 
 - the median tokens per review for each level, over runs with recorded usage;
 - the stages and models that used the most tokens;
 - stages left failed. Stage retries replace the earlier attempt, so a failed stage that was retried is not counted;
-- filed, dismissed and resolved counts per rule and per model ([finding-lifecycle.md](finding-lifecycle.md)).
+- filed, dismissed and resolved counts per rule and per model ([finding-lifecycle.md](finding-lifecycle.md));
+- per level and stage: input tokens, findings, accepted, dismissed and open findings, and accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)).
 
 Tokens here are uncached input, cache writes, cache reads and output added together.
 
@@ -45,6 +46,7 @@ Tokens here are uncached input, cache writes, cache reads and output added toget
 | `repositories` | Repository keys covered: the normalised `origin` URL, such as `github.com/acme/app` |
 | `runs` | One entry per finished run, oldest finish first. See below |
 | `findingOutcomes` | `runs.tracked` and `runs.untracked` (runs with and without finding statuses), and `byRule` and `byModel` counts of `findings`, `filed`, `dismissed`, `resolved` and `unknown` |
+| `stageYield` | Findings per input token by level and stage. `runs` counts the `measured` runs (usage and statuses both recorded) and those left out: `noUsage` and `noStatuses`. `levels` has one entry per level with a `total` and `stages` rows, each with `runs`, `findings`, `filed`, `resolved`, `accepted`, `dismissed`, `open`, `confirmed`, `disputed`, `inputTokens` and `acceptedPer1kInputTokens`. See [review-comparison.md](review-comparison.md#findings-per-token-by-stage). Added after version 1 shipped, so older documents may lack it |
 
 Each run has:
 
@@ -61,7 +63,7 @@ Each run has:
 | `usage` | The saved usage record: `collectedAt`, `phase`, `sessions`, `total` and `rows` of calls and tokens per stage, host and model. Null when none was recorded |
 | `gaps` | Why usage is missing or incomplete, in words. The wording can change; don't parse it |
 | `estimate` | The estimate made at run start: `basis`, `inputTokens`, `samples`, and `tokens` by category when every stage had history. Null for runs started before estimates were stored |
-| `findings` | `total`, `byCategory`, and `items`: each finding's ID, category, risk, rule, path, lines, quote, verification outcome, source models, lifecycle `status`, reviewer `decision` and `reason`, and `track`: the ID the finding had in the first run of the PR that raised it, the same in every run that raises it again (null before statuses; added after version 1 shipped). Null for older reviews kept only as Markdown |
+| `findings` | `total`, `byCategory`, and `items`: each finding's ID, category, risk, rule, path, lines, quote, verification outcome, source models, lifecycle `status`, reviewer `decision` and `reason`, `track`: the ID the finding had in the first run of the PR that raised it, the same in every run that raises it again (null before statuses; added after version 1 shipped), and `stages`: the stages that raised it, `setup` for the scope finding, empty when the review did not record them (added after version 1 shipped). Null for older reviews kept only as Markdown |
 | `outcomes` | What the run recorded: `new`, `stillThere`, `resolved`, `filed`, `dismissed`. Null when the run predates finding statuses |
 | `resolvedFindings` | The findings this run resolved: `findingId`, `track` and `rule`. Null when the run predates finding statuses. Added after version 1 shipped, so older documents may lack it |
 
@@ -79,7 +81,7 @@ Text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a 
 | --- | --- | --- |
 | `runs` | finished run | `repository`, `run`, `pr`, `base`, `merge_base`, `head`, `level`, `mode`, `incremental`, `previous`, `version`, `host`, `subagents`, `diff_bytes`, `budget_tokens`, `expected_paths`, `outside_paths`, `started_at`, `finished_at`, `automated_ms`, `concurrent_ms`, `handoff_ms`, `before_finish_ms`, `finish_ms`, `usage_collected_at`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_gaps`, `findings`, `blocker`, `should_fix`, `test_improvement`, `follow_up`, `new`, `still_there`, `resolved`, `filed`, `dismissed`, `estimate_basis`, `estimated_input_tokens` |
 | `stages` | run stage, then usage outside the run's stages (`setup`, `other`) | `repository`, `run`, `pr`, `level`, `incremental`, `stage`, `state`, `reason`, `model`, `started_at`, `ended_at`, `elapsed_ms`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_models` |
-| `findings` | finding of a run | `repository`, `run`, `pr`, `head`, `level`, `incremental`, `finding_id`, `category`, `risk`, `rule`, `path`, `start_line`, `end_line`, `quote`, `verification`, `models`, `status`, `decision`, `reason` |
+| `findings` | finding of a run | `repository`, `run`, `pr`, `head`, `level`, `incremental`, `finding_id`, `category`, `risk`, `rule`, `path`, `start_line`, `end_line`, `quote`, `verification`, `models`, `status`, `decision`, `reason`, `stages` |
 
 `expected_paths` and `outside_paths` are counts. `usage_gaps` joins the run's gaps with ` | `. A stage's tokens are summed over hosts and models; `usage_models` lists them as `host/model`. A finding raised again by a later run has a row for each run.
 
