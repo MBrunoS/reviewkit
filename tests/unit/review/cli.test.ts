@@ -2681,3 +2681,49 @@ process.exit(passed ? 0 : 1)
     expect(stages.find((s: { stage: string }) => s.stage === 'audit').state).toBe('pending')
   })
 })
+
+describe('trace-check, through the bundle', () => {
+  /** A fixture's Claude Code logs, moved from /repo to this test's repository. */
+  const installLogs = (name: string) => {
+    const from = join(clone, 'tests', 'fixtures', 'traces', 'claude', name)
+    const to = join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'))
+    const copy = (dir: string) => {
+      for (const entry of readdirSync(join(from, dir), { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) copy(path)
+        else {
+          mkdirSync(join(to, dir), { recursive: true })
+          writeFileSync(join(to, path), readFileSync(join(from, path), 'utf8').replaceAll('/repo', repo))
+        }
+      }
+    }
+    copy('')
+  }
+
+  it('reports no violations for a review that kept the rules', () => {
+    const review = seed()
+    installLogs('pass')
+    const result = run('trace-check', review.id)
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('Subagent stages checked: explain, nearby.')
+    expect(result.stdout).toContain('No violations.')
+  })
+
+  it('reports a broken rule and exits 1', () => {
+    const review = seed()
+    installLogs('blind-plan')
+    const result = run('trace-check', review.id, '--json')
+    expect(result.status).toBe(1)
+    expect(JSON.parse(result.stdout).violations).toEqual([
+      expect.objectContaining({ rule: 'blind-plan', detail: 'read .review/pr-7/runs/1/tests.diff before plan.md was written' }),
+    ])
+  })
+
+  it('says when no logs belong to the run', () => {
+    const review = seed()
+    const result = run('trace-check', review.id)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`no session logs found for run ${review.id}`)
+    expect(run('trace-check').stderr).toBe('usage: reviewkit trace-check <run> [--json]\n')
+  })
+})
