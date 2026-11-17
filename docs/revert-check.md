@@ -15,8 +15,8 @@ It never runs the full suite (CI does that), and never touches your checkout, it
 ## How it works
 
 1. `reviewkit run start <N>` records the base and head commits in the run's `meta.json`, in `.review/pr-<N>/runs/<seq>/`.
-2. `reviewkit revert-check <N>` creates a worktree at the head in the system temp folder. It installs dependencies with the repository's own package manager, picked from its lockfile: pnpm, npm, yarn or bun.
-3. It runs the changed test files with vitest and a JSON reporter, then reverts the source and runs them again.
+2. `reviewkit revert-check <N>` creates a worktree at the head in the system temp folder. It installs dependencies with the repository's own package manager, picked from its lockfile: pnpm, npm, yarn or bun. A repository with no `package.json` at its root installs nothing.
+3. It runs each changed test file with the runner that owns it and a machine-readable reporter, then reverts the source and runs them again.
 4. It writes `revert-check.md` and `revert-check.json` to the workspace, and removes the worktree.
 
 What counts as source, test, config or generated decides what's reverted: `configuration.md`, "Path kinds". It takes 1 to 3 minutes, mostly the install. `/review-pr` starts it in the background, before the plan.
@@ -38,10 +38,31 @@ Each test case the PR added or edited gets one:
 
 ## Which tests it runs
 
-- **vitest only.** Each changed test file is matched to the runner that owns it: the nearest `vitest.config.*` or `vite.config.*` above it means vitest, and a nearer `jest.config.*` means jest. With no runner config at all, it's vitest if the repository depends on vitest.
-- **Other runners** (jest, pytest, `go test`, RSpec…) get a "not applicable" report that lists the files. The auditor then reasons about those tests by hand and labels it "reasoned, not run".
-- **Config per file.** Each file runs with its nearest vitest config. When that's wrong, for example a root config that sets up aliases, `revert.vitestConfigs` in `.reviewkit/config.json` overrides it.
-- **Files the config doesn't include** are reported as "not collected", with a pointer to that override. vitest would otherwise skip them silently.
+Each changed test file goes to one runner, through an adapter in `scripts/review/runners.ts`. The first of these that applies picks it:
+
+1. A `revert.runners` entry in `.reviewkit/config.json` whose `match` matches the path (`configuration.md`, "Revert check runners").
+2. An import of `node:test` or `bun:test`: only that runner can run the file.
+3. The nearest runner config above the file: `vitest.config.*` or `vite.config.*` means vitest, `jest.config.*` or a `jest` key in `package.json` means jest, `.mocharc.*` or a `mocha` key means mocha.
+4. The nearest `package.json` whose `test` script calls a runner: `vitest`, `jest`, `mocha`, `bun test` or `node --test`.
+5. The nearest `package.json` that depends on vitest, jest or mocha.
+6. The one runner any `package.json` in the repository depends on.
+
+| Runner | How it runs | Where a case's line comes from |
+| --- | --- | --- |
+| vitest | `vitest run` with its JSON reporter, through a wrapper of the nearest vitest config that turns on `includeTaskLocation`, from the config's folder | The report |
+| jest | `jest --json --testLocationInResults --runTestsByPath`, from the config's or package's folder. `--experimental-vm-modules` is kept when the test script uses it | The report |
+| node:test | `node --test` with a small reporter the check writes into the worktree, recording file, line, name and status per case. Loader flags from the test script, such as `--import tsx`, are kept | The report |
+| mocha | mocha's built-in `xunit` reporter (JUnit XML), so no reporter package is needed | Found by title |
+| bun test | `bun test --reporter=junit` | The report |
+| JUnit command | The `command` of a `revert.runners` entry | The report, else found by title |
+
+**Found by title:** JUnit XML often has no line numbers. Then the check looks for the case's title, in quotes, in the file at the head. A full title such as "cart adds an item" is tried with shorter word suffixes too. Its line decides whether the PR added or edited the case.
+
+- **Test files**: `*.test.*` and `*.spec.*` for every runner; also `__tests__/` for jest, node's default names (`x-test.js`, `test-x.js`…) for node:test, and files that call `describe(`/`it(`/`test(` for node:test, mocha and JUnit commands. Helpers and fixtures stay at the head and never run.
+- **The report** says which runner ran each file, and why that one (`files` in `revert-check.json`, "Runners" in `revert-check.md`).
+- **Not revert-checked:** a test in another language (pytest, `go test`, RSpec…), or a JS/TS test whose runner it can't tell, is listed with the reason. When no changed test can run, the report says "not applicable". The auditor then reasons about those tests by hand and labels it "reasoned, not run".
+- **A runner that writes no report**, as mocha does when one file fails to load, gets each file run on its own, so one broken file doesn't hide the others. A file that still has no results shows the end of the runner's output as its load error.
+- **Files the config doesn't include** are reported as "not collected", with a pointer to `revert.runners`. Most runners would otherwise skip them silently.
 - **e2e suites** are listed and never run.
 
 ## Database tests
@@ -50,4 +71,4 @@ Tests that skip themselves without a database come back `not-run`. **`--database
 
 ## Tests
 
-`tests/unit/review/paths.test.ts` covers the classification and the config lookup. The runner detection and the "not applicable" paths were checked on throwaway jest, Python and npm + vitest repositories (2026-10-10). `scripts/review/revert-check.ts` itself has no unit test; it's exercised by running it.
+`tests/unit/review/runners.test.ts` covers runner detection, the commands, and each result parser on reporter output recorded from vitest 2, jest 30, node 22, mocha 11 (xunit and mocha-junit-reporter) and bun 1.4 (`tests/fixtures/runners/`). `tests/unit/review/revert-check.test.ts` runs the whole check through the bundle on throwaway repositories with the same change in each runner's syntax: node:test always, bun test where bun is installed, and jest, vitest, mocha and a JUnit command when `REVIEWKIT_E2E_INSTALL=1`, because those install from the npm registry (all passed on 2026-11-17).

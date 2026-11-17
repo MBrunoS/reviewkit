@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="5" assertions="2" failures="2" skipped="2" time="0.077773552">
+  <testsuite name="sum.test.js" file="sum.test.js" tests="5" assertions="2" failures="2" skipped="2" time="0.047634685" hostname="vm">
+    <testsuite name="sum" file="sum.test.js" line="4" tests="5" assertions="2" failures="2" skipped="2" time="0.006" hostname="vm">
+      <testcase name="adds" classname="sum" time="0.000024" file="sum.test.js" line="5" assertions="1" />
+      <testcase name="fails" classname="sum" time="0.006971" file="sum.test.js" line="8" assertions="1">
+        <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 3&#10;Received: 2&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 3&#10;Received: 2&#10;&#10;      at sum.test.js:9:23&#10;</failure>
+      </testcase>
+      <testsuite name="nested" file="sum.test.js" line="11" tests="1" assertions="0" failures="1" skipped="0" time="0.001" hostname="vm">
+        <testcase name="crashes" classname="nested &gt; sum" time="0.001922" file="sum.test.js" line="12" assertions="0">
+          <failure type="TypeError" message="sum.nope is not a function. (In &apos;sum.nope()&apos;, &apos;sum.nope&apos; is undefined)">TypeError: sum.nope is not a function. (In &apos;sum.nope()&apos;, &apos;sum.nope&apos; is undefined)&#10;      at sum.test.js:13:11&#10;</failure>
+        </testcase>
+      </testsuite>
+      <testcase name="skipped" classname="sum" time="0" file="sum.test.js" line="16" assertions="0">
+        <skipped />
+      </testcase>
+      <testcase name="later" classname="sum" time="0" file="sum.test.js" line="17" assertions="0">
+        <skipped message="TODO" />
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>

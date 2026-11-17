@@ -113,7 +113,33 @@ Every field is optional, and regexes are JSON strings: a backslash is written tw
 | `neverTrivial` | Paths that make a PR ticked "trivial" not trivial, however small |
 | `trivialCheckbox` | Regex for the PR template's "trivial change" box. `""` turns the trivial fast path off |
 | `mobileRoot` | The mobile app's folder (`"packages/mobile/"`). Turns on device-platform requirements: which of iOS and Android a change must be run on |
-| `revert.vitestConfigs` | `[{ "match": "<regex>", "config": "<path>" }]`: run matching test files with this config instead of the nearest one. The first match wins |
+| `revert.runners` | Which runner the revert check runs matching test files with, instead of detecting it. See "Revert check runners" |
+
+### Revert check runners
+
+The revert check picks each changed test file's runner itself (`revert-check.md`, "Which tests it runs"). A `revert.runners` entry overrides that for the files its `match` regex matches; the first match wins. An entry names either a built-in runner or a command:
+
+```json
+{
+  "revert": {
+    "runners": [
+      { "match": "^\\.github/scripts/", "runner": "vitest", "config": "vitest.scripts.config.ts" },
+      { "match": "^tools/", "runner": "jest" },
+      { "match": "^packages/api/", "command": "pnpm exec mocha {files} --reporter mocha-junit-reporter --reporter-options mochaFile={report}", "format": "junit" }
+    ]
+  }
+}
+```
+
+| Field | What it does |
+| --- | --- |
+| `match` | Regex on the test file's repository-relative path |
+| `runner` | `vitest`, `jest`, `node` (node:test), `mocha` or `bun` |
+| `config` | With `vitest`, `jest` or `mocha`: the config file to run with, instead of the nearest one. The runner runs from its folder |
+| `command` | Any runner that writes JUnit XML. It runs from the repository root through the shell. `{files}` becomes the test files, as absolute paths; `{report}` the path the XML must be written to |
+| `format` | `"junit"`, the only format a command can write. Optional |
+
+`revert.vitestConfigs` was the vitest-only form. It is no longer read, and `check-config` names it: write each entry as `{ "match", "runner": "vitest", "config" }`.
 
 ### Path kinds
 

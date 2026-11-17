@@ -1,0 +1,128 @@
+{
+  "numFailedTests": 2,
+  "numPassedTests": 1,
+  "numPendingTests": 1,
+  "numTodoTests": 1,
+  "numTotalTests": 5,
+  "success": false,
+  "testResults": [
+    {
+      "name": "/ROOT/broken.test.js",
+      "status": "failed",
+      "message": "  ● Test suite failed to run\n\n    Cannot find module './missing' from 'broken.test.js'\n\n    > 1 | const { gone } = require('./missing')\n        |                  ^\n      2 |\n      3 | test('never runs', () => {\n      4 |   expect(gone).toBe(1)\n\n      at Object.require (broken.test.js:1:18)\n",
+      "assertionResults": []
+    },
+    {
+      "name": "/ROOT/sum.test.js",
+      "status": "failed",
+      "message": "  ● sum › fails\n\n    expect(received).toBe(expected) // Object.is equality\n\n    Expected: 3\n    Received: 2\n\n       6 |   })\n       7 |   it('fails', () => {\n    >  8 |     expect(sum(1, 1)).toBe(3)\n         |                       ^\n       9 |   })\n      10 |   describe('nested', () => {\n      11 |     it('crashes', () => {\n\n      at Object.toBe (sum.test.js:8:23)\n\n  ● sum › nested › crashes\n\n    TypeError: sum.nope is not a function\n\n      10 |   describe('nested', () => {\n      11 |     it('crashes', () => {\n    > 12 |       sum.nope()\n         |           ^\n      13 |     })\n      14 |   })\n      15 |   it.skip('skipped', () => {})\n\n      at Object.nope (sum.test.js:12:11)\n",
+      "assertionResults": [
+        {
+          "ancestorTitles": [
+            "sum"
+          ],
+          "duration": 3,
+          "failing": false,
+          "failureMessages": [],
+          "fullName": "sum adds",
+          "invocations": 1,
+          "location": {
+            "column": 3,
+            "line": 4
+          },
+          "numPassingAsserts": 1,
+          "retryMessages": [],
+          "retryReasons": [],
+          "status": "passed",
+          "title": "adds",
+          "startAt": 1794907673434
+        },
+        {
+          "ancestorTitles": [
+            "sum"
+          ],
+          "duration": 2,
+          "failing": false,
+          "failureMessages": [
+            "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 3\nReceived: 2\n    at Object.toBe (/ROOT/sum.test.js:8:23)"
+          ],
+          "fullName": "sum fails",
+          "invocations": 1,
+          "location": {
+            "column": 3,
+            "line": 7
+          },
+          "numPassingAsserts": 0,
+          "retryMessages": [],
+          "retryReasons": [],
+          "status": "failed",
+          "title": "fails",
+          "startAt": 1794907673440
+        },
+        {
+          "ancestorTitles": [
+            "sum",
+            "nested"
+          ],
+          "duration": 1,
+          "failing": false,
+          "failureMessages": [
+            "TypeError: sum.nope is not a function\n    at Object.nope (/ROOT/sum.test.js:12:11)"
+          ],
+          "fullName": "sum nested crashes",
+          "invocations": 1,
+          "location": {
+            "column": 5,
+            "line": 11
+          },
+          "numPassingAsserts": 0,
+          "retryMessages": [],
+          "retryReasons": [],
+          "status": "failed",
+          "title": "crashes",
+          "startAt": 1794907673443
+        },
+        {
+          "ancestorTitles": [
+            "sum"
+          ],
+          "duration": null,
+          "failing": false,
+          "failureMessages": [],
+          "fullName": "sum skipped",
+          "invocations": 1,
+          "location": {
+            "column": 6,
+            "line": 15
+          },
+          "numPassingAsserts": 0,
+          "retryMessages": [],
+          "retryReasons": [],
+          "status": "pending",
+          "title": "skipped",
+          "startAt": 1794907673444
+        },
+        {
+          "ancestorTitles": [
+            "sum"
+          ],
+          "duration": null,
+          "failing": false,
+          "failureMessages": [],
+          "fullName": "sum later",
+          "invocations": 1,
+          "location": {
+            "column": 6,
+            "line": 16
+          },
+          "numPassingAsserts": 0,
+          "retryMessages": [],
+          "retryReasons": [],
+          "status": "todo",
+          "title": "later",
+          "startAt": 1794907673445
+        }
+      ]
+    }
+  ]
+}
