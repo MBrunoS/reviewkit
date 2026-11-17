@@ -487,6 +487,7 @@ var init_verification = __esm({
 // scripts/review/settings.ts
 var settings_exports = {};
 __export(settings_exports, {
+  DEFAULT_CONTEXT_LIMITS: () => DEFAULT_CONTEXT_LIMITS,
   DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
   HEADLESS_BUDGET_POLICIES: () => HEADLESS_BUDGET_POLICIES,
   configDir: () => configDir,
@@ -669,17 +670,23 @@ function main({ positionals, values: values2 }) {
   const settings = loadSettings();
   console.log(JSON.stringify({ settingsFile: settingsPath(), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2));
 }
-var HEADLESS_BUDGET_POLICIES, DEFAULT_SETTINGS, settingsPath, isObject, positive;
+var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, DEFAULT_SETTINGS, settingsPath, isObject, positive;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
     init_args();
     init_config();
     init_verification();
+    DEFAULT_CONTEXT_LIMITS = {
+      intentChars: 12e3,
+      signalsChars: 16e3,
+      callersChars: 8e3,
+      callerCandidates: 40
+    };
     HEADLESS_BUDGET_POLICIES = ["skip-optional", "continue"];
     DEFAULT_SETTINGS = {
       retention: {},
-      budget: { tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8 }, headless: "skip-optional" },
+      budget: { tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS }, headless: "skip-optional" },
       subagents: true,
       models: {
         claude: { explain: "sonnet", explainDeep: "opus", nearby: "haiku", verify: "haiku" },
@@ -13076,6 +13083,28 @@ var init_review_rules = __esm({
   }
 });
 
+// scripts/review/context-limits.ts
+import { dirname as dirname5 } from "node:path";
+function capContext(text2, limit) {
+  if (text2.length <= limit) return { text: text2, omitted: 0 };
+  const kept = text2.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
+  const omitted = text2.length - kept.length;
+  return { text: `${kept}
+
+> Context cut: ${omitted} characters omitted (limit ${limit}). Inspect the pinned source for omitted context.
+`, omitted };
+}
+function rankCallers(candidates, changed) {
+  const changedPaths = new Set(changed);
+  const score = (c) => (changedPaths.has(c.caller) ? 2 : 0) + (dirname5(c.caller) === dirname5(c.path) ? 1 : 0);
+  return [...candidates].sort((a, b) => score(b) - score(a) || a.caller.localeCompare(b.caller) || a.path.localeCompare(b.path) || a.name.localeCompare(b.name));
+}
+var init_context_limits = __esm({
+  "scripts/review/context-limits.ts"() {
+    "use strict";
+  }
+});
+
 // scripts/review/run-start.ts
 var run_start_exports = {};
 __export(run_start_exports, {
@@ -13086,7 +13115,7 @@ __export(run_start_exports, {
 import { execFileSync as execFileSync8, spawnSync as spawnSync3 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { existsSync as existsSync12, mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, readFileSync as readFileSync14, renameSync as renameSync3, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
-import { dirname as dirname5, join as join14 } from "node:path";
+import { dirname as dirname6, join as join14 } from "node:path";
 function main12({ positionals, values: values2 }) {
   const [sub, pr] = positionals;
   const quick = values2.quick === true;
@@ -13142,6 +13171,7 @@ function startReview(db, repo, root, pr, options) {
   }
   const excluded = excludePatterns(cfg, options.exclude);
   const settings = loadSettings();
+  const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...settings.budget.limits };
   ensureReviewDirExcluded(root);
   pruneRevertWorktrees(log);
   removeClosedPrs(root, Number(pr), log, settings.retention, env, sinceLast);
@@ -13355,12 +13385,13 @@ ${issue.body || "_(no body)_"}`
       try {
         sh("git", ["update-ref", headRef, head]);
         if (staging) {
-          mkdirSync5(dirname5(outDir), { recursive: true });
+          mkdirSync5(dirname6(outDir), { recursive: true });
           renameSync3(staging, outDir);
         } else {
           mkdirSync5(outDir, { recursive: true });
         }
-        const { meta, files } = prepared ?? prepareWorkspace(outDir);
+        const { meta, files, cuts } = prepared ?? prepareWorkspace(outDir);
+        for (const cut of cuts) recordUnchecked(db, run3.key, "plan", cut, "limit");
         writeFileSync4(join14(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
         if (hashes) recordArtifactHashes(db, run3, hashes);
         saveRunEstimate(db, run3.key, estimate);
@@ -13375,6 +13406,12 @@ ${issue.body || "_(no body)_"}`
     }
   };
   function prepareWorkspace(outDir) {
+    const cuts = [];
+    const writeContext = (name, text2, prefix = "") => {
+      const capped = capContext(text2, contextLimits[`${name}Chars`]);
+      if (capped.omitted) cuts.push(`${name} context: ${capped.omitted} characters omitted by budget.limits.${name}Chars`);
+      writeFileSync4(join14(outDir, `${name}.md`), prefix + capped.text);
+    };
     writeFileSync4(join14(outDir, "source.diff"), sourceDiff + "\n");
     writeFileSync4(join14(outDir, "tests.diff"), testsDiff + "\n");
     const trivialTicked = !scope?.outsidePaths.length && !incremental && !quick && depth.level !== "deep" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
@@ -13386,19 +13423,21 @@ ${issue.body || "_(no body)_"}`
     const mobileLine = mobile === "none" ? "" : preTemplate ? `
 > **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}. The PR has no template Mobile section, so platform testing is **unknown**: look for device evidence in the description.` : `
 > **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}; author ticked ${[ticked.ios && "iOS", ticked.android && "Android"].filter(Boolean).join(" + ") || "nothing"}` + (missing.length ? `. **Not run on: ${missing.join(", ")}.**` : ".");
-    writeFileSync4(
-      join14(outDir, "intent.md"),
+    writeContext(
+      "intent",
+      [
+        "\n## PR description\n",
+        body || "_(empty \u2014 no stated intent; say so in every report)_",
+        ...issues.length ? ["", ...issues] : ["\n_No linked issue._"]
+      ].join("\n") + "\n",
       [
         `# PR #${view.number}: ${view.title}`,
         `${view.url} \u2014 by @${view.author.login}${view.isDraft ? " (draft)" : ""}`,
         trivialConflicts.length ? `
-> **Marked trivial, but touches runtime code:** ${trivialConflicts.join(", ")}` : "",
+> **Marked trivial, but touches runtime code:** ${trivialConflicts.length} path(s); inspect files.md for the changed paths.` : "",
         mobileLine,
         incremental ? `
-> Incremental review: changes since previously reviewed head \`${base}\`.` : "",
-        "\n## PR description\n",
-        body || "_(empty \u2014 no stated intent; say so in every report)_",
-        ...issues.length ? ["", ...issues] : ["\n_No linked issue._"]
+> Incremental review: changes since previously reviewed head \`${base}\`.` : ""
       ].join("\n") + "\n"
     );
     const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
@@ -13457,20 +13496,17 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
     };
     const symbols = signals.changedSymbols.map((s) => ({ ...s, callers: callersOf(s.name, s.path) }));
     const bullets = (xs) => xs.length ? xs.map((x) => `- ${x}`).join("\n") : "_none_";
-    writeFileSync4(
-      join14(outDir, "callers.md"),
-      [
-        "# Caller candidates at the PR head",
-        "Text matches in source files only. Check whether each match is a call.",
-        bullets(symbols.map((s) => {
-          const listed = s.callers.slice(0, 10).map((path) => `\`${path}\``).join(", ");
-          const more = s.callers.length > 10 ? ` (+${s.callers.length - 10} more)` : "";
-          return `\`${s.name}\` in \`${s.path}\`: ${listed || "no matches outside its file"}${more}`;
-        }))
-      ].join("\n") + "\n"
-    );
-    writeFileSync4(
-      join14(outDir, "signals.md"),
+    const candidates = rankCallers(symbols.flatMap((s) => s.callers.map((caller) => ({ name: s.name, path: s.path, caller }))), routedPaths);
+    const selected = candidates.slice(0, contextLimits.callerCandidates);
+    const omittedCallers = candidates.length - selected.length;
+    if (omittedCallers) cuts.push(`callers context: ${omittedCallers} caller candidates omitted by budget.limits.callerCandidates`);
+    writeContext("callers", [
+      ...selected.map((s) => `- \`${s.name}\` in \`${s.path}\`: \`${s.caller}\``),
+      ...symbols.filter((s) => !s.callers.length).map((s) => `- \`${s.name}\` in \`${s.path}\`: no matches outside its file`)
+    ].join("\n") + "\n", "# Caller candidates at the PR head\nText matches in source files only, ranked by relevance. Check whether each match is a call.\n" + (omittedCallers ? `> Context cut: ${omittedCallers} caller candidates omitted (limit ${contextLimits.callerCandidates}).
+` : ""));
+    writeContext(
+      "signals",
       [
         `# Signals from the diff: PR #${pr}`,
         'Pulled by regex from source.diff. A miss means "no signal", not "proven absent".',
@@ -13494,8 +13530,7 @@ No longer read: ${signals.envVarsRemoved.join(", ") || "none"}`,
         ...signals.rules.map(
           (r) => `
 ## ${r.title}
-${r.hits.length ? bullets(r.hits.slice(0, 20).map((h) => `\`${h}\``)) + (r.hits.length > 20 ? `
-- +${r.hits.length - 20} more` : "") : "_none_"}` + (r.warning ? `
+${r.hits.length ? bullets(r.hits.map((h) => `\`${h}\``)) : "_none_"}` + (r.warning ? `
 
 > ${r.warning}` : "")
         ),
@@ -13551,12 +13586,12 @@ ${shown}${more}`;
       explainInline,
       estimate,
       baseRefName: baseBranch,
-      trivialTicked,
+      trivialTicked: trivialTicked && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
       mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== "none" && preTemplate }
     };
     writeFileSync4(join14(outDir, "report-prose.json"), "{}\n");
-    return { meta, files };
+    return { meta, files, cuts };
   }
   const started = startWorkspace();
   if (!("started" in started)) return started;
@@ -13599,6 +13634,8 @@ var init_run_start = __esm({
     init_run_context();
     init_review_rules();
     init_scope();
+    init_context_limits();
+    init_evidence();
     init_settings();
     init_state();
     isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
@@ -13615,7 +13652,7 @@ __export(headless_exports, {
 });
 import { execFileSync as execFileSync9, spawn } from "node:child_process";
 import { accessSync, constants, realpathSync as realpathSync4 } from "node:fs";
-import { delimiter, dirname as dirname6, join as join15, resolve as resolve3 } from "node:path";
+import { delimiter, dirname as dirname7, join as join15, resolve as resolve3 } from "node:path";
 function installed(host) {
   return (process.env.PATH ?? "").split(delimiter).some((dir) => {
     try {
@@ -13690,7 +13727,7 @@ function launchAgent(run2, host, database, signal) {
     "--sandbox",
     "workspace-write",
     "--add-dir",
-    realpathSync4(dirname6(database)),
+    realpathSync4(dirname7(database)),
     "-c",
     "sandbox_workspace_write.network_access=false",
     "-c",
@@ -13938,10 +13975,12 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     previousWorkspace: baseline ?? (previous ? join16(previous.root, previous.workspace) : null),
     ...findingsKnown ? { baselineFindings: earlierFindings } : {},
     output: {
+      rules: readFileSync15(join16(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
       files: [...OUTPUT[stage] ? [OUTPUT[stage]] : [], ...stage === "report" ? ["review.json", "report-prose.json"] : [], ...stage === "nearby" ? ["issues/*.md (only proven leads)"] : [], ...stage === "handoff" ? ["checklist.md (only when accepted)"] : []],
       reply: background ? "One line: artifact path and finding counts. Do not paste the file." : "Follow the stage skill, including any reviewer hand-off."
     },
     instructions: [
+      "Follow output.rules for all prose and artifacts. Required structured records and review safeguards still apply.",
       "Read skillPath and follow it with this run id as $ARGUMENTS. The run already exists. Use this workspace and the recorded base/head; never start a run.",
       "Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.",
       ...run2.mode === "headless" && stage !== "finish" ? ["For headless Phase A, use the supplied PATH as-is. If the installation path contains shell glob characters, use reviewkit on PATH as <cli>."] : [],
@@ -15367,13 +15406,13 @@ var init_check_config = __esm({
 
 // scripts/review/cli.ts
 import { existsSync as existsSync18 } from "node:fs";
-import { dirname as dirname7, join as join21 } from "node:path";
+import { dirname as dirname8, join as join21 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-function toolRoot(from = dirname7(fileURLToPath(import.meta.url))) {
-  for (let dir = from; ; dir = dirname7(dir)) {
+function toolRoot(from = dirname8(fileURLToPath(import.meta.url))) {
+  for (let dir = from; ; dir = dirname8(dir)) {
     if (existsSync18(join21(dir, "skills"))) return dir;
-    if (dirname7(dir) === dir) return from;
+    if (dirname8(dir) === dir) return from;
   }
 }
 function helpText() {

@@ -95,3 +95,12 @@ it('tells the blind stages that tests and executions are withheld, and keeps the
   expect(stageSpec(run, 'audit', 'codex', mergeSettings({}), root, 1000).instructions.join(' ')).not.toMatch(/withholds/)
   expect(stageSpec(run, 'report', 'claude', mergeSettings({}), root, 1000).verification?.independence).toMatch(/Never pass ledger evidence/)
 })
+
+it('includes the shared prose rules in every stage contract', () => {
+  const rules = readFileSync(join(root, 'skills/review-pr/output-rules.md'), 'utf8').trim()
+  for (const stage of STAGES) {
+    const spec = stageSpec(run, stage, 'codex', mergeSettings({}), root, 1000)
+    expect(spec.output.rules).toBe(rules)
+    expect(spec.instructions.join(' ')).toContain('output.rules')
+  }
+})

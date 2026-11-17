@@ -1308,6 +1308,56 @@ describe("the coordinator's trivial fast path", () => {
 })
 
 describe('structured reports', () => {
+  it('keeps identity at zero context limits and disables trivial confirmation after cuts', () => {
+    taskCommit(12)
+    const view = mockPr()
+    mkdirSync(join(repo, 'docs'))
+    writeFileSync(join(repo, 'docs/guide.md'), 'A copy change.\n')
+    git('add', 'docs')
+    const head = commit('Write guide')
+    view(head, '- [x] **Trivial change**\n' + 'Long description. '.repeat(30))
+    expect(invoke(['settings', 'set', '--json'], JSON.stringify({ budget: { limits: {
+      intentChars: 0, signalsChars: 0, callersChars: 0, callerCandidates: 0,
+    } } })).status).toBe(0)
+    step('run', 'start', '7')
+    expect(artifact('7-1', 'intent.md')).toContain('/pull/7')
+    expect(artifact('7-1', 'intent.md')).not.toContain('Long description.')
+    expect(JSON.parse(artifact('7-1', 'meta.json')).trivialTicked).toBe(false)
+    write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
+    step('report', '7-1')
+    expect(artifact('7-1', 'report.md')).toContain('Not checked:')
+  })
+
+  it('bounds run-start context and carries every cut into the report', () => {
+    taskCommit(12)
+    const view = mockPr()
+    writeFileSync(join(repo, 'src/task.ts'), 'export const saveTask = () => 1\n')
+    for (const path of ['src/near.ts', 'src/other.ts', 'far.ts']) {
+      writeFileSync(join(repo, path), 'saveTask()\n')
+    }
+    git('add', '.')
+    const head = commit('Export saveTask')
+    view(head, 'Long description. '.repeat(200))
+    step('settings')
+    expect(invoke(['settings', 'set', '--json'], JSON.stringify({ budget: { limits: {
+      intentChars: 200, signalsChars: 200, callersChars: 200, callerCandidates: 1,
+    } } })).status).toBe(0)
+    step('run', 'start', '7')
+    for (const file of ['intent.md', 'signals.md', 'callers.md']) {
+      expect(artifact('7-1', file)).toContain('Context cut:')
+    }
+    expect(artifact('7-1', 'intent.md')).toContain('/pull/7')
+    expect(artifact('7-1', 'callers.md')).toContain('src/near.ts')
+    expect(artifact('7-1', 'callers.md')).not.toContain('far.ts')
+    const ledger = JSON.parse(run('evidence', 'list', '7-1', '--stage', 'plan', '--json').stdout)
+    expect(JSON.stringify(ledger)).toContain('caller candidates omitted')
+    write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 1), 1) }))
+    step('report', '7-1')
+    const report = artifact('7-1', 'report.md')
+    expect(report).toContain('Not checked:')
+    for (const name of ['intent', 'signals', 'callers']) expect(report).toContain(name + ' context')
+  })
+
   it('uses applicable local rules and carries scope drift from a deleted file into an incremental review', () => {
     taskCommit(12)
     writeFileSync(join(repo, 'plan.md'), 'remove me\n')
