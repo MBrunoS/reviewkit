@@ -1,0 +1,8 @@
+It works in a throwaway worktree in the system temp dir and never touches the reviewer's checkout, `.env`, or the git stash. It installs dependencies with the repo's own package manager, then runs the PR's changed test files twice, each with the runner that owns it (vitest, jest, node:test, mocha, bun test, or a JUnit command from the config): once at the PR head, and once after rolling back changed source files to the comparison base in `meta.json`. It writes `<ws>/revert-check.{md,json}`.
+
+**Files no adapter runs** (pytest, `go test`, RSpec, a JS test whose runner it can't tell) are listed under "Not revert-checked" with the reason; when no changed test can run, the report says "not applicable". For those tests, do the revert reasoning by hand for each H case: read the test and the diff, and say whether the test's assertions would fail without the change, and why. Label that **"reasoned, not run"**, never as verified. If running the project's own test command on the PR head is cheap and safe, you may run it once and quote the result.
+
+- **Tests that need a database** skip themselves and come back `not-run`; say they're unverified. Never point the check at the dev `.env` database with `--database-url`: the script refuses it.
+- **e2e suites** are never run here; they're listed as *e2e*.
+- **Tests that need a service credential** the local environment lacks fail at head and show as `broken-at-head`. Mention that once; it's the environment, not the PR.
+- **Author-run reverts.** In an incremental review, only use results from the same commit range. If the PR description shows the author's own revert run (tests failing on the base code), cite it as "reported, not reproduced". It's still evidence.
