@@ -87,9 +87,12 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./revert-check'),
   },
   report: {
-    usage: 'report <run> [--show|--final|--verification-input [--host claude|codex]]',
-    summary: 'render report.md and review.json from the run findings',
-    options: { final: flag, show: flag, 'verification-input': flag, host: value },
+    usage: 'report <run> [--show|--final|--verification-input [--host claude|codex]] | report --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <n>]',
+    summary: 'render report.md and review.json from the run findings; --html writes an analytics page of finished reviews',
+    options: {
+      final: flag, show: flag, 'verification-input': flag, host: value,
+      html: flag, open: flag, out: value, 'all-repos': flag, since: value, pr: value,
+    },
     load: () => import('./report'),
   },
   'check-review': {

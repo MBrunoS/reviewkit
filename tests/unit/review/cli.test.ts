@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { defaultReportPath } from '../../../scripts/review/analytics'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { findingsOf } from '../../../scripts/review/findings'
 import { repoKey } from '../../../scripts/review/repo'
@@ -158,6 +159,72 @@ describe('the bundled CLI', () => {
     const result = run('run', 'start')
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('[--host claude|codex]')
+  })
+})
+
+describe('the analytics page', () => {
+  // Outside the test repository: the page never goes into a checkout's tracked tree.
+  let data: string
+  const dataFile = () => defaultReportPath(repoKey(repo), env)
+  beforeEach(() => {
+    data = mkdtempSync(join(tmpdir(), 'reviewkit-data-'))
+    env.REVIEWKIT_DATA_DIR = data
+  })
+  afterEach(() => rmSync(data, { recursive: true, force: true }))
+
+  it('writes one page to the data folder from an empty database, and prints its path when no opener works', () => {
+    env.REVIEWKIT_OPENER = join(repo, 'no-such-opener')
+    const result = run('report', '--open')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toBe(`Wrote ${dataFile()} (0 finished reviews)\n` +
+      `Could not open a browser: ${env.REVIEWKIT_OPENER} could not run (ENOENT). Open the file yourself: ${dataFile()}\n`)
+    const html = readFileSync(dataFile(), 'utf8')
+    expect(html.startsWith('<!DOCTYPE html>')).toBe(true)
+    expect(html).not.toMatch(/(?:src|href)\s*=\s*["']?(?:https?:)?\/\/|url\(|fetch\(|import\(|<link|<img/i)
+    expect(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' })).not.toContain('.html')
+
+    env.REVIEWKIT_OPENER = '' // none: headless
+    expect(run('report', '--open').stdout).toContain(`Could not open a browser: REVIEWKIT_OPENER is empty. Open the file yourself: ${dataFile()}`)
+  })
+
+  it('hands the page to the opener', () => {
+    const opener = join(repo, 'opener.sh')
+    writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$1" > "${join(repo, 'opened')}"\n`, { mode: 0o755 })
+    env.REVIEWKIT_OPENER = opener
+    const out = join(data, 'elsewhere', 'page.html')
+    const result = run('report', '--open', '--out', out)
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toBe(`Wrote ${out} (0 finished reviews)\n`)
+    expect(readFileSync(join(repo, 'opened'), 'utf8')).toBe(out)
+  })
+
+  it('keeps run reports and the page apart, and never writes into the tracked tree', () => {
+    for (const args of [['report', '7-1', '--html'], ['report', '7-1', '--open'], ['report', '--html', '--show'], ['report', '--html', '--final'], ['report', '--html', '--pr', 'x'], ['report', '--html', '--since', 'soon']]) {
+      const result = run(...args)
+      expect(result.status, args.join(' ')).toBe(2)
+      expect(result.stderr, args.join(' ')).toContain('usage: reviewkit report --html')
+    }
+    expect(run('report').stderr).toContain('usage: reviewkit report <run>')
+    const tracked = run('report', '--html', '--out', join(repo, 'docs', 'page.html'))
+    expect(tracked.status).toBe(2)
+    expect(tracked.stderr).toContain('is inside this repository and git does not ignore it')
+    expect(existsSync(join(repo, 'docs'))).toBe(false)
+    writeFileSync(join(repo, '.gitignore'), 'reports/\n')
+    expect(run('report', '--html', '--out', join(repo, 'reports', 'page.html')).status).toBe(0)
+  })
+
+  it('covers every repository with --all-repos, even outside a checkout', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'reviewkit-outside-'))
+    try {
+      const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'report', '--html', '--all-repos'], { encoding: 'utf8', cwd: outside, env })
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toBe(`Wrote ${join(data, 'reports', 'analytics-all-repos.html')} (0 finished reviews)\n`)
+      const inside = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'report', '--html'], { encoding: 'utf8', cwd: outside, env })
+      expect(inside.status).toBe(2)
+      expect(inside.stderr).toContain('run it inside a repository, or pass --all-repos')
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
   })
 })
 
@@ -984,6 +1051,15 @@ describe('a run, through the CLI', () => {
     expect(JSON.parse(run('stats', '--json', '--pr', '8').stdout).runs).toEqual([])
     expect(JSON.parse(run('stats', '--json', '--since', '2999-01-01').stdout).runs).toEqual([])
     expect(JSON.parse(run('stats', '--json', '--all-repos').stdout)).toMatchObject({ filters: { allRepos: true }, runs: [{ id: first.id }] })
+    const data = mkdtempSync(join(tmpdir(), 'reviewkit-data-'))
+    env.REVIEWKIT_DATA_DIR = data
+    const page = run('report', '--html')
+    expect(page.status, page.stderr).toBe(0)
+    const html = readFileSync(defaultReportPath(repoKey(repo), env), 'utf8')
+    rmSync(data, { recursive: true, force: true })
+    expect(JSON.parse(/id="reviewkit-data">([\s\S]*?)<\/script>/.exec(html)![1])).toMatchObject({
+      runs: [{ id: first.id, findings: { items: [{ findingId: saved.findingId, decision: 'dismissed', track: saved.findingId }] } }],
+    })
 
     const final = artifact(first.id, 'report.md')
     rmSync(join(repo, '.review'), { recursive: true })

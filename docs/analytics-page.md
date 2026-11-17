@@ -1,0 +1,58 @@
+# The analytics page
+
+> **Audience:** anyone who wants to see trends across many reviews: what reviews cost against the size of the diff, which stages and models use the tokens, which rules fire and get dismissed, and which stages fail or are skipped. It covers `reviewkit report --html` and what each view counts.
+
+```sh
+reviewkit report --open                    # write the page for this repository and open it
+reviewkit report --html                    # write it, print the path
+reviewkit report --html --out review.html  # write it somewhere else
+reviewkit report --open --all-repos        # every repository in the per-user database
+reviewkit report --open --since 2026-11-01 --pr 42
+```
+
+The page is one HTML file, like `playwright show-report`. There's no server, and nothing loads from the network: no CDN, fonts or images. The data is embedded as JSON and drawn by inline JavaScript and SVG. A `Content-Security-Policy` in the page also blocks every request. You can archive the file or attach it to an issue.
+
+## The command
+
+`reviewkit report` already renders a run's `report.md` from `reviewkit report <run>`. The analytics page uses the same command with flags and no run:
+- Any of `--html`, `--open`, `--out`, `--all-repos`, `--since` or `--pr` selects the page. `--open` and `--out` imply `--html`.
+- The page takes no run ID, and none of the run flags (`--show`, `--final`, `--verification-input`, `--host`). A mix is a usage error, so `reviewkit report 42-1 --open` never guesses which one you meant.
+- Without those flags, `reviewkit report <run>` works as before.
+
+| Flag | Does |
+| --- | --- |
+| `--html` | Writes the page and prints its path |
+| `--open` | Also opens it with the platform opener: `open` on macOS, `start` on Windows, `xdg-open` elsewhere. On a machine without a display (`DISPLAY` and `WAYLAND_DISPLAY` unset), or when the opener is missing or fails, it prints the path to open yourself. Either way the command succeeds |
+| `--out <file>` | Writes there instead of the default |
+| `--all-repos` | Every repository in the database, not only the current one. Works outside a checkout |
+| `--since <date>`, `--pr <N>` | Narrow the runs, as for `reviewkit stats` ([stats-export.md](stats-export.md)) |
+
+**Where the file goes.** By default, the per-user data folder: `<data folder>/reports/analytics-<repository>.html`, or `analytics-all-repos.html`. The data folder is `$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`. A new page replaces the last one for the same scope.
+
+**Never in the reviewed repository's tree.** The page holds finding quotes and decision reasons. If the target lies inside the current checkout and git doesn't ignore it, the command refuses and writes nothing. A path git ignores is allowed.
+
+`REVIEWKIT_OPENER` replaces the platform opener with another program, which gets the file path as its argument. Set it empty for no opener. Tests use it.
+
+## Where the data comes from
+
+The page embeds the versioned document that `reviewkit stats --json` prints ([stats-export.md](stats-export.md)), with the same filters. It reads only what is stored, and it doesn't read host logs. Run `reviewkit usage <run> --record` while the logs exist to save a run's usage.
+
+**A missing measurement is never drawn as zero.** A run without a usage record gets a "no usage record" label where its bar would be. A run that predates stored settings has an unknown diff size. A rule with only unknown findings has no dismissal rate, not 0%. Each view lists what's missing under **Missing measurements**.
+
+## The views
+
+Each view says what it counts. Each chart has a title and a description for screen readers, and a table with the same numbers.
+
+| View | Shows | Missing when |
+| --- | --- | --- |
+| **Tokens by category against diff size, per level** | Each review's uncached input, cache writes, cache reads and output, grouped by level and sorted by diff size. The table adds tokens per KB of diff and the input estimated at run start | The run has no usage record, or no settings (diff size unknown). Usage with collection gaps is listed with the gap |
+| **Stage and model breakdown over time** | Tokens per review in finish order, by stage and by host and model. `setup` is work before the first stage; `other` is calls not attached to a stage. Past eight series, the smallest add up under "all others" | The run has no usage record |
+| **Findings timeline per PR** | One row per finding and one column per review of the PR: new, still there or resolved, and filed or dismissed with the reason. A finding keeps its row across reviews through its lifecycle track ([finding-lifecycle.md](finding-lifecycle.md)) | The run predates statuses (unknown, and each finding gets its own row), or it was kept only as Markdown (not recorded) |
+| **Rule hit and dismissal rates** | Per rule, how many reviews raised it, and each PR finding once by its latest decision. The dismissal rate is dismissed findings over tracked findings. Per source model too | Findings of runs before statuses count as unknown and stay out of the rate |
+| **Stage failures and skips** | Each stage's final state across reviews, the stages left failed with their reasons, and skips grouped by reason | A failure or skip without a recorded reason says so |
+
+The counts are inputs for judging a rule or a stage, not a quality score.
+
+## Colours
+
+The page follows the system's light or dark setting. Series colours are set for each mode separately, and the views never rely on colour alone: every bar has a label and a tooltip, every chart a legend and a table, and timeline cells spell out their status.
