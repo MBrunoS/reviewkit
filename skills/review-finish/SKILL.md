@@ -27,6 +27,7 @@ For an interactive draft with no `**Hand-off:** pending` line, go to step 7.3.
 - **Fail:** a finding, with the reviewer's steps and what they saw as its **Evidence**. If the failing behaviour is the PR's own (an AC not met, or a regression on a path the diff changed), it meets the Blocker bar: the steps are the failing scenario. Otherwise it's a Should fix, phrased "verify X", or a Follow-up when it's older than the PR (the base-proof rules in `review-nearby` apply before drafting an issue).
 - **Not done or skipped:** stays in "Check manually" / "On device", marked "not checked in this review".
 - **Staging only:** stays in "Check manually", headed "On staging after deploy".
+- **Dismissed:** when the reviewer rejects a finding (wrong, intended, not worth fixing), record it with `"<cli>" finding dismiss R ID --reason "<their reason>"` before removing or keeping it in the report. A later `--since-last` run sees the dismissal and won't raise it again without new evidence. Don't dismiss a finding the reviewer only answered with a passing check: that one is resolved.
 - For a structured draft, use `"<cli>" finding remove R ID` for a resolved finding and `"<cli>" finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. When the reviewer supplies results and is identified, set `confirmedBy` in the structured prose.
 - Remove the pending line from the prose header or legacy Markdown. If you edited legacy findings, update the Markdown verdict and counts.
 
@@ -38,7 +39,7 @@ Run `"<cli>" report R --final`, then `"<cli>" check-review R` for a structured d
 
 1. **Issue drafts.** If `issues/` has drafts, always offer to file them; no flag is needed. Go one at a time: show the title and first lines, and ask.
    - Check the label first: `gh label list --search found-in-review`. Add `--label found-in-review` only if it exists. If it doesn't, tell the reviewer, and don't create it.
-   - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding, and append `Filed: <url>` as the draft's last line.
+   - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding, and append `Filed: <url>` as the draft's last line. When the draft came from a finding, record it: `"<cli>" finding file R ID --reason <url>`.
    - A declined draft stays next to the report until the PR closes, then goes with it.
 2. **What the review cost.** Run once:
 
@@ -56,6 +57,8 @@ Rerun `"<cli>" report R --final` after updating the prose. For a structured draf
    ```bash
    grep -v '^Usage: ' "<ws>/report.md" | gh pr comment N --body-file -
    ```
+
+   Then record the findings the posted report shows as filed: `"<cli>" finding file R ID… --reason "PR comment"`. `"<cli>" finding status R` lists the run's finding IDs.
 
 4. **Trim the workspace:**
 

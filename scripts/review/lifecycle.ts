@@ -1,0 +1,305 @@
+/**
+ * What happened to each finding after its run: the lifecycle of findings
+ * across the runs of one PR. Local and internal to the state database;
+ * `review.json` does not carry it.
+ *
+ *   new / still there / resolved   derived when a run finishes, against the PR's earlier finished runs
+ *   filed / dismissed              the reviewer's decision, recorded at finish or later
+ *
+ * A *track* is one finding followed across runs: the ID of the finding that
+ * first raised it. Later runs join a track when their finding matches it by
+ * fingerprint (fingerprint.ts), the same match `--since-last` and `compare` use.
+ *
+ * Runs finished before this existed have no rows and a null
+ * `runs.findings_tracked_at`: their findings' status is unknown, never new.
+ */
+import type { Review } from './check-review'
+import { fingerprint, matchFindings } from './fingerprint'
+import { findingsOf, type Finding } from './findings'
+import { Refused, reviewRecordOf, stagesOf, transaction, type Db, type Run } from './state'
+
+export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
+export const DECISIONS = ['filed', 'dismissed'] as const
+export type Lifecycle = (typeof LIFECYCLE)[number]
+export type Decision = (typeof DECISIONS)[number]
+/** `unknown`: raised by a run that finished before statuses were recorded. */
+export type Status = Lifecycle | Decision | 'unknown'
+
+/** The parts of a finding the lifecycle keeps, so a status still reads after the run is trimmed or the finding removed. */
+export interface Snapshot {
+  findingId: string
+  rule: string
+  path?: string
+  startLine?: number
+  endLine?: number
+  quote?: string
+  /** Only for findings without a path, whose fingerprint is their evidence. */
+  evidence?: string
+  /** Models that raised the claim, when known. */
+  models: string[]
+}
+
+export interface TrackedFinding extends Snapshot {
+  track: string
+  fingerprint: string
+  status: Status
+  reason?: string
+  /** The run that set this status. */
+  run: string
+}
+
+type ReviewFinding = Review['findings'][number]
+
+function snapshot(finding: ReviewFinding | Finding): Snapshot {
+  const evidence = typeof finding.evidence === 'string' ? finding.evidence : finding.evidence.text
+  const models = 'sourceModels' in finding && Array.isArray(finding.sourceModels) ? [...finding.sourceModels] : []
+  return 'path' in finding && finding.path
+    ? { findingId: finding.findingId, rule: finding.rule, path: finding.path, startLine: finding.startLine, endLine: finding.endLine, quote: finding.quote, models }
+    : { findingId: finding.findingId, rule: finding.rule, evidence, models }
+}
+
+/** A run's findings as the lifecycle compares them: its stored review, else its recorded findings. */
+export function runFindings(db: Db, run: number): Snapshot[] {
+  const review = reviewRecordOf(db, run)?.review
+  return review ? review.findings.map(snapshot) : findingsOf(db, run).map(snapshot)
+}
+
+interface StatusRow {
+  finding_id: string
+  kind: 'lifecycle' | 'decision'
+  status: Lifecycle | Decision
+  track: string | null
+  fingerprint: string
+  rule: string
+  path: string | null
+  start_line: number | null
+  end_line: number | null
+  quote: string | null
+  evidence: string | null
+  models: string
+  reason: string | null
+  run_id: string
+  pr: number
+}
+
+const fromRow = (row: StatusRow): Snapshot => ({
+  findingId: row.finding_id, rule: row.rule,
+  ...(row.path === null
+    ? { evidence: row.evidence ?? '' }
+    : { path: row.path, startLine: row.start_line ?? undefined, endLine: row.end_line ?? undefined, quote: row.quote ?? '' }),
+  models: JSON.parse(row.models) as string[],
+})
+
+/** Status rows of finished runs, oldest first, with a run's decisions after its lifecycle. */
+function statusRows(db: Db, where: string, ...params: (number | string)[]): StatusRow[] {
+  return db.prepare(`
+    SELECT s.*, r.id AS run_id, r.pr FROM finding_status s JOIN runs r ON r.key = s.run
+    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
+    ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
+  `).all(...params) as unknown as StatusRow[]
+}
+
+/** Finished runs of this PR before `run`, newest first, and whether each recorded statuses. */
+function earlierRuns(db: Db, run: Run) {
+  return db.prepare(
+    "SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? ORDER BY seq DESC",
+  ).all(run.repo, run.pr, run.seq) as { key: number; id: string; head: string; tracked: number }[]
+}
+
+/**
+ * Where each finding of this PR stood before `run`: the latest status of every
+ * track in the PR's earlier finished runs. When none of them recorded statuses,
+ * the newest one's findings stand in, with status unknown.
+ */
+export function ledger(db: Db, run: Run): (TrackedFinding & { head: string })[] {
+  const earlier = earlierRuns(db, run)
+  if (!earlier.length) return []
+  if (!earlier.some(({ tracked }) => tracked)) {
+    const last = earlier[0]
+    return runFindings(db, last.key).map((f) => ({
+      ...f, track: f.findingId, fingerprint: fingerprint(f), status: 'unknown' as const, run: last.id, head: last.head,
+    }))
+  }
+  const heads = new Map(earlier.map(({ id, head }) => [id, head]))
+  const tracks = new Map<string, TrackedFinding & { head: string }>()
+  for (const row of statusRows(db, 'r.repo = ? AND r.pr = ? AND r.seq < ?', run.repo, run.pr, run.seq)) {
+    tracks.set(row.track!, {
+      ...fromRow(row), track: row.track!, fingerprint: row.fingerprint, status: row.status,
+      ...(row.reason ? { reason: row.reason } : {}), run: row.run_id, head: heads.get(row.run_id)!,
+    })
+  }
+  return [...tracks.values()]
+}
+
+const OPEN: readonly Status[] = ['new', 'still there', 'filed', 'unknown']
+
+/** The baseline findings an incremental run should know about: open ones to revalidate, dismissed ones not to raise again without new evidence. */
+export function baselineFindings(db: Db, run: Run) {
+  const strip = ({ head: _head, track: _track, fingerprint: _print, ...finding }: TrackedFinding & { head: string }) => finding
+  const entries = ledger(db, run)
+  return {
+    open: entries.filter(({ status }) => OPEN.includes(status)).map(strip),
+    dismissed: entries.filter(({ status }) => status === 'dismissed').map(strip),
+  }
+}
+export type BaselineFindings = ReturnType<typeof baselineFindings>
+
+const insert = (db: Db) => db.prepare(`
+  INSERT INTO finding_status (run, finding_id, kind, status, track, fingerprint, rule, path, start_line, end_line, quote, evidence, models, reason, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`)
+
+function save(db: Db, run: Run, kind: 'lifecycle' | 'decision', status: Lifecycle | Decision, finding: Snapshot, track: string | null, reason?: string): void {
+  insert(db).run(run.key, finding.findingId, kind, status, track, fingerprint(finding), finding.rule, finding.path ?? null,
+    finding.startLine ?? null, finding.endLine ?? null, finding.path ? finding.quote ?? null : null, finding.path ? null : finding.evidence ?? null,
+    JSON.stringify(finding.models), reason ?? null, new Date().toISOString())
+}
+
+function decisionsOf(db: Db, run: Run): StatusRow[] {
+  return db.prepare("SELECT s.*, ? AS run_id, ? AS pr FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id")
+    .all(run.id, run.pr, run.key) as unknown as StatusRow[]
+}
+
+/**
+ * Record new, still there and resolved for a finishing run, and attach its
+ * decisions to their tracks. Safe to repeat: a finish retry replaces the
+ * run's lifecycle rows. A finding the reviewer dismissed and then removed
+ * from the report still counts as raised by this run.
+ */
+export function recordLifecycle(db: Db, run: Run): void {
+  transaction(db, () => {
+    const final = runFindings(db, run.key)
+    const decided = decisionsOf(db, run)
+    const ids = new Set(final.map(({ findingId }) => findingId))
+    const raised = [...final, ...decided.filter((row) => !ids.has(row.finding_id)).map(fromRow)]
+    const candidates = ledger(db, run).filter(({ status }) => status !== 'resolved')
+    const { matched, added, removed } = matchFindings(candidates, raised)
+    db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'lifecycle'").run(run.key)
+    const tracks = new Map<string, string>()
+    for (const { before, after } of matched) {
+      save(db, run, 'lifecycle', 'still there', after, before.track)
+      tracks.set(after.findingId, before.track)
+    }
+    for (const finding of added) {
+      save(db, run, 'lifecycle', 'new', finding, finding.findingId)
+      tracks.set(finding.findingId, finding.findingId)
+    }
+    // Not raised again: resolved, unless the reviewer dismissed it or the code it was raised on is unchanged.
+    for (const entry of removed) {
+      if (entry.status === 'dismissed' || entry.head === run.head) continue
+      save(db, run, 'lifecycle', 'resolved', entry, entry.track)
+    }
+    const current = new Map(final.map((f) => [f.findingId, f]))
+    for (const row of decided) {
+      db.prepare('DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?').run(run.key, 'decision', row.finding_id)
+      save(db, run, 'decision', row.status, current.get(row.finding_id) ?? fromRow(row), tracks.get(row.finding_id) ?? row.finding_id, row.reason ?? undefined)
+    }
+    db.prepare('UPDATE runs SET findings_tracked_at = ? WHERE key = ?').run(new Date().toISOString(), run.key)
+  })
+}
+
+/**
+ * Record that the reviewer filed or dismissed findings of a run. Allowed once
+ * the run's report is done, and after it finished. A later decision on the
+ * same finding of the same run replaces the earlier one.
+ */
+export function recordDecision(db: Db, run: Run, findingIds: string[], status: Decision, reason?: string): void {
+  transaction(db, () => {
+    const current = db.prepare('SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?').get(run.key) as
+      { state: Run['state']; headless_lease_until: number | null; findings_tracked_at: string | null } | undefined
+    if (!current || current.state === 'abandoned') throw new Refused(`run ${run.id} is ${current?.state ?? 'missing'}`)
+    if (current.state === 'active' && current.headless_lease_until !== null) throw new Refused('headless Phase A cannot file or dismiss findings; the reviewer does at finish')
+    if (current.state === 'active' && stagesOf(db, run.key).find(({ stage }) => stage === 'report')?.state !== 'done') {
+      throw new Refused(`run ${run.id} has no completed report yet; file or dismiss findings at finish`)
+    }
+    const known = new Map([...findingsOf(db, run.key).map(snapshot), ...runFindings(db, run.key)].map((f) => [f.findingId, f]))
+    const missing = findingIds.find((id) => !known.has(id))
+    if (missing) throw new Refused(`no finding ${missing} in run ${run.id}`)
+    const lifecycleTrack = db.prepare("SELECT track FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND finding_id = ? AND status <> 'resolved'")
+    for (const id of new Set(findingIds)) {
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run.key, id)
+      // Before finish the track is unknown; recordLifecycle attaches it.
+      const track = current.findings_tracked_at ? (lifecycleTrack.get(run.key, id) as { track: string } | undefined)?.track ?? id : null
+      save(db, run, 'decision', status, known.get(id)!, track, reason)
+    }
+  })
+}
+
+/** Each finding of a run with its lifecycle status and the reviewer's decision. Unknown when the run predates statuses. */
+export function runStatus(db: Db, run: Run) {
+  const tracked = (db.prepare('SELECT findings_tracked_at FROM runs WHERE key = ?').get(run.key) as { findings_tracked_at: string | null }).findings_tracked_at !== null
+  const rows = db.prepare('SELECT * FROM finding_status WHERE run = ? ORDER BY id').all(run.key) as unknown as StatusRow[]
+  const lifecycle = new Map(rows.filter((r) => r.kind === 'lifecycle' && r.status !== 'resolved').map((r) => [r.finding_id, r.status]))
+  const decision = new Map(rows.filter((r) => r.kind === 'decision').map((r) => [r.finding_id, r]))
+  const findings = runFindings(db, run.key).map((f) => ({
+    ...f,
+    status: (tracked ? lifecycle.get(f.findingId) ?? 'unknown' : 'unknown') as Status,
+    decision: decision.get(f.findingId)?.status ?? null,
+    ...(decision.get(f.findingId)?.reason ? { reason: decision.get(f.findingId)!.reason! } : {}),
+  }))
+  const resolved = rows.filter((r) => r.kind === 'lifecycle' && r.status === 'resolved').map(fromRow)
+  return { run: run.id, tracked, findings, resolved }
+}
+
+type Counts = { findings: number; filed: number; dismissed: number; resolved: number; unknown: number }
+const zero = (): Counts => ({ findings: 0, filed: 0, dismissed: 0, resolved: 0, unknown: 0 })
+
+/**
+ * Precision inputs for this repository: per rule and per model, how many
+ * tracked findings were filed, dismissed or resolved. A finding counts once
+ * per PR, by its latest decision and latest lifecycle status. Findings of runs
+ * that predate statuses count as unknown. Counts, not a quality score.
+ */
+export function findingStats(db: Db, repo: number) {
+  type Track = { rule: string; models: string[]; decision?: Decision; resolved: boolean }
+  const tracks = new Map<string, Track>()
+  for (const row of statusRows(db, 'r.repo = ?', repo)) {
+    const key = JSON.stringify([row.pr, row.track])
+    const track = tracks.get(key) ?? { rule: row.rule, models: [], resolved: false }
+    track.rule = row.rule
+    track.models = JSON.parse(row.models) as string[]
+    if (row.kind === 'decision') track.decision = row.status as Decision
+    else track.resolved = row.status === 'resolved'
+    tracks.set(key, track)
+  }
+  const unknown = new Map<string, { rule: string; models: string[] }>()
+  const untracked = db.prepare(
+    "SELECT * FROM runs WHERE repo = ? AND state = 'finished' AND findings_tracked_at IS NULL ORDER BY seq",
+  ).all(repo) as unknown as { key: number; pr: number }[]
+  for (const row of untracked) {
+    for (const finding of runFindings(db, row.key)) {
+      if (tracks.has(JSON.stringify([row.pr, finding.findingId]))) continue
+      unknown.set(JSON.stringify([row.pr, fingerprint(finding)]), { rule: finding.rule, models: finding.models })
+    }
+  }
+  const byRule = new Map<string, Counts>()
+  const byModel = new Map<string, Counts>()
+  const count = (rule: string, models: string[], add: (c: Counts) => void) => {
+    for (const [table, keys] of [[byRule, [rule]], [byModel, models.length ? models : ['unknown']]] as const) {
+      for (const key of keys) {
+        const counts = table.get(key) ?? zero()
+        add(counts)
+        table.set(key, counts)
+      }
+    }
+  }
+  for (const { rule, models, decision, resolved } of tracks.values()) {
+    count(rule, models, (c) => {
+      c.findings++
+      if (decision) c[decision]++
+      if (resolved) c.resolved++
+    })
+  }
+  for (const { rule, models } of unknown.values()) count(rule, models, (c) => { c.unknown++ })
+  const rows = (table: Map<string, Counts>, name: 'rule' | 'model') =>
+    [...table].sort(([a], [b]) => a.localeCompare(b)).map(([key, counts]) => ({ [name]: key, ...counts }))
+  return {
+    schema: 1 as const,
+    runs: {
+      tracked: (db.prepare("SELECT COUNT(*) AS n FROM runs WHERE repo = ? AND state = 'finished' AND findings_tracked_at IS NOT NULL").get(repo) as { n: number }).n,
+      untracked: untracked.length,
+    },
+    byRule: rows(byRule, 'rule') as ({ rule: string } & Counts)[],
+    byModel: rows(byModel, 'model') as ({ model: string } & Counts)[],
+  }
+}

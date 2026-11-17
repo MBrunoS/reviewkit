@@ -53,6 +53,21 @@ it('resolves an incremental baseline to its recorded worktree, without preloadin
   expect(spec.inputs.some((p) => p.endsWith('review.json'))).toBe(false)
 })
 
+it("lists the baseline's open and dismissed findings for an incremental run once audit is past", () => {
+  const current = { ...run, id: '42-2', seq: 2, incremental: true, previous: '42-1' }
+  const earlier = {
+    open: [{ findingId: 'a', rule: 'retry', path: 'src/task.ts', startLine: 3, endLine: 4, quote: 'save()', models: [], status: 'filed' as const, run: '42-1' }],
+    dismissed: [{ findingId: 'b', rule: 'naming', path: 'src/task.ts', startLine: 9, endLine: 9, quote: 'let x', models: [], status: 'dismissed' as const, reason: 'Intentional.', run: '42-1' }],
+  }
+  const spec = (stage: (typeof STAGES)[number], r: Run = current) => stageSpec(r, stage, 'claude', mergeSettings({}), root, 1000, false, undefined, false, undefined, earlier)
+  for (const stage of ['execute', 'nearby', 'report', 'handoff', 'finish'] as const) {
+    expect(spec(stage).baselineFindings).toEqual(earlier)
+    expect(spec(stage).instructions.join(' ')).toMatch(/Do not raise a dismissed finding again unless you have new evidence/)
+  }
+  for (const stage of ['plan', 'explain', 'audit'] as const) expect(spec(stage)).not.toHaveProperty('baselineFindings')
+  expect(spec('report', run)).not.toHaveProperty('baselineFindings')
+})
+
 it('gives each stage its own investigation limits from the run, and the evidence commands', () => {
   const settings = mergeSettings({ budget: { limits: { additionalFiles: 9 } } })
   const limits = { additionalFiles: 3, leads: 1, probes: 4, checks: 2 }

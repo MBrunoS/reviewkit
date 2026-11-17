@@ -100,7 +100,7 @@ describe('runs', () => {
   it('keeps stored reviews when upgrading a schema 10 database for cleanup claims', () => {
     const run = finish(started(startRun(db, start())).key)
     saveReviewRecord(db, run.key, { markdown: 'Trivial: typo.\n' })
-    db.exec('DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
+    db.exec('DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
     const upgraded = openDb(path)
     try {
       expect(reviewRecordOf(upgraded, run.key)).toEqual({ markdown: 'Trivial: typo.\n' })
@@ -319,7 +319,7 @@ describe('schema', () => {
   it('upgrades a schema 12 database, keeping its usage records, and adds the evidence and budget tables', () => {
     const run = finish(started(startRun(db, start())).key)
     db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, '{}')").run(run.key)
-    db.exec('DROP TABLE evidence; DROP TABLE run_budgets; PRAGMA user_version = 12;')
+    db.exec('DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; DROP TABLE evidence; DROP TABLE run_budgets; PRAGMA user_version = 12;')
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
