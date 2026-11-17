@@ -16,7 +16,7 @@ import schema from '../../spec/stats.schema.json'
 import type { Review } from './check-review'
 import { predatesFinish, reviewTiming } from './compare'
 import { CATEGORIES, findingsOf, type Finding } from './findings'
-import { findingStats, runStatus, type Decision, type Status } from './lifecycle'
+import { findingStats, runStatus, runTracks, type Decision, type Status } from './lifecycle'
 import type { Scope } from './scope'
 import { finishedRunsWhere, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
 import { inputOf, type Tokens, type UsageRow } from './usage'
@@ -61,6 +61,13 @@ export interface StatsFinding {
   status: Status
   decision: Decision | null
   reason: string | null
+  /**
+   * The lifecycle track: the ID the finding had in the first run of the PR
+   * that raised it, the same in every run that raises it again. Null when the
+   * run predates statuses. Added after version 1 shipped, so older documents
+   * may lack it.
+   */
+  track?: string | null
 }
 
 export interface StatsRun {
@@ -111,6 +118,12 @@ export interface StatsRun {
   } | null
   /** What this run recorded about findings; null when the run predates statuses. */
   outcomes: { new: number; stillThere: number; resolved: number; filed: number; dismissed: number } | null
+  /**
+   * The findings this run resolved, with their tracks. Null when the run
+   * predates statuses. Added after version 1 shipped, so older documents may
+   * lack it.
+   */
+  resolvedFindings?: { findingId: string; track: string; rule: string }[] | null
 }
 
 type Outcomes = ReturnType<typeof findingStats>
@@ -128,7 +141,7 @@ export interface StatsExport {
 
 type ReviewFinding = Review['findings'][number]
 
-function findingItems(db: Db, run: Parameters<typeof runStatus>[1], review: Review | undefined): StatsRun['findings'] {
+function findingItems(db: Db, run: Parameters<typeof runStatus>[1], review: Review | undefined, tracks: Map<string, string>): StatsRun['findings'] {
   const recorded: (ReviewFinding | Finding)[] = review?.findings ?? findingsOf(db, run.key)
   // Older reviews kept only as Markdown have no structured findings.
   const record = reviewRecordOf(db, run.key)
@@ -151,6 +164,7 @@ function findingItems(db: Db, run: Parameters<typeof runStatus>[1], review: Revi
       status: known?.status ?? 'unknown',
       decision: (known?.decision as Decision | null | undefined) ?? null,
       reason: known?.reason ?? null,
+      track: tracks.get(finding.findingId) ?? null,
     }
   })
   const byCategory = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<(typeof CATEGORIES)[number], number>
@@ -180,6 +194,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
   const review = reviewRecordOf(db, run.key)?.review
   const status = runStatus(db, run)
   const estimate = runEstimateOf(db, run.key)
+  const lifecycle = runTracks(db, run)
   const decided = (decision: Decision) => status.findings.filter((f) => f.decision === decision).length
   return {
     repository: run.repository,
@@ -201,7 +216,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
       : null,
     gaps,
     estimate: estimate ? { madeAt: estimate.madeAt, basis: estimate.basis, inputTokens: estimate.inputTokens, samples: estimate.samples, tokens: estimate.tokens } : null,
-    findings: findingItems(db, run, review),
+    findings: findingItems(db, run, review, lifecycle.tracks),
     outcomes: status.tracked
       ? {
           new: status.findings.filter((f) => f.status === 'new').length,
@@ -211,6 +226,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
           dismissed: decided('dismissed'),
         }
       : null,
+    resolvedFindings: status.tracked ? lifecycle.resolved : null,
   }
 }
 
