@@ -53,7 +53,9 @@ import { plannedSkips } from './runs'
 import { repoRoot } from './run-context'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
-import { effectiveStages, loadSettings, type Host } from './settings'
+import { capContext, rankCallers } from './context-limits'
+import { recordUnchecked } from './evidence'
+import { DEFAULT_CONTEXT_LIMITS, effectiveStages, loadSettings, type Host } from './settings'
 import { abandonRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, type Db, type Run, type StartResult, type StartRun } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
@@ -130,6 +132,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   }
   const excluded = excludePatterns(cfg, options.exclude)
   const settings = loadSettings()
+  const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...settings.budget.limits }
   ensureReviewDirExcluded(root)
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
   // for PRs that have closed since they were reviewed.
@@ -369,7 +372,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         } else {
           mkdirSync(outDir, { recursive: true })
         }
-        const { meta, files } = prepared ?? prepareWorkspace(outDir)
+        const { meta, files, cuts } = prepared ?? prepareWorkspace(outDir)
+        for (const cut of cuts) recordUnchecked(db, run.key, 'plan', cut, 'limit')
         writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
         if (hashes) recordArtifactHashes(db, run, hashes)
         saveRunEstimate(db, run.key, estimate)
@@ -385,6 +389,12 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   }
 
   function prepareWorkspace(outDir: string) {
+    const cuts: string[] = []
+    const writeContext = (name: 'intent' | 'signals' | 'callers', text: string, prefix = '') => {
+      const capped = capContext(text, contextLimits[`${name}Chars`])
+      if (capped.omitted) cuts.push(`${name} context: ${capped.omitted} characters omitted by budget.limits.${name}Chars`)
+      writeFileSync(join(outDir, `${name}.md`), prefix + capped.text)
+    }
     writeFileSync(join(outDir, 'source.diff'), sourceDiff + '\n')
     writeFileSync(join(outDir, 'tests.diff'), testsDiff + '\n')
 
@@ -411,19 +421,21 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         `; author ticked ${[ticked.ios && 'iOS', ticked.android && 'Android'].filter(Boolean).join(' + ') || 'nothing'}` +
         (missing.length ? `. **Not run on: ${missing.join(', ')}.**` : '.')
 
-    writeFileSync(
-      join(outDir, 'intent.md'),
+    writeContext(
+      'intent',
+      [
+        '\n## PR description\n',
+        body || '_(empty — no stated intent; say so in every report)_',
+        ...(issues.length ? ['', ...issues] : ['\n_No linked issue._']),
+      ].join('\n') + '\n',
       [
         `# PR #${view.number}: ${view.title}`,
         `${view.url} — by @${view.author.login}${view.isDraft ? ' (draft)' : ''}`,
         trivialConflicts.length
-          ? `\n> **Marked trivial, but touches runtime code:** ${trivialConflicts.join(', ')}`
+          ? `\n> **Marked trivial, but touches runtime code:** ${trivialConflicts.length} path(s); inspect files.md for the changed paths.`
           : '',
         mobileLine,
         incremental ? `\n> Incremental review: changes since previously reviewed head \`${base}\`.` : '',
-        '\n## PR description\n',
-        body || '_(empty — no stated intent; say so in every report)_',
-        ...(issues.length ? ['', ...issues] : ['\n_No linked issue._']),
       ].join('\n') + '\n',
     )
 
@@ -479,21 +491,18 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     const symbols = signals.changedSymbols.map((s) => ({ ...s, callers: callersOf(s.name, s.path) }))
 
     const bullets = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '_none_')
-    writeFileSync(
-      join(outDir, 'callers.md'),
-      [
-        '# Caller candidates at the PR head',
-        'Text matches in source files only. Check whether each match is a call.',
-        bullets(symbols.map((s) => {
-          const listed = s.callers.slice(0, 10).map((path) => `\`${path}\``).join(', ')
-          const more = s.callers.length > 10 ? ` (+${s.callers.length - 10} more)` : ''
-          return `\`${s.name}\` in \`${s.path}\`: ${listed || 'no matches outside its file'}${more}`
-        })),
-      ].join('\n') + '\n',
-    )
+    const candidates = rankCallers(symbols.flatMap((s) => s.callers.map((caller) => ({ name: s.name, path: s.path, caller }))), routedPaths)
+    const selected = candidates.slice(0, contextLimits.callerCandidates)
+    const omittedCallers = candidates.length - selected.length
+    if (omittedCallers) cuts.push(`callers context: ${omittedCallers} caller candidates omitted by budget.limits.callerCandidates`)
+    writeContext('callers', [
+      ...selected.map((s) => `- \`${s.name}\` in \`${s.path}\`: \`${s.caller}\``),
+      ...symbols.filter((s) => !s.callers.length).map((s) => `- \`${s.name}\` in \`${s.path}\`: no matches outside its file`),
+    ].join('\n') + '\n', '# Caller candidates at the PR head\nText matches in source files only, ranked by relevance. Check whether each match is a call.\n' +
+      (omittedCallers ? `> Context cut: ${omittedCallers} caller candidates omitted (limit ${contextLimits.callerCandidates}).\n` : ''))
 
-    writeFileSync(
-      join(outDir, 'signals.md'),
+    writeContext(
+      'signals',
       [
         `# Signals from the diff: PR #${pr}`,
         'Pulled by regex from source.diff. A miss means "no signal", not "proven absent".',
@@ -507,7 +516,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         `\n## Env vars\nNew: ${signals.envVarsAdded.join(', ') || 'none'}\nNo longer read: ${signals.envVarsRemoved.join(', ') || 'none'}`,
         ...signals.rules.map(
           (r) =>
-            `\n## ${r.title}\n${r.hits.length ? bullets(r.hits.slice(0, 20).map((h) => `\`${h}\``)) + (r.hits.length > 20 ? `\n- +${r.hits.length - 20} more` : '') : '_none_'}` +
+            `\n## ${r.title}\n${r.hits.length ? bullets(r.hits.map((h) => `\`${h}\``)) : '_none_'}` +
             (r.warning ? `\n\n> ${r.warning}` : ''),
         ),
         `\n## Removed export and route candidates\n${bullets(removedSurfaces(parsedSource))}`,
@@ -539,11 +548,11 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         files.push(path)
       }
     }
-    const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked,
+    const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, trivialTicked: trivialTicked && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
       mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
-    return { meta, files }
+    return { meta, files, cuts }
   }
 
   const started = startWorkspace()

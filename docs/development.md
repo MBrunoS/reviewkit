@@ -39,6 +39,8 @@ The sample config in `tests/fixtures/review-config.json` exercises every config 
 ## Changing a skill
 
 The skills are prose, so the only real test is a review.
+- **Compact output.** `skills/review-pr/output-rules.md` is included as `output.rules` in every stage spec, including report. Required explanation and machine-read tables remain; empty optional report sections are omitted.
+- **Conditional references.** Stage specs keep common work in SKILL.md. Open references only when their named condition applies: direct calls, mobile changes, revert environment failures, incremental consolidation, nonempty verification, resume or headless launch.
 - **One source of truth.** A stage's logic lives in its `SKILL.md`. The CLI stage spec points at it; workers are generic. `categories.md` is the single definition of the finding categories.
 - **Mechanical rules beat prose rules.** Agents reliably downgrade findings to softer buckets late in a long session. When a rule matters, make a script check it, as `check-report` does for the removed-behaviour count.
 - **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session.

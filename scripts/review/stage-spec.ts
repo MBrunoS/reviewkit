@@ -101,10 +101,12 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     previousWorkspace: baseline ?? (previous ? join(previous.root, previous.workspace) : null),
     ...(findingsKnown ? { baselineFindings: earlierFindings } : {}),
     output: {
+      rules: readFileSync(join(root, 'skills', 'review-pr', 'output-rules.md'), 'utf8').trim(),
       files: [...(OUTPUT[stage] ? [OUTPUT[stage]!] : []), ...(stage === 'report' ? ['review.json', 'report-prose.json'] : []), ...(stage === 'nearby' ? ['issues/*.md (only proven leads)'] : []), ...(stage === 'handoff' ? ['checklist.md (only when accepted)'] : [])],
       reply: background ? 'One line: artifact path and finding counts. Do not paste the file.' : 'Follow the stage skill, including any reviewer hand-off.',
     },
     instructions: [
+      'Follow output.rules for all prose and artifacts. Required structured records and review safeguards still apply.',
       'Read skillPath and follow it with this run id as $ARGUMENTS. The run already exists. Use this workspace and the recorded base/head; never start a run.',
       'Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.',
       ...(run.mode === 'headless' && stage !== 'finish' ? ['For headless Phase A, use the supplied PATH as-is. If the installation path contains shell glob characters, use reviewkit on PATH as <cli>.'] : []),
