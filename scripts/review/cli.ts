@@ -145,9 +145,9 @@ export const COMMANDS: Record<string, Command> = {
     load: () => import('./compare'),
   },
   stats: {
-    usage: 'stats [--json]',
-    summary: 'findings filed, dismissed and resolved, per rule and per model',
-    options: { json: flag },
+    usage: 'stats [--json | --csv runs|stages|findings] [--since <date>] [--pr <n>] [--all-repos]',
+    summary: 'finished reviews: usage, timing and finding outcomes; export as JSON or CSV',
+    options: { json: flag, csv: value, since: value, pr: value, 'all-repos': flag },
     load: () => import('./stats'),
   },
   root: {

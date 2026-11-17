@@ -791,6 +791,39 @@ export function finishedRuns(db: Db, repo: number): (Run & { findingCount: numbe
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }))
 }
 
+/** Which finished runs a report covers: one repository (all when absent), one PR, finished at or after `since` (an ISO timestamp). */
+export interface RunFilter {
+  repo?: number
+  pr?: number
+  since?: string
+}
+
+/** The SQL condition for `filter` on the runs table aliased `alias`, with its parameters. */
+export function runFilterSql({ repo, pr, since }: RunFilter, alias = 'r'): { where: string; params: (number | string)[] } {
+  const clauses = [`${alias}.state = 'finished'`]
+  const params: (number | string)[] = []
+  for (const [column, value] of [['repo', repo], ['pr', pr]] as const) {
+    if (value === undefined) continue
+    clauses.push(`${alias}.${column} = ?`)
+    params.push(value)
+  }
+  if (since !== undefined) {
+    clauses.push(`${alias}.finished_at >= ?`)
+    params.push(since)
+  }
+  return { where: clauses.join(' AND '), params }
+}
+
+/** Finished runs matching `filter`, oldest first, each with its repository key. */
+export function finishedRunsWhere(db: Db, filter: RunFilter): (Run & { repository: string })[] {
+  const { where, params } = runFilterSql(filter)
+  const rows = db.prepare(`
+    SELECT r.*, p.key AS repository FROM runs r JOIN repos p ON p.id = r.repo
+    WHERE ${where} ORDER BY r.finished_at, p.key, r.pr, r.seq
+  `).all(...params) as unknown as (RunRow & { repository: string })[]
+  return rows.map((row) => ({ ...toRun(row), repository: row.repository }))
+}
+
 export function retentionCandidates(
   db: Db, repo: number, open: ReadonlySet<number>, policy: { perPr?: number; days?: number }, except?: number,
 ): Run[] {

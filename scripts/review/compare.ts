@@ -77,7 +77,7 @@ export function compareFindings<T extends ComparableFinding>(before: T[], after:
   }
 }
 
-function predatesFinish(run: Run, usage: UsageCollection, stages: ReturnType<typeof stagesOf>): boolean {
+export function predatesFinish(run: Run, usage: UsageCollection, stages: ReturnType<typeof stagesOf>): boolean {
   if (run.state !== 'finished') return false
   if (usage.phase) return usage.phase === 'draft'
   // Older records only have a timestamp. Finish records usage before marking done.
