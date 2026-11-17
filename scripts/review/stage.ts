@@ -20,6 +20,7 @@ import { spec } from './stage-spec'
 import { checkpoint, describeBudget } from './budget'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { usageError, type Args } from './args'
+import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type Stage, type StageAction } from './runs'
@@ -74,7 +75,10 @@ export function main({ positionals, values }: Args): void {
           // Runs begun before structured rendering can still finish their Markdown report.
           if (!hasStructuredReview(db, current)) {
             recordArtifacts(db, current, ['report.md'])
-            if (stage === 'finish') saveReviewRecord(db, current.key, { markdown: readFileSync(join(ws, 'report.md'), 'utf8') })
+            if (stage === 'finish') {
+              saveReviewRecord(db, current.key, { markdown: readFileSync(join(ws, 'report.md'), 'utf8') })
+              recordLifecycle(db, current)
+            }
             return
           }
           try {
@@ -87,6 +91,7 @@ export function main({ positionals, values }: Args): void {
                   renderRecord(saved) !== readFileSync(join(ws, 'report.md'), 'utf8')) {
                 throw new Refused('stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final')
               }
+              recordLifecycle(db, current)
             }
           } catch (error) {
             throw new Refused((error as Error).message)
