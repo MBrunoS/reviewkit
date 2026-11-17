@@ -9,7 +9,7 @@
 export const STAGES = ['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const
 export type Stage = (typeof STAGES)[number]
 export type StageState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
-export type RunState = 'active' | 'finished' | 'abandoned'
+export type RunState = 'active' | 'finished' | 'abandoned' | 'interrupted' | 'preparing'
 export type StageAction = 'begin' | 'done' | 'fail' | 'skip'
 
 export interface StageRow {
@@ -56,7 +56,9 @@ const satisfied = (s: StageState | undefined) => s === 'done' || s === 'skipped'
  */
 export function refusal(run: RunState, stages: StageRow[], action: StageAction, stage: Stage): string | null {
   if (run === 'finished') return 'this run is finished. Start a new run to review again'
-  if (run === 'abandoned') return 'this run was replaced by a newer one. Use the run that replaced it'
+  if (run === 'abandoned') return 'this run was abandoned'
+  if (run === 'preparing') return 'this run is still preparing its workspace'
+  if (run === 'interrupted') return 'this run was interrupted; resume it before continuing'
   const state = (s: Stage) => stages.find((row) => row.stage === s)?.state
   const current = state(stage) ?? 'pending'
   switch (action) {

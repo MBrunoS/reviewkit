@@ -1,3 +1,4 @@
+import { dropOwnershipColumns } from '../../fixtures/state-schema'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -139,6 +140,7 @@ describe('upgrading to finding statuses', () => {
     const saved = addFinding(db, repo, first.id, input())
     reportDone(first)
     finish(first, false)
+    dropOwnershipColumns(db)
     db.exec('DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; PRAGMA user_version = 13;')
     db.close()
     db = openDb(path)
