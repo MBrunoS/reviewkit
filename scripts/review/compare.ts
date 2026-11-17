@@ -2,6 +2,7 @@ import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util'
 import { usageError, type Args } from './args'
 import type { Review } from './check-review'
 import type { ReviewEstimate } from './estimate'
+import { matchFindings } from './fingerprint'
 import { estimateCost, ratesFrom, type Rates } from './rates'
 import { repoRoot } from './run-context'
 import { parseRunId, type StageRow } from './runs'
@@ -63,33 +64,17 @@ type ComparableFinding = {
   evidence?: { text: string }
 }
 
-const normalize = (text?: string) => text?.trim().replace(/\s+/g, ' ')
-const fingerprint = (finding: ComparableFinding) =>
-  JSON.stringify(finding.path
-    ? [finding.rule, finding.path, normalize(finding.quote)]
-    : [finding.rule, normalize(finding.evidence?.text)])
-
 export function compareFindings<T extends ComparableFinding>(before: T[], after: T[]) {
-  const remaining = new Set(after)
-  const matched: { before: T; after: T; changed: boolean }[] = []
-  const removed: T[] = []
-  for (const finding of before) {
-    const candidates = [...remaining].filter((candidate) => fingerprint(candidate) === fingerprint(finding))
-    // Repeated code can have the same quote. Prefer a matching range and
-    // leave ambiguous findings unmatched when the ranges have moved.
-    const atRange = candidates.filter((candidate) => candidate.startLine === finding.startLine && candidate.endLine === finding.endLine)
-    const match = atRange.length === 1 ? atRange[0] : candidates.length === 1 &&
-      before.filter((candidate) => fingerprint(candidate) === fingerprint(finding)).length === 1 ? candidates[0] : undefined
-    if (!match) {
-      removed.push(finding)
-      continue
-    }
-    remaining.delete(match)
-    const { findingId: _before, ...previousFields } = finding
-    const { findingId: _after, ...currentFields } = match
-    matched.push({ before: finding, after: match, changed: !isDeepStrictEqual(previousFields, currentFields) })
+  const { matched, added, removed } = matchFindings(before, after)
+  return {
+    added,
+    removed,
+    matched: matched.map(({ before: previous, after: current }) => {
+      const { findingId: _before, ...previousFields } = previous
+      const { findingId: _after, ...currentFields } = current
+      return { before: previous, after: current, changed: !isDeepStrictEqual(previousFields, currentFields) }
+    }),
   }
-  return { added: [...remaining], removed, matched }
 }
 
 function predatesFinish(run: Run, usage: UsageCollection, stages: ReturnType<typeof stagesOf>): boolean {

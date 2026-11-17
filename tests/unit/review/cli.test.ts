@@ -960,6 +960,14 @@ describe('a run, through the CLI', () => {
       expect(record).toMatchObject({ review: { phase: 'final' }, prose: { details: { [saved.findingId]: details } } })
       expect(record).not.toHaveProperty('markdown')
     } finally { finished.db.close() }
+    const status = run('finding', 'status', first.id, '--json')
+    expect(status.status, status.stderr).toBe(0)
+    expect(JSON.parse(status.stdout)).toMatchObject({ tracked: true, findings: [{ findingId: saved.findingId, status: 'new', decision: null }] })
+    step('finding', 'dismiss', first.id, saved.findingId, '--reason', 'Covered by the queue.')
+    const stats = run('stats')
+    expect(stats.status, stats.stderr).toBe(0)
+    expect(stats.stdout).toContain(`${finding.rule}\t1\t0\t1\t0\t0`)
+    expect(JSON.parse(run('stats', '--json').stdout).byRule).toContainEqual({ rule: finding.rule, findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 })
 
     const final = artifact(first.id, 'report.md')
     rmSync(join(repo, '.review'), { recursive: true })
@@ -1013,6 +1021,8 @@ describe('a run, through the CLI', () => {
     const { db } = openState()
     db.exec(`
       DROP TABLE run_estimates;
+      DROP TABLE finding_status;
+      ALTER TABLE runs DROP COLUMN findings_tracked_at;
       DROP TABLE evidence;
       DROP TABLE run_budgets;
       DROP TABLE usage_collections;

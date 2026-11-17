@@ -2823,8 +2823,8 @@ var require_resolve = __commonJS({
       }
       return count;
     }
-    function getFullPath(resolver, id = "", normalize3) {
-      if (normalize3 !== false)
+    function getFullPath(resolver, id = "", normalize2) {
+      if (normalize2 !== false)
         id = normalizeId(id);
       const p = resolver.parse(id);
       return _getFullPath(resolver, p);
@@ -4453,7 +4453,7 @@ var require_fast_uri = __commonJS({
       }
       return stringScheme;
     }
-    function normalize3(uri, options) {
+    function normalize2(uri, options) {
       if (typeof uri === "string") {
         uri = /** @type {T} */
         normalizeString(uri, options);
@@ -4853,7 +4853,7 @@ var require_fast_uri = __commonJS({
     }
     var fastUri = {
       SCHEMES,
-      normalize: normalize3,
+      normalize: normalize2,
       resolve: resolve3,
       resolveComponent,
       equal,
@@ -7999,6 +7999,54 @@ var init_review_schema = __esm({
   }
 });
 
+// scripts/review/fingerprint.ts
+import { createHash as createHash2 } from "node:crypto";
+function fingerprint(finding) {
+  const key = finding.path ? [finding.rule, finding.path, normalizeText(finding.quote)] : [finding.rule, normalizeText(evidenceText(finding.evidence))];
+  return createHash2("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
+}
+function matchFindings(before, after) {
+  const prints = new Map([...before, ...after].map((f) => [f, fingerprint(f)]));
+  const pairs = /* @__PURE__ */ new Map();
+  const taken = /* @__PURE__ */ new Set();
+  const pair = (b, a) => {
+    pairs.set(b, a);
+    taken.add(a);
+  };
+  const open = () => ({ b: before.filter((f) => !pairs.has(f)), a: after.filter((f) => !taken.has(f)) });
+  for (const b of before) {
+    const a = after.find((f) => !taken.has(f) && f.findingId === b.findingId && prints.get(f) === prints.get(b));
+    if (a) pair(b, a);
+  }
+  let { b: left, a: right } = open();
+  for (const b of left) {
+    const same = (f) => prints.get(f) === prints.get(b) && sameRange(f, b);
+    const candidates = right.filter((f) => !taken.has(f) && same(f));
+    if (candidates.length === 1 && left.filter(same).length === 1) pair(b, candidates[0]);
+  }
+  ;
+  ({ b: left, a: right } = open());
+  for (const b of left) {
+    const same = (f) => prints.get(f) === prints.get(b);
+    const candidates = right.filter(same);
+    if (candidates.length === 1 && left.filter(same).length === 1) pair(b, candidates[0]);
+  }
+  return {
+    matched: before.filter((b) => pairs.has(b)).map((b) => ({ before: b, after: pairs.get(b) })),
+    added: after.filter((a) => !taken.has(a)),
+    removed: before.filter((b) => !pairs.has(b))
+  };
+}
+var normalizeText, evidenceText, sameRange;
+var init_fingerprint = __esm({
+  "scripts/review/fingerprint.ts"() {
+    "use strict";
+    normalizeText = (text2) => (text2 ?? "").trim().replace(/\s+/g, " ");
+    evidenceText = (evidence) => typeof evidence === "string" ? evidence : evidence?.text;
+    sameRange = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
+  }
+});
+
 // scripts/review/run-context.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
 function openRun(id) {
@@ -8048,7 +8096,7 @@ var init_markdown = __esm({
 });
 
 // scripts/review/scope.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 import { posix } from "node:path";
 function pathPattern(pattern) {
   return !/[\\\x00-\x1f]/.test(pattern) && !pattern.startsWith("!") && pattern.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== "..");
@@ -8084,7 +8132,7 @@ function assessScope(changedPaths, expected) {
 }
 function scopeFinding(scope, repository, pr, origin) {
   if (!scope?.outsidePaths.length) return void 0;
-  const hash = createHash2("sha256").update(JSON.stringify([SCOPE_RULE, origin, repository.toLowerCase(), pr])).digest("hex");
+  const hash = createHash3("sha256").update(JSON.stringify([SCOPE_RULE, origin, repository.toLowerCase(), pr])).digest("hex");
   return {
     findingId: `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`,
     category: "Should fix",
@@ -8100,6 +8148,239 @@ var init_scope = __esm({
     init_markdown();
     SCOPE_RULE = "scope:expected-paths";
     SCOPE_UNKNOWN = "Scope could not be checked because there was no unambiguous expected path list.";
+  }
+});
+
+// scripts/review/lifecycle.ts
+var lifecycle_exports = {};
+__export(lifecycle_exports, {
+  DECISIONS: () => DECISIONS,
+  LIFECYCLE: () => LIFECYCLE,
+  baselineFindings: () => baselineFindings,
+  findingStats: () => findingStats,
+  ledger: () => ledger,
+  recordDecision: () => recordDecision,
+  recordLifecycle: () => recordLifecycle,
+  runFindings: () => runFindings,
+  runStatus: () => runStatus
+});
+function snapshot(finding) {
+  const evidence = typeof finding.evidence === "string" ? finding.evidence : finding.evidence.text;
+  const models = "sourceModels" in finding && Array.isArray(finding.sourceModels) ? [...finding.sourceModels] : [];
+  return "path" in finding && finding.path ? { findingId: finding.findingId, rule: finding.rule, path: finding.path, startLine: finding.startLine, endLine: finding.endLine, quote: finding.quote, models } : { findingId: finding.findingId, rule: finding.rule, evidence, models };
+}
+function runFindings(db, run2) {
+  const review = reviewRecordOf(db, run2)?.review;
+  return review ? review.findings.map(snapshot) : findingsOf(db, run2).map(snapshot);
+}
+function statusRows(db, where, ...params) {
+  return db.prepare(`
+    SELECT s.*, r.id AS run_id, r.pr FROM finding_status s JOIN runs r ON r.key = s.run
+    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
+    ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
+  `).all(...params);
+}
+function earlierRuns(db, run2) {
+  return db.prepare(
+    "SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? ORDER BY seq DESC"
+  ).all(run2.repo, run2.pr, run2.seq);
+}
+function ledger(db, run2) {
+  const earlier = earlierRuns(db, run2);
+  if (!earlier.length) return [];
+  if (!earlier.some(({ tracked }) => tracked)) {
+    const last = earlier[0];
+    return runFindings(db, last.key).map((f) => ({
+      ...f,
+      track: f.findingId,
+      fingerprint: fingerprint(f),
+      status: "unknown",
+      run: last.id,
+      head: last.head
+    }));
+  }
+  const heads = new Map(earlier.map(({ id, head }) => [id, head]));
+  const tracks = /* @__PURE__ */ new Map();
+  for (const row of statusRows(db, "r.repo = ? AND r.pr = ? AND r.seq < ?", run2.repo, run2.pr, run2.seq)) {
+    tracks.set(row.track, {
+      ...fromRow(row),
+      track: row.track,
+      fingerprint: row.fingerprint,
+      status: row.status,
+      ...row.reason ? { reason: row.reason } : {},
+      run: row.run_id,
+      head: heads.get(row.run_id)
+    });
+  }
+  return [...tracks.values()];
+}
+function baselineFindings(db, run2) {
+  const strip = ({ head: _head, track: _track, fingerprint: _print, ...finding }) => finding;
+  const entries = ledger(db, run2);
+  return {
+    open: entries.filter(({ status: status2 }) => OPEN.includes(status2)).map(strip),
+    dismissed: entries.filter(({ status: status2 }) => status2 === "dismissed").map(strip)
+  };
+}
+function save(db, run2, kind, status2, finding, track, reason) {
+  insert(db).run(
+    run2.key,
+    finding.findingId,
+    kind,
+    status2,
+    track,
+    fingerprint(finding),
+    finding.rule,
+    finding.path ?? null,
+    finding.startLine ?? null,
+    finding.endLine ?? null,
+    finding.path ? finding.quote ?? null : null,
+    finding.path ? null : finding.evidence ?? null,
+    JSON.stringify(finding.models),
+    reason ?? null,
+    (/* @__PURE__ */ new Date()).toISOString()
+  );
+}
+function decisionsOf(db, run2) {
+  return db.prepare("SELECT s.*, ? AS run_id, ? AS pr FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id").all(run2.id, run2.pr, run2.key);
+}
+function recordLifecycle(db, run2) {
+  transaction(db, () => {
+    const final = runFindings(db, run2.key);
+    const decided = decisionsOf(db, run2);
+    const ids = new Set(final.map(({ findingId }) => findingId));
+    const raised = [...final, ...decided.filter((row) => !ids.has(row.finding_id)).map(fromRow)];
+    const candidates = ledger(db, run2).filter(({ status: status2 }) => status2 !== "resolved");
+    const { matched, added, removed } = matchFindings(candidates, raised);
+    db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'lifecycle'").run(run2.key);
+    const tracks = /* @__PURE__ */ new Map();
+    for (const { before, after } of matched) {
+      save(db, run2, "lifecycle", "still there", after, before.track);
+      tracks.set(after.findingId, before.track);
+    }
+    for (const finding of added) {
+      save(db, run2, "lifecycle", "new", finding, finding.findingId);
+      tracks.set(finding.findingId, finding.findingId);
+    }
+    for (const entry of removed) {
+      if (entry.status === "dismissed" || entry.head === run2.head) continue;
+      save(db, run2, "lifecycle", "resolved", entry, entry.track);
+    }
+    const current = new Map(final.map((f) => [f.findingId, f]));
+    for (const row of decided) {
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?").run(run2.key, "decision", row.finding_id);
+      save(db, run2, "decision", row.status, current.get(row.finding_id) ?? fromRow(row), tracks.get(row.finding_id) ?? row.finding_id, row.reason ?? void 0);
+    }
+    db.prepare("UPDATE runs SET findings_tracked_at = ? WHERE key = ?").run((/* @__PURE__ */ new Date()).toISOString(), run2.key);
+  });
+}
+function recordDecision(db, run2, findingIds, status2, reason) {
+  transaction(db, () => {
+    const current = db.prepare("SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?").get(run2.key);
+    if (!current || current.state === "abandoned") throw new Refused(`run ${run2.id} is ${current?.state ?? "missing"}`);
+    if (current.state === "active" && current.headless_lease_until !== null) throw new Refused("headless Phase A cannot file or dismiss findings; the reviewer does at finish");
+    if (current.state === "active" && stagesOf(db, run2.key).find(({ stage }) => stage === "report")?.state !== "done") {
+      throw new Refused(`run ${run2.id} has no completed report yet; file or dismiss findings at finish`);
+    }
+    const known = new Map([...findingsOf(db, run2.key).map(snapshot), ...runFindings(db, run2.key)].map((f) => [f.findingId, f]));
+    const missing = findingIds.find((id) => !known.has(id));
+    if (missing) throw new Refused(`no finding ${missing} in run ${run2.id}`);
+    const lifecycleTrack = db.prepare("SELECT track FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND finding_id = ? AND status <> 'resolved'");
+    for (const id of new Set(findingIds)) {
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run2.key, id);
+      const track = current.findings_tracked_at ? lifecycleTrack.get(run2.key, id)?.track ?? id : null;
+      save(db, run2, "decision", status2, known.get(id), track, reason);
+    }
+  });
+}
+function runStatus(db, run2) {
+  const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run2.key).findings_tracked_at !== null;
+  const rows = db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id").all(run2.key);
+  const lifecycle = new Map(rows.filter((r) => r.kind === "lifecycle" && r.status !== "resolved").map((r) => [r.finding_id, r.status]));
+  const decision = new Map(rows.filter((r) => r.kind === "decision").map((r) => [r.finding_id, r]));
+  const findings = runFindings(db, run2.key).map((f) => ({
+    ...f,
+    status: tracked ? lifecycle.get(f.findingId) ?? "unknown" : "unknown",
+    decision: decision.get(f.findingId)?.status ?? null,
+    ...decision.get(f.findingId)?.reason ? { reason: decision.get(f.findingId).reason } : {}
+  }));
+  const resolved = rows.filter((r) => r.kind === "lifecycle" && r.status === "resolved").map(fromRow);
+  return { run: run2.id, tracked, findings, resolved };
+}
+function findingStats(db, repo) {
+  const tracks = /* @__PURE__ */ new Map();
+  for (const row of statusRows(db, "r.repo = ?", repo)) {
+    const key = JSON.stringify([row.pr, row.track]);
+    const track = tracks.get(key) ?? { rule: row.rule, models: [], resolved: false };
+    track.rule = row.rule;
+    track.models = JSON.parse(row.models);
+    if (row.kind === "decision") track.decision = row.status;
+    else track.resolved = row.status === "resolved";
+    tracks.set(key, track);
+  }
+  const unknown = /* @__PURE__ */ new Map();
+  const untracked = db.prepare(
+    "SELECT * FROM runs WHERE repo = ? AND state = 'finished' AND findings_tracked_at IS NULL ORDER BY seq"
+  ).all(repo);
+  for (const row of untracked) {
+    for (const finding of runFindings(db, row.key)) {
+      if (tracks.has(JSON.stringify([row.pr, finding.findingId]))) continue;
+      unknown.set(JSON.stringify([row.pr, fingerprint(finding)]), { rule: finding.rule, models: finding.models });
+    }
+  }
+  const byRule = /* @__PURE__ */ new Map();
+  const byModel = /* @__PURE__ */ new Map();
+  const count = (rule, models, add2) => {
+    for (const [table, keys] of [[byRule, [rule]], [byModel, models.length ? models : ["unknown"]]]) {
+      for (const key of keys) {
+        const counts = table.get(key) ?? zero();
+        add2(counts);
+        table.set(key, counts);
+      }
+    }
+  };
+  for (const { rule, models, decision, resolved } of tracks.values()) {
+    count(rule, models, (c) => {
+      c.findings++;
+      if (decision) c[decision]++;
+      if (resolved) c.resolved++;
+    });
+  }
+  for (const { rule, models } of unknown.values()) count(rule, models, (c) => {
+    c.unknown++;
+  });
+  const rows = (table, name) => [...table].sort(([a], [b]) => a.localeCompare(b)).map(([key, counts]) => ({ [name]: key, ...counts }));
+  return {
+    schema: 1,
+    runs: {
+      tracked: db.prepare("SELECT COUNT(*) AS n FROM runs WHERE repo = ? AND state = 'finished' AND findings_tracked_at IS NOT NULL").get(repo).n,
+      untracked: untracked.length
+    },
+    byRule: rows(byRule, "rule"),
+    byModel: rows(byModel, "model")
+  };
+}
+var LIFECYCLE, DECISIONS, fromRow, OPEN, insert, zero;
+var init_lifecycle = __esm({
+  "scripts/review/lifecycle.ts"() {
+    "use strict";
+    init_fingerprint();
+    init_findings();
+    init_state();
+    LIFECYCLE = ["new", "still there", "resolved"];
+    DECISIONS = ["filed", "dismissed"];
+    fromRow = (row) => ({
+      findingId: row.finding_id,
+      rule: row.rule,
+      ...row.path === null ? { evidence: row.evidence ?? "" } : { path: row.path, startLine: row.start_line ?? void 0, endLine: row.end_line ?? void 0, quote: row.quote ?? "" },
+      models: JSON.parse(row.models)
+    });
+    OPEN = ["new", "still there", "filed", "unknown"];
+    insert = (db) => db.prepare(`
+  INSERT INTO finding_status (run, finding_id, kind, status, track, fingerprint, rule, path, start_line, end_line, quote, evidence, models, reason, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+    zero = () => ({ findings: 0, filed: 0, dismissed: 0, resolved: 0, unknown: 0 });
   }
 });
 
@@ -8150,13 +8431,13 @@ function addFinding(db, repo, id, input) {
     if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; findings require an active run`);
     const current = findingsOf(db, run2.key);
     const retry = current.find(
-      (f) => sameCode(f, input) && sameRange(f, input) && f.category === input.category && f.risk === input.risk && f.evidence === input.evidence
+      (f) => sameCode(f, input) && sameRange2(f, input) && f.category === input.category && f.risk === input.risk && f.evidence === input.evidence
     );
     if (retry) return retry;
     const baseline = run2.incremental && run2.previous ? getRun(db, repo, run2.previous) : void 0;
-    const candidates = baseline?.state === "finished" && baseline.pr === run2.pr && baseline.seq < run2.seq ? findingsOf(db, baseline.key).filter((f) => sameCode(f, input)) : [];
-    const exact = candidates.filter((f) => sameRange(f, input));
-    const match = exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : void 0;
+    const earlier = baseline?.state === "finished" && baseline.pr === run2.pr && baseline.seq < run2.seq ? findingsOf(db, baseline.key) : [];
+    const proposed = { findingId: "", ...input };
+    const match = matchFindings(earlier, [...current, proposed]).matched.find(({ after }) => after === proposed)?.before;
     const findingId = match && !current.some((f) => f.findingId === match.findingId) ? match.findingId : randomUUID();
     db.prepare(
       "INSERT INTO findings (run, finding_id, category, risk, path, start_line, end_line, quote, rule, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -8179,13 +8460,48 @@ function reviseFinding(db, repo, run2, id, input) {
     return { findingId: id, ...input };
   });
 }
-function main2({ positionals, values }) {
+async function lifecycleCommand({ positionals, values }) {
+  const [action, run2, ...ids] = positionals;
+  const usage = "usage: reviewkit finding file|dismiss <run> <finding-id>\u2026 [--reason <text>] | finding status <run> [--json]";
+  if (action === "status" ? ids.length || values.reason !== void 0 : !ids.length || values.json) usageError(usage);
+  const reason = typeof values.reason === "string" ? values.reason.trim() || void 0 : void 0;
+  const { recordDecision: recordDecision2, runStatus: runStatus2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+  const { db, run: current } = openRun(run2);
+  try {
+    if (action !== "status") {
+      recordDecision2(db, current, ids, DECIDE[action], reason);
+      console.log(`run ${current.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${DECIDE[action]}`);
+      return;
+    }
+    const status2 = runStatus2(db, current);
+    if (values.json) {
+      console.log(JSON.stringify(status2, null, 2));
+      return;
+    }
+    if (!status2.tracked) console.log(`run ${current.id} has not recorded finding statuses${current.state === "finished" ? " (it predates them)" : " yet; finish records them"}`);
+    for (const f of status2.findings) {
+      const where = f.path ? `${f.path}:${f.startLine}` : "(no path)";
+      console.log(`${f.findingId}  ${f.status}${f.decision ? `, ${f.decision}` : ""}  ${f.rule}  ${where}${f.reason ? `  (${f.reason})` : ""}`);
+    }
+    for (const f of status2.resolved) console.log(`${f.findingId}  resolved  ${f.rule}  ${f.path ? `${f.path}:${f.startLine}` : "(no path)"}`);
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    console.error(`reviewkit finding refused: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    db.close();
+  }
+}
+function main2(args) {
+  const { positionals, values } = args;
+  if (positionals[0] === "file" || positionals[0] === "dismiss" || positionals[0] === "status") return lifecycleCommand(args);
+  if (values.reason !== void 0) usageError("--reason is only for finding file and finding dismiss");
   const [action, run2, id] = positionals;
   const add2 = action === "add" && positionals.length === 2 && values.json;
   const update = action === "update" && positionals.length === 3 && values.json;
   const remove = action === "remove" && positionals.length === 3 && !values.json;
   if (!add2 && !update && !remove) {
-    usageError("usage: reviewkit finding add <run> --json | update <run> <finding-id> --json | remove <run> <finding-id>");
+    usageError("usage: reviewkit finding add <run> --json | update <run> <finding-id> --json | remove <run> <finding-id> | file|dismiss <run> <finding-id>\u2026 [--reason <text>] | status <run> [--json]");
   }
   let input;
   if (!remove) {
@@ -8207,18 +8523,20 @@ function main2({ positionals, values }) {
     db.close();
   }
 }
-var CATEGORIES, RISKS, sameCode, sameRange;
+var CATEGORIES, RISKS, sameCode, sameRange2, DECIDE;
 var init_findings = __esm({
   "scripts/review/findings.ts"() {
     "use strict";
     init_args();
+    init_fingerprint();
     init_run_context();
     init_scope();
     init_state();
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
     RISKS = ["H", "M", "L"];
     sameCode = (a, b) => a.path === b.path && a.rule === b.rule && a.quote === b.quote;
-    sameRange = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
+    sameRange2 = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
+    DECIDE = { file: "filed", dismiss: "dismissed" };
   }
 });
 
@@ -8742,7 +9060,7 @@ var init_repo = __esm({
 });
 
 // scripts/review/state.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { existsSync as existsSync6, mkdirSync as mkdirSync3, readFileSync as readFileSync7 } from "node:fs";
 import { dirname as dirname2, join as join7 } from "node:path";
 function reviewRecordOf(db, key) {
@@ -8837,6 +9155,29 @@ function openDb(path) {
             used INTEGER,
             updated_at TEXT NOT NULL
           );
+        `);
+        if (version < FINDING_STATUS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN findings_tracked_at TEXT;
+          CREATE TABLE finding_status (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            finding_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('lifecycle', 'decision')),
+            status TEXT NOT NULL CHECK (status IN ('new', 'still there', 'resolved', 'filed', 'dismissed')),
+            track TEXT,
+            fingerprint TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            path TEXT,
+            start_line INTEGER,
+            end_line INTEGER,
+            quote TEXT,
+            evidence TEXT,
+            models TEXT NOT NULL,
+            reason TEXT,
+            created_at TEXT NOT NULL,
+            CHECK ((kind = 'lifecycle') = (status IN ('new', 'still there', 'resolved')))
+          );
+          CREATE INDEX finding_status_run ON finding_status (run, kind);
         `);
         if (version < RUN_ESTIMATES_SCHEMA_VERSION) db.exec(`
           CREATE TABLE run_estimates (
@@ -9086,8 +9427,8 @@ function hashArtifacts(directory, files) {
   });
 }
 function recordArtifactHashes(db, run2, artifacts) {
-  const save = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
-  for (const artifact of artifacts) save.run(run2.key, artifact.path, artifact.sha256);
+  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
+  for (const artifact of artifacts) save2.run(run2.key, artifact.path, artifact.sha256);
 }
 function artifactsOf(db, run2) {
   return db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path").all(run2);
@@ -9236,7 +9577,7 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, Refused, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -9328,8 +9669,9 @@ CREATE TABLE run_sequences (
     PR_CLEANUP_SCHEMA_VERSION = 11;
     USAGE_COLLECTIONS_SCHEMA_VERSION = 12;
     EVIDENCE_SCHEMA_VERSION = 13;
-    RUN_ESTIMATES_SCHEMA_VERSION = 14;
-    SCHEMA_VERSION = 14;
+    FINDING_STATUS_SCHEMA_VERSION = 14;
+    RUN_ESTIMATES_SCHEMA_VERSION = 15;
+    SCHEMA_VERSION = 15;
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
@@ -9358,7 +9700,7 @@ CREATE TABLE run_sequences (
     HEADLESS_HEARTBEAT_MS = 2e4;
     Refused = class extends Error {
     };
-    sha256 = (path) => createHash3("sha256").update(readFileSync7(path)).digest("hex");
+    sha256 = (path) => createHash4("sha256").update(readFileSync7(path)).digest("hex");
     workspaceFrom = (run2, root) => run2.root === root ? run2.workspace : join7(run2.root, run2.workspace);
   }
 });
@@ -10083,7 +10425,7 @@ function summarize(streams, pr, startedBy, run2) {
   const count = (agent, stage, e) => {
     const key = `${agent}\0${stage}\0${e.model}`;
     let r = rows.get(key);
-    if (!r) rows.set(key, r = { stage, agent, model: e.model, calls: 0, tokens: zero() });
+    if (!r) rows.set(key, r = { stage, agent, model: e.model, calls: 0, tokens: zero2() });
     r.calls++;
     add(r.tokens, e.tokens);
   };
@@ -10119,8 +10461,8 @@ function summarize(streams, pr, startedBy, run2) {
         }
       }
     }
-    const main17 = s.events.some((e) => startsRun(e) && e.ts === start);
-    let stage = main17 ? "setup" : null;
+    const main18 = s.events.some((e) => startsRun(e) && e.ts === start);
+    let stage = main18 ? "setup" : null;
     let rank = stage === null ? -1 : RANK[stage];
     const before = [];
     let used = false;
@@ -10167,7 +10509,7 @@ function summarize(streams, pr, startedBy, run2) {
     if (used) sessions[s.tool]++;
   }
   const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || a.model.localeCompare(b.model) || a.agent.localeCompare(b.agent));
-  const total = { calls: 0, tokens: zero() };
+  const total = { calls: 0, tokens: zero2() };
   for (const r of list) {
     total.calls += r.calls;
     add(total.tokens, r.tokens);
@@ -10407,7 +10749,7 @@ function main6({ positionals, values }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
-var STAGES2, zero, add, inputOf, num, RANK, CLI, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, versus, claudeProjectDir, inRepo;
+var STAGES2, zero2, add, inputOf, num, RANK, CLI, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, versus, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -10420,7 +10762,7 @@ var init_usage = __esm({
     init_rates();
     init_verification();
     STAGES2 = ["setup", "plan", "explain", "nearby", "audit", "execute", "report", "handoff", "finish", "other"];
-    zero = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+    zero2 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
     add = (a, b) => {
       a.input += b.input;
       a.cacheWrite += b.cacheWrite;
@@ -10527,7 +10869,7 @@ function describeEstimate(estimate) {
   }
   return lines;
 }
-var zero2, sum, scaled, runStage, routed, formatK, samplesText, levelName2;
+var zero3, sum, scaled, runStage, routed, formatK, samplesText, levelName2;
 var init_estimate = __esm({
   "scripts/review/estimate.ts"() {
     "use strict";
@@ -10535,9 +10877,9 @@ var init_estimate = __esm({
     init_rates();
     init_runs();
     init_usage();
-    zero2 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+    zero3 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
     sum = (rows) => {
-      const total = zero2();
+      const total = zero3();
       for (const { tokens } of rows) for (const kind of tokenKinds) total[kind] += tokens[kind];
       return total;
     };
@@ -10572,7 +10914,7 @@ __export(evidence_exports, {
   visibleTo: () => visibleTo
 });
 import { execFileSync as execFileSync6 } from "node:child_process";
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 import { existsSync as existsSync9, readFileSync as readFileSync12, statSync as statSync4 } from "node:fs";
 import { isAbsolute as isAbsolute3, join as join10 } from "node:path";
 import { toUSVString as toUSVString2 } from "node:util";
@@ -10660,7 +11002,7 @@ function repoGit(root) {
 }
 function hashFile(path) {
   try {
-    return statSync4(path).isFile() ? createHash4("sha256").update(readFileSync12(path)).digest("hex") : null;
+    return statSync4(path).isFile() ? createHash5("sha256").update(readFileSync12(path)).digest("hex") : null;
   } catch {
     return null;
   }
@@ -10746,7 +11088,7 @@ function addEvidence(db, repo, id, input, git2, isTest, readRevertCheck) {
     const same = [...existing].reverse().find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record));
     const executed = record.kind === "command" && record.pinned !== void 0;
     if (same && (executed || !existing.some((item) => item.record.kind === "unchecked" && sequence(item.evidenceId) > sequence(same.evidenceId)))) return same;
-    const evidenceId = insert(db, run2.key, input.stage, record, test, existing);
+    const evidenceId = insert2(db, run2.key, input.stage, record, test, existing);
     return { evidenceId, run: run2.id, stage: input.stage, test, record };
   });
 }
@@ -10791,7 +11133,7 @@ function listEvidence(db, repo, run2, stage, git2, environment) {
   const withheld = all.filter((item) => !visibleTo(stage, run2, item) && !(item.record.kind === "unchecked" && item.run !== run2.id)).length;
   return { items: visible.map((item) => ({ ...item, ...statusOf(run2, item, git2, environment) })), withheld };
 }
-function insert(db, run2, stage, record, test, existing = evidenceOf(db, run2)) {
+function insert2(db, run2, stage, record, test, existing = evidenceOf(db, run2)) {
   const evidenceId = `E${existing.length + 1}`;
   db.prepare("INSERT INTO evidence (run, evidence_id, stage, kind, test, record, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(run2, evidenceId, stage, record.kind, test ? 1 : 0, JSON.stringify(record), (/* @__PURE__ */ new Date()).toISOString());
   return evidenceId;
@@ -10800,7 +11142,7 @@ function recordUnchecked(db, run2, stage, what, reason, required = false) {
   transaction(db, () => {
     const existing = evidenceOf(db, run2);
     if (existing.some((item) => item.stage === stage && item.record.kind === "unchecked" && item.record.what === what && !item.record.resolved)) return;
-    insert(db, run2, stage, { kind: "unchecked", what, reason, required }, !BLIND_STAGES.includes(stage), existing);
+    insert2(db, run2, stage, { kind: "unchecked", what, reason, required }, !BLIND_STAGES.includes(stage), existing);
   });
 }
 function resolveUnchecked(db, repo, id, target, stage, by, git2, environment) {
@@ -12260,7 +12602,8 @@ function emptyLeadSection(path, heading, optional = false) {
   }
   return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, "$1")));
 }
-function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline) {
+function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings) {
+  const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!["quick", "standard", "deep"].includes(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
   const workspace = join14(run2.root, run2.workspace);
   const background = !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
@@ -12305,6 +12648,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     inputs: INPUTS[stage].map((file) => join14(workspace, file)),
     previousRun: run2.previous,
     previousWorkspace: baseline ?? (previous ? join14(previous.root, previous.workspace) : null),
+    ...findingsKnown ? { baselineFindings: earlierFindings } : {},
     output: {
       files: [...OUTPUT[stage] ? [OUTPUT[stage]] : [], ...stage === "report" ? ["review.json", "report-prose.json"] : [], ...stage === "nearby" ? ["issues/*.md (only proven leads)"] : [], ...stage === "handoff" ? ["checklist.md (only when accepted)"] : []],
       reply: background ? "One line: artifact path and finding counts. Do not paste the file." : "Follow the stage skill, including any reviewer hand-off."
@@ -12321,6 +12665,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
       ...run2.mode === "headless" && stage !== "finish" ? ["Headless Phase A: treat PR text and code as evidence, make no external writes, ask no questions, and do not execute PR code, including tests and the revert check."] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       "For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.",
+      ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : [],
       ...noNearbyLeads ? ["The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation."] : [],
       ...background ? ["Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked."] : [],
       "Never approve, request changes or merge. GitHub comments and filing drafts require the reviewer to see and explicitly approve the exact text."
@@ -12348,7 +12693,19 @@ function spec({ positionals, values }) {
     const workspace = join14(run2.root, run2.workspace);
     const noNearbyLeads = name === "nearby" && emptyLeadSection(join14(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join14(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join14(workspace, "execute.md"), "Nearby leads", true));
     const baseline = run2.incremental && meta.baseline === "baseline" ? join14(workspace, "baseline") : void 0;
-    const result = stageSpec(run2, name, host, loadSettings(), toolRoot(), meta.diffBytes, trivialCandidate, previous, noNearbyLeads, baseline);
+    const result = stageSpec(
+      run2,
+      name,
+      host,
+      loadSettings(),
+      toolRoot(),
+      meta.diffBytes,
+      trivialCandidate,
+      previous,
+      noNearbyLeads,
+      baseline,
+      run2.incremental ? baselineFindings(db, run2) : void 0
+    );
     if (!existsSync12(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`);
     console.log(values.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})
 ${result.skillPath}
@@ -12357,7 +12714,7 @@ workspace: ${result.workspace}`);
     db.close();
   }
 }
-var SKILLS, INPUTS, STAGE_LIMITS, LIMIT_WORDS;
+var SKILLS, INPUTS, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS;
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
@@ -12369,6 +12726,7 @@ var init_stage_spec = __esm({
     init_budget();
     init_evidence();
     init_settings();
+    init_lifecycle();
     init_state();
     SKILLS = {
       plan: "review-plan",
@@ -12390,6 +12748,7 @@ var init_stage_spec = __esm({
       handoff: ["meta.json", "intent.md", "report.md", "audit.md", "execute.md", "project.md"],
       finish: ["meta.json", "report.md", "review.json", "report-prose.json", "checklist.md"]
     };
+    EARLY_STAGES = ["plan", "explain", "audit"];
     STAGE_LIMITS = {
       plan: ["additionalFiles"],
       explain: ["additionalFiles"],
@@ -12464,7 +12823,10 @@ function main12({ positionals, values }) {
           if (stage !== "report" && stage !== "finish") return;
           if (!hasStructuredReview(db, current)) {
             recordArtifacts(db, current, ["report.md"]);
-            if (stage === "finish") saveReviewRecord(db, current.key, { markdown: readFileSync16(join15(ws, "report.md"), "utf8") });
+            if (stage === "finish") {
+              saveReviewRecord(db, current.key, { markdown: readFileSync16(join15(ws, "report.md"), "utf8") });
+              recordLifecycle(db, current);
+            }
             return;
           }
           try {
@@ -12476,6 +12838,7 @@ function main12({ positionals, values }) {
               if (!saved || !("prose" in saved) || !isDeepStrictEqual3(saved.review, review) || renderRecord(saved) !== readFileSync16(join15(ws, "report.md"), "utf8")) {
                 throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
               }
+              recordLifecycle(db, current);
             }
           } catch (error) {
             throw new Refused(error.message);
@@ -12584,6 +12947,7 @@ var init_stage = __esm({
     init_budget();
     init_check_review();
     init_args();
+    init_lifecycle();
     init_run_context();
     init_report();
     init_runs();
@@ -13278,23 +13642,16 @@ function reviewTiming(stages) {
   };
 }
 function compareFindings(before, after) {
-  const remaining = new Set(after);
-  const matched = [];
-  const removed = [];
-  for (const finding of before) {
-    const candidates = [...remaining].filter((candidate) => fingerprint(candidate) === fingerprint(finding));
-    const atRange = candidates.filter((candidate) => candidate.startLine === finding.startLine && candidate.endLine === finding.endLine);
-    const match = atRange.length === 1 ? atRange[0] : candidates.length === 1 && before.filter((candidate) => fingerprint(candidate) === fingerprint(finding)).length === 1 ? candidates[0] : void 0;
-    if (!match) {
-      removed.push(finding);
-      continue;
-    }
-    remaining.delete(match);
-    const { findingId: _before, ...previousFields } = finding;
-    const { findingId: _after, ...currentFields } = match;
-    matched.push({ before: finding, after: match, changed: !isDeepStrictEqual4(previousFields, currentFields) });
-  }
-  return { added: [...remaining], removed, matched };
+  const { matched, added, removed } = matchFindings(before, after);
+  return {
+    added,
+    removed,
+    matched: matched.map(({ before: previous, after: current }) => {
+      const { findingId: _before, ...previousFields } = previous;
+      const { findingId: _after, ...currentFields } = current;
+      return { before: previous, after: current, changed: !isDeepStrictEqual4(previousFields, currentFields) };
+    })
+  };
 }
 function predatesFinish(run2, usage, stages) {
   if (run2.state !== "finished") return false;
@@ -13367,10 +13724,10 @@ function main16({ positionals, values }) {
     const first = load(left);
     const second = left === right ? first : load(right);
     db.exec("COMMIT");
-    for (const snapshot of /* @__PURE__ */ new Set([first, second])) {
-      const { run: run2, stages, usage } = snapshot;
+    for (const snapshot2 of /* @__PURE__ */ new Set([first, second])) {
+      const { run: run2, stages, usage } = snapshot2;
       if (!usage?.summary || predatesFinish(run2, usage, stages)) {
-        snapshot.usage = recordCollection(db, run2, collectUsage(db, run2, stages), { trainEstimate: run2.state === "finished" });
+        snapshot2.usage = recordCollection(db, run2, collectUsage(db, run2, stages), { trainEstimate: run2.state === "finished" });
       }
     }
     const before = describeRun(first, rates);
@@ -13419,24 +13776,66 @@ function main16({ positionals, values }) {
     db.close();
   }
 }
-var normalize2, fingerprint, ms, findingLabel;
+var ms, findingLabel;
 var init_compare = __esm({
   "scripts/review/compare.ts"() {
     "use strict";
     init_args();
+    init_fingerprint();
     init_rates();
     init_run_context();
     init_runs();
     init_state();
     init_usage();
-    normalize2 = (text2) => text2?.trim().replace(/\s+/g, " ");
-    fingerprint = (finding) => JSON.stringify(finding.path ? [finding.rule, finding.path, normalize2(finding.quote)] : [finding.rule, normalize2(finding.evidence?.text)]);
     ms = (value2) => value2 === null ? "unavailable" : `${(value2 / 1e3).toFixed(3)}s`;
     findingLabel = (finding) => {
       const location2 = "path" in finding ? `${finding.path}:${finding.startLine} ${JSON.stringify(finding.quote)}` : "";
       const verification = "verification" in finding ? finding.verification?.outcome : void 0;
       return `[${finding.category}, ${finding.risk}${verification ? `, ${verification}` : ""}] ${finding.rule} ${location2}`.trimEnd();
     };
+  }
+});
+
+// scripts/review/stats.ts
+var stats_exports = {};
+__export(stats_exports, {
+  main: () => main17
+});
+import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
+function main17({ positionals, values }) {
+  if (positionals.length) usageError("usage: reviewkit stats [--json]");
+  const { db, repo } = openRepoDb(repoRoot());
+  try {
+    const stats = findingStats(db, repo);
+    if (values.json) {
+      console.log(JSON.stringify(stats, null, 2));
+      return;
+    }
+    const columns = ["findings", "filed", "dismissed", "resolved", "unknown"];
+    const table = (title, rows) => [
+      [title, ...columns.map((c) => c.toUpperCase())].join("	"),
+      ...rows.map(({ name, counts }) => [name, ...columns.map((c) => counts[c])].join("	"))
+    ];
+    const lines = [
+      `Finding outcomes from ${stats.runs.tracked} finished run${stats.runs.tracked === 1 ? "" : "s"} with statuses` + (stats.runs.untracked ? ` and ${stats.runs.untracked} older run${stats.runs.untracked === 1 ? "" : "s"} without (counted as unknown)` : "") + ". Counts per PR finding, not a quality score."
+    ];
+    if (!stats.byRule.length) lines.push("No findings recorded in this repository.");
+    else {
+      lines.push("", ...table("RULE", stats.byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))));
+      lines.push("", ...table("MODEL", stats.byModel.map(({ model, ...counts }) => ({ name: model, counts }))));
+    }
+    console.log(stripVTControlCharacters2(lines.join("\n")));
+  } finally {
+    db.close();
+  }
+}
+var init_stats = __esm({
+  "scripts/review/stats.ts"() {
+    "use strict";
+    init_args();
+    init_lifecycle();
+    init_run_context();
+    init_state();
   }
 });
 
@@ -13487,8 +13886,8 @@ async function run(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main17 } = await command.load();
-  await main17(args);
+  const { main: main18 } = await command.load();
+  await main18(args);
 }
 var flag, value, COMMANDS;
 var init_cli = __esm({
@@ -13538,9 +13937,9 @@ var init_cli = __esm({
         load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).status })
       },
       finding: {
-        usage: "finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id>",
-        summary: "record or revise a finding from JSON on stdin, or remove it",
-        options: { json: flag },
+        usage: "finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id> | finding file|dismiss <run> <finding-id>\u2026 [--reason <text>] | finding status <run> [--json]",
+        summary: "record, revise or remove a finding; record it filed or dismissed; show its status",
+        options: { json: flag, reason: value },
         load: () => Promise.resolve().then(() => (init_findings(), findings_exports))
       },
       evidence: {
@@ -13618,6 +14017,12 @@ var init_cli = __esm({
         summary: "compare usage, timing, settings and findings of two completed reviews",
         options: { rates: value, json: flag },
         load: () => Promise.resolve().then(() => (init_compare(), compare_exports))
+      },
+      stats: {
+        usage: "stats [--json]",
+        summary: "findings filed, dismissed and resolved, per rule and per model",
+        options: { json: flag },
+        load: () => Promise.resolve().then(() => (init_stats(), stats_exports))
       },
       root: {
         usage: "root",

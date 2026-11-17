@@ -104,7 +104,7 @@ describe('runs', () => {
   it('keeps stored reviews when upgrading a schema 10 database for cleanup claims', () => {
     const run = finish(started(startRun(db, start())).key)
     saveReviewRecord(db, run.key, { markdown: 'Trivial: typo.\n' })
-    db.exec('DROP TABLE run_estimates; DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
+    db.exec('DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
     const upgraded = openDb(path)
     try {
       expect(reviewRecordOf(upgraded, run.key)).toEqual({ markdown: 'Trivial: typo.\n' })
@@ -352,14 +352,22 @@ describe('per-stage estimate history', () => {
 })
 
 describe('schema', () => {
-  it('upgrades a schema 13 database with a run estimates table, keeping its runs', () => {
+  it.each([
+    [13, 'DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at;'],
+    [14, 'DROP TABLE run_estimates;'],
+  ])('upgrades a schema %i database with a run estimates table, keeping its runs', (version, downgrade) => {
     const run = started(startRun(db, start()))
-    db.exec('DROP TABLE run_estimates; PRAGMA user_version = 13;')
+    db.exec(`${downgrade} PRAGMA user_version = ${version};`)
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
+    expect(SCHEMA_VERSION).toBe(15)
     expect(getRun(db, repo, run.id)?.key).toBe(run.key)
     expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM finding_status').get()).toEqual({ n: 0 })
+    expect(db.prepare('SELECT findings_tracked_at FROM runs WHERE key = ?').get(run.key)).toEqual({ findings_tracked_at: null })
+    saveRunEstimate(db, run.key, { schema: 1, inputTokens: 1 } as Parameters<typeof saveRunEstimate>[2])
+    expect(runEstimateOf(db, run.key)).toMatchObject({ inputTokens: 1 })
   })
 
 
@@ -374,7 +382,7 @@ describe('schema', () => {
   it('upgrades a schema 12 database, keeping its usage records, and adds the evidence and budget tables', () => {
     const run = finish(started(startRun(db, start())).key)
     db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, '{}')").run(run.key)
-    db.exec('DROP TABLE run_estimates; DROP TABLE evidence; DROP TABLE run_budgets; PRAGMA user_version = 12;')
+    db.exec('DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; DROP TABLE evidence; DROP TABLE run_budgets; PRAGMA user_version = 12;')
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
