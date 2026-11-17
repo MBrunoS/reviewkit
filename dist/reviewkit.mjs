@@ -8047,6 +8047,12 @@ var init_review_schema = __esm({
               minItems: 1,
               items: { type: "string", minLength: 1 }
             },
+            sourceStages: {
+              type: "array",
+              minItems: 1,
+              uniqueItems: true,
+              items: { enum: ["plan", "audit", "explain", "nearby", "execute", "report"] }
+            },
             removedBehaviour: {
               type: "array",
               minItems: 1,
@@ -8402,6 +8408,7 @@ var init_lifecycle = __esm({
 var findings_exports = {};
 __export(findings_exports, {
   CATEGORIES: () => CATEGORIES,
+  FINDING_STAGES: () => FINDING_STAGES,
   RISKS: () => RISKS,
   addFinding: () => addFinding,
   findingsOf: () => findingsOf,
@@ -8537,7 +8544,7 @@ function main2(args) {
     db.close();
   }
 }
-var CATEGORIES, RISKS, sameCode, sameRange2, DECIDE;
+var CATEGORIES, RISKS, FINDING_STAGES, sameCode, sameRange2, DECIDE;
 var init_findings = __esm({
   "scripts/review/findings.ts"() {
     "use strict";
@@ -8548,6 +8555,7 @@ var init_findings = __esm({
     init_state();
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
     RISKS = ["H", "M", "L"];
+    FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "report"];
     sameCode = (a, b) => a.path === b.path && a.rule === b.rule && a.quote === b.quote;
     sameRange2 = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
     DECIDE = { file: "filed", dismiss: "dismissed" };
@@ -11357,6 +11365,100 @@ var init_compare = __esm({
   }
 });
 
+// scripts/review/stage-yield.ts
+function stageYield(runs) {
+  const tracks = /* @__PURE__ */ new Map();
+  const key = (run2, track) => JSON.stringify([run2.repository, run2.pr, track]);
+  for (const run2 of runs) {
+    for (const item of run2.findings?.items ?? []) {
+      if (!item.track) continue;
+      const track = tracks.get(key(run2, item.track)) ?? { decision: null, resolved: false };
+      if (item.decision) track.decision = item.decision;
+      track.resolved = false;
+      tracks.set(key(run2, item.track), track);
+    }
+    for (const { track } of run2.resolvedFindings ?? []) {
+      const entry = tracks.get(key(run2, track)) ?? { decision: null, resolved: false };
+      entry.resolved = true;
+      tracks.set(key(run2, track), entry);
+    }
+  }
+  const measured = runs.filter((run2) => run2.usage && run2.outcomes);
+  const levels = [...new Set(measured.map(({ level }) => level))].sort();
+  return {
+    runs: {
+      measured: measured.length,
+      noUsage: runs.filter((run2) => !run2.usage && run2.outcomes).length,
+      noStatuses: runs.filter((run2) => !run2.outcomes).length
+    },
+    levels: levels.map((level) => {
+      const atLevel = measured.filter((run2) => run2.level === level);
+      const rows = /* @__PURE__ */ new Map();
+      const row = (stage) => {
+        const entry = rows.get(stage) ?? { ...zero4(), runs: /* @__PURE__ */ new Set(), input: null };
+        rows.set(stage, entry);
+        return entry;
+      };
+      const total = { ...zero4(), input: 0 };
+      for (const run2 of atLevel) {
+        const id = `${run2.repository} ${run2.id}`;
+        for (const usage of run2.usage.rows) {
+          const entry = row(usage.stage);
+          entry.input = (entry.input ?? 0) + inputOf(usage.tokens);
+          entry.runs.add(id);
+          total.input += inputOf(usage.tokens);
+        }
+        for (const item of run2.findings?.items ?? []) {
+          if (item.status !== "new" || !item.track) continue;
+          const track = tracks.get(key(run2, item.track));
+          const add2 = (counts2) => {
+            counts2.findings++;
+            if (track.decision === "filed") counts2.filed++;
+            if (track.resolved) counts2.resolved++;
+            if (track.decision === "dismissed") counts2.dismissed++;
+            else if (track.decision === "filed" || track.resolved) counts2.accepted++;
+            else counts2.open++;
+            if (item.verification) counts2[item.verification]++;
+          };
+          add2(total);
+          const stages = item.stages?.length ? item.stages : [UNATTRIBUTED];
+          for (const stage of stages) {
+            const entry = row(stage);
+            add2(entry);
+            entry.runs.add(id);
+          }
+        }
+      }
+      const order = (stage) => {
+        const at = STAGES2.indexOf(stage);
+        return stage === UNATTRIBUTED ? STAGES2.length + 1 : at < 0 ? STAGES2.length : at;
+      };
+      const { input, ...counts } = total;
+      return {
+        level,
+        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input) },
+        stages: [...rows].sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b)).map(([stage, { runs: seen, input: tokens2, ...rest }]) => ({
+          stage,
+          runs: seen.size,
+          ...rest,
+          inputTokens: tokens2,
+          acceptedPer1kInputTokens: rate(rest.accepted, tokens2)
+        }))
+      };
+    })
+  };
+}
+var UNATTRIBUTED, zero4, rate;
+var init_stage_yield = __esm({
+  "scripts/review/stage-yield.ts"() {
+    "use strict";
+    init_usage();
+    UNATTRIBUTED = "unattributed";
+    zero4 = () => ({ findings: 0, filed: 0, resolved: 0, accepted: 0, dismissed: 0, open: 0, confirmed: 0, disputed: 0 });
+    rate = (accepted, input) => input ? Math.round(accepted / (input / 1e3) * 1e4) / 1e4 : null;
+  }
+});
+
 // scripts/review/stats-export.ts
 function findingItems(db, run2, review, tracks) {
   const recorded = review?.findings ?? findingsOf(db, run2.key);
@@ -11380,7 +11482,8 @@ function findingItems(db, run2, review, tracks) {
       status: known?.status ?? "unknown",
       decision: known?.decision ?? null,
       reason: known?.reason ?? null,
-      track: tracks.get(finding.findingId) ?? null
+      track: tracks.get(finding.findingId) ?? null,
+      stages: finding.rule === SCOPE_RULE ? ["setup"] : "sourceStages" in finding && finding.sourceStages ? [...finding.sourceStages] : []
     };
   });
   const byCategory = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
@@ -11456,7 +11559,8 @@ function statsExport(db, filter) {
     filters: { since: filter.since ?? null, pr: filter.pr ?? null, allRepos: filter.repo === void 0 },
     repositories,
     runs,
-    findingOutcomes
+    findingOutcomes,
+    stageYield: stageYield(runs)
   };
 }
 function csvCell(value2) {
@@ -11614,6 +11718,27 @@ function statsSummary(doc) {
     lines.push("", ...table("RULE", byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))));
     lines.push("", ...table("MODEL", byModel.map(({ model, ...counts }) => ({ name: model, counts }))));
   }
+  const stageYield2 = doc.stageYield;
+  if (stageYield2) {
+    const { measured, noUsage, noStatuses } = stageYield2.runs;
+    const left = [noUsage && `${noUsage} without usage`, noStatuses && `${noStatuses} without statuses`].filter(Boolean);
+    lines.push("", `Accepted findings per 1k input tokens, over ${plural(measured, "run")} with usage and statuses` + (left.length ? ` (left out: ${left.join(", ")})` : "") + ". Accepted is filed or resolved, and not dismissed.");
+    const per1k = (r) => r === null ? "n/a" : r.toFixed(3);
+    for (const { level, total, stages } of stageYield2.levels) {
+      lines.push("", ["LEVEL " + level, "INPUT", "FINDINGS", "ACCEPTED", "DISMISSED", "OPEN", "PER 1K"].join("	"));
+      for (const row of [...stages, { stage: "all stages", ...total }]) {
+        lines.push([
+          row.stage,
+          row.inputTokens === null ? "n/a" : tokens(row.inputTokens),
+          row.findings,
+          row.accepted,
+          row.dismissed,
+          row.open,
+          per1k(row.acceptedPer1kInputTokens)
+        ].join("	"));
+      }
+    }
+  }
   return lines;
 }
 var STATS_VERSION, addTokens, noTokens, allTokens, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join10, findingCells, tokens, plural;
@@ -11624,6 +11749,8 @@ var init_stats_export = __esm({
     init_compare();
     init_findings();
     init_lifecycle();
+    init_scope();
+    init_stage_yield();
     init_state();
     init_usage();
     STATS_VERSION = 1;
@@ -11714,7 +11841,8 @@ var init_stats_export = __esm({
         "models",
         "status",
         "decision",
-        "reason"
+        "reason",
+        "stages"
       ]
     };
     CSV_KINDS = Object.keys(CSV_COLUMNS);
@@ -11738,7 +11866,8 @@ var init_stats_export = __esm({
       join10(f.models),
       f.status,
       f.decision,
-      f.reason
+      f.reason,
+      join10(f.stages ?? [])
     ]);
     tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
     plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -11919,7 +12048,7 @@ function pageViews(doc) {
     untracked: runs.filter((run2) => run2.outcomes === null).length
   };
   const withFindings = runs.filter((run2) => run2.findings !== null);
-  const rate = (dismissed, findings) => findings ? dismissed / findings : null;
+  const rate2 = (dismissed, findings) => findings ? dismissed / findings : null;
   const rules = {
     byRule: doc.findingOutcomes.byRule.map(({ rule, findings, filed, dismissed, resolved, unknown }) => ({
       name: rule,
@@ -11928,7 +12057,7 @@ function pageViews(doc) {
       dismissed,
       resolved,
       unknown,
-      rate: rate(dismissed, findings),
+      rate: rate2(dismissed, findings),
       raisedIn: withFindings.filter((run2) => run2.findings.items.some((item) => item.rule === rule)).length
     })),
     byModel: doc.findingOutcomes.byModel.map(({ model, findings, filed, dismissed, resolved, unknown }) => ({
@@ -11938,7 +12067,7 @@ function pageViews(doc) {
       dismissed,
       resolved,
       unknown,
-      rate: rate(dismissed, findings)
+      rate: rate2(dismissed, findings)
     })),
     runsWithFindings: withFindings.length,
     runsWithoutFindings: runs.length - withFindings.length,
@@ -11986,7 +12115,8 @@ function pageViews(doc) {
     breakdown,
     timeline,
     rules,
-    stages
+    stages,
+    yield: doc.stageYield ?? null
   };
 }
 function renderViews(model) {
@@ -12026,7 +12156,7 @@ function renderViews(model) {
   const section = (id, title, counts2, missing, body) => `<section aria-labelledby="${id}"><h2 id="${id}">${esc(title)}</h2><p class="counts"><strong>What this counts:</strong> ${esc(counts2)}</p><div class="gaps"><strong>Missing measurements:</strong>${missing.length ? `<ul>${missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : model.header.runs ? " none in these reviews." : " nothing to measure yet."}</div>${body}</section>`;
   const nothing = (what) => `<p class="empty">${esc(what)}</p>`;
   const noRuns = "No finished reviews to show.";
-  const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv } = model;
+  const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv, yield: yv } = model;
   const parts = [];
   const scope = header.allRepos ? `every repository in the database (${plural2(header.repositories.length, "repository", "repositories")})` : header.repositories.join(", ");
   const filters = [header.pr !== null ? `PR #${header.pr}` : "", header.since ? `finished since ${time(header.since)}` : ""].filter(Boolean);
@@ -12172,6 +12302,36 @@ function renderViews(model) {
       Math.max(1, ...sv.rows.map((row) => row.counts.reduce((a, b) => a + b, 0))),
       String
     ) + details("Table: stage states", table("Final stage states per stage", ["Stage", ...sv.states], sv.rows.map((row) => [row.stage, ...row.counts]), sv.states.map((_, i) => i + 1))) + `<h3>Failures</h3>${sv.failures.length ? table("Stages left failed", ["Review", "Stage", "Reason"], sv.failures.map((f) => [f.run, f.stage, f.reason ?? "no reason recorded"])) : nothing("No stage was left failed.")}<h3>Skips</h3>${sv.skips.length ? table("Skipped stages by reason", ["Stage", "Reason", "Reviews", "Which"], sv.skips.map((s) => [s.stage, s.reason ?? "no reason recorded", s.runs.length, s.runs.join(", ")]), [2]) : nothing("No stage was skipped.")}` : nothing(header.runs ? "No stage records in these reviews." : noRuns)
+  ));
+  const per1k = (r) => r === null ? "no tokens" : r.toFixed(3);
+  parts.push(section(
+    "yield",
+    "Accepted findings per 1k input tokens, by level and stage",
+    `Per review level and stage: input tokens (uncached input, cache writes and cache reads), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
+    yv ? [
+      ...yv.runs.noUsage ? [`${plural2(yv.runs.noUsage, "review")} without a usage record ${yv.runs.noUsage === 1 ? "is" : "are"} left out.`] : [],
+      ...yv.runs.noStatuses ? [`${plural2(yv.runs.noStatuses, "review")} that predate${yv.runs.noStatuses === 1 ? "s" : ""} finding statuses ${yv.runs.noStatuses === 1 ? "is" : "are"} left out.`] : [],
+      ...yv.levels.some((l) => l.stages.some((r) => r.stage === "unattributed")) ? ['Findings whose review did not record a source stage count under "unattributed", which has no tokens.'] : []
+    ] : ["This document has no stage measurements."],
+    !header.runs ? nothing(noRuns) : yv && yv.levels.length ? yv.levels.map(({ level, total, stages }) => `<h3>Level: ${esc(level)}</h3>` + table(
+      `Findings per input token by stage, ${level} reviews (over ${plural2(total.runs, "review")})`,
+      ["Stage", "Reviews", "Input tokens", "Findings", "Accepted", "Filed", "Resolved", "Dismissed", "Open", "Confirmed", "Disputed", "Accepted per 1k input"],
+      [...stages, { stage: "all stages", ...total }].map((r) => [
+        r.stage,
+        r.runs,
+        r.inputTokens === null ? "not measured" : tokens2(r.inputTokens),
+        r.findings,
+        r.accepted,
+        r.filed,
+        r.resolved,
+        r.dismissed,
+        r.open,
+        r.confirmed,
+        r.disputed,
+        per1k(r.acceptedPer1kInputTokens)
+      ]),
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    )).join("") : nothing("No review in this range has both a usage record and finding statuses.")
   ));
   return parts.join("\n");
 }
@@ -13095,6 +13255,13 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
           throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`);
         }
       }
+      for (const finding of findings) {
+        const stages = prose.details?.[finding.findingId]?.sourceStages;
+        if (stages === void 0) continue;
+        if (!Array.isArray(stages) || !stages.length || new Set(stages).size !== stages.length || stages.some((stage) => !FINDING_STAGES.includes(stage))) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.sourceStages must list distinct stages from ${FINDING_STAGES.join(", ")}`);
+        }
+      }
       const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind));
       const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
       const verifyStage = prose.trivial ? void 0 : effectiveStages(loadSettings(), false).verifyFindings;
@@ -13125,6 +13292,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
           ...f,
           ...verification ? { verification } : {},
           ...knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {},
+          ...details?.sourceStages !== void 0 ? { sourceStages: details.sourceStages } : {},
           // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
           ...details?.removedBehaviour !== void 0 ? { removedBehaviour: details.removedBehaviour } : {},
           evidence: kind === "red-green" ? { kind, text: evidence, base: run2.base, head: run2.head } : { kind, text: evidence }

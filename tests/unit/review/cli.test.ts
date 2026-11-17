@@ -5,9 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import reviewSchema from '../../../spec/review.schema.json'
 import { defaultReportPath } from '../../../scripts/review/analytics'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
-import { findingsOf } from '../../../scripts/review/findings'
+import { FINDING_STAGES, findingsOf } from '../../../scripts/review/findings'
 import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
@@ -2325,6 +2326,33 @@ esac`)
       prose(link)
       expect(run('report', id).stderr).toContain('removedBehaviour must list')
     }
+  })
+
+  it('records the stages that raised each finding, and rejects unknown ones', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head })
+    intent(id)
+    const gap = JSON.parse(addFinding(id, { ...finding, rule: 'Gap' }).stdout)
+    const plain = JSON.parse(addFinding(id, { ...finding, rule: 'Unattributed' }).stdout)
+    const prose = (sourceStages?: unknown) => write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [gap.findingId]: { ...details, ...(sourceStages === undefined ? {} : { sourceStages }) }, [plain.findingId]: details },
+    }))
+    prose(['plan', 'audit'])
+    step('report', id)
+    step('check-review', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.findings.find((f: { findingId: string }) => f.findingId === gap.findingId).sourceStages).toEqual(['plan', 'audit'])
+    expect(review.findings.find((f: { findingId: string }) => f.findingId === plain.findingId)).not.toHaveProperty('sourceStages')
+    for (const stages of [[], ['verify'], ['plan', 'plan'], 'audit']) {
+      prose(stages)
+      expect(run('report', id).stderr).toContain('sourceStages must list distinct stages')
+    }
+    writeFileSync(join(repo, 'bad-stage.json'), JSON.stringify({
+      ...review, findings: review.findings.map((f: object) => ({ ...f, sourceStages: ['handoff'] })),
+    }))
+    expect(run('check-review', 'bad-stage.json').status).not.toBe(0)
+    expect(reviewSchema.$defs.finding.properties.sourceStages.items.enum).toEqual([...FINDING_STAGES])
   })
 
   it('says when verification never ran and still counts unattributed claims', () => {

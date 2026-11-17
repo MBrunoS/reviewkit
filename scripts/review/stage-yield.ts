@@ -1,0 +1,150 @@
+/**
+ * What each stage finds per token spent, per review level: the measurement for
+ * deciding what a level keeps (docs/review-comparison.md). Computed from the
+ * stats export's runs (stats-export.ts), so `stats --json` and the analytics
+ * page agree.
+ *
+ * A finding is *produced* by the run whose lifecycle status for it is `new`,
+ * and by the stages its review recorded in `sourceStages`. Its outcome is its
+ * track's latest state across the runs in view:
+ *
+ *   dismissed   the latest decision is dismissed
+ *   accepted    otherwise filed, or resolved by a later head (fixed)
+ *   open        neither yet
+ *
+ * Only *measured* runs count: finished runs with a usage record and finding
+ * statuses. Tokens come from their usage rows; findings from their `new`
+ * findings. A finding without recorded stages counts under `unattributed`,
+ * never under a guessed stage, and that row has no tokens.
+ */
+import type { StatsRun } from './stats-export'
+import { STAGES, inputOf } from './usage'
+
+export const UNATTRIBUTED = 'unattributed'
+
+export interface YieldCounts {
+  findings: number
+  filed: number
+  resolved: number
+  /** Filed or resolved, and not dismissed. */
+  accepted: number
+  dismissed: number
+  open: number
+  /** The verifier's outcome at the run that produced the finding. */
+  confirmed: number
+  disputed: number
+}
+
+export interface YieldRow extends YieldCounts {
+  /** A usage stage (usage.ts), or `unattributed`. */
+  stage: string
+  /** Measured runs at this level where the stage used tokens or produced a finding. */
+  runs: number
+  /** Uncached input, cache writes and cache reads. Null when no usage was attributed to the stage, and always for `unattributed`. */
+  inputTokens: number | null
+  /** accepted / (inputTokens / 1000); null without input tokens. */
+  acceptedPer1kInputTokens: number | null
+}
+
+export interface StageYield {
+  runs: {
+    measured: number
+    /** Finished runs with statuses but no usage record. */
+    noUsage: number
+    /** Finished runs that predate finding statuses: their outcomes are unknown. */
+    noStatuses: number
+  }
+  levels: {
+    level: string
+    /** Every finding once, however many stages raised it. */
+    total: Omit<YieldRow, 'stage'>
+    stages: YieldRow[]
+  }[]
+}
+
+const zero = (): YieldCounts => ({ findings: 0, filed: 0, resolved: 0, accepted: 0, dismissed: 0, open: 0, confirmed: 0, disputed: 0 })
+const rate = (accepted: number, input: number | null) => input ? Math.round((accepted / (input / 1000)) * 1e4) / 1e4 : null
+
+interface Track { decision: 'filed' | 'dismissed' | null; resolved: boolean }
+
+export function stageYield(runs: StatsRun[]): StageYield {
+  // Each track's latest decision and resolution, over every run in view, oldest first.
+  const tracks = new Map<string, Track>()
+  const key = (run: StatsRun, track: string) => JSON.stringify([run.repository, run.pr, track])
+  for (const run of runs) {
+    for (const item of run.findings?.items ?? []) {
+      if (!item.track) continue
+      const track = tracks.get(key(run, item.track)) ?? { decision: null, resolved: false }
+      if (item.decision) track.decision = item.decision
+      track.resolved = false
+      tracks.set(key(run, item.track), track)
+    }
+    for (const { track } of run.resolvedFindings ?? []) {
+      const entry = tracks.get(key(run, track)) ?? { decision: null, resolved: false }
+      entry.resolved = true
+      tracks.set(key(run, track), entry)
+    }
+  }
+
+  const measured = runs.filter((run) => run.usage && run.outcomes)
+  const levels = [...new Set(measured.map(({ level }) => level))].sort()
+  return {
+    runs: {
+      measured: measured.length,
+      noUsage: runs.filter((run) => !run.usage && run.outcomes).length,
+      noStatuses: runs.filter((run) => !run.outcomes).length,
+    },
+    levels: levels.map((level) => {
+      const atLevel = measured.filter((run) => run.level === level)
+      const rows = new Map<string, YieldCounts & { runs: Set<string>; input: number | null }>()
+      const row = (stage: string) => {
+        const entry = rows.get(stage) ?? { ...zero(), runs: new Set<string>(), input: null }
+        rows.set(stage, entry)
+        return entry
+      }
+      const total = { ...zero(), input: 0 }
+      for (const run of atLevel) {
+        const id = `${run.repository} ${run.id}`
+        for (const usage of run.usage!.rows) {
+          const entry = row(usage.stage)
+          entry.input = (entry.input ?? 0) + inputOf(usage.tokens)
+          entry.runs.add(id)
+          total.input += inputOf(usage.tokens)
+        }
+        for (const item of run.findings?.items ?? []) {
+          if (item.status !== 'new' || !item.track) continue
+          const track = tracks.get(key(run, item.track))!
+          const add = (counts: YieldCounts) => {
+            counts.findings++
+            if (track.decision === 'filed') counts.filed++
+            if (track.resolved) counts.resolved++
+            if (track.decision === 'dismissed') counts.dismissed++
+            else if (track.decision === 'filed' || track.resolved) counts.accepted++
+            else counts.open++
+            if (item.verification) counts[item.verification]++
+          }
+          add(total)
+          const stages = item.stages?.length ? item.stages : [UNATTRIBUTED]
+          for (const stage of stages) {
+            const entry = row(stage)
+            add(entry)
+            entry.runs.add(id)
+          }
+        }
+      }
+      // Usage stages in workflow order, then any other name, then unattributed.
+      const order = (stage: string) => {
+        const at = (STAGES as readonly string[]).indexOf(stage)
+        return stage === UNATTRIBUTED ? STAGES.length + 1 : at < 0 ? STAGES.length : at
+      }
+      const { input, ...counts } = total
+      return {
+        level,
+        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input) },
+        stages: [...rows].sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b)).map(([stage, { runs: seen, input: tokens, ...rest }]) => ({
+          stage, runs: seen.size, ...rest, inputTokens: tokens, acceptedPer1kInputTokens: rate(rest.accepted, tokens),
+        })),
+      }
+    }),
+  }
+}

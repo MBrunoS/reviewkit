@@ -41,6 +41,37 @@
         "byRule": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/outcomeCounts" }, { "type": "object", "required": ["rule"], "properties": { "rule": { "type": "string" } } }] } },
         "byModel": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/outcomeCounts" }, { "type": "object", "required": ["model"], "properties": { "model": { "type": "string" } } }] } }
       }
+    },
+    "stageYield": {
+      "description": "Findings, outcomes and input tokens per review level and stage, over runs with usage and finding statuses. Added after version 1 shipped.",
+      "type": "object",
+      "required": ["runs", "levels"],
+      "properties": {
+        "runs": {
+          "type": "object",
+          "required": ["measured", "noUsage", "noStatuses"],
+          "properties": {
+            "measured": { "$ref": "#/$defs/count" },
+            "noUsage": { "$ref": "#/$defs/count" },
+            "noStatuses": { "$ref": "#/$defs/count" }
+          }
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["level", "total", "stages"],
+            "properties": {
+              "level": { "type": "string" },
+              "total": { "$ref": "#/$defs/yieldCounts" },
+              "stages": {
+                "type": "array",
+                "items": { "allOf": [{ "$ref": "#/$defs/yieldCounts" }, { "type": "object", "required": ["stage"], "properties": { "stage": { "type": "string", "minLength": 1 } } }] }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -68,6 +99,23 @@
         "dismissed": { "$ref": "#/$defs/count" },
         "resolved": { "$ref": "#/$defs/count" },
         "unknown": { "$ref": "#/$defs/count" }
+      }
+    },
+    "yieldCounts": {
+      "type": "object",
+      "required": ["runs", "findings", "filed", "resolved", "accepted", "dismissed", "open", "confirmed", "disputed", "inputTokens", "acceptedPer1kInputTokens"],
+      "properties": {
+        "runs": { "$ref": "#/$defs/count" },
+        "findings": { "$ref": "#/$defs/count" },
+        "filed": { "$ref": "#/$defs/count" },
+        "resolved": { "$ref": "#/$defs/count" },
+        "accepted": { "$ref": "#/$defs/count" },
+        "dismissed": { "$ref": "#/$defs/count" },
+        "open": { "$ref": "#/$defs/count" },
+        "confirmed": { "$ref": "#/$defs/count" },
+        "disputed": { "$ref": "#/$defs/count" },
+        "inputTokens": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
+        "acceptedPer1kInputTokens": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] }
       }
     },
     "stage": {
@@ -111,7 +159,8 @@
         "status": { "enum": ["new", "still there", "unknown"] },
         "decision": { "enum": ["filed", "dismissed", null] },
         "reason": { "$ref": "#/$defs/nullableString" },
-        "track": { "$ref": "#/$defs/nullableString" }
+        "track": { "$ref": "#/$defs/nullableString" },
+        "stages": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
       }
     },
     "run": {
