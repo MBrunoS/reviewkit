@@ -1767,11 +1767,11 @@ var require_util = __commonJS({
       return false;
     }
     exports.schemaHasRules = schemaHasRules;
-    function schemaHasRulesButRef(schema, RULES) {
+    function schemaHasRulesButRef(schema, RULES2) {
       if (typeof schema == "boolean")
         return !schema;
       for (const key in schema)
-        if (key !== "$ref" && RULES.all[key])
+        if (key !== "$ref" && RULES2.all[key])
           return true;
       return false;
     }
@@ -3165,17 +3165,17 @@ var require_validate = __commonJS({
     }
     function schemaKeywords(it, types, typeErrors, errsCount) {
       const { gen, schema, data, allErrors, opts, self } = it;
-      const { RULES } = self;
-      if (schema.$ref && (opts.ignoreKeywordsWithRef || !(0, util_1.schemaHasRulesButRef)(schema, RULES))) {
-        gen.block(() => keywordCode(it, "$ref", RULES.all.$ref.definition));
+      const { RULES: RULES2 } = self;
+      if (schema.$ref && (opts.ignoreKeywordsWithRef || !(0, util_1.schemaHasRulesButRef)(schema, RULES2))) {
+        gen.block(() => keywordCode(it, "$ref", RULES2.all.$ref.definition));
         return;
       }
       if (!opts.jtd)
         checkStrictTypes(it, types);
       gen.block(() => {
-        for (const group of RULES.rules)
+        for (const group of RULES2.rules)
           groupKeywords(group);
-        groupKeywords(RULES.post);
+        groupKeywords(RULES2.post);
       });
       function groupKeywords(group) {
         if (!(0, applicability_1.shouldUseGroup)(schema, group))
@@ -5330,10 +5330,10 @@ var require_core = __commonJS({
       }
       // Remove keyword
       removeKeyword(keyword) {
-        const { RULES } = this;
-        delete RULES.keywords[keyword];
-        delete RULES.all[keyword];
-        for (const group of RULES.rules) {
+        const { RULES: RULES2 } = this;
+        delete RULES2.keywords[keyword];
+        delete RULES2.all[keyword];
+        for (const group of RULES2.rules) {
           const i = group.rules.findIndex((rule) => rule.keyword === keyword);
           if (i >= 0)
             group.rules.splice(i, 1);
@@ -5501,9 +5501,9 @@ var require_core = __commonJS({
     }
     var KEYWORD_NAME = /^[a-z_$][a-z0-9_$:-]*$/i;
     function checkKeyword(keyword, def) {
-      const { RULES } = this;
+      const { RULES: RULES2 } = this;
       (0, util_1.eachItem)(keyword, (kwd) => {
-        if (RULES.keywords[kwd])
+        if (RULES2.keywords[kwd])
           throw new Error(`Keyword ${kwd} is already defined`);
         if (!KEYWORD_NAME.test(kwd))
           throw new Error(`Keyword ${kwd} has invalid name`);
@@ -5519,13 +5519,13 @@ var require_core = __commonJS({
       const post = definition === null || definition === void 0 ? void 0 : definition.post;
       if (dataType && post)
         throw new Error('keyword with "post" flag cannot have "type"');
-      const { RULES } = this;
-      let ruleGroup = post ? RULES.post : RULES.rules.find(({ type: t }) => t === dataType);
+      const { RULES: RULES2 } = this;
+      let ruleGroup = post ? RULES2.post : RULES2.rules.find(({ type: t }) => t === dataType);
       if (!ruleGroup) {
         ruleGroup = { type: dataType, rules: [] };
-        RULES.rules.push(ruleGroup);
+        RULES2.rules.push(ruleGroup);
       }
-      RULES.keywords[keyword] = true;
+      RULES2.keywords[keyword] = true;
       if (!definition)
         return;
       const rule = {
@@ -5540,7 +5540,7 @@ var require_core = __commonJS({
         addBeforeRule.call(this, ruleGroup, rule, definition.before);
       else
         ruleGroup.rules.push(rule);
-      RULES.all[keyword] = rule;
+      RULES2.all[keyword] = rule;
       (_a = definition.implements) === null || _a === void 0 ? void 0 : _a.forEach((kwd) => this.addKeyword(kwd));
     }
     function addBeforeRule(ruleGroup, rule, before) {
@@ -8692,7 +8692,7 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link);
   const deleted = [.../* @__PURE__ */ new Set([
     ...withoutCitations.match(DELETED_FILES) ?? [],
-    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename3]) => basename3)
+    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename4]) => basename4)
   ])];
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(", ")}. Put what matters in the report itself`);
@@ -10428,6 +10428,7 @@ var init_json = __esm({
 // scripts/review/usage.ts
 var usage_exports = {};
 __export(usage_exports, {
+  CLI: () => CLI,
   STAGES: () => STAGES2,
   claudeLogCwd: () => claudeLogCwd,
   claudeProjectDir: () => claudeProjectDir,
@@ -10442,7 +10443,9 @@ __export(usage_exports, {
   main: () => main6,
   parseClaudeLog: () => parseClaudeLog,
   parseCodexLog: () => parseCodexLog,
+  readStreams: () => readStreams,
   recordCollection: () => recordCollection,
+  reviewSlices: () => reviewSlices,
   stageMarker: () => stageMarker,
   summarize: () => summarize
 });
@@ -10475,7 +10478,7 @@ function parseClaudeLog(text2, id) {
   const stream = (d) => {
     const key = d.isSidechain && !/\/subagents\//.test(id) ? `${id}#${d.agentId ?? "sidechain"}` : id;
     let s = streams.get(key);
-    if (!s) streams.set(key, s = { id: key, tool: "claude", session, events: [] });
+    if (!s) streams.set(key, s = { id: key, tool: "claude", session, ...key !== id || /\/subagents\//.test(id) ? { subagent: true } : {}, events: [] });
     return s;
   };
   const entries = parseJsonl(text2);
@@ -10514,7 +10517,7 @@ function parseClaudeLog(text2, id) {
     }
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type !== "tool_use") continue;
-      const call = { kind: "call", ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid };
+      const call = { kind: "call", ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid, name: String(b.name ?? ""), input: b.input };
       if (typeof b.id === "string") callById.set(b.id, call);
       stream(d).events.push(call);
     }
@@ -10526,12 +10529,14 @@ function parseCodexLog(text2, id) {
   let model = "unknown";
   let last = { input: 0, cached: 0, output: 0 };
   let session = id;
+  let subagent = false;
   const callById = /* @__PURE__ */ new Map();
   for (const d of parseJsonl(text2)) {
     const ts = typeof d.timestamp === "string" ? d.timestamp : "";
     const p = d.payload ?? {};
     if (d.type === "session_meta" && typeof (p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id) === "string") {
       session = p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id;
+      subagent = !!p.source?.subagent;
     } else if (d.type === "turn_context" && p.model) model = String(p.model);
     else if (d.type === "event_msg" && p.type === "user_message") events.push({ kind: "prompt", ts, text: typeof p.message === "string" ? p.message : "" });
     else if (d.type === "event_msg" && p.type === "item_completed" && p.item?.type === "UserMessage") {
@@ -10550,7 +10555,8 @@ function parseCodexLog(text2, id) {
       const cacheRead = Math.min(step.cached, step.input);
       events.push({ kind: "usage", ts, model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } });
     } else if (d.type === "response_item" && /^(function_call|custom_tool_call|local_shell_call)$/.test(p.type ?? "")) {
-      const call = { kind: "call", ts, text: codexCallText(p.arguments ?? p.input ?? p.action ?? {}) };
+      const raw = p.arguments ?? p.input ?? p.action ?? {};
+      const call = { kind: "call", ts, text: codexCallText(raw), name: String(p.name ?? p.type), input: codexInput(raw) };
       if (typeof p.call_id === "string") callById.set(p.call_id, call);
       events.push(call);
     } else if (d.type === "response_item" && /_call_output$/.test(p.type ?? "")) {
@@ -10558,7 +10564,15 @@ function parseCodexLog(text2, id) {
       if (call) call.result = resultText(p.output);
     }
   }
-  return { id, tool: "codex", session, events };
+  return { id, tool: "codex", session, ...subagent ? { subagent } : {}, events };
+}
+function codexInput(raw) {
+  if (typeof raw !== "string") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
 }
 function resultText(raw) {
   const text2 = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.map((b) => typeof b === "string" ? b : typeof b?.text === "string" ? b.text : "").join("\n") : JSON.stringify(raw ?? "");
@@ -10591,7 +10605,7 @@ function stageMarker(text2, pr) {
   if (new RegExp(`check-report\\s+${n}(?!\\s+--head)`).test(text2)) return "report";
   return null;
 }
-function summarize(streams, pr, startedBy, run2) {
+function reviewSlices(streams, pr, startedBy, run2) {
   const contextOf = contextCall(pr);
   const builtNothing = (e) => e?.kind === "call" && NOTHING_NEW.test(e.result ?? "");
   const isContext = { test: (text2, e) => contextOf.test(text2) && !builtNothing(e) && !/--join\b/.test(text2) && !(e?.kind === "call" && NOT_STARTED.test(e.result ?? "")) };
@@ -10663,15 +10677,7 @@ function summarize(streams, pr, startedBy, run2) {
     const was = joined.get(s.session);
     if (e && (was === void 0 || e.ts < was)) joined.set(s.session, e.ts);
   }
-  const rows = /* @__PURE__ */ new Map();
-  const sessions = { claude: 0, codex: 0 };
-  const count = (agent, stage, e) => {
-    const key = `${agent}\0${stage}\0${e.model}`;
-    let r = rows.get(key);
-    if (!r) rows.set(key, r = { stage, agent, model: e.model, calls: 0, tokens: zero2() });
-    r.calls++;
-    add(r.tokens, e.tokens);
-  };
+  const slices = [];
   for (const s of streams) {
     const since = joined.get(s.session);
     if (since === void 0) continue;
@@ -10707,12 +10713,28 @@ function summarize(streams, pr, startedBy, run2) {
         }
       }
     }
-    const main18 = s.events.some(isLaunch);
-    let stage = main18 ? "setup" : null;
+    slices.push({ stream: s, events: s.events.slice(from, to), main: s.events.some(isLaunch) });
+  }
+  return { start, slices };
+}
+function summarize(streams, pr, startedBy, run2) {
+  const review = reviewSlices(streams, pr, startedBy, run2);
+  if (!review) return null;
+  const { start } = review;
+  const rows = /* @__PURE__ */ new Map();
+  const sessions = { claude: 0, codex: 0 };
+  const count = (agent, stage, e) => {
+    const key = `${agent}\0${stage}\0${e.model}`;
+    let r = rows.get(key);
+    if (!r) rows.set(key, r = { stage, agent, model: e.model, calls: 0, tokens: zero2() });
+    r.calls++;
+    add(r.tokens, e.tokens);
+  };
+  for (const { stream: s, events, main: main19 } of review.slices) {
+    let stage = main19 ? "setup" : null;
     let rank = stage === null ? -1 : RANK[stage];
     const before = [];
     let used = false;
-    const events = s.events.slice(from, to);
     const explicitTracking = events.some((event) => {
       if (event.kind !== "call") return false;
       const marker = explicitStage(event.text, pr);
@@ -10942,14 +10964,16 @@ function preferStored(stored, live) {
   const next2 = live.summary;
   return !!old && (!next2 || next2.start !== old.start || next2.sessions.claude < old.sessions.claude || next2.sessions.codex < old.sessions.codex || old.rows.some((row) => !next2.rows.some((current) => current.stage === row.stage && current.agent === row.agent && current.model === row.model && current.calls >= row.calls && Object.entries(row.tokens).every(([key, count]) => current.tokens[key] >= count))));
 }
-function readUsage(root, pr, run2) {
+function readStreams(root, run2) {
   const day = 24 * 60 * 60 * 1e3;
   const logs = findLogs(root, run2 ? Date.parse(run2.createdAt) - day : Date.now() - 30 * day);
-  const streams = [
+  return [
     ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync11(p, "utf8"), p)),
     ...logs.codex.map((p) => parseCodexLog(readFileSync11(p, "utf8"), p))
   ];
-  return summarize(streams, pr, run2?.createdAt, run2);
+}
+function readUsage(root, pr, run2) {
+  return summarize(readStreams(root, run2), pr, run2?.createdAt, run2);
 }
 function main6({ positionals, values: values2 }) {
   const target = positionals[0];
@@ -15934,6 +15958,296 @@ var init_check_config = __esm({
   }
 });
 
+// scripts/review/trace-check.ts
+var trace_check_exports = {};
+__export(trace_check_exports, {
+  RULES: () => RULES,
+  blindPlan: () => blindPlan,
+  checkTrace: () => checkTrace,
+  main: () => main18,
+  noPolling: () => noPolling,
+  readTrace: () => readTrace,
+  shellCommands: () => shellCommands,
+  subagentPlan: () => subagentPlan,
+  subagentStages: () => subagentStages,
+  testPath: () => testPath,
+  traceOf: () => traceOf,
+  workerLifecycle: () => workerLifecycle
+});
+import { basename as basename3, isAbsolute as isAbsolute5 } from "node:path";
+function shellCommands(line) {
+  const out = [];
+  let words = [];
+  let reads = [];
+  let writes = [];
+  let word = null;
+  let redirect = null;
+  const heredocs = [];
+  const endWord = () => {
+    if (word === null) return;
+    if (redirect === "in") reads.push(word);
+    else if (redirect === "out") writes.push(word);
+    else if (redirect === "heredoc") heredocs.push(word);
+    else if (redirect === null) words.push(word);
+    redirect = null;
+    word = null;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length || reads.length || writes.length) out.push({ words, reads, writes });
+    words = [];
+    reads = [];
+    writes = [];
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "'") {
+      const j = line.indexOf("'", i + 1);
+      word = (word ?? "") + line.slice(i + 1, j < 0 ? void 0 : j);
+      i = j < 0 ? line.length : j;
+    } else if (c === '"') {
+      let j = i + 1;
+      let v = "";
+      while (j < line.length && line[j] !== '"') {
+        if (line[j] === "\\" && j + 1 < line.length) {
+          v += line[j + 1];
+          j += 2;
+        } else v += line[j++];
+      }
+      word = (word ?? "") + v;
+      i = j;
+    } else if (c === "\\" && i + 1 < line.length) {
+      if (line[i + 1] !== "\n") word = (word ?? "") + line[i + 1];
+      i++;
+    } else if (c === "\n") {
+      endCommand();
+      for (const delimiter2 of heredocs.splice(0)) {
+        let j = i + 1;
+        while (j < line.length) {
+          const k = line.indexOf("\n", j);
+          const body = line.slice(j, k < 0 ? void 0 : k);
+          j = k < 0 ? line.length : k + 1;
+          if (body.trim() === delimiter2) break;
+        }
+        i = j - 1;
+      }
+    } else if (/\s/.test(c)) endWord();
+    else if (";|&()`".includes(c)) endCommand();
+    else if (c === ">" || c === "<") {
+      if (word !== null && /^\d+$/.test(word)) word = null;
+      else endWord();
+      if (c === "<" && line[i + 1] === "<") {
+        i++;
+        if (line[i + 1] === "<") {
+          i++;
+          redirect = "skip";
+        } else {
+          if (line[i + 1] === "-") i++;
+          redirect = "heredoc";
+        }
+        continue;
+      }
+      if (line[i + 1] === ">" || line[i + 1] === "|") i++;
+      if (line[i + 1] === "&") {
+        i++;
+        while (/[\d-]/.test(line[i + 1] ?? "")) i++;
+        continue;
+      }
+      redirect = c === "<" ? "in" : "out";
+    } else word = (word ?? "") + c;
+  }
+  endCommand();
+  return out;
+}
+function programOf(words) {
+  let i = 0;
+  while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) || PREFIXES.includes(words[i]))) i++;
+  return { program: basename3(words[i] ?? ""), args: words.slice(i + 1) };
+}
+function readsOf({ words, reads }) {
+  const { program, args } = programOf(words);
+  const plain2 = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--") {
+      plain2.push(...args.slice(i + 1));
+      break;
+    }
+    if (args[i].startsWith("-")) {
+      if (VALUE_FLAGS.has(args[i]) || args[i] === "-n" && (program === "head" || program === "tail")) i++;
+    } else plain2.push(args[i]);
+  }
+  if (program === "git") {
+    const [sub, ...rest] = plain2;
+    if (sub === "show" || sub === "cat-file") return [...reads, ...rest.flatMap((a) => /^[^:\s]*:(.+)$/.exec(a)?.[1] ?? [])];
+    const dashes = args.indexOf("--");
+    return [...reads, ...dashes >= 0 && ["diff", "log", "grep"].includes(sub) ? args.slice(dashes + 1) : []];
+  }
+  if (!READERS.has(program)) return reads;
+  return [...reads, ...PATTERN_FIRST.has(program) ? plain2.slice(1) : plain2];
+}
+function writesOf({ words, writes }) {
+  const { program, args } = programOf(words);
+  return [...writes, ...program === "tee" ? args.filter((a) => !a.startsWith("-")) : []];
+}
+function shellLine(input) {
+  const args = input;
+  if (typeof args?.cmd === "string") return args.cmd;
+  const c = args?.command;
+  if (typeof c === "string") return c;
+  if (!Array.isArray(c) || !c.length || !c.every((a) => typeof a === "string")) return void 0;
+  if (/^(ba|z|da)?sh$/.test(basename3(c[0])) && /^-\w*c$/.test(c[1] ?? "")) return c.slice(2).join(" ");
+  return c.map((a) => /[\s'"]/.test(a) ? `'${a.replace(/'/g, `'\\''`)}'` : a).join(" ");
+}
+function toolCall(e, stream, root) {
+  const name = e.name ?? "";
+  const input = e.input;
+  const command = shellLine(input);
+  const reads = [];
+  const writes = [];
+  if (command !== void 0) {
+    for (const c of shellCommands(command)) {
+      reads.push(...readsOf(c));
+      writes.push(...writesOf(c));
+    }
+  } else if (typeof input === "string") writes.push(...patchFiles(input));
+  else if (input && typeof input === "object") {
+    const path = input.file_path ?? input.notebook_path;
+    if (typeof path === "string" && name === "Read") reads.push(path);
+    if (typeof path === "string" && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) writes.push(path);
+    if (name === "Grep" && typeof input.path === "string") reads.push(input.path);
+    if (typeof input.input === "string") writes.push(...patchFiles(input.input));
+  }
+  const local = (p) => {
+    const path = root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p;
+    return path.replace(/^(\.\/)+/, "");
+  };
+  return {
+    ts: e.ts,
+    log: stream.id,
+    worker: !!stream.subagent,
+    name,
+    input: e.text,
+    ...command !== void 0 && { command },
+    ...e.result !== void 0 && { result: e.result },
+    reads: reads.map(local),
+    writes: writes.map(local),
+    spawn: /^(Task|Agent|spawn_agent)$/.test(name)
+  };
+}
+function traceOf(slices, root) {
+  const calls = slices.flatMap(({ stream, events }) => events.flatMap((e) => e.kind === "call" ? [toolCall(e, stream, root)] : []));
+  return {
+    calls: calls.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0),
+    logs: slices.map(({ stream, events }) => ({ id: stream.id, worker: !!stream.subagent, end: events.reduce((end, e) => e.ts > end ? e.ts : end, "") }))
+  };
+}
+function readTrace(streams, pr, root, run2) {
+  const review = reviewSlices(streams, pr, run2?.createdAt, run2);
+  return review ? traceOf(review.slices, root) : null;
+}
+function blindPlan(trace, isTest = testPath()) {
+  const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename3(p) === "plan.md") || !c.worker && STAGE_STEP.exec(c.command ?? "")?.slice(1, 3).join(" ") === "done plan");
+  const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned);
+  return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation("blind-plan", c, `read ${p} before plan.md was written`)));
+}
+function subagentPlan(trace) {
+  return SUBAGENT_STAGES.filter((stage) => trace.calls.some((c) => !c.worker && STAGE_SPEC.exec(c.command ?? "")?.[1] === stage && /"mode":\s*"subagent"/.test(c.result ?? "")));
+}
+function subagentStages(trace) {
+  const out = [];
+  for (const stage of subagentPlan(trace)) {
+    const file = OUTPUT[stage];
+    const skill = `skills/review-${stage}/SKILL.md`;
+    const does = (c) => c.reads.some((p) => p.endsWith(skill)) || c.writes.some((p) => basename3(p) === file);
+    const spec2 = trace.calls.find((c) => !c.worker && STAGE_SPEC.exec(c.command ?? "")?.[1] === stage);
+    const workers = new Set(trace.calls.filter((c) => c.worker && does(c)).map((c) => c.log));
+    if (!workers.size) out.push(violation("subagents", spec2, `${stage}'s spec said subagent, but no subagent ran it`));
+    for (const c of trace.calls) if (!c.worker && does(c)) out.push(violation("subagents", c, `the coordinator did ${stage}'s work itself`));
+    const output = (p) => basename3(p) === file || stage === "nearby" && /(^|\/)issues\/[^/]+\.md$/.test(p);
+    for (const log of trace.logs.filter(({ id }) => workers.has(id))) {
+      for (const c of trace.calls) {
+        if (c.worker || c.ts >= log.end) continue;
+        for (const p of c.reads.filter(output)) out.push(violation("subagents", c, `the coordinator read ${p} before the ${stage} subagent finished`));
+      }
+    }
+  }
+  return out;
+}
+function noPolling(trace) {
+  const out = [];
+  const last = /* @__PURE__ */ new Map();
+  for (const c of trace.calls) {
+    if (c.worker) continue;
+    const programs = shellCommands(c.command ?? "").map(({ words }) => programOf(words).program);
+    const waits = programs.filter((p) => p === "sleep" || p === "watch");
+    if (waits.length) out.push(violation("no-polling", c, `${waits[0]} in the coordinator: ${c.command}`));
+    if (/^wait/.test(c.name)) continue;
+    const key = `${c.name}\0${c.input}`;
+    const seen = last.get(c.log);
+    const times = seen?.key === key ? seen.times + 1 : 1;
+    last.set(c.log, { key, times });
+    if (times === REPEATS) out.push(violation("no-polling", c, `the same call ${REPEATS} times in a row: ${c.command ?? `${c.name} ${c.reads.join(" ")}`}`));
+  }
+  return out;
+}
+function workerLifecycle(trace) {
+  return trace.calls.flatMap((c) => {
+    const step = c.worker ? STAGE_STEP.exec(c.command ?? "") : null;
+    return step ? [violation("worker-lifecycle", c, `a subagent ran stage ${step[1]} ${step[2]}`)] : [];
+  });
+}
+function checkTrace(trace, isTest = testPath()) {
+  return [...blindPlan(trace, isTest), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
+}
+function main18({ positionals, values: values2 }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit trace-check <run> [--json]");
+  const { db, run: run2, root } = openRun(positionals[0]);
+  db.close();
+  const trace = readTrace(readStreams(root, run2), run2.pr, root, run2);
+  if (!trace) throw new Error(`no session logs found for run ${run2.id}. trace-check reads the Claude Code and Codex logs \`reviewkit usage\` reads.`);
+  const violations = checkTrace(trace, testPath(loadConfig(root)));
+  const workers = trace.logs.filter((l) => l.worker).length;
+  const subagents = subagentPlan(trace);
+  if (values2.json) {
+    console.log(JSON.stringify({ run: run2.id, state: run2.state, calls: trace.calls.length, logs: { coordinator: trace.logs.length - workers, subagents: workers }, subagentStages: subagents, violations }, null, 2));
+  } else {
+    if (run2.state !== "finished") console.log(`Run ${run2.id} is ${run2.state}; its logs may be incomplete.`);
+    console.log(`Run ${run2.id}: ${trace.calls.length} tool calls in ${trace.logs.length} log${trace.logs.length === 1 ? "" : "s"} (${trace.logs.length - workers} coordinator, ${workers} subagent).`);
+    console.log(`Subagent stages checked: ${subagents.join(", ") || "none (no stage spec said subagent)"}.`);
+    if (!violations.length) console.log("No violations.");
+    else {
+      console.log(`${violations.length} violation${violations.length === 1 ? "" : "s"}:`);
+      for (const v of violations) console.log(`  ${v.rule}  ${v.ts}  ${v.log}
+    ${v.detail}`);
+    }
+  }
+  if (violations.length) process.exitCode = 1;
+}
+var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, patchFiles, STAGE_STEP, STAGE_SPEC, violation, testPath, SUBAGENT_STAGES, REPEATS;
+var init_trace_check = __esm({
+  "scripts/review/trace-check.ts"() {
+    "use strict";
+    init_args();
+    init_config();
+    init_paths();
+    init_run_context();
+    init_runs();
+    init_usage();
+    RULES = ["blind-plan", "subagents", "no-polling", "worker-lifecycle"];
+    PREFIXES = ["sudo", "command", "env", "exec", "time", "nice", "!", "{", "if", "then", "else", "elif", "while", "until", "do"];
+    READERS = /* @__PURE__ */ new Set(["cat", "head", "tail", "less", "more", "nl", "bat", "wc", "sed", "awk", "grep", "egrep", "rg", "jq", "diff", "strings"]);
+    PATTERN_FIRST = /* @__PURE__ */ new Set(["sed", "awk", "grep", "egrep", "rg", "jq"]);
+    VALUE_FLAGS = /* @__PURE__ */ new Set(["-g", "--glob", "--iglob", "--include", "--exclude", "--exclude-dir", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count", "-c", "--bytes", "--lines"]);
+    patchFiles = (patch) => [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim());
+    STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z]+)`);
+    STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z]+)`);
+    violation = (rule, c, detail) => ({ rule, ts: c.ts, log: c.log, detail });
+    testPath = (cfg) => (path) => basename3(path) === "tests.diff" || !isAbsolute5(path) && classifyPath(path, cfg) === "test";
+    SUBAGENT_STAGES = ["explain", "nearby"];
+    REPEATS = 3;
+  }
+});
+
 // scripts/review/cli.ts
 import { existsSync as existsSync18 } from "node:fs";
 import { dirname as dirname8, join as join21 } from "node:path";
@@ -15994,8 +16308,8 @@ async function run(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main18 } = await command.load();
-  await main18(args);
+  const { main: main19 } = await command.load();
+  await main19(args);
 }
 var flag, value, values, RUN_COMMANDS, COMMANDS;
 var init_cli = __esm({
@@ -16155,6 +16469,12 @@ var init_cli = __esm({
         summary: "tokens a review used, per stage and model",
         options: { line: flag, json: flag, record: flag },
         load: () => Promise.resolve().then(() => (init_usage(), usage_exports))
+      },
+      "trace-check": {
+        usage: "trace-check <run> [--json]",
+        summary: "check a run's session logs against the review's rules: blind plan, subagents, no polling",
+        options: { json: flag },
+        load: () => Promise.resolve().then(() => (init_trace_check(), trace_check_exports))
       },
       compare: {
         usage: "compare <before-run> <after-run> [--rates <file>] [--json]",
