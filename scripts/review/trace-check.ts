@@ -37,6 +37,8 @@ export interface ToolCall {
   worker: boolean
   /** The tool's name as logged: `Read`, `Bash`, `exec_command`, `apply_patch`… */
   name: string
+  /** The call's arguments, as logged. */
+  input: string
   /** The shell command line, for a shell call. */
   command?: string
   /** The start of what the call printed, when the log has it. */
@@ -249,7 +251,7 @@ function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, roo
     return path.replace(/^(\.\/)+/, '')
   }
   return {
-    ts: e.ts, log: stream.id, worker: !!stream.subagent, name,
+    ts: e.ts, log: stream.id, worker: !!stream.subagent, name, input: e.text,
     ...(command !== undefined && { command }), ...(e.result !== undefined && { result: e.result }),
     reads: reads.map(local), writes: writes.map(local),
     spawn: /^(Task|Agent|spawn_agent)$/.test(name),
@@ -338,7 +340,7 @@ export function noPolling(trace: Trace): Violation[] {
     const waits = programs.filter((p) => p === 'sleep' || p === 'watch')
     if (waits.length) out.push(violation('no-polling', c, `${waits[0]} in the coordinator: ${c.command}`))
     if (/^wait/.test(c.name)) continue
-    const key = `${c.name}\u0000${c.command ?? JSON.stringify([c.reads, c.writes])}`
+    const key = `${c.name}\u0000${c.input}`
     const seen = last.get(c.log)
     const times = seen?.key === key ? seen.times + 1 : 1
     last.set(c.log, { key, times })

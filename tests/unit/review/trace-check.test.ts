@@ -68,7 +68,7 @@ describe.each(HOSTS)('%s logs', (host) => {
   })
 })
 
-const call = (over: Partial<ToolCall>): ToolCall => ({ ts: '2026-11-10T12:00:00.000Z', log: 'main', worker: false, name: 'Bash', reads: [], writes: [], spawn: false, ...over })
+const call = (over: Partial<ToolCall>): ToolCall => ({ ts: '2026-11-10T12:00:00.000Z', log: 'main', worker: false, name: 'Bash', input: JSON.stringify({ command: over.command }), reads: [], writes: [], spawn: false, ...over })
 const trace = (calls: ToolCall[]): Trace => ({ calls, logs: [...new Set(calls.map((c) => c.log))].map((id) => ({ id, worker: calls.some((c) => c.log === id && c.worker), end: calls.filter((c) => c.log === id).at(-1)!.ts })) })
 
 describe('rules', () => {
@@ -91,6 +91,16 @@ describe('rules', () => {
     const status = call({ command: 'reviewkit status 7-1' })
     expect(noPolling(trace([status, status]))).toEqual([])
     expect(noPolling(trace([call({ command: 'while ! test -f explain.md; do sleep 5; done' })]))).toHaveLength(1)
+  })
+
+  it('no polling: different calls to the same tool are not repeats, identical ones are', () => {
+    const edit = (old: string) => call({ name: 'Edit', input: JSON.stringify({ file_path: '/repo/report-prose.json', old_string: old }), writes: ['report-prose.json'] })
+    expect(noPolling(trace([edit('a'), edit('b'), edit('c')]))).toEqual([])
+    const spawn = (prompt: string) => call({ name: 'Task', input: JSON.stringify({ prompt }), spawn: true })
+    expect(noPolling(trace([spawn('verify 1'), spawn('verify 2'), spawn('verify 3')]))).toEqual([])
+    expect(noPolling(trace([spawn('same'), spawn('same'), spawn('same')]))).toHaveLength(1)
+    const read = call({ name: 'Read', input: JSON.stringify({ file_path: '/repo/x' }), reads: ['x'] })
+    expect(noPolling(trace([read, read, read]))).toHaveLength(1)
   })
 
   it('worker lifecycle: a worker may skip on the trivial path, and the coordinator owns the rest', () => {

@@ -62,7 +62,7 @@ The skills are prose. A review is still the real test, but `reviewkit trace-chec
 It prints the violations and exits 1 when there are any. `--json` gives them with the call counts and the stages checked for subagents. Run it after a review that changed a skill, and on a review that went wrong.
 
 What it can't see:
-- **Paths built at run time.** Shell commands are split, not run: a path in a variable, a glob, or a script the agent wrote and then ran is missed. Reads through tools it doesn't know aren't counted.
+- **Paths built at run time.** Shell commands are split, not run: a path in a variable, a glob, or a script the agent wrote and then ran is missed. Reads through tools it doesn't know aren't counted. A whole-PR read that names no path, such as `git diff <base> <head>` or `gh pr diff` with no `--` paths, includes the tests but isn't counted as a test read.
 - **Calls the host doesn't log.** Subagents a host logs nowhere, and logs pruned or never written, leave holes. A run whose logs are gone can't be checked.
 - **Expectations without a spec.** Subagent stages are taken from the stage spec output in the coordinator's log. A log without that output checks no subagent stage; a stage run inline because the host couldn't spawn one is reported, for a person to judge.
 - **What the agent understood.** It checks order and who did what, not whether a plan or a finding is any good. That still needs a review.
