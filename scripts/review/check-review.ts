@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import Ajv, { type ValidateFunction } from 'ajv'
 import schema from '../../spec/review.schema.json'
 import { usageError, type Args } from './args'
-import { CATEGORIES, RISKS, findingsOf, type Finding } from './findings'
+import { CATEGORIES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import { parseRunId } from './runs'
 import { openRun } from './run-context'
 import { GITHUB_ORIGIN } from './check-report'
@@ -19,6 +19,8 @@ type Evidence =
 export type CodeFinding = Omit<Finding, 'evidence'> & {
   evidence: Evidence
   sourceModels?: string[]
+  /** The stages that raised the finding, when recorded. Absent for findings of older reviews: unattributed. */
+  sourceStages?: FindingStage[]
   /** 1-based explain.md "Removed behaviour" rows this finding covers. */
   removedBehaviour?: number[]
   verification?: Omit<FindingVerification, 'reason'> & { reason?: string }

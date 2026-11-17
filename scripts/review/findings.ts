@@ -9,6 +9,14 @@ import { getRun, Refused, transaction, type Db } from './state'
 
 export const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
 export const RISKS = ['H', 'M', 'L'] as const
+/**
+ * The stages a finding can come from, recorded in review.json as
+ * `sourceStages`. A test gap comes from the plan and the audit together;
+ * `report` is a claim the report raised itself. The scope finding is always
+ * run start's (`setup`) and is not listed here.
+ */
+export const FINDING_STAGES = ['plan', 'audit', 'explain', 'nearby', 'execute', 'report'] as const
+export type FindingStage = (typeof FINDING_STAGES)[number]
 
 export interface FindingInput {
   category: (typeof CATEGORIES)[number]
