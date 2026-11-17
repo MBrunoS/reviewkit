@@ -21,7 +21,7 @@ A code finding carries its ID, category, risk, repository-relative path, inclusi
 
 For code findings, the quote and line range refer to `subject.head`. The CLI checks that the quote occurs in the cited range, ignoring differences in whitespace. Keep quotes and evidence short and omit secrets. A push makes the review stale. Consumers should compare its head with the current PR head before acting on it.
 
-Finding IDs stay the same when an incremental run matches the path, rule and quote to an unambiguous finding from its baseline. Exact line ranges break ties when the same excerpt appears more than once. The ID is unique within a review.
+Finding IDs stay the same when an incremental run matches the path, rule and whitespace-normalized quote to an unambiguous finding from its baseline. Exact line ranges break ties when the same excerpt appears more than once. The ID is unique within a review.
 
 ## Validation and versioning
 

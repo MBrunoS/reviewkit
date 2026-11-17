@@ -19,7 +19,7 @@ The automated timing is the union of recorded intervals for plan through report.
 
 ## Finding changes
 
-Code findings are matched by rule, path and whitespace-normalized quote. Findings without a path are matched by rule and normalized evidence text. Where possible, line ranges distinguish repeated quotes. Edits to code, wording, or the rule can change the match, so inspect added and removed findings for equivalent observations. The comparison shows matched changes such as a different category, risk or verification outcome. Older Markdown-only reviews have no structured findings to compare. Counts describe the output. Judge each finding's technical correctness and value separately.
+Code findings are matched by rule, path and whitespace-normalized quote, the same fingerprint `--since-last` uses to keep finding IDs and the [finding lifecycle](finding-lifecycle.md) uses to follow findings. Findings without a path are matched by rule and normalized evidence text. Where possible, line ranges distinguish repeated quotes. Edits to code, wording, or the rule can change the match, so inspect added and removed findings for equivalent observations. The comparison shows matched changes such as a different category, risk or verification outcome. Older Markdown-only reviews have no structured findings to compare. Counts describe the output. Judge each finding's technical correctness and value separately.
 
 ## Optional API-equivalent estimate
 

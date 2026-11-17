@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
+import { matchFindings } from './fingerprint'
 import { openRun } from './run-context'
 import { SCOPE_RULE } from './scope'
 import { getRun, Refused, transaction, type Db } from './state'
@@ -72,12 +73,10 @@ export function addFinding(db: Db, repo: number, id: string, input: FindingInput
     if (retry) return retry
 
     const baseline = run.incremental && run.previous ? getRun(db, repo, run.previous) : undefined
-    const candidates = baseline?.state === 'finished' && baseline.pr === run.pr && baseline.seq < run.seq
-      ? findingsOf(db, baseline.key).filter((f) => sameCode(f, input))
-      : []
-    const exact = candidates.filter((f) => sameRange(f, input))
-    // A repeated excerpt is ambiguous unless exactly one candidate has the same range.
-    const match = exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : undefined
+    const earlier = baseline?.state === 'finished' && baseline.pr === run.pr && baseline.seq < run.seq ? findingsOf(db, baseline.key) : []
+    // Match the whole run as `compare` and the lifecycle do, then take the new finding's predecessor.
+    const proposed = { findingId: '', ...input }
+    const match = matchFindings(earlier, [...current, proposed]).matched.find(({ after }) => after === proposed)?.before
     const findingId = match && !current.some((f) => f.findingId === match.findingId) ? match.findingId : randomUUID()
     db.prepare(
       'INSERT INTO findings (run, finding_id, category, risk, path, start_line, end_line, quote, rule, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -102,13 +101,52 @@ function reviseFinding(db: Db, repo: number, run: string, id: string, input?: Fi
   })
 }
 
-export function main({ positionals, values }: Args): void {
+const DECIDE = { file: 'filed', dismiss: 'dismissed' } as const
+
+/** `finding file|dismiss <run> <id>…` and `finding status <run>`: the reviewer's decisions and the lifecycle (lifecycle.ts). */
+async function lifecycleCommand({ positionals, values }: Args): Promise<void> {
+  const [action, run, ...ids] = positionals
+  const usage = 'usage: reviewkit finding file|dismiss <run> <finding-id>… [--reason <text>] | finding status <run> [--json]'
+  if (action === 'status' ? ids.length || values.reason !== undefined : !ids.length || values.json) usageError(usage)
+  const reason = typeof values.reason === 'string' ? values.reason.trim() || undefined : undefined
+  const { recordDecision, runStatus } = await import('./lifecycle')
+  const { db, run: current } = openRun(run)
+  try {
+    if (action !== 'status') {
+      recordDecision(db, current, ids, DECIDE[action as keyof typeof DECIDE], reason)
+      console.log(`run ${current.id}: ${ids.length} finding${ids.length === 1 ? '' : 's'} ${DECIDE[action as keyof typeof DECIDE]}`)
+      return
+    }
+    const status = runStatus(db, current)
+    if (values.json) {
+      console.log(JSON.stringify(status, null, 2))
+      return
+    }
+    if (!status.tracked) console.log(`run ${current.id} has not recorded finding statuses${current.state === 'finished' ? ' (it predates them)' : ' yet; finish records them'}`)
+    for (const f of status.findings) {
+      const where = f.path ? `${f.path}:${f.startLine}` : '(no path)'
+      console.log(`${f.findingId}  ${f.status}${f.decision ? `, ${f.decision}` : ''}  ${f.rule}  ${where}${f.reason ? `  (${f.reason})` : ''}`)
+    }
+    for (const f of status.resolved) console.log(`${f.findingId}  resolved  ${f.rule}  ${f.path ? `${f.path}:${f.startLine}` : '(no path)'}`)
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error
+    console.error(`reviewkit finding refused: ${error.message}`)
+    process.exitCode = 1
+  } finally {
+    db.close()
+  }
+}
+
+export function main(args: Args): void | Promise<void> {
+  const { positionals, values } = args
+  if (positionals[0] === 'file' || positionals[0] === 'dismiss' || positionals[0] === 'status') return lifecycleCommand(args)
+  if (values.reason !== undefined) usageError('--reason is only for finding file and finding dismiss')
   const [action, run, id] = positionals
   const add = action === 'add' && positionals.length === 2 && values.json
   const update = action === 'update' && positionals.length === 3 && values.json
   const remove = action === 'remove' && positionals.length === 3 && !values.json
   if (!add && !update && !remove) {
-    usageError('usage: reviewkit finding add <run> --json | update <run> <finding-id> --json | remove <run> <finding-id>')
+    usageError('usage: reviewkit finding add <run> --json | update <run> <finding-id> --json | remove <run> <finding-id> | file|dismiss <run> <finding-id>… [--reason <text>] | status <run> [--json]')
   }
   let input: FindingInput | undefined
   if (!remove) {
