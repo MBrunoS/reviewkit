@@ -61,8 +61,9 @@ Each run has:
 | `usage` | The saved usage record: `collectedAt`, `phase`, `sessions`, `total` and `rows` of calls and tokens per stage, host and model. Null when none was recorded |
 | `gaps` | Why usage is missing or incomplete, in words. The wording can change; don't parse it |
 | `estimate` | The estimate made at run start: `basis`, `inputTokens`, `samples`, and `tokens` by category when every stage had history. Null for runs started before estimates were stored |
-| `findings` | `total`, `byCategory`, and `items`: each finding's ID, category, risk, rule, path, lines, quote, verification outcome, source models, lifecycle `status`, reviewer `decision` and `reason`. Null for older reviews kept only as Markdown |
+| `findings` | `total`, `byCategory`, and `items`: each finding's ID, category, risk, rule, path, lines, quote, verification outcome, source models, lifecycle `status`, reviewer `decision` and `reason`, and `track`: the ID the finding had in the first run of the PR that raised it, the same in every run that raises it again (null before statuses; added after version 1 shipped). Null for older reviews kept only as Markdown |
 | `outcomes` | What the run recorded: `new`, `stillThere`, `resolved`, `filed`, `dismissed`. Null when the run predates finding statuses |
+| `resolvedFindings` | The findings this run resolved: `findingId`, `track` and `rule`. Null when the run predates finding statuses. Added after version 1 shipped, so older documents may lack it |
 
 `stats` reads what is stored and does not read host logs. Run `reviewkit usage <run> --record` while the logs exist to save a run's usage.
 
@@ -88,4 +89,4 @@ The JSON `version` and the CSV columns change together:
 - **Additive changes keep the version.** A new JSON field, or a new CSV column appended at the end of its table. Consumers should ignore fields and columns they don't know, and read CSV columns by name.
 - **Breaking changes bump the version.** A renamed, removed or reordered CSV column, or a JSON field whose meaning or type changes.
 
-Code that embeds the export, such as a report page, calls `statsExport(db, filter)` in `scripts/review/stats-export.ts` for the document, and `statsCsv(doc, kind)` for a table.
+Code that embeds the export, such as the analytics page ([analytics-page.md](analytics-page.md)), calls `statsExport(db, filter)` in `scripts/review/stats-export.ts` for the document, and `statsCsv(doc, kind)` for a table.

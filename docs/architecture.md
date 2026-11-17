@@ -47,6 +47,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 | `reviewkit finding file\|dismiss <run> <id>… [--reason <text>]`, `finding status <run> [--json]` | `findings.ts`, `lifecycle.ts` | Records the reviewer's decision on findings, and shows each finding's status ([finding-lifecycle.md](finding-lifecycle.md)) |
 | `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
 | `reviewkit report <run> [--final\|--show]` | `report.ts` | Renders the Markdown and versioned JSON from the run's findings. `--show` reads the finished report from the database |
+| `reviewkit report --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <N>]` | `report.ts`, `analytics.ts`, `stats-export.ts` | Writes one self-contained HTML page of review analytics to the data folder, and with `--open` opens it ([analytics-page.md](analytics-page.md)) |
 | `reviewkit check-review <run\|file>` | `check-review.ts` | Validates the review spec and checks the rendered pair for a run |
 | `reviewkit check-report <run> [--final\|--trivial]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
 | `reviewkit settings` | `settings.ts` | Prints which optional stages run here |

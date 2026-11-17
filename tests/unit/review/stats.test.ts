@@ -100,9 +100,9 @@ describe('stats export', () => {
     const doc = statsExport(db, { repo })
     expect(statsProblems(doc)).toEqual([])
     expect(doc.runs).toMatchObject([{
-      id: old.id, settings: null, version: null, usage: null, estimate: null, outcomes: null,
+      id: old.id, settings: null, version: null, usage: null, estimate: null, outcomes: null, resolvedFindings: null,
       gaps: ['No usage was recorded for this run.'],
-      findings: { total: 1, byCategory: { 'Should fix': 1, Blocker: 0 }, items: [{ status: 'unknown', decision: null, models: [] }] },
+      findings: { total: 1, byCategory: { 'Should fix': 1, Blocker: 0 }, items: [{ status: 'unknown', decision: null, models: [], track: null }] },
     }])
     const [row] = table(statsCsv(doc, 'runs'))
     for (const column of ['host', 'subagents', 'budget_tokens', 'calls', 'input_tokens', 'total_tokens', 'usage_collected_at', 'new', 'filed', 'estimated_input_tokens']) {
@@ -164,6 +164,11 @@ describe('stats export', () => {
       { rule: 'tests', findings: 1, filed: 0, dismissed: 0, resolved: 1, unknown: 0 },
     ])
     expect(fixed.findingId).not.toBe(kept.findingId)
+    // Tracks link a finding across runs; the run that stopped raising one lists it as resolved.
+    expect(one.findings!.items.map(({ findingId, track }) => [findingId, track])).toEqual([[kept.findingId, kept.findingId], [fixed.findingId, fixed.findingId]])
+    expect(two.findings!.items[0].track).toBe(kept.findingId)
+    expect(one.resolvedFindings).toEqual([])
+    expect(two.resolvedFindings).toEqual([{ findingId: fixed.findingId, track: fixed.findingId, rule: 'tests' }])
 
     const runs = table(statsCsv(doc, 'runs'))
     expect(runs[0]).toMatchObject({

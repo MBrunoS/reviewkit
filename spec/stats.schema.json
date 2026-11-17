@@ -110,7 +110,8 @@
         "models": { "type": "array", "items": { "type": "string" } },
         "status": { "enum": ["new", "still there", "unknown"] },
         "decision": { "enum": ["filed", "dismissed", null] },
-        "reason": { "$ref": "#/$defs/nullableString" }
+        "reason": { "$ref": "#/$defs/nullableString" },
+        "track": { "$ref": "#/$defs/nullableString" }
       }
     },
     "run": {
@@ -250,6 +251,23 @@
                 "resolved": { "$ref": "#/$defs/count" },
                 "filed": { "$ref": "#/$defs/count" },
                 "dismissed": { "$ref": "#/$defs/count" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "resolvedFindings": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["findingId", "track", "rule"],
+                "properties": {
+                  "findingId": { "type": "string", "minLength": 1 },
+                  "track": { "type": "string", "minLength": 1 },
+                  "rule": { "type": "string" }
+                }
               }
             },
             { "type": "null" }
