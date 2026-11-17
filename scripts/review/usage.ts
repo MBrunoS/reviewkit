@@ -56,7 +56,11 @@ export interface Tokens {
 
 export type LogEvent =
   | { kind: 'prompt'; ts: string; text: string }
-  | { kind: 'call'; ts: string; text: string; msg?: string; /** The start of what the call printed, when the log has it. */ result?: string }
+  | {
+    kind: 'call'; ts: string; text: string; msg?: string; /** The start of what the call printed, when the log has it. */ result?: string
+    /** The tool's name and its arguments as logged, for `trace-check`. */
+    name?: string; input?: unknown
+  }
   | { kind: 'usage'; ts: string; model: string; tokens: Tokens; msg?: string }
 
 export interface LogStream {
@@ -65,6 +69,8 @@ export interface LogStream {
   tool: 'claude' | 'codex'
   /** The conversation it belongs to: a session and its subagents share it. */
   session: string
+  /** A subagent's log, not the conversation's own. */
+  subagent?: boolean
   events: LogEvent[]
 }
 
@@ -142,7 +148,7 @@ export function parseClaudeLog(text: string, id: string): LogStream[] {
   const stream = (d: Record<string, any>) => {
     const key = d.isSidechain && !/\/subagents\//.test(id) ? `${id}#${d.agentId ?? 'sidechain'}` : id
     let s = streams.get(key)
-    if (!s) streams.set(key, (s = { id: key, tool: 'claude', session, events: [] }))
+    if (!s) streams.set(key, (s = { id: key, tool: 'claude', session, ...(key !== id || /\/subagents\//.test(id) ? { subagent: true } : {}), events: [] }))
     return s
   }
   const entries = parseJsonl(text)
@@ -183,7 +189,7 @@ export function parseClaudeLog(text: string, id: string): LogStream[] {
     }
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type !== 'tool_use') continue
-      const call = { kind: 'call' as const, ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid }
+      const call = { kind: 'call' as const, ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid, name: String(b.name ?? ''), input: b.input }
       if (typeof b.id === 'string') callById.set(b.id, call)
       stream(d).events.push(call)
     }
@@ -201,6 +207,7 @@ export function parseCodexLog(text: string, id: string): LogStream {
   let model = 'unknown'
   let last = { input: 0, cached: 0, output: 0 }
   let session = id
+  let subagent = false
   const callById = new Map<string, Extract<LogEvent, { kind: 'call' }>>()
   for (const d of parseJsonl(text)) {
     const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
@@ -208,6 +215,7 @@ export function parseCodexLog(text: string, id: string): LogStream {
     // A subagent's rollout shares its parent's session_id (and names it in parent_thread_id).
     if (d.type === 'session_meta' && typeof (p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id) === 'string') {
       session = p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id
+      subagent = !!p.source?.subagent
     }
     else if (d.type === 'turn_context' && p.model) model = String(p.model)
     else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts, text: typeof p.message === 'string' ? p.message : '' })
@@ -229,7 +237,8 @@ export function parseCodexLog(text: string, id: string): LogStream {
       const cacheRead = Math.min(step.cached, step.input)
       events.push({ kind: 'usage', ts, model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } })
     } else if (d.type === 'response_item' && /^(function_call|custom_tool_call|local_shell_call)$/.test(p.type ?? '')) {
-      const call = { kind: 'call' as const, ts, text: codexCallText(p.arguments ?? p.input ?? p.action ?? {}) }
+      const raw = p.arguments ?? p.input ?? p.action ?? {}
+      const call = { kind: 'call' as const, ts, text: codexCallText(raw), name: String(p.name ?? p.type), input: codexInput(raw) }
       if (typeof p.call_id === 'string') callById.set(p.call_id, call)
       events.push(call)
     } else if (d.type === 'response_item' && /_call_output$/.test(p.type ?? '')) {
@@ -237,7 +246,17 @@ export function parseCodexLog(text: string, id: string): LogStream {
       if (call) call.result = resultText(p.output)
     }
   }
-  return { id, tool: 'codex', session, events }
+  return { id, tool: 'codex', session, ...(subagent ? { subagent } : {}), events }
+}
+
+/** A Codex call's arguments: a JSON string parsed, anything else (a patch, a shell action) as logged. */
+function codexInput(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return raw
+  }
 }
 
 /** A tool's output as text (a string, or a list of text blocks), cut to its start: only its first lines are matched. */
@@ -268,7 +287,7 @@ const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, 
 // A command can quote its absolute path, including inside serialized tool arguments.
 // The CLI, named (`reviewkit`, `…/bin/reviewkit"`) or through a variable bound
 // to its path (`$cli`, `"${p}"`, as stage specs tell agents to bind it).
-const CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`
+export const CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`
 
 /** A stage's start: `reviewkit stage begin N-<seq> <stage>`, or `reviewkit stage N <stage>` in older logs. */
 function explicitStage(text: string, pr: number): Stage | undefined {
@@ -305,12 +324,21 @@ const finishOf = (pr: number) => ({
 const touches = (pr: number) =>
   new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`)
 
+/** The part of one log that belongs to a review. */
+export interface ReviewSlice {
+  stream: LogStream
+  events: LogEvent[]
+  /** The log that launched the review. */
+  main: boolean
+}
+
 /**
- * Add up logs that joined this review. For a recorded run, identify its
- * launch from the CLI result or headless prompt. Older interactive runs
- * use the latest start marker at or before their creation time.
+ * Find the logs that joined this review, and the part of each that belongs to
+ * it. For a recorded run, identify its launch from the CLI result or headless
+ * prompt. Older interactive runs use the latest start marker at or before
+ * their creation time.
  */
-export function summarize(streams: LogStream[], pr: number, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): UsageSummary | null {
+export function reviewSlices(streams: LogStream[], pr: number, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): { start: string; slices: ReviewSlice[] } | null {
   const contextOf = contextCall(pr)
   // Only a run that built the workspace starts a review.
   const builtNothing = (e?: LogEvent) => e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')
@@ -398,16 +426,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
     if (e && (was === undefined || e.ts < was)) joined.set(s.session, e.ts)
   }
 
-  const rows = new Map<string, UsageRow>()
-  const sessions = { claude: 0, codex: 0 }
-  const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>) => {
-    const key = `${agent}\u0000${stage}\u0000${e.model}`
-    let r = rows.get(key)
-    if (!r) rows.set(key, (r = { stage, agent, model: e.model, calls: 0, tokens: zero() }))
-    r.calls++
-    add(r.tokens, e.tokens)
-  }
-
+  const slices: ReviewSlice[] = []
   for (const s of streams) {
     const since = joined.get(s.session)
     if (since === undefined) continue
@@ -447,12 +466,31 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
         }
       }
     }
-    const main = s.events.some(isLaunch)
+    slices.push({ stream: s, events: s.events.slice(from, to), main: s.events.some(isLaunch) })
+  }
+  return { start, slices }
+}
+
+/** Add up the logs that joined this review (`reviewSlices`), per stage and model. */
+export function summarize(streams: LogStream[], pr: number, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): UsageSummary | null {
+  const review = reviewSlices(streams, pr, startedBy, run)
+  if (!review) return null
+  const { start } = review
+  const rows = new Map<string, UsageRow>()
+  const sessions = { claude: 0, codex: 0 }
+  const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>) => {
+    const key = `${agent}\u0000${stage}\u0000${e.model}`
+    let r = rows.get(key)
+    if (!r) rows.set(key, (r = { stage, agent, model: e.model, calls: 0, tokens: zero() }))
+    r.calls++
+    add(r.tokens, e.tokens)
+  }
+
+  for (const { stream: s, events, main } of review.slices) {
     let stage = (main ? 'setup' : null) as Stage | null // widened: `move` changes it
     let rank = stage === null ? -1 : RANK[stage]
     const before: Extract<LogEvent, { kind: 'usage' }>[] = []
     let used = false
-    const events = s.events.slice(from, to)
     // Runs that only mark nearby or report predate explicit stage tracking.
     const explicitTracking = events.some((event) => {
       if (event.kind !== 'call') return false
@@ -748,14 +786,18 @@ function preferStored(stored: UsageCollection | undefined, live: UsageCollection
       current.calls >= row.calls && Object.entries(row.tokens).every(([key, count]) => current.tokens[key as keyof Tokens] >= count))))
 }
 
-function readUsage(root: string, pr: number, run?: Run): UsageSummary | null {
+/** This repository's Claude Code and Codex logs, parsed: those written since a day before the run, else in the last 30 days. */
+export function readStreams(root: string, run?: Pick<Run, 'createdAt'>): LogStream[] {
   const day = 24 * 60 * 60 * 1000
   const logs = findLogs(root, run ? Date.parse(run.createdAt) - day : Date.now() - 30 * day)
-  const streams = [
+  return [
     ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync(p, 'utf8'), p)),
     ...logs.codex.map((p) => parseCodexLog(readFileSync(p, 'utf8'), p)),
   ]
-  return summarize(streams, pr, run?.createdAt, run)
+}
+
+function readUsage(root: string, pr: number, run?: Run): UsageSummary | null {
+  return summarize(readStreams(root, run), pr, run?.createdAt, run)
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
