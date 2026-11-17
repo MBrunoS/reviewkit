@@ -1,0 +1,101 @@
+{
+  "numFailedTests": 2,
+  "numPassedTests": 1,
+  "numPendingTests": 1,
+  "numTodoTests": 1,
+  "numTotalTests": 5,
+  "success": false,
+  "testResults": [
+    {
+      "name": "/ROOT/broken.test.mjs",
+      "status": "failed",
+      "message": "Failed to load url ./missing.mjs (resolved id: ./missing.mjs) in /ROOT/broken.test.mjs. Does the file exist?",
+      "assertionResults": []
+    },
+    {
+      "name": "/ROOT/sum.test.mjs",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "ancestorTitles": [
+            "sum"
+          ],
+          "fullName": "sum adds",
+          "status": "passed",
+          "title": "adds",
+          "duration": 1.0846789999999942,
+          "failureMessages": [],
+          "location": {
+            "line": 5,
+            "column": 3
+          },
+          "meta": {}
+        },
+        {
+          "ancestorTitles": [
+            "sum"
+          ],
+          "fullName": "sum fails",
+          "status": "failed",
+          "title": "fails",
+          "duration": 3.205658999999997,
+          "failureMessages": [
+            "AssertionError: expected 2 to be 3 // Object.is equality\n    at /ROOT/sum.test.mjs:9:23"
+          ],
+          "location": {
+            "line": 8,
+            "column": 3
+          },
+          "meta": {}
+        },
+        {
+          "ancestorTitles": [
+            "sum",
+            "nested"
+          ],
+          "fullName": "sum nested crashes",
+          "status": "failed",
+          "title": "crashes",
+          "duration": 0.44971899999998755,
+          "failureMessages": [
+            "TypeError: sum.nope is not a function\n    at /ROOT/sum.test.mjs:13:11"
+          ],
+          "location": {
+            "line": 12,
+            "column": 5
+          },
+          "meta": {}
+        },
+        {
+          "ancestorTitles": [
+            "sum"
+          ],
+          "fullName": "sum skipped",
+          "status": "skipped",
+          "title": "skipped",
+          "failureMessages": [],
+          "location": {
+            "line": 16,
+            "column": 6
+          },
+          "meta": {}
+        },
+        {
+          "ancestorTitles": [
+            "sum"
+          ],
+          "fullName": "sum later",
+          "status": "todo",
+          "title": "later",
+          "failureMessages": [],
+          "location": {
+            "line": 17,
+            "column": 6
+          },
+          "meta": {}
+        }
+      ]
+    }
+  ]
+}

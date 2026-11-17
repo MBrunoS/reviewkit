@@ -8,12 +8,16 @@
  *            --database-url U  run DB-gated tests (describe.skipIf(!hasDb)) against
  *                              U. Use a local throwaway DB, never your dev/staging copy.
  *
- * Runs vitest only. A repo whose changed tests aren't vitest gets a "not
- * applicable" report saying so, and the auditor reasons about the tests
- * without it.
+ * Runs JS/TS test runners through adapters (`runners.ts`): vitest, jest,
+ * node:test, mocha, bun test, and any command that writes JUnit XML
+ * (`revert.runners`). Each changed test file goes to the runner that owns it.
+ * A file no adapter can run (pytest, `go test`, a runner it can't tell) is
+ * listed as not revert-checked, with the reason; when that leaves nothing to
+ * run, the report says "not applicable" and the auditor reasons about the
+ * tests without it.
  *
  * In a throwaway worktree at the PR head:
- *   1. install deps, run the PR's changed vitest files       → baseline
+ *   1. install deps, run the PR's changed test files         → baseline
  *   2. roll back every `source` path to the merge base
  *      (tests, fixtures, deps, config stay at head)
  *   3. run the same files again                              → reverted
@@ -21,7 +25,7 @@
  * Per test case the PR added or edited:
  *   detects-change  passed at head, failed an expectation after revert (good)
  *   crashed         passed at head, crashed after revert: missing export,
- *                   "is not a function"… (vitest doesn't typecheck)   (weak)
+ *                   "is not a function"… (the runners don't typecheck) (weak)
  *   still-passes    passed at head AND after revert. For a NEW case this is
  *                   the finding — unless it's a deliberate negative control
  *                   that pins unchanged behaviour; the auditor judges which.
@@ -41,7 +45,7 @@
  * Your checkout, its .env and the shared git stash are never touched.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { REVERT_WORKTREE_PREFIX } from './cleanup'
@@ -49,7 +53,11 @@ import type { Args } from './args'
 import { loadConfig } from './config'
 import { parseRunId } from './runs'
 import { openRun } from './run-context'
-import { classifyPath, isVitestFile, vitestConfigFor } from './paths'
+import { classifyPath } from './paths'
+import {
+  detectRunner, groupKey, invocation, isRunnableTest, parseReport, RUNNER_LABEL,
+  type Assignment, type CaseResult, type CaseStatus, type FileResult, type Group,
+} from './runners'
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
@@ -101,20 +109,42 @@ export function main({ positionals, values }: Args): void {
   // ── what changed ────────────────────────────────────────────────────────────
   const changed = git(['diff', '--no-renames', '--name-only', base, head]).split('\n').filter(Boolean)
   const sourcePaths = changed.filter((p) => classifyPath(p, cfg) === 'source')
-  // Each changed test file goes to vitest only when vitest is what runs it: the
-  // nearest runner config above it is vitest's or vite's, or there is none and
-  // the repo uses vitest. A jest package in a vitest monorepo, or a jest repo,
-  // gets listed instead of crashing vitest.
-  const headFiles = new Set(git(['ls-tree', '-r', '--name-only', head]).split('\n'))
-  const vitestInRepo = usesVitest()
+  // Each changed test file goes to the runner that owns it (runners.ts,
+  // detectRunner): a `revert.runners` entry, the nearest runner config, the
+  // package's test script or dependencies. A file no adapter can run is listed
+  // with the reason instead of crashing another runner.
+  const headFiles = git(['ls-tree', '-r', '--name-only', head]).split('\n').filter(Boolean)
+  const headText = new Map<string, string | undefined>()
+  const readAtHead = (p: string) => {
+    if (!headText.has(p)) {
+      const r = spawnSync('git', ['show', `${head}:${p}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      headText.set(p, r.status === 0 ? r.stdout : undefined)
+    }
+    return headText.get(p)
+  }
+  const repo = { files: headFiles, read: readAtHead }
   const isTestFile = (p: string) => classifyPath(p, cfg) === 'test' && existsAt(head, p)
-  const testFiles = changed.filter((p) => isTestFile(p) && isVitestFile(p) && runnerFor(p) === 'vitest')
-  // Changed test files vitest won't run: another runner's (`_test.go`,
-  // `test_x.py`, jest) or helpers. Only listed, never run.
-  const otherTests = changed.filter(
-    (p) => isTestFile(p) && !testFiles.includes(p) && /(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p) && !/(^|\/)e2e\//.test(p),
-  )
-  const runnable = testFiles
+  const assigned = new Map<string, Assignment>()
+  const notChecked: { file: string; reason: string }[] = []
+  for (const p of changed) {
+    if (!isTestFile(p) || /(^|\/)e2e\//.test(p)) continue
+    // Tests in other languages: listed, never run.
+    if (!/\.[cm]?[jt]sx?$/.test(p)) {
+      if (/(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p)) notChecked.push({ file: p, reason: 'not JS/TS: no adapter runs it' })
+      continue
+    }
+    const a = detectRunner(p, repo, cfg)
+    if (a.runner === null) {
+      if (isRunnableTest(p, 'command', readAtHead(p))) notChecked.push({ file: p, reason: a.reason })
+      continue
+    }
+    // Helpers and fixtures stay at the head; only test files run.
+    if (isRunnableTest(p, a.runner, readAtHead(p))) assigned.set(p, a)
+  }
+  const runnable = [...assigned.keys()]
+  if ((cfg.revert as Record<string, unknown>).vitestConfigs !== undefined) {
+    console.warn('reviewkit revert-check: revert.vitestConfigs is ignored: it is now revert.runners ({ "match", "runner": "vitest", "config" })')
+  }
   // e2e suites need a running app started from the temp tree. Never run here.
   const e2eTests = changed.filter((p) => /(^|\/)e2e\//.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p))
   // A changed migration or schema file means one database can't serve both sides.
@@ -134,26 +164,6 @@ export function main({ positionals, values }: Args): void {
     throw new Error('cannot tell the default branch: pass --base <rev>')
   }
 
-  /** Does the repo at the PR head use vitest at all (a dependency or a config)? */
-  function usesVitest(): boolean {
-    if ([...headFiles].some((f) => /(^|\/)vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/.test(f) || /(^|\/)vitest\.workspace\.[cm]?[jt]s$/.test(f))) return true
-    return [...headFiles]
-      .filter((f) => /(^|\/)package\.json$/.test(f) && !f.includes('node_modules/'))
-      .some((f) => /"vitest"\s*:/.test(git(['show', `${head}:${f}`])))
-  }
-
-  /** Which runner owns a test file: the nearest runner config above it, else the repo's. */
-  function runnerFor(path: string): 'vitest' | 'other' {
-    const parts = path.split('/').slice(0, -1)
-    for (let i = parts.length; i >= 0; i--) {
-      const dir = parts.slice(0, i).join('/')
-      const inDir = (re: RegExp) => [...headFiles].some((f) => f.startsWith(dir ? `${dir}/` : '') && !f.slice(dir ? dir.length + 1 : 0).includes('/') && re.test(f))
-      if (inDir(/(^|\/)(vitest|vite)(\.[\w-]+)?\.config\.[cm]?[jt]s$/)) return 'vitest'
-      if (inDir(/(^|\/)jest\.config\.[cm]?[jt]s(on)?$/)) return 'other'
-    }
-    return vitestInRepo ? 'vitest' : 'other'
-  }
-
   /** Install command from the lockfile at the PR head. */
   function installCommand(): [string, string[]] {
     if (existsAt(head, 'pnpm-lock.yaml')) return ['pnpm', ['install', '--frozen-lockfile', '--prefer-offline']]
@@ -163,18 +173,17 @@ export function main({ positionals, values }: Args): void {
     return ['npm', ['install', '--no-audit', '--no-fund']]
   }
   const [installCmd, installArgs] = installCommand()
-  const execVitest: [string, string[]] =
-    installCmd === 'npm' ? ['npx', ['--no-install', 'vitest']] : installCmd === 'bun' ? ['bunx', ['vitest']] : [installCmd, ['exec', 'vitest']]
+  const exec = (bin: string): [string, string[]] =>
+    installCmd === 'npm' ? ['npx', ['--no-install', bin]] : installCmd === 'bun' ? ['bunx', [bin]] : [installCmd, ['exec', bin]]
 
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why =
       sourcePaths.length === 0
         ? 'the PR changes no source files'
-        : testFiles.length === 0 && otherTests.length
-          ? `its changed tests aren't vitest (${otherTests.slice(0, 3).join(', ')}${otherTests.length > 3 ? ', …' : ''})` +
-            `${vitestInRepo ? '' : ' and the repo does not use vitest'}; the revert check only runs vitest`
-            : 'the PR changes no vitest files the review can run'
-    const report = { base, head, applicable: false, reason: why, e2eTests, otherTests, cases: [] }
+        : notChecked.length
+          ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join('; ')}${notChecked.length > 3 ? '; …' : ''})`
+          : 'the PR changes no test files the review can run'
+    const report = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] }
     writeFileSync(join(outDir, 'revert-check.json'), JSON.stringify(report, null, 2) + '\n')
     writeFileSync(join(outDir, 'revert-check.md'), `# Revert check\n\nNot applicable: ${why}.\n` + notRunSection())
     console.log(`revert check not applicable: ${why}`)
@@ -198,9 +207,6 @@ export function main({ positionals, values }: Args): void {
   }
 
   // ── worktree + runs ─────────────────────────────────────────────────────────
-  type Status = 'passed' | 'failed' | 'skipped' | 'pending' | 'todo'
-  interface CaseResult { file: string; name: string; title: string; status: Status; line?: number; failure?: string }
-  interface FileResult { file: string; loadError?: string; cases: CaseResult[] }
 
   const wt = join(tmpdir(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`)
   if (existsSync(wt)) {
@@ -285,57 +291,59 @@ export function main({ positionals, values }: Args): void {
   }
   const passInputs = [...new Set([...runnable, ...sourcePaths])].sort()
 
-  let vitestExit = 0
-  function runVitest(label: string): FileResult[] {
-    vitestExit = 0
-    const results: FileResult[] = []
-    const groups = new Map<string, string[]>()
-    for (const f of runnable) {
-      const config = vitestConfigFor(f, (p) => existsSync(join(wt, p)), cfg) ?? ''
-      groups.set(config, [...(groups.get(config) ?? []), f])
-    }
+  // Files that run together: same runner, config, directory and command.
+  const groups = new Map<string, Group>()
+  for (const [file, a] of assigned) {
+    const { why: _why, ...g } = a
+    const key = groupKey(g)
+    groups.set(key, { ...g, files: [...(groups.get(key)?.files ?? []), file] })
+  }
+  const runnersUsed = [...new Set([...groups.values()].map((g) => RUNNER_LABEL[g.runner]))]
 
-    for (const [config, files] of groups) {
-      // includeTaskLocation has no CLI flag in vitest 2: wrap the real config,
-      // next to it so its relative paths still resolve.
-      const slug = (config || 'default').replace(/[^\w.-]+/g, '_')
-      const dir = config ? join(wt, config, '..') : wt
-      const wrapper = join(dir, `.review-wrapper-${slug}.mts`)
-      writeFileSync(
-        wrapper,
-        config
-          ? `import { mergeConfig } from 'vitest/config'\nimport base from './${config.split('/').pop()}'\n` +
-              `export default mergeConfig(base, { test: { includeTaskLocation: true } })\n`
-          : `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { includeTaskLocation: true } })\n`,
-      )
-      const out = join(wt, `.review-${label}-${slug}.json`)
-      console.log(`→ vitest (${label}): ${files.length} file(s), ${config || 'vitest defaults'}`)
-      // From the config's own directory, as the project runs it; absolute file
-      // filters match wherever its root is.
-      const ran = spawnSync(execVitest[0], [...execVitest[1], 'run', '--config', wrapper, '--reporter=json', `--outputFile=${out}`, ...files.map((f) => join(wt, f))], {
-        cwd: dir, env, stdio: 'ignore', maxBuffer: 256 * 1024 * 1024,
-      })
-      if (ran.status !== 0 && vitestExit === 0) vitestExit = ran.status ?? 1
-      if (!existsSync(out)) throw new Error(`vitest (${label}) produced no report — try --keep and run it by hand in ${wt}`)
-      const json = JSON.parse(readFileSync(out, 'utf8'))
-      for (const tr of json.testResults ?? []) {
-        const file = String(tr.name).slice(wt.length + 1)
-        const cases: CaseResult[] = (tr.assertionResults ?? []).map((a: any) => ({
-          file,
-          name: a.fullName ?? a.title,
-          title: a.title,
-          status: a.status,
-          line: a.location?.line,
-          failure: a.failureMessages?.join('\n').slice(0, 600),
-        }))
-        results.push({ file, cases, loadError: cases.length === 0 && tr.status === 'failed' ? String(tr.message).slice(0, 600) : undefined })
+  let passExit = 0
+  let runs = 0
+  /** Run every group once for a pass. */
+  function runTests(label: 'head' | 'reverted'): FileResult[] {
+    passExit = 0
+    return [...groups.values()].flatMap((g) => runGroup(g, label))
+  }
+
+  /**
+   * Run a group and read its report. A runner that writes no report, as mocha
+   * does when one file fails to load, gets each file on its own, so one
+   * broken file doesn't hide the others.
+   */
+  function runGroup(g: Group, label: string): FileResult[] {
+    const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` })
+    for (const [path, text] of Object.entries(inv.setup)) writeFileSync(path, text)
+    rmSync(inv.report, { force: true })
+    const what = g.config ?? (g.runner === 'command' ? g.command : `${RUNNER_LABEL[g.runner]} defaults`)
+    console.log(`→ ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`)
+    const runEnv = inv.nodeOptions ? { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, ...inv.nodeOptions].filter(Boolean).join(' ') } : env
+    const ran = spawnSync(inv.cmd, inv.args, { cwd: inv.cwd, env: runEnv, shell: inv.shell, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    if (ran.status !== 0 && passExit === 0) passExit = ran.status ?? 1
+    const output = `${ran.stderr ?? ''}\n${ran.stdout ?? ''}`.trim() || String(ran.error ?? '')
+    let results: FileResult[] | undefined
+    if (existsSync(inv.report)) {
+      try {
+        results = parseReport(inv.format, readFileSync(inv.report, 'utf8'), {
+          roots: [...new Set([wt, realpathSync(wt)])], cwd: inv.cwd, files: g.files, source: (f) => readAtHead(f),
+        })
+      } catch (e) {
+        console.log(`  could not read the ${RUNNER_LABEL[g.runner]} report: ${(e as Error).message}`)
       }
-      // A file the config's `include` doesn't cover is silently skipped by
-      // vitest. Say so, or it would vanish from the report.
-      for (const f of files) {
-        if (!results.some((r) => r.file === f)) {
-          results.push({ file: f, cases: [], loadError: `not collected: ${config || 'the default vitest config'} does not include this file (set revert.vitestConfigs in .reviewkit/config.json)` })
-        }
+    }
+    if (!results) {
+      if (g.files.length > 1) return g.files.flatMap((f) => runGroup({ ...g, files: [f] }, label))
+      const tail = output.split('\n').filter((l) => l.trim()).slice(-8).join('\n')
+      return [{ file: g.files[0], cases: [], loadError: `${RUNNER_LABEL[g.runner]} wrote no report (exit ${ran.status ?? 'signal'}): ${tail}`.slice(0, 600) }]
+    }
+    results = results.filter((r) => g.files.includes(r.file))
+    // A file the runner's config doesn't include is skipped silently by most
+    // runners. Say so, or it would vanish from the report.
+    for (const f of g.files) {
+      if (!results.some((r) => r.file === f)) {
+        results.push({ file: f, cases: [], loadError: `not collected: ${g.config ?? `the ${RUNNER_LABEL[g.runner]} defaults`} did not run this file (set revert.runners in .reviewkit/config.json)` })
       }
     }
     return results
@@ -354,13 +362,14 @@ export function main({ positionals, values }: Args): void {
   try {
     console.log(`worktree: ${wt}`)
     git(['worktree', 'add', '--detach', wt, head], root)
-    step(`${installCmd} install`, installCmd, installArgs)
+    if (existsAt(head, 'package.json')) step(`${installCmd} install`, installCmd, installArgs)
+    else console.log('→ no package.json at the root: nothing to install')
     // Each pass's inputs are captured before it runs: the source is switched
     // between passes, and the worktree is removed afterwards.
     const headInputs = captureInputs(passInputs)
     const headAt = new Date().toISOString()
-    headRun = runVitest('head')
-    captured.push({ pass: 'head', ranAt: headAt, inputs: headInputs, exitCode: vitestExit })
+    headRun = runTests('head')
+    captured.push({ pass: 'head', ranAt: headAt, inputs: headInputs, exitCode: passExit })
 
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git(['checkout', base, '--', p], wt)
@@ -368,8 +377,8 @@ export function main({ positionals, values }: Args): void {
     }
     const revertedInputs = captureInputs(passInputs)
     const revertedAt = new Date().toISOString()
-    revertedRun = runVitest('reverted')
-    captured.push({ pass: 'reverted', ranAt: revertedAt, inputs: revertedInputs, exitCode: vitestExit })
+    revertedRun = runTests('reverted')
+    captured.push({ pass: 'reverted', ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit })
   } finally {
     if (!keep) {
       spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root })
@@ -377,8 +386,9 @@ export function main({ positionals, values }: Args): void {
   }
 
   // ── verdicts ────────────────────────────────────────────────────────────────
+  const runnerOf = (file: string) => RUNNER_LABEL[assigned.get(file)?.runner ?? 'command']
   type Verdict = 'detects-change' | 'crashed' | 'still-passes' | 'broken-at-head' | 'not-run'
-  interface Row { file: string; name: string; isNew: boolean; verdict: Verdict; evidence?: string }
+  interface Row { file: string; runner: string; name: string; isNew: boolean; verdict: Verdict; evidence?: string }
   const rows: Row[] = []
   const headLoadErrors: { file: string; error: string }[] = []
 
@@ -400,7 +410,7 @@ export function main({ positionals, values }: Args): void {
       // New = its title isn't in the base file (it.each titles are formatted,
       // so a renamed parameterised case reads as new — acceptable).
       const push = (verdict: Verdict, evidence?: string) =>
-        rows.push({ file: c.file, name: c.name, isNew: added === 'all' || !baseSource.includes(c.title), verdict, evidence })
+        rows.push({ file: c.file, runner: runnerOf(c.file), name: c.name, isNew: added === 'all' || !baseSource.includes(c.title), verdict, evidence })
 
       if (c.status === 'failed') return push('broken-at-head', c.failure)
       if (c.status !== 'passed') return push('not-run')
@@ -419,11 +429,11 @@ export function main({ positionals, values }: Args): void {
   const pick = (v: Verdict, isNew?: boolean) => rows.filter((r) => r.verdict === v && (isNew === undefined || r.isNew === isNew))
   const tally = (run: FileResult[]) => {
     const cases = run.flatMap((f) => f.cases)
-    const by = (status: Status) => cases.filter((c) => c.status === status).length
+    const by = (status: CaseStatus) => cases.filter((c) => c.status === status).length
     const unloaded = run.filter((f) => f.loadError).length
     return `${by('passed')} passed, ${by('failed')} failed, ${cases.length - by('passed') - by('failed')} skipped` + (unloaded ? `, ${unloaded} file(s) failed to load` : '')
   }
-  const passCommand = (pass: string) => `reviewkit revert-check: vitest on ${runnable.length} changed test file(s), ${pass}`
+  const passCommand = (pass: string) => `reviewkit revert-check: ${runnersUsed.join(', ')} on ${runnable.length} changed test file(s), ${pass}`
   const verdictLines = rows.map((r) => `${r.verdict}${r.verdict === 'still-passes' ? (r.isNew ? ' (new)' : ' (edited)') : ''}: ${r.file} › ${r.name}`)
   const passes = captured.map(({ pass, ranAt, inputs, exitCode }) => ({
     pass, ranAt, exitCode, inputs,
@@ -443,8 +453,14 @@ export function main({ positionals, values }: Args): void {
       'broken-at-head': count('broken-at-head'),
       'not-run': count('not-run'),
     },
+    // Which runner ran each changed test file, and why that one.
+    files: runnable.map((file) => {
+      const a = assigned.get(file)!
+      return { file, runner: RUNNER_LABEL[a.runner], ...(a.config ? { config: a.config } : {}), ...(a.command ? { command: a.command } : {}), why: a.why }
+    }),
     headLoadErrors,
     e2eTests,
+    notChecked,
     cases: rows,
     passes,
   }
@@ -455,8 +471,8 @@ export function main({ positionals, values }: Args): void {
       (e2eTests.length
         ? `\n## Not revert-checked: e2e (needs a running app; never run here)\n${e2eTests.map((p) => `- \`${p}\``).join('\n')}\n`
         : '') +
-      (otherTests.length
-        ? `\n## Not revert-checked: not vitest (the revert check runs only vitest)\n${otherTests.map((p) => `- \`${p}\``).join('\n')}\n`
+      (notChecked.length
+        ? `\n## Not revert-checked: no adapter runs them\n${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join('\n')}\n`
         : '')
     )
   }
@@ -470,6 +486,7 @@ export function main({ positionals, values }: Args): void {
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). ` +
         `DB tests ${databaseUrl ? 'ran on --database-url' : 'did NOT run (no --database-url)'}.` +
         (schemaChanged && databaseUrl ? ' **Schema changed: DB results are inconclusive (one database for both sides).**' : ''),
+      `\n## Runners\n${report.files.map((f) => `- \`${f.file}\`: ${f.runner}${f.config ? ` (${f.config})` : ''}, because ${f.why}`).join('\n')}`,
       `\n| verdict | cases |\n|---|---|\n${Object.entries(report.summary).map(([k, n]) => `| ${k} | ${n} |`).join('\n')}`,
       `\n## still-passes, NEW cases — not testing the change, unless a deliberate negative control\n${list('still-passes', true)}`,
       `\n## crashed — fail only because the code is missing (weak evidence)\n${list('crashed')}`,

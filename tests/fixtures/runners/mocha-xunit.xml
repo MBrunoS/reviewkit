@@ -1,0 +1,19 @@
+<testsuite name="Mocha Tests" tests="5" failures="0" errors="2" skipped="2" timestamp="Tue, 17 Nov 2026 09:28:07 GMT" time="0.005">
+<testcase classname="sum" name="adds" file="/ROOT/sum.test.js" time="0"/>
+<testcase classname="sum" name="fails" file="/ROOT/sum.test.js" time="0.001"><failure>2 == 3
+
+      + expected - actual
+
+      -2
+      +3
+      
+AssertionError [ERR_ASSERTION]: 2 == 3
+    at Context.&#x3C;anonymous&#x3E; (sum.test.js:8:23)
+    at process.processImmediate (node:internal/timers:484:21)</failure></testcase>
+<testcase classname="sum" name="skipped" file="/ROOT/sum.test.js" time="0"><skipped/></testcase>
+<testcase classname="sum" name="later" file="/ROOT/sum.test.js" time="0"><skipped/></testcase>
+<testcase classname="sum nested" name="crashes" file="/ROOT/sum.test.js" time="0"><failure>sum.nope is not a function
+TypeError: sum.nope is not a function
+    at Context.&#x3C;anonymous&#x3E; (sum.test.js:12:11)
+    at process.processImmediate (node:internal/timers:484:21)</failure></testcase>
+</testsuite>

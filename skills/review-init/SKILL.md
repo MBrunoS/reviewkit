@@ -13,7 +13,7 @@ argument-hint: "[--update]"
 You write the two optional files every review reads, so the review knows this project:
 
 - **`.reviewkit/project.md`**: prose for the agents. Covers where things live, this project's risk checklist rows, its test levels, claims to check, what counts as a Blocker here, which libraries are third-party, and how to run the app for execute and the hand-off.
-- **`.reviewkit/config.json`**: what the scripts need. Covers extra test and generated path patterns, diff-signal rules, a mobile root and vitest overrides.
+- **`.reviewkit/config.json`**: what the scripts need. Covers extra test and generated path patterns, diff-signal rules, a mobile root and test runner overrides for the revert check.
 
 `<root>/docs/configuration.md` defines every config field.
 
@@ -66,7 +66,7 @@ Add a field only when the repo needs it. Every regex is a JSON string, so a back
   Rules with `added` match single added lines, so the pattern has to be something written on one line.
 - **`neverTrivial`:** only when the PR template has a "trivial change" box. Then also set `trivialCheckbox` if its wording differs from the default.
 - **`mobileRoot`:** only for an app whose PRs need checking on a device.
-- **`revert.vitestConfigs`:** only when tests must run with a config other than the nearest one, for example a root config that sets up aliases.
+- **`revert.runners`:** only when the revert check would pick the wrong runner or config for some tests: a root vitest config that sets up aliases, a package whose runner it can't tell, or a runner without an adapter that can write JUnit XML (`docs/configuration.md`, "Revert check runners").
 
 Write it to `.review/init/config.json` and validate it:
 

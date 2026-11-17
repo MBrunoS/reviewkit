@@ -1,0 +1,28 @@
+{"event":"pass","file":"/ROOT/a.test.mjs","line":4,"name":"passes","nesting":1,"suite":false,"skip":false,"todo":false}
+{"event":"fail","file":"/ROOT/a.test.mjs","line":5,"name":"fails","nesting":1,"suite":false,"skip":false,"todo":false,"error":"1 == 2"}
+{"event":"pass","file":"/ROOT/a.test.mjs","line":6,"name":"deep","nesting":2,"suite":false,"skip":false,"todo":false}
+{"event":"pass","file":"/ROOT/a.test.mjs","line":6,"name":"inner","nesting":1,"suite":true,"skip":false,"todo":false}
+{"event":"pass","file":"/ROOT/a.test.mjs","line":7,"name":"skipped","nesting":1,"suite":false,"skip":true,"todo":false}
+{"event":"pass","file":"/ROOT/a.test.mjs","line":8,"name":"todo one","nesting":1,"suite":false,"skip":false,"todo":true}
+{"event":"fail","file":"/ROOT/a.test.mjs","line":3,"name":"suite","nesting":0,"suite":true,"skip":false,"todo":false,"error":"1 subtest failed"}
+{"event":"fail","file":"/ROOT/a.test.mjs","line":10,"name":"top","nesting":0,"suite":false,"skip":false,"todo":false,"error":"undefinedFn is not defined"}
+{"event":"pass","file":"/ROOT/a.test.mjs","line":11,"name":"child","nesting":1,"suite":false,"skip":false,"todo":false}
+{"event":"pass","file":"/ROOT/a.test.mjs","line":11,"name":"parent","nesting":0,"suite":false,"skip":false,"todo":false}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"node:internal/modules/esm/resolve:275\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"    throw new ERR_MODULE_NOT_FOUND(\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"          ^\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/ROOT/missing.mjs' imported from /ROOT/b.test.mjs\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"    at finalizeResolution (node:internal/modules/esm/resolve:275:11)\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"    at moduleResolve (node:internal/modules/esm/resolve:865:10)\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"    at defaultResolve (node:internal/modules/esm/resolve:989:11)\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"    at #cachedDefaultResolve (node:internal/modules/esm/loader:747:20)\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"    at ModuleLoader.resolve (node:internal/modules/esm/loader:724:38)\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"    at ModuleLoader.getModuleJobForImport (node:internal/modules/esm/loader:320:38)\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"    at ModuleJob._link (node:internal/modules/esm/module_job:182:49) {\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"  code: 'ERR_MODULE_NOT_FOUND',\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"  url: 'file:///ROOT/missing.mjs'\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"}\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"\n"}
+{"event":"stderr","file":"/ROOT/b.test.mjs","message":"Node.js v22.23.4\n"}
+{"event":"fail","file":"/ROOT/b.test.mjs","line":1,"name":"/ROOT/b.test.mjs","nesting":0,"suite":false,"skip":false,"todo":false,"error":"test failed"}
