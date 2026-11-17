@@ -185,6 +185,56 @@ describe('summarize', () => {
     expect(summary?.rows).toEqual([expect.objectContaining({ stage: 'plan', agent: 'claude', tokens: expect.objectContaining({ input: 10 }) })])
   })
 
+  it('keeps usage from both headless attempts when the same run is resumed', () => {
+    const launched = (file: string, id: string, input: number) => parseClaudeLog(jsonl([
+      prompt(`Run ReviewKit headless Phase A for existing run ${id} of PR #7.`),
+      reply(`reviewkit stage begin ${id} plan`, { in: input }),
+    ]), file)
+    const summary = summarize([
+      ...launched('first.jsonl', '7-1', 10),
+      ...launched('retry.jsonl', '7-1', 20),
+      ...launched('unrelated.jsonl', '7-2', 80),
+    ], 7, undefined, { id: '7-1', mode: 'headless' })
+    expect(inputByStage(summary!.rows)).toEqual({ plan: 30 })
+  })
+
+  it('keeps another headless launch out even if its session mentions a legacy finish for the same PR', () => {
+    const current = parseClaudeLog(jsonl([
+      prompt('Run ReviewKit headless Phase A for existing run 7-1 of PR #7.'),
+      reply('reviewkit stage begin 7-1 plan', { in: 10 }),
+    ]), 'current.jsonl')
+    const other = parseClaudeLog(jsonl([
+      prompt('Run ReviewKit headless Phase A for existing run 7-2 of PR #7.'),
+      reply('reviewkit stage begin 7-2 plan', { in: 80 }),
+      prompt('/review-pr 7 --finish'),
+      reply('reviewkit check-report 7 --final', { in: 90 }),
+    ]), 'other.jsonl')
+    const summary = summarize([...current, ...other], 7, undefined, { id: '7-1', mode: 'headless' })
+    expect(inputByStage(summary!.rows)).toEqual({ plan: 10 })
+  })
+
+  it('includes a successful coordinator transfer to the exact run in usage', () => {
+    const start = reply('reviewkit run start 7', { in: 10 })
+    const main = parseClaudeLog(jsonl([start]), 'first.jsonl')
+    const resume = (id: string, result: string, input: number) => {
+      const logs = parseClaudeLog(jsonl([
+        prompt('Resume the review'),
+        reply(`reviewkit run resume ${id}`, { in: 1 }),
+        reply(`reviewkit stage begin ${id} explain`, { in: input }),
+      ]), `resume-${input}.jsonl`)
+      const call = logs[0].events.find((event) => event.kind === 'call' && event.text.includes('run resume'))
+      if (call?.kind === 'call') call.result = result
+      return logs
+    }
+    const summary = summarize([
+      ...main,
+      ...resume('7-1', 'run 7-1: resumed', 20),
+      ...resume('7-1', 'reviewkit run: another coordinator owns this run', 40),
+      ...resume('7-2', 'run 7-2: resumed', 80),
+    ], 7, start.timestamp, { id: '7-1', mode: 'interactive' })
+    expect(inputByStage(summary!.rows)).toEqual({ setup: 10, explain: 21 })
+  })
+
   it('attributes each call to its stage, from the prompt that started the review', () => {
     const s = summarize([...mainSession(), ...explainer()], 7)!
     expect(inputByStage(s.rows)).toEqual({
