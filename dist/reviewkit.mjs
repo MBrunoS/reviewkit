@@ -16126,6 +16126,7 @@ function toolCall(e, stream, root) {
     log: stream.id,
     worker: !!stream.subagent,
     name,
+    input: e.text,
     ...command !== void 0 && { command },
     ...e.result !== void 0 && { result: e.result },
     reads: reads.map(local),
@@ -16181,7 +16182,7 @@ function noPolling(trace) {
     const waits = programs.filter((p) => p === "sleep" || p === "watch");
     if (waits.length) out.push(violation("no-polling", c, `${waits[0]} in the coordinator: ${c.command}`));
     if (/^wait/.test(c.name)) continue;
-    const key = `${c.name}\0${c.command ?? JSON.stringify([c.reads, c.writes])}`;
+    const key = `${c.name}\0${c.input}`;
     const seen = last.get(c.log);
     const times = seen?.key === key ? seen.times + 1 : 1;
     last.set(c.log, { key, times });
