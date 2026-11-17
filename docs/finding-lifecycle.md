@@ -40,6 +40,6 @@ reviewkit stats
 reviewkit stats --json
 ```
 
-For each rule, and each model that raised the finding, `stats` counts this repository's findings by their latest decision (filed or dismissed) and whether they were resolved. A finding counts once per PR, however many runs raised it. Models come from the finding's recorded source models; findings without attribution count under `unknown`. Findings of runs finished before statuses existed are counted separately as unknown, never as new.
+For each rule, and each model that raised the finding, `stats` counts this repository's findings by their latest decision (filed or dismissed) and whether they were resolved. A finding counts once per PR, however many runs raised it. Models come from the finding's recorded source models; findings without attribution count under `unknown`. Findings of runs finished before statuses existed are counted separately as unknown, never as new. In `stats --json` these counts are under `findingOutcomes`, and `--pr`, `--since` and `--all-repos` narrow them ([stats-export.md](stats-export.md)).
 
 These are inputs for judging precision, not a quality score. A resolved finding may have been fixed for another reason, and a finding nobody filed or dismissed tells you nothing.

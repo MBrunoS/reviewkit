@@ -16,7 +16,7 @@
 import type { Review } from './check-review'
 import { fingerprint, matchFindings } from './fingerprint'
 import { findingsOf, type Finding } from './findings'
-import { Refused, reviewRecordOf, stagesOf, transaction, type Db, type Run } from './state'
+import { Refused, reviewRecordOf, runFilterSql, stagesOf, transaction, type Db, type Run, type RunFilter } from './state'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
 export const DECISIONS = ['filed', 'dismissed'] as const
@@ -80,6 +80,7 @@ interface StatusRow {
   reason: string | null
   run_id: string
   pr: number
+  repo: number
 }
 
 const fromRow = (row: StatusRow): Snapshot => ({
@@ -93,7 +94,7 @@ const fromRow = (row: StatusRow): Snapshot => ({
 /** Status rows of finished runs, oldest first, with a run's decisions after its lifecycle. */
 function statusRows(db: Db, where: string, ...params: (number | string)[]): StatusRow[] {
   return db.prepare(`
-    SELECT s.*, r.id AS run_id, r.pr FROM finding_status s JOIN runs r ON r.key = s.run
+    SELECT s.*, r.id AS run_id, r.pr, r.repo FROM finding_status s JOIN runs r ON r.key = s.run
     WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
   `).all(...params) as unknown as StatusRow[]
@@ -156,8 +157,8 @@ function save(db: Db, run: Run, kind: 'lifecycle' | 'decision', status: Lifecycl
 }
 
 function decisionsOf(db: Db, run: Run): StatusRow[] {
-  return db.prepare("SELECT s.*, ? AS run_id, ? AS pr FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id")
-    .all(run.id, run.pr, run.key) as unknown as StatusRow[]
+  return db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id")
+    .all(run.id, run.pr, run.repo, run.key) as unknown as StatusRow[]
 }
 
 /**
@@ -245,16 +246,20 @@ type Counts = { findings: number; filed: number; dismissed: number; resolved: nu
 const zero = (): Counts => ({ findings: 0, filed: 0, dismissed: 0, resolved: 0, unknown: 0 })
 
 /**
- * Precision inputs for this repository: per rule and per model, how many
- * tracked findings were filed, dismissed or resolved. A finding counts once
- * per PR, by its latest decision and latest lifecycle status. Findings of runs
- * that predate statuses count as unknown. Counts, not a quality score.
+ * Precision inputs: per rule and per model, how many tracked findings were
+ * filed, dismissed or resolved. A finding counts once per PR, by its latest
+ * decision and latest lifecycle status. Findings of runs that predate statuses
+ * count as unknown. Counts, not a quality score.
+ *
+ * `filter` is a repository, or which finished runs to read (state.ts). With a
+ * `since`, only statuses set by runs finished in that window count.
  */
-export function findingStats(db: Db, repo: number) {
+export function findingStats(db: Db, filter: number | RunFilter) {
+  const { where, params } = runFilterSql(typeof filter === 'number' ? { repo: filter } : filter)
   type Track = { rule: string; models: string[]; decision?: Decision; resolved: boolean }
   const tracks = new Map<string, Track>()
-  for (const row of statusRows(db, 'r.repo = ?', repo)) {
-    const key = JSON.stringify([row.pr, row.track])
+  for (const row of statusRows(db, where, ...params)) {
+    const key = JSON.stringify([row.repo, row.pr, row.track])
     const track = tracks.get(key) ?? { rule: row.rule, models: [], resolved: false }
     track.rule = row.rule
     track.models = JSON.parse(row.models) as string[]
@@ -264,12 +269,12 @@ export function findingStats(db: Db, repo: number) {
   }
   const unknown = new Map<string, { rule: string; models: string[] }>()
   const untracked = db.prepare(
-    "SELECT * FROM runs WHERE repo = ? AND state = 'finished' AND findings_tracked_at IS NULL ORDER BY seq",
-  ).all(repo) as unknown as { key: number; pr: number }[]
+    `SELECT r.key, r.repo, r.pr FROM runs r WHERE ${where} AND r.findings_tracked_at IS NULL ORDER BY r.seq`,
+  ).all(...params) as unknown as { key: number; repo: number; pr: number }[]
   for (const row of untracked) {
     for (const finding of runFindings(db, row.key)) {
-      if (tracks.has(JSON.stringify([row.pr, finding.findingId]))) continue
-      unknown.set(JSON.stringify([row.pr, fingerprint(finding)]), { rule: finding.rule, models: finding.models })
+      if (tracks.has(JSON.stringify([row.repo, row.pr, finding.findingId]))) continue
+      unknown.set(JSON.stringify([row.repo, row.pr, fingerprint(finding)]), { rule: finding.rule, models: finding.models })
     }
   }
   const byRule = new Map<string, Counts>()
@@ -296,7 +301,7 @@ export function findingStats(db: Db, repo: number) {
   return {
     schema: 1 as const,
     runs: {
-      tracked: (db.prepare("SELECT COUNT(*) AS n FROM runs WHERE repo = ? AND state = 'finished' AND findings_tracked_at IS NOT NULL").get(repo) as { n: number }).n,
+      tracked: (db.prepare(`SELECT COUNT(*) AS n FROM runs r WHERE ${where} AND r.findings_tracked_at IS NOT NULL`).get(...params) as { n: number }).n,
       untracked: untracked.length,
     },
     byRule: rows(byRule, 'rule') as ({ rule: string } & Counts)[],
