@@ -12,7 +12,7 @@
  * Pure: history in, estimate out. run-start.ts prints and stores it; `usage`
  * and `compare` show it against what the run actually used.
  */
-import { confirmation, estimateInput, scaleFactor, type ReviewLevel, type UsageSample } from './depth'
+import { confirmation, estimateInput, levelName, scaleFactor, type StoredLevel, type UsageSample } from './depth'
 import { estimateCost, formatAmount, tokenKinds, type Rates } from './rates'
 import { STAGES as RUN_STAGES } from './runs'
 import { inputOf, STAGES, type Stage, type Tokens, type UsageRow } from './usage'
@@ -20,7 +20,7 @@ import { inputOf, STAGES, type Stage, type Tokens, type UsageRow } from './usage
 /** A finished run's recorded usage, as a source of per-stage history. */
 export interface StageSample {
   pr: number
-  level: ReviewLevel
+  level: StoredLevel
   incremental: boolean
   diffBytes: number
   /** Whether explain and nearby ran in the main session rather than a background subagent. */
@@ -55,7 +55,7 @@ export interface CostEstimate {
 export interface ReviewEstimate {
   schema: 1
   madeAt: string
-  level: ReviewLevel
+  level: StoredLevel
   incremental: boolean
   diffBytes: number
   explainInline: boolean
@@ -83,7 +83,7 @@ export interface ReviewEstimate {
 }
 
 export interface EstimateInput {
-  level: ReviewLevel
+  level: StoredLevel
   incremental: boolean
   diffBytes: number
   explainInline: boolean
@@ -164,7 +164,6 @@ export function estimateReview(input: EstimateInput): ReviewEstimate {
 
 const formatK = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n)
 const samplesText = (n: number) => `${n} sample${n === 1 ? ', provisional' : 's'}`
-const levelName = (level: ReviewLevel) => level[0].toUpperCase() + level.slice(1)
 
 /** The lines `run start` prints: the total, its categories, each stage's basis, and the optional money estimate. */
 export function describeEstimate(estimate: ReviewEstimate): string[] {

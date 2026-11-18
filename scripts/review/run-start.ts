@@ -2,7 +2,7 @@
 /**
  * Start a review run for a PR, and build its workspace: `.review/pr-<N>/runs/<seq>/`.
  *
- *   reviewkit run start <pr> [--quick|--deep] [--since-last] [--join|--replace] [--exclude <glob>]…
+ *   reviewkit run start <pr> [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace] [--exclude <glob>]…
  *
  * Fetches the PR head into `refs/review/pr-<N>` (your checkout is never
  * touched), records the run in the state database (state.ts), and writes
@@ -45,7 +45,7 @@ import {
 } from './paths'
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
-import { chooseDepth, inlineExplanation, riskPathRules, TOKEN_NOTE } from './depth'
+import { chooseDepth, inlineExplanation, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
@@ -57,7 +57,7 @@ import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { capContext, rankCallers } from './context-limits'
 import { recordUnchecked } from './evidence'
-import { DEFAULT_CONTEXT_LIMITS, effectiveStages, loadSettings, type Host } from './settings'
+import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, type Host } from './settings'
 import { cancelRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 
 const isAncestor = (ancestor: string, head: string) =>
@@ -68,15 +68,15 @@ export function main({ positionals, values }: Args): void {
   const [pr] = positionals
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`
   const session = coordinatorSession(values.session)
-  const quick = values.quick === true
-  const deep = values.deep === true
+  const override = levelOverride(values)
+  if (override.error) usageError(override.error)
   const sinceLast = values['since-last'] === true
   const joinExisting = values.join === true
   const replace = values.replace === true
   const replaceRun = values['replace-run']
   const host = values.host
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || (quick && deep) ||
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) ||
       (replaceRun !== undefined && (typeof replaceRun !== 'string' || !parseRunId(replaceRun))) ||
       [joinExisting, replace, replaceRun !== undefined].filter(Boolean).length > 1) usageError(usage)
   const exclude = Array.isArray(values.exclude) ? values.exclude : []
@@ -87,7 +87,7 @@ export function main({ positionals, values }: Args): void {
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, replaceRun, session, host, exclude })
+    const result = startReview(db, repo, root, pr, { level: override.level, sinceLast, replace, replaceRun, session, host, exclude })
     if (!('active' in result)) return
     const { active } = result
     if (active.state === 'preparing') {
@@ -173,8 +173,8 @@ export function resume({ positionals, values }: Args): void {
 interface StartOptions {
   session?: string
   replaceRun?: string
-  quick?: boolean
-  deep?: boolean
+  /** The level the reviewer asked for. Unset: route automatically. */
+  level?: ReviewLevel
   sinceLast?: boolean
   replace?: boolean
   headless?: boolean
@@ -188,7 +188,7 @@ interface StartOptions {
 export class HeadChanged extends Error {}
 
 export function startReview(db: Db, repo: number, root: string, pr: string, options: StartOptions): StartResult | { unchanged: Run } {
-  const { quick, deep, sinceLast, replace, headless, expectedHead } = options
+  const { sinceLast, replace, headless, expectedHead } = options
   const log = headless ? console.error : console.log
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } : process.env
   const sh = (cmd: string, args: string[], trim = true) => {
@@ -202,7 +202,6 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   }
   const excluded = excludePatterns(cfg, options.exclude)
   const settings = loadSettings()
-  const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...settings.budget.limits }
   ensureReviewDirExcluded(root)
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
   // for PRs that have closed since they were reviewed.
@@ -338,7 +337,9 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const risk = riskPathRules(notes)
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
   const patterns = risk.patterns
-  const depth = chooseDepth(places, routedPaths, patterns, quick ? 'quick' : deep ? 'deep' : undefined)
+  const depth = chooseDepth(places, routedPaths, patterns, options.level)
+  const limits = limitsFor(settings.budget, depth.level)
+  const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits }
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
   const history = usageHistory(db, repo)
   const explainInline = inlineExplanation(depth.level, diffBytes)
@@ -409,8 +410,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     explainInline: !settings.subagents || inlineExplanation(level, diffBytes),
   })
   const estimate = estimateFor(depth.level, skip)
-  const quickEstimate = depth.level === 'quick' ? estimate
-    : estimateFor('quick', { ...plannedSkips('quick', effectiveStages(settings, projectRunsApp(root))), ...skip })
+  const liteEstimate = depth.level === 'lite' ? estimate
+    : estimateFor('lite', { ...plannedSkips('lite', effectiveStages(settings, projectRunsApp(root))), ...skip })
 
   const start: StartRun = {
     repo, pr: Number(pr), root, base, mergeBase, head, level: depth.level, incremental,
@@ -421,7 +422,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     config: {
       schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
       subagents: settings.subagents, stages: settings.stages, models: settings.models,
-      budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits: settings.budget.limits, headless: settings.budget.headless },
+      budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
       exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
     },
   }
@@ -472,7 +473,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     writeFileSync(join(outDir, 'source.diff'), sourceDiff + '\n')
     writeFileSync(join(outDir, 'tests.diff'), testsDiff + '\n')
 
-    const trivialTicked = !scope?.outsidePaths.length && !incremental && !quick && depth.level !== 'deep' && cfg.trivialCheckbox !== '' && new RegExp(cfg.trivialCheckbox, 'i').test(body)
+    const trivialTicked = !scope?.outsidePaths.length && !incremental && depth.level === 'standard' && cfg.trivialCheckbox !== '' && new RegExp(cfg.trivialCheckbox, 'i').test(body)
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : []
 
     // Devs own either an iOS or an Android setup, rarely both. Say up front which
@@ -652,11 +653,13 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(' and ')} unavailable; using the ${storedReport === undefined ? '' : 'stored '}report as baseline.\n` : '') +
       (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
       `  Review level: ${depth.level} (${depth.reason})\n` +
-      `  Explanation: ${explainInline ? 'inline' : 'eligible for a background explainer'}\n` +
+      (depth.risk && !headless ? `  ${ULTRA_HINT}\n` : '') +
+      (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
+        : `  Explanation: ${explainInline ? 'inline' : 'eligible for a background explainer'}\n`) +
       describeEstimate(estimate).map((line) => `  ${line}\n`).join('') +
       (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
       `  ${TOKEN_NOTE}\n` +
-      (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
+      (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. ${levelName('lite')} estimate: ~${liteEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
       `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
       `  tests: ${byKind('test').length} files, ${lines('test')} lines\n` +
       `  generated (hidden): ${byKind('generated').length} files, ${lines('generated')} lines` +
