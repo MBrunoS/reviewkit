@@ -42,7 +42,7 @@ Caller candidates are symbol/path pairs, ranked by whether the caller changed, t
 
 `budget.tokens.<level>` sets a soft input-token budget for reviews at that level. It's off by default.
 
-- **When it's checked.** `reviewkit next` is the stage boundary. With a token budget, it measures the run's usage from the host logs, the same way `reviewkit usage` does. Without one, it reads no logs. It reads the logs before taking the database lock, then rereads the budget under the lock, so a budget a reviewer raised meanwhile is kept.
+- **When it's checked.** `reviewkit work` (and the claim `submit` makes) is the stage boundary, as is `reviewkit next`. With a token budget, it measures the run's usage from the host logs, the same way `reviewkit usage` does. Without one, it reads no logs. It reads the logs before taking the database lock, then rereads the budget under the lock, so a budget a reviewer raised meanwhile is kept.
 - **What it can't promise.** A stage that is already running can overshoot. There is no hard token or money cap, because the host owns a running stage. If usage can't be measured, the state is `unmeasured` and the review continues.
 - **What stops.** Only optional investigation: nearby and execute. Each stage it skips is also recorded as unchecked work with reason `budget`, so `review.json` says which investigation was curtailed. A stage that has already begun finishes. Plan, explain, audit and the report always run, and proven findings always reach the report.
 

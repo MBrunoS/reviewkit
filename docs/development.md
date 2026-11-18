@@ -54,10 +54,10 @@ The skills are prose. A review is still the real test, but `reviewkit trace-chec
 
 | Rule | Fails when |
 | --- | --- |
-| `blind-plan` | Any agent reads `tests.diff`, or a file the project's config classifies as a test, before `plan.md` is written (or, if the write isn't seen, before plan is marked done) |
-| `subagents` | Explain's or nearby's stage spec said `subagent`, and no subagent opened the stage's skill or wrote its output; the coordinator did that work itself; or the coordinator read the output (`explain.md`, `nearby.md`, `issues/*.md`) before the subagent's log ended |
+| `blind-plan` | Any agent reads `tests.diff`, or a file the project's config classifies as a test, before `plan.md` is written (or, if the write isn't seen, before plan is marked done or submitted) |
+| `subagents` | Explain's or nearby's stage spec (from `stage spec`, or the spec `work` or `submit` returned with its claim) said `subagent`, and no subagent opened the stage's skill or wrote its output; the coordinator did that work itself; or the coordinator read the output (`explain.md`, `nearby.md`, `issues/*.md`) before the subagent's log ended |
 | `no-polling` | The coordinator runs `sleep` or `watch`, or makes the same call three times in a row. Codex's wait for its agents is the completion event, not polling |
-| `worker-lifecycle` | A subagent runs `reviewkit stage begin`, `done` or `fail` |
+| `worker-lifecycle` | A subagent runs `reviewkit stage begin`, `done` or `fail`, `work` or `submit` |
 
 It prints the violations and exits 1 when there are any. `--json` gives them with the call counts and the stages checked for subagents. Run it after a review that changed a skill, and on a review that went wrong.
 
