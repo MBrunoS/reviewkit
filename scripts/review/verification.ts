@@ -33,6 +33,15 @@ export const knownModel = (model: unknown): model is string =>
 export const isVerificationClaim = (category: string, evidenceKind: string | undefined): boolean =>
   category === 'Should fix' && (evidenceKind ?? 'claim') === 'claim'
 
+/**
+ * Whether a level sends this unproven claim to the verifier. Deep and Ultra
+ * verify every one. Standard verifies only a Blocker demoted to Should fix for
+ * want of proof (`raisedAs: "Blocker"` in its report details), the claims
+ * that decide whether a PR is blocked (#61).
+ */
+export const inVerificationScope = (level: string, details?: { raisedAs?: string }): boolean =>
+  level !== 'standard' || details?.raisedAs === 'Blocker'
+
 export function knownSourceModels(models: unknown): models is string[] {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel)
 }

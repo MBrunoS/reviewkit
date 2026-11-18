@@ -15,7 +15,7 @@ import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { isStoredLevel } from './depth'
 import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type RenderableReview, type ReviewRecord, type RunExclusions } from './state'
-import { isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
+import { inVerificationScope, isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
 interface FindingProse {
   title?: string
@@ -29,6 +29,8 @@ interface FindingProse {
   sourceStages?: string[]
   /** 1-based rows of explain.md's "Removed behaviour" table that this finding covers. */
   removedBehaviour?: number[]
+  /** "Blocker" for a Should fix demoted under the proof rule. Standard verifies only these. */
+  raisedAs?: 'Blocker'
 }
 
 export interface Prose {
@@ -44,6 +46,23 @@ export interface Prose {
   trivial?: string
 }
 
+/** What a Standard review leaves to Deep beyond its skipped stages (#61). The `Skipped:` line still lists those. */
+export const STANDARD_NOTE = 'Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.'
+
+/**
+ * Why a Standard review should be rerun at Deep: a Blocker, removed behaviour
+ * not fully replaced, or the explainer's `## Needs Deep` section. Empty when
+ * nothing in the run calls for more.
+ */
+export function deepReasons(blockers: number, gaps: number, explain = ''): string[] {
+  const needs = /^## Needs Deep\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(explain)?.[1]
+    .split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, '').trim()).filter((line) => line && !/^_?none\.?_?$/i.test(line)) ?? []
+  return [
+    ...(blockers ? [`${blockers} blocker${blockers === 1 ? '' : 's'}`] : []),
+    ...(gaps ? [`${gaps} removed behaviour not fully replaced`] : []),
+    ...needs.map((line) => `the explainer flagged: ${line}`),
+  ]
+}
 const SECTIONS = ['Blockers', 'Should fix', 'Test improvements', 'Follow-ups']
 const CAPS = [Infinity, 5, 3, 3]
 const HEADLESS_NOTE = 'Headless Phase A · Advisory AI review'
@@ -272,8 +291,15 @@ export function main({ positionals, values }: Args): void {
           throw new Error(`report-prose.json: details.${finding.findingId}.sourceStages must list distinct stages from ${FINDING_STAGES.join(', ')}`)
         }
       }
+      for (const finding of findings) {
+        const raisedAs = prose.details?.[finding.findingId]?.raisedAs
+        if (raisedAs !== undefined && (raisedAs !== 'Blocker' || finding.category !== 'Should fix')) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`)
+        }
+      }
+      // Claims this level leaves out of verification on purpose aren't counted as unverified.
       const claims = findings.filter((finding) =>
-        isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind))
+        isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run.level, prose.details?.[finding.findingId]))
       const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
       const verifyStage = prose.trivial ? undefined
         : run.level === 'lite' ? { run: false, reason: 'Lite' } : effectiveStages(loadSettings(), false).verifyFindings
@@ -353,6 +379,9 @@ export function main({ positionals, values }: Args): void {
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
         run.level === 'lite' ? LITE_NOTE
           : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
+        run.level === 'standard' && !prose.trivial ? STANDARD_NOTE : '',
+        ...(run.level === 'standard' && !prose.trivial ? [deepReasons(review.verdict.counts.Blocker, gaps.length, explain)]
+          .filter((reasons) => reasons.length).map((reasons) => `Deep suggested: ${plain(reasons.join('; '))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.`) : []),
         budgetNote(db, run),
         unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
         unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',

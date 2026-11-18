@@ -2,6 +2,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  blindParaphrase,
+  shellPayload,
   blindPlan,
   checkTrace,
   noPolling,
@@ -57,6 +59,7 @@ describe.each(HOSTS)('%s logs', (host) => {
 
   it.each<[string, Rule, RegExp]>([
     ['blind-plan', 'blind-plan', /read (\.review\/pr-7\/runs\/1\/tests\.diff|tests\/tasks\/retry\.test\.ts) before plan\.md was written/],
+    ['blind-paraphrase', 'blind-paraphrase', /the explainer read \.review\/pr-7\/runs\/1\/intent\.md before writing "What the diff does" to explain\.md/],
     ['subagent-peek', 'subagents', /the coordinator read \.review\/pr-7\/runs\/1\/explain\.md before the explain subagent finished/],
     ['subagent-inline', 'subagents', /explain's spec said subagent, but no subagent ran it|the coordinator did explain's work itself/],
     ['polling', 'no-polling', host === 'claude' ? /^sleep in the coordinator/ : /the same call 3 times in a row/],
@@ -71,7 +74,44 @@ describe.each(HOSTS)('%s logs', (host) => {
 const call = (over: Partial<ToolCall>): ToolCall => ({ ts: '2026-11-10T12:00:00.000Z', log: 'main', worker: false, name: 'Bash', input: JSON.stringify({ command: over.command }), reads: [], writes: [], spawn: false, ...over })
 const trace = (calls: ToolCall[]): Trace => ({ calls, logs: [...new Set(calls.map((c) => c.log))].map((id) => ({ id, worker: calls.some((c) => c.log === id && c.worker), end: calls.filter((c) => c.log === id).at(-1)!.ts })) })
 
+describe('shell payloads', () => {
+  it('reads what a command line writes to a file: a heredoc, printf or echo', () => {
+    expect(shellPayload("cat > out/explain.md <<'EOF'\n## A\nB\nEOF\necho done", 'explain.md')).toBe('## A\nB')
+    expect(shellPayload('tee explain.md <<-EOF >/dev/null\n\t## A\n\tEOF', 'explain.md')).toBe('\t## A')
+    expect(shellPayload("printf '## A\\nB\\n' > explain.md", 'explain.md')).toBe('## A\nB\n')
+    expect(shellPayload('echo -e "## A\\nB" >> explain.md', 'explain.md')).toBe('## A\nB')
+    expect(shellPayload("printf '%s\\n' '## A' 'B' > explain.md", 'explain.md')).toBe('## A\nB\n')
+    expect(shellPayload("printf -- '%s: %b%%\\n' a 'b\\nc' > explain.md", 'explain.md')).toBe('a: b\nc%\n')
+    expect(shellPayload("cat > notes.md <<'EOF'\n## A\nEOF", 'explain.md')).toBe('')
+    expect(shellPayload('cp /tmp/draft.md explain.md', 'explain.md')).toBe('')
+  })
+})
+
 describe('rules', () => {
+  it('blind paraphrase: the explain subagent reads the intent only after writing what the diff does', () => {
+    const spec = call({ ts: 'a', command: 'reviewkit stage spec 7-1 explain', result: '{"mode": "subagent"}' })
+    const skill = call({ ts: 'b', log: 'w', worker: true, name: 'Read', reads: ['/root/skills/review-explain/SKILL.md'] })
+    const intent = (ts: string) => call({ ts, log: 'w', worker: true, name: 'Read', reads: ['.review/pr-7/runs/1/intent.md'] })
+    const paraphrase = call({ ts: 'd', log: 'w', worker: true, name: 'Write', input: '{"content":"## What the diff does\\nSaving a task retries once on a timeout."}', writes: ['.review/pr-7/runs/1/explain.md'] })
+    const outline = call({ ts: 'b2', log: 'w', worker: true, name: 'Write', input: '{"content":"## What the diff does\\n\\n## Removed behaviour\\n"}', writes: ['.review/pr-7/runs/1/explain.md'] })
+    const other = call({ ts: 'd', log: 'w', worker: true, name: 'Write', input: '{"content":"## Change map\\n"}', writes: ['.review/pr-7/runs/1/explain.md'] })
+    expect(blindParaphrase(trace([spec, skill, paraphrase, intent('e')]))).toEqual([])
+    expect(blindParaphrase(trace([spec, skill, intent('c'), paraphrase]))).toMatchObject([{ rule: 'blind-paraphrase', ts: 'c' }])
+    // A write without the heading doesn't count, and a worker that never writes it can't read the intent at all.
+    expect(blindParaphrase(trace([spec, skill, other, intent('e')]))).toHaveLength(1)
+    expect(blindParaphrase(trace([spec, skill, intent('c')]))).toHaveLength(1)
+    // An outline (the heading alone) doesn't count: reading the intent after it, before the description, is a violation.
+    expect(blindParaphrase(trace([spec, skill, outline, intent('c'), paraphrase]))).toMatchObject([{ rule: 'blind-paraphrase', ts: 'c' }])
+    // A shell write counts by what it writes, not by its command line.
+    const shell = (ts: string, command: string) => call({ ts, log: 'w', worker: true, command, writes: ['.review/pr-7/runs/1/explain.md'] })
+    expect(blindParaphrase(trace([spec, skill, shell('b2', "printf '## What the diff does\\nSaves a task.\\n' > .review/pr-7/runs/1/explain.md"), intent('e')]))).toEqual([])
+    expect(blindParaphrase(trace([spec, skill, shell('b2', "cat > .review/pr-7/runs/1/explain.md <<'EOF'\n## What the diff does\nSaves a task.\nEOF"), intent('e')]))).toEqual([])
+    expect(blindParaphrase(trace([spec, skill, shell('b2', "cat > .review/pr-7/runs/1/explain.md <<'EOF'\n## What the diff does\nEOF"), intent('c'), paraphrase]))).toMatchObject([{ rule: 'blind-paraphrase', ts: 'c' }])
+    expect(blindParaphrase(trace([spec, skill, shell('b2', "printf '%s\\n' '## What the diff does' 'Saves a task.' > .review/pr-7/runs/1/explain.md"), intent('e')]))).toEqual([])
+    // Inline, the plan already read the intent in this session: nothing to check.
+    expect(blindParaphrase(trace([call({ ts: 'a', command: 'reviewkit stage spec 7-1 explain', result: '{"mode": "inline"}' }), call({ ts: 'b', reads: ['.review/pr-7/runs/1/intent.md'] })]))).toEqual([])
+  })
+
   it('blind plan: counts plan done as written when the write was not seen, and judges tests by the config', () => {
     const done = call({ ts: 'b', command: 'reviewkit stage done 7-1 plan' })
     expect(blindPlan(trace([done, call({ ts: 'c', reads: ['src/a.test.ts'] })]))).toEqual([])
