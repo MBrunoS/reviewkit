@@ -47,14 +47,20 @@ export interface InvestigationLimits {
   checks: number
 }
 
-/** One level's overrides of the shared limits, under `budget.limits.<level>`. */
-export type LevelLimits = Partial<InvestigationLimits & ContextLimits>
+/**
+ * One level's overrides of the shared limits, under `budget.limits.<level>`.
+ * `null` marks a default override the reviewer cleared.
+ */
+export type LevelLimits = Partial<Record<keyof (InvestigationLimits & ContextLimits), number | null>>
 
 export interface Budget {
-  /** Soft input-token budget per review level, checked at stage boundaries. Unset: no token budget. */
-  tokens: Partial<Record<BudgetLevel, number>>
+  /**
+   * Soft input-token budget per review level, checked at stage boundaries.
+   * Unset or `null`: no token budget. `null` keeps a cleared default cleared once saved.
+   */
+  tokens: Partial<Record<BudgetLevel, number | null>>
   /** Limits for every level, then `limits.<level>` overrides for one level. `limitsFor` resolves them. */
-  limits: InvestigationLimits & Partial<ContextLimits> & Partial<Record<BudgetLevel, LevelLimits>>
+  limits: InvestigationLimits & Partial<ContextLimits> & Partial<Record<BudgetLevel, LevelLimits | null>>
   /** What a headless review does once its token budget is spent. Interactive reviews ask the reviewer. */
   headless: 'skip-optional' | 'continue'
 }
@@ -211,7 +217,18 @@ function withQuickAsLite(value: Record<string, unknown>): [string, unknown][] {
     : entries.map(([key, v]) => [key === 'quick' ? 'lite' : key, v])
 }
 
+/**
+ * Settings load over the defaults, so clearing a default by deleting it would
+ * bring the default back on the next load. A cleared default stays as `null`;
+ * anything else is deleted.
+ */
+function clear(target: object, key: string, defaults: object | null | undefined): void {
+  if (defaults && Object.hasOwn(defaults, key)) (target as Record<string, unknown>)[key] = null
+  else delete (target as Record<string, unknown>)[key]
+}
+
 function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: boolean): void {
+  const defaults = DEFAULT_SETTINGS.budget
   for (const [key, value] of Object.entries(partial)) {
     if (key === 'headless' && HEADLESS_BUDGET_POLICIES.includes(value as Budget['headless'])) {
       budget.headless = value as Budget['headless']
@@ -219,7 +236,7 @@ function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: b
       for (const [level, tokens] of withQuickAsLite(value)) {
         if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`)
-        } else if (tokens === null) delete budget.tokens[level]
+        } else if (tokens === null) clear(budget.tokens, level, defaults.tokens)
         else if (positive(tokens)) budget.tokens[level] = tokens
         else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`)
       }
@@ -230,14 +247,14 @@ function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: b
           budget.limits[limit as (typeof LIMIT_KEYS)[number]] = count
         } else if (isLevel(limit) && (count === null || isObject(count))) {
           if (count === null) {
-            delete budget.limits[limit]
+            clear(budget.limits, limit, defaults.limits)
             continue
           }
           const own: LevelLimits = { ...budget.limits[limit] }
           for (const [name, n] of Object.entries(count)) {
             if (!(LIMIT_KEYS as readonly string[]).includes(name)) {
               if (strict) throw new Error(`invalid budget limit: ${limit}.${name}`)
-            } else if (n === null) delete own[name as keyof LevelLimits]
+            } else if (n === null) clear(own, name, defaults.limits[limit])
             else if (limitCount(n)) own[name as keyof LevelLimits] = n
             else if (strict) throw new Error(`budget.limits.${limit}.${name} must be a non-negative integer or null`)
           }
@@ -339,8 +356,15 @@ function asLite<T extends Record<string, unknown>>(value: T | undefined): Record
 function mergeLimits(current: Budget['limits'], patch: Record<string, unknown> | undefined): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...current }
   for (const [key, value] of Object.entries(patch ?? {})) {
-    const own = isLevel(key) ? current[key] : undefined
-    merged[key] = own && isObject(value) ? { ...own, ...value } : value
+    if (!isLevel(key) || !isObject(value)) {
+      merged[key] = value
+      continue
+    }
+    // A cleared level starts from nothing: its default overrides stay cleared.
+    const own = current[key] === null
+      ? Object.fromEntries(Object.keys(DEFAULT_SETTINGS.budget.limits[key] ?? {}).map(name => [name, null]))
+      : current[key]
+    merged[key] = { ...own, ...value }
   }
   return merged
 }

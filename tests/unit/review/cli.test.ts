@@ -344,6 +344,20 @@ describe('saved review analytics', () => {
     expect(json('compare', before.id, after.id).after.usage).toEqual(result.after.usage)
   })
 
+  it('keeps a cleared Lite budget and Lite limits cleared through settings set', () => {
+    const budget = () => JSON.parse(run('settings').stdout).budget
+    expect(invoke(['settings', 'set', '--json'], '{"budget":{"tokens":{"lite":null}}}').status).toBe(0)
+    expect(budget().tokens.lite).toBeNull()
+    expect(invoke(['settings', 'set', '--json'], '{"budget":{"limits":{"lite":{"additionalFiles":null}}}}').status).toBe(0)
+    expect(budget().limits.lite).toEqual({ additionalFiles: null })
+    expect(invoke(['settings', 'set', '--json'], '{"budget":{"limits":{"lite":null}}}').status).toBe(0)
+    expect(budget().limits.lite).toBeNull()
+    // Setting one Lite limit after a clear doesn't bring the cleared default back.
+    expect(invoke(['settings', 'set', '--json'], '{"budget":{"limits":{"lite":{"leads":1}}}}').status).toBe(0)
+    expect(budget().limits.lite).toEqual({ additionalFiles: null, leads: 1 })
+    expect(budget().tokens.lite).toBeNull()
+  })
+
   it('captures the host and settings at run start and keeps them when settings change', () => {
     taskCommit(12)
     const setPr = mockPr()

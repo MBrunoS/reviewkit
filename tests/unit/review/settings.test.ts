@@ -90,7 +90,11 @@ describe('budget settings', () => {
     expect(limitsFor(s.budget, 'deep')).not.toHaveProperty('deep')
     expect(() => mergeSettings({ budget: { limits: { deep: { files: 1 } } } })).toThrow(/deep\.files/)
     expect(() => mergeSettings({ budget: { limits: { deep: { leads: -1 } } } })).toThrow()
-    expect(mergeSettings({ budget: { limits: { lite: null } } }).budget.limits).not.toHaveProperty('lite')
+    // A cleared default stays as null, so the next load doesn't bring it back.
+    expect(mergeSettings({ budget: { limits: { lite: null } } }).budget.limits.lite).toBeNull()
+    expect(limitsFor(mergeSettings({ budget: { limits: { lite: null } } }).budget, 'lite')).toMatchObject({ additionalFiles: 5 })
+    expect(mergeSettings({ budget: { limits: { deep: { leads: 4 } } } }).budget.limits.deep).toEqual({ leads: 4 })
+    expect(mergeSettings({ budget: { limits: { deep: null } } }).budget.limits).not.toHaveProperty('deep')
   })
 
   it('loads a settings file written before Lite: quick budgets become Lite budgets', () => {
@@ -103,7 +107,21 @@ describe('budget settings', () => {
 
   it('merges per-level token budgets and limits, and clears a budget with null', () => {
     const s = mergeSettings({ budget: { tokens: { deep: 2_000_000, lite: null }, limits: { leads: 0 }, headless: 'continue' } })
-    expect(s.budget).toEqual({ tokens: { deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0 }, headless: 'continue' })
+    expect(s.budget).toEqual({ tokens: { lite: null, deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0 }, headless: 'continue' })
+    expect(mergeSettings({ budget: { tokens: { deep: null } } }).budget.tokens).toEqual({ lite: 200_000 })
+  })
+
+  it('keeps cleared Lite defaults cleared after a save and reload', () => {
+    const env = { REVIEWKIT_CONFIG_DIR: tmp() }
+    const cleared = mergeSettings({ budget: { tokens: { lite: null }, limits: { lite: { additionalFiles: null } } } })
+    expect(setupSettings(env, { settings: cleared })).toBe('created')
+    const loaded = loadSettings(env)
+    expect(loaded.budget.tokens.lite).toBeNull()
+    expect(loaded.budget.limits.lite).toEqual({ additionalFiles: null })
+    expect(limitsFor(loaded.budget, 'lite')).toMatchObject({ additionalFiles: 5 })
+
+    setupSettings(env, { settings: mergeSettings({ budget: { limits: { lite: null } } }) })
+    expect(loadSettings(env).budget.limits.lite).toBeNull()
   })
 
   it('rejects malformed budgets in a patch, and ignores them in a stale file', () => {

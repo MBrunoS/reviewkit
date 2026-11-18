@@ -671,7 +671,12 @@ function withQuickAsLite(value2) {
   const entries = Object.entries(value2);
   return Object.hasOwn(value2, "lite") ? entries.filter(([key]) => key !== "quick") : entries.map(([key, v]) => [key === "quick" ? "lite" : key, v]);
 }
+function clear(target, key, defaults) {
+  if (defaults && Object.hasOwn(defaults, key)) target[key] = null;
+  else delete target[key];
+}
 function mergeBudget(budget, partial, strict) {
+  const defaults = DEFAULT_SETTINGS.budget;
   for (const [key, value2] of Object.entries(partial)) {
     if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value2)) {
       budget.headless = value2;
@@ -679,7 +684,7 @@ function mergeBudget(budget, partial, strict) {
       for (const [level, tokens2] of withQuickAsLite(value2)) {
         if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`);
-        } else if (tokens2 === null) delete budget.tokens[level];
+        } else if (tokens2 === null) clear(budget.tokens, level, defaults.tokens);
         else if (positive(tokens2)) budget.tokens[level] = tokens2;
         else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`);
       }
@@ -689,14 +694,14 @@ function mergeBudget(budget, partial, strict) {
           budget.limits[limit] = count;
         } else if (isLevel(limit) && (count === null || isObject(count))) {
           if (count === null) {
-            delete budget.limits[limit];
+            clear(budget.limits, limit, defaults.limits);
             continue;
           }
           const own = { ...budget.limits[limit] };
           for (const [name, n] of Object.entries(count)) {
             if (!LIMIT_KEYS.includes(name)) {
               if (strict) throw new Error(`invalid budget limit: ${limit}.${name}`);
-            } else if (n === null) delete own[name];
+            } else if (n === null) clear(own, name, defaults.limits[limit]);
             else if (limitCount(n)) own[name] = n;
             else if (strict) throw new Error(`budget.limits.${limit}.${name} must be a non-negative integer or null`);
           }
@@ -775,8 +780,12 @@ function asLite(value2) {
 function mergeLimits(current, patch) {
   const merged = { ...current };
   for (const [key, value2] of Object.entries(patch ?? {})) {
-    const own = isLevel(key) ? current[key] : void 0;
-    merged[key] = own && isObject(value2) ? { ...own, ...value2 } : value2;
+    if (!isLevel(key) || !isObject(value2)) {
+      merged[key] = value2;
+      continue;
+    }
+    const own = current[key] === null ? Object.fromEntries(Object.keys(DEFAULT_SETTINGS.budget.limits[key] ?? {}).map((name) => [name, null])) : current[key];
+    merged[key] = { ...own, ...value2 };
   }
   return merged;
 }
