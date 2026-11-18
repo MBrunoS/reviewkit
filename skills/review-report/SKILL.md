@@ -9,11 +9,11 @@ disable-model-invocation: true
 
 Use the stage spec's quoted `cli` as <cli>, `toolRoot` as <root>, run id R and workspace <ws>. The coordinator owns lifecycle commands. Follow `output.rules`; without a spec, read `<root>/skills/review-pr/output-rules.md` and resolve paths through the review entry.
 
-Read `"<cli>" status R --json` and results only for stages that ran. Include skip reasons in the header. The renderer supplies budget, Not checked and Incomplete from the ledger; do not repeat them or claim unchecked work was verified. Findings already proven survive optional-work limits. If incremental, first read `references/incremental.md`.
+Read `"<cli>" status R --json` and results only for stages that ran. Include skip reasons in the header. At Standard the renderer says what Standard leaves to Deep, and suggests `--deep` itself for a Blocker, removed behaviour not fully replaced, or explain.md's `## Needs Deep`. Add one `header` line suggesting `--deep` only for a risk the renderer can't see, such as auth, permissions, tenancy, schema or payments that routing didn't catch. The renderer supplies budget, Not checked and Incomplete from the ledger; do not repeat them or claim unchecked work was verified. Findings already proven survive optional-work limits. If incremental, first read `references/incremental.md`.
 
 If explanation was skipped for trivial and plan.md is a single Trivial line, copy it to report-prose.json's trivial field, run report and check-review, and return. Otherwise require explain.md; never ship a report without its explanation.
 
-Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines, using enough space to preserve each finding's scenario, consequence and fix. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere.
+Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines, using enough space to preserve each finding's scenario, consequence and fix. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere. A Standard explain.md has no Change map: build “How it's built” from its “What the diff does” effects and “Not explained by the intent”, linking each path:line at head.
 
 ## Consolidate findings
 
@@ -21,7 +21,7 @@ Every explain/audit Blocker or Should fix and nearby Follow-up must survive as a
 
 For execute results, confirmed probes fully covering a case resolve its audit finding, or reduce it to an optional Test improvement; list the case as exercised locally. Defects supply independent findings and merge with matching audit findings. Inconclusive probes leave findings with their blocking reason.
 
-Group by category, then H/M risk and blast radius. Dedupe by case/location, retaining the strongest category supported by evidence. Demote unproven Blockers to Should fix (“verify X”). Evidence is a source-linked failing scenario, result or command; do not invent findings without evidence. Keep Should fix 5, Test improvement 3 and Follow-up 3 in the main sections; Blockers have no cap. Every overflow finding goes individually to Also noted. A disputed claim stays visible there and does not affect the verdict.
+Group by category, then H/M risk and blast radius. Dedupe by case/location, retaining the strongest category supported by evidence. Demote unproven Blockers to Should fix (“verify X”), and set `details[ID].raisedAs` to `"Blocker"` on each: at Standard these are the only claims the verifier checks. Evidence is a source-linked failing scenario, result or command; do not invent findings without evidence. Keep Should fix 5, Test improvement 3 and Follow-up 3 in the main sections; Blockers have no cap. Every overflow finding goes individually to Also noted. A disputed claim stays visible there and does not affect the verdict.
 
 The report must stand alone after trim: no stage filenames, diffs, probe paths or plan IDs. Describe cases in words. Unfiled issues/<slug>.md drafts may be named; filed drafts use their issue URLs. Verify all source links at pinned commits as categories.md requires; base links identify removed code. Use What happens, Evidence, category-specific reason and Fix for each Blocker/Should fix, preserving uncertainty. No praise or style comments. Omit empty optional sections.
 

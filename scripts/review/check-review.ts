@@ -119,7 +119,12 @@ export function reviewProblems(input: unknown): string[] {
       const known = claims.filter((f) => knownSourceModels(f.sourceModels)) as (CodeFinding & { sourceModels: string[] })[]
       const overlap = model === undefined ? undefined
         : model === null ? known.length : known.filter((f) => !independent(model, f)).length
-      if (excluded.unknownAttribution !== claims.length - known.length || excluded.modelOverlap !== overlap) {
+      // A Standard review verifies only Blockers demoted for want of proof, which review.json doesn't mark,
+      // so its exclusions may count fewer claims than the findings hold, never more.
+      const scoped = input.level === 'standard'
+      const agrees = (count: number | undefined, all: number | undefined) =>
+        scoped ? (count === undefined) === (all === undefined) && (count ?? 0) <= (all ?? 0) : count === all
+      if (!agrees(excluded.unknownAttribution, claims.length - known.length) || !agrees(excluded.modelOverlap, overlap)) {
         problems.push('verification exclusions do not agree with findings')
       }
     }

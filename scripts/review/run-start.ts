@@ -655,7 +655,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       `  Review level: ${depth.level} (${depth.reason})\n` +
       (depth.risk && !headless ? `  ${ULTRA_HINT}\n` : '') +
       (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
-        : `  Explanation: ${explainInline ? 'inline' : 'eligible for a background explainer'}\n`) +
+        : `  Explanation: ${explainInline ? 'inline' : 'eligible for a background explainer'}\n` +
+          (depth.level === 'standard' ? '  Standard: explanation targets removed behaviour, claims and signals; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n' : '')) +
       describeEstimate(estimate).map((line) => `  ${line}\n`).join('') +
       (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
       `  ${TOKEN_NOTE}\n` +

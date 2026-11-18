@@ -1,5 +1,5 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
-import { exclusionNote, renderRecord } from '../../../scripts/review/report'
+import { deepReasons, exclusionNote, renderRecord } from '../../../scripts/review/report'
 import type { RenderableReview } from '../../../scripts/review/state'
 
 const findings: Review['findings'] = [{
@@ -68,4 +68,15 @@ it('says how many files the run excluded from the diffs, in a full and a trivial
   expect(renderRecord(record({ exclusions: undefined }))).not.toContain('excluded from the diffs')
   const trivial = record({ exclusions, review: { ...record().review, findings: [] }, prose: { trivial: 'Trivial: bump a vendored library.' } })
   expect(renderRecord(trivial)).toBe(`Trivial: bump a vendored library. ${exclusions}\n`)
+})
+
+describe('deepReasons', () => {
+  it('suggests Deep only for a Blocker, a removed-behaviour gap or the explainer\'s Needs Deep list', () => {
+    expect(deepReasons(0, 0, '## What the diff does\nSaves.\n## Needs Deep\nnone\n')).toEqual([])
+    expect(deepReasons(0, 0, '## Needs Deep\n- _none_\n## Nearby leads\n- src/a.ts:1')).toEqual([])
+    expect(deepReasons(0, 0)).toEqual([])
+    expect(deepReasons(2, 1, '## Needs Deep\n- Token refresh crosses tenants\n## Nearby leads\nnone')).toEqual([
+      '2 blockers', '1 removed behaviour not fully replaced', 'the explainer flagged: Token refresh crosses tenants',
+    ])
+  })
 })
