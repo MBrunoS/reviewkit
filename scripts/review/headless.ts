@@ -5,6 +5,7 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
 import { validateReviewArtifacts, type Review } from './check-review'
 import { COMMANDS, toolRoot } from './cli'
+import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
 import { parseRunId } from './runs'
 import { repoRoot } from './run-context'
 import { HeadChanged, startReview } from './run-start'
@@ -14,8 +15,8 @@ import { enqueueReviews, HEADLESS_HEARTBEAT_MS, openRepoDb, publishHeadlessRevie
 
 interface Options {
   host: Host
-  quick: boolean
-  deep: boolean
+  /** The level asked for. Unset: route automatically. */
+  level?: ReviewLevel
 }
 
 const isHead = (head: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
@@ -31,11 +32,12 @@ function requireHost(host: Host): void {
 }
 
 function optionsOf(values: Args['values']): Options {
-  const { host, quick, deep } = values
+  const { host } = values
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
-  if (quick && deep) usageError('choose either --quick or --deep')
+  const override = levelOverride(values)
+  if (override.error) usageError(override.error)
   const selected = host ?? (installed('claude') ? 'claude' : 'codex')
-  return { host: selected, quick: quick === true, deep: deep === true }
+  return { host: selected, level: override.level }
 }
 
 function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal): Promise<string | undefined> {
@@ -213,7 +215,7 @@ export async function main({ positionals, values }: Args): Promise<void> {
   const resume = typeof values.resume === 'string' ? values.resume : undefined
   if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) ||
       !values.headless || (expectedHead !== undefined && !isHead(expectedHead)) ||
-      (resume !== undefined && (parseRunId(resume)?.pr !== Number(pr) || expectedHead || values.quick || values.deep))) {
+      (resume !== undefined && (parseRunId(resume)?.pr !== Number(pr) || expectedHead || LEVEL_FLAGS.some((flag) => values[flag])))) {
     usageError(`usage: reviewkit ${COMMANDS.review.usage}`)
   }
   const options = optionsOf(values)

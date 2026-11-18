@@ -102,22 +102,29 @@ export function parseRunId(id: string): { pr: number; seq: number } | null {
 /** Where a run's files live, relative to the repository root. Derived from the id, so any session can find it. */
 export const workspaceOf = (pr: number, seq: number) => `.review/pr-${pr}/runs/${seq}`
 
+/** The stages a Lite review never runs: its one pass is the report stage. */
+export const LITE_SKIPS: readonly Stage[] = ['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff']
+
 /**
  * The stages a new run skips from the start, with the reason the report's
  * `Skipped:` line gives. `settings` is `effectiveStages` from settings.ts: the
- * reviewer's choices limited by what the project supports. Quick skips nearby
- * and execute on top of that.
+ * reviewer's choices limited by what the project supports. Lite skips every
+ * analysis stage and the hand-off; its single pass runs as the report stage.
  */
 export function plannedSkips(
-  level: 'quick' | 'standard' | 'deep',
+  level: string,
   settings: Record<'nearby' | 'execute' | 'handoff', { run: boolean; reason?: string }>,
 ): Partial<Record<Stage, string>> {
   const skips: Partial<Record<Stage, string>> = {}
+  if (level === 'lite') {
+    for (const stage of LITE_SKIPS) skips[stage] = 'Lite'
+    return skips
+  }
   for (const stage of ['nearby', 'execute', 'handoff'] as const) {
     const s = settings[stage]
     if (!s.run) skips[stage] = s.reason ?? 'turned off'
+    // Quick runs started before Lite existed keep their old skips.
     else if (level === 'quick' && stage !== 'handoff') skips[stage] = 'Quick'
   }
   return skips
 }
-

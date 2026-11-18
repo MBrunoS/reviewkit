@@ -2,7 +2,7 @@
 name: review
 description: Review a GitHub PR, initialize project notes, inspect or change ReviewKit settings, show review cost, or clean review workspaces.
 disable-model-invocation: true
-argument-hint: <pr-number> [--finish] [--quick|--deep] [--since-last] [--exclude <glob>]… [--post] | init | settings | cost <pr> | cancel <run> | clean
+argument-hint: <pr-number> [--finish] [--lite|--standard|--deep|--ultra] [--since-last] [--exclude <glob>]… [--post] | init | settings | cost <pr> | cancel <run> | clean
 ---
 
 # ReviewKit: $ARGUMENTS
@@ -25,7 +25,7 @@ Run commands in the repository under review. For each `reviewkit` command below,
 
 Determine the host (`claude` or `codex`). Generate a UUID with `node -p 'require("node:crypto").randomUUID()'` once for this coordinating session and retain it as S for subsequent turns in that session. Prefix coordinator commands `run`, `work`, `submit`, `next`, `stage begin/done/fail/skip` and `budget` with `REVIEWKIT_SESSION="<S>"` in the same shell command as PATH. The headless launcher supplies this environment itself. A worker gets the stage spec only. For the inline trivial-plan exception, use the session prefix on its stage skip command.
 
-Start with `reviewkit run start N --host <host>`, adding the requested `--quick`, `--deep`, `--since-last` and each quoted `--exclude <glob>`. Show the printed level, reason, explanation routing and token estimate verbatim. If confirmation is required, the run is already waiting. On acceptance, run `reviewkit run resume R` before any stage. If they choose Quick, use `--quick --replace-run R` with the same session, preserving the host, `--since-last` and exclusions. If they explicitly cancel, run `reviewkit run cancel R`. On a lock refusal, show the selected run id and use the resume instructions for an authorized continuation. To replace a different session's run, the reviewer must explicitly cancel that run first and select it by id with `--replace-run R`. If no new commits exist, show the report the CLI names and stop.
+Start with `reviewkit run start N --host <host>`, adding the requested level flag (`--lite`, `--standard`, `--deep` or `--ultra`; `--quick` is a deprecated alias for `--lite`), `--since-last` and each quoted `--exclude <glob>`. Show the printed level, reason, Ultra note, explanation routing and token estimate verbatim. Never ask whether to switch to Ultra: the note only says it exists. If confirmation is required, the run is already waiting. On acceptance, run `reviewkit run resume R` before any stage. If they choose Lite, use `--lite --replace-run R` with the same session, preserving the host, `--since-last` and exclusions. If they explicitly cancel, run `reviewkit run cancel R`. On a lock refusal, show the selected run id and use the resume instructions for an authorized continuation. To replace a different session's run, the reviewer must explicitly cancel that run first and select it by id with `--replace-run R`. If no new commits exist, show the report the CLI names and stop.
 
 For `--finish`, an explicit resume, or a successful `--join`, use `reviewkit status N --json` to identify the selected active run. Report stale runs and require the reviewer to select one explicitly before continuing an older head. Keep the run id R and workspace from the CLI, plus the requested `--post` flag.
 

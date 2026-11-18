@@ -40,7 +40,7 @@ Caller candidates are symbol/path pairs, ranked by whether the caller changed, t
 
 ## The token budget
 
-`budget.tokens.<level>` sets a soft input-token budget for reviews at that level. It's off by default.
+`budget.tokens.<level>` sets a soft input-token budget for reviews at that level. Lite has one by default (200,000 input tokens); the other levels have none unless you set one. `budget.limits.<level>` overrides the shared limits for one level.
 
 - **When it's checked.** `reviewkit work` (and the claim `submit` makes) is the stage boundary, as is `reviewkit next`. With a token budget, it measures the run's usage from the host logs, the same way `reviewkit usage` does. Without one, it reads no logs. It reads the logs before taking the database lock, then rereads the budget under the lock, so a budget a reviewer raised meanwhile is kept.
 - **What it can't promise.** A stage that is already running can overshoot. There is no hard token or money cap, because the host owns a running stage. If usage can't be measured, the state is `unmeasured` and the review continues.

@@ -82,7 +82,7 @@ reviewkit review 123 --headless --host codex
 reviewkit watch --label agent-review --author 'my-agent[bot]' --host codex
 ```
 
-Use `--host claude` for Claude Code. With no host specified, ReviewKit picks Claude Code if it's on PATH and Codex otherwise. The chosen agent uses its existing login or API key. Its account or API project pays for model usage. GitHub authentication comes from `gh`. Use `--quick` or `--deep` to select the review depth and `--head <sha>` to require a particular PR head.
+Use `--host claude` for Claude Code. With no host specified, ReviewKit picks Claude Code if it's on PATH and Codex otherwise. The chosen agent uses its existing login or API key. Its account or API project pays for model usage. GitHub authentication comes from `gh`. Use `--lite`, `--standard`, `--deep` or `--ultra` to select the review level and `--head <sha>` to require a particular PR head.
 
 Headless Phase A reads the diff and tests, then saves `report.md` and a validated `review.json` with `phase: draft` and `mode: headless`. It skips test execution, the local app and the hand-off. These artifacts are advisory AI evidence only. They can inform a gate but never count as a human review. To record a person's results, resume from the same repository with `$review 123 --finish` or `/reviewkit:review 123 --finish`. The confirmed export carries `phase: final`, `mode: interactive` and `confirmedBy`.
 

@@ -29,7 +29,7 @@ Plan, explain, audit and the report always run: the report needs the explanation
 - **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
 - **Review records are elsewhere:** runs, findings and usage live in a database in the data folder, `$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`, so syncing your config folder doesn't carry them. See `architecture.md`, "The database".
 - **Changing it:** use `review settings` conversationally, edit the file, or pipe a patch into `reviewkit settings set --json`. Unspecified values are preserved and malformed values are refused before writing. A manual installer re-run keeps your hand edits.
-- **Models:** Each host has `explain`, `explainDeep`, `nearby` and `verify` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. ReviewKit can select another configured model to cover more claims independently. `inherit` uses the current session model for explain and nearby. Quick and small Deep reviews run explanation inline and can still use a verifier.
+- **Models:** Each host has `explain`, `explainDeep`, `nearby` and `verify` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. ReviewKit can select another configured model to cover more claims independently. `inherit` uses the current session model for explain and nearby. Small Deep and Ultra reviews run explanation inline and can still use a verifier. Lite has no explanation stage and no verifier.
 
 For example:
 
@@ -65,12 +65,14 @@ Interactive and headless starts apply the limits. Run `reviewkit cleanup --reten
 `budget` bounds optional work. A review settles its budget when it starts, so changing settings mid-review doesn't change a running review. See [Budgets and evidence reuse](budgets.md) for how the checks work and what they can't promise.
 
 ```json
-{ "budget": { "tokens": { "deep": 2000000 }, "limits": { "additionalFiles": 5, "leads": 2, "probes": 6, "checks": 8 }, "headless": "skip-optional" } }
+{ "budget": { "tokens": { "lite": 200000, "deep": 2000000 }, "limits": { "additionalFiles": 5, "leads": 2, "probes": 6, "checks": 8, "lite": { "additionalFiles": 2 }, "deep": { "leads": 4 } }, "headless": "skip-optional" } }
 ```
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `budget.tokens.quick`, `.standard`, `.deep` | unset | Soft input-token budget for a review at that level. Unset: no token budget, and no usage is measured mid-review |
+| `budget.tokens.lite` | 200000 | Soft input-token budget for a Lite review |
+| `budget.tokens.standard`, `.deep`, `.ultra` | unset | Soft input-token budget for a review at that level. Unset: no token budget, and no usage is measured mid-review |
+| `budget.limits.<level>` | `lite`: `{ "additionalFiles": 2 }` | Overrides of the limits below for reviews at one level (`lite`, `standard`, `deep` or `ultra`). A level without overrides uses the shared limits |
 | `budget.limits.additionalFiles` | 5 | Non-test files plan and explain may open beyond the diff and listed callers |
 | `budget.limits.leads` | 2 | Nearby leads investigated at the merge base |
 | `budget.limits.probes` | 6 | Cases execute probes on the local app |
@@ -81,7 +83,7 @@ Interactive and headless starts apply the limits. Run `reviewkit cleanup --reten
 | `budget.limits.callerCandidates` | 40 | Maximum symbol/caller pairs, ranked by changed caller first, then proximity to the defining file |
 | `budget.headless` | `skip-optional` | What a headless review does once its token budget is spent: `skip-optional` skips nearby and execute, `continue` keeps going and records the overrun |
 
-Limits can be `0`, which means no optional work or context payload of that kind. Character counts use JavaScript string length; truncation does not split a surrogate pair. Context cut notices are outside the payload allowance. Set a token budget to `null` in a settings patch to clear it. Token budgets are off by default: measure with `reviewkit compare` before picking one.
+Limits can be `0`, which means no optional work or context payload of that kind. Character counts use JavaScript string length; truncation does not split a surrogate pair. Context cut notices are outside the payload allowance. Set a token budget, a level's overrides or one override to `null` in a settings patch to clear it. A cleared default, such as Lite's token budget, stays in your settings as `null`, so it stays cleared. Only Lite has a token budget by default: measure with `reviewkit compare` before picking one for another level. Settings files written before Lite still load: `budget.tokens.quick` and `budget.limits.quick` are read as Lite's, unless the file also sets `lite`.
 
 ```bash
 printf '%s' '{"budget":{"tokens":{"standard":800000,"deep":2000000}}}' | reviewkit settings set --json

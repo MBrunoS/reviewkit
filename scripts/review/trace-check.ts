@@ -27,7 +27,7 @@ import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { OUTPUT } from './runs'
 import { claimedStage, CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
-import type { Run } from './state'
+import { stagesOf, type Run } from './state'
 
 export interface ToolCall {
   ts: string
@@ -370,8 +370,9 @@ export function workerLifecycle(trace: Trace): Violation[] {
 }
 
 /** Every rule, violations in time order. */
-export function checkTrace(trace: Trace, isTest = testPath()): Violation[] {
-  return [...blindPlan(trace, isTest), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)]
+export function checkTrace(trace: Trace, isTest = testPath(), { planRan = true }: { planRan?: boolean } = {}): Violation[] {
+  // A run that never planned (Lite) has no blind plan to protect.
+  return [...(planRan ? blindPlan(trace, isTest) : []), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)]
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
 }
 
@@ -379,10 +380,11 @@ export function checkTrace(trace: Trace, isTest = testPath()): Violation[] {
 export function main({ positionals, values }: Args): void {
   if (positionals.length !== 1) usageError('usage: reviewkit trace-check <run> [--json]')
   const { db, run, root } = openRun(positionals[0])
-  db.close()
+  let planRan: boolean
+  try { planRan = stagesOf(db, run.key).find((row) => row.stage === 'plan')?.state !== 'skipped' } finally { db.close() }
   const trace = readTrace(readStreams(root, run), run.pr, root, run)
   if (!trace) throw new Error(`no session logs found for run ${run.id}. trace-check reads the Claude Code and Codex logs \`reviewkit usage\` reads.`)
-  const violations = checkTrace(trace, testPath(loadConfig(root)))
+  const violations = checkTrace(trace, testPath(loadConfig(root)), { planRan })
   const workers = trace.logs.filter((l) => l.worker).length
   const subagents = subagentPlan(trace)
   if (values.json) {

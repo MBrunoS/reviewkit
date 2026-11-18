@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReviewKit review v0.1–v0.4",
+  "title": "ReviewKit review v0.1–v0.5",
   "type": "object",
   "required": [
     "specVersion",
@@ -18,8 +18,12 @@
       "then": { "required": ["scope"] }
     },
     {
-      "if": { "properties": { "specVersion": { "enum": ["0.3", "0.4"] } } },
+      "if": { "properties": { "specVersion": { "enum": ["0.3", "0.4", "0.5"] } } },
       "then": { "required": ["verification"] }
+    },
+    {
+      "if": { "properties": { "specVersion": { "const": "0.5" } } },
+      "then": { "required": ["level", "coverage"], "properties": { "coverage": { "required": ["skipped"] } } }
     },
     {
       "if": {
@@ -39,8 +43,13 @@
         "0.1",
         "0.2",
         "0.3",
-        "0.4"
+        "0.4",
+        "0.5"
       ]
+    },
+    "level": {
+      "description": "v0.5. The review level the run used. quick appears only on runs from before Lite.",
+      "enum": ["lite", "standard", "deep", "ultra", "quick"]
     },
     "reviewId": {
       "type": "string",
@@ -257,6 +266,18 @@
               "what": { "type": "string", "minLength": 1 },
               "reason": { "enum": ["limit", "budget", "blocked", "headless"] },
               "required": { "type": "boolean" }
+            }
+          }
+        },
+        "skipped": {
+          "description": "v0.5. Stages the run did not run, with the reason the report header gives.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["stage", "reason"],
+            "properties": {
+              "stage": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string" }
             }
           }
         },

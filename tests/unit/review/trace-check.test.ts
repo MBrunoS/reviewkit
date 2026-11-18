@@ -127,6 +127,12 @@ describe('rules for work and submit', () => {
     expect(blindPlan(trace([misused, call({ ts: 'c', reads: ['.review/pr-7/runs/1/tests.diff'] })]))).toHaveLength(1)
   })
 
+  it('has no blind plan to check when the run never planned (Lite)', () => {
+    const lite = trace([call({ reads: ['.review/pr-7/runs/1/tests.diff'] })])
+    expect(checkTrace(lite)).toHaveLength(1)
+    expect(checkTrace(lite, undefined, { planRan: false })).toEqual([])
+  })
+
   it('a worker never claims or submits a stage', () => {
     expect(workerLifecycle(trace([call({ command: 'reviewkit work 7-1 --host claude' })]))).toEqual([])
     expect(workerLifecycle(trace([call({ worker: true, log: 'w', command: '"${cli}" submit 7-1 explain --attempt a --no-claim' })])))
