@@ -42,7 +42,7 @@ import { usageError, type Args } from './args'
 import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
 import { getRun, openRepoDb, recordUsage, runEstimateOf, runsOf, saveUsageCollection, stagesOf, transaction, usageCollectionOf, usageHistory, usageOf, type Db, type Run } from './state'
-import { compareToUsual, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
+import { compareToUsual, isStoredLevel, levelName, sizeNote, TOKEN_NOTE, type InputEstimate, type StoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate } from './estimate'
 import { formatAmount } from './rates'
 import { knownModel } from './verification'
@@ -614,7 +614,7 @@ function byStage(s: UsageSummary): [Stage, number][] {
 
 /** What a review is compared with: its own level and diff size, and past reviews in this checkout. */
 export interface Comparison {
-  level: ReviewLevel
+  level: StoredLevel
   diffBytes: number
   history: UsageSample[]
   /** What `run start` estimated: the stored record, or the older total-only estimate from meta.json. */
@@ -631,7 +631,7 @@ export function explainUsage(s: UsageSummary, c?: Comparison): string[] {
     return [`~${formatTokens(all)} tokens read vs ~${formatTokens(inputTokens)} estimated (${basis})`]
   }
   const usual = compareToUsual(all, c.level, c.history)
-  const level = c.level[0].toUpperCase() + c.level.slice(1)
+  const level = levelName(c.level)
   const size = sizeNote(c.diffBytes, c.history)
   return [
     usual ? `${usual.text} (~${formatTokens(all)} tokens read)` : `first ${level} review measured here, so it sets the baseline (~${formatTokens(all)} tokens read)`,
@@ -819,8 +819,8 @@ export function recordCollection(
     saveUsageCollection(db, run.key, candidate)
     const next = candidate.summary
     const bytes = run.config?.diffBytes ?? diffBytes
-    if (trainEstimate && next && !run.incremental && bytes !== undefined && ['quick', 'standard', 'deep'].includes(run.level)) {
-      recordUsage(db, run.key, { level: run.level as ReviewLevel, diffBytes: bytes, inputTokens: inputOf(next.total.tokens) })
+    if (trainEstimate && next && !run.incremental && bytes !== undefined && isStoredLevel(run.level)) {
+      recordUsage(db, run.key, { level: run.level, diffBytes: bytes, inputTokens: inputOf(next.total.tokens) })
     }
     return candidate
   })
@@ -868,7 +868,7 @@ export function main({ positionals, values }: Args): void {
   }
   // meta.json is gone after the trim; the recorded sample still has the run's level and size.
   const workspace = run
-    ? readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(join(run.root, run.workspace, 'meta.json'))
+    ? readJson<{ depth?: { level: StoredLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(join(run.root, run.workspace, 'meta.json'))
     : undefined
   const live = run ? collectUsage(db, run) : undefined
   const stored = run ? usageCollectionOf(db, run.key) : undefined

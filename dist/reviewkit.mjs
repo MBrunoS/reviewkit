@@ -369,6 +369,10 @@ function parseRunId(id) {
 }
 function plannedSkips(level, settings) {
   const skips = {};
+  if (level === "lite") {
+    for (const stage of LITE_SKIPS) skips[stage] = "Lite";
+    return skips;
+  }
   for (const stage of ["nearby", "execute", "handoff"]) {
     const s = settings[stage];
     if (!s.run) skips[stage] = s.reason ?? "turned off";
@@ -376,7 +380,7 @@ function plannedSkips(level, settings) {
   }
   return skips;
 }
-var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, satisfied, AFTER, runId, workspaceOf;
+var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, satisfied, AFTER, runId, workspaceOf, LITE_SKIPS;
 var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
@@ -405,6 +409,96 @@ var init_runs = __esm({
     AFTER = { begin: "running", done: "done", fail: "failed", skip: "skipped" };
     runId = (pr, seq) => `${pr}-${seq}`;
     workspaceOf = (pr, seq) => `.review/pr-${pr}/runs/${seq}`;
+    LITE_SKIPS = ["plan", "explain", "audit", "execute", "nearby", "handoff"];
+  }
+});
+
+// scripts/review/depth.ts
+function levelOverride(values2, warn = console.error) {
+  const set = LEVEL_FLAGS.filter((flag2) => values2[flag2] === true);
+  if (set.length > 1) return { error: `choose one of ${LEVEL_FLAGS.filter((f) => f !== "quick").map((f) => `--${f}`).join(", ")}` };
+  if (!set.length) return {};
+  if (set[0] === "quick") warn(QUICK_DEPRECATION);
+  return { level: set[0] === "quick" ? "lite" : set[0] };
+}
+function riskPathRules(notes) {
+  const patterns = [];
+  const errors = [];
+  let inSection = false;
+  notes.split(/\r?\n/).forEach((line, i) => {
+    const heading = /^#{1,2} (.*)$/.exec(line);
+    if (heading) inSection = /^Risk paths\s*$/.test(heading[1]);
+    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
+    if (!bullet) return;
+    try {
+      patterns.push(new RegExp(bullet[1]));
+    } catch (e) {
+      errors.push(`line ${i + 1}: Risk paths bullet \`${bullet[1]}\` is not a valid regex (${e.message})`);
+    }
+  });
+  return { patterns, errors };
+}
+function chooseDepth(places, paths, patterns, override) {
+  const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
+  const level = risk || places >= 16 ? "deep" : places <= 3 ? "lite" : "standard";
+  const reason = risk ? `risk path ${risk}` : `${places} separate diff locations`;
+  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
+}
+function inlineExplanation(level, diffBytes) {
+  return level === "quick" || level === "lite" || deepWorkflow(level) && diffBytes <= 64 * 1024;
+}
+function sizeNote(diffBytes, history) {
+  const sizes = history.map((sample) => sample.diffBytes);
+  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
+  const times = diffBytes / Math.max(median(sizes), 1);
+  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
+}
+function compareToUsual(inputTokens, level, history) {
+  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
+  if (!same.length) return null;
+  const times = inputTokens / median(same);
+  const what = `your usual ${levelName(level)} review here`;
+  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
+}
+function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
+  if (sampleInput <= 0) return 1;
+  const fixed = Math.min(BASELINE[level], sampleInput);
+  return (fixed + (sampleInput - fixed) * (diffBytes + 16384) / (sampleDiffBytes + 16384)) / sampleInput;
+}
+function confirmation(inputTokens, level, diffBytes, history) {
+  const usual = compareToUsual(inputTokens, level, history);
+  const size = sizeNote(diffBytes, history);
+  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES;
+  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ""}` : `${size}, with no past ${levelName(level)} review here to compare`;
+  return { usual: usual?.text ?? null, size, confirm, why };
+}
+function estimateInput(level, diffBytes, history) {
+  const comparable = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes)).sort((a, b) => a - b);
+  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : BASELINE[level] + 12 * diffBytes;
+  const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
+  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
+}
+var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, defaultRiskPaths, deepWorkflow, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
+var init_depth = __esm({
+  "scripts/review/depth.ts"() {
+    "use strict";
+    LEVELS = ["lite", "standard", "deep", "ultra"];
+    STORED_LEVELS = [...LEVELS, "quick"];
+    isStoredLevel = (level) => STORED_LEVELS.includes(level);
+    LEVEL_FLAGS = ["lite", "standard", "deep", "ultra", "quick"];
+    QUICK_DEPRECATION = "warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.";
+    ULTRA_HINT = "Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow and records the run as Ultra, with its own budget. It costs at least as much as Deep.";
+    defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i;
+    deepWorkflow = (level) => level === "deep" || level === "ultra";
+    BIG_DIFF_BYTES = 2e5;
+    TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
+    median = (xs) => {
+      const sorted = [...xs].sort((a, b) => a - b);
+      return sorted[Math.floor(sorted.length / 2)];
+    };
+    levelName = (level) => level[0].toUpperCase() + level.slice(1);
+    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+    BASELINE = { lite: 5e4, quick: 15e4, standard: 65e4, deep: 15e5, ultra: 18e5 };
   }
 });
 
@@ -501,6 +595,7 @@ __export(settings_exports, {
   HEADLESS_BUDGET_POLICIES: () => HEADLESS_BUDGET_POLICIES,
   configDir: () => configDir,
   effectiveStages: () => effectiveStages,
+  limitsFor: () => limitsFor,
   loadSettings: () => loadSettings,
   main: () => main,
   mergeSettings: () => mergeSettings,
@@ -514,6 +609,13 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute as isAbsolute2, join as join3 } from "node:path";
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
+function limitsFor(budget, level) {
+  const resolved = {};
+  for (const key of LIMIT_KEYS) if (typeof budget.limits[key] === "number") resolved[key] = budget.limits[key];
+  const own = LEVELS.includes(level) ? budget.limits[level] : void 0;
+  for (const [key, value2] of Object.entries(own ?? {})) if (typeof value2 === "number") resolved[key] = value2;
+  return resolved;
+}
 function verificationModels(settings, host) {
   const { verify, nearby, explain, explainDeep } = settings.models[host];
   return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter(knownModel);
@@ -565,22 +667,40 @@ function mergeSettings(partial, strict = true) {
   } else if (strict && partial.models !== void 0) throw new Error("models must be an object");
   return settings;
 }
+function withQuickAsLite(value2) {
+  const entries = Object.entries(value2);
+  return Object.hasOwn(value2, "lite") ? entries.filter(([key]) => key !== "quick") : entries.map(([key, v]) => [key === "quick" ? "lite" : key, v]);
+}
 function mergeBudget(budget, partial, strict) {
   for (const [key, value2] of Object.entries(partial)) {
     if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value2)) {
       budget.headless = value2;
     } else if (key === "tokens" && isObject(value2)) {
-      for (const [level, tokens2] of Object.entries(value2)) {
-        if (!["quick", "standard", "deep"].includes(level)) {
+      for (const [level, tokens2] of withQuickAsLite(value2)) {
+        if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`);
         } else if (tokens2 === null) delete budget.tokens[level];
         else if (positive(tokens2)) budget.tokens[level] = tokens2;
         else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`);
       }
     } else if (key === "limits" && isObject(value2)) {
-      for (const [limit, count] of Object.entries(value2)) {
-        if (Object.hasOwn(budget.limits, limit) && typeof count === "number" && Number.isSafeInteger(count) && count >= 0) {
+      for (const [limit, count] of withQuickAsLite(value2)) {
+        if (LIMIT_KEYS.includes(limit) && limitCount(count)) {
           budget.limits[limit] = count;
+        } else if (isLevel(limit) && (count === null || isObject(count))) {
+          if (count === null) {
+            delete budget.limits[limit];
+            continue;
+          }
+          const own = { ...budget.limits[limit] };
+          for (const [name, n] of Object.entries(count)) {
+            if (!LIMIT_KEYS.includes(name)) {
+              if (strict) throw new Error(`invalid budget limit: ${limit}.${name}`);
+            } else if (n === null) delete own[name];
+            else if (limitCount(n)) own[name] = n;
+            else if (strict) throw new Error(`budget.limits.${limit}.${name} must be a non-negative integer or null`);
+          }
+          budget.limits[limit] = own;
         } else if (strict) throw new Error(`invalid budget limit: ${limit}`);
       }
     } else if (strict) throw new Error(`invalid budget setting: ${key}`);
@@ -649,6 +769,17 @@ function effectiveStages(settings, projectRunsApp2) {
     handoff: appOnly(settings.stages.handoff)
   };
 }
+function asLite(value2) {
+  return value2 && Object.fromEntries(withQuickAsLite(value2));
+}
+function mergeLimits(current, patch) {
+  const merged = { ...current };
+  for (const [key, value2] of Object.entries(patch ?? {})) {
+    const own = isLevel(key) ? current[key] : void 0;
+    merged[key] = own && isObject(value2) ? { ...own, ...value2 } : value2;
+  }
+  return merged;
+}
 function main({ positionals, values: values2 }) {
   if (positionals.length) {
     if (positionals.join(" ") !== "set" || !values2.json) usageError("usage: reviewkit settings [set --json] (patch on stdin)");
@@ -662,8 +793,8 @@ function main({ positionals, values: values2 }) {
       budget: {
         ...current.budget,
         ...patch.budget,
-        tokens: { ...current.budget.tokens, ...patch.budget?.tokens },
-        limits: { ...current.budget.limits, ...patch.budget?.limits }
+        tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
+        limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits))
       },
       stages: { ...current.stages, ...patch.stages },
       models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } }
@@ -679,12 +810,13 @@ function main({ positionals, values: values2 }) {
   const settings = loadSettings();
   console.log(JSON.stringify({ settingsFile: settingsPath(), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2));
 }
-var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, DEFAULT_SETTINGS, settingsPath, isObject, positive;
+var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
     init_args();
     init_config();
+    init_depth();
     init_verification();
     DEFAULT_CONTEXT_LIMITS = {
       intentChars: 12e3,
@@ -693,9 +825,14 @@ var init_settings = __esm({
       callerCandidates: 40
     };
     HEADLESS_BUDGET_POLICIES = ["skip-optional", "continue"];
+    LIMIT_KEYS = ["additionalFiles", "leads", "probes", "checks", "intentChars", "signalsChars", "callersChars", "callerCandidates"];
     DEFAULT_SETTINGS = {
       retention: {},
-      budget: { tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS }, headless: "skip-optional" },
+      budget: {
+        tokens: { lite: 2e5 },
+        limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 } },
+        headless: "skip-optional"
+      },
       subagents: true,
       models: {
         claude: { explain: "sonnet", explainDeep: "opus", nearby: "haiku", verify: "haiku" },
@@ -706,6 +843,8 @@ var init_settings = __esm({
     settingsPath = (env = process.env) => join3(configDir(env), "settings.json");
     isObject = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
     positive = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 > 0;
+    isLevel = (key) => LEVELS.includes(key);
+    limitCount = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 >= 0;
   }
 });
 
@@ -7620,7 +7759,7 @@ var init_review_schema = __esm({
   "spec/review.schema.json"() {
     review_schema_default = {
       $schema: "http://json-schema.org/draft-07/schema#",
-      title: "ReviewKit review v0.1\u2013v0.4",
+      title: "ReviewKit review v0.1\u2013v0.5",
       type: "object",
       required: [
         "specVersion",
@@ -7638,8 +7777,12 @@ var init_review_schema = __esm({
           then: { required: ["scope"] }
         },
         {
-          if: { properties: { specVersion: { enum: ["0.3", "0.4"] } } },
+          if: { properties: { specVersion: { enum: ["0.3", "0.4", "0.5"] } } },
           then: { required: ["verification"] }
+        },
+        {
+          if: { properties: { specVersion: { const: "0.5" } } },
+          then: { required: ["level", "coverage"], properties: { coverage: { required: ["skipped"] } } }
         },
         {
           if: {
@@ -7659,8 +7802,13 @@ var init_review_schema = __esm({
             "0.1",
             "0.2",
             "0.3",
-            "0.4"
+            "0.4",
+            "0.5"
           ]
+        },
+        level: {
+          description: "v0.5. The review level the run used. quick appears only on runs from before Lite.",
+          enum: ["lite", "standard", "deep", "ultra", "quick"]
         },
         reviewId: {
           type: "string",
@@ -7877,6 +8025,18 @@ var init_review_schema = __esm({
                   what: { type: "string", minLength: 1 },
                   reason: { enum: ["limit", "budget", "blocked", "headless"] },
                   required: { type: "boolean" }
+                }
+              }
+            },
+            skipped: {
+              description: "v0.5. Stages the run did not run, with the reason the report header gives.",
+              type: "array",
+              items: {
+                type: "object",
+                required: ["stage", "reason"],
+                properties: {
+                  stage: { type: "string", minLength: 1 },
+                  reason: { type: "string" }
                 }
               }
             },
@@ -8814,7 +8974,7 @@ function reviewProblems(input) {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push("finding ids must be unique");
   if (input.coverage) {
-    if (input.specVersion !== "0.4") problems.push("coverage requires specVersion 0.4");
+    if (input.specVersion !== "0.4" && input.specVersion !== "0.5") problems.push("coverage requires specVersion 0.4 or later");
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push("coverage.complete must be false exactly when required work went unchecked");
     }
@@ -8879,6 +9039,7 @@ function runReviewProblems(db, run2, review, final = false) {
     problems.push("review.json belongs to a different run");
   }
   if (final && review.phase !== "final") problems.push("render the final review with reviewkit report --final");
+  if (review.level !== void 0 && review.level !== run2.level) problems.push(`review.json level ${review.level} differs from the run's level ${run2.level}`);
   if (run2.mode === "headless") {
     if (review.phase === "draft" && review.mode !== "headless") problems.push("a headless draft must declare mode: headless");
     if (review.phase === "final" && (review.mode !== "interactive" || !review.confirmedBy?.trim())) {
@@ -8959,82 +9120,7 @@ var init_check_review = __esm({
     init_scope();
     init_state();
     init_verification();
-    currentSpec = (version) => version === "0.3" || version === "0.4";
-  }
-});
-
-// scripts/review/depth.ts
-function riskPathRules(notes) {
-  const patterns = [];
-  const errors = [];
-  let inSection = false;
-  notes.split(/\r?\n/).forEach((line, i) => {
-    const heading = /^#{1,2} (.*)$/.exec(line);
-    if (heading) inSection = /^Risk paths\s*$/.test(heading[1]);
-    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
-    if (!bullet) return;
-    try {
-      patterns.push(new RegExp(bullet[1]));
-    } catch (e) {
-      errors.push(`line ${i + 1}: Risk paths bullet \`${bullet[1]}\` is not a valid regex (${e.message})`);
-    }
-  });
-  return { patterns, errors };
-}
-function chooseDepth(places, paths, patterns, override) {
-  const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
-  const level = risk || places >= 16 ? "deep" : places <= 3 ? "quick" : "standard";
-  const reason = risk ? `risk path ${risk}` : `${places} separate diff locations`;
-  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})` } : { level, reason };
-}
-function inlineExplanation(level, diffBytes) {
-  return level === "quick" || level === "deep" && diffBytes <= 64 * 1024;
-}
-function sizeNote(diffBytes, history) {
-  const sizes = history.map((sample) => sample.diffBytes);
-  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
-  const times = diffBytes / Math.max(median(sizes), 1);
-  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
-}
-function compareToUsual(inputTokens, level, history) {
-  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
-  if (!same.length) return null;
-  const times = inputTokens / median(same);
-  const what = `your usual ${levelName(level)} review here`;
-  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
-}
-function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
-  if (sampleInput <= 0) return 1;
-  const fixed = Math.min(BASELINE[level], sampleInput);
-  return (fixed + (sampleInput - fixed) * (diffBytes + 16384) / (sampleDiffBytes + 16384)) / sampleInput;
-}
-function confirmation(inputTokens, level, diffBytes, history) {
-  const usual = compareToUsual(inputTokens, level, history);
-  const size = sizeNote(diffBytes, history);
-  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES;
-  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ""}` : `${size}, with no past ${levelName(level)} review here to compare`;
-  return { usual: usual?.text ?? null, size, confirm, why };
-}
-function estimateInput(level, diffBytes, history) {
-  const comparable = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes)).sort((a, b) => a - b);
-  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : BASELINE[level] + 12 * diffBytes;
-  const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
-  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
-}
-var defaultRiskPaths, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
-var init_depth = __esm({
-  "scripts/review/depth.ts"() {
-    "use strict";
-    defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i;
-    BIG_DIFF_BYTES = 2e5;
-    TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
-    median = (xs) => {
-      const sorted = [...xs].sort((a, b) => a - b);
-      return sorted[Math.floor(sorted.length / 2)];
-    };
-    levelName = (level) => level[0].toUpperCase() + level.slice(1);
-    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
-    BASELINE = { quick: 15e4, standard: 65e4, deep: 15e5 };
+    currentSpec = (version) => version === "0.3" || version === "0.4" || version === "0.5";
   }
 });
 
@@ -9721,7 +9807,7 @@ function stageHistory(db, repo) {
     const record = JSON.parse(row.record);
     const config = JSON.parse(row.config_json);
     const kind = `${row.pr}:${row.incremental}`;
-    if (seen.has(kind) || record.schema !== 1 || !record.summary?.rows.length || record.phase === "draft" || !["quick", "standard", "deep"].includes(row.level) || !Number.isFinite(config.diffBytes)) continue;
+    if (seen.has(kind) || record.schema !== 1 || !record.summary?.rows.length || record.phase === "draft" || !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue;
     seen.add(kind);
     const level = row.level;
     samples.push({
@@ -10901,7 +10987,7 @@ function explainUsage(s, c) {
     return [`~${formatTokens(all)} tokens read vs ~${formatTokens(inputTokens)} estimated (${basis})`];
   }
   const usual = compareToUsual(all, c.level, c.history);
-  const level = c.level[0].toUpperCase() + c.level.slice(1);
+  const level = levelName(c.level);
   const size = sizeNote(c.diffBytes, c.history);
   return [
     usual ? `${usual.text} (~${formatTokens(all)} tokens read)` : `first ${level} review measured here, so it sets the baseline (~${formatTokens(all)} tokens read)`,
@@ -11051,7 +11137,7 @@ function recordCollection(db, run2, candidate, { diffBytes, trainEstimate = true
     saveUsageCollection(db, run2.key, candidate);
     const next2 = candidate.summary;
     const bytes = run2.config?.diffBytes ?? diffBytes;
-    if (trainEstimate && next2 && !run2.incremental && bytes !== void 0 && ["quick", "standard", "deep"].includes(run2.level)) {
+    if (trainEstimate && next2 && !run2.incremental && bytes !== void 0 && isStoredLevel(run2.level)) {
       recordUsage(db, run2.key, { level: run2.level, diffBytes: bytes, inputTokens: inputOf(next2.total.tokens) });
     }
     return candidate;
@@ -11222,7 +11308,7 @@ function estimateReview(input) {
 function describeEstimate(estimate) {
   const { basis, inputTokens, usual, wholeReview, tokens: tokens2, stages, missingStages, cost } = estimate;
   const scope = estimate.incremental ? "incremental" : "full";
-  const where = `${levelName2(estimate.level)} ${scope} review(s)`;
+  const where = `${levelName(estimate.level)} ${scope} review(s)`;
   const head = `Estimated input: ~${inputTokens.toLocaleString("en-US")} tokens${usual ? `, ${usual}` : ""}`;
   const whole = wholeReview.samples ? `whole-review model, ${wholeReview.samples === 1 ? "provisional, " : ""}from ${wholeReview.samples} past full review(s) at this level` : "rough guess: no past review at this level to compare";
   const lines = [`${head} (${basis === "stages" ? `sum of ${stages.length} stages from per-stage history of past ${where}` : basis === "fallback" ? `whole-review fallback: some stages have no per-stage history from past ${where}` : `${whole}; no per-stage history from ${where} here yet`})`];
@@ -11241,7 +11327,7 @@ function describeEstimate(estimate) {
   }
   return lines;
 }
-var zero3, sum, scaled, runStage, routed, formatK, samplesText, levelName2;
+var zero3, sum, scaled, runStage, routed, formatK, samplesText;
 var init_estimate = __esm({
   "scripts/review/estimate.ts"() {
     "use strict";
@@ -11260,7 +11346,6 @@ var init_estimate = __esm({
     routed = (stage) => stage === "explain" || stage === "nearby";
     formatK = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
     samplesText = (n) => `${n} sample${n === 1 ? ", provisional" : "s"}`;
-    levelName2 = (level) => level[0].toUpperCase() + level.slice(1);
   }
 });
 
@@ -13155,6 +13240,7 @@ var init_budget = __esm({
 // scripts/review/report.ts
 var report_exports = {};
 __export(report_exports, {
+  LITE_NOTE: () => LITE_NOTE,
   checkCitations: () => checkCitations,
   exclusionNote: () => exclusionNote,
   main: () => main11,
@@ -13367,7 +13453,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
       }
       const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind));
       const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
-      const verifyStage = prose.trivial ? void 0 : effectiveStages(loadSettings(), false).verifyFindings;
+      const verifyStage = prose.trivial ? void 0 : run2.level === "lite" ? { run: false, reason: "Lite" } : effectiveStages(loadSettings(), false).verifyFindings;
       if (values2["verification-input"]) {
         if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] });
         const batch = selectVerificationBatch(verificationModels(loadSettings(), host), candidates);
@@ -13403,10 +13489,11 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
       });
       if (drift) exportedFindings.unshift(drift);
       const unchecked = uncheckedOf(db, run2.key);
+      const skippedStages = stagesOf(db, run2.key).filter((row) => row.state === "skipped");
       const budgetRow = budgetRowOf(db, run2.key);
       const budgetTokens = tokensOf(db, run2);
       const review = {
-        specVersion: "0.4",
+        specVersion: "0.5",
         reviewId: run2.id,
         ...run2.incremental && run2.previous ? { supersedes: run2.previous } : {},
         phase: values2.final ? "final" : "draft",
@@ -13430,20 +13517,22 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
         },
         provenance: prose.provenance ?? {},
         ...run2.scope ? { scope: run2.scope } : {},
+        ...isStoredLevel(run2.level) ? { level: run2.level } : {},
         coverage: {
           complete: !unchecked.some((item) => item.required),
           unchecked,
+          skipped: skippedStages.map((row) => ({ stage: row.stage, reason: row.reason ?? "" })),
           ...budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}
         }
       };
       const problems = reviewProblems(review);
       if (problems.length) throw new Error(problems.join("\n"));
       checkCitations(run2.root, run2.head, findings);
-      const skipped = stagesOf(db, run2.key).filter((s) => s.state === "skipped");
+      const skipped = skippedStages;
       const stageNotes = [
         run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
-        skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? "")})`).join(", ")}` : "",
+        run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? "")})`).join(", ")}` : "",
         budgetNote(db, run2),
         unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join("; ")})` : "",
         unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
@@ -13476,7 +13565,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
     db.close();
   }
 }
-var SECTIONS, CAPS, HEADLESS_NOTE, plain, generatedHeading, excerpt;
+var SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain, generatedHeading, excerpt;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -13491,11 +13580,13 @@ var init_report = __esm({
     init_settings();
     init_budget();
     init_evidence();
+    init_depth();
     init_state();
     init_verification();
     SECTIONS = ["Blockers", "Should fix", "Test improvements", "Follow-ups"];
     CAPS = [Infinity, 5, 3, 3];
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
+    LITE_NOTE = "Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.";
     plain = (text2) => text2.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
     generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
@@ -13630,15 +13721,15 @@ function main12({ positionals, values: values2 }) {
   const [pr] = positionals;
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`;
   const session = coordinatorSession(values2.session);
-  const quick = values2.quick === true;
-  const deep = values2.deep === true;
+  const override = levelOverride(values2);
+  if (override.error) usageError(override.error);
   const sinceLast = values2["since-last"] === true;
   const joinExisting = values2.join === true;
   const replace = values2.replace === true;
   const replaceRun = values2["replace-run"];
   const host = values2.host;
   if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || quick && deep || replaceRun !== void 0 && (typeof replaceRun !== "string" || !parseRunId(replaceRun)) || [joinExisting, replace, replaceRun !== void 0].filter(Boolean).length > 1) usageError(usage);
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || replaceRun !== void 0 && (typeof replaceRun !== "string" || !parseRunId(replaceRun)) || [joinExisting, replace, replaceRun !== void 0].filter(Boolean).length > 1) usageError(usage);
   const exclude = Array.isArray(values2.exclude) ? values2.exclude : [];
   for (const glob of exclude) {
     const problem = excludeProblem(glob);
@@ -13647,7 +13738,7 @@ function main12({ positionals, values: values2 }) {
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   try {
-    const result = startReview(db, repo, root, pr, { quick, deep, sinceLast, replace, replaceRun, session, host, exclude });
+    const result = startReview(db, repo, root, pr, { level: override.level, sinceLast, replace, replaceRun, session, host, exclude });
     if (!("active" in result)) return;
     const { active } = result;
     if (active.state === "preparing") {
@@ -13723,7 +13814,7 @@ function resume({ positionals, values: values2 }) {
   });
 }
 function startReview(db, repo, root, pr, options) {
-  const { quick, deep, sinceLast, replace, headless, expectedHead } = options;
+  const { sinceLast, replace, headless, expectedHead } = options;
   const log = headless ? console.error : console.log;
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } : process.env;
   const sh = (cmd, args, trim = true) => {
@@ -13737,7 +13828,6 @@ function startReview(db, repo, root, pr, options) {
   }
   const excluded = excludePatterns(cfg, options.exclude);
   const settings = loadSettings();
-  const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...settings.budget.limits };
   ensureReviewDirExcluded(root);
   pruneRevertWorktrees(log);
   removeClosedPrs(root, Number(pr), log, settings.retention, env, sinceLast);
@@ -13846,7 +13936,9 @@ function startReview(db, repo, root, pr, options) {
   const risk = riskPathRules(notes);
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
   const patterns = risk.patterns;
-  const depth = chooseDepth(places, routedPaths, patterns, quick ? "quick" : deep ? "deep" : void 0);
+  const depth = chooseDepth(places, routedPaths, patterns, options.level);
+  const limits = limitsFor(settings.budget, depth.level);
+  const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits };
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff);
   const history = usageHistory(db, repo);
   const explainInline = inlineExplanation(depth.level, diffBytes);
@@ -13912,7 +14004,7 @@ ${issue.body || "_(no body)_"}`
     explainInline: !settings.subagents || inlineExplanation(level, diffBytes)
   });
   const estimate = estimateFor(depth.level, skip);
-  const quickEstimate = depth.level === "quick" ? estimate : estimateFor("quick", { ...plannedSkips("quick", effectiveStages(settings, projectRunsApp(root))), ...skip });
+  const liteEstimate = depth.level === "lite" ? estimate : estimateFor("lite", { ...plannedSkips("lite", effectiveStages(settings, projectRunsApp(root))), ...skip });
   const start = {
     repo,
     pr: Number(pr),
@@ -13936,7 +14028,7 @@ ${issue.body || "_(no body)_"}`
       subagents: settings.subagents,
       stages: settings.stages,
       models: settings.models,
-      budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits: settings.budget.limits, headless: settings.budget.headless },
+      budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
       exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) }
     }
   };
@@ -13987,7 +14079,7 @@ ${issue.body || "_(no body)_"}`
     };
     writeFileSync4(join14(outDir, "source.diff"), sourceDiff + "\n");
     writeFileSync4(join14(outDir, "tests.diff"), testsDiff + "\n");
-    const trivialTicked = !scope?.outsidePaths.length && !incremental && !quick && depth.level !== "deep" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
+    const trivialTicked = !scope?.outsidePaths.length && !incremental && depth.level === "standard" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
     const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
     const ticked = platformsTicked(body);
@@ -14196,11 +14288,12 @@ ${shown}${more}`;
 ` : "") + (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(" and ")} unavailable; using the ${storedReport === void 0 ? "" : "stored "}report as baseline.
 ` : "") + (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(", ")}
 ` : "") + `  Review level: ${depth.level} (${depth.reason})
-  Explanation: ${explainInline ? "inline" : "eligible for a background explainer"}
-` + describeEstimate(estimate).map((line) => `  ${line}
+` + (depth.risk && !headless ? `  ${ULTRA_HINT}
+` : "") + (depth.level === "lite" ? "  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n" : `  Explanation: ${explainInline ? "inline" : "eligible for a background explainer"}
+`) + describeEstimate(estimate).map((line) => `  ${line}
 `).join("") + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
 ` : "") + `  ${TOKEN_NOTE}
-` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. Quick estimate: ~${quickEstimate.inputTokens.toLocaleString("en-US")} tokens.
+` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. ${levelName("lite")} estimate: ~${liteEstimate.inputTokens.toLocaleString("en-US")} tokens.
 ` : "") + `  source/config/docs: ${visible.length} files, ${lines("source") + lines("config") + lines("docs")} lines changed
   tests: ${byKind("test").length} files, ${lines("test")} lines
   generated (hidden): ${byKind("generated").length} files, ${lines("generated")} lines` + (excluded.length ? `
@@ -14263,11 +14356,12 @@ function requireHost(host) {
   if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`);
 }
 function optionsOf(values2) {
-  const { host, quick, deep } = values2;
+  const { host } = values2;
   if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
-  if (quick && deep) usageError("choose either --quick or --deep");
+  const override = levelOverride(values2);
+  if (override.error) usageError(override.error);
   const selected = host ?? (installed("claude") ? "claude" : "codex");
-  return { host: selected, quick: quick === true, deep: deep === true };
+  return { host: selected, level: override.level };
 }
 function launchAgent(run2, host, database, signal) {
   const root = toolRoot();
@@ -14461,7 +14555,7 @@ async function main13({ positionals, values: values2 }) {
   const [pr] = positionals;
   const expectedHead = typeof values2.head === "string" ? values2.head : void 0;
   const resume2 = typeof values2.resume === "string" ? values2.resume : void 0;
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values2.headless || expectedHead !== void 0 && !isHead(expectedHead) || resume2 !== void 0 && (parseRunId(resume2)?.pr !== Number(pr) || expectedHead || values2.quick || values2.deep)) {
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values2.headless || expectedHead !== void 0 && !isHead(expectedHead) || resume2 !== void 0 && (parseRunId(resume2)?.pr !== Number(pr) || expectedHead || LEVEL_FLAGS.some((flag2) => values2[flag2]))) {
     usageError(`usage: reviewkit ${COMMANDS.review.usage}`);
   }
   const options = optionsOf(values2);
@@ -14516,6 +14610,7 @@ var init_headless = __esm({
     init_args();
     init_check_review();
     init_cli();
+    init_depth();
     init_runs();
     init_run_context();
     init_run_start();
@@ -14547,16 +14642,18 @@ function emptyLeadSection(path, heading, optional = false) {
   return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, "$1")));
 }
 function routesInBackground(run2, stage, settings, diffBytes, trivialCandidate, noNearbyLeads) {
-  return !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
+  return !noNearbyLeads && !trivialCandidate && settings.subagents && isStoredLevel(run2.level) && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
 }
 function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings, ledger2) {
   const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
-  if (!["quick", "standard", "deep"].includes(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
+  if (!isStoredLevel(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
+  const lite = isLitePass(run2, stage);
   const workspace = join16(run2.root, run2.workspace);
   const background = routesInBackground(run2, stage, settings, diffBytes, trivialCandidate, noNearbyLeads);
-  const role = stage === "nearby" ? "nearby" : run2.level === "deep" ? "explainDeep" : "explain";
-  const allLimits = run2.config?.budget?.limits ?? settings.budget.limits;
-  const limits = Object.fromEntries((STAGE_LIMITS[stage] ?? []).map((key) => [key, allLimits[key]]));
+  const role = stage === "nearby" ? "nearby" : deepWorkflow(run2.level) ? "explainDeep" : "explain";
+  const allLimits = run2.config?.budget?.limits ?? limitsFor(settings.budget, run2.level);
+  const limitKeys = lite ? ["additionalFiles"] : STAGE_LIMITS[stage] ?? [];
+  const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]]));
   const tokens2 = run2.config?.budget ? run2.config.budget.tokens : settings.budget.tokens[run2.level] ?? null;
   const blind = BLIND_STAGES.includes(stage);
   const cliQuoted = JSON.stringify(join16(root, "bin", "reviewkit"));
@@ -14574,9 +14671,9 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     execution: {
       mode: background ? "subagent" : "inline",
       model: background ? settings.models[host][role] : "inherit",
-      ...background && host === "codex" ? { reasoningEffort: stage === "nearby" ? "low" : run2.level === "deep" ? "medium" : "high" } : {}
+      ...background && host === "codex" ? { reasoningEffort: stage === "nearby" ? "low" : deepWorkflow(run2.level) ? "medium" : "high" } : {}
     },
-    ...stage === "report" ? {
+    ...stage === "report" && !lite ? {
       verification: {
         ...effectiveStages(settings, false).verifyFindings,
         models: verificationModels(settings, host),
@@ -14591,9 +14688,9 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
       add: `${cliQuoted} evidence add ${run2.id} --json`,
       resolve: `${cliQuoted} evidence resolve ${run2.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`
     },
-    skillPath: join16(root, "skills", SKILLS[stage], "SKILL.md"),
+    skillPath: join16(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
     cli: join16(root, "bin", "reviewkit"),
-    inputs: INPUTS[stage].map((file) => join16(workspace, file)),
+    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join16(workspace, file)),
     previousRun: run2.previous,
     previousWorkspace: baseline ?? (previous ? join16(previous.root, previous.workspace) : null),
     ...findingsKnown ? { baselineFindings: earlierFindings } : {},
@@ -14618,6 +14715,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
       ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : [],
       ...noNearbyLeads ? ["The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation."] : [],
       ...background ? ["Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked."] : [],
+      ...lite ? ["This is a Lite review: one pass in this session. Do not dispatch subagents, run a verifier, start the revert check or execute PR code. Write findings, report-prose.json and the rendered report as the skill says."] : [],
       "Never approve, request changes or merge. GitHub comments and filing drafts require the reviewer to see and explicitly approve the exact text."
     ]
   };
@@ -14680,7 +14778,7 @@ workspace: ${result.workspace}`);
     db.close();
   }
 }
-var SKILLS, INPUTS, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS;
+var SKILLS, INPUTS, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS;
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
@@ -14714,6 +14812,9 @@ var init_stage_spec = __esm({
       handoff: ["meta.json", "intent.md", "report.md", "audit.md", "execute.md", "project.md"],
       finish: ["meta.json", "report.md", "review.json", "report-prose.json", "checklist.md"]
     };
+    LITE_SKILL = "review-lite";
+    LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", "project.md", "org-misses.md"];
+    isLitePass = (run2, stage) => run2.level === "lite" && stage === "report";
     EARLY_STAGES = ["plan", "explain", "audit"];
     STAGE_LIMITS = {
       plan: ["additionalFiles"],
@@ -16613,16 +16714,21 @@ function workerLifecycle(trace) {
     return work ? [violation("worker-lifecycle", c, `a subagent ran ${work[1]}${work[2] ? ` ${work[2]}` : ""}`)] : [];
   });
 }
-function checkTrace(trace, isTest = testPath()) {
-  return [...blindPlan(trace, isTest), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
+function checkTrace(trace, isTest = testPath(), { planRan = true } = {}) {
+  return [...planRan ? blindPlan(trace, isTest) : [], ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 }
 function main19({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit trace-check <run> [--json]");
   const { db, run: run2, root } = openRun(positionals[0]);
-  db.close();
+  let planRan;
+  try {
+    planRan = stagesOf(db, run2.key).find((row) => row.stage === "plan")?.state !== "skipped";
+  } finally {
+    db.close();
+  }
   const trace = readTrace(readStreams(root, run2), run2.pr, root, run2);
   if (!trace) throw new Error(`no session logs found for run ${run2.id}. trace-check reads the Claude Code and Codex logs \`reviewkit usage\` reads.`);
-  const violations = checkTrace(trace, testPath(loadConfig(root)));
+  const violations = checkTrace(trace, testPath(loadConfig(root)), { planRan });
   const workers = trace.logs.filter((l) => l.worker).length;
   const subagents = subagentPlan(trace);
   if (values2.json) {
@@ -16650,6 +16756,7 @@ var init_trace_check = __esm({
     init_run_context();
     init_runs();
     init_usage();
+    init_state();
     RULES = ["blind-plan", "subagents", "no-polling", "worker-lifecycle"];
     PREFIXES = ["sudo", "command", "env", "exec", "time", "nice", "!", "{", "if", "then", "else", "elif", "while", "until", "do"];
     READERS = /* @__PURE__ */ new Set(["cat", "head", "tail", "less", "more", "nl", "bat", "wc", "sed", "awk", "grep", "egrep", "rg", "jq", "diff", "strings"]);
@@ -16731,17 +16838,18 @@ usage: reviewkit ${command.usage}`);
   const { main: main20 } = await command.load();
   await main20(args);
 }
-var flag, value, values, RUN_COMMANDS, COMMANDS;
+var flag, value, values, levelFlags, RUN_COMMANDS, COMMANDS;
 var init_cli = __esm({
   "scripts/review/cli.ts"() {
     flag = { type: "boolean" };
     value = { type: "string" };
     values = { type: "string", multiple: true };
+    levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag };
     RUN_COMMANDS = {
       start: {
-        usage: "run start <pr> [--quick|--deep] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026",
+        usage: "run start <pr> [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026",
         summary: "prepare a review workspace and estimate input",
-        options: { quick: flag, deep: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
+        options: { ...levelFlags, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
         load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
       },
       cancel: {
@@ -16769,15 +16877,15 @@ var init_cli = __esm({
         subcommands: RUN_COMMANDS
       },
       review: {
-        usage: "review <pr> --headless [--host claude|codex] [--quick|--deep] [--head <sha> | --resume <run>] [--json]",
+        usage: "review <pr> --headless [--host claude|codex] [--lite|--standard|--deep|--ultra] [--head <sha> | --resume <run>] [--json]",
         summary: "run Phase A with a local agent and save the advisory review",
-        options: { headless: flag, host: value, quick: flag, deep: flag, head: value, resume: value, json: flag },
+        options: { headless: flag, host: value, ...levelFlags, head: value, resume: value, json: flag },
         load: () => Promise.resolve().then(() => (init_headless(), headless_exports))
       },
       watch: {
-        usage: "watch [--label <name>] [--author <login>] [--host claude|codex] [--quick|--deep]",
+        usage: "watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep|--ultra]",
         summary: "review unseen heads of open pull requests matching a label or author",
-        options: { label: value, author: value, host: value, quick: flag, deep: flag },
+        options: { label: value, author: value, host: value, ...levelFlags },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_headless(), headless_exports))).watch })
       },
       work: {

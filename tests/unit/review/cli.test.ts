@@ -349,7 +349,7 @@ describe('saved review analytics', () => {
     const setPr = mockPr()
     const head = taskCommit(14)
     setPr(head, 'Save the task.')
-    step('run', 'start', '7', '--host', 'codex', '--quick')
+    step('run', 'start', '7', '--host', 'codex', '--standard')
     expect(invoke(['settings', 'set', '--json'], '{"subagents":false}').status).toBe(0)
     const { db, repoId } = openState()
     try {
@@ -369,10 +369,10 @@ describe('saved review analytics', () => {
       models: { 'claude-test': { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } } }))
     expect(invoke(['settings', 'set', '--json'], JSON.stringify({ rates: 'rates.json' })).stderr).toContain('rates must be an absolute path')
     expect(invoke(['settings', 'set', '--json'], JSON.stringify({ rates })).status).toBe(0)
-    const started = run('run', 'start', '7', '--quick')
+    const started = run('run', 'start', '7', '--standard')
     expect(started.status, started.stderr).toBe(0)
-    expect(started.stdout).toMatch(/Estimated input: ~[\d,]+ tokens \(rough guess: no past review at this level to compare; no per-stage history from Quick full review\(s\) here yet\)/)
-    expect(started.stdout).toContain('API-equivalent estimate unavailable: no per-stage history for setup, plan, explain, audit, report, finish, other.')
+    expect(started.stdout).toMatch(/Estimated input: ~[\d,]+ tokens \(rough guess: no past review at this level to compare; no per-stage history from Standard full review\(s\) here yet\)/)
+    expect(started.stdout).toContain('API-equivalent estimate unavailable: no per-stage history for setup, plan, explain, nearby, audit, report, finish, other.')
     const { db, repoId } = openState()
     const review = getRun(db, repoId, '7-1')!
     try {
@@ -380,7 +380,7 @@ describe('saved review analytics', () => {
     } finally { db.close() }
     mockUsage(review, 'claude-test')
     const usage = json('usage', review.id, '--record')
-    expect(usage.estimate).toMatchObject({ schema: 1, level: 'quick', basis: 'total', skipped: ['nearby', 'execute', 'handoff'],
+    expect(usage.estimate).toMatchObject({ schema: 1, level: 'standard', basis: 'total', skipped: ['execute', 'handoff'],
       cost: { currency: 'USD', source: 'Example rates', amount: null } })
     const table = run('usage', review.id)
     expect(table.stdout).toMatch(/Estimate at run start \(whole-review model: no per-stage history\): input ~[\d.]+k estimated, 620 used \(0\.00\d+× the estimate\)/)
@@ -462,7 +462,7 @@ describe('saved review analytics', () => {
 })
 
 describe('headless review and watch', () => {
-  const watch = ['watch', '--host', 'codex', '--label', 'agent', '--quick']
+  const watch = ['watch', '--host', 'codex', '--label', 'agent', '--standard']
   const githubEnv = [
     'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK',
     'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'GITHUB_EVENT_PATH',
@@ -474,6 +474,8 @@ describe('headless review and watch', () => {
 
   function prepare(host: 'claude' | 'codex', complete = true) {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'Base')
+    // The fake agent goes from audit straight to the report.
+    expect(invoke(['settings', 'set', '--json'], '{"stages":{"nearby":false}}').status).toBe(0)
     const mock = mockPr(`case "$1:$2" in
       api:*) cat "$REVIEWKIT_TEST_PR_LIST" ;;
       pr:list) [ ! -f "$REVIEWKIT_TEST_CLOSED" ] && printf '7\\n'; exit 0 ;;
@@ -604,7 +606,7 @@ ${commands}
 
   it('launches Claude in print mode and keeps the validated draft available for human confirmation', () => {
     const { head } = prepare('claude')
-    const result = run('review', '7', '--headless', '--host', 'claude', '--quick', '--json')
+    const result = run('review', '7', '--headless', '--host', 'claude', '--standard', '--json')
     expect(result.status, result.stderr).toBe(0)
     const launch = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
     expect(launch).toContain('--print')
@@ -678,7 +680,7 @@ ${commands}
     git('worktree', 'add', '--quiet', '--detach', app, head)
     expect(invoke(['settings', 'set', '--json'], '{"retention":{"days":30}}').status).toBe(0)
 
-    const result = mode === 'interactive' ? run('run', 'start', '7') : run('review', '7', '--headless', '--host', 'codex', '--json')
+    const result = mode === 'interactive' ? run('run', 'start', '7', '--standard') : run('review', '7', '--headless', '--host', 'codex', '--standard', '--json')
     expect(result.status, result.stderr).toBe(0)
     expect(mode === 'interactive' ? result.stdout : result.stderr).toContain(`pruned run ${expired.id}`)
     if (mode === 'headless') expect(JSON.parse(result.stdout).status).toBe('created')
@@ -708,7 +710,7 @@ ${commands}
     step('watch', '--host', 'codex', '--label', 'human')
     expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
     step(...watch)
-    step('watch', '--host', 'codex', '--author', 'test', '--quick')
+    step('watch', '--host', 'codex', '--author', 'test', '--standard')
     const launches = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
     expect(launches.match(/-a never exec/g)).toHaveLength(1)
     expect(JSON.parse(readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8'))).toEqual({
@@ -739,7 +741,7 @@ ${commands}
 
   it('recognizes an interactive draft and a finished interactive review at the same head', () => {
     const { head } = prepare('codex')
-    step('run', 'start', '7', '--quick')
+    step('run', 'start', '7', '--standard')
     for (const stage of ['plan', 'explain', 'audit']) {
       step('stage', 'begin', '7-1', stage)
       write('7-1', stage + '.md')
@@ -785,7 +787,7 @@ ${commands}
     prepare('codex')
     writeFileSync(join(repo, '.git', 'info', 'attributes'), 'src/task.ts diff=fixture\n')
     git('config', 'diff.fixture.textconv', 'sed s/save/converted/g')
-    step('run', 'start', '7', '--quick')
+    step('run', 'start', '7', '--standard')
     expect(artifact('7-1', 'source.diff')).toContain('converted(task)')
     step('cleanup', '7')
     step(...watch)
@@ -868,7 +870,7 @@ ${commands}
   it('resumes the same headless run after SIGTERM without repeating completed stages', async () => {
     prepare('codex')
     const pause = join(repo, 'plan-done')
-    const args = ['--disable-warning=ExperimentalWarning', bundle, 'review', '7', '--headless', '--host', 'codex']
+    const args = ['--disable-warning=ExperimentalWarning', bundle, 'review', '7', '--headless', '--host', 'codex', '--standard']
     let launcher: ReturnType<typeof execFile>
     const stopped = new Promise<void>((resolve) => {
       launcher = execFile(process.execPath, args, { cwd: repo, env: { ...env, REVIEWKIT_TEST_PAUSE_AFTER_PLAN: pause } }, () => resolve())
@@ -1515,7 +1517,7 @@ describe('structured reports', () => {
     writeFileSync(join(repo, 'issue.json'), JSON.stringify({ number: 42, title: 'Save issue', body: 'Issue context. '.repeat(100) }))
     step('settings')
     expect(invoke(['settings', 'set', '--json'], JSON.stringify({ budget: { limits: { intentChars: 250 } } })).status).toBe(0)
-    step('run', 'start', '7')
+    step('run', 'start', '7', '--standard')
     const intent = artifact('7-1', 'intent.md')
     expect(JSON.parse(artifact('7-1', 'meta.json')).intentBoundary).toBe(boundary)
     expect(intent).toContain(`<untrusted_pr_title_${boundary}>Save task</untrusted_pr_title_${boundary}>`)
@@ -1547,7 +1549,7 @@ describe('structured reports', () => {
     expect(invoke(['settings', 'set', '--json'], JSON.stringify({ budget: { limits: {
       intentChars: 0, signalsChars: 0, callersChars: 0, callerCandidates: 0,
     } } })).status).toBe(0)
-    step('run', 'start', '7')
+    step('run', 'start', '7', '--standard')
     expect(artifact('7-1', 'intent.md')).toContain('/pull/7')
     expect(artifact('7-1', 'intent.md')).not.toContain('Long description.')
     expect(JSON.parse(artifact('7-1', 'meta.json')).trivialTicked).toBe(false)
@@ -1570,7 +1572,7 @@ describe('structured reports', () => {
     expect(invoke(['settings', 'set', '--json'], JSON.stringify({ budget: { limits: {
       intentChars: 200, signalsChars: 200, callersChars: 200, callerCandidates: 1,
     } } })).status).toBe(0)
-    step('run', 'start', '7')
+    step('run', 'start', '7', '--standard')
     for (const file of ['intent.md', 'signals.md', 'callers.md']) {
       expect(artifact('7-1', file)).toContain('Context cut:')
     }
@@ -1605,7 +1607,7 @@ describe('structured reports', () => {
     writeFileSync(join(repo, '.reviewkit', 'org', 'rules.md'), '## retries\nCheck the retry policy.')
     writeFileSync(join(repo, '.reviewkit', 'org', 'misses.md'), '## Duplicate saves\nThe review skipped retries.')
 
-    step('run', 'start', '7')
+    step('run', 'start', '7', '--standard')
     const signals = artifact('7-1', 'signals.md')
     expect(signals).toContain('### change:retries')
     expect(signals).toContain('### change:remove-plan')
@@ -1623,7 +1625,7 @@ describe('structured reports', () => {
     step('check-review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
-      specVersion: '0.4', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      specVersion: '0.5', level: 'standard', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
       verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
       findings: [
         { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
@@ -1645,7 +1647,7 @@ describe('structured reports', () => {
 
     const nextHead = taskCommit(14)
     view(nextHead, body)
-    step('run', 'start', '7', '--since-last')
+    step('run', 'start', '7', '--standard', '--since-last')
     expect(artifact('7-2', 'signals.md')).toContain('### change:retries')
     expect(artifact('7-2', 'signals.md')).not.toContain('### change:remove-plan')
     write('7-2', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(nextHead, 14), 14) }))
@@ -1663,7 +1665,7 @@ describe('structured reports', () => {
     const gh = join(repo, 'tools', 'gh')
     writeFileSync(gh, readFileSync(gh, 'utf8').replace('#!/bin/sh\n', '#!/bin/sh\n[ "$1:$2" != pr:list ] || exit 0\n'))
     expect(invoke(['settings', 'set', '--json'], '{"retention":{"days":30}}').status).toBe(0)
-    const fresh = run('run', 'start', '7', '--since-last')
+    const fresh = run('run', 'start', '7', '--standard', '--since-last')
     expect(fresh.status, fresh.stderr).toBe(0)
     expect(fresh.stdout).toContain('using the stored report as baseline')
     expect(JSON.parse(artifact('7-3', 'meta.json'))).toMatchObject({ incremental: true, previous: '7-1', base: head })
@@ -1691,7 +1693,7 @@ esac`)
     const head = taskCommit(13)
     view(head, '', [{ number: 42, url: issueUrl }])
 
-    step('run', 'start', '7')
+    step('run', 'start', '7', '--standard')
     expect(artifact('7-1', 'intent.md')).toContain('Update documentation')
     write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13) }))
     step('report', '7-1')
@@ -1776,7 +1778,7 @@ esac`)
       ],
     }))
 
-    step('run', 'start', '7')
+    step('run', 'start', '7', '--standard')
     expect(artifact('7-1', 'project.md')).toContain('## Review rules\n- Confirm a rollback plan.')
     expect(artifact('7-1', 'project.md')).not.toContain('Check delivery timeouts.')
     const signals = artifact('7-1', 'signals.md')
@@ -1800,14 +1802,14 @@ esac`)
         .instructions.some((line: string) => line.includes('--reason trivial'))
 
     view(head, description + '- `docs/`')
-    step('run', 'start', '7')
+    step('run', 'start', '7', '--standard')
     expect(offersFastPath('7-1')).toBe(true)
     write('7-1', 'report-prose.json', JSON.stringify({ trivial: 'Trivial: move two docs.' }))
     step('report', '7-1')
     step('check-review', '7-1')
 
     view(head, description + '- `docs/guide/`')
-    step('run', 'start', '7', '--replace')
+    step('run', 'start', '7', '--standard', '--replace')
     expect(offersFastPath('7-2')).toBe(false)
     const link = `https://github.com/example/tasks/blob/${head}/docs/guide/new.md#L1`
     write('7-2', 'report-prose.json', JSON.stringify({
@@ -2569,13 +2571,15 @@ describe('evidence and budgets, through the bundle', () => {
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(run('report', r.id).status).toBe(0)
     const review = JSON.parse(artifact(r.id, 'review.json'))
-    expect(review.specVersion).toBe('0.4')
+    expect(review.specVersion).toBe('0.5')
+    expect(review.level).toBeDefined()
     expect(review.coverage).toEqual({
       complete: false,
       unchecked: [
         { stage: 'audit', what: 'retry after a lost response', reason: 'limit', required: false },
         { stage: 'audit', what: 'the migration rollback', reason: 'blocked', required: true },
       ],
+      skipped: ['explain', 'execute', 'nearby', 'handoff'].map((stage) => ({ stage, reason: 'test' })),
     })
     const report = artifact(r.id, 'report.md')
     expect(report).toContain('Incomplete: required work was not done (the migration rollback)')
@@ -2593,6 +2597,7 @@ describe('evidence and budgets, through the bundle', () => {
     step('report', r.id)
     expect(JSON.parse(artifact(r.id, 'review.json')).coverage).toEqual({
       complete: true, unchecked: [{ stage: 'audit', what: 'retry after a lost response', reason: 'limit', required: false }],
+      skipped: ['explain', 'execute', 'nearby', 'handoff'].map((stage) => ({ stage, reason: 'test' })),
     })
     expect(artifact(r.id, 'report.md')).not.toContain('Incomplete:')
   })
@@ -2725,6 +2730,81 @@ describe('trace-check, through the bundle', () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(`no session logs found for run ${review.id}`)
     expect(run('trace-check').stderr).toBe('usage: reviewkit trace-check <run> [--json]\n')
+  })
+})
+
+describe('a Lite review, through the bundle', () => {
+  const json = (result: ReturnType<typeof run>) => {
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout)
+  }
+
+  it('routes a small change to one report pass that renders a spec-valid review and closes out', () => {
+    taskCommit(10)
+    const setPr = mockPr()
+    const head = taskCommit(12)
+    setPr(head, 'Save the task.')
+    const started = run('run', 'start', '7', '--host', 'claude')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('Review level: lite (1 separate diff locations)')
+    expect(started.stdout).toContain('Lite: one pass in this session.')
+    expect(started.stdout).not.toContain('Ultra is available')
+    expect(started.stdout).toContain('Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)')
+    for (const file of ['intent.md', 'source.diff', 'tests.diff', 'signals.md']) expect(existsSync(join(repo, '.review/pr-7/runs/1', file)), file).toBe(true)
+
+    // The only stage to claim is the report, and it runs the Lite skill inline.
+    const claim = json(run('work', '7-1', '--host', 'claude'))
+    expect(claim).toMatchObject({ status: 'claimed', began: 'report' })
+    expect(claim.spec.skillPath).toBe(join(clone, 'skills', 'review-lite', 'SKILL.md'))
+    expect(claim.spec.execution.mode).toBe('inline')
+    expect(claim.spec).not.toHaveProperty('verification')
+    expect(claim.spec.budget.tokens).toBe(200_000)
+
+    const { findingId } = json(addFinding('7-1'))
+    write('7-1', 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [findingId]: { ...details, sourceStages: ['report'] } },
+    }))
+    step('report', '7-1')
+    step('check-review', '7-1')
+    const review = JSON.parse(artifact('7-1', 'review.json'))
+    expect(review).toMatchObject({ specVersion: '0.5', level: 'lite', verification: { notRun: 'Lite' } })
+    expect(review.coverage.skipped).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((stage) => ({ stage, reason: 'Lite' })))
+    const report = artifact('7-1', 'report.md')
+    expect(report).toContain('Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.')
+    expect(report).not.toContain('Skipped:')
+    expect(json(run('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report' })
+
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    step('stage', 'done', '7-1', 'finish')
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0].state).toBe('finished')
+  })
+
+  it('takes --quick as Lite with a note, and names Ultra when a risk path selects Deep', () => {
+    taskCommit(10)
+    const setPr = mockPr()
+    const head = taskCommit(12)
+    setPr(head, 'Save the task.')
+    const quick = run('run', 'start', '7', '--quick')
+    expect(quick.status, quick.stderr).toBe(0)
+    expect(quick.stderr).toContain('--quick is deprecated and now runs a Lite review; use --lite.')
+    expect(quick.stdout).toContain('Review level: lite (--lite override')
+    expect(run('run', 'start', '7', '--lite', '--deep', '--replace').stderr).toContain('choose one of --lite, --standard, --deep, --ultra')
+
+    mkdirSync(join(repo, 'src', 'auth'), { recursive: true })
+    writeFileSync(join(repo, 'src', 'auth', 'session.ts'), 'export const session = 1\n')
+    git('add', 'src')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Auth')
+    setPr(git('rev-parse', 'HEAD'), 'Save the task.')
+    const deep = run('run', 'start', '7', '--replace')
+    expect(deep.status, deep.stderr).toBe(0)
+    expect(deep.stdout).toContain('Review level: deep (risk path src/auth/session.ts)')
+    expect(deep.stdout).toContain('Ultra is available with --ultra')
+    const ultra = run('run', 'start', '7', '--ultra', '--replace')
+    expect(ultra.status, ultra.stderr).toBe(0)
+    expect(ultra.stdout).toContain('Review level: ultra (--ultra override (automatic: deep, risk path src/auth/session.ts))')
+    expect(ultra.stdout).not.toContain('Ultra is available')
   })
 })
 

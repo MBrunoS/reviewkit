@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
+import { LEVELS, type ReviewLevel } from './depth'
 import { knownModel } from './verification'
 
 export type Host = 'claude' | 'codex'
@@ -32,7 +33,7 @@ export interface Retention {
   days?: number
 }
 
-export type BudgetLevel = 'quick' | 'standard' | 'deep'
+export type BudgetLevel = ReviewLevel
 
 /** Bounds on optional investigation. Stage specs carry them; stage skills follow them. */
 export interface InvestigationLimits {
@@ -46,10 +47,14 @@ export interface InvestigationLimits {
   checks: number
 }
 
+/** One level's overrides of the shared limits, under `budget.limits.<level>`. */
+export type LevelLimits = Partial<InvestigationLimits & ContextLimits>
+
 export interface Budget {
   /** Soft input-token budget per review level, checked at stage boundaries. Unset: no token budget. */
   tokens: Partial<Record<BudgetLevel, number>>
-  limits: InvestigationLimits & Partial<ContextLimits>
+  /** Limits for every level, then `limits.<level>` overrides for one level. `limitsFor` resolves them. */
+  limits: InvestigationLimits & Partial<ContextLimits> & Partial<Record<BudgetLevel, LevelLimits>>
   /** What a headless review does once its token budget is spent. Interactive reviews ask the reviewer. */
   headless: 'skip-optional' | 'continue'
 }
@@ -88,15 +93,36 @@ export interface UserSettings {
   }
 }
 
+/** The limit keys `budget.limits` and each `budget.limits.<level>` accept. */
+const LIMIT_KEYS = ['additionalFiles', 'leads', 'probes', 'checks', 'intentChars', 'signalsChars', 'callersChars', 'callerCandidates'] as const
+
+/**
+ * Lite is one pass in the host agent, so it gets a token budget and a smaller
+ * reading allowance by default. The other levels have no token budget unless
+ * the reviewer sets one.
+ */
 export const DEFAULT_SETTINGS: UserSettings = {
   retention: {},
-  budget: { tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS }, headless: 'skip-optional' },
+  budget: {
+    tokens: { lite: 200_000 },
+    limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 } },
+    headless: 'skip-optional',
+  },
   subagents: true,
   models: {
     claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
     codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna', verify: 'gpt-6-luna' },
   },
   stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true },
+}
+
+/** The limits a review at `level` follows: the shared limits with that level's overrides applied. */
+export function limitsFor(budget: Budget, level: string): InvestigationLimits & Partial<ContextLimits> {
+  const resolved: Record<string, number> = {}
+  for (const key of LIMIT_KEYS) if (typeof budget.limits[key] === 'number') resolved[key] = budget.limits[key]!
+  const own = (LEVELS as readonly string[]).includes(level) ? budget.limits[level as BudgetLevel] : undefined
+  for (const [key, value] of Object.entries(own ?? {})) if (typeof value === 'number') resolved[key] = value
+  return resolved as unknown as InvestigationLimits & Partial<ContextLimits>
 }
 
 export function verificationModels(settings: UserSettings, host: Host): string[] {
@@ -113,7 +139,7 @@ export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(confi
 
 export type SettingsPatch = {
   retention?: { [Key in keyof Retention]: number | null }
-  budget?: { tokens?: Partial<Record<BudgetLevel, number | null>>; limits?: Partial<Budget['limits']>; headless?: Budget['headless'] }
+  budget?: { tokens?: Partial<Record<BudgetLevel | 'quick', number | null>>; limits?: Partial<Budget['limits']> & { quick?: LevelLimits }; headless?: Budget['headless'] }
   subagents?: boolean; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -172,23 +198,50 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
 
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
+const isLevel = (key: string): key is BudgetLevel => (LEVELS as readonly string[]).includes(key)
+const limitCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+/**
+ * `quick` keys from before Lite load as `lite`. When a file names both, `lite`
+ * wins, so the order of keys never matters.
+ */
+function withQuickAsLite(value: Record<string, unknown>): [string, unknown][] {
+  const entries = Object.entries(value)
+  return Object.hasOwn(value, 'lite') ? entries.filter(([key]) => key !== 'quick')
+    : entries.map(([key, v]) => [key === 'quick' ? 'lite' : key, v])
+}
+
 function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: boolean): void {
   for (const [key, value] of Object.entries(partial)) {
     if (key === 'headless' && HEADLESS_BUDGET_POLICIES.includes(value as Budget['headless'])) {
       budget.headless = value as Budget['headless']
     } else if (key === 'tokens' && isObject(value)) {
-      for (const [level, tokens] of Object.entries(value)) {
-        if (!['quick', 'standard', 'deep'].includes(level)) {
+      for (const [level, tokens] of withQuickAsLite(value)) {
+        if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`)
-        } else if (tokens === null) delete budget.tokens[level as BudgetLevel]
-        else if (positive(tokens)) budget.tokens[level as BudgetLevel] = tokens
+        } else if (tokens === null) delete budget.tokens[level]
+        else if (positive(tokens)) budget.tokens[level] = tokens
         else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`)
       }
     } else if (key === 'limits' && isObject(value)) {
-      for (const [limit, count] of Object.entries(value)) {
+      for (const [limit, count] of withQuickAsLite(value)) {
         // Zero is a valid limit: no optional investigation of that kind.
-        if (Object.hasOwn(budget.limits, limit) && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
-          budget.limits[limit as keyof Budget['limits']] = count
+        if ((LIMIT_KEYS as readonly string[]).includes(limit) && limitCount(count)) {
+          budget.limits[limit as (typeof LIMIT_KEYS)[number]] = count
+        } else if (isLevel(limit) && (count === null || isObject(count))) {
+          if (count === null) {
+            delete budget.limits[limit]
+            continue
+          }
+          const own: LevelLimits = { ...budget.limits[limit] }
+          for (const [name, n] of Object.entries(count)) {
+            if (!(LIMIT_KEYS as readonly string[]).includes(name)) {
+              if (strict) throw new Error(`invalid budget limit: ${limit}.${name}`)
+            } else if (n === null) delete own[name as keyof LevelLimits]
+            else if (limitCount(n)) own[name as keyof LevelLimits] = n
+            else if (strict) throw new Error(`budget.limits.${limit}.${name} must be a non-negative integer or null`)
+          }
+          budget.limits[limit] = own
         } else if (strict) throw new Error(`invalid budget limit: ${limit}`)
       }
     } else if (strict) throw new Error(`invalid budget setting: ${key}`)
@@ -277,6 +330,21 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
   }
 }
 
+/** A patch's `quick` key is a request about Lite. */
+function asLite<T extends Record<string, unknown>>(value: T | undefined): Record<string, unknown> | undefined {
+  return value && Object.fromEntries(withQuickAsLite(value))
+}
+
+/** A patch to one level's limits changes only the limits it names. */
+function mergeLimits(current: Budget['limits'], patch: Record<string, unknown> | undefined): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...current }
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    const own = isLevel(key) ? current[key] : undefined
+    merged[key] = own && isObject(value) ? { ...own, ...value } : value
+  }
+  return merged
+}
+
 /** Print effective settings, or merge a validated JSON patch from stdin. */
 export function main({ positionals, values }: Args): void {
   if (positionals.length) {
@@ -289,8 +357,8 @@ export function main({ positionals, values }: Args): void {
       retention: { ...current.retention, ...patch.retention },
       budget: {
         ...current.budget, ...patch.budget,
-        tokens: { ...current.budget.tokens, ...patch.budget?.tokens },
-        limits: { ...current.budget.limits, ...patch.budget?.limits },
+        tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
+        limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits)),
       },
       stages: { ...current.stages, ...patch.stages },
       models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },

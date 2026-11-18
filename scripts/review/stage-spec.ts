@@ -3,12 +3,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './cli'
-import { inlineExplanation } from './depth'
+import { deepWorkflow, inlineExplanation, isStoredLevel } from './depth'
 import { openRun } from './run-context'
 import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
 import { BLIND_STAGES, type listEvidence } from './evidence'
-import { effectiveStages, loadSettings, verificationModels, type Host, type InvestigationLimits, type UserSettings } from './settings'
+import { effectiveStages, limitsFor, loadSettings, verificationModels, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
 import { getRun, Refused, stagesOf, type Db, type Run } from './state'
 
@@ -26,6 +26,11 @@ const INPUTS: Record<Stage, string[]> = {
   handoff: ['meta.json', 'intent.md', 'report.md', 'audit.md', 'execute.md', 'project.md'],
   finish: ['meta.json', 'report.md', 'review.json', 'report-prose.json', 'checklist.md'],
 }
+
+/** A Lite run's single pass runs as its report stage, with its own skill and the scripted context only. */
+const LITE_SKILL = 'review-lite'
+const LITE_INPUTS = ['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'project.md', 'org-misses.md']
+const isLitePass = (run: Run, stage: Stage) => run.level === 'lite' && stage === 'report'
 
 /** Stages that work before reading earlier conclusions: they never see the baseline's findings. */
 const EARLY_STAGES: readonly Stage[] = ['plan', 'explain', 'audit']
@@ -63,19 +68,21 @@ function emptyLeadSection(path: string, heading: string, optional = false): bool
 
 /** Whether a stage runs in a background subagent rather than inline. */
 function routesInBackground(run: Run, stage: Stage, settings: UserSettings, diffBytes: number, trivialCandidate: boolean, noNearbyLeads: boolean): boolean {
-  return !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run.level as 'quick' | 'standard' | 'deep', diffBytes) && (stage === 'explain' || stage === 'nearby')
+  return !noNearbyLeads && !trivialCandidate && settings.subagents && isStoredLevel(run.level) && !inlineExplanation(run.level, diffBytes) && (stage === 'explain' || stage === 'nearby')
 }
 
 export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger) {
   const findingsKnown = run.incremental && earlierFindings && !EARLY_STAGES.includes(stage)
-  if (!['quick', 'standard', 'deep'].includes(run.level)) throw new Error(`invalid review level: ${run.level}`)
+  if (!isStoredLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
+  const lite = isLitePass(run, stage)
   const workspace = join(run.root, run.workspace)
   const background = routesInBackground(run, stage, settings, diffBytes, trivialCandidate, noNearbyLeads)
-  const role = stage === 'nearby' ? 'nearby' : run.level === 'deep' ? 'explainDeep' : 'explain'
+  const role = stage === 'nearby' ? 'nearby' : deepWorkflow(run.level) ? 'explainDeep' : 'explain'
   // Settled at run start; older runs fall back to the current settings.
-  const allLimits = run.config?.budget?.limits ?? settings.budget.limits
-  const limits = Object.fromEntries((STAGE_LIMITS[stage] ?? []).map((key) => [key, allLimits[key]])) as Partial<InvestigationLimits>
-  const tokens = run.config?.budget ? run.config.budget.tokens : settings.budget.tokens[run.level as 'quick' | 'standard' | 'deep'] ?? null
+  const allLimits = run.config?.budget?.limits ?? limitsFor(settings.budget, run.level)
+  const limitKeys: (keyof InvestigationLimits)[] = lite ? ['additionalFiles'] : STAGE_LIMITS[stage] ?? []
+  const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]])) as Partial<InvestigationLimits>
+  const tokens = run.config?.budget ? run.config.budget.tokens : settings.budget.tokens[run.level as BudgetLevel] ?? null
   const blind = BLIND_STAGES.includes(stage)
   const cliQuoted = JSON.stringify(join(root, 'bin', 'reviewkit'))
   return {
@@ -83,9 +90,9 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     execution: {
       mode: background ? 'subagent' : 'inline',
       model: background ? settings.models[host][role] : 'inherit',
-      ...(background && host === 'codex' ? { reasoningEffort: stage === 'nearby' ? 'low' : run.level === 'deep' ? 'medium' : 'high' } : {}),
+      ...(background && host === 'codex' ? { reasoningEffort: stage === 'nearby' ? 'low' : deepWorkflow(run.level) ? 'medium' : 'high' } : {}),
     },
-    ...(stage === 'report' ? {
+    ...(stage === 'report' && !lite ? {
       verification: {
         ...effectiveStages(settings, false).verifyFindings,
         models: verificationModels(settings, host),
@@ -100,9 +107,9 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       add: `${cliQuoted} evidence add ${run.id} --json`,
       resolve: `${cliQuoted} evidence resolve ${run.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`,
     },
-    skillPath: join(root, 'skills', SKILLS[stage], 'SKILL.md'),
+    skillPath: join(root, 'skills', lite ? LITE_SKILL : SKILLS[stage], 'SKILL.md'),
     cli: join(root, 'bin', 'reviewkit'),
-    inputs: INPUTS[stage].map((file) => join(workspace, file)),
+    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join(workspace, file)),
     previousRun: run.previous,
     previousWorkspace: baseline ?? (previous ? join(previous.root, previous.workspace) : null),
     ...(findingsKnown ? { baselineFindings: earlierFindings } : {}),
@@ -127,6 +134,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       ...(findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : []),
       ...(noNearbyLeads ? ['The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation.'] : []),
       ...(background ? ['Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked.'] : []),
+      ...(lite ? ['This is a Lite review: one pass in this session. Do not dispatch subagents, run a verifier, start the revert check or execute PR code. Write findings, report-prose.json and the rendered report as the skill says.'] : []),
       'Never approve, request changes or merge. GitHub comments and filing drafts require the reviewer to see and explicitly approve the exact text.',
     ],
   }
