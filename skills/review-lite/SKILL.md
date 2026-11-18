@@ -21,6 +21,8 @@ Read, in this order, only what the spec's inputs list:
 4. `tests.diff`: the PR's own tests. Read it after the source, so the tests don't decide what you look for.
 5. `project.md` and `org-misses.md` when present.
 
+For an incremental run (`previousRun` is set), the diffs cover only the commits since the earlier review. After your own pass, read `<root>/skills/review-report/references/incremental.md` and follow it: read the earlier report and review.json from `previousWorkspace`, revalidate the `baselineFindings` the new commits touch, and record every open earlier finding they don't touch again, with its evidence, rule and path. A finding you leave out is recorded as resolved, so drop one only when the new code fixes it.
+
 You may open files at the PR head with `git show <head>:<path>` when a finding needs the surrounding code, within the spec's limit on additional files. Record the excerpts your findings rest on with the spec's `evidence.add`, `"stage": "report"`. When a check needs more than the limit allows, record it as kind `unchecked`, reason `limit`, and move on.
 
 ## Check

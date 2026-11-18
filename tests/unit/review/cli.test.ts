@@ -500,7 +500,10 @@ describe('headless review and watch', () => {
     publish(head)
     const commands = complete ? `
 run="$REVIEWKIT_HEADLESS_RUN"
-for stage in plan explain audit; do
+stages="plan explain audit"
+# A Lite run skipped every analysis stage: its one pass is the report.
+if "$REVIEWKIT_TEST_CLI" status "$run" --json | grep -q '"reason": *"Lite"'; then stages=""; fi
+for stage in $stages; do
   if [ "$stage" = plan ] && [ "${'\${REVIEWKIT_TEST_KEEP_PLAN:-}'}" = 1 ]; then continue; fi
   if [ "$stage" = explain ] && [ -n "${'\${REVIEWKIT_TEST_PAUSE_AFTER_PLAN:-}'}" ]; then
     touch "$REVIEWKIT_TEST_PAUSE_AFTER_PLAN"
@@ -602,6 +605,19 @@ ${commands}
     expect(missing.stderr).toContain('could not find codex on PATH')
     expect(JSON.parse(run('status', '7', '--json').stdout).runs).toHaveLength(1)
     expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '2'))).toBe(false)
+  })
+
+  it('routes a small PR to a headless Lite draft that the launcher validates', () => {
+    const { head } = prepare('codex')
+    const result = run('review', '7', '--headless', '--host', 'codex', '--json')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stderr).toContain('Review level: lite')
+    expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, review: expect.stringMatching(/review\.json$/) })
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
+      specVersion: '0.5', level: 'lite', mode: 'headless', phase: 'draft',
+      coverage: { skipped: expect.arrayContaining([{ stage: 'plan', reason: 'Lite' }, { stage: 'execute', reason: 'headless review does not run PR code' }]) },
+    })
+    step('check-review', '7-1')
   })
 
   it('launches Claude in print mode and keeps the validated draft available for human confirmation', () => {
@@ -2779,6 +2795,54 @@ describe('a Lite review, through the bundle', () => {
     step('report', '7-1', '--final')
     step('stage', 'done', '7-1', 'finish')
     expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0].state).toBe('finished')
+  })
+
+  it('routes a small follow-up with --since-last to Lite, which gets the earlier findings to carry forward', () => {
+    taskCommit(10)
+    const setPr = mockPr()
+    const head = taskCommit(12)
+    setPr(head, 'Save the task.')
+    step('run', 'start', '7', '--standard')
+    step('stage', 'skip', '7-1', 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'fixture')
+    step('stage', 'begin', '7-1', 'plan')
+    write('7-1', 'plan.md')
+    step('stage', 'done', '7-1', 'plan')
+    step('stage', 'begin', '7-1', 'report')
+    const earlier = json(addFinding('7-1'))
+    const prose = JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [earlier.findingId]: details } })
+    write('7-1', 'report-prose.json', prose)
+    step('report', '7-1')
+    step('stage', 'done', '7-1', 'report')
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    step('stage', 'done', '7-1', 'finish')
+
+    writeFileSync(join(repo, 'src', 'note.ts'), 'export const note = 1\n')
+    git('add', 'src')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Note')
+    const next = git('rev-parse', 'HEAD')
+    setPr(next, 'Save the task.')
+    const started = run('run', 'start', '7', '--since-last')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('Review level: lite')
+    const claim = json(run('work', '7-2', '--host', 'claude'))
+    expect(claim.spec.skillPath).toBe(join(clone, 'skills', 'review-lite', 'SKILL.md'))
+    expect(claim.spec.previousRun).toBe('7-1')
+    expect(claim.spec.previousWorkspace).toEqual(expect.any(String))
+    expect(claim.spec.baselineFindings.open).toEqual([expect.objectContaining({ findingId: earlier.findingId, path: finding.path })])
+    expect(readFileSync(claim.spec.skillPath, 'utf8')).toContain('references/incremental.md')
+
+    // Carried forward, the finding is still there after closeout, not resolved.
+    const carried = json(addFinding('7-2'))
+    expect(carried.findingId).toBe(earlier.findingId)
+    write('7-2', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(next, 12), 12), details: { [carried.findingId]: details } }))
+    step('report', '7-2')
+    expect(JSON.parse(artifact('7-2', 'review.json'))).toMatchObject({ level: 'lite', supersedes: '7-1', findings: [{ findingId: earlier.findingId }] })
+    expect(json(run('submit', '7-2', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report' })
+    step('stage', 'begin', '7-2', 'finish')
+    step('report', '7-2', '--final')
+    step('stage', 'done', '7-2', 'finish')
+    expect(json(run('finding', 'status', '7-2', '--json'))).toMatchObject({ findings: [{ findingId: earlier.findingId, status: 'still there' }], resolved: [] })
   })
 
   it('takes --quick as Lite with a note, and names Ultra when a risk path selects Deep', () => {
