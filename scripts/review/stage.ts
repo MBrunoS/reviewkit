@@ -26,7 +26,7 @@ import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
-import { isStage, nextStages, OUTPUT, parseRunId, type RunState, type Stage, type StageAction } from './runs'
+import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, type RunState, type Stage, type StageAction } from './runs'
 import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
 
@@ -109,6 +109,9 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   const file = OUTPUT[stage]
   if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
+  }
+  if (stage === 'explain' && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
+    throw new Refused(`explain.md has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`)
   }
   // Hash the outputs before the done step, and record them inside it: a file that can't be read refuses the step instead of following it.
   const files = [...(file && stage !== 'report' ? [file] : []), ...(stage === 'finish' ? Object.values(OUTPUT).filter((f) => f !== 'report.md') : [])]

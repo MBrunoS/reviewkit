@@ -33,7 +33,7 @@ import { listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
 import { isStage, nextStages, refusal, type Stage } from './runs'
 import { completeStage, guardFinish, runDetails } from './stage'
-import { buildSpec, runsInSubagent, specContext } from './stage-spec'
+import { buildSpec, executeOnDemand, runsInSubagent, specContext } from './stage-spec'
 import { adoptStage, assertCoordinator, checkAdopt, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
 import type { Host } from './settings'
 import { knownModel } from './verification'
@@ -223,6 +223,12 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     }).filter((c) => c !== undefined).sort((a, b) => Number(b.subagent) - Number(a.subagent))
     if (!ordered.length) continue
     const { stage } = ordered[0]
+    // Standard's execute runs on demand: skipped, with its reason, when the audit left nothing for it.
+    const notNeeded = wanted === undefined ? executeOnDemand(run, stage) : null
+    if (notNeeded) {
+      try { stageStep(db, run.key, 'skip', stage, notNeeded, { session }) } catch (error) { skip(stage, error) }
+      continue
+    }
     let spec: ReturnType<typeof buildSpec>
     try {
       if (stage === 'finish') guardFinish(run, 'begin')

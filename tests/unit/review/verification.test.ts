@@ -1,4 +1,4 @@
-import { isVerificationClaim, knownModel, modelName, verificationCandidate } from '../../../scripts/review/verification'
+import { inVerificationScope, isVerificationClaim, knownModel, modelName, verificationCandidate } from '../../../scripts/review/verification'
 
 describe('modelName', () => {
   it.each([
@@ -41,5 +41,17 @@ describe('verificationCandidate', () => {
     const signedIn = verificationCandidate(run, finding, { what: 'Retries fail for signed-in users.', sourceModels: ['sonnet'] })!
     const anonymous = verificationCandidate(run, finding, { what: 'Retries fail for anonymous users.', sourceModels: ['sonnet'] })!
     expect(signedIn.fingerprint).not.toBe(anonymous.fingerprint)
+  })
+})
+
+describe('inVerificationScope', () => {
+  it('verifies every claim at Deep and Ultra, and only demoted Blockers at Standard', () => {
+    for (const level of ['deep', 'ultra', 'quick']) {
+      expect(inVerificationScope(level, undefined)).toBe(true)
+      expect(inVerificationScope(level, { raisedAs: 'Blocker' })).toBe(true)
+    }
+    expect(inVerificationScope('standard', undefined)).toBe(false)
+    expect(inVerificationScope('standard', {})).toBe(false)
+    expect(inVerificationScope('standard', { raisedAs: 'Blocker' })).toBe(true)
   })
 })
