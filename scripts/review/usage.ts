@@ -210,6 +210,8 @@ export function parseCodexLog(text: string, id: string): LogStream {
   let session = id
   let subagent = false
   const callById = new Map<string, Extract<LogEvent, { kind: 'call' }>>()
+  const shellSessions = new Map<number, Extract<LogEvent, { kind: 'call' }>>()
+  const shellPolls = new Map<LogEvent, number[]>()
   for (const d of parseJsonl(text)) {
     const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
     const p = d.payload ?? {}
@@ -240,11 +242,30 @@ export function parseCodexLog(text: string, id: string): LogStream {
     } else if (d.type === 'response_item' && /^(function_call|custom_tool_call|local_shell_call)$/.test(p.type ?? '')) {
       const raw = p.arguments ?? p.input ?? p.action ?? {}
       const call = { kind: 'call' as const, ts, text: codexCallText(raw), name: String(p.name ?? p.type), input: codexInput(raw) }
+      if (/(?:^|\.)write_stdin$/.test(p.name ?? '') || /\btools\.write_stdin\s*\(/.test(call.text)) {
+        shellPolls.set(call, [...call.text.matchAll(/\bsession_id\\?["']?\s*:\s*(\d+)/g)].map((match) => Number(match[1])))
+      }
       if (typeof p.call_id === 'string') callById.set(p.call_id, call)
       events.push(call)
     } else if (d.type === 'response_item' && /_call_output$/.test(p.type ?? '')) {
       const call = callById.get(p.call_id)
-      if (call) call.result = resultText(p.output)
+      if (call) {
+        const shells = codexShellResults(p.output)
+        call.result = shells.length ? shells.map(({ output }) => output).join('\n').slice(0, 2000) : resultText(p.output)
+        // exec_command may return before it prints the run ID. Later write_stdin
+        // calls carry that output; keep it on the launch event at its original time.
+        const polls = shellPolls.get(call)
+        if (polls?.length === 1 && shells.length === 1) {
+          const shellId = polls[0]
+          const origin = shellSessions.get(shellId)
+          if (origin) {
+            origin.result = ((origin.result ?? '') + '\n' + call.result).slice(0, 2000)
+            if (shells.length === 1 && shells[0].finished) shellSessions.delete(shellId)
+          }
+        } else if (!polls && shells.length === 1 && shells[0].sessionId !== undefined) {
+          shellSessions.set(shells[0].sessionId, call)
+        }
+      }
     }
   }
   return { id, tool: 'codex', session, ...(subagent ? { subagent } : {}), events }
@@ -258,6 +279,20 @@ function codexInput(raw: unknown): unknown {
   } catch {
     return raw
   }
+}
+
+/** Shell envelopes printed by functions.exec, including MCP text-block outputs. */
+function codexShellResults(raw: unknown): { output: string; sessionId?: number; finished: boolean }[] {
+  const blocks = Array.isArray(raw) ? raw : [raw]
+  return blocks.flatMap((block) => {
+    let value = typeof block === 'string' ? block : block?.text ?? block
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value) } catch { return [] }
+    }
+    if (!value || typeof value.output !== 'string' || typeof value.wall_time_seconds !== 'number') return []
+    return [{ output: value.output, sessionId: typeof value.session_id === 'number' ? value.session_id : undefined,
+      finished: typeof value.exit_code === 'number' }]
+  })
 }
 
 /** A tool's output as text (a string, or a list of text blocks), cut to its start: only its first lines are matched. */
@@ -295,7 +330,7 @@ export const CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`
  * or a `reviewkit work|submit N-<seq>` call whose output says which stage it claimed (`"began":"<stage>"`).
  */
 function explicitStage(text: string, pr: number, result?: string): Stage | undefined {
-  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`]|$)`).exec(text)?.[1] as Stage | undefined
+  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`;&|)]|$)`).exec(text)?.[1] as Stage | undefined
   return begun ?? claimedStage(text, pr, result)?.stage
 }
 
@@ -851,7 +886,10 @@ export function main({ positionals, values }: Args): void {
     return
   }
   if (!summary?.rows.length) {
-    throw new Error(`usage unavailable for ${run?.id ?? `PR #${pr}`}. ${collection?.gaps.join(' ') ?? 'No attributable host token records were found.'}`)
+    console.error(`reviewkit usage: usage unavailable for ${run?.id ?? `PR #${pr}`}. ${collection?.gaps.join(' ') ?? 'No attributable host token records were found.'}`)
+    process.exitCode = 1
+    db.close()
+    return
   }
   const own = run ? usageOf(db, run.key) : undefined
   const level = workspace?.depth?.level ?? own?.level

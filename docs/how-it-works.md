@@ -40,6 +40,8 @@ Use `/review-pr N --since-last` after new commits land. It reviews from the last
 
 To measure the impact, save `reviewkit usage <run> --json` after each run. Compare the same PR and head under Quick and Standard and check the findings for missed coverage. For model changes, hold the level constant and compare the explain row and total input. For a fresh-session finish, compare the finish row and cache-read share. For incremental runs, compare the same new head with and without `--since-last`.
 
+Usage collection links a Codex background shell's polled output back to its launch command, so a delayed run ID can still identify the exact review. Stage markers also accept shell separators such as `;` and `&&`. If no attributable records remain, `usage` exits with a diagnostic; `--json` includes the collection gaps. Run `reviewkit usage <run> --record` to save recovered counts from surviving logs.
+
 ## The flow
 
 ```

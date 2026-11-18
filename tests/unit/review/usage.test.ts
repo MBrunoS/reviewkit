@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { describe, expect, it } from 'vitest'
 import {
   claudeLogCwd,
@@ -71,6 +72,39 @@ describe('parseCodexLog', () => {
     type: 'event_msg',
     payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } },
   })
+  it('attributes an exact recorded run when its launch result arrives through repeated shell polls', () => {
+    const call = (call_id: string, input: string) => ({ timestamp: ts(), type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id, input } })
+    const result = (call_id: string, output: object) => ({ timestamp: ts(), type: 'response_item', payload: {
+      type: 'custom_tool_call_output', call_id, output: [
+        { type: 'input_text', text: 'Script completed\nOutput:\n' },
+        { type: 'input_text', text: JSON.stringify({ wall_time_seconds: 1, ...output }) },
+      ],
+    } })
+    const launch = call('start', 'text(await tools.exec_command({cmd:"reviewkit run start 7"}));')
+    const stream = parseCodexLog(jsonl([
+      { timestamp: ts(), type: 'turn_context', payload: { model: 'gpt-test' } },
+      { timestamp: ts(), type: 'event_msg', payload: { type: 'user_message', message: 'review 7' } },
+      launch,
+      tc(100, 20, 10),
+      result('start', { session_id: 321, output: '' }),
+      call('unrelated', 'text(await tools.exec_command({cmd:"echo other"}));'),
+      result('unrelated', { session_id: 999, output: '' }),
+      call('poll1', 'text(await tools.write_stdin({session_id:321,chars:""}));'),
+      result('poll1', { session_id: 321, output: 'Preparing workspace\n' }),
+      call('poll2', 'text(await tools.write_stdin({session_id:321,chars:""}));'),
+      result('poll2', { exit_code: 0, output: 'PR #7 → run 7-2, workspace .review/pr-7/runs/2\n' }),
+      call('stage', 'text(await tools.exec_command({cmd:"reviewkit stage begin 7-2 plan"}));'),
+      tc(250, 50, 30),
+    ]), 'rollout-async.jsonl')
+    const config = { schema: 1 as const, version: 'test', host: 'codex' as const, diffBytes: 1,
+      subagents: true, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models }
+    const summary = summarize([stream], 7, launch.timestamp, { id: '7-2', mode: 'interactive', config })
+    expect(summary?.rows.map(({ stage, tokens }) => [stage, tokens])).toEqual([
+      ['setup', { input: 80, cacheWrite: 0, cacheRead: 20, output: 10 }],
+      ['plan', { input: 120, cacheWrite: 0, cacheRead: 30, output: 20 }],
+    ])
+    expect(summarize([stream], 7, launch.timestamp, { id: '7-1', mode: 'interactive', config })).toBeNull()
+  })
   it('turns cumulative counts into per-call usage and ignores repeats', () => {
     const s = parseCodexLog(
       jsonl([
@@ -110,6 +144,9 @@ describe('stageMarker', () => {
     expect(stageMarker('{"file_path":"/x/skills/review-audit/SKILL.md"}', 7)).toBe('audit')
     expect(stageMarker('cat skills/review-pr/categories.md', 7)).toBeNull()
     expect(stageMarker('reviewkit stage 7 report', 7)).toBe('report')
+    expect(stageMarker('reviewkit stage begin 7-2 explain; reviewkit status 7-2', 7)).toBe('explain')
+    expect(stageMarker('reviewkit stage begin 7-2 report&& reviewkit status 7-2', 7)).toBe('report')
+    expect(stageMarker('reviewkit stage begin 7-2 reporting', 7)).toBeNull()
     expect(stageMarker('reviewkit stage 70 report', 7)).toBeNull()
     expect(stageMarker('reviewkit check-report 7 --head', 7)).toBeNull()
     expect(stageMarker('reviewkit check-report 7', 7)).toBe('report')
