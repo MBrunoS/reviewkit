@@ -328,8 +328,11 @@ export function openDb(path: string): Db {
         `)
         if (version < RUN_SETUP_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_pid INTEGER')
         if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_scope TEXT')
-        // Stages begun before attempts have none: only a new begin binds one.
-        if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec('ALTER TABLE stages ADD COLUMN attempt TEXT')
+        // Stages begun before attempts have none: a new begin binds one, and work --adopt takes over a running one.
+        if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE stages ADD COLUMN attempt TEXT;
+          ALTER TABLE stages ADD COLUMN claimed_by TEXT;
+        `)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
@@ -520,8 +523,8 @@ export function runsOf(db: Db, repo: number, pr: number): Run[] {
   return (db.prepare('SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC').all(repo, pr) as unknown as RunRow[]).map(toRun)
 }
 
-export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null; attempt: string | null })[] {
-  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt FROM stages WHERE run = ?').all(run) as unknown as {
+export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null; attempt: string | null; claimedBy: string | null })[] {
+  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by FROM stages WHERE run = ?').all(run) as unknown as {
     stage: Stage
     state: StageState
     reason: string | null
@@ -529,12 +532,14 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
     ended_at: string | null
     model: string | null
     attempt: string | null
+    claimed_by: string | null
   }[]
   return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage)
     return {
       stage, state: r?.state ?? 'pending', reason: r?.reason ?? null,
-      startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null, model: r?.model ?? null, attempt: r?.attempt ?? null,
+      startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null, model: r?.model ?? null,
+      attempt: r?.attempt ?? null, claimedBy: r?.claimed_by ?? null,
     }
   })
 }
@@ -872,49 +877,91 @@ export function resumeRun(db: Db, key: number, session: string, recover?: string
   })
 }
 
+export interface StepOptions {
+  beforeDone?: (run: Run) => void
+  model?: string
+  session?: string
+  /** For begin, the attempt id to bind (else a fresh one). For done and fail, the attempt that must be current. */
+  attempt?: string
+  /** For begin, the attempt whose submission claimed this stage, so a repeated submission returns the same claim. */
+  claimedBy?: string
+}
+
+/**
+ * Why a step isn't allowed, in the order the caller should hear it: the run
+ * and its owner, the stage's state, then the attempt. Read-only: callers run
+ * it before slower checks, and stageStep runs it again under the write lock.
+ */
+export function checkStep(db: Db, key: number, action: StageAction, stage: Stage, { session, attempt }: Pick<StepOptions, 'session' | 'attempt'> = {}): { run: Run; stages: ReturnType<typeof stagesOf> } {
+  const run = runByKey(db, key)
+  if (!run) throw new Refused("the run was removed while this step ran. `reviewkit status <pr>` lists a PR's runs")
+  if (run.state === 'active') {
+    assertCoordinator(run, session)
+    if (run.headlessLeaseUntil !== undefined && stage === 'finish') throw new Refused('wait for the headless launcher to validate Phase A')
+  }
+  if (run.state === 'abandoned' && run.disposition) throw new Refused(`this run was ${run.disposition}`)
+  const stages = stagesOf(db, key)
+  const why = refusal(run.state, stages, action, stage)
+  if (why) throw new Refused(why)
+  const current = stages.find((s) => s.stage === stage)!
+  if (attempt !== undefined && (action === 'done' || action === 'fail') && current.attempt !== attempt) {
+    throw new Refused(current.attempt === null
+      ? `${stage} is running without a recorded attempt (begun before attempts were recorded); once its worker has stopped, take it over with \`work ${run.id} --host <host> --stage ${stage} --adopt\``
+      : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`)
+  }
+  return { run, stages }
+}
+
 /**
  * Apply one stage step. Throws `Refused` with the reason when the step isn't
  * allowed (see runs.ts). Finishing the `finish` stage finishes the run.
  *
- * `begin` binds a new attempt id to the stage (the caller's, or a fresh one).
+ * `begin` binds an attempt id to the stage (the caller's, or a fresh one).
  * `done` and `fail` given an `attempt` refuse unless it is the running stage's
  * current attempt, so a stale worker or an earlier claim can't settle a later one.
  */
 export function stageStep(
   db: Db, key: number, action: StageAction, stage: Stage, reason?: string,
-  { beforeDone, model, session, attempt }: { beforeDone?: (run: Run) => void; model?: string; session?: string; attempt?: string } = {},
+  { beforeDone, model, session, attempt, claimedBy }: StepOptions = {},
 ): Run {
   return transaction(db, () => {
-    const run = runByKey(db, key)
-    if (!run) throw new Refused("the run was removed while this step ran. `reviewkit status <pr>` lists a PR's runs")
-    if (run.state === 'active') {
-      assertCoordinator(run, session)
-      if (run.headlessLeaseUntil !== undefined && stage === 'finish') throw new Refused('wait for the headless launcher to validate Phase A')
-    }
-    if (run.state === 'abandoned' && run.disposition) throw new Refused(`this run was ${run.disposition}`)
-    const stages = stagesOf(db, key)
-    const why = refusal(run.state, stages, action, stage)
-    if (why) throw new Refused(why)
-    const current = stages.find((s) => s.stage === stage)!
-    if (attempt !== undefined && (action === 'done' || action === 'fail') && current.attempt !== attempt) {
-      throw new Refused(`attempt ${attempt} is not ${stage}'s current attempt${current.attempt ? ` (${current.attempt})` : ''}; claim the stage again`)
-    }
-    if (action === 'skip' && current.state === 'skipped') return run // keeps its first reason
+    const { run, stages } = checkStep(db, key, action, stage, { session, attempt })
+    if (action === 'skip' && stages.find((s) => s.stage === stage)!.state === 'skipped') return run // keeps its first reason
     if (action === 'done') beforeDone?.(run)
     const state = AFTER[action]
     const at = now()
+    const begin = action === 'begin'
     db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
          started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model,
-         attempt = COALESCE(excluded.attempt, attempt)`,
-    ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), action === 'begin' ? at : null, action === 'begin' ? null : at,
-      action === 'done' ? model ?? null : null, action === 'begin' ? attempt ?? randomUUID() : null)
+         attempt = CASE WHEN ? THEN excluded.attempt ELSE attempt END,
+         claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END`,
+    ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), begin ? at : null, begin ? null : at,
+      action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin ? 1 : 0, begin ? 1 : 0)
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key)
     }
     if (action === 'done' && stage === 'report' && run.mode === 'interactive') completeReview(db, run)
     return runByKey(db, key)!
+  })
+}
+
+/**
+ * Take over a running stage under a new attempt: one begun before attempts
+ * were recorded, by `stage begin`, or by a claim whose reply was lost. Only
+ * the run's current coordinator may, and only once the stage's previous
+ * worker has stopped: the old attempt can no longer complete it.
+ */
+export function adoptStage(db: Db, key: number, stage: Stage, session: string | undefined, attempt: string): Run {
+  return transaction(db, () => {
+    const run = runByKey(db, key)
+    if (!run) throw new Refused('the run was removed')
+    const why = refusal(run.state, stagesOf(db, key), 'done', stage)
+    if (why) throw new Refused(why.replace(/\. Run `reviewkit stage begin` first$/, '; only a running stage can be adopted'))
+    assertCoordinator(run, session)
+    db.prepare('UPDATE stages SET attempt = ?, claimed_by = NULL WHERE run = ? AND stage = ?').run(attempt, key, stage)
+    return run
   })
 }
 

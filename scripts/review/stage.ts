@@ -1,20 +1,21 @@
 /**
  * Move a review run through its stages, and show where runs stand.
  *
- *   reviewkit stage begin <run> <stage>                → refuses a step out of order
- *   reviewkit stage done <run> <stage> [--model <id>]
- *   reviewkit stage fail <run> <stage>
+ *   reviewkit stage begin <run> <stage>                → refuses a step out of order; prints the attempt id
+ *   reviewkit stage done <run> <stage> [--model <id>] [--attempt <id>]
+ *   reviewkit stage fail <run> <stage> [--attempt <id>]
  *   reviewkit stage skip <run> <stage>… --reason <why>
  *   reviewkit next <run> [--json]                      → the stages that can begin now, or "done"
+ *   reviewkit status <pr|run> [--json]                 → a PR's runs and their stages
  *
  * `reviewkit work` and `submit` (work.ts) combine these steps for the coordinator.
- *   reviewkit status <pr|run> [--json]                 → a PR's runs and their stages
  *
  * The rules live in runs.ts, and the records in state.ts. `stage done` needs
  * the stage's file (plan.md, audit.md…) in the run's workspace, and records
  * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
  * session logs to split a review's tokens by stage.
  */
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -26,7 +27,7 @@ import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type RunState, type Stage, type StageAction } from './runs'
-import { finishedRuns, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
+import { checkStep, finishedRuns, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
@@ -38,7 +39,7 @@ function refuse(why: string): never {
 
 export function main({ positionals, values }: Args): void {
   const [action, id, ...names] = positionals
-  const model = values.model
+  const model = typeof values.model === 'string' ? values.model.trim() : values.model
   if (model !== undefined && (action !== 'done' || !knownModel(model))) {
     usageError('--model requires a known model ID and is only for stage done')
   }
@@ -49,7 +50,7 @@ export function main({ positionals, values }: Args): void {
   const session = typeof values.session === 'string' ? values.session : process.env.REVIEWKIT_SESSION
   if (values.json || values.host) usageError('--json and --host are only for stage spec')
   const reason = typeof values.reason === 'string' ? values.reason.trim() : undefined
-  const usage = 'usage: reviewkit stage begin|fail <run> <stage>, stage done <run> <stage> [--model <id>], or stage skip <run> <stage>… --reason <why>'
+  const usage = 'usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>], stage done <run> <stage> [--model <id>] [--attempt <id>], or stage skip <run> <stage>… --reason <why>'
   if (!ACTIONS.includes(action as StageAction) || !id || !names.length) usageError(usage)
   if (action !== 'skip' && names.length !== 1) usageError(usage)
   if (action === 'skip' && !reason) usageError('reviewkit stage skip needs --reason: the report\'s "Skipped:" line gives it')
@@ -68,9 +69,11 @@ export function main({ positionals, values }: Args): void {
     try { requireHumanConfirmation(ws) } catch (error) { refuse((error as Error).message) }
   }
   let after = run
+  // Printed, so a stage begun here can be submitted with its attempt.
+  const begun = action === 'begin' ? randomUUID() : undefined
   try {
-    if (action === 'done') after = completeStage(db, run, root, stages[0], { model: model?.trim(), session, attempt })
-    else for (const stage of stages) after = stageStep(db, run.key, action as StageAction, stage, reason, { session, attempt })
+    if (action === 'done') after = completeStage(db, run, root, stages[0], { model: model as string | undefined, session, attempt })
+    else for (const stage of stages) after = stageStep(db, run.key, action as StageAction, stage, reason, { session, attempt: begun ?? attempt })
   } catch (error) {
     if (error instanceof Refused) refuse(error.message)
     throw error
@@ -78,7 +81,7 @@ export function main({ positionals, values }: Args): void {
 
   const next = nextStages(after.state, stagesOf(db, run.key))
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
-  const what = action === 'begin' ? `${stages[0]} stage` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
+  const what = action === 'begin' ? `${stages[0]} stage, attempt ${begun}` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
   console.log(`PR #${run.pr}: ${what} (run ${id}; ${then})`)
 }
 
@@ -89,6 +92,8 @@ export function main({ positionals, values }: Args): void {
  * nothing when a check fails, so the stage stays running and can be fixed.
  */
 export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt }: { model?: string; session?: string; attempt?: string } = {}): Run {
+  // Owner, state and attempt first: a stale worker must hear that, not to write the output the live attempt owns.
+  checkStep(db, run.key, 'done', stage, { session, attempt })
   const ws = join(run.root, run.workspace)
   const file = OUTPUT[stage]
   if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {

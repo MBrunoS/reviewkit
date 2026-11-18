@@ -72,9 +72,9 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     load: async () => ({ main: (await import('./headless')).watch }),
   },
   work: {
-    usage: 'work <run> --host claude|codex [--stage <stage>] [--session <uuid>]',
+    usage: 'work <run> --host claude|codex [--stage <stage> [--adopt]] [--session <uuid>]',
     summary: 'claim a ready stage: begin it and return its spec and evidence, or why none can begin',
-    options: { host: value, stage: value, session: value },
+    options: { host: value, stage: value, adopt: flag, session: value },
     load: () => import('./work'),
   },
   submit: {
