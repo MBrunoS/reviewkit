@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, mkdirSync } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { configDir, DEFAULT_SETTINGS, effectiveStages, loadSettings, mergeSettings, setupSettings } from '../../../scripts/review/settings'
+import { configDir, DEFAULT_SETTINGS, effectiveStages, limitsFor, loadSettings, mergeSettings, setupSettings } from '../../../scripts/review/settings'
 
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })))
@@ -71,13 +71,57 @@ describe('effectiveStages', () => {
 })
 
 describe('budget settings', () => {
-  it('has no token budget by default, and keeps the limits the skills used to hard-code', () => {
-    expect(DEFAULT_SETTINGS.budget).toEqual({ tokens: {}, limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40 }, headless: 'skip-optional' })
+  it('budgets only Lite by default, and keeps the limits the skills used to hard-code', () => {
+    expect(DEFAULT_SETTINGS.budget).toEqual({
+      tokens: { lite: 200_000 },
+      limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40, lite: { additionalFiles: 2 } },
+      headless: 'skip-optional',
+    })
+  })
+
+  it('resolves per-level limits over the shared ones', () => {
+    const s = mergeSettings({ budget: { limits: { leads: 3, deep: { leads: 5 }, ultra: { leads: 8, probes: 10 } } } })
+    expect(limitsFor(s.budget, 'deep')).toMatchObject({ leads: 5, probes: 6, additionalFiles: 5 })
+    expect(limitsFor(s.budget, 'ultra')).toMatchObject({ leads: 8, probes: 10 })
+    expect(limitsFor(s.budget, 'standard')).toMatchObject({ leads: 3, additionalFiles: 5 })
+    expect(limitsFor(s.budget, 'lite')).toMatchObject({ additionalFiles: 2 })
+    // A run from before Lite has no level of its own here: the shared limits apply.
+    expect(limitsFor(s.budget, 'quick')).toMatchObject({ additionalFiles: 5 })
+    expect(limitsFor(s.budget, 'deep')).not.toHaveProperty('deep')
+    expect(() => mergeSettings({ budget: { limits: { deep: { files: 1 } } } })).toThrow(/deep\.files/)
+    expect(() => mergeSettings({ budget: { limits: { deep: { leads: -1 } } } })).toThrow()
+    // A cleared default stays as null, so the next load doesn't bring it back.
+    expect(mergeSettings({ budget: { limits: { lite: null } } }).budget.limits.lite).toBeNull()
+    expect(limitsFor(mergeSettings({ budget: { limits: { lite: null } } }).budget, 'lite')).toMatchObject({ additionalFiles: 5 })
+    expect(mergeSettings({ budget: { limits: { deep: { leads: 4 } } } }).budget.limits.deep).toEqual({ leads: 4 })
+    expect(mergeSettings({ budget: { limits: { deep: null } } }).budget.limits).not.toHaveProperty('deep')
+  })
+
+  it('loads a settings file written before Lite: quick budgets become Lite budgets', () => {
+    const s = mergeSettings({ budget: { tokens: { quick: 300_000, standard: 900_000 }, limits: { quick: { leads: 1 } } } }, false)
+    expect(s.budget.tokens).toEqual({ lite: 300_000, standard: 900_000 })
+    expect(s.budget.limits.lite).toEqual({ additionalFiles: 2, leads: 1 })
+    expect(mergeSettings({ budget: { tokens: { quick: 300_000, lite: 100_000 } } }).budget.tokens).toEqual({ lite: 100_000 })
+    expect(mergeSettings({ budget: { tokens: { ultra: 5_000_000 } } }).budget.tokens).toEqual({ lite: 200_000, ultra: 5_000_000 })
   })
 
   it('merges per-level token budgets and limits, and clears a budget with null', () => {
-    const s = mergeSettings({ budget: { tokens: { deep: 2_000_000, quick: null }, limits: { leads: 0 }, headless: 'continue' } })
-    expect(s.budget).toEqual({ tokens: { deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0 }, headless: 'continue' })
+    const s = mergeSettings({ budget: { tokens: { deep: 2_000_000, lite: null }, limits: { leads: 0 }, headless: 'continue' } })
+    expect(s.budget).toEqual({ tokens: { lite: null, deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0 }, headless: 'continue' })
+    expect(mergeSettings({ budget: { tokens: { deep: null } } }).budget.tokens).toEqual({ lite: 200_000 })
+  })
+
+  it('keeps cleared Lite defaults cleared after a save and reload', () => {
+    const env = { REVIEWKIT_CONFIG_DIR: tmp() }
+    const cleared = mergeSettings({ budget: { tokens: { lite: null }, limits: { lite: { additionalFiles: null } } } })
+    expect(setupSettings(env, { settings: cleared })).toBe('created')
+    const loaded = loadSettings(env)
+    expect(loaded.budget.tokens.lite).toBeNull()
+    expect(loaded.budget.limits.lite).toEqual({ additionalFiles: null })
+    expect(limitsFor(loaded.budget, 'lite')).toMatchObject({ additionalFiles: 5 })
+
+    setupSettings(env, { settings: mergeSettings({ budget: { limits: { lite: null } } }) })
+    expect(loadSettings(env).budget.limits.lite).toBeNull()
   })
 
   it('rejects malformed budgets in a patch, and ignores them in a stale file', () => {

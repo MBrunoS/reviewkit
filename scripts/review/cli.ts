@@ -26,12 +26,14 @@ interface CommandGroup {
 const flag = { type: 'boolean' } as const
 const value = { type: 'string' } as const
 const values = { type: 'string', multiple: true } as const
+/** Level overrides. `--quick` stays one release as a deprecated alias for `--lite`. */
+const levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag } as const
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
-    usage: 'run start <pr> [--quick|--deep] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…',
+    usage: 'run start <pr> [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…',
     summary: 'prepare a review workspace and estimate input',
-    options: { quick: flag, deep: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, host: value, exclude: values, session: value },
+    options: { ...levelFlags, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, host: value, exclude: values, session: value },
     load: () => import('./run-start'),
   },
   cancel: {
@@ -60,15 +62,15 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     subcommands: RUN_COMMANDS,
   },
   review: {
-    usage: 'review <pr> --headless [--host claude|codex] [--quick|--deep] [--head <sha> | --resume <run>] [--json]',
+    usage: 'review <pr> --headless [--host claude|codex] [--lite|--standard|--deep|--ultra] [--head <sha> | --resume <run>] [--json]',
     summary: 'run Phase A with a local agent and save the advisory review',
-    options: { headless: flag, host: value, quick: flag, deep: flag, head: value, resume: value, json: flag },
+    options: { headless: flag, host: value, ...levelFlags, head: value, resume: value, json: flag },
     load: () => import('./headless'),
   },
   watch: {
-    usage: 'watch [--label <name>] [--author <login>] [--host claude|codex] [--quick|--deep]',
+    usage: 'watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep|--ultra]',
     summary: 'review unseen heads of open pull requests matching a label or author',
-    options: { label: value, author: value, host: value, quick: flag, deep: flag },
+    options: { label: value, author: value, host: value, ...levelFlags },
     load: async () => ({ main: (await import('./headless')).watch }),
   },
   work: {

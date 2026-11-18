@@ -1,17 +1,46 @@
 import { describe, expect, it } from 'vitest'
-import { BIG_DIFF_BYTES, chooseDepth, compareToUsual, estimateInput, inlineExplanation, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
+import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, estimateInput, inlineExplanation, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
 
 describe('review depth', () => {
   it('routes a one-hunk authentication change to Deep, and supports an override', () => {
     const paths = ['src/auth/session.ts']
     expect(chooseDepth(1, paths, []).level).toBe('deep')
-    expect(chooseDepth(1, paths, [], 'quick')).toMatchObject({ level: 'quick', reason: expect.stringContaining('auth') })
+    expect(chooseDepth(1, paths, []).risk).toBe(true)
+    expect(chooseDepth(1, paths, [], 'lite')).toMatchObject({ level: 'lite', reason: expect.stringContaining('auth'), risk: false })
+  })
+
+  it('routes up to 3 locations to Lite and never routes to Ultra', () => {
+    expect(chooseDepth(3, ['src/view.ts'], [])).toMatchObject({ level: 'lite', risk: false })
+    expect(chooseDepth(4, ['src/view.ts'], []).level).toBe('standard')
+    expect(chooseDepth(15, ['src/view.ts'], []).level).toBe('standard')
+    expect(chooseDepth(16, ['src/view.ts'], [])).toMatchObject({ level: 'deep', risk: false })
+    for (const level of ['lite', 'standard', 'deep', 'ultra'] as const) {
+      expect(chooseDepth(2, ['src/auth/a.ts'], [], level)).toMatchObject({ level, reason: expect.stringMatching(new RegExp(`^--${level} override \\(automatic: deep, risk path`)) })
+    }
+  })
+
+  it('takes one level flag, and maps the deprecated --quick to Lite with a warning', () => {
+    const warnings: string[] = []
+    const warn = (message: string) => warnings.push(message)
+    expect(levelOverride({}, warn)).toEqual({})
+    expect(levelOverride({ ultra: true }, warn)).toEqual({ level: 'ultra' })
+    expect(levelOverride({ quick: true }, warn)).toEqual({ level: 'lite' })
+    expect(warnings).toEqual([expect.stringContaining('--quick is deprecated')])
+    expect(levelOverride({ lite: true, deep: true }, warn).error).toMatch(/choose one of --lite, --standard, --deep, --ultra/)
+    expect(levelOverride({ quick: true, lite: true }, warn).error).toBeDefined()
+  })
+
+  it('explains inline at Lite and on small Deep and Ultra diffs', () => {
+    expect(inlineExplanation('lite', 1e6)).toBe(true)
+    expect(inlineExplanation('standard', 1)).toBe(false)
+    expect(inlineExplanation('ultra', 1000)).toBe(true)
+    expect(inlineExplanation('ultra', 1e6)).toBe(false)
   })
 
   it('honours project risk paths and counts separate edits', () => {
     const patterns = riskPatterns('## Risk paths\n- `^src/sends/`\n\n## Other\n- `.*`')
     expect(chooseDepth(1, ['src/sends/mail.ts'], patterns).level).toBe('deep')
-    expect(chooseDepth(1, ['src/view.ts'], patterns).level).toBe('quick')
+    expect(chooseDepth(1, ['src/view.ts'], patterns).level).toBe('lite')
     expect(chooseDepth(5, ['src/view.ts'], patterns).level).toBe('standard')
     expect(chooseDepth(16, ['src/view.ts'], patterns).level).toBe('deep')
   })
@@ -35,6 +64,12 @@ describe('review input estimate', () => {
     ]
     expect(estimateInput('standard', 1000, samples)).toMatchObject({ inputTokens: 2_000_000, samples: 1, usual: 'about your usual Standard review here' })
     expect(estimateInput('deep', 1000, samples)).toMatchObject({ samples: 0, usual: null })
+  })
+
+  it('keeps Quick history out of Lite estimates', () => {
+    const quick = [{ level: 'quick' as const, diffBytes: 1000, inputTokens: 400_000 }]
+    expect(estimateInput('lite', 1000, quick)).toMatchObject({ samples: 0, usual: null, inputTokens: 62_000 })
+    expect(estimateInput('quick', 1000, quick)).toMatchObject({ samples: 1 })
   })
 
   it('asks for confirmation only when a review looks unusual', () => {

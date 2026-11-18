@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { reviewProblems, type Review } from './check-review'
-import { inlineExplanation, type ReviewLevel, type UsageSample } from './depth'
+import { inlineExplanation, isStoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
 import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
@@ -1065,9 +1065,9 @@ export function stageHistory(db: Db, repo: number): StageSample[] {
     const config = JSON.parse(row.config_json) as RunConfig
     const kind = `${row.pr}:${row.incremental}`
     if (seen.has(kind) || record.schema !== 1 || !record.summary?.rows.length || record.phase === 'draft' ||
-        !['quick', 'standard', 'deep'].includes(row.level) || !Number.isFinite(config.diffBytes)) continue
+        !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue
     seen.add(kind)
-    const level = row.level as ReviewLevel
+    const level = row.level
     samples.push({
       pr: row.pr, level, incremental: row.incremental === 1, diffBytes: config.diffBytes,
       explainInline: !config.subagents || inlineExplanation(level, config.diffBytes),

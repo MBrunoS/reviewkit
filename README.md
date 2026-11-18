@@ -18,6 +18,8 @@ See [Running the app](docs/running-the-app.md).
 
 It's advisory: it never approves, merges, comments or files anything without your yes.
 
+Review cost follows the change. A small change with no risk path (up to 3 diff locations) gets a **Lite** review: one pass in your agent over the diff, the PR's claims and its signals, with no plan, audit, revert check or other stages. Most PRs get **Standard**, the workflow above. Risk paths such as auth, migrations and payments, and changes with 16 or more locations, get **Deep**: a stronger explainer plus nearby search and execute. **Ultra** is never picked for you. Override with `--lite`, `--standard`, `--deep` or `--ultra`. See [How it works](docs/how-it-works.md#review-depth-and-budget).
+
 ## Quick start
 
 In Claude Code:

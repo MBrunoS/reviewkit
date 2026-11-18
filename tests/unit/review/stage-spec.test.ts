@@ -21,6 +21,30 @@ it('all stage contracts resolve to shipped skills and share the same pinned work
   }
 })
 
+it('runs a Lite review as one inline report pass with its own skill, inputs and no verifier', () => {
+  const lite = { ...run, level: 'lite' }
+  const spec = stageSpec(lite, 'report', 'codex', mergeSettings({}), root, 1_000_000)
+  expect(spec.skillPath).toBe(join(root, 'skills/review-lite/SKILL.md'))
+  expect(spec.execution).toEqual({ mode: 'inline', model: 'inherit' })
+  expect(spec).not.toHaveProperty('verification')
+  expect(spec.inputs.map((p) => p.split('/').pop())).toEqual(['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'project.md', 'org-misses.md'])
+  expect(spec.budget.limits).toEqual({ additionalFiles: 2 })
+  expect(spec.instructions.join(' ')).toContain('This is a Lite review')
+  // The other stages keep their own skills, and a Standard report keeps its verifier.
+  expect(stageSpec(lite, 'finish', 'codex', mergeSettings({}), root, 1000).skillPath).toBe(join(root, 'skills/review-finish/SKILL.md'))
+  expect(stageSpec(run, 'report', 'codex', mergeSettings({}), root, 1000)).toHaveProperty('verification')
+})
+
+it('keeps the Lite skill short', () => {
+  const words = readFileSync(join(root, 'skills/review-lite/SKILL.md'), 'utf8').split(/\s+/).filter(Boolean).length
+  expect(words).toBeLessThan(1500)
+})
+
+it('gives Ultra the Deep explainer and effort', () => {
+  const spec = stageSpec({ ...run, level: 'ultra' }, 'explain', 'codex', mergeSettings({}), root, 100_000)
+  expect(spec.execution).toMatchObject({ mode: 'subagent', model: mergeSettings({}).models.codex.explainDeep, reasoningEffort: 'medium' })
+})
+
 it('routes quick and small deep work inline, respects opt-out, and resolves host models for eligible workers', () => {
   for (const stage of ['explain', 'nearby'] as const) {
     for (const host of ['claude', 'codex'] as const) {

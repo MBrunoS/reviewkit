@@ -13,6 +13,7 @@ import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { effectiveStages, loadSettings, verificationModels, type Host } from './settings'
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
+import { isStoredLevel } from './depth'
 import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type RenderableReview, type ReviewRecord, type RunExclusions } from './state'
 import { isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
@@ -46,6 +47,8 @@ export interface Prose {
 const SECTIONS = ['Blockers', 'Should fix', 'Test improvements', 'Follow-ups']
 const CAPS = [Infinity, 5, 3, 3]
 const HEADLESS_NOTE = 'Headless Phase A · Advisory AI review'
+/** A Lite report's header says in one line what it left out, in place of the list of skipped stages. */
+export const LITE_NOTE = 'Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.'
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
   .replace(/[\\[`*_\]]/g, '\\$&')
 const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does)\s*$|\*\*\d+ blockers? ·)/im
@@ -272,7 +275,8 @@ export function main({ positionals, values }: Args): void {
       const claims = findings.filter((finding) =>
         isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind))
       const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
-      const verifyStage = prose.trivial ? undefined : effectiveStages(loadSettings(), false).verifyFindings
+      const verifyStage = prose.trivial ? undefined
+        : run.level === 'lite' ? { run: false, reason: 'Lite' } : effectiveStages(loadSettings(), false).verifyFindings
       if (values['verification-input']) {
         if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] })
         const batch = selectVerificationBatch(verificationModels(loadSettings(), host as Host), candidates)
@@ -310,10 +314,11 @@ export function main({ positionals, values }: Args): void {
       })
       if (drift) exportedFindings.unshift(drift)
       const unchecked = uncheckedOf(db, run.key)
+      const skippedStages = stagesOf(db, run.key).filter((row) => row.state === 'skipped')
       const budgetRow = budgetRowOf(db, run.key)
       const budgetTokens = tokensOf(db, run)
       const review: Review = {
-        specVersion: '0.4',
+        specVersion: '0.5',
         reviewId: run.id,
         ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
         phase: values.final ? 'final' : 'draft',
@@ -331,20 +336,23 @@ export function main({ positionals, values }: Args): void {
         },
         provenance: prose.provenance ?? {},
         ...(run.scope ? { scope: run.scope } : {}),
+        ...(isStoredLevel(run.level) ? { level: run.level } : {}),
         coverage: {
           complete: !unchecked.some((item) => item.required),
           unchecked,
+          skipped: skippedStages.map((row) => ({ stage: row.stage, reason: row.reason ?? '' })),
           ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
         },
       }
       const problems = reviewProblems(review)
       if (problems.length) throw new Error(problems.join('\n'))
       checkCitations(run.root, run.head, findings)
-      const skipped = stagesOf(db, run.key).filter((s) => s.state === 'skipped')
+      const skipped = skippedStages
       const stageNotes = [
         run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
-        skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
+        run.level === 'lite' ? LITE_NOTE
+          : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
         budgetNote(db, run),
         unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
         unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',

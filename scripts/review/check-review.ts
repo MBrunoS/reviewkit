@@ -5,6 +5,7 @@ import Ajv, { type ValidateFunction } from 'ajv'
 import schema from '../../spec/review.schema.json'
 import { usageError, type Args } from './args'
 import { CATEGORIES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
+import type { StoredLevel } from './depth'
 import { parseRunId } from './runs'
 import { openRun } from './run-context'
 import { GITHUB_ORIGIN } from './check-report'
@@ -28,7 +29,7 @@ export type CodeFinding = Omit<Finding, 'evidence'> & {
 type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>>
 
 export interface Review {
-  specVersion: '0.1' | '0.2' | '0.3' | '0.4'
+  specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5'
   reviewId: string
   supersedes?: string
   phase: 'draft' | 'final'
@@ -49,6 +50,8 @@ export interface Review {
     excluded?: { unknownAttribution: number; modelOverlap?: number }
   }
   scope?: Scope
+  /** v0.5: the level the run used. */
+  level?: StoredLevel
   /** v0.4: what the review did not check, and whether its required work completed. */
   coverage?: Coverage
 }
@@ -56,11 +59,13 @@ export interface Review {
 export interface Coverage {
   complete: boolean
   unchecked: { stage: string; what: string; reason: 'limit' | 'budget' | 'blocked' | 'headless'; required: boolean }[]
+  /** v0.5: stages the run did not run, and why. */
+  skipped?: { stage: string; reason: string }[]
   budget?: { tokens: number; used: number | null; decision: 'continue' | 'finish' | null }
 }
 
 /** v0.3 and later exclude disputed findings from the verdict and carry verification. */
-const currentSpec = (version: Review['specVersion']) => version === '0.3' || version === '0.4'
+const currentSpec = (version: Review['specVersion']) => version === '0.3' || version === '0.4' || version === '0.5'
 
 export function verdictOf(
   findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[],
@@ -90,7 +95,7 @@ export function reviewProblems(input: unknown): string[] {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
   if (input.coverage) {
-    if (input.specVersion !== '0.4') problems.push('coverage requires specVersion 0.4')
+    if (input.specVersion !== '0.4' && input.specVersion !== '0.5') problems.push('coverage requires specVersion 0.4 or later')
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push('coverage.complete must be false exactly when required work went unchecked')
     }
@@ -160,6 +165,7 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     problems.push('review.json belongs to a different run')
   }
   if (final && review.phase !== 'final') problems.push('render the final review with reviewkit report --final')
+  if (review.level !== undefined && review.level !== run.level) problems.push(`review.json level ${review.level} differs from the run's level ${run.level}`)
   if (run.mode === 'headless') {
     if (review.phase === 'draft' && review.mode !== 'headless') problems.push('a headless draft must declare mode: headless')
     if (review.phase === 'final' && (review.mode !== 'interactive' || !review.confirmedBy?.trim())) {

@@ -82,8 +82,14 @@ describe('stages skipped up front', () => {
   it('skips nothing at Standard or Deep with everything on', () => {
     expect(plannedSkips('standard', all)).toEqual({})
     expect(plannedSkips('deep', all)).toEqual({})
+    expect(plannedSkips('ultra', all)).toEqual({})
   })
-  it('skips nearby and execute at Quick, but not the hand-off', () => {
+  it('skips every stage but the report and closeout at Lite, whatever the settings say', () => {
+    const lite = { plan: 'Lite', explain: 'Lite', audit: 'Lite', execute: 'Lite', nearby: 'Lite', handoff: 'Lite' }
+    expect(plannedSkips('lite', all)).toEqual(lite)
+    expect(plannedSkips('lite', { nearby: { run: false, reason: 'off' }, execute: on, handoff: on })).toEqual(lite)
+  })
+  it('keeps the old skips for a Quick run: nearby and execute, but not the hand-off', () => {
     expect(plannedSkips('quick', all)).toEqual({ nearby: 'Quick', execute: 'Quick' })
   })
   it("gives the settings' reason before Quick's", () => {

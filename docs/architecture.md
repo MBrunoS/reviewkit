@@ -39,7 +39,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 
 | Command | Script | What it does |
 | --- | --- | --- |
-| `reviewkit run start <N> [--quick\|--deep] [--since-last] [--join\|--replace\|--replace-run <run>] [--session <uuid>] [--exclude <glob>]…` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
+| `reviewkit run start <N> [--lite\|--standard\|--deep\|--ultra] [--since-last] [--join\|--replace\|--replace-run <run>] [--session <uuid>] [--exclude <glob>]…` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
 | `reviewkit run cancel\|wait\|resume <run>` | `run-start.ts` | Cancels a run, records a wait, or resumes ownership |
 | `reviewkit work <run> --host claude\|codex [--stage <stage>]` | `work.ts` | Claims a ready stage: checks ownership, applies the budget checkpoint, begins the stage under a new attempt id and returns its stage spec with the evidence ledger. Otherwise says why nothing can begin: running, waiting, blocked, a budget decision, finished or stopped ([Coarse operations](#coarse-operations-work-and-submit)) |
 | `reviewkit submit <run> <stage> --attempt <id> [--model <id>] (--host claude\|codex \| --no-claim)` | `work.ts` | Checks a claimed stage's output and completes it only under its current attempt, then claims the next stage as `work` does. A failed check leaves the attempt running |

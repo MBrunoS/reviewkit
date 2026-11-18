@@ -1,4 +1,29 @@
-export type ReviewLevel = 'quick' | 'standard' | 'deep'
+/** The levels a new review runs at. Each does different work, not only with a different model. */
+export const LEVELS = ['lite', 'standard', 'deep', 'ultra'] as const
+export type ReviewLevel = (typeof LEVELS)[number]
+/** Levels a recorded run may carry: Quick runs from before Lite stay as history. */
+export const STORED_LEVELS = [...LEVELS, 'quick'] as const
+export type StoredLevel = (typeof STORED_LEVELS)[number]
+export const isStoredLevel = (level: string): level is StoredLevel => (STORED_LEVELS as readonly string[]).includes(level)
+
+/** The level flags `run start`, `review --headless` and `watch` accept. `--quick` is a deprecated alias for `--lite`. */
+export const LEVEL_FLAGS = ['lite', 'standard', 'deep', 'ultra', 'quick'] as const
+export const QUICK_DEPRECATION = 'warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.'
+
+/**
+ * The level override the flags ask for, or undefined for automatic routing.
+ * More than one flag is a usage error; `--quick` maps to Lite.
+ */
+export function levelOverride(values: Record<string, unknown>, warn: (message: string) => void = console.error): { level?: ReviewLevel; error?: string } {
+  const set = LEVEL_FLAGS.filter((flag) => values[flag] === true)
+  if (set.length > 1) return { error: `choose one of ${LEVEL_FLAGS.filter((f) => f !== 'quick').map((f) => `--${f}`).join(', ')}` }
+  if (!set.length) return {}
+  if (set[0] === 'quick') warn(QUICK_DEPRECATION)
+  return { level: set[0] === 'quick' ? 'lite' : set[0] }
+}
+
+/** Said when routing picks Deep for a risk path. #62 owns what Ultra adds; keep this line in step with it. */
+export const ULTRA_HINT = 'Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow and records the run as Ultra, with its own budget. It costs at least as much as Deep.'
 
 const defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i
 
@@ -27,16 +52,26 @@ export function riskPathRules(notes: string): { patterns: RegExp[]; errors: stri
 
 export const riskPatterns = (notes: string): RegExp[] => riskPathRules(notes).patterns
 
-export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: 'quick' | 'deep') {
+/**
+ * Route a change to a level: a risk path or 16+ locations to Deep, up to 3
+ * locations to Lite, everything else to Standard. Ultra is never automatic.
+ * `risk` is true when the automatic choice was Deep because of a risk path.
+ */
+export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: ReviewLevel) {
   const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)))
-  const level: ReviewLevel = risk || places >= 16 ? 'deep' : places <= 3 ? 'quick' : 'standard'
+  const level: ReviewLevel = risk || places >= 16 ? 'deep' : places <= 3 ? 'lite' : 'standard'
   const reason = risk ? `risk path ${risk}` : `${places} separate diff locations`
-  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})` } : { level, reason }
+  return override
+    ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false }
+    : { level, reason, risk: risk !== undefined }
 }
 
-/** A small patch can still warrant Deep checks while sharing one context. */
-export function inlineExplanation(level: ReviewLevel, diffBytes: number): boolean {
-  return level === 'quick' || (level === 'deep' && diffBytes <= 64 * 1024)
+/** Deep and Ultra share their workflow until #62 adds Ultra's own stages. */
+export const deepWorkflow = (level: string) => level === 'deep' || level === 'ultra'
+
+/** A small patch can still warrant Deep checks while sharing one context. Lite has no explanation stage. */
+export function inlineExplanation(level: StoredLevel, diffBytes: number): boolean {
+  return level === 'quick' || level === 'lite' || (deepWorkflow(level) && diffBytes <= 64 * 1024)
 }
 
 export interface InputEstimate {
@@ -45,7 +80,7 @@ export interface InputEstimate {
 }
 
 export interface UsageSample {
-  level: ReviewLevel
+  level: StoredLevel
   diffBytes: number
   inputTokens: number
 }
@@ -61,7 +96,7 @@ const median = (xs: number[]) => {
   return sorted[Math.floor(sorted.length / 2)]
 }
 
-const levelName = (level: ReviewLevel) => level[0].toUpperCase() + level.slice(1)
+export const levelName = (level: StoredLevel) => level[0].toUpperCase() + level.slice(1)
 
 export const formatBytes = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`)
 
@@ -74,7 +109,7 @@ export function sizeNote(diffBytes: number, history: UsageSample[]): string | nu
 }
 
 /** How a review's input compares with past reviews at the same level: "1.8× your usual Deep review here". */
-export function compareToUsual(inputTokens: number, level: ReviewLevel, history: UsageSample[]): { times: number; text: string } | null {
+export function compareToUsual(inputTokens: number, level: StoredLevel, history: UsageSample[]): { times: number; text: string } | null {
   const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens)
   if (!same.length) return null
   const times = inputTokens / median(same)
@@ -83,14 +118,14 @@ export function compareToUsual(inputTokens: number, level: ReviewLevel, history:
 }
 
 /** Typical input for a review at each level, used for its fixed part and when nothing here compares. */
-const BASELINE: Record<ReviewLevel, number> = { quick: 150_000, standard: 650_000, deep: 1_500_000 }
+const BASELINE: Record<StoredLevel, number> = { lite: 50_000, quick: 150_000, standard: 650_000, deep: 1_500_000, ultra: 1_800_000 }
 
 /**
  * How much a past review's input scales to a diff of `diffBytes`: its fixed
  * part stays, the rest grows with the diff. A ratio, so stage and token
  * category breakdowns scale the same way as the total.
  */
-export function scaleFactor(level: ReviewLevel, sampleInput: number, sampleDiffBytes: number, diffBytes: number): number {
+export function scaleFactor(level: StoredLevel, sampleInput: number, sampleDiffBytes: number, diffBytes: number): number {
   if (sampleInput <= 0) return 1
   // Planning, setup and validation have a cost even when the patch is small.
   const fixed = Math.min(BASELINE[level], sampleInput)
@@ -101,7 +136,7 @@ export function scaleFactor(level: ReviewLevel, sampleInput: number, sampleDiffB
  * Ask only when this review is unusual: twice the usual at its level, or,
  * with nothing to compare, a big diff. A normal review starts without a question.
  */
-export function confirmation(inputTokens: number, level: ReviewLevel, diffBytes: number, history: UsageSample[]) {
+export function confirmation(inputTokens: number, level: StoredLevel, diffBytes: number, history: UsageSample[]) {
   const usual = compareToUsual(inputTokens, level, history)
   const size = sizeNote(diffBytes, history)
   const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES
@@ -110,7 +145,7 @@ export function confirmation(inputTokens: number, level: ReviewLevel, diffBytes:
 }
 
 /** The whole-review model: past total input at this level, scaled by diff size. */
-export function estimateInput(level: ReviewLevel, diffBytes: number, history: UsageSample[]) {
+export function estimateInput(level: StoredLevel, diffBytes: number, history: UsageSample[]) {
   const comparable = history.filter((sample) => sample.level === level)
     .map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes))
     .sort((a, b) => a - b)
