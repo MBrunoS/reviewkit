@@ -76,6 +76,13 @@ var init_package = __esm({
 });
 
 // scripts/review/args.ts
+function hostArg(value2) {
+  if (value2 !== "claude" && value2 !== "codex") usageError("--host is required and must be claude or codex");
+  return value2;
+}
+function sessionArg(values2) {
+  return typeof values2.session === "string" ? values2.session : process.env.REVIEWKIT_SESSION;
+}
 function usageError(message) {
   console.error(message);
   process.exit(2);
@@ -9635,13 +9642,16 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
     return runByKey(db, key);
   });
 }
+function checkAdopt(db, key, stage, session) {
+  try {
+    return checkStep(db, key, "done", stage, { session }).run;
+  } catch (error) {
+    throw new Refused(error.message.replace(/\. Run `reviewkit stage begin` first$/, "; only a running stage can be adopted"));
+  }
+}
 function adoptStage(db, key, stage, session, attempt) {
   return transaction(db, () => {
-    const run2 = runByKey(db, key);
-    if (!run2) throw new Refused("the run was removed");
-    const why = refusal(run2.state, stagesOf(db, key), "done", stage);
-    if (why) throw new Refused(why.replace(/\. Run `reviewkit stage begin` first$/, "; only a running stage can be adopted"));
-    assertCoordinator(run2, session);
+    const run2 = checkAdopt(db, key, stage, session);
     db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL WHERE run = ? AND stage = ?").run(attempt, key, stage);
     return run2;
   });
@@ -14604,8 +14614,7 @@ function spec({ positionals, values: values2 }) {
   const [id, name] = positionals;
   if (positionals.length !== 2 || !isStage(name)) usageError("usage: reviewkit stage spec <run> <stage> [--json] --host claude|codex");
   if (values2.reason) usageError("--reason is only for stage skip");
-  const host = values2.host;
-  if (host !== "claude" && host !== "codex") usageError("--host is required and must be claude or codex");
+  const host = hostArg(values2.host);
   const { db, repo, run: run2 } = openRun(id);
   try {
     let result;
@@ -14677,6 +14686,7 @@ var init_stage_spec = __esm({
 var stage_exports = {};
 __export(stage_exports, {
   completeStage: () => completeStage,
+  guardFinish: () => guardFinish,
   listRuns: () => listRuns,
   main: () => main14,
   next: () => next,
@@ -14701,7 +14711,7 @@ function main14({ positionals, values: values2 }) {
     if (values2.session !== void 0) usageError("--session is for stage lifecycle commands");
     return spec({ positionals: positionals.slice(1), values: values2 });
   }
-  const session = typeof values2.session === "string" ? values2.session : process.env.REVIEWKIT_SESSION;
+  const session = sessionArg(values2);
   if (values2.json || values2.host) usageError("--json and --host are only for stage spec");
   const reason = typeof values2.reason === "string" ? values2.reason.trim() : void 0;
   const usage = "usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>], stage done <run> <stage> [--model <id>] [--attempt <id>], or stage skip <run> <stage>\u2026 --reason <why>";
@@ -14714,13 +14724,9 @@ function main14({ positionals, values: values2 }) {
   const attempt = typeof values2.attempt === "string" ? values2.attempt : void 0;
   if (attempt !== void 0 && action !== "done" && action !== "fail") usageError("--attempt is only for stage done and stage fail");
   const { db, run: run2, root } = openRun(id);
-  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === id && stages.includes("finish")) {
-    refuse("headless Phase A stops after report; finish belongs to the human reviewer");
-  }
-  const ws = join17(run2.root, run2.workspace);
-  if (run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && action === "begin" && stages.includes("finish")) {
+  if (stages.includes("finish")) {
     try {
-      requireHumanConfirmation(ws);
+      guardFinish(run2, action);
     } catch (error) {
       refuse(error.message);
     }
@@ -14738,6 +14744,18 @@ function main14({ positionals, values: values2 }) {
   const then = after.state === "finished" ? "run finished" : next2.done ? "every stage settled" : `next: ${next2.ready.join(", ") || "wait for " + next2.running.join(", ")}`;
   const what = action === "begin" ? `${stages[0]} stage, attempt ${begun}` : `${stages.join(", ")} ${AFTER_WORD[action]}`;
   console.log(`PR #${run2.pr}: ${what} (run ${id}; ${then})`);
+}
+function guardFinish(run2, action) {
+  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run2.id) {
+    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
+  }
+  if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
+    try {
+      requireHumanConfirmation(join17(run2.root, run2.workspace));
+    } catch (error) {
+      throw new Refused(error.message);
+    }
+  }
 }
 function completeStage(db, run2, root, stage, { model, session, attempt } = {}) {
   checkStep(db, run2.key, "done", stage, { session, attempt });
@@ -14919,10 +14937,18 @@ var work_exports = {};
 __export(work_exports, {
   claim: () => claim,
   main: () => main15,
+  standing: () => standing,
   submit: () => submit
 });
 import { randomUUID as randomUUID7 } from "node:crypto";
-import { join as join18 } from "node:path";
+function standing(run2, stages) {
+  const next2 = nextStages(run2.state, stages);
+  const row = (stage) => stages.find((s) => s.stage === stage);
+  const held = next2.ready.flatMap((stage) => stage === "finish" ? [{ stage, reason: "finish waits for the reviewer: claim it by name when closeout can begin" }] : row(stage).state === "failed" ? [{ stage, reason: `failed: ${row(stage).reason ?? "no reason recorded"}. Claim it by name once the blocker is resolved` }] : []);
+  const claimable = next2.ready.filter((stage) => !held.some((h) => h.stage === stage));
+  const status2 = run2.state !== "active" ? run2.state === "preparing" ? "running" : run2.state : next2.done ? "done" : claimable.length ? "available" : next2.running.length ? "running" : held.length ? "held" : "done";
+  return { status: status2, ready: next2.ready, running: next2.running, claimable, held };
+}
 function closed(db, run2, session) {
   const details = runDetails(db, run2, stagesOf(db, run2.key));
   const base = { run: run2.id, ready: [], running: [] };
@@ -14937,21 +14963,21 @@ function closed(db, run2, session) {
       message: details.state === "finished" ? `run ${run2.id} is finished` : `run ${run2.id} is ${details.state}; resume it before continuing`
     };
   }
-  if (run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) {
-    return { ...base, status: "blocked", message: `run ${run2.id} is owned by another coordinator` };
-  }
-  if (run2.waitingFor && run2.coordinatorSession) {
-    return { ...base, status: "waiting", waitingFor: run2.waitingFor, message: `run ${run2.id} is waiting for ${run2.waitingFor}; resume it first` };
+  try {
+    assertCoordinator(run2, session);
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    return run2.waitingFor && run2.coordinatorSession && run2.coordinatorSession === session ? { ...base, status: "waiting", waitingFor: run2.waitingFor, message: error.message } : { ...base, status: "blocked", message: error.message };
   }
   return void 0;
 }
-function specWithLedger(db, repo, run2, stage, host, ctx, running = false) {
-  const { items, withheld } = listEvidence(db, repo, run2, stage, repoGit(run2.root));
-  const ledger2 = { items, withheld };
-  return buildSpec(db, repo, run2, stage, host, { ledger: ledger2, ctx, running });
+function prepare(db, repo, run2, stage, host, running = false, ctx = specContext(db, run2)) {
+  const ledger2 = listEvidence(db, repo, run2, stage, repoGit(run2.root));
+  return buildSpec(db, repo, run2, stage, host, { ledger: { items: ledger2.items, withheld: ledger2.withheld }, ctx, running });
 }
 function claimed(db, run2, stage, attempt, host, spec2, extra2 = {}) {
-  const after = nextStages("active", stagesOf(db, run2.key));
+  const current = getRun(db, run2.repo, run2.id) ?? run2;
+  const { ready, running, held } = standing(current, stagesOf(db, run2.key));
   return {
     run: run2.id,
     began: stage,
@@ -14959,111 +14985,104 @@ function claimed(db, run2, stage, attempt, host, spec2, extra2 = {}) {
     status: "claimed",
     ...extra2,
     submit: `${quote(spec2.cli)} submit ${run2.id} ${stage} --attempt ${attempt} --host ${host}`,
-    ready: after.ready,
-    running: after.running,
+    ready,
+    running,
+    ...held.length ? { held } : {},
     spec: spec2
   };
 }
-function claim(db, repo, root, id, options) {
-  const { host, session, stage: wanted, holdFinish, claimedBy, adopt } = options;
+function budgetOf(db, run2) {
+  const budget = checkpoint(db, run2);
+  return { budget, withBudget: budget.state !== "none" ? { budget } : {} };
+}
+function claim(db, repo, _root, id, options) {
+  const { host, session, stage: wanted, claimedBy, adopt } = options;
   const first = getRun(db, repo, id);
   if (!first) throw new Refused(`run ${id} was removed`);
   const stop = closed(db, first, session);
   if (stop) return stop;
-  if (adopt) return adoptClaim(db, repo, first, wanted, host, session);
-  const budget = checkpoint(db, first);
-  const withBudget = budget.state !== "none" ? { budget } : {};
-  return transaction(db, () => {
+  const { budget, withBudget } = budgetOf(db, first);
+  if (budget.decisionRequired) {
+    const { running } = standing(first, stagesOf(db, first.key));
+    return { run: first.id, ...withBudget, status: "decision", ready: [], running, message: describeBudget(budget, first.id) };
+  }
+  if (adopt) return { ...adoptClaim(db, repo, first, wanted, host, session), ...withBudget };
+  const unavailable = [];
+  const taken = /* @__PURE__ */ new Set();
+  const skip = (stage, error) => {
+    if (!(error instanceof Refused) || wanted !== void 0) throw error;
+    if (!unavailable.some((u) => u.stage === stage)) unavailable.push({ stage, reason: error.message });
+  };
+  for (; ; ) {
     const run2 = getRun(db, repo, id);
     if (!run2) throw new Refused(`run ${id} was removed`);
     const stopNow = closed(db, run2, session);
     if (stopNow) return stopNow;
-    const next2 = nextStages(run2.state, stagesOf(db, run2.key));
-    const base = { run: run2.id, ...withBudget, ready: next2.ready, running: next2.running };
-    if (budget.decisionRequired) return { ...base, ready: [], status: "decision", message: describeBudget(budget, run2.id) };
-    if (next2.done) return { ...base, status: "done", message: "every stage is settled" };
-    if (wanted !== void 0 && !next2.ready.includes(wanted)) {
+    const where = standing(run2, stagesOf(db, run2.key));
+    const base = { run: run2.id, ...withBudget, ready: where.ready, running: where.running, ...where.held.length ? { held: where.held } : {} };
+    if (wanted !== void 0 && !where.ready.includes(wanted)) {
       throw new Refused(refusal(run2.state, stagesOf(db, run2.key), "begin", wanted) ?? `${wanted} is not ready`);
     }
-    const candidates = wanted !== void 0 ? [wanted] : next2.ready.filter((s) => !(holdFinish && s === "finish"));
+    const candidates = (wanted !== void 0 ? [wanted] : where.claimable).filter((stage2) => !taken.has(stage2) && !unavailable.some((u) => u.stage === stage2));
     if (!candidates.length) {
+      if (unavailable.length) {
+        return { ...base, unavailable, status: "blocked", message: `no ready stage could be claimed: ${unavailable.map(({ stage: stage2, reason }) => `${stage2}: ${reason}`).join("; ")}` };
+      }
+      const status2 = where.status === "available" ? "running" : where.status;
       return {
         ...base,
-        status: next2.ready.length ? "ready" : "running",
-        message: next2.ready.length ? `claim ${next2.ready.join(", ")} with work --stage once the reviewer is ready` : `wait for ${next2.running.join(", ")}`
+        status: status2,
+        message: status2 === "running" ? `wait for ${where.running.join(", ")}` : status2 === "held" ? "every ready stage needs claiming by name: see held" : "every stage is settled"
       };
     }
     const ctx = specContext(db, run2);
-    const unavailable = [];
-    const reasonOf = (error) => {
-      if (!(error instanceof Refused) || wanted !== void 0) throw error;
-      return error.message;
-    };
-    const ordered = candidates.map((stage) => {
+    const ordered = candidates.map((stage2) => {
       try {
-        return { stage, subagent: runsInSubagent(run2, stage, ctx) };
+        return { stage: stage2, subagent: runsInSubagent(run2, stage2, ctx) };
       } catch (error) {
-        return { stage, subagent: false, error: reasonOf(error) };
+        skip(stage2, error);
+        return void 0;
       }
-    }).sort((a, b) => Number(b.subagent) - Number(a.subagent));
-    for (const { stage, error } of ordered) {
-      if (error !== void 0) {
-        unavailable.push({ stage, reason: error });
-        continue;
-      }
-      let spec2;
-      try {
-        if (stage === "finish") guardFinish(run2);
-        spec2 = specWithLedger(db, repo, run2, stage, host, ctx);
-      } catch (error2) {
-        unavailable.push({ stage, reason: reasonOf(error2) });
-        continue;
-      }
-      const attempt = randomUUID7();
-      stageStep(db, run2.key, "begin", stage, void 0, { session, attempt, claimedBy });
-      return { ...claimed(db, run2, stage, attempt, host, spec2, unavailable.length ? { unavailable } : {}), ...withBudget, spec: spec2 };
+    }).filter((c) => c !== void 0).sort((a, b) => Number(b.subagent) - Number(a.subagent));
+    if (!ordered.length) continue;
+    const { stage } = ordered[0];
+    let spec2;
+    try {
+      if (stage === "finish") guardFinish(run2, "begin");
+      spec2 = prepare(db, repo, run2, stage, host, false, ctx);
+    } catch (error) {
+      skip(stage, error);
+      continue;
     }
-    return {
-      ...base,
-      status: "blocked",
-      unavailable,
-      message: `no ready stage could be claimed: ${unavailable.map(({ stage, reason }) => `${stage}: ${reason}`).join("; ")}`
-    };
-  });
+    const attempt = randomUUID7();
+    try {
+      transaction(db, () => stageStep(db, run2.key, "begin", stage, void 0, { session, attempt, claimedBy }));
+    } catch (error) {
+      if (wanted === void 0 && error instanceof Refused && stagesOf(db, run2.key).find((s) => s.stage === stage).state === "running") taken.add(stage);
+      else skip(stage, error);
+      continue;
+    }
+    return { ...claimed(db, run2, stage, attempt, host, spec2, unavailable.length ? { unavailable } : {}), ...withBudget };
+  }
 }
 function adoptClaim(db, repo, run2, stage, host, session) {
-  return transaction(db, () => {
-    const attempt = randomUUID7();
-    adoptStage(db, run2.key, stage, session, attempt);
-    const current = getRun(db, repo, run2.id);
-    const spec2 = specWithLedger(db, repo, current, stage, host, specContext(db, current), true);
-    return claimed(db, current, stage, attempt, host, spec2, { adopted: true });
-  });
+  checkAdopt(db, run2.key, stage, session);
+  if (stage === "finish") guardFinish(run2, "begin");
+  const spec2 = prepare(db, repo, run2, stage, host, true);
+  const attempt = randomUUID7();
+  adoptStage(db, run2.key, stage, session, attempt);
+  return claimed(db, run2, stage, attempt, host, spec2, { adopted: true });
 }
-function resend(db, repo, run2, attempt, host) {
+function resend(db, repo, run2, attempt, host, session) {
+  const stop = closed(db, run2, session);
+  if (stop) return stop;
   const row = stagesOf(db, run2.key).find((s) => s.claimedBy === attempt && s.state === "running" && s.attempt !== null);
   if (!row) return void 0;
-  const spec2 = specWithLedger(db, repo, run2, row.stage, host, specContext(db, run2), true);
+  const spec2 = prepare(db, repo, run2, row.stage, host, true);
   return claimed(db, run2, row.stage, row.attempt, host, spec2, { resent: true });
 }
-function guardFinish(run2) {
-  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run2.id) {
-    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
-  }
-  if (run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
-    try {
-      requireHumanConfirmation(join18(run2.root, run2.workspace));
-    } catch (error) {
-      throw new Refused(error.message);
-    }
-  }
-}
-function hostOf(value2) {
-  if (value2 !== "claude" && value2 !== "codex") usageError("--host is required and must be claude or codex");
-  return value2;
-}
 function sessionOf(values2) {
-  const session = typeof values2.session === "string" ? values2.session : process.env.REVIEWKIT_SESSION;
+  const session = sessionArg(values2);
   if (session !== void 0) process.env.REVIEWKIT_SESSION = session;
   return session;
 }
@@ -15077,7 +15096,7 @@ function main15({ positionals, values: values2 }) {
   if (stage !== void 0 && (typeof stage !== "string" || !isStage(stage))) usageError(`not a stage: ${stage}`);
   const adopt = values2.adopt === true;
   if (adopt && stage === void 0) usageError("--adopt needs --stage: the running stage to take over");
-  const host = hostOf(values2.host);
+  const host = hostArg(values2.host);
   const session = sessionOf(values2);
   const { db, repo, root } = openRun(positionals[0]);
   try {
@@ -15100,7 +15119,7 @@ function submit({ positionals, values: values2 }) {
   if (model !== void 0 && !knownModel(model)) usageError("--model requires a known model ID");
   const noClaim = values2["no-claim"] === true;
   if (noClaim && values2.host !== void 0) usageError("--no-claim claims nothing, so it takes no --host");
-  const host = noClaim ? void 0 : hostOf(values2.host);
+  const host = noClaim ? void 0 : hostArg(values2.host);
   const session = sessionOf(values2);
   const { db, repo, run: run2, root } = openRun(id);
   try {
@@ -15121,13 +15140,19 @@ function submit({ positionals, values: values2 }) {
     }
     const done = { submitted: stage, ...repeated ? { repeated: true } : {} };
     const status2 = () => {
-      const after = getRun(db, repo, id);
-      const next2 = nextStages(after.state, stagesOf(db, after.key));
-      return { status: after.state === "active" ? next2.done ? "done" : next2.ready.length ? "ready" : "running" : after.state, ready: next2.ready, running: next2.running };
+      try {
+        const after = getRun(db, repo, id);
+        if (!after) return { status: "unknown", ready: [], running: [], message: `run ${id} was removed` };
+        const { status: status3, ready, running, held } = standing(after, stagesOf(db, after.key));
+        return { status: status3, ready, running, ...held.length ? { held } : {} };
+      } catch (error) {
+        return { status: "unknown", ready: [], running: [], message: `could not read the run: ${error.message}` };
+      }
     };
     try {
       if (repeated) {
-        const again = noClaim ? void 0 : resend(db, repo, getRun(db, repo, id), attempt, host);
+        const current = getRun(db, repo, id);
+        const again = noClaim || !current ? void 0 : resend(db, repo, current, attempt, host, session);
         const { run: _2, ...result2 } = again ?? { run: run2.id, ...status2() };
         print({ run: run2.id, ...done, ...result2 });
         return;
@@ -15136,10 +15161,11 @@ function submit({ positionals, values: values2 }) {
         print({ run: run2.id, ...done, ...status2() });
         return;
       }
-      const { run: _, ...result } = claim(db, repo, root, id, { host, session, holdFinish: true, claimedBy: attempt });
+      const { run: _, ...result } = claim(db, repo, root, id, { host, session, claimedBy: attempt });
       print({ run: run2.id, ...done, ...result });
     } catch (error) {
-      print({ run: run2.id, ...done, ...status2(), status: "blocked", message: `${stage} is done; the next claim failed: ${error.message}` });
+      const message = error instanceof Error ? error.message : String(error);
+      print({ run: run2.id, ...done, ...status2(), status: "blocked", message: `${stage} is done; the next claim failed: ${message}` });
       if (!(error instanceof Refused)) process.exitCode = 1;
     }
   } finally {
@@ -15153,7 +15179,6 @@ var init_work = __esm({
     init_args();
     init_budget();
     init_evidence();
-    init_report();
     init_run_context();
     init_runs();
     init_stage();
@@ -15599,7 +15624,7 @@ __export(revert_check_exports, {
 import { execFileSync as execFileSync10, spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync15, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync17, readlinkSync as readlinkSync2, realpathSync as realpathSync5, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { join as join19 } from "node:path";
+import { join as join18 } from "node:path";
 function main16({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
   const flag2 = (name) => {
@@ -15627,8 +15652,8 @@ function main16({ positionals, values: values2 }) {
       console.error("reviewkit revert-check: headless Phase A does not execute PR code");
       process.exit(1);
     }
-    outDir = join19(run2.root, run2.workspace);
-    const metaPath = join19(outDir, "meta.json");
+    outDir = join18(run2.root, run2.workspace);
+    const metaPath = join18(outDir, "meta.json");
     if (!existsSync15(metaPath)) {
       console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run2.pr}`);
       process.exit(2);
@@ -15639,7 +15664,7 @@ function main16({ positionals, values: values2 }) {
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
-    outDir = join19(root, ".review", `local-${head.slice(0, 10)}`);
+    outDir = join18(root, ".review", `local-${head.slice(0, 10)}`);
   }
   mkdirSync6(outDir, { recursive: true });
   const changed = git2(["diff", "--no-renames", "--name-only", base, head]).split("\n").filter(Boolean);
@@ -15699,8 +15724,8 @@ function main16({ positionals, values: values2 }) {
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why = sourcePaths.length === 0 ? "the PR changes no source files" : notChecked.length ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join("; ")}${notChecked.length > 3 ? "; \u2026" : ""})` : "the PR changes no test files the review can run";
     const report2 = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] };
-    writeFileSync5(join19(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync5(join19(outDir, "revert-check.md"), `# Revert check
+    writeFileSync5(join18(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync5(join18(outDir, "revert-check.md"), `# Revert check
 
 Not applicable: ${why}.
 ` + notRunSection());
@@ -15718,7 +15743,7 @@ Not applicable: ${why}.
     }
     return lines;
   }
-  const wt = join19(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
+  const wt = join18(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
   if (existsSync15(wt)) {
     spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root });
     rmSync5(wt, { recursive: true, force: true });
@@ -15734,7 +15759,7 @@ Not applicable: ${why}.
     if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
       throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
     }
-    const envFile = join19(root, ".env");
+    const envFile = join18(root, ".env");
     if (existsSync15(envFile)) {
       const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync17(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
@@ -15759,7 +15784,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
     const files = [];
     const hashObject = (args, input) => execFileSync10("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
     for (const p of paths) {
-      const full = join19(wt, p);
+      const full = join18(wt, p);
       let stat;
       try {
         stat = lstatSync2(full);
@@ -15854,7 +15879,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: passExit });
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["checkout", base, "--", p], wt);
-      else rmSync5(join19(wt, p), { force: true });
+      else rmSync5(join18(wt, p), { force: true });
     }
     const revertedInputs = captureInputs(passInputs);
     const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -15937,7 +15962,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     cases: rows,
     passes
   };
-  writeFileSync5(join19(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync5(join18(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
@@ -15950,7 +15975,7 @@ ${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join("\n")}
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
   > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
   writeFileSync5(
-    join19(outDir, "revert-check.md"),
+    join18(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
@@ -15987,7 +16012,7 @@ ${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("
   );
   console.log(`
 ${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join19(outDir, "revert-check.md")}`);
+\u2192 ${join18(outDir, "revert-check.md")}`);
 }
 var init_revert_check = __esm({
   "scripts/review/revert-check.ts"() {
@@ -16009,7 +16034,7 @@ __export(purge_exports, {
 import { execFileSync as execFileSync11, spawnSync as spawnSync5 } from "node:child_process";
 import { existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync18, realpathSync as realpathSync6, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { join as join20 } from "node:path";
+import { join as join19 } from "node:path";
 function main17({ values: values2 }) {
   const dryRun = values2["dry-run"] === true;
   const history = values2.history === true;
@@ -16019,18 +16044,18 @@ function main17({ values: values2 }) {
   const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
   const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf("/") + 1)));
   const commonDir = realpathSync6(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"], root));
-  const tempEntries = (existsSync16(tmpdir3()) ? readdirSync3(tmpdir3()).filter(isOurs).map((n) => join20(tmpdir3(), n)) : []).filter((p) => {
+  const tempEntries = (existsSync16(tmpdir3()) ? readdirSync3(tmpdir3()).filter(isOurs).map((n) => join19(tmpdir3(), n)) : []).filter((p) => {
     const owner = worktreeOwner(p);
     return owner === void 0 ? olderThan(p, 60 * 60 * 1e3) : owner === commonDir;
   });
-  const workspaces = worktrees.map((wt) => join20(wt, ".review")).filter(existsSync16);
+  const workspaces = worktrees.map((wt) => join19(wt, ".review")).filter(existsSync16);
   const folders = workspaces.flatMap(
     (ws) => readdirSync3(ws).flatMap((d) => {
-      const runs2 = join20(ws, d, "runs");
-      return [d, ...existsSync16(runs2) ? readdirSync3(runs2).map((r) => join20(d, "runs", r)) : []].map((f) => ({ ws, f }));
+      const runs2 = join19(ws, d, "runs");
+      return [d, ...existsSync16(runs2) ? readdirSync3(runs2).map((r) => join19(d, "runs", r)) : []].map((f) => ({ ws, f }));
     })
   );
-  const appPids = folders.map(({ ws, f }) => join20(ws, f, "app.pids")).filter(existsSync16);
+  const appPids = folders.map(({ ws, f }) => join19(ws, f, "app.pids")).filter(existsSync16);
   const { db, repo } = openRepoDb(root);
   const runs = purgeable(db, repo, history);
   const records = [
@@ -16038,9 +16063,9 @@ function main17({ values: values2 }) {
     ...runs.finished ? [`${runs.finished} finished run${runs.finished === 1 ? "" : "s"}, with usage and findings`] : []
   ];
   const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
-  const unfiled = folders.filter(({ ws, f }) => existsSync16(join20(ws, f, "issues"))).flatMap(({ ws, f }) => {
-    const dir = join20(ws, f, "issues");
-    const drafts = Object.fromEntries(readdirSync3(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync18(join20(dir, n), "utf8")]));
+  const unfiled = folders.filter(({ ws, f }) => existsSync16(join19(ws, f, "issues"))).flatMap(({ ws, f }) => {
+    const dir = join19(ws, f, "issues");
+    const drafts = Object.fromEntries(readdirSync3(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync18(join19(dir, n), "utf8")]));
     return unfiledDrafts(drafts).map((n) => `${f}/issues/${n}`);
   });
   const plan = [
@@ -16108,7 +16133,7 @@ __export(check_config_exports, {
 });
 import { execFileSync as execFileSync12 } from "node:child_process";
 import { existsSync as existsSync17, readFileSync as readFileSync19 } from "node:fs";
-import { join as join21 } from "node:path";
+import { join as join20 } from "node:path";
 function validateShape(raw) {
   const errors = [];
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return ["the config must be a JSON object"];
@@ -16230,7 +16255,7 @@ function main18({ positionals, values: values2 }) {
   const asJson = values2.json === true;
   const root = execFileSync12("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   ensureReviewDirExcluded(root);
-  const file = typeof values2.config === "string" ? values2.config : join21(root, CONFIG_PATH);
+  const file = typeof values2.config === "string" ? values2.config : join20(root, CONFIG_PATH);
   const report = { configFile: existsSync17(file) ? file : null, errors: [], warnings: [], kinds: {} };
   let raw = null;
   if (report.configFile) {
@@ -16246,8 +16271,8 @@ function main18({ positionals, values: values2 }) {
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG;
     Object.assign(report, inspect(files, cfg, raw));
   }
-  const notes = typeof values2.notes === "string" ? values2.notes : join21(root, PROJECT_NOTES_PATH);
-  const org = join21(root, ORG_RULES_PATH);
+  const notes = typeof values2.notes === "string" ? values2.notes : join20(root, PROJECT_NOTES_PATH);
+  const org = join20(root, ORG_RULES_PATH);
   const projectNotes = existsSync17(notes) ? readFileSync19(notes, "utf8") : "";
   const orgRules = existsSync17(org) ? readFileSync19(org, "utf8") : "";
   if (!report.errors.length) {
@@ -16581,12 +16606,12 @@ var init_trace_check = __esm({
 
 // scripts/review/cli.ts
 import { existsSync as existsSync18 } from "node:fs";
-import { dirname as dirname8, join as join22 } from "node:path";
+import { dirname as dirname8, join as join21 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 function toolRoot(from = dirname8(fileURLToPath(import.meta.url))) {
   for (let dir = from; ; dir = dirname8(dir)) {
-    if (existsSync18(join22(dir, "skills"))) return dir;
+    if (existsSync18(join21(dir, "skills"))) return dir;
     if (dirname8(dir) === dir) return from;
   }
 }

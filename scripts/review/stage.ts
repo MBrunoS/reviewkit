@@ -22,7 +22,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { spec } from './stage-spec'
 import { checkpoint, describeBudget } from './budget'
 import { checkRunReview, hasStructuredReview } from './check-review'
-import { usageError, type Args } from './args'
+import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
@@ -47,7 +47,7 @@ export function main({ positionals, values }: Args): void {
     if (values.session !== undefined) usageError('--session is for stage lifecycle commands')
     return spec({ positionals: positionals.slice(1), values })
   }
-  const session = typeof values.session === 'string' ? values.session : process.env.REVIEWKIT_SESSION
+  const session = sessionArg(values)
   if (values.json || values.host) usageError('--json and --host are only for stage spec')
   const reason = typeof values.reason === 'string' ? values.reason.trim() : undefined
   const usage = 'usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>], stage done <run> <stage> [--model <id>] [--attempt <id>], or stage skip <run> <stage>… --reason <why>'
@@ -61,12 +61,8 @@ export function main({ positionals, values }: Args): void {
   if (attempt !== undefined && action !== 'done' && action !== 'fail') usageError('--attempt is only for stage done and stage fail')
 
   const { db, run, root } = openRun(id)
-  if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === id && stages.includes('finish')) {
-    refuse('headless Phase A stops after report; finish belongs to the human reviewer')
-  }
-  const ws = join(run.root, run.workspace)
-  if (run.mode === 'headless' && run.headlessLeaseUntil === undefined && action === 'begin' && stages.includes('finish')) {
-    try { requireHumanConfirmation(ws) } catch (error) { refuse((error as Error).message) }
+  if (stages.includes('finish')) {
+    try { guardFinish(run, action as StageAction) } catch (error) { refuse((error as Error).message) }
   }
   let after = run
   // Printed, so a stage begun here can be submitted with its attempt.
@@ -83,6 +79,21 @@ export function main({ positionals, values }: Args): void {
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
   const what = action === 'begin' ? `${stages[0]} stage, attempt ${begun}` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
   console.log(`PR #${run.pr}: ${what} (run ${id}; ${then})`)
+}
+
+/**
+ * Finish belongs to the human reviewer. A headless launch never acts on it,
+ * and beginning it on a headless draft needs the reviewer's results first.
+ * Every path that begins or takes over finish runs this: stage begin, work,
+ * and work --adopt. Throws `Refused`.
+ */
+export function guardFinish(run: Run, action: StageAction): void {
+  if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {
+    throw new Refused('headless Phase A stops after report; finish belongs to the human reviewer')
+  }
+  if (action === 'begin' && run.mode === 'headless' && run.headlessLeaseUntil === undefined) {
+    try { requireHumanConfirmation(join(run.root, run.workspace)) } catch (error) { throw new Refused((error as Error).message) }
+  }
 }
 
 /**

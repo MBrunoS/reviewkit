@@ -1,7 +1,7 @@
 /** One host-neutral stage contract. The CLI owns routing; plugins only dispatch it. */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { usageError, type Args } from './args'
+import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './cli'
 import { inlineExplanation } from './depth'
 import { openRun } from './run-context'
@@ -190,8 +190,7 @@ export function spec({ positionals, values }: Args): void {
   const [id, name] = positionals
   if (positionals.length !== 2 || !isStage(name)) usageError('usage: reviewkit stage spec <run> <stage> [--json] --host claude|codex')
   if (values.reason) usageError('--reason is only for stage skip')
-  const host = values.host
-  if (host !== 'claude' && host !== 'codex') usageError('--host is required and must be claude or codex')
+  const host = hostArg(values.host)
   const { db, repo, run } = openRun(id)
   try {
     let result: ReturnType<typeof buildSpec>

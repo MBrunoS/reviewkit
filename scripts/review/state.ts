@@ -947,6 +947,15 @@ export function stageStep(
   })
 }
 
+/** Why `stage` can't be adopted: the checks of completing it (owner, headless lease, running). Read-only. */
+export function checkAdopt(db: Db, key: number, stage: Stage, session: string | undefined): Run {
+  try {
+    return checkStep(db, key, 'done', stage, { session }).run
+  } catch (error) {
+    throw new Refused((error as Error).message.replace(/\. Run `reviewkit stage begin` first$/, '; only a running stage can be adopted'))
+  }
+}
+
 /**
  * Take over a running stage under a new attempt: one begun before attempts
  * were recorded, by `stage begin`, or by a claim whose reply was lost. Only
@@ -955,11 +964,7 @@ export function stageStep(
  */
 export function adoptStage(db: Db, key: number, stage: Stage, session: string | undefined, attempt: string): Run {
   return transaction(db, () => {
-    const run = runByKey(db, key)
-    if (!run) throw new Refused('the run was removed')
-    const why = refusal(run.state, stagesOf(db, key), 'done', stage)
-    if (why) throw new Refused(why.replace(/\. Run `reviewkit stage begin` first$/, '; only a running stage can be adopted'))
-    assertCoordinator(run, session)
+    const run = checkAdopt(db, key, stage, session)
     db.prepare('UPDATE stages SET attempt = ?, claimed_by = NULL WHERE run = ? AND stage = ?').run(attempt, key, stage)
     return run
   })
