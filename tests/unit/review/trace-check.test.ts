@@ -80,6 +80,8 @@ describe('shell payloads', () => {
     expect(shellPayload('tee explain.md <<-EOF >/dev/null\n\t## A\n\tEOF', 'explain.md')).toBe('\t## A')
     expect(shellPayload("printf '## A\\nB\\n' > explain.md", 'explain.md')).toBe('## A\nB\n')
     expect(shellPayload('echo -e "## A\\nB" >> explain.md', 'explain.md')).toBe('## A\nB')
+    expect(shellPayload("printf '%s\\n' '## A' 'B' > explain.md", 'explain.md')).toBe('## A\nB\n')
+    expect(shellPayload("printf -- '%s: %b%%\\n' a 'b\\nc' > explain.md", 'explain.md')).toBe('a: b\nc%\n')
     expect(shellPayload("cat > notes.md <<'EOF'\n## A\nEOF", 'explain.md')).toBe('')
     expect(shellPayload('cp /tmp/draft.md explain.md', 'explain.md')).toBe('')
   })
@@ -105,6 +107,7 @@ describe('rules', () => {
     expect(blindParaphrase(trace([spec, skill, shell('b2', "printf '## What the diff does\\nSaves a task.\\n' > .review/pr-7/runs/1/explain.md"), intent('e')]))).toEqual([])
     expect(blindParaphrase(trace([spec, skill, shell('b2', "cat > .review/pr-7/runs/1/explain.md <<'EOF'\n## What the diff does\nSaves a task.\nEOF"), intent('e')]))).toEqual([])
     expect(blindParaphrase(trace([spec, skill, shell('b2', "cat > .review/pr-7/runs/1/explain.md <<'EOF'\n## What the diff does\nEOF"), intent('c'), paraphrase]))).toMatchObject([{ rule: 'blind-paraphrase', ts: 'c' }])
+    expect(blindParaphrase(trace([spec, skill, shell('b2', "printf '%s\\n' '## What the diff does' 'Saves a task.' > .review/pr-7/runs/1/explain.md"), intent('e')]))).toEqual([])
     // Inline, the plan already read the intent in this session: nothing to check.
     expect(blindParaphrase(trace([call({ ts: 'a', command: 'reviewkit stage spec 7-1 explain', result: '{"mode": "inline"}' }), call({ ts: 'b', reads: ['.review/pr-7/runs/1/intent.md'] })]))).toEqual([])
   })

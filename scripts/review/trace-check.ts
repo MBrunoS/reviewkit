@@ -227,6 +227,26 @@ function writesOf({ words, writes }: ShellCommand): string[] {
 const unescape = (text: string) => text.replace(/\\([nt\\])/g, (_, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : '\\'))
 
 /**
+ * What `printf format args…` prints: `%s`, `%b`, `%d` and `%%`, with the
+ * format reused, as the shell does, until the arguments run out. Widths and
+ * precisions are dropped; other conversions print their argument as is.
+ */
+function printf([format = '', ...args]: string[]): string {
+  let out = ''
+  let next = 0
+  do {
+    const start = next
+    out += unescape(format).replace(/%[-+ #0]*\d*(?:\.\d*)?([a-zA-Z%])/g, (_, kind: string) => {
+      if (kind === '%') return '%'
+      const arg = args[next++] ?? ''
+      return kind === 'b' ? unescape(arg) : arg
+    })
+    if (next === start) break // a format with no conversions prints once
+  } while (next < args.length)
+  return out
+}
+
+/**
  * The text a shell command line writes to `file`: a heredoc's body, or the
  * arguments of `printf` or `echo`. Empty when the line writes it some other
  * way (a copy, a variable), which this doesn't follow.
@@ -235,7 +255,7 @@ export function shellPayload(line: string, file: string): string {
   return shellCommands(line).filter((cmd) => writesOf(cmd).some((p) => basename(p) === file)).map((cmd) => {
     if (cmd.heredocs?.length) return cmd.heredocs.join('\n')
     const { program, args } = programOf(cmd.words)
-    if (program === 'printf') return unescape(args.find((a) => !a.startsWith('-')) ?? '')
+    if (program === 'printf') return printf(args[0] === '--' ? args.slice(1) : args)
     if (program === 'echo') {
       const flags = args.filter((a) => /^-[neE]+$/.test(a)).join('')
       const text = args.filter((a) => !/^-[neE]+$/.test(a)).join(' ')

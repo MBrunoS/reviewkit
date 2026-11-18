@@ -16689,11 +16689,25 @@ function writesOf({ words, writes }) {
   const { program, args } = programOf(words);
   return [...writes, ...program === "tee" ? args.filter((a) => !a.startsWith("-")) : []];
 }
+function printf([format = "", ...args]) {
+  let out = "";
+  let next2 = 0;
+  do {
+    const start = next2;
+    out += unescape(format).replace(/%[-+ #0]*\d*(?:\.\d*)?([a-zA-Z%])/g, (_, kind) => {
+      if (kind === "%") return "%";
+      const arg = args[next2++] ?? "";
+      return kind === "b" ? unescape(arg) : arg;
+    });
+    if (next2 === start) break;
+  } while (next2 < args.length);
+  return out;
+}
 function shellPayload(line, file) {
   return shellCommands(line).filter((cmd) => writesOf(cmd).some((p) => basename3(p) === file)).map((cmd) => {
     if (cmd.heredocs?.length) return cmd.heredocs.join("\n");
     const { program, args } = programOf(cmd.words);
-    if (program === "printf") return unescape(args.find((a) => !a.startsWith("-")) ?? "");
+    if (program === "printf") return printf(args[0] === "--" ? args.slice(1) : args);
     if (program === "echo") {
       const flags = args.filter((a) => /^-[neE]+$/.test(a)).join("");
       const text2 = args.filter((a) => !/^-[neE]+$/.test(a)).join(" ");
