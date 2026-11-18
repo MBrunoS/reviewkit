@@ -44,6 +44,7 @@ import {
   type PathKind,
 } from './paths'
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
+import { markWorkspaceOwner, workspaceOwner } from './repo'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { chooseDepth, inlineExplanation, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
@@ -203,6 +204,13 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const excluded = excludePatterns(cfg, options.exclude)
   const settings = loadSettings()
   ensureReviewDirExcluded(root)
+  // A PR folder that another state database made holds that database's runs:
+  // starting here would mix runs from two databases in one folder.
+  const prDir = join(root, '.review', `pr-${pr}`)
+  const owner = workspaceOwner(prDir)
+  if (owner.owner === 'foreign') {
+    throw new Error(`${prDir} holds runs recorded in another state database (${owner.path}). Set REVIEWKIT_STATE_DB to that database, or review from another checkout`)
+  }
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
   // for PRs that have closed since they were reviewed.
   pruneRevertWorktrees(log)
@@ -448,6 +456,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
           mkdirSync(dirname(outDir), { recursive: true })
           renameSync(staging, outDir)
           installedDir = outDir
+          if (owner.owner === 'unknown') markWorkspaceOwner(prDir)
           for (const cut of cuts) recordUnchecked(db, run.key, 'plan', cut, 'limit')
           writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
           recordArtifactHashes(db, run, hashes)

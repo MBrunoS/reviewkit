@@ -209,6 +209,7 @@ Target folders and the variables that redirect them (used by the tests, and for 
 - Interactive and headless starts remove closed PRs' folders, refs, local apps and unfinished runs in the current checkout. They also prune revert-check worktrees over an hour old.
 - `reviewkit cleanup <N>` does the same workspace cleanup for a specific PR. Add `--history` to delete its finished runs recorded in this checkout.
 - Finished reviews stay in the per-user database by default. Set `retention.perPr` or `retention.days` to prune them on review start. Run `reviewkit cleanup --retention --dry-run` to preview the same policy, or omit `--dry-run` to apply it immediately. Automatic cleanup and retention require a complete list of open PRs from GitHub. Automatic workspace cleanup skips closed PRs with active runs.
+- Each PR folder records the state database its runs are in, in `.review/pr-<N>/.state-db`. With `REVIEWKIT_STATE_DB` pointing at another database, that database can't see those runs. So cleanup keeps the folder and its ref, and only `reviewkit cleanup <N>` removes them. `run start` refuses to add a run to such a folder. Folders from before the marker have none and are cleaned up as before.
 - Retention protects active runs, the newest finished run of each open PR, and finished runs another run references as its baseline.
 - `reviewkit runs` lists the finished reviews for the repository. Use `reviewkit report <run> --show` to render one directly from the database.
 

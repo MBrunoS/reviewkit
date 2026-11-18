@@ -329,6 +329,78 @@ var init_paths = __esm({
   }
 });
 
+// scripts/review/repo.ts
+import { execFileSync as execFileSync2 } from "node:child_process";
+import { existsSync as existsSync2, readFileSync as readFileSync2, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join as join2, resolve } from "node:path";
+function dataDir(env = process.env) {
+  if (env.REVIEWKIT_DATA_DIR) return env.REVIEWKIT_DATA_DIR;
+  return join2(env.XDG_DATA_HOME || join2(env.HOME || homedir(), ".local", "share"), "reviewkit");
+}
+function dbPath(env = process.env) {
+  return env.REVIEWKIT_STATE_DB || join2(dataDir(env), "state.db");
+}
+function ownerPath(env) {
+  const path = resolve(dbPath(env));
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+function workspaceOwner(prDir, env = process.env) {
+  const marker = join2(prDir, WORKSPACE_OWNER_FILE);
+  if (!existsSync2(marker)) return { owner: "unknown" };
+  const path = readFileSync2(marker, "utf8").trim();
+  if (!path) return { owner: "unknown" };
+  return path === ownerPath(env) ? { owner: "ours" } : { owner: "foreign", path };
+}
+function markWorkspaceOwner(prDir, env = process.env) {
+  writeFileSync(join2(prDir, WORKSPACE_OWNER_FILE), ownerPath(env) + "\n");
+}
+function normaliseRemote(url) {
+  let rest = url.trim();
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(rest);
+  let host;
+  let path;
+  if (scheme) {
+    rest = rest.slice(scheme[0].length);
+    const slash = rest.indexOf("/");
+    host = slash < 0 ? rest : rest.slice(0, slash);
+    path = slash < 0 ? "" : rest.slice(slash + 1);
+    if (scheme[1].toLowerCase() === "file") return `file/${rest.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")}`;
+  } else {
+    const m = /^([^/:]+):(.*)$/.exec(rest);
+    if (!m) return `file/${rest.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")}`;
+    host = m[1];
+    path = m[2];
+  }
+  host = host.slice(host.lastIndexOf("@") + 1).replace(/:\d*$/, "").toLowerCase();
+  path = path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "").replace(/\/+$/, "");
+  return path ? `${host}/${path}` : host;
+}
+function repoKey(root) {
+  const git2 = (args) => {
+    try {
+      return execFileSync2("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return "";
+    }
+  };
+  const remote = git2(["remote", "get-url", "origin"]);
+  if (remote) return normaliseRemote(remote);
+  const rootCommit = git2(["rev-list", "--max-parents=0", "HEAD"]).split("\n").filter(Boolean).sort()[0];
+  return rootCommit ?? `gitdir:${git2(["rev-parse", "--path-format=absolute", "--git-common-dir"])}`;
+}
+var WORKSPACE_OWNER_FILE;
+var init_repo = __esm({
+  "scripts/review/repo.ts"() {
+    "use strict";
+    WORKSPACE_OWNER_FILE = ".state-db";
+  }
+});
+
 // scripts/review/runs.ts
 function loggedText(text2) {
   const strings = (value2) => typeof value2 === "string" ? [value2] : value2 && typeof value2 === "object" ? Object.values(value2).flatMap(strings) : [];
@@ -524,8 +596,8 @@ var init_depth = __esm({
 
 // scripts/review/verification.ts
 import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import { join as join2 } from "node:path";
+import { existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
+import { join as join3 } from "node:path";
 function modelName(model) {
   const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
   const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1];
@@ -561,13 +633,13 @@ function verificationExclusions(claims, candidates, model) {
   };
 }
 function readVerification(ws, candidates) {
-  const file = join2(ws, "verification.json");
+  const file = join3(ws, "verification.json");
   const decisions = /* @__PURE__ */ new Map();
   let stale = 0;
-  if (!existsSync2(file)) return { model: void 0, decisions, stale };
+  if (!existsSync3(file)) return { model: void 0, decisions, stale };
   let input;
   try {
-    input = JSON.parse(readFileSync2(file, "utf8"));
+    input = JSON.parse(readFileSync3(file, "utf8"));
   } catch (error) {
     throw new Error(`verification.json: ${error.message}`);
   }
@@ -625,10 +697,10 @@ __export(settings_exports, {
   setupSettings: () => setupSettings,
   verificationModels: () => verificationModels
 });
-import { chmodSync, existsSync as existsSync3, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync3, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute as isAbsolute2, join as join3 } from "node:path";
-import { execFileSync as execFileSync2 } from "node:child_process";
+import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync4, realpathSync as realpathSync2, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { dirname, isAbsolute as isAbsolute2, join as join4 } from "node:path";
+import { execFileSync as execFileSync3 } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 function limitsFor(budget, level) {
   const resolved = {};
@@ -643,7 +715,7 @@ function verificationModels(settings, host) {
 }
 function configDir(env = process.env) {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
-  return join3(env.XDG_CONFIG_HOME || join3(env.HOME || homedir(), ".config"), "reviewkit");
+  return join4(env.XDG_CONFIG_HOME || join4(env.HOME || homedir2(), ".config"), "reviewkit");
 }
 function mergeSettings(partial, strict = true) {
   if (!isObject(partial)) throw new Error("settings must be an object");
@@ -734,8 +806,8 @@ function mergeBudget(budget, partial, strict) {
 }
 function loadSettings(env = process.env) {
   const file = settingsPath(env);
-  if (!existsSync3(file)) return DEFAULT_SETTINGS;
-  const contents = readFileSync3(file, "utf8");
+  if (!existsSync4(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync4(file, "utf8");
   let parsed;
   try {
     parsed = JSON.parse(contents);
@@ -746,19 +818,19 @@ function loadSettings(env = process.env) {
   return mergeSettings(parsed, false);
 }
 function saveSettings(file, settings, replace) {
-  const target = replace ? realpathSync(file) : file;
+  const target = replace ? realpathSync2(file) : file;
   const mode = replace ? statSync(target).mode & 511 : 384;
   mkdirSync2(dirname(target), { recursive: true });
-  const temp = mkdtempSync(join3(dirname(target), ".settings-"));
-  const draft = join3(temp, "settings.json");
+  const temp = mkdtempSync(join4(dirname(target), ".settings-"));
+  const draft = join4(temp, "settings.json");
   try {
-    writeFileSync(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
+    writeFileSync2(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
     chmodSync(draft, mode);
     if (replace) renameSync(draft, target);
     else linkSync(draft, target);
     return true;
   } catch (error) {
-    if (!replace && error.code === "EEXIST" && existsSync3(file)) return false;
+    if (!replace && error.code === "EEXIST" && existsSync4(file)) return false;
     throw error;
   } finally {
     rmSync(temp, { recursive: true, force: true });
@@ -766,7 +838,7 @@ function saveSettings(file, settings, replace) {
 }
 function setupSettings(env = process.env, { settings, dryRun = false } = {}) {
   const file = settingsPath(env);
-  if (!existsSync3(file)) {
+  if (!existsSync4(file)) {
     if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
   }
   const current = loadSettings(env);
@@ -813,7 +885,7 @@ function mergeLimits(current, patch) {
 function main({ positionals, values: values2 }) {
   if (positionals.length) {
     if (positionals.join(" ") !== "set" || !values2.json) usageError("usage: reviewkit settings [set --json] (patch on stdin)");
-    const patch = JSON.parse(readFileSync3(0, "utf8"));
+    const patch = JSON.parse(readFileSync4(0, "utf8"));
     mergeSettings(patch);
     const current = loadSettings();
     const next2 = mergeSettings({
@@ -833,7 +905,7 @@ function main({ positionals, values: values2 }) {
   } else if (values2.json) usageError("usage: reviewkit settings [set --json]");
   let root;
   try {
-    root = execFileSync2("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    root = execFileSync3("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     root = void 0;
   }
@@ -870,7 +942,7 @@ var init_settings = __esm({
       },
       stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true }
     };
-    settingsPath = (env = process.env) => join3(configDir(env), "settings.json");
+    settingsPath = (env = process.env) => join4(configDir(env), "settings.json");
     isObject = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
     positive = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 > 0;
     isLevel = (key) => LEVELS.includes(key);
@@ -3829,7 +3901,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve4.call(this, root, ref);
+      let _sch = resolve5.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a = root.localRefs) === null || _a === void 0 ? void 0 : _a[ref];
         const { schemaId } = this.opts;
@@ -3856,7 +3928,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve4(root, ref) {
+    function resolve5(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -4720,7 +4792,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve4(baseURI, relativeURI, options) {
+    function resolve5(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -5111,7 +5183,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize: normalize2,
-      resolve: resolve4,
+      resolve: resolve5,
       resolveComponent,
       equal,
       serialize,
@@ -8332,7 +8404,7 @@ var init_fingerprint = __esm({
 });
 
 // scripts/review/run-context.ts
-import { execFileSync as execFileSync3 } from "node:child_process";
+import { execFileSync as execFileSync4 } from "node:child_process";
 function openRun(id) {
   if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1; \`reviewkit status <pr>\` lists them`);
   const root = repoRoot();
@@ -8352,7 +8424,7 @@ var init_run_context = __esm({
     init_args();
     init_runs();
     init_state();
-    repoRoot = () => execFileSync3("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+    repoRoot = () => execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   }
 });
 
@@ -8612,7 +8684,7 @@ __export(findings_exports, {
   main: () => main2
 });
 import { randomUUID } from "node:crypto";
-import { readFileSync as readFileSync4 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 import { toUSVString } from "node:util";
 function parseFinding(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -8724,7 +8796,7 @@ function main2(args) {
   let input;
   if (!remove) {
     try {
-      input = parseFinding(JSON.parse(readFileSync4(0, "utf8")));
+      input = parseFinding(JSON.parse(readFileSync5(0, "utf8")));
     } catch (error) {
       usageError(`reviewkit finding: ${error.message}`);
     }
@@ -8773,8 +8845,8 @@ __export(check_report_exports, {
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems
 });
-import { existsSync as existsSync4, readFileSync as readFileSync5 } from "node:fs";
-import { join as join4 } from "node:path";
+import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
+import { join as join5 } from "node:path";
 function pullRequestFromIntent(intent) {
   const [rawHeading, urlLine] = intent.split(/\r?\n/, 2);
   const heading = rawHeading.replace(/^(# PR #\d+: )<(untrusted_pr_title_[a-f0-9-]{36})>(.*)<\/\2>$/, "$1$3");
@@ -8911,10 +8983,10 @@ function gapLinks(findings) {
   return links;
 }
 function recordedLinks(ws) {
-  const file = join4(ws, "review.json");
-  if (!existsSync4(file)) return void 0;
+  const file = join5(ws, "review.json");
+  if (!existsSync5(file)) return void 0;
   try {
-    const { findings } = JSON.parse(readFileSync5(file, "utf8"));
+    const { findings } = JSON.parse(readFileSync6(file, "utf8"));
     return gapLinks(Array.isArray(findings) ? findings : []);
   } catch {
     return { covered: [], disputed: [] };
@@ -8922,12 +8994,12 @@ function recordedLinks(ws) {
 }
 function markdownProblems(ws, report, opts) {
   if (opts.final && isTrivialReport(report)) return [];
-  const explainFile = join4(ws, "explain.md");
-  return reportProblems(report, (name) => existsSync4(join4(ws, "issues", name)), {
+  const explainFile = join5(ws, "explain.md");
+  return reportProblems(report, (name) => existsSync5(join5(ws, "issues", name)), {
     ...opts,
     gapLinks: opts.gapLinks ?? recordedLinks(ws),
     // explain.md may be deleted by the trim, after the check has already run.
-    explain: existsSync4(explainFile) ? readFileSync5(explainFile, "utf8") : void 0
+    explain: existsSync5(explainFile) ? readFileSync6(explainFile, "utf8") : void 0
   });
 }
 function main3({ positionals, values: values2 }) {
@@ -8936,16 +9008,16 @@ function main3({ positionals, values: values2 }) {
     process.exit(2);
   }
   const { run: run2 } = openRun(positionals[0]);
-  const ws = join4(run2.root, run2.workspace);
-  const file = join4(ws, "report.md");
-  if (!existsSync4(file)) {
+  const ws = join5(run2.root, run2.workspace);
+  const file = join5(ws, "report.md");
+  if (!existsSync5(file)) {
     console.error(`no report at ${file}`);
     process.exit(2);
   }
-  const report = readFileSync5(file, "utf8");
-  const intentFile = join4(ws, "intent.md");
-  const exportFile = join4(ws, "review.json");
-  const origin = existsSync4(intentFile) ? pullRequestFromIntent(readFileSync5(intentFile, "utf8"))?.origin : existsSync4(exportFile) ? JSON.parse(readFileSync5(exportFile, "utf8")).subject?.origin : void 0;
+  const report = readFileSync6(file, "utf8");
+  const intentFile = join5(ws, "intent.md");
+  const exportFile = join5(ws, "review.json");
+  const origin = existsSync5(intentFile) ? pullRequestFromIntent(readFileSync6(intentFile, "utf8"))?.origin : existsSync5(exportFile) ? JSON.parse(readFileSync6(exportFile, "utf8")).subject?.origin : void 0;
   const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin });
   if (problems.length) {
     console.error(`report.md is incomplete:
@@ -8980,8 +9052,8 @@ __export(check_review_exports, {
   validateReviewArtifacts: () => validateReviewArtifacts,
   verdictOf: () => verdictOf
 });
-import { existsSync as existsSync5, lstatSync, readFileSync as readFileSync6 } from "node:fs";
-import { join as join5 } from "node:path";
+import { existsSync as existsSync6, lstatSync, readFileSync as readFileSync7 } from "node:fs";
+import { join as join6 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function verdictOf(findings, includeDisputed = false) {
   const active = includeDisputed ? findings : findings.filter((finding) => finding.verification?.outcome !== "disputed");
@@ -9078,11 +9150,11 @@ function runReviewProblems(db, run2, review, final = false) {
       problems.push("a final review of a headless run requires confirmedBy and mode: interactive");
     }
   }
-  const ws = join5(run2.root, run2.workspace);
+  const ws = join6(run2.root, run2.workspace);
   const artifacts = new Map(artifactsOf(db, run2.key).map(({ path, sha256: sha2562 }) => [path, sha2562]));
   for (const file of ["report.md", "review.json"]) {
     try {
-      if (artifacts.get(file) === sha256(join5(ws, file))) continue;
+      if (artifacts.get(file) === sha256(join6(ws, file))) continue;
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -9104,20 +9176,20 @@ function runReviewProblems(db, run2, review, final = false) {
   return problems;
 }
 function hasStructuredReview(db, run2) {
-  const ws = join5(run2.root, run2.workspace);
-  return ["report-prose.json", "review.json"].some((file) => existsSync5(join5(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
+  const ws = join6(run2.root, run2.workspace);
+  return ["report-prose.json", "review.json"].some((file) => existsSync6(join6(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
 }
 function checkRunReview(db, run2, final = false) {
-  const review = JSON.parse(readFileSync6(join5(run2.root, run2.workspace, "review.json"), "utf8"));
+  const review = JSON.parse(readFileSync7(join6(run2.root, run2.workspace, "review.json"), "utf8"));
   const problems = reviewProblems(review);
   return problems.length ? problems : runReviewProblems(db, run2, review, final);
 }
 function validateReviewArtifacts(db, run2) {
-  const workspace = join5(run2.root, run2.workspace);
-  const report = join5(workspace, "report.md");
-  const review = join5(workspace, "review.json");
+  const workspace = join6(run2.root, run2.workspace);
+  const report = join6(workspace, "report.md");
+  const review = join6(workspace, "review.json");
   if (![report, review].every((file) => lstatSync(file).isFile())) throw new Error("report artifacts must be regular files");
-  const exported = JSON.parse(readFileSync6(review, "utf8"));
+  const exported = JSON.parse(readFileSync7(review, "utf8"));
   const problems = reviewProblems(exported);
   if (!problems.length) problems.push(...runReviewProblems(db, run2, exported));
   if (problems.length) throw new Error(problems.join("\n"));
@@ -9128,7 +9200,7 @@ function main4({ positionals }) {
   const [target] = positionals;
   const opened = parseRunId(target) ? openRun(target) : void 0;
   try {
-    const problems = opened ? checkRunReview(opened.db, opened.run) : reviewProblems(JSON.parse(readFileSync6(target, "utf8")));
+    const problems = opened ? checkRunReview(opened.db, opened.run) : reviewProblems(JSON.parse(readFileSync7(target, "utf8")));
     if (problems.length) throw new Error(problems.join("\n"));
     console.log("review.json ok");
   } catch (error) {
@@ -9156,61 +9228,10 @@ var init_check_review = __esm({
   }
 });
 
-// scripts/review/repo.ts
-import { execFileSync as execFileSync4 } from "node:child_process";
-import { homedir as homedir2 } from "node:os";
-import { join as join6 } from "node:path";
-function dataDir(env = process.env) {
-  if (env.REVIEWKIT_DATA_DIR) return env.REVIEWKIT_DATA_DIR;
-  return join6(env.XDG_DATA_HOME || join6(env.HOME || homedir2(), ".local", "share"), "reviewkit");
-}
-function dbPath(env = process.env) {
-  return env.REVIEWKIT_STATE_DB || join6(dataDir(env), "state.db");
-}
-function normaliseRemote(url) {
-  let rest = url.trim();
-  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(rest);
-  let host;
-  let path;
-  if (scheme) {
-    rest = rest.slice(scheme[0].length);
-    const slash = rest.indexOf("/");
-    host = slash < 0 ? rest : rest.slice(0, slash);
-    path = slash < 0 ? "" : rest.slice(slash + 1);
-    if (scheme[1].toLowerCase() === "file") return `file/${rest.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")}`;
-  } else {
-    const m = /^([^/:]+):(.*)$/.exec(rest);
-    if (!m) return `file/${rest.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")}`;
-    host = m[1];
-    path = m[2];
-  }
-  host = host.slice(host.lastIndexOf("@") + 1).replace(/:\d*$/, "").toLowerCase();
-  path = path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "").replace(/\/+$/, "");
-  return path ? `${host}/${path}` : host;
-}
-function repoKey(root) {
-  const git2 = (args) => {
-    try {
-      return execFileSync4("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    } catch {
-      return "";
-    }
-  };
-  const remote = git2(["remote", "get-url", "origin"]);
-  if (remote) return normaliseRemote(remote);
-  const rootCommit = git2(["rev-list", "--max-parents=0", "HEAD"]).split("\n").filter(Boolean).sort()[0];
-  return rootCommit ?? `gitdir:${git2(["rev-parse", "--path-format=absolute", "--git-common-dir"])}`;
-}
-var init_repo = __esm({
-  "scripts/review/repo.ts"() {
-    "use strict";
-  }
-});
-
 // scripts/review/state.ts
 import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
-import { existsSync as existsSync6, mkdirSync as mkdirSync3, readFileSync as readFileSync7, readlinkSync } from "node:fs";
+import { existsSync as existsSync7, mkdirSync as mkdirSync3, readFileSync as readFileSync8, readlinkSync } from "node:fs";
 import { dirname as dirname2, join as join7 } from "node:path";
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
@@ -9238,7 +9259,7 @@ function readLegacyReview(run2) {
   let review;
   let markdown;
   try {
-    const parsed = JSON.parse(readFileSync7(join7(ws, "review.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync8(join7(ws, "review.json"), "utf8"));
     if (!reviewProblems(parsed).length && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
@@ -9246,7 +9267,7 @@ function readLegacyReview(run2) {
     }
   }
   try {
-    markdown = readFileSync7(join7(ws, "report.md"), "utf8");
+    markdown = readFileSync8(join7(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
       console.warn(`reviewkit: could not import report.md for run ${run2.id}: ${error.message}`);
@@ -9535,7 +9556,7 @@ function processAlive(pid) {
 }
 function localPidScope() {
   try {
-    const boot = readFileSync7("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const boot = readFileSync8("/proc/sys/kernel/random/boot_id", "utf8").trim();
     const namespace = readlinkSync("/proc/self/ns/pid");
     return `${boot}/${namespace}`;
   } catch {
@@ -9788,7 +9809,7 @@ function recordArtifacts(db, run2, files) {
 function hashArtifacts(directory, files) {
   return files.flatMap((path) => {
     const file = join7(directory, path);
-    return existsSync6(file) ? [{ path, sha256: sha256(file) }] : [];
+    return existsSync7(file) ? [{ path, sha256: sha256(file) }] : [];
   });
 }
 function recordArtifactHashes(db, run2, artifacts) {
@@ -10100,7 +10121,7 @@ CREATE TABLE run_sequences (
     Refused = class extends Error {
     };
     leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
-    sha256 = (path) => createHash4("sha256").update(readFileSync7(path)).digest("hex");
+    sha256 = (path) => createHash4("sha256").update(readFileSync8(path)).digest("hex");
     workspaceFrom = (run2, root) => run2.root === root ? run2.workspace : join7(run2.root, run2.workspace);
   }
 });
@@ -10123,9 +10144,9 @@ __export(cleanup_exports, {
   worktreeOwner: () => worktreeOwner
 });
 import { execFileSync as execFileSync5, spawnSync } from "node:child_process";
-import { existsSync as existsSync7, readdirSync, readFileSync as readFileSync8, realpathSync as realpathSync2, rmSync as rmSync2, statSync as statSync2 } from "node:fs";
+import { existsSync as existsSync8, readdirSync, readFileSync as readFileSync9, realpathSync as realpathSync3, rmSync as rmSync2, statSync as statSync2 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname as dirname3, join as join8, resolve } from "node:path";
+import { basename, dirname as dirname3, join as join8, resolve as resolve2 } from "node:path";
 function unfiledDrafts(drafts) {
   return Object.entries(drafts).filter(([, body]) => !/^Filed: https?:\/\/\S+/m.test(body)).map(([name]) => name).sort();
 }
@@ -10144,11 +10165,11 @@ function olderThan(p, ms2) {
 }
 function worktreeOwner(p) {
   try {
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync8(join8(p, ".git"), "utf8"));
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync9(join8(p, ".git"), "utf8"));
     if (!m) return void 0;
-    const gitdir = resolve(p, m[1].trim());
+    const gitdir = resolve2(p, m[1].trim());
     if (basename(dirname3(gitdir)) !== "worktrees") return void 0;
-    return realpathSync2(dirname3(dirname3(gitdir)));
+    return realpathSync3(dirname3(dirname3(gitdir)));
   } catch {
     return void 0;
   }
@@ -10159,17 +10180,17 @@ function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
   const stale = (p) => olderThan(p, minAgeMs);
   const listed = git(["worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)).filter((p) => ours(p.slice(p.lastIndexOf("/") + 1)) && stale(p));
   for (const p of listed) {
-    if (existsSync7(join8(p, ".git"))) git(["worktree", "remove", "--force", p]);
+    if (existsSync8(join8(p, ".git"))) git(["worktree", "remove", "--force", p]);
     else rmSync2(p, { recursive: true, force: true });
     removed++;
   }
   git(["worktree", "prune"]);
   let commonDir;
-  for (const name of existsSync7(tmpdir()) ? readdirSync(tmpdir()) : []) {
+  for (const name of existsSync8(tmpdir()) ? readdirSync(tmpdir()) : []) {
     if (!ours(name) || !stale(join8(tmpdir(), name))) continue;
     const path = join8(tmpdir(), name);
     const owner = worktreeOwner(path);
-    if (owner !== void 0 && owner !== (commonDir ??= realpathSync2(git(["rev-parse", "--path-format=absolute", "--git-common-dir"])))) continue;
+    if (owner !== void 0 && owner !== (commonDir ??= realpathSync3(git(["rev-parse", "--path-format=absolute", "--git-common-dir"])))) continue;
     rmSync2(path, { recursive: true, force: true });
     if (!listed.some((p) => p.endsWith(name))) removed++;
   }
@@ -10178,7 +10199,7 @@ function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
 }
 function localPrs(root, history = false) {
   const reviewDir = join8(root, ".review");
-  const workspaces = existsSync7(reviewDir) ? readdirSync(reviewDir).flatMap((d) => /^pr-\d+$/.test(d) ? [Number(d.slice(3))] : []) : [];
+  const workspaces = existsSync8(reviewDir) ? readdirSync(reviewDir).flatMap((d) => /^pr-\d+$/.test(d) ? [Number(d.slice(3))] : []) : [];
   const refs = git(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").flatMap((r) => /^refs\/review\/pr-\d+$/.test(r) ? [Number(r.slice("refs/review/pr-".length))] : []);
   const { db, repo } = openRepoDb(root);
   let recorded;
@@ -10192,18 +10213,18 @@ function localPrs(root, history = false) {
 function runFolders(root, n) {
   const pr = join8(root, ".review", `pr-${n}`);
   const runs = join8(pr, "runs");
-  return [pr, ...existsSync7(runs) ? readdirSync(runs).map((d) => join8(runs, d)) : []];
+  return [pr, ...existsSync8(runs) ? readdirSync(runs).map((d) => join8(runs, d)) : []];
 }
 function draftsIn(ws) {
   const dir = join8(ws, "issues");
-  if (!existsSync7(dir)) return {};
+  if (!existsSync8(dir)) return {};
   return Object.fromEntries(
-    readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync8(join8(dir, f), "utf8")])
+    readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync9(join8(dir, f), "utf8")])
   );
 }
 function stopPids(file, log = console.log) {
-  if (!existsSync7(file)) return;
-  const pids = readFileSync8(file, "utf8").split("\n").map(Number).filter((p) => Number.isInteger(p) && p > 0);
+  if (!existsSync8(file)) return;
+  const pids = readFileSync9(file, "utf8").split("\n").map(Number).filter((p) => Number.isInteger(p) && p > 0);
   for (const pid of pids) {
     for (const target of [-pid, pid]) {
       try {
@@ -10219,14 +10240,19 @@ function stopPids(file, log = console.log) {
 function stopApp(root, n, log = console.log) {
   for (const folder of runFolders(root, n)) stopPids(join8(folder, "app.pids"), log);
   const wt = join8(tmpdir(), `${APP_WORKTREE_PREFIX}${n}`);
-  if (!existsSync7(wt)) return;
+  if (!existsSync8(wt)) return;
   const owner = worktreeOwner(wt);
   if (owner !== void 0 && owner !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) return;
   spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
   rmSync2(wt, { recursive: true, force: true });
 }
-function removePr(root, n, log = console.log, { history = false, protectActive = false } = {}) {
+function removePr(root, n, log = console.log, { history = false, protectActive = false, foreign = false } = {}) {
   const ws = join8(root, ".review", `pr-${n}`);
+  const owner = workspaceOwner(ws);
+  if (owner.owner === "foreign" && !foreign) {
+    log(`pr-${n}: kept, its runs are recorded in another state database (${owner.path}); \`reviewkit cleanup ${n}\` removes it anyway`);
+    return false;
+  }
   const { db, repo } = openRepoDb(root);
   let unfiled;
   try {
@@ -10265,14 +10291,14 @@ function trimRun(root, id, log = console.log, opts = {}) {
     log(`would trim run ${id} to ${kept.join(" / ")} + unfiled issue drafts`);
     return;
   }
-  if (!results.some((file) => existsSync7(join8(ws, file)))) {
+  if (!results.some((file) => existsSync8(join8(ws, file)))) {
     throw new Error(`refusing to trim run ${id}: no ${results.join(" or ")} at ${ws}`);
   }
   const othersActive = runsOf(db, repo, run2.pr).some((r) => r.id !== id && r.state === "active");
   stopApp(run2.root, run2.pr, log);
   if (!othersActive && localPrs(run2.root).refs.includes(run2.pr)) deleteRef(run2.root, run2.pr);
   const unfiled = new Set(unfiledDrafts(draftsIn(ws)));
-  for (const entry of existsSync7(ws) ? readdirSync(ws) : []) {
+  for (const entry of existsSync8(ws) ? readdirSync(ws) : []) {
     if (kept.includes(entry)) continue;
     if (entry === "issues" && unfiled.size) {
       for (const f of readdirSync(join8(ws, "issues"))) {
@@ -10282,7 +10308,7 @@ function trimRun(root, id, log = console.log, opts = {}) {
     }
     rmSync2(join8(ws, entry), { recursive: true, force: true });
   }
-  log(`trimmed run ${id} to ${kept.filter((file) => existsSync7(join8(ws, file))).join(" + ")}${existsSync7(join8(ws, "issues")) ? " + unfiled issue drafts" : ""}`);
+  log(`trimmed run ${id} to ${kept.filter((file) => existsSync8(join8(ws, file))).join(" + ")}${existsSync8(join8(ws, "issues")) ? " + unfiled issue drafts" : ""}`);
 }
 function openPrs(root, log, env = process.env) {
   const r = spawnSync("gh", ["pr", "list", "--state", "open", "--limit", "1000", "--json", "number", "--jq", ".[].number"], {
@@ -10380,8 +10406,9 @@ function main5({ positionals, values: values2 }) {
   if (!dryRun) pruneRevertWorktrees();
   const targets = selectPrs(local, { explicit, all, open });
   for (const n of targets) {
-    if (dryRun) console.log(local.includes(n) ? `would remove pr-${n}${history ? " including finished reviews" : ""}` : `pr-${n}: nothing to remove`);
-    else removePr(root, n, console.log, { history });
+    const kept = !explicit.includes(n) && workspaceOwner(join8(root, ".review", `pr-${n}`)).owner === "foreign";
+    if (dryRun) console.log(!local.includes(n) ? `pr-${n}: nothing to remove` : kept ? `would keep pr-${n}: its runs are recorded in another state database` : `would remove pr-${n}${history ? " including finished reviews" : ""}`);
+    else removePr(root, n, console.log, { history, foreign: explicit.includes(n) });
   }
   if (!targets.length) console.log(local.length ? "nothing to remove: every reviewed PR is still open" : "nothing to remove");
 }
@@ -10390,6 +10417,7 @@ var init_cleanup = __esm({
   "scripts/review/cleanup.ts"() {
     "use strict";
     init_args();
+    init_repo();
     init_runs();
     init_settings();
     init_state();
@@ -10546,9 +10574,9 @@ var init_signals = __esm({
 });
 
 // scripts/review/rates.ts
-import { readFileSync as readFileSync9 } from "node:fs";
+import { readFileSync as readFileSync10 } from "node:fs";
 function ratesFrom(path) {
-  const data = JSON.parse(readFileSync9(path, "utf8"));
+  const data = JSON.parse(readFileSync10(path, "utf8"));
   const date = data?.asOf && Date.parse(data.asOf);
   if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
     throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
@@ -10579,10 +10607,10 @@ var init_rates = __esm({
 });
 
 // scripts/review/json.ts
-import { readFileSync as readFileSync10 } from "node:fs";
+import { readFileSync as readFileSync11 } from "node:fs";
 function readJson(path) {
   try {
-    return JSON.parse(readFileSync10(path, "utf8"));
+    return JSON.parse(readFileSync11(path, "utf8"));
   } catch (error) {
     if (error.code === "ENOENT" || error instanceof SyntaxError) return void 0;
     throw error;
@@ -10619,7 +10647,7 @@ __export(usage_exports, {
   stageMarker: () => stageMarker,
   summarize: () => summarize
 });
-import { existsSync as existsSync8, readdirSync as readdirSync2, readFileSync as readFileSync11, statSync as statSync3 } from "node:fs";
+import { existsSync as existsSync9, readdirSync as readdirSync2, readFileSync as readFileSync12, statSync as statSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { join as join9 } from "node:path";
 function parseJsonl(text2) {
@@ -11120,15 +11148,15 @@ function findLogs(repoRoot2, since, env = process.env) {
   const claudeRoot = join9(env.CLAUDE_CONFIG_DIR || join9(homedir3(), ".claude"), "projects");
   const prefix = claudeProjectDir(repoRoot2);
   const candidates = [];
-  if (existsSync8(claudeRoot)) {
+  if (existsSync9(claudeRoot)) {
     for (const name of readdirSync2(claudeRoot)) {
       if (name === prefix || name.startsWith(`${prefix}-`)) walk(join9(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
     }
   }
-  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync11(p, "utf8")), repoRoot2));
+  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync12(p, "utf8")), repoRoot2));
   const codexRoot = join9(env.CODEX_HOME || join9(homedir3(), ".codex"), "sessions");
   const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
-    const first = readFileSync11(p, "utf8").split("\n", 1)[0];
+    const first = readFileSync12(p, "utf8").split("\n", 1)[0];
     try {
       return inRepo(JSON.parse(first)?.payload?.cwd, repoRoot2);
     } catch {
@@ -11184,8 +11212,8 @@ function readStreams(root, run2) {
   const day = 24 * 60 * 60 * 1e3;
   const logs = findLogs(root, run2 ? Date.parse(run2.createdAt) - day : Date.now() - 30 * day);
   return [
-    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync11(p, "utf8"), p)),
-    ...logs.codex.map((p) => parseCodexLog(readFileSync11(p, "utf8"), p))
+    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync12(p, "utf8"), p)),
+    ...logs.codex.map((p) => parseCodexLog(readFileSync12(p, "utf8"), p))
   ];
 }
 function readUsage(root, pr, run2) {
@@ -12161,8 +12189,8 @@ var init_stats = __esm({
 
 // scripts/review/analytics.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync9, mkdirSync as mkdirSync4, realpathSync as realpathSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename as basename2, dirname as dirname4, isAbsolute as isAbsolute3, join as join11, relative, resolve as resolve2 } from "node:path";
+import { existsSync as existsSync10, mkdirSync as mkdirSync4, realpathSync as realpathSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { basename as basename2, dirname as dirname4, isAbsolute as isAbsolute3, join as join11, relative, resolve as resolve3 } from "node:path";
 function pageViews(doc) {
   const runs = doc.runs;
   const sum2 = (t) => t.input + t.cacheWrite + t.cacheRead + t.output;
@@ -12594,16 +12622,16 @@ function defaultReportPath(repository, env = process.env) {
 function realTarget(path) {
   let dir = dirname4(path);
   const rest = [basename2(path)];
-  while (!existsSync9(dir) && dirname4(dir) !== dir) {
+  while (!existsSync10(dir) && dirname4(dir) !== dir) {
     rest.unshift(basename2(dir));
     dir = dirname4(dir);
   }
-  return join11(realpathSync3(dir), ...rest);
+  return join11(realpathSync4(dir), ...rest);
 }
 function trackedTreeProblem(path, root) {
   if (!root) return void 0;
   const target = realTarget(path);
-  const inside = relative(realpathSync3(root), target);
+  const inside = relative(realpathSync4(root), target);
   if (inside.startsWith("..") || isAbsolute3(inside)) return void 0;
   const ignored = spawnSync2("git", ["check-ignore", "--quiet", "--no-index", "--", inside], { cwd: root, stdio: "ignore" });
   if (ignored.status === 0) return void 0;
@@ -12660,11 +12688,11 @@ ${ANALYTICS_USAGE}`);
   } finally {
     db.close();
   }
-  const out = values2.out ? resolve2(String(values2.out)) : defaultReportPath(values2["all-repos"] ? null : doc.repositories[0]);
+  const out = values2.out ? resolve3(String(values2.out)) : defaultReportPath(values2["all-repos"] ? null : doc.repositories[0]);
   const problem = trackedTreeProblem(out, root);
   if (problem) usageError(`reviewkit report: ${problem}`);
   mkdirSync4(dirname4(out), { recursive: true });
-  writeFileSync2(out, analyticsHtml(doc));
+  writeFileSync3(out, analyticsHtml(doc));
   log(`Wrote ${out} (${doc.runs.length} finished review${doc.runs.length === 1 ? "" : "s"})`);
   if (!values2.open) return;
   const opened = (deps.open ?? openFile)(out);
@@ -12766,7 +12794,7 @@ __export(evidence_exports, {
 });
 import { execFileSync as execFileSync6 } from "node:child_process";
 import { createHash as createHash5 } from "node:crypto";
-import { existsSync as existsSync10, readFileSync as readFileSync12, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync11, readFileSync as readFileSync13, statSync as statSync4 } from "node:fs";
 import { isAbsolute as isAbsolute4, join as join12 } from "node:path";
 import { toUSVString as toUSVString2 } from "node:util";
 function text(value2, field, max = MAX_TEXT) {
@@ -12853,7 +12881,7 @@ function repoGit(root) {
 }
 function hashFile(path) {
   try {
-    return statSync4(path).isFile() ? createHash5("sha256").update(readFileSync12(path)).digest("hex") : null;
+    return statSync4(path).isFile() ? createHash5("sha256").update(readFileSync13(path)).digest("hex") : null;
   } catch {
     return null;
   }
@@ -12890,7 +12918,7 @@ function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
     case "command": {
       if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not run commands for evidence`);
       const cwd = input.cwd ?? null;
-      if (cwd !== null && !existsSync10(cwd)) throw new Refused(`cwd ${cwd} does not exist; record where the command ran`);
+      if (cwd !== null && !existsSync11(cwd)) throw new Refused(`cwd ${cwd} does not exist; record where the command ran`);
       const inputs = Object.fromEntries(input.inputs.map((path) => [path, cwd === null ? null : git2.hashFile(join12(cwd, path))]));
       const { kind, command, exitCode, output, environment, supports } = input;
       return { test: true, record: { kind, command, exitCode, output, environment, head: run2.head, cwd, inputs, ...supports ? { supports } : {} } };
@@ -12966,7 +12994,7 @@ function statusOf(run2, item, git2, environment) {
     if (differs.length) return { status: "stale", reason: `the revert check's ${pass} pass ran on files that differ from its pinned revisions: ${differs.join(", ")}` };
   } else if (record.cwd === null) {
     return { status: "unconfirmed", reason: "no execution directory was recorded, so its inputs cannot be checked; run it again before citing it as proof" };
-  } else if (!existsSync10(record.cwd)) {
+  } else if (!existsSync11(record.cwd)) {
     return { status: "unconfirmed", reason: `its execution directory ${record.cwd} is gone, so its inputs cannot be checked; run it again before citing it as proof` };
   } else {
     const changed = Object.entries(record.inputs).filter(([path, hash]) => git2.hashFile(join12(record.cwd, path)) !== hash).map(([path]) => path);
@@ -13037,13 +13065,13 @@ function main9({ positionals, values: values2 }) {
   const by = typeof values2.by === "string" ? values2.by : void 0;
   const add2 = action === "add" && positionals.length === 2 && values2.json && !stage && environment === void 0 && by === void 0;
   const list = action === "list" && positionals.length === 2 && stage !== void 0 && by === void 0;
-  const resolve4 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values2.json;
-  if (!add2 && !list && !resolve4) usageError(`usage: reviewkit ${USAGE}`);
+  const resolve5 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values2.json;
+  if (!add2 && !list && !resolve5) usageError(`usage: reviewkit ${USAGE}`);
   if (stage !== void 0 && !isStage(stage)) usageError(`not a stage: ${stage}`);
   let input;
   if (add2) {
     try {
-      input = parseEvidence(JSON.parse(readFileSync12(0, "utf8")));
+      input = parseEvidence(JSON.parse(readFileSync13(0, "utf8")));
     } catch (error) {
       usageError(`reviewkit evidence: ${error.message}`);
     }
@@ -13054,11 +13082,11 @@ function main9({ positionals, values: values2 }) {
     if (add2) {
       const config = loadConfig(run2.root);
       const report = join12(run2.root, run2.workspace, "revert-check.json");
-      const readRevertCheck = () => existsSync10(report) ? JSON.parse(readFileSync12(report, "utf8")) : void 0;
+      const readRevertCheck = () => existsSync11(report) ? JSON.parse(readFileSync13(report, "utf8")) : void 0;
       console.log(JSON.stringify(addEvidence(db, repo, id, input, git2, (path) => classifyPath(path, config) === "test", readRevertCheck)));
       return;
     }
-    if (resolve4) {
+    if (resolve5) {
       console.log(JSON.stringify(resolveUnchecked(db, repo, id, target, stage, by, git2, environment)));
       return;
     }
@@ -13283,7 +13311,7 @@ __export(report_exports, {
 });
 import { execFileSync as execFileSync7 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync11, readFileSync as readFileSync13, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync12, readFileSync as readFileSync14, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join13 } from "node:path";
 function deepReasons(blockers, gaps, explain = "") {
   const needs = /^## Needs Deep\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(explain)?.[1].split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, "").trim()).filter((line) => line && !/^_?none\.?_?$/i.test(line)) ?? [];
@@ -13294,7 +13322,7 @@ function deepReasons(blockers, gaps, explain = "") {
   ];
 }
 function readProse(ws) {
-  const prose = JSON.parse(readFileSync13(join13(ws, "report-prose.json"), "utf8"));
+  const prose = JSON.parse(readFileSync14(join13(ws, "report-prose.json"), "utf8"));
   if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("report-prose.json must be an object");
   for (const field of ["summary", "header", "notes", "usage", "trivial"]) {
     const text2 = prose[field];
@@ -13425,7 +13453,7 @@ function publish(ws, report, review) {
   const files = [["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
   const suffix = `.${randomUUID3()}.tmp`;
   try {
-    for (const [file, contents] of files) writeFileSync3(join13(ws, file + suffix), contents, { flag: "wx" });
+    for (const [file, contents] of files) writeFileSync4(join13(ws, file + suffix), contents, { flag: "wx" });
     for (const [file] of files) renameSync2(join13(ws, file + suffix), join13(ws, file));
   } finally {
     for (const [file] of files) rmSync3(join13(ws, file + suffix), { force: true });
@@ -13455,10 +13483,10 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
       if (run2.state !== "active") throw new Error(`run ${id} is ${run2.state}`);
       const ws = join13(run2.root, run2.workspace);
       const intentFile = join13(ws, "intent.md");
-      const subject = existsSync11(intentFile) ? pullRequestFromIntent(readFileSync13(intentFile, "utf8")) : void 0;
+      const subject = existsSync12(intentFile) ? pullRequestFromIntent(readFileSync14(intentFile, "utf8")) : void 0;
       const reportFile = join13(ws, "report.md");
-      if (values2.final && existsSync11(reportFile) && !hasStructuredReview(db, run2)) {
-        const report2 = readFileSync13(reportFile, "utf8");
+      if (values2.final && existsSync12(reportFile) && !hasStructuredReview(db, run2)) {
+        const report2 = readFileSync14(reportFile, "utf8");
         const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin });
         if (issues2.length) throw new Error(issues2.join("\n"));
         saveReviewRecord(db, run2.key, { markdown: report2 });
@@ -13476,7 +13504,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
       }
       const findings = findingsOf(db, run2.key);
       const explainFile = join13(ws, "explain.md");
-      const explain = existsSync11(explainFile) ? readFileSync13(explainFile, "utf8") : void 0;
+      const explain = existsSync12(explainFile) ? readFileSync14(explainFile, "utf8") : void 0;
       const removals = removedBehaviourVerdicts(explain ?? "");
       const gaps = removals.filter((r) => isGap(r.verdict));
       for (const finding of findings) {
@@ -13766,7 +13794,7 @@ __export(run_start_exports, {
 });
 import { execFileSync as execFileSync8, spawnSync as spawnSync3 } from "node:child_process";
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { existsSync as existsSync12, mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, readFileSync as readFileSync14, renameSync as renameSync3, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync13, mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, readFileSync as readFileSync15, renameSync as renameSync3, rmSync as rmSync4, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname6, join as join14 } from "node:path";
 function main12({ positionals, values: values2 }) {
   const [pr] = positionals;
@@ -13880,6 +13908,11 @@ function startReview(db, repo, root, pr, options) {
   const excluded = excludePatterns(cfg, options.exclude);
   const settings = loadSettings();
   ensureReviewDirExcluded(root);
+  const prDir = join14(root, ".review", `pr-${pr}`);
+  const owner = workspaceOwner(prDir);
+  if (owner.owner === "foreign") {
+    throw new Error(`${prDir} holds runs recorded in another state database (${owner.path}). Set REVIEWKIT_STATE_DB to that database, or review from another checkout`);
+  }
   pruneRevertWorktrees(log);
   removeClosedPrs(root, Number(pr), log, settings.retention, env, sinceLast);
   const view = JSON.parse(
@@ -13933,7 +13966,7 @@ function startReview(db, repo, root, pr, options) {
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync14(join14(previousDir, file), "utf8");
+      return readFileSync15(join14(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -13981,7 +14014,7 @@ function startReview(db, repo, root, pr, options) {
   const places = routingDiff.split(/^diff --git /m).slice(1).reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0);
   const localFile = (file) => {
     const path = join14(root, file);
-    return existsSync12(path) ? readFileSync14(path, "utf8") : "";
+    return existsSync13(path) ? readFileSync15(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -14107,8 +14140,9 @@ ${issue.body || "_(no body)_"}`
           mkdirSync5(dirname6(outDir), { recursive: true });
           renameSync3(staging, outDir);
           installedDir = outDir;
+          if (owner.owner === "unknown") markWorkspaceOwner(prDir);
           for (const cut of cuts) recordUnchecked(db, run3.key, "plan", cut, "limit");
-          writeFileSync4(join14(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
+          writeFileSync5(join14(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
           recordArtifactHashes(db, run3, hashes);
           saveRunEstimate(db, run3.key, estimate);
           recordArtifacts(db, run3, ["meta.json"]);
@@ -14126,10 +14160,10 @@ ${issue.body || "_(no body)_"}`
     const writeContext = (name, text2, prefix = "") => {
       const capped = capContext(text2, contextLimits[`${name}Chars`]);
       if (capped.omitted) cuts.push(`${name} context: ${capped.omitted} characters omitted by budget.limits.${name}Chars`);
-      writeFileSync4(join14(outDir, `${name}.md`), prefix + capped.text);
+      writeFileSync5(join14(outDir, `${name}.md`), prefix + capped.text);
     };
-    writeFileSync4(join14(outDir, "source.diff"), sourceDiff + "\n");
-    writeFileSync4(join14(outDir, "tests.diff"), testsDiff + "\n");
+    writeFileSync5(join14(outDir, "source.diff"), sourceDiff + "\n");
+    writeFileSync5(join14(outDir, "tests.diff"), testsDiff + "\n");
     const trivialTicked = !scope?.outsidePaths.length && !incremental && depth.level === "standard" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
     const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
@@ -14173,7 +14207,7 @@ ${kept}
       intent.push(`
 > Context cut: ${omitted} characters omitted (limit ${contextLimits.intentChars}). Inspect the pinned source for omitted context.`);
     }
-    writeFileSync4(join14(outDir, "intent.md"), intent.join("\n") + "\n");
+    writeFileSync5(join14(outDir, "intent.md"), intent.join("\n") + "\n");
     const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
     const excludedTests = excludedFiles.filter((f) => f.kind === "test");
     const excludedOthers = excludedFiles.filter((f) => f.kind !== "test");
@@ -14184,7 +14218,7 @@ Left out of source.diff and tests.diff by ${excluded.map((glob) => `\`${glob}\``
       ...excludedOthers.length ? [table(excludedOthers)] : [],
       ...excludedTests.length ? [`- ${excludedTests.length} test file(s) (${changedLines(excludedTests)} lines), not listed: the planner must not read tests.`] : []
     ].join("\n") : "";
-    writeFileSync4(
+    writeFileSync5(
       join14(outDir, "files.md"),
       [
         `# Changed files \u2014 PR #${pr}`,
@@ -14216,9 +14250,9 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
       cfg.signals.map((rule) => rule.title)
     );
     for (const error of rules.errors) console.warn(`warning: review rule ${error}`);
-    writeFileSync4(join14(outDir, "project.md"), rules.notes);
+    writeFileSync5(join14(outDir, "project.md"), rules.notes);
     const orgMisses = localFile(ORG_MISSES_PATH);
-    if (orgMisses.trim()) writeFileSync4(join14(outDir, "org-misses.md"), orgMisses);
+    if (orgMisses.trim()) writeFileSync5(join14(outDir, "org-misses.md"), orgMisses);
     const removed = removedBlocks(parsedSource);
     const callersOf = (name, definedIn) => {
       if (name.length < 4) return [];
@@ -14302,7 +14336,7 @@ ${shown}${more}`;
       for (const [file, contents] of Object.entries(baseline)) {
         if (contents === void 0) continue;
         const path = join14("baseline", file);
-        writeFileSync4(join14(outDir, path), contents);
+        writeFileSync5(join14(outDir, path), contents);
         files.push(path);
       }
     }
@@ -14325,7 +14359,7 @@ ${shown}${more}`;
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
       mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== "none" && preTemplate }
     };
-    writeFileSync4(join14(outDir, "report-prose.json"), "{}\n");
+    writeFileSync5(join14(outDir, "report-prose.json"), "{}\n");
     return { meta, files, cuts };
   }
   const started = startWorkspace();
@@ -14361,6 +14395,7 @@ var init_run_start = __esm({
     init_config();
     init_paths();
     init_cleanup();
+    init_repo();
     init_signals();
     init_depth();
     init_estimate();
@@ -14391,8 +14426,8 @@ __export(headless_exports, {
 });
 import { randomUUID as randomUUID5 } from "node:crypto";
 import { execFileSync as execFileSync9, spawn } from "node:child_process";
-import { accessSync, constants, realpathSync as realpathSync4 } from "node:fs";
-import { delimiter, dirname as dirname7, join as join15, resolve as resolve3 } from "node:path";
+import { accessSync, constants, realpathSync as realpathSync5 } from "node:fs";
+import { delimiter, dirname as dirname7, join as join15, resolve as resolve4 } from "node:path";
 function installed(host) {
   return (process.env.PATH ?? "").split(delimiter).some((dir) => {
     try {
@@ -14416,7 +14451,7 @@ function optionsOf(values2) {
 }
 function launchAgent(run2, host, database, signal) {
   const root = toolRoot();
-  const workspace = realpathSync4(join15(run2.root, run2.workspace));
+  const workspace = realpathSync5(join15(run2.root, run2.workspace));
   const skill = join15(root, "skills", "review", "SKILL.md");
   const prompt = [
     `Run ReviewKit headless Phase A for existing run ${run2.id} of PR #${run2.pr}.`,
@@ -14468,7 +14503,7 @@ function launchAgent(run2, host, database, signal) {
     "--sandbox",
     "workspace-write",
     "--add-dir",
-    realpathSync4(dirname7(database)),
+    realpathSync5(dirname7(database)),
     "-c",
     "sandbox_workspace_write.network_access=false",
     "-c",
@@ -14588,7 +14623,7 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
 }
 async function inRepository(work) {
   const root = repoRoot();
-  const database = resolve3(dbPath());
+  const database = resolve4(dbPath());
   const { db, repo } = openRepoDb(root);
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -14672,11 +14707,11 @@ var init_headless = __esm({
 });
 
 // scripts/review/stage-spec.ts
-import { existsSync as existsSync13, readFileSync as readFileSync15 } from "node:fs";
+import { existsSync as existsSync14, readFileSync as readFileSync16 } from "node:fs";
 import { join as join16 } from "node:path";
 function emptyLeadSection(path, heading, optional = false, explicitNone = false) {
-  if (!existsSync13(path)) return false;
-  const lines = readFileSync15(path, "utf8").split(/\r?\n/);
+  if (!existsSync14(path)) return false;
+  const lines = readFileSync16(path, "utf8").split(/\r?\n/);
   const label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
   const matches = lines.flatMap((line, index2) => {
     const value2 = label(line);
@@ -14756,7 +14791,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     previousWorkspace: baseline ?? (previous ? join16(previous.root, previous.workspace) : null),
     ...findingsKnown ? { baselineFindings: earlierFindings } : {},
     output: {
-      rules: readFileSync15(join16(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
+      rules: readFileSync16(join16(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
       files: [...OUTPUT[stage] ? [OUTPUT[stage]] : [], ...stage === "report" ? ["review.json", "report-prose.json"] : [], ...stage === "nearby" ? ["issues/*.md (only proven leads)"] : [], ...stage === "handoff" ? ["checklist.md (only when accepted)"] : []],
       reply: background ? "One line: artifact path and finding counts. Do not paste the file." : "Follow the stage skill, including any reviewer hand-off."
     },
@@ -14786,11 +14821,11 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
   };
 }
 function specContext(db, run2) {
-  const meta = JSON.parse(readFileSync15(join16(run2.root, run2.workspace, "meta.json"), "utf8"));
+  const meta = JSON.parse(readFileSync16(join16(run2.root, run2.workspace, "meta.json"), "utf8"));
   if (meta.run !== run2.id || meta.head !== run2.head || meta.base !== run2.base) throw new Refused("run workspace metadata does not match its recorded run/base/head");
   if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Refused("run metadata has no valid diffBytes");
   const intentPath = join16(run2.root, run2.workspace, "intent.md");
-  const trivialCandidate = meta.trivialTicked === true && existsSync13(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync15(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
+  const trivialCandidate = meta.trivialTicked === true && existsSync14(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync16(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
   return { meta, trivialCandidate, settings: loadSettings(), stages: stagesOf(db, run2.key) };
 }
 function noNearbyLeadsFor(run2, stage, stages) {
@@ -14819,7 +14854,7 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     run2.incremental ? baselineFindings(db, run2) : void 0,
     ledger2
   );
-  if (!existsSync13(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
+  if (!existsSync14(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
   return result;
 }
 function spec({ positionals, values: values2 }) {
@@ -14912,7 +14947,7 @@ __export(stage_exports, {
   status: () => status
 });
 import { randomUUID as randomUUID6 } from "node:crypto";
-import { existsSync as existsSync14, readFileSync as readFileSync16, statSync as statSync5 } from "node:fs";
+import { existsSync as existsSync15, readFileSync as readFileSync17, statSync as statSync5 } from "node:fs";
 import { join as join17 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function refuse(why) {
@@ -14979,10 +15014,10 @@ function completeStage(db, run2, root, stage, { model, session, attempt } = {}) 
   checkStep(db, run2.key, "done", stage, { session, attempt });
   const ws = join17(run2.root, run2.workspace);
   const file = OUTPUT[stage];
-  if (file && (!existsSync14(join17(ws, file)) || statSync5(join17(ws, file)).size === 0)) {
+  if (file && (!existsSync15(join17(ws, file)) || statSync5(join17(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
   }
-  if (stage === "explain" && !hasParaphrase(readFileSync16(join17(ws, file), "utf8"))) {
+  if (stage === "explain" && !hasParaphrase(readFileSync17(join17(ws, file), "utf8"))) {
     throw new Refused(`explain.md has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`);
   }
   const files = [...file && stage !== "report" ? [file] : [], ...stage === "finish" ? Object.values(OUTPUT).filter((f) => f !== "report.md") : []];
@@ -15002,7 +15037,7 @@ function completeStage(db, run2, root, stage, { model, session, attempt } = {}) 
       if (!hasStructuredReview(db, current)) {
         recordArtifacts(db, current, ["report.md"]);
         if (stage === "finish") {
-          saveReviewRecord(db, current.key, { markdown: readFileSync16(join17(ws, "report.md"), "utf8") });
+          saveReviewRecord(db, current.key, { markdown: readFileSync17(join17(ws, "report.md"), "utf8") });
           recordLifecycle(db, current);
         }
         return;
@@ -15012,8 +15047,8 @@ function completeStage(db, run2, root, stage, { model, session, attempt } = {}) 
         if (problems.length) throw new Refused(problems.join("\n"));
         if (stage === "finish") {
           const saved = reviewRecordOf(db, current.key);
-          const review = JSON.parse(readFileSync16(join17(ws, "review.json"), "utf8"));
-          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync16(join17(ws, "report.md"), "utf8")) {
+          const review = JSON.parse(readFileSync17(join17(ws, "review.json"), "utf8"));
+          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync17(join17(ws, "report.md"), "utf8")) {
             throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
           }
           recordLifecycle(db, current);
@@ -15866,7 +15901,7 @@ __export(revert_check_exports, {
   main: () => main16
 });
 import { execFileSync as execFileSync10, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync15, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync17, readlinkSync as readlinkSync2, realpathSync as realpathSync5, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync16, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync18, readlinkSync as readlinkSync2, realpathSync as realpathSync6, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join18 } from "node:path";
 function main16({ positionals, values: values2 }) {
@@ -15898,12 +15933,12 @@ function main16({ positionals, values: values2 }) {
     }
     outDir = join18(run2.root, run2.workspace);
     const metaPath = join18(outDir, "meta.json");
-    if (!existsSync15(metaPath)) {
+    if (!existsSync16(metaPath)) {
       console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run2.pr}`);
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync17(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync18(metaPath, "utf8")));
   } else {
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
@@ -15968,8 +16003,8 @@ function main16({ positionals, values: values2 }) {
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why = sourcePaths.length === 0 ? "the PR changes no source files" : notChecked.length ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join("; ")}${notChecked.length > 3 ? "; \u2026" : ""})` : "the PR changes no test files the review can run";
     const report2 = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] };
-    writeFileSync5(join18(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync5(join18(outDir, "revert-check.md"), `# Revert check
+    writeFileSync6(join18(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync6(join18(outDir, "revert-check.md"), `# Revert check
 
 Not applicable: ${why}.
 ` + notRunSection());
@@ -15988,7 +16023,7 @@ Not applicable: ${why}.
     return lines;
   }
   const wt = join18(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
-  if (existsSync15(wt)) {
+  if (existsSync16(wt)) {
     spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root });
     rmSync5(wt, { recursive: true, force: true });
   }
@@ -16004,8 +16039,8 @@ Not applicable: ${why}.
       throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
     }
     const envFile = join18(root, ".env");
-    if (existsSync15(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync17(envFile, "utf8"))?.[1];
+    if (existsSync16(envFile)) {
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync18(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
@@ -16071,7 +16106,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
   }
   function runGroup(g, label) {
     const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` });
-    for (const [path, text2] of Object.entries(inv.setup)) writeFileSync5(path, text2);
+    for (const [path, text2] of Object.entries(inv.setup)) writeFileSync6(path, text2);
     rmSync5(inv.report, { force: true });
     const what = g.config ?? (g.runner === "command" ? g.command : `${RUNNER_LABEL[g.runner]} defaults`);
     console.log(`\u2192 ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`);
@@ -16081,10 +16116,10 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
     const output = `${ran.stderr ?? ""}
 ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let results;
-    if (existsSync15(inv.report)) {
+    if (existsSync16(inv.report)) {
       try {
-        results = parseReport(inv.format, readFileSync17(inv.report, "utf8"), {
-          roots: [.../* @__PURE__ */ new Set([wt, realpathSync5(wt)])],
+        results = parseReport(inv.format, readFileSync18(inv.report, "utf8"), {
+          roots: [.../* @__PURE__ */ new Set([wt, realpathSync6(wt)])],
           cwd: inv.cwd,
           files: g.files,
           source: (f) => readAtHead(f)
@@ -16206,7 +16241,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     cases: rows,
     passes
   };
-  writeFileSync5(join18(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync6(join18(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
@@ -16218,7 +16253,7 @@ ${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join("\n")}
   }
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
   > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
-  writeFileSync5(
+  writeFileSync6(
     join18(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
@@ -16276,7 +16311,7 @@ __export(purge_exports, {
   main: () => main17
 });
 import { execFileSync as execFileSync11, spawnSync as spawnSync5 } from "node:child_process";
-import { existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync18, realpathSync as realpathSync6, rmSync as rmSync6 } from "node:fs";
+import { existsSync as existsSync17, readdirSync as readdirSync3, readFileSync as readFileSync19, realpathSync as realpathSync7, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join19 } from "node:path";
 function main17({ values: values2 }) {
@@ -16287,19 +16322,19 @@ function main17({ values: values2 }) {
   const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
   const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
   const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf("/") + 1)));
-  const commonDir = realpathSync6(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"], root));
-  const tempEntries = (existsSync16(tmpdir3()) ? readdirSync3(tmpdir3()).filter(isOurs).map((n) => join19(tmpdir3(), n)) : []).filter((p) => {
+  const commonDir = realpathSync7(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"], root));
+  const tempEntries = (existsSync17(tmpdir3()) ? readdirSync3(tmpdir3()).filter(isOurs).map((n) => join19(tmpdir3(), n)) : []).filter((p) => {
     const owner = worktreeOwner(p);
     return owner === void 0 ? olderThan(p, 60 * 60 * 1e3) : owner === commonDir;
   });
-  const workspaces = worktrees.map((wt) => join19(wt, ".review")).filter(existsSync16);
+  const workspaces = worktrees.map((wt) => join19(wt, ".review")).filter(existsSync17);
   const folders = workspaces.flatMap(
     (ws) => readdirSync3(ws).flatMap((d) => {
       const runs2 = join19(ws, d, "runs");
-      return [d, ...existsSync16(runs2) ? readdirSync3(runs2).map((r) => join19(d, "runs", r)) : []].map((f) => ({ ws, f }));
+      return [d, ...existsSync17(runs2) ? readdirSync3(runs2).map((r) => join19(d, "runs", r)) : []].map((f) => ({ ws, f }));
     })
   );
-  const appPids = folders.map(({ ws, f }) => join19(ws, f, "app.pids")).filter(existsSync16);
+  const appPids = folders.map(({ ws, f }) => join19(ws, f, "app.pids")).filter(existsSync17);
   const { db, repo } = openRepoDb(root);
   const runs = purgeable(db, repo, history);
   const records = [
@@ -16307,9 +16342,9 @@ function main17({ values: values2 }) {
     ...runs.finished ? [`${runs.finished} finished run${runs.finished === 1 ? "" : "s"}, with usage and findings`] : []
   ];
   const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
-  const unfiled = folders.filter(({ ws, f }) => existsSync16(join19(ws, f, "issues"))).flatMap(({ ws, f }) => {
+  const unfiled = folders.filter(({ ws, f }) => existsSync17(join19(ws, f, "issues"))).flatMap(({ ws, f }) => {
     const dir = join19(ws, f, "issues");
-    const drafts = Object.fromEntries(readdirSync3(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync18(join19(dir, n), "utf8")]));
+    const drafts = Object.fromEntries(readdirSync3(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync19(join19(dir, n), "utf8")]));
     return unfiledDrafts(drafts).map((n) => `${f}/issues/${n}`);
   });
   const plan = [
@@ -16376,7 +16411,7 @@ __export(check_config_exports, {
   validateShape: () => validateShape
 });
 import { execFileSync as execFileSync12 } from "node:child_process";
-import { existsSync as existsSync17, readFileSync as readFileSync19 } from "node:fs";
+import { existsSync as existsSync18, readFileSync as readFileSync20 } from "node:fs";
 import { join as join20 } from "node:path";
 function validateShape(raw) {
   const errors = [];
@@ -16500,11 +16535,11 @@ function main18({ positionals, values: values2 }) {
   const root = execFileSync12("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   ensureReviewDirExcluded(root);
   const file = typeof values2.config === "string" ? values2.config : join20(root, CONFIG_PATH);
-  const report = { configFile: existsSync17(file) ? file : null, errors: [], warnings: [], kinds: {} };
+  const report = { configFile: existsSync18(file) ? file : null, errors: [], warnings: [], kinds: {} };
   let raw = null;
   if (report.configFile) {
     try {
-      raw = JSON.parse(readFileSync19(file, "utf8"));
+      raw = JSON.parse(readFileSync20(file, "utf8"));
       report.errors = validateShape(raw);
     } catch (e) {
       report.errors = [`not valid JSON: ${e.message}`];
@@ -16517,8 +16552,8 @@ function main18({ positionals, values: values2 }) {
   }
   const notes = typeof values2.notes === "string" ? values2.notes : join20(root, PROJECT_NOTES_PATH);
   const org = join20(root, ORG_RULES_PATH);
-  const projectNotes = existsSync17(notes) ? readFileSync19(notes, "utf8") : "";
-  const orgRules = existsSync17(org) ? readFileSync19(org, "utf8") : "";
+  const projectNotes = existsSync18(notes) ? readFileSync20(notes, "utf8") : "";
+  const orgRules = existsSync18(org) ? readFileSync20(org, "utf8") : "";
   if (!report.errors.length) {
     const titles = raw?.signals?.map(({ title }) => title) ?? [];
     report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) => `${error.startsWith("org:") ? org : notes}: ${error}`));
@@ -16907,13 +16942,13 @@ var init_trace_check = __esm({
 });
 
 // scripts/review/cli.ts
-import { existsSync as existsSync18 } from "node:fs";
+import { existsSync as existsSync19 } from "node:fs";
 import { dirname as dirname8, join as join21 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 function toolRoot(from = dirname8(fileURLToPath(import.meta.url))) {
   for (let dir = from; ; dir = dirname8(dir)) {
-    if (existsSync18(join21(dir, "skills"))) return dir;
+    if (existsSync19(join21(dir, "skills"))) return dir;
     if (dirname8(dir) === dir) return from;
   }
 }
