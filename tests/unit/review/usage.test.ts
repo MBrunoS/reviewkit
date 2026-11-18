@@ -13,6 +13,7 @@ import {
   parseClaudeLog,
   parseCodexLog,
   stageMarker,
+  claimedStage,
   summarize,
   type LogStream,
 } from '../../../scripts/review/usage'
@@ -233,6 +234,30 @@ describe('summarize', () => {
       ...resume('7-2', 'run 7-2: resumed', 80),
     ], 7, start.timestamp, { id: '7-1', mode: 'interactive' })
     expect(inputByStage(summary!.rows)).toEqual({ setup: 10, explain: 21 })
+  })
+
+  it('splits stages where work or submit claimed one, read from its output', () => {
+    const start = reply('reviewkit run start 7', { in: 10 })
+    const logs = parseClaudeLog(jsonl([
+      start,
+      reply('reviewkit work 7-1 --host claude', { in: 20 }),
+      reply('reviewkit submit 7-1 plan --attempt a --host claude', { in: 30 }),
+      reply('reviewkit submit 7-1 audit --attempt b --no-claim', { in: 40 }),
+      reply('reviewkit work 7-1 --host claude --stage nearby', { in: 50 }),
+    ]), 'main.jsonl')
+    const results = [
+      '{"run":"7-1","began":"plan","status":"claimed"}',
+      '{"run":"7-1","submitted":"plan","began":"audit","status":"claimed"}',
+      '{"run":"7-1","submitted":"audit","status":"ready","ready":["nearby"],"running":[]}',
+      'reviewkit work refused: nearby needs explain, audit, execute done or skipped first',
+    ]
+    const calls = logs[0].events.filter((event) => event.kind === 'call' && /reviewkit (?:work|submit)/.test(event.text))
+    calls.forEach((call, i) => { if (call.kind === 'call') call.result = results[i] })
+    const summary = summarize(logs, 7, start.timestamp, { id: '7-1', mode: 'interactive' })
+    expect(inputByStage(summary!.rows)).toEqual({ setup: 10, plan: 20, audit: 120 })
+    expect(claimedStage('"$cli" submit 7-1 plan --attempt a', 7, results[1])).toEqual({ run: '7-1', stage: 'audit' })
+    expect(claimedStage('reviewkit work 70-1 --host claude', 7, results[0])).toBeUndefined()
+    expect(claimedStage('reviewkit work 7-1 --host claude', undefined, results[2])).toBeUndefined()
   })
 
   it('attributes each call to its stage, from the prompt that started the review', () => {

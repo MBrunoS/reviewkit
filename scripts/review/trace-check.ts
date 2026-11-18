@@ -14,7 +14,7 @@
  *     output before that subagent's log ends.
  *   - noPolling: the coordinator never sleeps, watches, or repeats the same call
  *     three times in a row.
- *   - workerLifecycle: a subagent never runs `reviewkit stage begin|done|fail`.
+ *   - workerLifecycle: a subagent never runs `reviewkit stage begin|done|fail`, `work` or `submit`.
  *
  * Paths come from tool arguments and a best-effort reading of shell commands
  * (no expansion: a path built from a variable isn't seen).
@@ -26,7 +26,7 @@ import { loadConfig, type ReviewConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { OUTPUT } from './runs'
-import { CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
+import { claimedStage, CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
 import type { Run } from './state'
 
 export interface ToolCall {
@@ -278,6 +278,13 @@ export function readTrace(streams: LogStream[], pr: number, root?: string, run?:
 
 const STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z]+)`)
 const STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z]+)`)
+/** The coarse lifecycle: `work` claims a stage and `submit` completes one. */
+const WORK_STEP = new RegExp(String.raw`${CLI}\s+(work|submit)\s+\d+-\d+(?:\s+([a-z]+))?`)
+const PLAN_SUBMITTED = new RegExp(String.raw`${CLI}\s+submit\s+\d+-\d+\s+plan\b`)
+
+/** The stage a coordinator call obtained a spec for: `stage spec R <stage>`, or the stage `work` or `submit` claimed. */
+const specFor = (c: ToolCall): string | undefined =>
+  c.worker ? undefined : STAGE_SPEC.exec(c.command ?? '')?.[1] ?? claimedStage(c.command ?? '', undefined, c.result)?.stage
 const violation = (rule: Rule, c: ToolCall, detail: string): Violation => ({ rule, ts: c.ts, log: c.log, detail })
 
 /** A path that is a test, or the PR's tests: `tests.diff` anywhere, else a repository-relative path the config classifies as a test. */
@@ -287,7 +294,9 @@ export const testPath = (cfg?: ReviewConfig) => (path: string) =>
 /** Nothing reads `tests.diff` or a test file before `plan.md` is written (or, failing that, before plan is marked done). */
 export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
   const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename(p) === 'plan.md') ||
-    (!c.worker && STAGE_STEP.exec(c.command ?? '')?.slice(1, 3).join(' ') === 'done plan'))
+    (!c.worker && STAGE_STEP.exec(c.command ?? '')?.slice(1, 3).join(' ') === 'done plan') ||
+    // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
+    (!c.worker && PLAN_SUBMITTED.test(c.command ?? '') && /"submitted":\s*"plan"/.test(c.result ?? '')))
   const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned)
   return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation('blind-plan', c, `read ${p} before plan.md was written`)))
 }
@@ -297,7 +306,7 @@ const SUBAGENT_STAGES = ['explain', 'nearby'] as const
 /** The stages whose stage spec, as the coordinator received it, said to run them in a subagent. The spec applies the settings. */
 export function subagentPlan(trace: Trace): (typeof SUBAGENT_STAGES)[number][] {
   return SUBAGENT_STAGES.filter((stage) => trace.calls.some((c) =>
-    !c.worker && STAGE_SPEC.exec(c.command ?? '')?.[1] === stage && /"mode":\s*"subagent"/.test(c.result ?? '')))
+    specFor(c) === stage && /"mode":\s*"subagent"/.test(c.result ?? '')))
 }
 
 /**
@@ -312,7 +321,7 @@ export function subagentStages(trace: Trace): Violation[] {
     const file = OUTPUT[stage]!
     const skill = `skills/review-${stage}/SKILL.md`
     const does = (c: ToolCall) => c.reads.some((p) => p.endsWith(skill)) || c.writes.some((p) => basename(p) === file)
-    const spec = trace.calls.find((c) => !c.worker && STAGE_SPEC.exec(c.command ?? '')?.[1] === stage)!
+    const spec = trace.calls.find((c) => specFor(c) === stage)!
     const workers = new Set(trace.calls.filter((c) => c.worker && does(c)).map((c) => c.log))
     if (!workers.size) out.push(violation('subagents', spec, `${stage}'s spec said subagent, but no subagent ran it`))
     for (const c of trace.calls) if (!c.worker && does(c)) out.push(violation('subagents', c, `the coordinator did ${stage}'s work itself`))
@@ -349,11 +358,14 @@ export function noPolling(trace: Trace): Violation[] {
   return out
 }
 
-/** A subagent never runs `reviewkit stage begin|done|fail`: the coordinator owns the lifecycle. */
+/** A subagent never runs `reviewkit stage begin|done|fail`, `work` or `submit`: the coordinator owns the lifecycle. */
 export function workerLifecycle(trace: Trace): Violation[] {
   return trace.calls.flatMap((c) => {
-    const step = c.worker ? STAGE_STEP.exec(c.command ?? '') : null
-    return step ? [violation('worker-lifecycle', c, `a subagent ran stage ${step[1]} ${step[2]}`)] : []
+    if (!c.worker) return []
+    const step = STAGE_STEP.exec(c.command ?? '')
+    if (step) return [violation('worker-lifecycle', c, `a subagent ran stage ${step[1]} ${step[2]}`)]
+    const work = WORK_STEP.exec(c.command ?? '')
+    return work ? [violation('worker-lifecycle', c, `a subagent ran ${work[1]}${work[2] ? ` ${work[2]}` : ''}`)] : []
   })
 }
 

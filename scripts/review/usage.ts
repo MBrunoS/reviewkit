@@ -27,7 +27,8 @@
  * at a `reviewkit run start M` for another PR.
  *
  * **Stages are approximate.** `reviewkit stage begin N-<seq> <stage>` calls
- * (`reviewkit stage N <stage>` in older logs) delimit the stages.
+ * (`reviewkit stage N <stage>` in older logs), and `reviewkit work|submit N-<seq>`
+ * calls whose output names the stage they began, delimit the stages.
  * Older logs fall back to skill reads and check-report/cleanup calls.
  * Work before the first marker is "setup" in the main session; in other
  * sessions it goes to the first stage they open.
@@ -289,9 +290,22 @@ const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, 
 // to its path (`$cli`, `"${p}"`, as stage specs tell agents to bind it).
 export const CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`
 
-/** A stage's start: `reviewkit stage begin N-<seq> <stage>`, or `reviewkit stage N <stage>` in older logs. */
-function explicitStage(text: string, pr: number): Stage | undefined {
-  return new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`]|$)`).exec(text)?.[1] as Stage | undefined
+/**
+ * A stage's start: `reviewkit stage begin N-<seq> <stage>`, or `reviewkit stage N <stage>` in older logs,
+ * or a `reviewkit work|submit N-<seq>` call whose output says which stage it claimed (`"began":"<stage>"`).
+ */
+function explicitStage(text: string, pr: number, result?: string): Stage | undefined {
+  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`]|$)`).exec(text)?.[1] as Stage | undefined
+  return begun ?? claimedStage(text, pr, result)?.stage
+}
+
+const STAGE_NAMES = 'plan|explain|audit|execute|nearby|report|handoff|finish'
+
+/** The run and stage a `reviewkit work` or `submit` call claimed (of PR `pr`, or any), read from its output. */
+export function claimedStage(text: string, pr: number | undefined, result?: string): { run: string; stage: Stage } | undefined {
+  const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? '\\d+'}-\\d+)(?!\\d)`).exec(text)
+  const began = result && new RegExp(`"began":\\s*"(${STAGE_NAMES})"`).exec(result)
+  return call && began ? { run: call[1], stage: began[1] as Stage } : undefined
 }
 
 /** Which stage a tool call moves the review to, if any. */
@@ -392,6 +406,8 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
       if (resumed) return resumed[1] === record.id && !!e.result?.includes(`run ${record.id}: resumed`)
       const explicit = finishRun.exec(e.text)
       if (explicit) return (explicit[1] ?? explicit[2]) === record.id && !e.result?.includes('reviewkit stage refused:')
+      const claimed = claimedStage(e.text, pr, e.result)
+      if (claimed?.stage === 'finish') return claimed.run === record.id
     }
     return allowLegacy && (!newerStart || e.ts < newerStart) && joinsLegacy(e)
   }
@@ -403,7 +419,7 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
     let turn: LogEvent[] = []
     const addAnchors = () => {
       const allowLegacy = !run || (!hasHeadlessLaunch && !turn.some((event) => event.kind === 'call' &&
-        (isContext.test(event.text, event) || finishRun.test(event.text) || resumeRun.test(event.text))))
+        (isContext.test(event.text, event) || finishRun.test(event.text) || claimedStage(event.text, pr, event.result)?.stage === 'finish' || resumeRun.test(event.text))))
       for (const event of turn) {
         if (event.ts < start) continue
         if (isLaunch(event) ||
@@ -494,11 +510,11 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
     // Runs that only mark nearby or report predate explicit stage tracking.
     const explicitTracking = events.some((event) => {
       if (event.kind !== 'call') return false
-      const marker = explicitStage(event.text, pr)
+      const marker = explicitStage(event.text, pr, event.result)
       return marker !== undefined && marker !== 'nearby' && marker !== 'report'
     })
     const move = (event: Extract<LogEvent, { kind: 'call' }>) => {
-      const explicit = explicitStage(event.text, pr)
+      const explicit = explicitStage(event.text, pr, event.result)
       if (explicit && event.result?.includes('reviewkit stage refused:')) return
       const next = explicitTracking ? explicit : stageMarker(event.text, pr)
       // The inline nearby stage may start after audit or execute.

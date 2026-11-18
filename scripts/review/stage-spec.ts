@@ -1,16 +1,16 @@
 /** One host-neutral stage contract. The CLI owns routing; plugins only dispatch it. */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { usageError, type Args } from './args'
+import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './cli'
 import { inlineExplanation } from './depth'
 import { openRun } from './run-context'
 import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
-import { BLIND_STAGES } from './evidence'
+import { BLIND_STAGES, type listEvidence } from './evidence'
 import { effectiveStages, loadSettings, verificationModels, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
-import { getRun, stagesOf, type Run } from './state'
+import { getRun, Refused, stagesOf, type Db, type Run } from './state'
 
 const SKILLS: Record<Stage, string> = {
   plan: 'review-plan', explain: 'review-explain', audit: 'review-audit', execute: 'review-execute',
@@ -61,11 +61,16 @@ function emptyLeadSection(path: string, heading: string, optional = false): bool
   return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, '$1')))
 }
 
-export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings) {
+/** Whether a stage runs in a background subagent rather than inline. */
+function routesInBackground(run: Run, stage: Stage, settings: UserSettings, diffBytes: number, trivialCandidate: boolean, noNearbyLeads: boolean): boolean {
+  return !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run.level as 'quick' | 'standard' | 'deep', diffBytes) && (stage === 'explain' || stage === 'nearby')
+}
+
+export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger) {
   const findingsKnown = run.incremental && earlierFindings && !EARLY_STAGES.includes(stage)
   if (!['quick', 'standard', 'deep'].includes(run.level)) throw new Error(`invalid review level: ${run.level}`)
   const workspace = join(run.root, run.workspace)
-  const background = !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run.level as 'quick' | 'standard' | 'deep', diffBytes) && (stage === 'explain' || stage === 'nearby')
+  const background = routesInBackground(run, stage, settings, diffBytes, trivialCandidate, noNearbyLeads)
   const role = stage === 'nearby' ? 'nearby' : run.level === 'deep' ? 'explainDeep' : 'explain'
   // Settled at run start; older runs fall back to the current settings.
   const allLimits = run.config?.budget?.limits ?? settings.budget.limits
@@ -90,6 +95,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     } : {}),
     budget: { limits, tokens, enforcement: ENFORCEMENT },
     evidence: {
+      ...(ledger ? { current: ledger } : {}),
       list: `${cliQuoted} evidence list ${run.id} --stage ${stage} --json`,
       add: `${cliQuoted} evidence add ${run.id} --json`,
       resolve: `${cliQuoted} evidence resolve ${run.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`,
@@ -112,7 +118,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       ...(run.mode === 'headless' && stage !== 'finish' ? ['For headless Phase A, use the supplied PATH as-is. If the installation path contains shell glob characters, use reviewkit on PATH as <cli>.'] : []),
       'The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.',
       ...(Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${LIMIT_WORDS[key as keyof InvestigationLimits]}`).join('; ')}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : []),
-      `Evidence ledger: run evidence.list before reading. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
+      `Evidence ledger: ${ledger ? 'evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more' : 'run evidence.list before reading'}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
       ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : []),
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
       ...(run.mode === 'headless' && stage !== 'finish' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check.'] : []),
@@ -126,34 +132,74 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
   }
 }
 
+/** The evidence ledger `work` attaches to a claim: exactly what `evidence list --json` returns, so the stage need not list it again. */
+export type Ledger = ReturnType<typeof listEvidence>
+
+/** What every stage spec of a run reads: its checked metadata, settings and stages. Read once per call. */
+export interface SpecContext {
+  meta: { run: string; head: string; base: string; diffBytes: number; trivialTicked?: boolean; intentBoundary?: string; baseline?: string }
+  trivialCandidate: boolean
+  settings: UserSettings
+  stages: ReturnType<typeof stagesOf>
+}
+
+/** Read and check the run's workspace metadata. Throws `Refused` when it doesn't match the run. Changes nothing. */
+export function specContext(db: Db, run: Run): SpecContext {
+  const meta = JSON.parse(readFileSync(join(run.root, run.workspace, 'meta.json'), 'utf8')) as SpecContext['meta']
+  if (meta.run !== run.id || meta.head !== run.head || meta.base !== run.base) throw new Refused('run workspace metadata does not match its recorded run/base/head')
+  if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Refused('run metadata has no valid diffBytes')
+  const intentPath = join(run.root, run.workspace, 'intent.md')
+  const trivialCandidate = meta.trivialTicked === true && existsSync(intentPath) && (meta.intentBoundary !== undefined || !readFileSync(intentPath, 'utf8').includes('Marked trivial, but touches runtime code'))
+  return { meta, trivialCandidate, settings: loadSettings(), stages: stagesOf(db, run.key) }
+}
+
+/** The CLI found nothing for nearby to investigate: the plan, explanation and probes name no lead. */
+function noNearbyLeadsFor(run: Run, stage: Stage, stages: SpecContext['stages']): boolean {
+  const workspace = join(run.root, run.workspace)
+  return stage === 'nearby'
+    && emptyLeadSection(join(workspace, 'plan.md'), 'Noticed nearby (not this PR)')
+    && emptyLeadSection(join(workspace, 'explain.md'), 'Nearby leads')
+    && (stages.some((row) => row.stage === 'execute' && row.state === 'skipped')
+      || emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true))
+}
+
+/** Whether `stage`'s spec would say `subagent`, without building the spec. */
+export function runsInSubagent(run: Run, stage: Stage, ctx: SpecContext): boolean {
+  return routesInBackground(run, stage, ctx.settings, ctx.meta.diffBytes, ctx.trivialCandidate, noNearbyLeadsFor(run, stage, ctx.stages))
+}
+
+/**
+ * The stage spec for a run as `stage spec` and `work` return it. Throws
+ * `Refused` when the stage can't begin (or, with `running`, isn't running) or
+ * the workspace doesn't match the run. Changes nothing.
+ */
+export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Host,
+  { ledger, ctx = specContext(db, run), running = false }: { ledger?: Ledger; ctx?: SpecContext; running?: boolean } = {}) {
+  // A running stage gets its spec again only when its claim is delivered again or adopted.
+  const why = refusal(run.state, ctx.stages, running ? 'done' : 'begin', name)
+  if (why) throw new Refused(why)
+  const previous = run.previous ? getRun(db, repo, run.previous) : undefined
+  const baseline = run.incremental && ctx.meta.baseline === 'baseline' ? join(run.root, run.workspace, 'baseline') : undefined
+  const result = stageSpec(run, name, host, ctx.settings, toolRoot(), ctx.meta.diffBytes, ctx.trivialCandidate, previous, noNearbyLeadsFor(run, name, ctx.stages), baseline,
+    run.incremental ? baselineFindings(db, run) : undefined, ledger)
+  if (!existsSync(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`)
+  return result
+}
+
 export function spec({ positionals, values }: Args): void {
   const [id, name] = positionals
   if (positionals.length !== 2 || !isStage(name)) usageError('usage: reviewkit stage spec <run> <stage> [--json] --host claude|codex')
   if (values.reason) usageError('--reason is only for stage skip')
-  const host = values.host
-  if (host !== 'claude' && host !== 'codex') usageError('--host is required and must be claude or codex')
+  const host = hostArg(values.host)
   const { db, repo, run } = openRun(id)
   try {
-    const stages = stagesOf(db, run.key)
-    const why = refusal(run.state, stages, 'begin', name)
-    if (why) throw new Error(`reviewkit stage spec refused: ${why}`)
-    const metaPath = join(run.root, run.workspace, 'meta.json')
-    const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as { run: string; head: string; base: string; diffBytes: number; trivialTicked?: boolean; intentBoundary?: string; baseline?: string }
-    if (meta.run !== id || meta.head !== run.head || meta.base !== run.base) throw new Error('run workspace metadata does not match its recorded run/base/head')
-    if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Error('run metadata has no valid diffBytes')
-    const intentPath = join(run.root, run.workspace, 'intent.md')
-    const trivialCandidate = meta.trivialTicked === true && existsSync(intentPath) && (meta.intentBoundary !== undefined || !readFileSync(intentPath, 'utf8').includes('Marked trivial, but touches runtime code'))
-    const previous = run.previous ? getRun(db, repo, run.previous) : undefined
-    const workspace = join(run.root, run.workspace)
-    const noNearbyLeads = name === 'nearby'
-      && emptyLeadSection(join(workspace, 'plan.md'), 'Noticed nearby (not this PR)')
-      && emptyLeadSection(join(workspace, 'explain.md'), 'Nearby leads')
-      && (stages.some((row) => row.stage === 'execute' && row.state === 'skipped')
-        || emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true))
-    const baseline = run.incremental && meta.baseline === 'baseline' ? join(workspace, 'baseline') : undefined
-    const result = stageSpec(run, name, host, loadSettings(), toolRoot(), meta.diffBytes, trivialCandidate, previous, noNearbyLeads, baseline,
-      run.incremental ? baselineFindings(db, run) : undefined)
-    if (!existsSync(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`)
+    let result: ReturnType<typeof buildSpec>
+    try {
+      result = buildSpec(db, repo, run, name, host)
+    } catch (error) {
+      if (error instanceof Refused) throw new Error(`reviewkit stage spec refused: ${error.message}`)
+      throw error
+    }
     console.log(values.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})\n${result.skillPath}\nworkspace: ${result.workspace}`)
   } finally { db.close() }
 }

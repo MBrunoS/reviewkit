@@ -76,6 +76,13 @@ var init_package = __esm({
 });
 
 // scripts/review/args.ts
+function hostArg(value2) {
+  if (value2 !== "claude" && value2 !== "codex") usageError("--host is required and must be claude or codex");
+  return value2;
+}
+function sessionArg(values2) {
+  return typeof values2.session === "string" ? values2.session : process.env.REVIEWKIT_SESSION;
+}
 function usageError(message) {
   console.error(message);
   process.exit(2);
@@ -8421,7 +8428,7 @@ function parseFinding(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new Error("expected one finding object");
   }
-  const { category, risk, path, startLine, endLine, quote: quote2, rule, evidence, ...extra2 } = input;
+  const { category, risk, path, startLine, endLine, quote: quote3, rule, evidence, ...extra2 } = input;
   if (Object.keys(extra2).length) throw new Error(`unknown finding field: ${Object.keys(extra2)[0]}`);
   if (!CATEGORIES.includes(category)) throw new Error(`category must be one of ${CATEGORIES.join(", ")}`);
   if (!RISKS.includes(risk)) throw new Error("risk must be H, M or L");
@@ -8431,14 +8438,14 @@ function parseFinding(input) {
   if (typeof startLine !== "number" || typeof endLine !== "number" || !Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
     throw new Error("line range must be positive integers with startLine <= endLine");
   }
-  if (typeof quote2 !== "string" || !quote2.trim() || typeof rule !== "string" || !rule.trim() || typeof evidence !== "string" || !evidence.trim()) {
+  if (typeof quote3 !== "string" || !quote3.trim() || typeof rule !== "string" || !rule.trim() || typeof evidence !== "string" || !evidence.trim()) {
     throw new Error("quote, rule and evidence must be non-empty strings");
   }
   if (rule === SCOPE_RULE) throw new Error(`${SCOPE_RULE} is recorded automatically from the run's expected paths`);
-  for (const [field, text2] of Object.entries({ path, quote: quote2, rule, evidence })) {
+  for (const [field, text2] of Object.entries({ path, quote: quote3, rule, evidence })) {
     if (text2 !== toUSVString(text2)) throw new Error(`${field} must contain well-formed Unicode`);
   }
-  return { category, risk, path, startLine, endLine, quote: quote2, rule, evidence };
+  return { category, risk, path, startLine, endLine, quote: quote3, rule, evidence };
 }
 function findingsOf(db, run2) {
   return db.prepare(
@@ -9083,7 +9090,7 @@ var init_repo = __esm({
 });
 
 // scripts/review/state.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 import { existsSync as existsSync6, mkdirSync as mkdirSync3, readFileSync as readFileSync7, readlinkSync } from "node:fs";
 import { dirname as dirname2, join as join7 } from "node:path";
@@ -9219,6 +9226,11 @@ function openDb(path) {
         `);
         if (version < RUN_SETUP_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_pid INTEGER");
         if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_scope TEXT");
+        if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE stages ADD COLUMN attempt TEXT;
+          ALTER TABLE stages ADD COLUMN claimed_by TEXT;
+          ALTER TABLE stages ADD COLUMN attempt_bound INTEGER NOT NULL DEFAULT 0;
+        `);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -9294,7 +9306,7 @@ function runsOf(db, repo, pr) {
   return db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC").all(repo, pr).map(toRun);
 }
 function stagesOf(db, run2) {
-  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model FROM stages WHERE run = ?").all(run2);
+  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound FROM stages WHERE run = ?").all(run2);
   return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage);
     return {
@@ -9303,7 +9315,10 @@ function stagesOf(db, run2) {
       reason: r?.reason ?? null,
       startedAt: r?.started_at ?? null,
       endedAt: r?.ended_at ?? null,
-      model: r?.model ?? null
+      model: r?.model ?? null,
+      attempt: r?.attempt ?? null,
+      claimedBy: r?.claimed_by ?? null,
+      attemptBound: r?.attempt_bound === 1
     };
   });
 }
@@ -9578,40 +9593,75 @@ function resumeRun(db, key, session, recover) {
     return runByKey(db, key);
   });
 }
-function stageStep(db, key, action, stage, reason, { beforeDone, model, session } = {}) {
+function checkStep(db, key, action, stage, { session, attempt } = {}) {
+  const run2 = runByKey(db, key);
+  if (!run2) throw new Refused("the run was removed while this step ran. `reviewkit status <pr>` lists a PR's runs");
+  if (run2.state === "active") {
+    assertCoordinator(run2, session);
+    if (run2.headlessLeaseUntil !== void 0 && stage === "finish") throw new Refused("wait for the headless launcher to validate Phase A");
+  }
+  if (run2.state === "abandoned" && run2.disposition) throw new Refused(`this run was ${run2.disposition}`);
+  const stages = stagesOf(db, key);
+  const why = refusal(run2.state, stages, action, stage);
+  if (why) throw new Refused(why);
+  const current = stages.find((s) => s.stage === stage);
+  if (attempt === void 0 && (action === "done" || action === "fail") && current.attemptBound) {
+    throw new Refused(`${stage} was claimed with work as attempt ${current.attempt}; pass --attempt to ${action === "done" ? "submit" : "fail"} it, so a stale worker can't settle a later attempt`);
+  }
+  if (attempt !== void 0 && (action === "done" || action === "fail") && current.attempt !== attempt) {
+    throw new Refused(current.attempt === null ? `${stage} is running without a recorded attempt (begun before attempts were recorded); once its worker has stopped, take it over with \`work ${run2.id} --host <host> --stage ${stage} --adopt\`` : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`);
+  }
+  return { run: run2, stages };
+}
+function stageStep(db, key, action, stage, reason, { beforeDone, model, session, attempt, claimedBy, bound } = {}) {
   return transaction(db, () => {
-    const run2 = runByKey(db, key);
-    if (!run2) throw new Refused("the run was removed while this step ran. `reviewkit status <pr>` lists a PR's runs");
-    if (run2.state === "active") {
-      assertCoordinator(run2, session);
-      if (run2.headlessLeaseUntil !== void 0 && stage === "finish") throw new Refused("wait for the headless launcher to validate Phase A");
-    }
-    if (run2.state === "abandoned" && run2.disposition) throw new Refused(`this run was ${run2.disposition}`);
-    const stages = stagesOf(db, key);
-    const why = refusal(run2.state, stages, action, stage);
-    if (why) throw new Refused(why);
-    if (action === "skip" && stages.find((s) => s.stage === stage)?.state === "skipped") return run2;
+    const { run: run2, stages } = checkStep(db, key, action, stage, { session, attempt });
+    if (action === "skip" && stages.find((s) => s.stage === stage).state === "skipped") return run2;
     if (action === "done") beforeDone?.(run2);
     const state = AFTER[action];
     const at = now();
+    const begin = action === "begin";
     db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
-         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model`
+         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model,
+         attempt = CASE WHEN ? THEN excluded.attempt ELSE attempt END,
+         claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END,
+         attempt_bound = CASE WHEN ? THEN excluded.attempt_bound ELSE attempt_bound END`
     ).run(
       key,
       stage,
       state,
       reason ?? (action === "fail" ? "Stage failed" : null),
-      action === "begin" ? at : null,
-      action === "begin" ? null : at,
-      action === "done" ? model ?? null : null
+      begin ? at : null,
+      begin ? null : at,
+      action === "done" ? model ?? null : null,
+      begin ? attempt ?? randomUUID2() : null,
+      begin ? claimedBy ?? null : null,
+      begin && bound ? 1 : 0,
+      begin ? 1 : 0,
+      begin ? 1 : 0,
+      begin ? 1 : 0
     );
     if (action === "done" && stage === "finish") {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key);
     }
     if (action === "done" && stage === "report" && run2.mode === "interactive") completeReview(db, run2);
     return runByKey(db, key);
+  });
+}
+function checkAdopt(db, key, stage, session) {
+  try {
+    return checkStep(db, key, "done", stage, { session }).run;
+  } catch (error) {
+    throw new Refused(error.message.replace(/\. Run `reviewkit stage begin` first$/, "; only a running stage can be adopted"));
+  }
+}
+function adoptStage(db, key, stage, session, attempt) {
+  return transaction(db, () => {
+    const run2 = checkAdopt(db, key, stage, session);
+    db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?").run(attempt, key, stage);
+    return run2;
   });
 }
 function recordArtifacts(db, run2, files) {
@@ -9745,14 +9795,14 @@ function retentionCandidates(db, repo, open, policy, except) {
   }).map(toRun);
 }
 function prCleanupInProgress(db, repo, pr) {
-  const claim = db.prepare("SELECT pid FROM pr_cleanup WHERE repo = ? AND pr = ?").get(repo, pr);
-  if (!claim) return false;
+  const claim2 = db.prepare("SELECT pid FROM pr_cleanup WHERE repo = ? AND pr = ?").get(repo, pr);
+  if (!claim2) return false;
   try {
-    process.kill(claim.pid, 0);
+    process.kill(claim2.pid, 0);
     return true;
   } catch (error) {
     if (error.code !== "ESRCH") throw error;
-    releasePrCleanup(db, repo, pr, claim.pid);
+    releasePrCleanup(db, repo, pr, claim2.pid);
     return false;
   }
 }
@@ -9796,7 +9846,7 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -9893,7 +9943,8 @@ CREATE TABLE run_sequences (
     RUN_OWNERSHIP_SCHEMA_VERSION = 16;
     RUN_SETUP_SCHEMA_VERSION = 17;
     SETUP_SCOPE_SCHEMA_VERSION = 18;
-    SCHEMA_VERSION = SETUP_SCOPE_SCHEMA_VERSION;
+    STAGE_ATTEMPTS_SCHEMA_VERSION = 19;
+    SCHEMA_VERSION = STAGE_ATTEMPTS_SCHEMA_VERSION;
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
@@ -10430,6 +10481,7 @@ var usage_exports = {};
 __export(usage_exports, {
   CLI: () => CLI,
   STAGES: () => STAGES2,
+  claimedStage: () => claimedStage,
   claudeLogCwd: () => claudeLogCwd,
   claudeProjectDir: () => claudeProjectDir,
   collectUsage: () => collectUsage,
@@ -10590,8 +10642,14 @@ function codexCallText(raw) {
   if (Array.isArray(args?.command) && args.command.every((a) => typeof a === "string")) return args.command.join(" ");
   return typeof raw === "string" ? raw : JSON.stringify(raw);
 }
-function explicitStage(text2, pr) {
-  return new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`]|$)`).exec(text2)?.[1];
+function explicitStage(text2, pr, result) {
+  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`]|$)`).exec(text2)?.[1];
+  return begun ?? claimedStage(text2, pr, result)?.stage;
+}
+function claimedStage(text2, pr, result) {
+  const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? "\\d+"}-\\d+)(?!\\d)`).exec(text2);
+  const began = result && new RegExp(`"began":\\s*"(${STAGE_NAMES})"`).exec(result);
+  return call && began ? { run: call[1], stage: began[1] } : void 0;
 }
 function stageMarker(text2, pr) {
   const explicit = explicitStage(text2, pr);
@@ -10648,6 +10706,8 @@ function reviewSlices(streams, pr, startedBy, run2) {
       if (resumed) return resumed[1] === record.id && !!e.result?.includes(`run ${record.id}: resumed`);
       const explicit = finishRun.exec(e.text);
       if (explicit) return (explicit[1] ?? explicit[2]) === record.id && !e.result?.includes("reviewkit stage refused:");
+      const claimed2 = claimedStage(e.text, pr, e.result);
+      if (claimed2?.stage === "finish") return claimed2.run === record.id;
     }
     return allowLegacy && (!newerStart || e.ts < newerStart) && joinsLegacy(e);
   };
@@ -10656,7 +10716,7 @@ function reviewSlices(streams, pr, startedBy, run2) {
     const hasHeadlessLaunch = events.some((event) => headlessRun(event) !== void 0);
     let turn = [];
     const addAnchors = () => {
-      const allowLegacy = !run2 || !hasHeadlessLaunch && !turn.some((event) => event.kind === "call" && (isContext.test(event.text, event) || finishRun.test(event.text) || resumeRun2.test(event.text)));
+      const allowLegacy = !run2 || !hasHeadlessLaunch && !turn.some((event) => event.kind === "call" && (isContext.test(event.text, event) || finishRun.test(event.text) || claimedStage(event.text, pr, event.result)?.stage === "finish" || resumeRun2.test(event.text)));
       for (const event of turn) {
         if (event.ts < start) continue;
         if (isLaunch(event) || (run2 ? joinsRecordedRun(run2, event, allowLegacy) : joinsLegacy(event))) anchors.add(event);
@@ -10691,9 +10751,9 @@ function reviewSlices(streams, pr, startedBy, run2) {
       }
     }
     let to = s.events.length;
-    const closed = s.events.findIndex((e, i) => i >= anchor && e.kind === "call" && closesPr.test(e.text));
-    if (closed >= 0) {
-      const next2 = s.events.findIndex((e, i) => i > closed && e.kind === "prompt");
+    const closed2 = s.events.findIndex((e, i) => i >= anchor && e.kind === "call" && closesPr.test(e.text));
+    if (closed2 >= 0) {
+      const next2 = s.events.findIndex((e, i) => i > closed2 && e.kind === "prompt");
       if (next2 >= 0) to = next2;
     }
     const other = s.events.findIndex((e, i) => {
@@ -10730,18 +10790,18 @@ function summarize(streams, pr, startedBy, run2) {
     r.calls++;
     add(r.tokens, e.tokens);
   };
-  for (const { stream: s, events, main: main19 } of review.slices) {
-    let stage = main19 ? "setup" : null;
+  for (const { stream: s, events, main: main20 } of review.slices) {
+    let stage = main20 ? "setup" : null;
     let rank = stage === null ? -1 : RANK[stage];
     const before = [];
     let used = false;
     const explicitTracking = events.some((event) => {
       if (event.kind !== "call") return false;
-      const marker = explicitStage(event.text, pr);
+      const marker = explicitStage(event.text, pr, event.result);
       return marker !== void 0 && marker !== "nearby" && marker !== "report";
     });
     const move = (event) => {
-      const explicit = explicitStage(event.text, pr);
+      const explicit = explicitStage(event.text, pr, event.result);
       if (explicit && event.result?.includes("reviewkit stage refused:")) return;
       const next2 = explicitTracking ? explicit : stageMarker(event.text, pr);
       const lateNearby = explicit === "nearby" && rank < RANK.report;
@@ -11019,7 +11079,7 @@ function main6({ positionals, values: values2 }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
-var STAGES2, zero2, add, inputOf, num, RANK, CLI, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, versus, claudeProjectDir, inRepo;
+var STAGES2, zero2, add, inputOf, num, RANK, CLI, STAGE_NAMES, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, pct, versus, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -11043,6 +11103,7 @@ var init_usage = __esm({
     num = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
     CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
+    STAGE_NAMES = "plan|explain|audit|execute|nearby|report|handoff|finish";
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
     contextCall = (pr) => new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
@@ -12531,6 +12592,7 @@ __export(evidence_exports, {
   UNCHECKED_REASONS: () => UNCHECKED_REASONS,
   USAGE: () => USAGE,
   addEvidence: () => addEvidence,
+  describe: () => describe2,
   evidenceOf: () => evidenceOf,
   hashFile: () => hashFile,
   listEvidence: () => listEvidence,
@@ -13059,7 +13121,7 @@ __export(report_exports, {
   requireHumanConfirmation: () => requireHumanConfirmation
 });
 import { execFileSync as execFileSync7 } from "node:child_process";
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { existsSync as existsSync11, readFileSync as readFileSync13, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join13 } from "node:path";
 function readProse(ws) {
@@ -13085,7 +13147,7 @@ function requireHumanConfirmation(ws, prose = readProse(ws)) {
 function checkCitations(root, head, findings) {
   const files = /* @__PURE__ */ new Map();
   const citations = /* @__PURE__ */ new Map();
-  for (const { findingId, path, startLine, endLine, quote: quote2 } of findings) {
+  for (const { findingId, path, startLine, endLine, quote: quote3 } of findings) {
     const location2 = `${path}:${startLine}-${endLine}`;
     if (!files.has(path)) {
       try {
@@ -13097,7 +13159,7 @@ function checkCitations(root, head, findings) {
     }
     const lines = files.get(path);
     const code = lines.slice(startLine - 1, endLine).join("\n");
-    if (endLine > lines.length || !excerpt(code).includes(excerpt(quote2))) {
+    if (endLine > lines.length || !excerpt(code).includes(excerpt(quote3))) {
       throw new Error(`${location2}: quote does not occur in the cited range at ${head}`);
     }
     citations.set(findingId, code);
@@ -13192,7 +13254,7 @@ function renderRecord(record) {
 }
 function publish(ws, report, review) {
   const files = [["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
-  const suffix = `.${randomUUID2()}.tmp`;
+  const suffix = `.${randomUUID3()}.tmp`;
   try {
     for (const [file, contents] of files) writeFileSync3(join13(ws, file + suffix), contents, { flag: "wx" });
     for (const [file] of files) renameSync2(join13(ws, file + suffix), join13(ws, file));
@@ -13520,7 +13582,7 @@ __export(run_start_exports, {
   wait: () => wait
 });
 import { execFileSync as execFileSync8, spawnSync as spawnSync3 } from "node:child_process";
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 import { existsSync as existsSync12, mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, readFileSync as readFileSync14, renameSync as renameSync3, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname6, join as join14 } from "node:path";
 function main12({ positionals, values: values2 }) {
@@ -13656,7 +13718,7 @@ function startReview(db, repo, root, pr, options) {
     options.beforeNewRun?.();
   }
   const headRef = `refs/review/pr-${pr}`;
-  const fetchRef = `refs/review/incoming/${randomUUID3()}`;
+  const fetchRef = `refs/review/incoming/${randomUUID4()}`;
   let head;
   try {
     sh("git", [
@@ -13755,7 +13817,7 @@ function startReview(db, repo, root, pr, options) {
     }
   };
   const linked = view.closingIssuesReferences;
-  const intentBoundary = randomUUID3();
+  const intentBoundary = randomUUID4();
   const scrubBoundary = (text2) => text2.replace(new RegExp(intentBoundary, "gi"), "[redacted]");
   const linkedBodies = [];
   const issues = linked.flatMap(({ url }) => {
@@ -13820,7 +13882,7 @@ ${issue.body || "_(no body)_"}`
     level: depth.level,
     incremental,
     mode: headless ? "headless" : "interactive",
-    coordinatorSession: headless ? randomUUID3() : options.session,
+    coordinatorSession: headless ? randomUUID4() : options.session,
     waitingFor: !headless && options.session && estimate.confirm ? "confirmation" : void 0,
     previous: previous?.id ?? null,
     scope: scope ?? null,
@@ -14142,7 +14204,7 @@ __export(headless_exports, {
   main: () => main13,
   watch: () => watch
 });
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { execFileSync as execFileSync9, spawn } from "node:child_process";
 import { accessSync, constants, realpathSync as realpathSync4 } from "node:fs";
 import { delimiter, dirname as dirname7, join as join15, resolve as resolve3 } from "node:path";
@@ -14179,7 +14241,7 @@ function launchAgent(run2, host, database, signal) {
   ].join("\n");
   const cli = join15(root, "bin", "reviewkit");
   const quotedCli = '"' + cli.replace(/["\\$`]/g, "\\$&") + '"';
-  const commands = ["next", "stage", "report", "finding", "evidence", "check-review", "check-report", "status"];
+  const commands = ["work", "submit", "next", "stage", "report", "finding", "evidence", "check-review", "check-report", "status"];
   const cliForms = ["reviewkit", '"reviewkit"'];
   if (!/[*?]/.test(cli)) cliForms.push(quotedCli);
   if (/^[\w./-]+$/.test(cli)) cliForms.push(cli);
@@ -14266,7 +14328,7 @@ function launchAgent(run2, host, database, signal) {
 }
 async function reviewHead(db, repo, root, database, pr, options, signal, selection) {
   if (selection.resume) requireHost(options.host);
-  const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID4()) } : startReview(db, repo, root, pr, {
+  const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID5()) } : startReview(db, repo, root, pr, {
     ...options,
     headless: true,
     expectedHead: selection.expectedHead,
@@ -14443,11 +14505,14 @@ function emptyLeadSection(path, heading, optional = false) {
   }
   return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, "$1")));
 }
-function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings) {
+function routesInBackground(run2, stage, settings, diffBytes, trivialCandidate, noNearbyLeads) {
+  return !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
+}
+function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings, ledger2) {
   const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!["quick", "standard", "deep"].includes(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
   const workspace = join16(run2.root, run2.workspace);
-  const background = !noNearbyLeads && !trivialCandidate && settings.subagents && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
+  const background = routesInBackground(run2, stage, settings, diffBytes, trivialCandidate, noNearbyLeads);
   const role = stage === "nearby" ? "nearby" : run2.level === "deep" ? "explainDeep" : "explain";
   const allLimits = run2.config?.budget?.limits ?? settings.budget.limits;
   const limits = Object.fromEntries((STAGE_LIMITS[stage] ?? []).map((key) => [key, allLimits[key]]));
@@ -14480,6 +14545,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     } : {},
     budget: { limits, tokens: tokens2, enforcement: ENFORCEMENT },
     evidence: {
+      ...ledger2 ? { current: ledger2 } : {},
       list: `${cliQuoted} evidence list ${run2.id} --stage ${stage} --json`,
       add: `${cliQuoted} evidence add ${run2.id} --json`,
       resolve: `${cliQuoted} evidence resolve ${run2.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`
@@ -14502,7 +14568,7 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
       ...run2.mode === "headless" && stage !== "finish" ? ["For headless Phase A, use the supplied PATH as-is. If the installation path contains shell glob characters, use reviewkit on PATH as <cli>."] : [],
       "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${LIMIT_WORDS[key]}`).join("; ")}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : [],
-      `Evidence ledger: run evidence.list before reading. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
+      `Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
       ...blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...run2.mode === "headless" && stage !== "finish" ? ["Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check."] : [],
@@ -14515,41 +14581,57 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
     ]
   };
 }
+function specContext(db, run2) {
+  const meta = JSON.parse(readFileSync15(join16(run2.root, run2.workspace, "meta.json"), "utf8"));
+  if (meta.run !== run2.id || meta.head !== run2.head || meta.base !== run2.base) throw new Refused("run workspace metadata does not match its recorded run/base/head");
+  if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Refused("run metadata has no valid diffBytes");
+  const intentPath = join16(run2.root, run2.workspace, "intent.md");
+  const trivialCandidate = meta.trivialTicked === true && existsSync13(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync15(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
+  return { meta, trivialCandidate, settings: loadSettings(), stages: stagesOf(db, run2.key) };
+}
+function noNearbyLeadsFor(run2, stage, stages) {
+  const workspace = join16(run2.root, run2.workspace);
+  return stage === "nearby" && emptyLeadSection(join16(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join16(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join16(workspace, "execute.md"), "Nearby leads", true));
+}
+function runsInSubagent(run2, stage, ctx) {
+  return routesInBackground(run2, stage, ctx.settings, ctx.meta.diffBytes, ctx.trivialCandidate, noNearbyLeadsFor(run2, stage, ctx.stages));
+}
+function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specContext(db, run2), running = false } = {}) {
+  const why = refusal(run2.state, ctx.stages, running ? "done" : "begin", name);
+  if (why) throw new Refused(why);
+  const previous = run2.previous ? getRun(db, repo, run2.previous) : void 0;
+  const baseline = run2.incremental && ctx.meta.baseline === "baseline" ? join16(run2.root, run2.workspace, "baseline") : void 0;
+  const result = stageSpec(
+    run2,
+    name,
+    host,
+    ctx.settings,
+    toolRoot(),
+    ctx.meta.diffBytes,
+    ctx.trivialCandidate,
+    previous,
+    noNearbyLeadsFor(run2, name, ctx.stages),
+    baseline,
+    run2.incremental ? baselineFindings(db, run2) : void 0,
+    ledger2
+  );
+  if (!existsSync13(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
+  return result;
+}
 function spec({ positionals, values: values2 }) {
   const [id, name] = positionals;
   if (positionals.length !== 2 || !isStage(name)) usageError("usage: reviewkit stage spec <run> <stage> [--json] --host claude|codex");
   if (values2.reason) usageError("--reason is only for stage skip");
-  const host = values2.host;
-  if (host !== "claude" && host !== "codex") usageError("--host is required and must be claude or codex");
+  const host = hostArg(values2.host);
   const { db, repo, run: run2 } = openRun(id);
   try {
-    const stages = stagesOf(db, run2.key);
-    const why = refusal(run2.state, stages, "begin", name);
-    if (why) throw new Error(`reviewkit stage spec refused: ${why}`);
-    const metaPath = join16(run2.root, run2.workspace, "meta.json");
-    const meta = JSON.parse(readFileSync15(metaPath, "utf8"));
-    if (meta.run !== id || meta.head !== run2.head || meta.base !== run2.base) throw new Error("run workspace metadata does not match its recorded run/base/head");
-    if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Error("run metadata has no valid diffBytes");
-    const intentPath = join16(run2.root, run2.workspace, "intent.md");
-    const trivialCandidate = meta.trivialTicked === true && existsSync13(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync15(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
-    const previous = run2.previous ? getRun(db, repo, run2.previous) : void 0;
-    const workspace = join16(run2.root, run2.workspace);
-    const noNearbyLeads = name === "nearby" && emptyLeadSection(join16(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join16(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join16(workspace, "execute.md"), "Nearby leads", true));
-    const baseline = run2.incremental && meta.baseline === "baseline" ? join16(workspace, "baseline") : void 0;
-    const result = stageSpec(
-      run2,
-      name,
-      host,
-      loadSettings(),
-      toolRoot(),
-      meta.diffBytes,
-      trivialCandidate,
-      previous,
-      noNearbyLeads,
-      baseline,
-      run2.incremental ? baselineFindings(db, run2) : void 0
-    );
-    if (!existsSync13(result.skillPath)) throw new Error(`stage skill is missing: ${result.skillPath}`);
+    let result;
+    try {
+      result = buildSpec(db, repo, run2, name, host);
+    } catch (error) {
+      if (error instanceof Refused) throw new Error(`reviewkit stage spec refused: ${error.message}`);
+      throw error;
+    }
     console.log(values2.json ? JSON.stringify(result, null, 2) : `${result.stage}: ${result.execution.mode} (${result.execution.model})
 ${result.skillPath}
 workspace: ${result.workspace}`);
@@ -14611,11 +14693,15 @@ var init_stage_spec = __esm({
 // scripts/review/stage.ts
 var stage_exports = {};
 __export(stage_exports, {
+  completeStage: () => completeStage,
+  guardFinish: () => guardFinish,
   listRuns: () => listRuns,
   main: () => main14,
   next: () => next,
+  runDetails: () => runDetails,
   status: () => status
 });
+import { randomUUID as randomUUID6 } from "node:crypto";
 import { existsSync as existsSync14, readFileSync as readFileSync16, statSync as statSync5 } from "node:fs";
 import { join as join17 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
@@ -14625,7 +14711,7 @@ function refuse(why) {
 }
 function main14({ positionals, values: values2 }) {
   const [action, id, ...names] = positionals;
-  const model = values2.model;
+  const model = typeof values2.model === "string" ? values2.model.trim() : values2.model;
   if (model !== void 0 && (action !== "done" || !knownModel(model))) {
     usageError("--model requires a known model ID and is only for stage done");
   }
@@ -14633,77 +14719,97 @@ function main14({ positionals, values: values2 }) {
     if (values2.session !== void 0) usageError("--session is for stage lifecycle commands");
     return spec({ positionals: positionals.slice(1), values: values2 });
   }
-  const session = typeof values2.session === "string" ? values2.session : process.env.REVIEWKIT_SESSION;
+  const session = sessionArg(values2);
   if (values2.json || values2.host) usageError("--json and --host are only for stage spec");
   const reason = typeof values2.reason === "string" ? values2.reason.trim() : void 0;
-  const usage = "usage: reviewkit stage begin|fail <run> <stage>, stage done <run> <stage> [--model <id>], or stage skip <run> <stage>\u2026 --reason <why>";
+  const usage = "usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>], stage done <run> <stage> [--model <id>] [--attempt <id>], or stage skip <run> <stage>\u2026 --reason <why>";
   if (!ACTIONS.includes(action) || !id || !names.length) usageError(usage);
   if (action !== "skip" && names.length !== 1) usageError(usage);
   if (action === "skip" && !reason) usageError(`reviewkit stage skip needs --reason: the report's "Skipped:" line gives it`);
   const bad = names.find((n) => !isStage(n));
   if (bad !== void 0) usageError(`not a stage: ${bad}. The stages: plan, explain, audit, execute, nearby, report, handoff, finish`);
   const stages = names;
+  const attempt = typeof values2.attempt === "string" ? values2.attempt : void 0;
+  if (attempt !== void 0 && action !== "done" && action !== "fail") usageError("--attempt is only for stage done and stage fail");
   const { db, run: run2, root } = openRun(id);
-  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === id && stages.includes("finish")) {
-    refuse("headless Phase A stops after report; finish belongs to the human reviewer");
-  }
-  const ws = join17(run2.root, run2.workspace);
-  if (run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && action === "begin" && stages.includes("finish")) {
+  if (stages.includes("finish")) {
     try {
-      requireHumanConfirmation(ws);
+      guardFinish(run2, action);
     } catch (error) {
       refuse(error.message);
     }
   }
-  if (action === "done") {
-    const file = OUTPUT[stages[0]];
-    if (file && (!existsSync14(join17(ws, file)) || statSync5(join17(ws, file)).size === 0)) {
-      refuse(`${stages[0]} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
-    }
-  }
   let after = run2;
-  for (const stage of stages) {
-    try {
-      after = stageStep(db, run2.key, action, stage, reason, {
-        model: model?.trim(),
-        session,
-        beforeDone(current) {
-          if (stage !== "report" && stage !== "finish") return;
-          if (!hasStructuredReview(db, current)) {
-            recordArtifacts(db, current, ["report.md"]);
-            if (stage === "finish") {
-              saveReviewRecord(db, current.key, { markdown: readFileSync16(join17(ws, "report.md"), "utf8") });
-              recordLifecycle(db, current);
-            }
-            return;
-          }
-          try {
-            const problems = checkRunReview(db, current, stage === "finish");
-            if (problems.length) throw new Refused(problems.join("\n"));
-            if (stage === "finish") {
-              const saved = reviewRecordOf(db, current.key);
-              const review = JSON.parse(readFileSync16(join17(ws, "review.json"), "utf8"));
-              if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync16(join17(ws, "report.md"), "utf8")) {
-                throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
-              }
-              recordLifecycle(db, current);
-            }
-          } catch (error) {
-            throw new Refused(error.message);
-          }
-        }
-      });
-    } catch (error) {
-      if (error instanceof Refused) refuse(error.message);
-      throw error;
-    }
+  const begun = action === "begin" ? randomUUID6() : void 0;
+  try {
+    if (action === "done") after = completeStage(db, run2, root, stages[0], { model, session, attempt });
+    else for (const stage of stages) after = stageStep(db, run2.key, action, stage, reason, { session, attempt: begun ?? attempt });
+  } catch (error) {
+    if (error instanceof Refused) refuse(error.message);
+    throw error;
   }
-  if (action === "done" && OUTPUT[stages[0]] && stages[0] !== "report") recordArtifacts(db, run2, [OUTPUT[stages[0]]]);
-  if (action === "done" && stages[0] === "finish") recordArtifacts(db, run2, Object.values(OUTPUT).filter((file) => file !== "report.md"));
   const next2 = nextStages(after.state, stagesOf(db, run2.key));
   const then = after.state === "finished" ? "run finished" : next2.done ? "every stage settled" : `next: ${next2.ready.join(", ") || "wait for " + next2.running.join(", ")}`;
-  const what = action === "begin" ? `${stages[0]} stage` : `${stages.join(", ")} ${AFTER_WORD[action]}`;
+  const what = action === "begin" ? `${stages[0]} stage, attempt ${begun}` : `${stages.join(", ")} ${AFTER_WORD[action]}`;
   console.log(`PR #${run2.pr}: ${what} (run ${id}; ${then})`);
+}
+function guardFinish(run2, action) {
+  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run2.id) {
+    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
+  }
+  if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
+    try {
+      requireHumanConfirmation(join17(run2.root, run2.workspace));
+    } catch (error) {
+      throw new Refused(error.message);
+    }
+  }
+}
+function completeStage(db, run2, root, stage, { model, session, attempt } = {}) {
+  checkStep(db, run2.key, "done", stage, { session, attempt });
+  const ws = join17(run2.root, run2.workspace);
+  const file = OUTPUT[stage];
+  if (file && (!existsSync14(join17(ws, file)) || statSync5(join17(ws, file)).size === 0)) {
+    throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
+  }
+  const files = [...file && stage !== "report" ? [file] : [], ...stage === "finish" ? Object.values(OUTPUT).filter((f) => f !== "report.md") : []];
+  let hashes;
+  try {
+    hashes = hashArtifacts(ws, files);
+  } catch (error) {
+    throw new Refused(`could not read ${stage}'s output to record it: ${error.message}`);
+  }
+  return stageStep(db, run2.key, "done", stage, void 0, {
+    model,
+    session,
+    attempt,
+    beforeDone(current) {
+      recordArtifactHashes(db, current, hashes);
+      if (stage !== "report" && stage !== "finish") return;
+      if (!hasStructuredReview(db, current)) {
+        recordArtifacts(db, current, ["report.md"]);
+        if (stage === "finish") {
+          saveReviewRecord(db, current.key, { markdown: readFileSync16(join17(ws, "report.md"), "utf8") });
+          recordLifecycle(db, current);
+        }
+        return;
+      }
+      try {
+        const problems = checkRunReview(db, current, stage === "finish");
+        if (problems.length) throw new Refused(problems.join("\n"));
+        if (stage === "finish") {
+          const saved = reviewRecordOf(db, current.key);
+          const review = JSON.parse(readFileSync16(join17(ws, "review.json"), "utf8"));
+          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync16(join17(ws, "report.md"), "utf8")) {
+            throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
+          }
+          recordLifecycle(db, current);
+        }
+      } catch (error) {
+        throw new Refused(error.message);
+      }
+    }
+  });
 }
 function next({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit next <run> [--json]");
@@ -14836,6 +14942,272 @@ var init_stage = __esm({
     init_verification();
     ACTIONS = ["begin", "done", "fail", "skip"];
     AFTER_WORD = { begin: "begun", done: "done", fail: "failed", skip: "skipped" };
+  }
+});
+
+// scripts/review/work.ts
+var work_exports = {};
+__export(work_exports, {
+  claim: () => claim,
+  main: () => main15,
+  standing: () => standing,
+  submit: () => submit
+});
+import { randomUUID as randomUUID7 } from "node:crypto";
+function standing(run2, stages) {
+  const next2 = nextStages(run2.state, stages);
+  const row = (stage) => stages.find((s) => s.stage === stage);
+  const held = next2.ready.flatMap((stage) => stage === "finish" ? [{ stage, reason: "finish waits for the reviewer: claim it by name when closeout can begin" }] : row(stage).state === "failed" ? [{ stage, reason: `failed: ${row(stage).reason ?? "no reason recorded"}. Claim it by name once the blocker is resolved` }] : []);
+  const claimable = next2.ready.filter((stage) => !held.some((h) => h.stage === stage));
+  const status2 = run2.state !== "active" ? run2.state : next2.done ? "done" : claimable.length ? "available" : next2.running.length ? "running" : held.length ? "held" : "done";
+  return { status: status2, ready: next2.ready, running: next2.running, claimable, held };
+}
+function closed(db, run2, session) {
+  const details = runDetails(db, run2, stagesOf(db, run2.key));
+  const base = { run: run2.id, ready: [], running: [] };
+  if (details.state === "preparing") {
+    return { ...base, status: "preparing", message: `run ${run2.id} is still being set up by run start; work on it once run start has printed it` };
+  }
+  if (details.state !== "active") {
+    return {
+      ...base,
+      status: details.state,
+      ...details.disposition ? { disposition: details.disposition } : {},
+      ...details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {},
+      ...details.dispositionAt ? { dispositionAt: details.dispositionAt } : {},
+      ...details.replacedBy ? { replacedBy: details.replacedBy } : {},
+      message: details.state === "finished" ? `run ${run2.id} is finished` : `run ${run2.id} is ${details.state}; resume it before continuing`
+    };
+  }
+  try {
+    assertCoordinator(run2, session);
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    return run2.waitingFor && run2.coordinatorSession && run2.coordinatorSession === session ? { ...base, status: "waiting", waitingFor: run2.waitingFor, message: error.message } : { ...base, status: "blocked", message: error.message };
+  }
+  return void 0;
+}
+function prepare(db, repo, run2, stage, host, running = false, ctx = specContext(db, run2)) {
+  const ledger2 = listEvidence(db, repo, run2, stage, repoGit(run2.root));
+  return buildSpec(db, repo, run2, stage, host, { ledger: { items: ledger2.items, withheld: ledger2.withheld }, ctx, running });
+}
+function claimed(db, run2, stage, attempt, host, spec2, extra2 = {}) {
+  const current = getRun(db, run2.repo, run2.id) ?? run2;
+  const { ready, running, held } = standing(current, stagesOf(db, run2.key));
+  return {
+    run: run2.id,
+    began: stage,
+    attempt,
+    status: "claimed",
+    ...extra2,
+    submit: `${quote(spec2.cli)} submit ${run2.id} ${stage} --attempt ${attempt} --host ${host}`,
+    ready,
+    running,
+    ...held.length ? { held } : {},
+    spec: spec2
+  };
+}
+function budgetOf(db, run2, measure) {
+  const budget = checkpoint(db, run2, measure);
+  return { budget, withBudget: budget.state !== "none" ? { budget } : {} };
+}
+function claim(db, repo, _root, id, options) {
+  const { host, session, stage: wanted, claimedBy, adopt, measure } = options;
+  const first = getRun(db, repo, id);
+  if (!first) throw new Refused(`run ${id} was removed`);
+  const stop = closed(db, first, session);
+  if (stop) return stop;
+  const { budget, withBudget } = budgetOf(db, first, measure);
+  if (budget.decisionRequired) {
+    const { running } = standing(first, stagesOf(db, first.key));
+    return { run: first.id, ...withBudget, status: "decision", ready: [], running, message: describeBudget(budget, first.id) };
+  }
+  if (adopt) return { ...adoptClaim(db, repo, first, wanted, host, session), ...withBudget };
+  const unavailable = [];
+  const taken = /* @__PURE__ */ new Set();
+  const skip = (stage, error) => {
+    if (!(error instanceof Refused) || wanted !== void 0) throw error;
+    if (!unavailable.some((u) => u.stage === stage)) unavailable.push({ stage, reason: error.message });
+  };
+  for (; ; ) {
+    const run2 = getRun(db, repo, id);
+    if (!run2) throw new Refused(`run ${id} was removed`);
+    const stopNow = closed(db, run2, session);
+    if (stopNow) return stopNow;
+    const where = standing(run2, stagesOf(db, run2.key));
+    const base = { run: run2.id, ...withBudget, ready: where.ready, running: where.running, ...where.held.length ? { held: where.held } : {} };
+    if (wanted !== void 0 && !where.ready.includes(wanted)) {
+      throw new Refused(refusal(run2.state, stagesOf(db, run2.key), "begin", wanted) ?? `${wanted} is not ready`);
+    }
+    const candidates = (wanted !== void 0 ? [wanted] : where.claimable).filter((stage2) => !taken.has(stage2) && !unavailable.some((u) => u.stage === stage2));
+    if (!candidates.length) {
+      if (unavailable.length) {
+        return { ...base, unavailable, status: "blocked", message: `no ready stage could be claimed: ${unavailable.map(({ stage: stage2, reason }) => `${stage2}: ${reason}`).join("; ")}` };
+      }
+      const status2 = where.status === "available" ? "running" : where.status;
+      return {
+        ...base,
+        status: status2,
+        message: status2 === "running" ? `wait for ${where.running.join(", ")}` : status2 === "held" ? "every ready stage needs claiming by name: see held" : "every stage is settled"
+      };
+    }
+    const ctx = specContext(db, run2);
+    const ordered = candidates.map((stage2) => {
+      try {
+        return { stage: stage2, subagent: runsInSubagent(run2, stage2, ctx) };
+      } catch (error) {
+        skip(stage2, error);
+        return void 0;
+      }
+    }).filter((c) => c !== void 0).sort((a, b) => Number(b.subagent) - Number(a.subagent));
+    if (!ordered.length) continue;
+    const { stage } = ordered[0];
+    let spec2;
+    try {
+      if (stage === "finish") guardFinish(run2, "begin");
+      spec2 = prepare(db, repo, run2, stage, host, false, ctx);
+    } catch (error) {
+      skip(stage, error);
+      continue;
+    }
+    const attempt = randomUUID7();
+    try {
+      transaction(db, () => stageStep(db, run2.key, "begin", stage, void 0, { session, attempt, claimedBy, bound: true }));
+    } catch (error) {
+      if (wanted === void 0 && error instanceof Refused && stagesOf(db, run2.key).find((s) => s.stage === stage).state === "running") taken.add(stage);
+      else skip(stage, error);
+      continue;
+    }
+    return { ...claimed(db, run2, stage, attempt, host, spec2, unavailable.length ? { unavailable } : {}), ...withBudget };
+  }
+}
+function adoptClaim(db, repo, run2, stage, host, session) {
+  checkAdopt(db, run2.key, stage, session);
+  if (stage === "finish") guardFinish(run2, "begin");
+  const spec2 = prepare(db, repo, run2, stage, host, true);
+  const attempt = randomUUID7();
+  adoptStage(db, run2.key, stage, session, attempt);
+  return claimed(db, run2, stage, attempt, host, spec2, { adopted: true });
+}
+function resend(db, repo, run2, attempt, host, session) {
+  const stop = closed(db, run2, session);
+  if (stop) return stop;
+  const row = stagesOf(db, run2.key).find((s) => s.claimedBy === attempt && s.state === "running" && s.attempt !== null);
+  if (!row) return void 0;
+  const spec2 = prepare(db, repo, run2, row.stage, host, true);
+  return claimed(db, run2, row.stage, row.attempt, host, spec2, { resent: true });
+}
+function sessionOf(values2) {
+  const session = sessionArg(values2);
+  if (session !== void 0) process.env.REVIEWKIT_SESSION = session;
+  return session;
+}
+function print(result) {
+  console.log(JSON.stringify(result));
+}
+function main15({ positionals, values: values2 }) {
+  const usage = "usage: reviewkit work <run> --host claude|codex [--stage <stage> [--adopt]]";
+  if (positionals.length !== 1) usageError(usage);
+  const stage = values2.stage;
+  if (stage !== void 0 && (typeof stage !== "string" || !isStage(stage))) usageError(`not a stage: ${stage}`);
+  const adopt = values2.adopt === true;
+  if (adopt && stage === void 0) usageError("--adopt needs --stage: the running stage to take over");
+  const host = hostArg(values2.host);
+  const session = sessionOf(values2);
+  const { db, repo, root } = openRun(positionals[0]);
+  try {
+    print(claim(db, repo, root, positionals[0], { host, session, stage, adopt }));
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    console.error(`reviewkit work refused: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    db.close();
+  }
+}
+function submit({ positionals, values: values2 }) {
+  const usage = "usage: reviewkit submit <run> <stage> --attempt <id> [--model <id>] (--host claude|codex | --no-claim)";
+  const [id, stage] = positionals;
+  if (positionals.length !== 2 || !isStage(stage)) usageError(usage);
+  const attempt = values2.attempt;
+  if (typeof attempt !== "string" || !attempt.trim()) usageError("--attempt is required: the attempt id work returned with the stage");
+  const model = typeof values2.model === "string" ? values2.model.trim() : values2.model;
+  if (model !== void 0 && !knownModel(model)) usageError("--model requires a known model ID");
+  const noClaim = values2["no-claim"] === true;
+  if (noClaim && values2.host !== void 0) usageError("--no-claim claims nothing, so it takes no --host");
+  const host = noClaim ? void 0 : hostArg(values2.host);
+  const session = sessionOf(values2);
+  const { db, repo, run: run2, root } = openRun(id);
+  try {
+    const completedBy = (a) => {
+      const row = stagesOf(db, run2.key).find((s) => s.stage === stage);
+      return row.state === "done" && row.attempt === a;
+    };
+    let repeated = completedBy(attempt);
+    if (!repeated) {
+      try {
+        completeStage(db, run2, root, stage, { model, session, attempt });
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error;
+        if (completedBy(attempt)) repeated = true;
+        else {
+          const now2 = stagesOf(db, run2.key).find((s) => s.stage === stage);
+          const open = now2.state === "running" && now2.attempt === attempt;
+          console.error(`reviewkit submit refused: ${error.message}`);
+          if (open) console.error(`${stage} is still running as attempt ${attempt}: fix it and submit again, or record the blocker with stage fail ${run2.id} ${stage} --attempt ${attempt} --reason "<observed error>"`);
+          process.exitCode = 1;
+          return;
+        }
+      }
+    }
+    const done = { submitted: stage, ...repeated ? { repeated: true } : {} };
+    const status2 = () => {
+      try {
+        const after = getRun(db, repo, id);
+        if (!after) return { status: "unknown", ready: [], running: [], message: `run ${id} was removed` };
+        const { status: status3, ready, running, held } = standing(after, stagesOf(db, after.key));
+        return { status: status3, ready, running, ...held.length ? { held } : {} };
+      } catch (error) {
+        return { status: "unknown", ready: [], running: [], message: `could not read the run: ${error.message}` };
+      }
+    };
+    try {
+      if (repeated) {
+        const current = getRun(db, repo, id);
+        const again = noClaim || !current ? void 0 : resend(db, repo, current, attempt, host, session);
+        const { run: _2, ...result2 } = again ?? { run: run2.id, ...status2() };
+        print({ run: run2.id, ...done, ...result2 });
+        return;
+      }
+      if (noClaim || run2.mode === "headless" && stage === "report") {
+        print({ run: run2.id, ...done, ...status2() });
+        return;
+      }
+      const { run: _, ...result } = claim(db, repo, root, id, { host, session, claimedBy: attempt });
+      print({ run: run2.id, ...done, ...result });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      print({ run: run2.id, ...done, ...status2(), status: "blocked", message: `${stage} is done; the next claim failed: ${message}` });
+      if (!(error instanceof Refused)) process.exitCode = 1;
+    }
+  } finally {
+    db.close();
+  }
+}
+var quote;
+var init_work = __esm({
+  "scripts/review/work.ts"() {
+    "use strict";
+    init_args();
+    init_budget();
+    init_evidence();
+    init_run_context();
+    init_runs();
+    init_stage();
+    init_stage_spec();
+    init_state();
+    init_verification();
+    quote = (path) => JSON.stringify(path);
   }
 });
 
@@ -15041,7 +15413,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
     }
     case "command": {
       const report = out("xml");
-      const command = (g.command ?? "").replaceAll("{files}", files.map(quote).join(" ")).replaceAll("{report}", quote(report));
+      const command = (g.command ?? "").replaceAll("{files}", files.map(quote2).join(" ")).replaceAll("{report}", quote2(report));
       return { cmd: command, args: [], cwd, shell: true, report, format: "junit", setup: {} };
     }
   }
@@ -15198,7 +15570,7 @@ function parseJunit(text2, ctx) {
   walk2(parseXml(text2));
   return [...results].filter(([, cases]) => cases.length).map(([file, cases]) => ({ file, cases }));
 }
-var RUNNER_LABEL, SPEC_NAME, JS_FILE, E2E, NODE_TEST_NAME, CALLS_TESTS, CONFIGS, IMPORTS, depsOf, RUNNER_DEPS, ancestors, inDir, indexes, VITEST_CONFIG, VITE_CONFIG, NODE_REPORTER, quote, ANSI, clip, decode, isRunnerName;
+var RUNNER_LABEL, SPEC_NAME, JS_FILE, E2E, NODE_TEST_NAME, CALLS_TESTS, CONFIGS, IMPORTS, depsOf, RUNNER_DEPS, ancestors, inDir, indexes, VITEST_CONFIG, VITE_CONFIG, NODE_REPORTER, quote2, ANSI, clip, decode, isRunnerName;
 var init_runners = __esm({
   "scripts/review/runners.ts"() {
     "use strict";
@@ -15255,7 +15627,7 @@ var init_runners = __esm({
   }
 }
 `;
-    quote = (s) => /^[\w./@:=+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+    quote2 = (s) => /^[\w./@:=+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
     ANSI = /\u001b\[[0-9;]*m/g;
     clip = (s) => s === void 0 ? void 0 : s.replace(ANSI, "").slice(0, 600);
     decode = (s) => s.replace(
@@ -15269,13 +15641,13 @@ var init_runners = __esm({
 // scripts/review/revert-check.ts
 var revert_check_exports = {};
 __export(revert_check_exports, {
-  main: () => main15
+  main: () => main16
 });
 import { execFileSync as execFileSync10, spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync15, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync17, readlinkSync as readlinkSync2, realpathSync as realpathSync5, rmSync as rmSync5, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join18 } from "node:path";
-function main15({ positionals, values: values2 }) {
+function main16({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
   const flag2 = (name) => {
     const v = values2[name];
@@ -15679,13 +16051,13 @@ var init_revert_check = __esm({
 // scripts/review/purge.ts
 var purge_exports = {};
 __export(purge_exports, {
-  main: () => main16
+  main: () => main17
 });
 import { execFileSync as execFileSync11, spawnSync as spawnSync5 } from "node:child_process";
 import { existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync18, realpathSync as realpathSync6, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join19 } from "node:path";
-function main16({ values: values2 }) {
+function main17({ values: values2 }) {
   const dryRun = values2["dry-run"] === true;
   const history = values2.history === true;
   const git2 = (args, cwd) => execFileSync11("git", args, { cwd, encoding: "utf8" }).trim();
@@ -15778,7 +16150,7 @@ var init_purge = __esm({
 var check_config_exports = {};
 __export(check_config_exports, {
   inspect: () => inspect,
-  main: () => main17,
+  main: () => main18,
   validateShape: () => validateShape
 });
 import { execFileSync as execFileSync12 } from "node:child_process";
@@ -15901,7 +16273,7 @@ function inspect(files, cfg, raw) {
   }
   return { kinds, warnings };
 }
-function main17({ positionals, values: values2 }) {
+function main18({ positionals, values: values2 }) {
   const asJson = values2.json === true;
   const root = execFileSync12("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   ensureReviewDirExcluded(root);
@@ -15964,7 +16336,7 @@ __export(trace_check_exports, {
   RULES: () => RULES,
   blindPlan: () => blindPlan,
   checkTrace: () => checkTrace,
-  main: () => main18,
+  main: () => main19,
   noPolling: () => noPolling,
   readTrace: () => readTrace,
   shellCommands: () => shellCommands,
@@ -16146,12 +16518,13 @@ function readTrace(streams, pr, root, run2) {
   return review ? traceOf(review.slices, root) : null;
 }
 function blindPlan(trace, isTest = testPath()) {
-  const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename3(p) === "plan.md") || !c.worker && STAGE_STEP.exec(c.command ?? "")?.slice(1, 3).join(" ") === "done plan");
+  const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename3(p) === "plan.md") || !c.worker && STAGE_STEP.exec(c.command ?? "")?.slice(1, 3).join(" ") === "done plan" || // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
+  !c.worker && PLAN_SUBMITTED.test(c.command ?? "") && /"submitted":\s*"plan"/.test(c.result ?? ""));
   const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned);
   return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation("blind-plan", c, `read ${p} before plan.md was written`)));
 }
 function subagentPlan(trace) {
-  return SUBAGENT_STAGES.filter((stage) => trace.calls.some((c) => !c.worker && STAGE_SPEC.exec(c.command ?? "")?.[1] === stage && /"mode":\s*"subagent"/.test(c.result ?? "")));
+  return SUBAGENT_STAGES.filter((stage) => trace.calls.some((c) => specFor(c) === stage && /"mode":\s*"subagent"/.test(c.result ?? "")));
 }
 function subagentStages(trace) {
   const out = [];
@@ -16159,7 +16532,7 @@ function subagentStages(trace) {
     const file = OUTPUT[stage];
     const skill = `skills/review-${stage}/SKILL.md`;
     const does = (c) => c.reads.some((p) => p.endsWith(skill)) || c.writes.some((p) => basename3(p) === file);
-    const spec2 = trace.calls.find((c) => !c.worker && STAGE_SPEC.exec(c.command ?? "")?.[1] === stage);
+    const spec2 = trace.calls.find((c) => specFor(c) === stage);
     const workers = new Set(trace.calls.filter((c) => c.worker && does(c)).map((c) => c.log));
     if (!workers.size) out.push(violation("subagents", spec2, `${stage}'s spec said subagent, but no subagent ran it`));
     for (const c of trace.calls) if (!c.worker && does(c)) out.push(violation("subagents", c, `the coordinator did ${stage}'s work itself`));
@@ -16192,14 +16565,17 @@ function noPolling(trace) {
 }
 function workerLifecycle(trace) {
   return trace.calls.flatMap((c) => {
-    const step = c.worker ? STAGE_STEP.exec(c.command ?? "") : null;
-    return step ? [violation("worker-lifecycle", c, `a subagent ran stage ${step[1]} ${step[2]}`)] : [];
+    if (!c.worker) return [];
+    const step = STAGE_STEP.exec(c.command ?? "");
+    if (step) return [violation("worker-lifecycle", c, `a subagent ran stage ${step[1]} ${step[2]}`)];
+    const work = WORK_STEP.exec(c.command ?? "");
+    return work ? [violation("worker-lifecycle", c, `a subagent ran ${work[1]}${work[2] ? ` ${work[2]}` : ""}`)] : [];
   });
 }
 function checkTrace(trace, isTest = testPath()) {
   return [...blindPlan(trace, isTest), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 }
-function main18({ positionals, values: values2 }) {
+function main19({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit trace-check <run> [--json]");
   const { db, run: run2, root } = openRun(positionals[0]);
   db.close();
@@ -16223,7 +16599,7 @@ function main18({ positionals, values: values2 }) {
   }
   if (violations.length) process.exitCode = 1;
 }
-var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, patchFiles, STAGE_STEP, STAGE_SPEC, violation, testPath, SUBAGENT_STAGES, REPEATS;
+var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, specFor, violation, testPath, SUBAGENT_STAGES, REPEATS;
 var init_trace_check = __esm({
   "scripts/review/trace-check.ts"() {
     "use strict";
@@ -16241,6 +16617,9 @@ var init_trace_check = __esm({
     patchFiles = (patch) => [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim());
     STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z]+)`);
     STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z]+)`);
+    WORK_STEP = new RegExp(String.raw`${CLI}\s+(work|submit)\s+\d+-\d+(?:\s+([a-z]+))?`);
+    PLAN_SUBMITTED = new RegExp(String.raw`${CLI}\s+submit\s+\d+-\d+\s+plan\b`);
+    specFor = (c) => c.worker ? void 0 : STAGE_SPEC.exec(c.command ?? "")?.[1] ?? claimedStage(c.command ?? "", void 0, c.result)?.stage;
     violation = (rule, c, detail) => ({ rule, ts: c.ts, log: c.log, detail });
     testPath = (cfg) => (path) => basename3(path) === "tests.diff" || !isAbsolute5(path) && classifyPath(path, cfg) === "test";
     SUBAGENT_STAGES = ["explain", "nearby"];
@@ -16308,8 +16687,8 @@ async function run(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main19 } = await command.load();
-  await main19(args);
+  const { main: main20 } = await command.load();
+  await main20(args);
 }
 var flag, value, values, RUN_COMMANDS, COMMANDS;
 var init_cli = __esm({
@@ -16360,6 +16739,18 @@ var init_cli = __esm({
         options: { label: value, author: value, host: value, quick: flag, deep: flag },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_headless(), headless_exports))).watch })
       },
+      work: {
+        usage: "work <run> --host claude|codex [--stage <stage> [--adopt]] [--session <uuid>]",
+        summary: "claim a ready stage: begin it and return its spec and evidence, or why none can begin",
+        options: { host: value, stage: value, adopt: flag, session: value },
+        load: () => Promise.resolve().then(() => (init_work(), work_exports))
+      },
+      submit: {
+        usage: "submit <run> <stage> --attempt <id> [--model <id>] (--host claude|codex | --no-claim) [--session <uuid>]",
+        summary: "check a claimed stage's output, complete it, and claim the next",
+        options: { attempt: value, model: value, host: value, "no-claim": flag, session: value },
+        load: async () => ({ main: (await Promise.resolve().then(() => (init_work(), work_exports))).submit })
+      },
       next: {
         usage: "next <run> [--json]",
         summary: 'the stages that can begin now, or "done"',
@@ -16367,9 +16758,9 @@ var init_cli = __esm({
         load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).next })
       },
       stage: {
-        usage: "stage spec <run> <stage> [--json] --host claude|codex | stage begin|fail <run> <stage> | stage done <run> <stage> [--model <id>] | stage skip <run> <stage>\u2026 --reason <why>",
+        usage: "stage spec <run> <stage> [--json] --host claude|codex | stage begin <run> <stage> | stage fail <run> <stage> [--attempt <id>] | stage done <run> <stage> [--model <id>] [--attempt <id>] | stage skip <run> <stage>\u2026 --reason <why>",
         summary: "move a run through its stages; refuses steps out of order",
-        options: { reason: value, json: flag, host: value, model: value, session: value },
+        options: { reason: value, json: flag, host: value, model: value, session: value, attempt: value },
         load: () => Promise.resolve().then(() => (init_stage(), stage_exports))
       },
       runs: {

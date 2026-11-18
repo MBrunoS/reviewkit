@@ -110,6 +110,32 @@ describe('rules', () => {
   })
 })
 
+describe('rules for work and submit', () => {
+  it('reads the subagent stage from what work claimed, and a submitted plan as written', () => {
+    const claimed = call({ command: 'reviewkit work 7-1 --host claude', result: '{"run":"7-1","began":"explain","status":"claimed","spec":{"execution":{"mode":"subagent"}}}' })
+    expect(subagentPlan(trace([claimed]))).toEqual(['explain'])
+    const worker = call({ ts: 'b', worker: true, log: 'w', reads: ['/t/skills/review-explain/SKILL.md'] })
+    expect(subagentStages(trace([claimed, worker]))).toEqual([])
+    expect(subagentStages(trace([claimed]))).toEqual([expect.objectContaining({ detail: "explain's spec said subagent, but no subagent ran it" })])
+
+    const submitted = call({ ts: 'b', command: '"$cli" submit 7-1 plan --attempt a --host claude', result: '{"run":"7-1","submitted":"plan"}' })
+    expect(blindPlan(trace([submitted, call({ ts: 'c', reads: ['src/a.test.ts'] })]))).toEqual([])
+    const refused = call({ ts: 'b', command: 'reviewkit submit 7-1 plan --attempt a --no-claim', result: 'reviewkit submit refused: plan has no plan.md' })
+    expect(blindPlan(trace([refused, call({ ts: 'c', reads: ['src/a.test.ts'] })]))).toHaveLength(1)
+    // A usage error prints no refusal, and wrote no plan either.
+    const misused = call({ ts: 'b', command: 'reviewkit submit 7-1 plan --no-claim', result: '--attempt is required: the attempt id work returned with the stage' })
+    expect(blindPlan(trace([misused, call({ ts: 'c', reads: ['.review/pr-7/runs/1/tests.diff'] })]))).toHaveLength(1)
+  })
+
+  it('a worker never claims or submits a stage', () => {
+    expect(workerLifecycle(trace([call({ command: 'reviewkit work 7-1 --host claude' })]))).toEqual([])
+    expect(workerLifecycle(trace([call({ worker: true, log: 'w', command: '"${cli}" submit 7-1 explain --attempt a --no-claim' })])))
+      .toEqual([expect.objectContaining({ detail: 'a subagent ran submit explain' })])
+    expect(workerLifecycle(trace([call({ worker: true, log: 'w', command: 'reviewkit work 7-1 --host codex' })])))
+      .toEqual([expect.objectContaining({ detail: 'a subagent ran work' })])
+  })
+})
+
 describe('paths', () => {
   it('reads paths from Claude Code tools, shell commands and Codex patches', () => {
     const stream = parseClaudeLog([

@@ -71,6 +71,18 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { label: value, author: value, host: value, quick: flag, deep: flag },
     load: async () => ({ main: (await import('./headless')).watch }),
   },
+  work: {
+    usage: 'work <run> --host claude|codex [--stage <stage> [--adopt]] [--session <uuid>]',
+    summary: 'claim a ready stage: begin it and return its spec and evidence, or why none can begin',
+    options: { host: value, stage: value, adopt: flag, session: value },
+    load: () => import('./work'),
+  },
+  submit: {
+    usage: 'submit <run> <stage> --attempt <id> [--model <id>] (--host claude|codex | --no-claim) [--session <uuid>]',
+    summary: "check a claimed stage's output, complete it, and claim the next",
+    options: { attempt: value, model: value, host: value, 'no-claim': flag, session: value },
+    load: async () => ({ main: (await import('./work')).submit }),
+  },
   next: {
     usage: 'next <run> [--json]',
     summary: 'the stages that can begin now, or "done"',
@@ -78,9 +90,9 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     load: async () => ({ main: (await import('./stage')).next }),
   },
   stage: {
-    usage: 'stage spec <run> <stage> [--json] --host claude|codex | stage begin|fail <run> <stage> | stage done <run> <stage> [--model <id>] | stage skip <run> <stage>… --reason <why>',
+    usage: 'stage spec <run> <stage> [--json] --host claude|codex | stage begin <run> <stage> | stage fail <run> <stage> [--attempt <id>] | stage done <run> <stage> [--model <id>] [--attempt <id>] | stage skip <run> <stage>… --reason <why>',
     summary: 'move a run through its stages; refuses steps out of order',
-    options: { reason: value, json: flag, host: value, model: value, session: value },
+    options: { reason: value, json: flag, host: value, model: value, session: value, attempt: value },
     load: () => import('./stage'),
   },
   runs: {

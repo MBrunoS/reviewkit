@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assess, budgetNote, checkpoint, continueBudget, finishBudget, type Measure } from '../../../scripts/review/budget'
 import { uncheckedOf } from '../../../scripts/review/evidence'
+import { claim } from '../../../scripts/review/work'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, Refused, stagesOf, stageStep, startRun, type Db, type Run, type RunConfig, type StartRun } from '../../../scripts/review/state'
 
@@ -116,6 +117,18 @@ describe('budget checkpoints', () => {
     expect(finishBudget(db, run, 3100)).toMatchObject({ decision: 'finish', decisionRequired: false, optionalPending: [] })
     expect(state(run, 'nearby')).toMatchObject({ state: 'skipped', reason: 'reviewer finished at the review budget (~3k of 3k input tokens)' })
     expect(checkpoint(db, run, used(3200)).decisionRequired).toBe(false)
+  })
+
+  it('asks for the budget decision before adopting a running stage, as before claiming one', () => {
+    const run = start()
+    throughAudit(run)
+    stageStep(db, run.key, 'begin', 'execute')
+    const before = state(run, 'execute')!.attempt
+    expect(claim(db, repo, dir, run.id, { host: 'claude', stage: 'execute', adopt: true, measure: used(1200) }))
+      .toMatchObject({ status: 'decision', ready: [], running: ['execute'], budget: { state: 'spent', decisionRequired: true } })
+    expect(state(run, 'execute')).toMatchObject({ state: 'running', attempt: before })
+    expect(claim(db, repo, dir, run.id, { host: 'claude', measure: used(1200) })).toMatchObject({ status: 'decision' })
+    expect(state(run, 'nearby')?.state).toBe('pending')
   })
 
   it('records the stages a reviewer stops as unchecked work too', () => {
