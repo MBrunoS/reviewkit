@@ -3088,7 +3088,7 @@ describe('standing', () => {
   const rows = (states: Partial<Record<string, string>>, reason?: string) =>
     (['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const).map((stage) => ({
       stage, state: (states[stage] ?? 'pending') as 'pending', reason: states[stage] === 'failed' ? reason ?? null : null,
-      startedAt: null, endedAt: null, model: null, attempt: null, claimedBy: null,
+      startedAt: null, endedAt: null, model: null, attempt: null, claimedBy: null, attemptBound: false,
     }))
   it('claims only pending stages other than finish, and says ready only when every ready stage must be named', async () => {
     const { standing } = await import('../../../scripts/review/work')
@@ -3098,5 +3098,75 @@ describe('standing', () => {
     const closing = rows({ plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done', report: 'done', handoff: 'done' })
     expect(standing({ state: 'active' }, closing)).toMatchObject({ status: 'held', ready: ['finish'], held: [{ stage: 'finish' }] })
     expect(standing({ state: 'finished' }, closing).status).toBe('finished')
+  })
+})
+
+describe('work and submit: races, stale workers and setup', () => {
+  const meta = (r: { id: string; head: string; base: string }, diffBytes = 10) =>
+    write(r.id, 'meta.json', JSON.stringify({ run: r.id, head: r.head, base: r.base, diffBytes }))
+  const json = (result: ReturnType<typeof run>) => {
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout)
+  }
+  const states = (id: string) => Object.fromEntries(JSON.parse(run('status', id, '--json').stdout).runs[0].stages.map((s: { stage: string; state: string }) => [s.stage, s.state]))
+
+  it('answers two simultaneous submissions of one attempt without refusing either or claiming twice', async () => {
+    const r = seed({ skip: { explain: 'test' } })
+    meta(r)
+    const plan = json(run('work', r.id, '--host', 'claude'))
+    write(r.id, 'plan.md')
+    const execute = promisify(execFile)
+    const submitPlan = () => execute(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude'], { cwd: repo, env })
+      .then(({ stdout }) => JSON.parse(stdout), (error: { stderr: string }) => ({ error: error.stderr }))
+    const replies = await Promise.all([submitPlan(), submitPlan()])
+    expect(replies.filter((reply) => 'error' in reply)).toEqual([])
+    expect(replies.map((reply) => reply.submitted)).toEqual(['plan', 'plan'])
+    expect(replies.filter((reply) => reply.repeated)).toHaveLength(1)
+    expect(states(r.id)).toMatchObject({ plan: 'done', audit: 'running', execute: 'pending' })
+  })
+
+  it('requires the attempt to settle a stage claimed with work, but not one begun with stage begin', () => {
+    const r = seed({ skip: { explain: 'test' } })
+    meta(r)
+    const plan = json(run('work', r.id, '--host', 'claude'))
+    write(r.id, 'plan.md')
+    // A stale worker that never knew the attempt can't fail or complete the live claim.
+    const failed = run('stage', 'fail', r.id, 'plan', '--reason', 'stale')
+    expect(failed.status).toBe(1)
+    expect(failed.stderr).toContain(`plan was claimed with work as attempt ${plan.attempt}; pass --attempt to fail it`)
+    expect(run('stage', 'done', r.id, 'plan').stderr).toContain('pass --attempt to submit it')
+    expect(states(r.id).plan).toBe('running')
+    step('stage', 'done', r.id, 'plan', '--attempt', plan.attempt)
+    // The manual lifecycle still settles what it began.
+    step('stage', 'begin', r.id, 'audit')
+    write(r.id, 'audit.md')
+    step('stage', 'done', r.id, 'audit')
+  })
+
+  it('reports a run that is still being set up as preparing, not interrupted', () => {
+    const r = seed()
+    const { db, repoId } = openState()
+    db.prepare("UPDATE runs SET state = 'preparing' WHERE key = ?").run(getRun(db, repoId, r.id)!.key)
+    db.close()
+    expect(json(run('work', r.id, '--host', 'claude'))).toMatchObject({ status: 'preparing', message: expect.stringContaining('still being set up') })
+  })
+
+  it('refuses the done step, leaving the stage running, when its output cannot be read for hashing', () => {
+    const r = seed()
+    meta(r)
+    const plan = json(run('work', r.id, '--host', 'claude', '--stage', 'plan'))
+    mkdirSync(join(repo, r.workspace, 'plan.md'))
+    const refused = run('submit', r.id, 'plan', '--attempt', plan.attempt, '--no-claim')
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toContain("could not read plan's output to record it")
+    expect(refused.stderr).not.toContain('    at ')
+    expect(states(r.id).plan).toBe('running')
+    rmSync(join(repo, r.workspace, 'plan.md'), { recursive: true })
+    write(r.id, 'plan.md', 'the plan')
+    json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--no-claim'))
+    const { db, repoId } = openState()
+    const hashed = db.prepare("SELECT sha256 FROM artifacts WHERE run = ? AND path = 'plan.md'").get(getRun(db, repoId, r.id)!.key)
+    db.close()
+    expect(hashed).toEqual({ sha256: createHash('sha256').update('the plan').digest('hex') })
   })
 })

@@ -9229,6 +9229,7 @@ function openDb(path) {
         if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec(`
           ALTER TABLE stages ADD COLUMN attempt TEXT;
           ALTER TABLE stages ADD COLUMN claimed_by TEXT;
+          ALTER TABLE stages ADD COLUMN attempt_bound INTEGER NOT NULL DEFAULT 0;
         `);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
@@ -9305,7 +9306,7 @@ function runsOf(db, repo, pr) {
   return db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC").all(repo, pr).map(toRun);
 }
 function stagesOf(db, run2) {
-  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by FROM stages WHERE run = ?").all(run2);
+  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound FROM stages WHERE run = ?").all(run2);
   return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage);
     return {
@@ -9316,7 +9317,8 @@ function stagesOf(db, run2) {
       endedAt: r?.ended_at ?? null,
       model: r?.model ?? null,
       attempt: r?.attempt ?? null,
-      claimedBy: r?.claimed_by ?? null
+      claimedBy: r?.claimed_by ?? null,
+      attemptBound: r?.attempt_bound === 1
     };
   });
 }
@@ -9603,12 +9605,15 @@ function checkStep(db, key, action, stage, { session, attempt } = {}) {
   const why = refusal(run2.state, stages, action, stage);
   if (why) throw new Refused(why);
   const current = stages.find((s) => s.stage === stage);
+  if (attempt === void 0 && (action === "done" || action === "fail") && current.attemptBound) {
+    throw new Refused(`${stage} was claimed with work as attempt ${current.attempt}; pass --attempt to ${action === "done" ? "submit" : "fail"} it, so a stale worker can't settle a later attempt`);
+  }
   if (attempt !== void 0 && (action === "done" || action === "fail") && current.attempt !== attempt) {
     throw new Refused(current.attempt === null ? `${stage} is running without a recorded attempt (begun before attempts were recorded); once its worker has stopped, take it over with \`work ${run2.id} --host <host> --stage ${stage} --adopt\`` : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`);
   }
   return { run: run2, stages };
 }
-function stageStep(db, key, action, stage, reason, { beforeDone, model, session, attempt, claimedBy } = {}) {
+function stageStep(db, key, action, stage, reason, { beforeDone, model, session, attempt, claimedBy, bound } = {}) {
   return transaction(db, () => {
     const { run: run2, stages } = checkStep(db, key, action, stage, { session, attempt });
     if (action === "skip" && stages.find((s) => s.stage === stage).state === "skipped") return run2;
@@ -9617,11 +9622,12 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
     const at = now();
     const begin = action === "begin";
     db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
          started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model,
          attempt = CASE WHEN ? THEN excluded.attempt ELSE attempt END,
-         claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END`
+         claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END,
+         attempt_bound = CASE WHEN ? THEN excluded.attempt_bound ELSE attempt_bound END`
     ).run(
       key,
       stage,
@@ -9632,6 +9638,8 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
       action === "done" ? model ?? null : null,
       begin ? attempt ?? randomUUID2() : null,
       begin ? claimedBy ?? null : null,
+      begin && bound ? 1 : 0,
+      begin ? 1 : 0,
       begin ? 1 : 0,
       begin ? 1 : 0
     );
@@ -9652,7 +9660,7 @@ function checkAdopt(db, key, stage, session) {
 function adoptStage(db, key, stage, session, attempt) {
   return transaction(db, () => {
     const run2 = checkAdopt(db, key, stage, session);
-    db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL WHERE run = ? AND stage = ?").run(attempt, key, stage);
+    db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?").run(attempt, key, stage);
     return run2;
   });
 }
@@ -14764,11 +14772,19 @@ function completeStage(db, run2, root, stage, { model, session, attempt } = {}) 
   if (file && (!existsSync14(join17(ws, file)) || statSync5(join17(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
   }
-  const after = stageStep(db, run2.key, "done", stage, void 0, {
+  const files = [...file && stage !== "report" ? [file] : [], ...stage === "finish" ? Object.values(OUTPUT).filter((f) => f !== "report.md") : []];
+  let hashes;
+  try {
+    hashes = hashArtifacts(ws, files);
+  } catch (error) {
+    throw new Refused(`could not read ${stage}'s output to record it: ${error.message}`);
+  }
+  return stageStep(db, run2.key, "done", stage, void 0, {
     model,
     session,
     attempt,
     beforeDone(current) {
+      recordArtifactHashes(db, current, hashes);
       if (stage !== "report" && stage !== "finish") return;
       if (!hasStructuredReview(db, current)) {
         recordArtifacts(db, current, ["report.md"]);
@@ -14794,9 +14810,6 @@ function completeStage(db, run2, root, stage, { model, session, attempt } = {}) 
       }
     }
   });
-  if (file && stage !== "report") recordArtifacts(db, run2, [file]);
-  if (stage === "finish") recordArtifacts(db, run2, Object.values(OUTPUT).filter((f) => f !== "report.md"));
-  return after;
 }
 function next({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit next <run> [--json]");
@@ -14946,16 +14959,19 @@ function standing(run2, stages) {
   const row = (stage) => stages.find((s) => s.stage === stage);
   const held = next2.ready.flatMap((stage) => stage === "finish" ? [{ stage, reason: "finish waits for the reviewer: claim it by name when closeout can begin" }] : row(stage).state === "failed" ? [{ stage, reason: `failed: ${row(stage).reason ?? "no reason recorded"}. Claim it by name once the blocker is resolved` }] : []);
   const claimable = next2.ready.filter((stage) => !held.some((h) => h.stage === stage));
-  const status2 = run2.state !== "active" ? run2.state === "preparing" ? "running" : run2.state : next2.done ? "done" : claimable.length ? "available" : next2.running.length ? "running" : held.length ? "held" : "done";
+  const status2 = run2.state !== "active" ? run2.state : next2.done ? "done" : claimable.length ? "available" : next2.running.length ? "running" : held.length ? "held" : "done";
   return { status: status2, ready: next2.ready, running: next2.running, claimable, held };
 }
 function closed(db, run2, session) {
   const details = runDetails(db, run2, stagesOf(db, run2.key));
   const base = { run: run2.id, ready: [], running: [] };
+  if (details.state === "preparing") {
+    return { ...base, status: "preparing", message: `run ${run2.id} is still being set up by run start; work on it once run start has printed it` };
+  }
   if (details.state !== "active") {
     return {
       ...base,
-      status: details.state === "finished" ? "finished" : details.state === "abandoned" ? "abandoned" : "interrupted",
+      status: details.state,
       ...details.disposition ? { disposition: details.disposition } : {},
       ...details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {},
       ...details.dispositionAt ? { dispositionAt: details.dispositionAt } : {},
@@ -14991,17 +15007,17 @@ function claimed(db, run2, stage, attempt, host, spec2, extra2 = {}) {
     spec: spec2
   };
 }
-function budgetOf(db, run2) {
-  const budget = checkpoint(db, run2);
+function budgetOf(db, run2, measure) {
+  const budget = checkpoint(db, run2, measure);
   return { budget, withBudget: budget.state !== "none" ? { budget } : {} };
 }
 function claim(db, repo, _root, id, options) {
-  const { host, session, stage: wanted, claimedBy, adopt } = options;
+  const { host, session, stage: wanted, claimedBy, adopt, measure } = options;
   const first = getRun(db, repo, id);
   if (!first) throw new Refused(`run ${id} was removed`);
   const stop = closed(db, first, session);
   if (stop) return stop;
-  const { budget, withBudget } = budgetOf(db, first);
+  const { budget, withBudget } = budgetOf(db, first, measure);
   if (budget.decisionRequired) {
     const { running } = standing(first, stagesOf(db, first.key));
     return { run: first.id, ...withBudget, status: "decision", ready: [], running, message: describeBudget(budget, first.id) };
@@ -15056,7 +15072,7 @@ function claim(db, repo, _root, id, options) {
     }
     const attempt = randomUUID7();
     try {
-      transaction(db, () => stageStep(db, run2.key, "begin", stage, void 0, { session, attempt, claimedBy }));
+      transaction(db, () => stageStep(db, run2.key, "begin", stage, void 0, { session, attempt, claimedBy, bound: true }));
     } catch (error) {
       if (wanted === void 0 && error instanceof Refused && stagesOf(db, run2.key).find((s) => s.stage === stage).state === "running") taken.add(stage);
       else skip(stage, error);
@@ -15123,19 +15139,25 @@ function submit({ positionals, values: values2 }) {
   const session = sessionOf(values2);
   const { db, repo, run: run2, root } = openRun(id);
   try {
-    const row = stagesOf(db, run2.key).find((s) => s.stage === stage);
-    const repeated = row.state === "done" && row.attempt === attempt;
+    const completedBy = (a) => {
+      const row = stagesOf(db, run2.key).find((s) => s.stage === stage);
+      return row.state === "done" && row.attempt === a;
+    };
+    let repeated = completedBy(attempt);
     if (!repeated) {
       try {
         completeStage(db, run2, root, stage, { model, session, attempt });
       } catch (error) {
         if (!(error instanceof Refused)) throw error;
-        const now2 = stagesOf(db, run2.key).find((s) => s.stage === stage);
-        const open = now2.state === "running" && now2.attempt === attempt;
-        console.error(`reviewkit submit refused: ${error.message}`);
-        if (open) console.error(`${stage} is still running as attempt ${attempt}: fix it and submit again, or record the blocker with stage fail ${run2.id} ${stage} --attempt ${attempt} --reason "<observed error>"`);
-        process.exitCode = 1;
-        return;
+        if (completedBy(attempt)) repeated = true;
+        else {
+          const now2 = stagesOf(db, run2.key).find((s) => s.stage === stage);
+          const open = now2.state === "running" && now2.attempt === attempt;
+          console.error(`reviewkit submit refused: ${error.message}`);
+          if (open) console.error(`${stage} is still running as attempt ${attempt}: fix it and submit again, or record the blocker with stage fail ${run2.id} ${stage} --attempt ${attempt} --reason "<observed error>"`);
+          process.exitCode = 1;
+          return;
+        }
       }
     }
     const done = { submitted: stage, ...repeated ? { repeated: true } : {} };
@@ -16496,7 +16518,8 @@ function readTrace(streams, pr, root, run2) {
   return review ? traceOf(review.slices, root) : null;
 }
 function blindPlan(trace, isTest = testPath()) {
-  const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename3(p) === "plan.md") || !c.worker && STAGE_STEP.exec(c.command ?? "")?.slice(1, 3).join(" ") === "done plan" || !c.worker && PLAN_SUBMITTED.test(c.command ?? "") && !/reviewkit submit refused:/.test(c.result ?? ""));
+  const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename3(p) === "plan.md") || !c.worker && STAGE_STEP.exec(c.command ?? "")?.slice(1, 3).join(" ") === "done plan" || // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
+  !c.worker && PLAN_SUBMITTED.test(c.command ?? "") && /"submitted":\s*"plan"/.test(c.result ?? ""));
   const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned);
   return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation("blind-plan", c, `read ${p} before plan.md was written`)));
 }

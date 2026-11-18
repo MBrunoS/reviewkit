@@ -122,6 +122,9 @@ describe('rules for work and submit', () => {
     expect(blindPlan(trace([submitted, call({ ts: 'c', reads: ['src/a.test.ts'] })]))).toEqual([])
     const refused = call({ ts: 'b', command: 'reviewkit submit 7-1 plan --attempt a --no-claim', result: 'reviewkit submit refused: plan has no plan.md' })
     expect(blindPlan(trace([refused, call({ ts: 'c', reads: ['src/a.test.ts'] })]))).toHaveLength(1)
+    // A usage error prints no refusal, and wrote no plan either.
+    const misused = call({ ts: 'b', command: 'reviewkit submit 7-1 plan --no-claim', result: '--attempt is required: the attempt id work returned with the stage' })
+    expect(blindPlan(trace([misused, call({ ts: 'c', reads: ['.review/pr-7/runs/1/tests.diff'] })]))).toHaveLength(1)
   })
 
   it('a worker never claims or submits a stage', () => {

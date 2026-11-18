@@ -7,7 +7,7 @@ import { inlineExplanation } from './depth'
 import { openRun } from './run-context'
 import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
-import { BLIND_STAGES, type Listed } from './evidence'
+import { BLIND_STAGES, type listEvidence } from './evidence'
 import { effectiveStages, loadSettings, verificationModels, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
 import { getRun, Refused, stagesOf, type Db, type Run } from './state'
@@ -132,8 +132,8 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
   }
 }
 
-/** The evidence ledger `work` attaches to a claim, as `evidence list --json` returns it, so the stage need not list it again. */
-export interface Ledger { items: Listed[]; withheld: number }
+/** The evidence ledger `work` attaches to a claim: exactly what `evidence list --json` returns, so the stage need not list it again. */
+export type Ledger = ReturnType<typeof listEvidence>
 
 /** What every stage spec of a run reads: its checked metadata, settings and stages. Read once per call. */
 export interface SpecContext {

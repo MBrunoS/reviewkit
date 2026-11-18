@@ -295,7 +295,8 @@ export const testPath = (cfg?: ReviewConfig) => (path: string) =>
 export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
   const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename(p) === 'plan.md') ||
     (!c.worker && STAGE_STEP.exec(c.command ?? '')?.slice(1, 3).join(' ') === 'done plan') ||
-    (!c.worker && PLAN_SUBMITTED.test(c.command ?? '') && !/reviewkit submit refused:/.test(c.result ?? '')))
+    // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
+    (!c.worker && PLAN_SUBMITTED.test(c.command ?? '') && /"submitted":\s*"plan"/.test(c.result ?? '')))
   const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned)
   return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation('blind-plan', c, `read ${p} before plan.md was written`)))
 }

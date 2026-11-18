@@ -27,7 +27,7 @@ import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
 import { isStage, nextStages, OUTPUT, parseRunId, type RunState, type Stage, type StageAction } from './runs'
-import { checkStep, finishedRuns, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
+import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
@@ -110,11 +110,20 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
   }
-  const after = stageStep(db, run.key, 'done', stage, undefined, {
+  // Hash the outputs before the done step, and record them inside it: a file that can't be read refuses the step instead of following it.
+  const files = [...(file && stage !== 'report' ? [file] : []), ...(stage === 'finish' ? Object.values(OUTPUT).filter((f) => f !== 'report.md') : [])]
+  let hashes: ReturnType<typeof hashArtifacts>
+  try {
+    hashes = hashArtifacts(ws, files)
+  } catch (error) {
+    throw new Refused(`could not read ${stage}'s output to record it: ${(error as Error).message}`)
+  }
+  return stageStep(db, run.key, 'done', stage, undefined, {
     model,
     session,
     attempt,
     beforeDone(current) {
+      recordArtifactHashes(db, current, hashes)
       if (stage !== 'report' && stage !== 'finish') return
       // Runs begun before structured rendering can still finish their Markdown report.
       if (!hasStructuredReview(db, current)) {
@@ -142,9 +151,6 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
       }
     },
   })
-  if (file && stage !== 'report') recordArtifacts(db, run, [file])
-  if (stage === 'finish') recordArtifacts(db, run, Object.values(OUTPUT).filter((f) => f !== 'report.md'))
-  return after
 }
 
 const AFTER_WORD: Record<StageAction, string> = { begin: 'begun', done: 'done', fail: 'failed', skip: 'skipped' }

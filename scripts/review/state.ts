@@ -332,6 +332,7 @@ export function openDb(path: string): Db {
         if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec(`
           ALTER TABLE stages ADD COLUMN attempt TEXT;
           ALTER TABLE stages ADD COLUMN claimed_by TEXT;
+          ALTER TABLE stages ADD COLUMN attempt_bound INTEGER NOT NULL DEFAULT 0;
         `)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
@@ -523,8 +524,8 @@ export function runsOf(db: Db, repo: number, pr: number): Run[] {
   return (db.prepare('SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC').all(repo, pr) as unknown as RunRow[]).map(toRun)
 }
 
-export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null; attempt: string | null; claimedBy: string | null })[] {
-  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by FROM stages WHERE run = ?').all(run) as unknown as {
+export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null; attempt: string | null; claimedBy: string | null; attemptBound: boolean })[] {
+  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound FROM stages WHERE run = ?').all(run) as unknown as {
     stage: Stage
     state: StageState
     reason: string | null
@@ -533,13 +534,14 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
     model: string | null
     attempt: string | null
     claimed_by: string | null
+    attempt_bound: number | null
   }[]
   return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage)
     return {
       stage, state: r?.state ?? 'pending', reason: r?.reason ?? null,
       startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null, model: r?.model ?? null,
-      attempt: r?.attempt ?? null, claimedBy: r?.claimed_by ?? null,
+      attempt: r?.attempt ?? null, claimedBy: r?.claimed_by ?? null, attemptBound: r?.attempt_bound === 1,
     }
   })
 }
@@ -885,6 +887,8 @@ export interface StepOptions {
   attempt?: string
   /** For begin, the attempt whose submission claimed this stage, so a repeated submission returns the same claim. */
   claimedBy?: string
+  /** For begin: done and fail must then name the attempt. Set by `work`, whose callers always hold it. */
+  bound?: boolean
 }
 
 /**
@@ -904,6 +908,9 @@ export function checkStep(db: Db, key: number, action: StageAction, stage: Stage
   const why = refusal(run.state, stages, action, stage)
   if (why) throw new Refused(why)
   const current = stages.find((s) => s.stage === stage)!
+  if (attempt === undefined && (action === 'done' || action === 'fail') && current.attemptBound) {
+    throw new Refused(`${stage} was claimed with work as attempt ${current.attempt}; pass --attempt to ${action === 'done' ? 'submit' : 'fail'} it, so a stale worker can't settle a later attempt`)
+  }
   if (attempt !== undefined && (action === 'done' || action === 'fail') && current.attempt !== attempt) {
     throw new Refused(current.attempt === null
       ? `${stage} is running without a recorded attempt (begun before attempts were recorded); once its worker has stopped, take it over with \`work ${run.id} --host <host> --stage ${stage} --adopt\``
@@ -922,7 +929,7 @@ export function checkStep(db: Db, key: number, action: StageAction, stage: Stage
  */
 export function stageStep(
   db: Db, key: number, action: StageAction, stage: Stage, reason?: string,
-  { beforeDone, model, session, attempt, claimedBy }: StepOptions = {},
+  { beforeDone, model, session, attempt, claimedBy, bound }: StepOptions = {},
 ): Run {
   return transaction(db, () => {
     const { run, stages } = checkStep(db, key, action, stage, { session, attempt })
@@ -932,13 +939,14 @@ export function stageStep(
     const at = now()
     const begin = action === 'begin'
     db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
          started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model,
          attempt = CASE WHEN ? THEN excluded.attempt ELSE attempt END,
-         claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END`,
+         claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END,
+         attempt_bound = CASE WHEN ? THEN excluded.attempt_bound ELSE attempt_bound END`,
     ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), begin ? at : null, begin ? null : at,
-      action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin ? 1 : 0, begin ? 1 : 0)
+      action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0)
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key)
     }
@@ -965,7 +973,7 @@ export function checkAdopt(db: Db, key: number, stage: Stage, session: string | 
 export function adoptStage(db: Db, key: number, stage: Stage, session: string | undefined, attempt: string): Run {
   return transaction(db, () => {
     const run = checkAdopt(db, key, stage, session)
-    db.prepare('UPDATE stages SET attempt = ?, claimed_by = NULL WHERE run = ? AND stage = ?').run(attempt, key, stage)
+    db.prepare('UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?').run(attempt, key, stage)
     return run
   })
 }

@@ -28,7 +28,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { hostArg, sessionArg, usageError, type Args } from './args'
-import { checkpoint, describeBudget, type BudgetStatus } from './budget'
+import { checkpoint, describeBudget, type BudgetStatus, type Measure } from './budget'
 import { listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
 import { isStage, nextStages, refusal, type Stage } from './runs'
@@ -44,8 +44,9 @@ import { knownModel } from './verification'
  * - `running`: wait for the running stages. `held` may list stages that need claiming by name.
  * - `held`: nothing runs; every ready stage needs claiming by name: finish, or a failed stage.
  * - `blocked`: another coordinator owns the run, or no ready stage could be built (`unavailable`).
+ * - `preparing`: `run start` is still setting the run up; nothing is wrong yet.
  */
-export type WorkStatus = 'claimed' | 'available' | 'running' | 'held' | 'waiting' | 'blocked' | 'decision' | 'done' | 'finished' | 'abandoned' | 'interrupted' | 'unknown'
+export type WorkStatus = 'claimed' | 'available' | 'running' | 'held' | 'waiting' | 'blocked' | 'decision' | 'done' | 'preparing' | 'finished' | 'abandoned' | 'interrupted' | 'unknown'
 
 /** A ready stage that a plain claim leaves alone, and why. */
 export interface Held { stage: Stage; reason: string }
@@ -85,6 +86,8 @@ export interface ClaimOptions {
   adopt?: boolean
   /** The submitted attempt this claim follows, recorded so a repeated submission gets the same claim. */
   claimedBy?: string
+  /** How the budget checkpoint measures usage. Tests replace it; the CLI reads the host logs. */
+  measure?: Measure
 }
 
 const quote = (path: string) => JSON.stringify(path)
@@ -101,7 +104,7 @@ export function standing(run: Pick<Run, 'state'>, stages: ReturnType<typeof stag
       : row(stage).state === 'failed' ? [{ stage, reason: `failed: ${row(stage).reason ?? 'no reason recorded'}. Claim it by name once the blocker is resolved` }]
       : [])
   const claimable = next.ready.filter((stage) => !held.some((h) => h.stage === stage))
-  const status: WorkStatus = run.state !== 'active' ? (run.state === 'preparing' ? 'running' : run.state as WorkStatus)
+  const status: WorkStatus = run.state !== 'active' ? run.state
     : next.done ? 'done' : claimable.length ? 'available' : next.running.length ? 'running' : held.length ? 'held' : 'done'
   return { status, ready: next.ready, running: next.running, claimable, held }
 }
@@ -110,9 +113,12 @@ export function standing(run: Pick<Run, 'state'>, stages: ReturnType<typeof stag
 function closed(db: Db, run: Run, session: string | undefined): WorkResult | undefined {
   const details = runDetails(db, run, stagesOf(db, run.key))
   const base = { run: run.id, ready: [] as Stage[], running: [] as Stage[] }
+  if (details.state === 'preparing') {
+    return { ...base, status: 'preparing', message: `run ${run.id} is still being set up by run start; work on it once run start has printed it` }
+  }
   if (details.state !== 'active') {
     return {
-      ...base, status: details.state === 'finished' ? 'finished' : details.state === 'abandoned' ? 'abandoned' : 'interrupted',
+      ...base, status: details.state,
       ...(details.disposition ? { disposition: details.disposition } : {}),
       ...(details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {}),
       ...(details.dispositionAt ? { dispositionAt: details.dispositionAt } : {}),
@@ -154,8 +160,8 @@ function claimed(db: Db, run: Run, stage: Stage, attempt: string, host: Host, sp
 }
 
 /** The budget checkpoint, which reads host logs: run it before the write lock. */
-function budgetOf(db: Db, run: Run): { budget: BudgetStatus; withBudget: { budget?: BudgetStatus } } {
-  const budget = checkpoint(db, run)
+function budgetOf(db: Db, run: Run, measure?: Measure): { budget: BudgetStatus; withBudget: { budget?: BudgetStatus } } {
+  const budget = checkpoint(db, run, measure)
   return { budget, withBudget: budget.state !== 'none' ? { budget } : {} }
 }
 
@@ -169,13 +175,13 @@ function budgetOf(db: Db, run: Run): { budget: BudgetStatus; withBudget: { budge
  * next stage. A stage that can't be built or begun is listed as unavailable.
  */
 export function claim(db: Db, repo: number, _root: string, id: string, options: ClaimOptions): WorkResult {
-  const { host, session, stage: wanted, claimedBy, adopt } = options
+  const { host, session, stage: wanted, claimedBy, adopt, measure } = options
   const first = getRun(db, repo, id)
   if (!first) throw new Refused(`run ${id} was removed`)
   const stop = closed(db, first, session)
   if (stop) return stop
   // The stage boundary: a headless run applies its budget policy here, an interactive one asks.
-  const { budget, withBudget } = budgetOf(db, first)
+  const { budget, withBudget } = budgetOf(db, first, measure)
   if (budget.decisionRequired) {
     const { running } = standing(first, stagesOf(db, first.key))
     return { run: first.id, ...withBudget, status: 'decision', ready: [], running, message: describeBudget(budget, first.id) }
@@ -228,7 +234,7 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     const attempt = randomUUID()
     try {
       // The lock covers only the begin, which checks ownership and readiness again.
-      transaction(db, () => stageStep(db, run.key, 'begin', stage, undefined, { session, attempt, claimedBy }))
+      transaction(db, () => stageStep(db, run.key, 'begin', stage, undefined, { session, attempt, claimedBy, bound: true }))
     } catch (error) {
       if (wanted === undefined && error instanceof Refused && stagesOf(db, run.key).find((s) => s.stage === stage)!.state === 'running') taken.add(stage)
       else skip(stage, error)
@@ -312,19 +318,26 @@ export function submit({ positionals, values }: Args): void {
   const session = sessionOf(values)
   const { db, repo, run, root } = openRun(id)
   try {
-    const row = stagesOf(db, run.key).find((s) => s.stage === stage)!
-    const repeated = row.state === 'done' && row.attempt === attempt
+    const completedBy = (a: string) => {
+      const row = stagesOf(db, run.key).find((s) => s.stage === stage)!
+      return row.state === 'done' && row.attempt === a
+    }
+    let repeated = completedBy(attempt)
     if (!repeated) {
       try {
         completeStage(db, run, root, stage, { model: model as string | undefined, session, attempt })
       } catch (error) {
         if (!(error instanceof Refused)) throw error
-        const now = stagesOf(db, run.key).find((s) => s.stage === stage)!
-        const open = now.state === 'running' && now.attempt === attempt
-        console.error(`reviewkit submit refused: ${error.message}`)
-        if (open) console.error(`${stage} is still running as attempt ${attempt}: fix it and submit again, or record the blocker with stage fail ${run.id} ${stage} --attempt ${attempt} --reason "<observed error>"`)
-        process.exitCode = 1
-        return
+        // An earlier submission of this attempt completed the stage while this one ran: answer as its repeat.
+        if (completedBy(attempt)) repeated = true
+        else {
+          const now = stagesOf(db, run.key).find((s) => s.stage === stage)!
+          const open = now.state === 'running' && now.attempt === attempt
+          console.error(`reviewkit submit refused: ${error.message}`)
+          if (open) console.error(`${stage} is still running as attempt ${attempt}: fix it and submit again, or record the blocker with stage fail ${run.id} ${stage} --attempt ${attempt} --reason "<observed error>"`)
+          process.exitCode = 1
+          return
+        }
       }
     }
     const done = { submitted: stage, ...(repeated ? { repeated: true } : {}) }
