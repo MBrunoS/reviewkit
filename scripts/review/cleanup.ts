@@ -15,6 +15,9 @@
  *
  * --trim also accepts --keep-review (plan and explanation), --keep-audit and
  * --keep-execute. Use reviewkit purge to clean up across all linked worktrees.
+ *
+ * A PR folder whose `.state-db` marker names another state database is kept
+ * unless its number is given: this database can't see that one's runs.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
@@ -22,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { usageError, type Args } from './args'
+import { workspaceOwner } from './repo'
 import { parseRunId } from './runs'
 import { loadSettings, type Retention } from './settings'
 import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, transaction } from './state'
@@ -184,9 +188,18 @@ export function stopApp(root: string, n: number, log = console.log): void {
   rmSync(wt, { recursive: true, force: true })
 }
 
-/** Remove a PR's workspace, ref and unfinished runs. Names any unfiled drafts that went with it, so there's a trace. */
-export function removePr(root: string, n: number, log = console.log, { history = false, protectActive = false } = {}): boolean {
+/**
+ * Remove a PR's workspace, ref and unfinished runs. Names any unfiled drafts that went with it, so there's a trace.
+ * A workspace that another state database owns is kept, with its ref, unless `foreign` is set:
+ * this database can't see that one's runs, so it can't tell whether they're still in use.
+ */
+export function removePr(root: string, n: number, log = console.log, { history = false, protectActive = false, foreign = false } = {}): boolean {
   const ws = join(root, '.review', `pr-${n}`)
+  const owner = workspaceOwner(ws)
+  if (owner.owner === 'foreign' && !foreign) {
+    log(`pr-${n}: kept, its runs are recorded in another state database (${owner.path}); \`reviewkit cleanup ${n}\` removes it anyway`)
+    return false
+  }
   const { db, repo } = openRepoDb(root)
   let unfiled: string[]
   try {
@@ -365,8 +378,9 @@ export function main({ positionals, values }: Args): void {
   if (!dryRun) pruneRevertWorktrees()
   const targets = selectPrs(local, { explicit, all, open })
   for (const n of targets) {
-    if (dryRun) console.log(local.includes(n) ? `would remove pr-${n}${history ? ' including finished reviews' : ''}` : `pr-${n}: nothing to remove`)
-    else removePr(root, n, console.log, { history })
+    const kept = !explicit.includes(n) && workspaceOwner(join(root, '.review', `pr-${n}`)).owner === 'foreign'
+    if (dryRun) console.log(!local.includes(n) ? `pr-${n}: nothing to remove` : kept ? `would keep pr-${n}: its runs are recorded in another state database` : `would remove pr-${n}${history ? ' including finished reviews' : ''}`)
+    else removePr(root, n, console.log, { history, foreign: explicit.includes(n) })
   }
   if (!targets.length) console.log(local.length ? 'nothing to remove: every reviewed PR is still open' : 'nothing to remove')
 }
