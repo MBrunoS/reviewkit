@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
+import { markWorkspaceOwner, workspaceOwner, WORKSPACE_OWNER_FILE } from '../../../scripts/review/repo'
 import { openRepoDb, runsOf, startRun } from '../../../scripts/review/state'
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }))
@@ -253,6 +254,63 @@ describe('removeClosedPrs', () => {
       expect(vi.mocked(spawnSync).mock.calls.every(([, , opts]) => opts?.cwd === root)).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('workspaces another state database owns', () => {
+  const closedEverywhere = () => {
+    vi.mocked(execFileSync).mockImplementation((_, args) => args?.[0] === 'for-each-ref' ? 'refs/review/pr-999997\nrefs/review/pr-999998\n' : '')
+    vi.mocked(spawnSync).mockReturnValue({ status: 0, stdout: '', stderr: '' } as ReturnType<typeof spawnSync>)
+  }
+
+  it("keeps another database's workspace and ref at run start, and removes this one's", () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
+    try {
+      const foreign = join(root, '.review', 'pr-999997')
+      const ours = join(root, '.review', 'pr-999998')
+      mkdirSync(foreign, { recursive: true })
+      mkdirSync(ours, { recursive: true })
+      writeFileSync(join(foreign, WORKSPACE_OWNER_FILE), '/elsewhere/state.db\n')
+      markWorkspaceOwner(ours)
+      closedEverywhere()
+      const log: string[] = []
+
+      removeClosedPrs(root, undefined, (m) => log.push(m))
+
+      expect(readdirSync(join(root, '.review'))).toEqual(['pr-999997'])
+      expect(log).toContain("pr-999997: kept, its runs are recorded in another state database (/elsewhere/state.db); `reviewkit cleanup 999997` removes it anyway")
+      expect(gitWrites()).not.toContainEqual(['update-ref', '-d', 'refs/review/pr-999997'])
+      expect(gitWrites()).toContainEqual(['update-ref', '-d', 'refs/review/pr-999998'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('removes a foreign workspace when its number is given', () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
+    try {
+      const foreign = join(root, '.review', 'pr-999997')
+      mkdirSync(foreign, { recursive: true })
+      writeFileSync(join(foreign, WORKSPACE_OWNER_FILE), '/elsewhere/state.db\n')
+      closedEverywhere()
+
+      expect(removePr(root, 999997, () => {}, { foreign: true })).toBe(true)
+      expect(existsSync(foreign)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('reads the marker against the database in use', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'review-owner-'))
+    try {
+      expect(workspaceOwner(dir)).toEqual({ owner: 'unknown' })
+      markWorkspaceOwner(dir)
+      expect(workspaceOwner(dir)).toEqual({ owner: 'ours' })
+      expect(workspaceOwner(dir, { REVIEWKIT_STATE_DB: join(dir, 'other.db') })).toEqual({ owner: 'foreign', path: readFileSync(join(dir, WORKSPACE_OWNER_FILE), 'utf8').trim() })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })

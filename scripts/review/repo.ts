@@ -12,8 +12,9 @@
  * key (repoKey).
  */
 import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.REVIEWKIT_DATA_DIR) return env.REVIEWKIT_DATA_DIR
@@ -23,6 +24,34 @@ export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
 /** The user's state database. */
 export function dbPath(env: NodeJS.ProcessEnv = process.env): string {
   return env.REVIEWKIT_STATE_DB || join(dataDir(env), 'state.db')
+}
+
+/** The file in a PR's workspace folder that names the state database its runs are recorded in. */
+export const WORKSPACE_OWNER_FILE = '.state-db'
+
+/** The state database's path as an owner marker stores it: absolute, with links resolved where it exists. */
+function ownerPath(env: NodeJS.ProcessEnv): string {
+  const path = resolve(dbPath(env))
+  try { return realpathSync(path) } catch { return path }
+}
+
+/**
+ * Which state database a PR's workspace folder (`.review/pr-<N>/`) belongs
+ * to: `ours` when its marker names this one, `foreign` with the other path
+ * when it names another, `unknown` when the folder has no marker (made before
+ * markers existed, or not made by a run start).
+ */
+export function workspaceOwner(prDir: string, env: NodeJS.ProcessEnv = process.env): { owner: 'ours' | 'unknown' } | { owner: 'foreign'; path: string } {
+  const marker = join(prDir, WORKSPACE_OWNER_FILE)
+  if (!existsSync(marker)) return { owner: 'unknown' }
+  const path = readFileSync(marker, 'utf8').trim()
+  if (!path) return { owner: 'unknown' }
+  return path === ownerPath(env) ? { owner: 'ours' } : { owner: 'foreign', path }
+}
+
+/** Mark a PR's workspace folder as this state database's. Call only after workspaceOwner found it ours or unknown. */
+export function markWorkspaceOwner(prDir: string, env: NodeJS.ProcessEnv = process.env): void {
+  writeFileSync(join(prDir, WORKSPACE_OWNER_FILE), ownerPath(env) + '\n')
 }
 
 /**

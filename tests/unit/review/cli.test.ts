@@ -1,7 +1,7 @@
 import { dropOwnershipColumns } from '../../fixtures/state-schema'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -979,6 +979,21 @@ describe('a run, through the CLI', () => {
     expect(run('run', 'resume', r.id, '--session', owner, '--recover', owner).status).toBe(1)
     expect(run('stage', 'begin', r.id, 'explain', '--session', owner).status).toBe(1)
     step('stage', 'begin', r.id, 'explain', '--session', successor)
+  })
+
+  it("marks the PR folder with its state database, and won't start there from another one", () => {
+    taskCommit(12)
+    const view = mockPr()
+    view(taskCommit(13), '')
+    step('run', 'start', '7')
+    const marker = join(repo, '.review', 'pr-7', '.state-db')
+    expect(readFileSync(marker, 'utf8').trim()).toBe(realpathSync(join(repo, 'state.db')))
+    step('run', 'cancel', '7-1')
+    env.REVIEWKIT_STATE_DB = join(repo, 'other.db')
+    const other = run('run', 'start', '7')
+    expect(other.status).toBe(1)
+    expect(other.stderr).toContain('holds runs recorded in another state database')
+    expect(readdirSync(join(repo, '.review', 'pr-7', 'runs'))).toEqual(['1'])
   })
 
   it('ignores a malformed ambient session for start and cancel, and reports it when wait needs it', () => {
