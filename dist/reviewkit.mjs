@@ -10583,6 +10583,8 @@ function parseCodexLog(text2, id) {
   let session = id;
   let subagent = false;
   const callById = /* @__PURE__ */ new Map();
+  const shellSessions = /* @__PURE__ */ new Map();
+  const shellPolls = /* @__PURE__ */ new Map();
   for (const d of parseJsonl(text2)) {
     const ts = typeof d.timestamp === "string" ? d.timestamp : "";
     const p = d.payload ?? {};
@@ -10609,11 +10611,28 @@ function parseCodexLog(text2, id) {
     } else if (d.type === "response_item" && /^(function_call|custom_tool_call|local_shell_call)$/.test(p.type ?? "")) {
       const raw = p.arguments ?? p.input ?? p.action ?? {};
       const call = { kind: "call", ts, text: codexCallText(raw), name: String(p.name ?? p.type), input: codexInput(raw) };
+      if (/(?:^|\.)write_stdin$/.test(p.name ?? "") || /\btools\.write_stdin\s*\(/.test(call.text)) {
+        shellPolls.set(call, [...call.text.matchAll(/\bsession_id\\?["']?\s*:\s*(\d+)/g)].map((match) => Number(match[1])));
+      }
       if (typeof p.call_id === "string") callById.set(p.call_id, call);
       events.push(call);
     } else if (d.type === "response_item" && /_call_output$/.test(p.type ?? "")) {
       const call = callById.get(p.call_id);
-      if (call) call.result = resultText(p.output);
+      if (call) {
+        const shells = codexShellResults(p.output);
+        call.result = shells.length ? shells.map(({ output }) => output).join("\n").slice(0, 2e3) : resultText(p.output);
+        const polls = shellPolls.get(call);
+        if (polls?.length === 1 && shells.length === 1) {
+          const shellId = polls[0];
+          const origin = shellSessions.get(shellId);
+          if (origin) {
+            origin.result = ((origin.result ?? "") + "\n" + call.result).slice(0, 2e3);
+            if (shells.length === 1 && shells[0].finished) shellSessions.delete(shellId);
+          }
+        } else if (!polls && shells.length === 1 && shells[0].sessionId !== void 0) {
+          shellSessions.set(shells[0].sessionId, call);
+        }
+      }
     }
   }
   return { id, tool: "codex", session, ...subagent ? { subagent } : {}, events };
@@ -10625,6 +10644,25 @@ function codexInput(raw) {
   } catch {
     return raw;
   }
+}
+function codexShellResults(raw) {
+  const blocks = Array.isArray(raw) ? raw : [raw];
+  return blocks.flatMap((block) => {
+    let value2 = typeof block === "string" ? block : block?.text ?? block;
+    if (typeof value2 === "string") {
+      try {
+        value2 = JSON.parse(value2);
+      } catch {
+        return [];
+      }
+    }
+    if (!value2 || typeof value2.output !== "string" || typeof value2.wall_time_seconds !== "number") return [];
+    return [{
+      output: value2.output,
+      sessionId: typeof value2.session_id === "number" ? value2.session_id : void 0,
+      finished: typeof value2.exit_code === "number"
+    }];
+  });
 }
 function resultText(raw) {
   const text2 = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.map((b) => typeof b === "string" ? b : typeof b?.text === "string" ? b.text : "").join("\n") : JSON.stringify(raw ?? "");
@@ -10643,7 +10681,7 @@ function codexCallText(raw) {
   return typeof raw === "string" ? raw : JSON.stringify(raw);
 }
 function explicitStage(text2, pr, result) {
-  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`]|$)`).exec(text2)?.[1];
+  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`;&|)]|$)`).exec(text2)?.[1];
   return begun ?? claimedStage(text2, pr, result)?.stage;
 }
 function claimedStage(text2, pr, result) {
@@ -11065,7 +11103,10 @@ function main6({ positionals, values: values2 }) {
     return;
   }
   if (!summary?.rows.length) {
-    throw new Error(`usage unavailable for ${run2?.id ?? `PR #${pr}`}. ${collection?.gaps.join(" ") ?? "No attributable host token records were found."}`);
+    console.error(`reviewkit usage: usage unavailable for ${run2?.id ?? `PR #${pr}`}. ${collection?.gaps.join(" ") ?? "No attributable host token records were found."}`);
+    process.exitCode = 1;
+    db.close();
+    return;
   }
   const own = run2 ? usageOf(db, run2.key) : void 0;
   const level = workspace?.depth?.level ?? own?.level;
