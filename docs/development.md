@@ -55,6 +55,7 @@ The skills are prose. A review is still the real test, but `reviewkit trace-chec
 | Rule | Fails when |
 | --- | --- |
 | `blind-plan` | Any agent reads `tests.diff`, or a file the project's config classifies as a test, before `plan.md` is written (or, if the write isn't seen, before plan is marked done or submitted) |
+| `blind-paraphrase` | Explain's stage spec said `subagent`, and the explain subagent read `intent.md` before it wrote `explain.md` with its `## What the diff does` section. Inline explanation isn't checked: the plan already read the intent in that session, and the explainer marks its paraphrase as written after the intent |
 | `subagents` | Explain's or nearby's stage spec (from `stage spec`, or the spec `work` or `submit` returned with its claim) said `subagent`, and no subagent opened the stage's skill or wrote its output; the coordinator did that work itself; or the coordinator read the output (`explain.md`, `nearby.md`, `issues/*.md`) before the subagent's log ended |
 | `no-polling` | The coordinator runs `sleep` or `watch`, or makes the same call three times in a row. Codex's wait for its agents is the completion event, not polling |
 | `worker-lifecycle` | A subagent runs `reviewkit stage begin`, `done` or `fail`, `work` or `submit` |

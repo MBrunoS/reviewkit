@@ -11,7 +11,7 @@ ReviewKit splits the question in two:
 2. **Is it tested?** An auditor maps the PR's tests to that plan. The **revert check** then proves each test actually depends on the change: it runs the tests again with the change taken away (`revert-check.md`).
 
 Around that core, other stages:
-- explain each part of the diff and check the PR's claims;
+- describe what the diff does from the code alone, then explain it against the PR's intent and check the PR's claims;
 - account for behaviour the PR removed;
 - prove pre-existing bugs found nearby;
 - when the project's notes say how to run the app, probe untested cases against a running copy of it.
@@ -35,8 +35,8 @@ Each level does different work:
 | Level | What runs | Selected automatically |
 | --- | --- | --- |
 | **Lite** | One pass in the host agent (`review-lite`). `run start` still builds the scripted context (intent, `source.diff`, `tests.diff`, `signals.md`). Plan, explain, audit, the revert check, verification, nearby, execute and hand-off don't run. Findings use the same categories and proof rule, and the report header says what Lite left out. When the signals look risky, the report suggests `--standard` | Up to 3 diff locations, no risk path |
-| **Standard** | The regular workflow: blind plan, explain, audit with the revert check, verification and the report. Sonnet is the default Claude explainer and GPT-6 Luna the default Codex explainer | Everything else |
-| **Deep** | The full workflow with the stronger explainer (Opus on Claude, GPT-6.1 Sol on Codex), plus nearby search and execute where settings and project support allow. Small Deep diffs are explained inline | A risk path, or 16 or more locations |
+| **Standard** | The core: blind plan, audit with the revert check, the claims check against `signals.md`, and the report. Explain is **targeted**: it describes what the diff does, then analyzes only removed behaviour, the PR's claims and what `signals.md` flags, without a per-hunk change map. Nearby doesn't run. Execute runs only when the audit leaves an untested high-risk case and the project says how to run the app. The verifier checks only Blockers demoted for want of proof. The report header says what Standard left out and suggests `--deep` when the run turns up a reason. Sonnet is the default Claude explainer and GPT-6 Luna the default Codex explainer | Everything else |
+| **Deep** | The full workflow: per-hunk explanation with the stronger explainer (Opus on Claude, GPT-6.1 Sol on Codex), nearby search, execute for every untested high-risk case where settings and project support allow, and verification of every code-backed Should fix claim. Small Deep diffs are explained inline | A risk path, or 16 or more locations |
 | **Ultra** | Today, Deep's workflow recorded as Ultra, with its own budget and history. The extra analysis it will add is tracked separately | Never. When a risk path selects Deep, `run start` says Ultra exists, without asking |
 
 Use `--lite`, `--standard`, `--deep` or `--ultra` to override the route; pass at most one. `--quick` is a deprecated alias for `--lite` for one release and prints a note saying so. Runs started at Quick before Lite stay in the history as Quick: they never train Lite's estimates, and `reviewkit compare` shows each run's level.
@@ -62,7 +62,7 @@ context ─┬─ revert check (background) ────────────
 - **The plan stays blind by ordering.** It comes first in the main session, and the PR's tests are first opened by the audit.
 - **No polling.** The coordinator learns that a subagent finished from the runtime. It checks only at stage boundaries, and waits for both subagents just before the report.
 
-Which optional stages run, and whether subagents are used, comes from your settings (`configuration.md`). The report's header lists every stage that was skipped, and why.
+At Standard, nearby doesn't run, and execute runs only when the audit's "Untested high-risk cases" lists one: `reviewkit work` skips it otherwise, with that reason. Which optional stages run, and whether subagents are used, also comes from your settings (`configuration.md`). The report's header lists every stage that was skipped, and why.
 
 ## What each stage does
 
@@ -70,7 +70,7 @@ Which optional stages run, and whether subagents are used, comes from your setti
 | --- | --- | --- | --- |
 | Start the run (`reviewkit run start`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `meta.json` |
 | Plan (`review-plan`) | What should be tested? | intent, source diff, signals, non-test source | `plan.md` |
-| Explain (`review-explain`) | What does each part of the diff do, why, and what did the PR remove? | intent, source diff, signals, source at head and base | `explain.md` |
+| Explain (`review-explain`) | What does the diff do, read from the code alone? Then: why, what did the PR remove, and do its claims hold? At Standard only removed behaviour, claims and signals; at Deep every hunk | source diff, signals, callers and source at head and base first; then intent | `explain.md` |
 | Nearby (`review-nearby`) | Which bugs near the change are older than it, and are they filed? | the plan's and explainer's leads, source at the merge base, GitHub issues | `nearby.md`, `issues/*.md` drafts |
 | Audit (`review-audit`) | Do the PR's tests cover the plan, and do they fail without the change? | plan, `tests.diff`, the revert check | `audit.md` |
 | Execute (`review-execute`) | For high-risk cases no test proves: what does the real API answer? | audit | `execute.md`, `probes/` |
@@ -100,6 +100,7 @@ These came from real misses. Each one closes a way a review used to go wrong.
   - The planner adds a case for each removed block a user or the system could notice.
   - The explainer compares **effects, not calls**. It follows a removed call into the helper it called, lists each effect separately, and says what takes over each one, and in which situations.
   - Each row gets a fixed verdict: Replaced, Fewer situations, Dropped on purpose, Dropped and not explained, or Mechanical.
+- **The explainer describes the diff before reading what the author says it does.** It writes `explain.md`'s "What the diff does" from `source.diff`, `signals.md`, `callers.md` and source at base and head only, then reads `intent.md` and compares. An effect the intent doesn't mention is "not explained". A claim the paraphrase doesn't support is a claims finding. A plausible but wrong description is easy to confirm once read, and harder to miss once the code has been described without it. When explain runs in a subagent, `reviewkit trace-check` checks the order (`blind-paraphrase`). Inline, the plan has already read the intent in the same session, so the paraphrase says it was written after the intent.
 - **High-risk cases are planned under broken conditions too.** For each high-risk case, the planner asks what it silently depends on: the screen open, the connection up, one session, fresh data, the role, the time, a background job. Where the code could behave differently, the broken variant becomes its own case.
 - **The PR's claims are checked against the diff:**
   - a schema change without a stated backfill;
@@ -117,12 +118,12 @@ These came from real misses. Each one closes a way a review used to go wrong.
 | --- | --- | --- | --- |
 | Coordinator: context, plan, audit, execute, report, hand-off | your session's model | your session's model | one context, read once |
 | Explain | Sonnet (Standard), Opus (Deep) | `gpt-6-luna`, high effort (Standard), `gpt-6.1-sol`, medium effort (Deep) | the slowest stage and the subtlest: removed-behaviour analysis |
-| Nearby | Haiku | `gpt-6-luna`, low effort | lookups at the merge base and `gh` searches |
+| Nearby (Deep and Ultra) | Haiku | `gpt-6-luna`, low effort | lookups at the merge base and `gh` searches |
 | Finding verification | Haiku by default | `gpt-6-luna` by default, low effort | one batch of unproven claims and their cited code |
 
 The installer lets you pick other models or turn off subagents.
 
-Before rendering, the coordinator sends code-backed Should fix claims, including weak blockers demoted under the proof rule, to one model that differs from their sources. The batch contains each claim and its cited lines at the reviewed commit. A confirmation leaves the finding in place. A refutation moves it to **Also noted** as disputed and removes it from the verdict. Claims with no decision stay in place. The report and `review.json` count completed decisions and refutations. The settings key `stages.verifyFindings` disables the pass.
+Before rendering, the coordinator sends code-backed Should fix claims, including weak blockers demoted under the proof rule, to one model that differs from their sources. At Standard it sends only the demoted blockers, the claims that decide whether a PR is blocked; Deep and Ultra send them all. The batch contains each claim and its cited lines at the reviewed commit. A confirmation leaves the finding in place. A refutation moves it to **Also noted** as disputed and removes it from the verdict. Claims with no decision stay in place. The report and `review.json` count completed decisions and refutations. The settings key `stages.verifyFindings` disables the pass.
 
 **Verifier token cost.** A single read-only Codex worker using GPT-6 Luna at low effort checked three curated claims against excerpts from [Prettier PR #20297](https://github.com/prettier/prettier/pull/20297), head `1437434d39a9557b898905cc2c72f161dce2feb7`. It confirmed one, refuted one and returned no decision on one. Codex reported 41,319 input tokens, including 19,968 cached tokens, and 217 output tokens. This measures the verifier invocation, including its startup context.
 

@@ -1,4 +1,4 @@
-import { nextStages, parseRunId, plannedSkips, refusal, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { nextStages, parseRunId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
 
 const run = (states: Partial<Record<Stage, StageState>>): StageRow[] =>
   STAGES.map((stage) => ({ stage, state: states[stage] ?? 'pending' }))
@@ -79,8 +79,7 @@ describe('run ids', () => {
 describe('stages skipped up front', () => {
   const on = { run: true }
   const all = { nearby: on, execute: on, handoff: on }
-  it('skips nothing at Standard or Deep with everything on', () => {
-    expect(plannedSkips('standard', all)).toEqual({})
+  it('skips nothing at Deep or Ultra with everything on', () => {
     expect(plannedSkips('deep', all)).toEqual({})
     expect(plannedSkips('ultra', all)).toEqual({})
   })
@@ -88,6 +87,11 @@ describe('stages skipped up front', () => {
     const lite = { plan: 'Lite', explain: 'Lite', audit: 'Lite', execute: 'Lite', nearby: 'Lite', handoff: 'Lite' }
     expect(plannedSkips('lite', all)).toEqual(lite)
     expect(plannedSkips('lite', { nearby: { run: false, reason: 'off' }, execute: on, handoff: on })).toEqual(lite)
+  })
+  it('skips nearby at Standard, giving the settings\' reason first', () => {
+    expect(plannedSkips('standard', all)).toEqual({ nearby: STANDARD_NEARBY })
+    expect(plannedSkips('standard', { ...all, nearby: { run: false, reason: 'off' } })).toEqual({ nearby: 'off' })
+    expect(plannedSkips('standard', { ...all, execute: { run: false, reason: 'no app' } })).toEqual({ nearby: STANDARD_NEARBY, execute: 'no app' })
   })
   it('keeps the old skips for a Quick run: nearby and execute, but not the hand-off', () => {
     expect(plannedSkips('quick', all)).toEqual({ nearby: 'Quick', execute: 'Quick' })

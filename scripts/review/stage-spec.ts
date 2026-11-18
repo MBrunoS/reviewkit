@@ -66,6 +66,23 @@ function emptyLeadSection(path: string, heading: string, optional = false): bool
   return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, '$1')))
 }
 
+/** The audit.md heading that lists the high-risk cases the PR's tests leave unproven, or `none`. */
+export const UNTESTED_HEADING = 'Untested high-risk cases'
+export const EXECUTE_NOT_NEEDED = 'Standard: the audit left no untested high-risk case'
+
+/**
+ * Why a Standard run's execute isn't needed, or null when it should run. It runs
+ * on demand: only when the audit leaves an untested high-risk case. A missing
+ * or unfamiliar section runs it, like the nearby leads above.
+ */
+export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace'>, stage: Stage): string | null {
+  if (stage !== 'execute' || run.level !== 'standard') return null
+  return emptyLeadSection(join(run.root, run.workspace, 'audit.md'), UNTESTED_HEADING) ? EXECUTE_NOT_NEEDED : null
+}
+
+/** How much explain covers: every hunk at Deep and Ultra, only what removed behaviour, claims and signals flag at Standard (#61). */
+export const explainScope = (level: string): 'targeted' | 'full' => (level === 'standard' ? 'targeted' : 'full')
+
 /** Whether a stage runs in a background subagent rather than inline. */
 function routesInBackground(run: Run, stage: Stage, settings: UserSettings, diffBytes: number, trivialCandidate: boolean, noNearbyLeads: boolean): boolean {
   return !noNearbyLeads && !trivialCandidate && settings.subagents && isStoredLevel(run.level) && !inlineExplanation(run.level, diffBytes) && (stage === 'explain' || stage === 'nearby')
@@ -92,6 +109,11 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       model: background ? settings.models[host][role] : 'inherit',
       ...(background && host === 'codex' ? { reasoningEffort: stage === 'nearby' ? 'low' : deepWorkflow(run.level) ? 'medium' : 'high' } : {}),
     },
+    ...(stage === 'explain' ? {
+      explainScope: explainScope(run.level),
+      // A subagent explainer gets only this spec, so it reads the intent first when its skill says to. Inline, the plan already read it.
+      paraphrase: { blind: background },
+    } : {}),
     ...(stage === 'report' && !lite ? {
       verification: {
         ...effectiveStages(settings, false).verifyFindings,
@@ -132,6 +154,10 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
       'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.',
       ...(findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : []),
+      ...(stage === 'explain' ? [
+        `Write explain.md's "What the diff does" section from the code before you read intent.md, and keep it as written.${background ? '' : ' paraphrase.blind is false: this session already read the intent, so mark the paraphrase as the skill says.'}`,
+        ...(explainScope(run.level) === 'targeted' ? ['explainScope is targeted (Standard): explain only removed behaviour, the intent\'s claims and what signals.md flags, with no Change map. Deep explains every hunk.'] : []),
+      ] : []),
       ...(noNearbyLeads ? ['The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation.'] : []),
       ...(background ? ['Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked.'] : []),
       ...(lite ? ['This is a Lite review: one pass in this session. Do not dispatch subagents, run a verifier, start the revert check or execute PR code. Write findings, report-prose.json and the rendered report as the skill says.'] : []),

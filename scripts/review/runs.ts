@@ -105,11 +105,16 @@ export const workspaceOf = (pr: number, seq: number) => `.review/pr-${pr}/runs/$
 /** The stages a Lite review never runs: its one pass is the report stage. */
 export const LITE_SKIPS: readonly Stage[] = ['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff']
 
+/** Why a Standard run skips nearby: the search for older bugs is Deep's and Ultra's. */
+export const STANDARD_NEARBY = 'Standard: runs at Deep and Ultra'
+
 /**
  * The stages a new run skips from the start, with the reason the report's
  * `Skipped:` line gives. `settings` is `effectiveStages` from settings.ts: the
  * reviewer's choices limited by what the project supports. Lite skips every
  * analysis stage and the hand-off; its single pass runs as the report stage.
+ * Standard skips nearby. Its execute runs on demand: `work` skips it when the
+ * audit leaves no untested high-risk case (`executeOnDemand` in stage-spec.ts).
  */
 export function plannedSkips(
   level: string,
@@ -125,6 +130,7 @@ export function plannedSkips(
     if (!s.run) skips[stage] = s.reason ?? 'turned off'
     // Quick runs started before Lite existed keep their old skips.
     else if (level === 'quick' && stage !== 'handoff') skips[stage] = 'Quick'
+    else if (level === 'standard' && stage === 'nearby') skips[stage] = STANDARD_NEARBY
   }
   return skips
 }

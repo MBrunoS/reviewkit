@@ -386,7 +386,7 @@ describe('saved review analytics', () => {
     const started = run('run', 'start', '7', '--standard')
     expect(started.status, started.stderr).toBe(0)
     expect(started.stdout).toMatch(/Estimated input: ~[\d,]+ tokens \(rough guess: no past review at this level to compare; no per-stage history from Standard full review\(s\) here yet\)/)
-    expect(started.stdout).toContain('API-equivalent estimate unavailable: no per-stage history for setup, plan, explain, nearby, audit, report, finish, other.')
+    expect(started.stdout).toContain('API-equivalent estimate unavailable: no per-stage history for setup, plan, explain, audit, report, finish, other.')
     const { db, repoId } = openState()
     const review = getRun(db, repoId, '7-1')!
     try {
@@ -394,7 +394,7 @@ describe('saved review analytics', () => {
     } finally { db.close() }
     mockUsage(review, 'claude-test')
     const usage = json('usage', review.id, '--record')
-    expect(usage.estimate).toMatchObject({ schema: 1, level: 'standard', basis: 'total', skipped: ['execute', 'handoff'],
+    expect(usage.estimate).toMatchObject({ schema: 1, level: 'standard', basis: 'total', skipped: ['nearby', 'execute', 'handoff'],
       cost: { currency: 'USD', source: 'Example rates', amount: null } })
     const table = run('usage', review.id)
     expect(table.stdout).toMatch(/Estimate at run start \(whole-review model: no per-stage history\): input ~[\d.]+k estimated, 620 used \(0\.00\d+× the estimate\)/)
@@ -531,7 +531,7 @@ for stage in $stages; do
   if [ "$stage" = audit ]; then
     printf '{"kind":"unchecked","stage":"audit","what":"running the tests","reason":"headless"}' | "$REVIEWKIT_TEST_CLI" evidence add "$run" --json > /dev/null
   fi
-  printf 'Test stage\n' > "$stage.md"
+  if [ "$stage" = explain ]; then printf '## What the diff does\n\nTest stage\n' > "$stage.md"; else printf 'Test stage\n' > "$stage.md"; fi
   "$REVIEWKIT_TEST_CLI" stage done "$run" "$stage"
 done
 "$REVIEWKIT_TEST_CLI" stage begin "$run" report
@@ -774,7 +774,7 @@ ${commands}
     step('run', 'start', '7', '--standard')
     for (const stage of ['plan', 'explain', 'audit']) {
       step('stage', 'begin', '7-1', stage)
-      write('7-1', stage + '.md')
+      write('7-1', stage + '.md', stage === 'explain' ? '## What the diff does\n' : 'x')
       step('stage', 'done', '7-1', stage)
     }
     step('stage', 'skip', '7-1', 'execute', 'handoff', '--reason', 'fixture')
@@ -2075,7 +2075,7 @@ esac`)
 
   it('verifies one batch against pinned code and retains disputes outside the verdict', () => {
     const head = taskCommit(12)
-    const { id } = seed({ base: head, head })
+    const { id } = seed({ base: head, head, level: 'deep' })
     intent(id)
     const saved = ['Should fix', 'Should fix', 'Blocker'].map((category, i) =>
       JSON.parse(addFinding(id, { ...finding, category, rule: `Verification marker ${i}` }).stdout))
@@ -2086,7 +2086,7 @@ esac`)
       ])),
     })
     write(id, 'report-prose.json', prose())
-    write(id, 'explain.md', '## Removed behaviour\n| Behaviour | Verdict |\n|---|---|\n| Retry | Fewer situations |\n')
+    write(id, 'explain.md', '## What the diff does\nSaves a task.\n## Removed behaviour\n| Behaviour | Verdict |\n|---|---|\n| Retry | Fewer situations |\n')
     writeFileSync(join(repo, finding.path), 'uncommitted source\n')
     expect(run('report', id, '--verification-input').stderr).toContain('--verification-input --host')
     const batch = run('report', id, '--verification-input', '--host', 'codex')
@@ -2184,7 +2184,7 @@ esac`)
 
   it('routes attributed claims to one independent verifier and keeps undecided claims active', () => {
     const head = taskCommit(12)
-    const { id } = seed({ base: head, head })
+    const { id } = seed({ base: head, head, level: 'deep' })
     intent(id)
     write(id, 'meta.json', JSON.stringify({ run: id, head, base: head, diffBytes: 100_000 }))
     mkdirSync(env.REVIEWKIT_CONFIG_DIR!, { recursive: true })
@@ -2195,9 +2195,9 @@ esac`)
       return JSON.parse(result.stdout)
     }
     const explain = spec('explain').execution
-    expect(explain).toMatchObject({ mode: 'subagent', model: 'sonnet' })
+    expect(explain).toMatchObject({ mode: 'subagent', model: 'opus' })
     step('stage', 'begin', id, 'explain')
-    write(id, 'explain.md', 'The change saves a task.')
+    write(id, 'explain.md', '## What the diff does\nThe change saves a task.')
     const explainerModel = 'claude-sonnet-4-6'
     expect(run('stage', 'done', id, 'explain', '--model', 'inherit').status).toBe(2)
     step('stage', 'done', id, 'explain', '--model', explainerModel)
@@ -2285,7 +2285,7 @@ esac`)
 
   it('reports model overlap when every configured verifier produced the claim', () => {
     const head = taskCommit(12)
-    const { id } = seed({ base: head, head })
+    const { id } = seed({ base: head, head, level: 'deep' })
     intent(id)
     const { findingId } = JSON.parse(addFinding(id).stdout)
     write(id, 'report-prose.json', JSON.stringify({
@@ -2306,12 +2306,53 @@ esac`)
       .toContain('verification exclusions do not agree with findings')
   })
 
-  it('lets a refuted finding account for the removed-behaviour row it links, across files', () => {
+  it('verifies only demoted Blockers at Standard, and says so in the header', () => {
     const head = taskCommit(12)
     const { id } = seed({ base: head, head })
     intent(id)
+    const [plain, demoted] = [0, 1].map((i) => JSON.parse(addFinding(id, { ...finding, rule: `Standard marker ${i}` }).stdout))
+    const prose = (raisedAs: unknown) => JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: {
+        [plain.findingId]: { ...details, sourceModels: ['gpt-6-luna'] },
+        [demoted.findingId]: { ...details, sourceModels: ['gpt-6-luna'], raisedAs },
+      },
+    })
+    write(id, 'report-prose.json', prose('Blocker'))
+    const batch = run('report', id, '--verification-input', '--host', 'codex')
+    expect(batch.status, batch.stderr).toBe(0)
+    const { candidates, excluded } = JSON.parse(batch.stdout)
+    expect(candidates.map((c: { findingId: string }) => c.findingId)).toEqual([demoted.findingId])
+    // The claim Standard leaves out on purpose is not counted as excluded.
+    expect(excluded).toEqual({ unknownAttribution: 0, modelOverlap: 0 })
+    step('report', id)
+    expect(artifact(id, 'report.md')).toContain('Standard review: the explanation covers removed behaviour')
+    expect(artifact(id, 'report.md')).not.toContain('Deep suggested')
+    write(id, 'report-prose.json', prose('Should fix'))
+    expect(run('report', id).stderr).toContain('raisedAs may only be "Blocker"')
+
+    // A plain claim with no known producer and a demoted Blocker every verifier produced: exclusions count only the demoted one.
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: {
+        [plain.findingId]: details,
+        [demoted.findingId]: { ...details, sourceModels: ['gpt-6-luna', 'gpt-6.1-sol'], raisedAs: 'Blocker' },
+      },
+    }))
+    const overlap = JSON.parse(run('report', id, '--verification-input', '--host', 'codex').stdout)
+    expect(overlap).toEqual({ model: null, candidates: [], excluded: { unknownAttribution: 0, modelOverlap: 1 } })
+    write(id, 'verification.json', '{"model":null,"decisions":[]}')
+    step('report', id)
+    step('check-review', id)
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 0, refuted: 0, model: null, excluded: { unknownAttribution: 0, modelOverlap: 1 } })
+  })
+
+  it('lets a refuted finding account for the removed-behaviour row it links, across files', () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head, level: 'deep' })
+    intent(id)
     // The row cites only a deleted base file; the finding cites a surviving head site.
-    write(id, 'explain.md', '## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n' +
+    write(id, 'explain.md', '## What the diff does\nSaves a task.\n## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n' +
       '| Retried failed saves ([deleted.ts:4](https://github.com/o/r/blob/' + 'b'.repeat(40) + '/deleted.ts#L4)) | Nothing | No | Dropped, not explained |\n')
     const { findingId } = JSON.parse(addFinding(id, { ...finding, rule: 'Retry dropped' }).stdout)
     const prose = (removedBehaviour?: unknown) => write(id, 'report-prose.json', JSON.stringify({
@@ -2342,7 +2383,7 @@ esac`)
     const head = taskCommit(12)
     const { id } = seed({ base: head, head })
     intent(id)
-    write(id, 'explain.md', '## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n' +
+    write(id, 'explain.md', '## What the diff does\nSaves a task.\n## Removed behaviour\n| What it did (base) | Now done by (head) | Same situations? | Verdict |\n|---|---|---|---|\n' +
       '| Retried failed saves | Nothing | No | Dropped, not explained |\n')
     const { findingId } = JSON.parse(addFinding(id, { ...finding, rule: 'Retry dropped' }).stdout)
     const prose = (removedBehaviour?: unknown) => write(id, 'report-prose.json', JSON.stringify({
@@ -2389,7 +2430,7 @@ esac`)
 
   it('says when verification never ran and still counts unattributed claims', () => {
     const head = taskCommit(12)
-    const { id } = seed({ base: head, head })
+    const { id } = seed({ base: head, head, level: 'deep' })
     intent(id)
     const known = JSON.parse(addFinding(id, { ...finding, rule: 'Attributed claim' }).stdout)
     const unknown = JSON.parse(addFinding(id, { ...finding, rule: 'Unattributed claim' }).stdout)
@@ -2447,7 +2488,7 @@ esac`)
     writeFileSync(join(repo, path), '{"enabled":true}\n')
     git('add', path)
     const head = commit('Add verifier configuration')
-    const { id } = seed({ base: head, head })
+    const { id } = seed({ base: head, head, level: 'deep' })
     intent(id)
     const result = addFinding(id, { ...finding, path, startLine: 1, endLine: 1, quote: '{"enabled":true}' })
     expect(result.status, result.stderr).toBe(0)
@@ -2558,7 +2599,7 @@ it('uses valid legacy settings and routes empty nearby leads inline', () => {
   expect(JSON.parse(run('settings').stdout).revertCheck.run).toBe(false)
   for (const [stage, body] of [
     ['plan', '## Noticed nearby (not this PR)\n- None.'],
-    ['explain', '## Nearby leads\n_none_'],
+    ['explain', '## What the diff does\nSaves a task.\n## Nearby leads\n_none_'],
     ['audit', 'Audit complete'],
   ]) {
     step('stage', 'begin', r.id, stage)
@@ -2568,7 +2609,7 @@ it('uses valid legacy settings and routes empty nearby leads inline', () => {
   const nearby = () => JSON.parse(run('stage', 'spec', r.id, 'nearby', '--host', 'claude', '--json').stdout)
   expect(nearby().execution.mode).toBe('inline')
   expect(nearby().instructions.join(' ')).toContain('found no nearby leads')
-  write(r.id, 'explain.md', '## Nearby leads\n- src/caller.ts:42: retry can duplicate a save')
+  write(r.id, 'explain.md', '## What the diff does\nSaves a task.\n## Nearby leads\n- src/caller.ts:42: retry can duplicate a save')
   expect(nearby().execution.mode).toBe('subagent')
 })
 
@@ -2900,6 +2941,29 @@ describe('work and submit, through the bundle', () => {
   const stageOf = (id: string, stage: string) =>
     JSON.parse(run('status', id, '--json').stdout).runs[0].stages.find((s: { stage: string }) => s.stage === stage)
 
+  it("skips a Standard run's execute when the audit lists no untested high-risk case, and runs it otherwise", () => {
+    const go = (level: string, audit: string) => {
+      const r = seed({ level })
+      meta(r)
+      for (const stage of ['plan', 'explain', 'audit']) {
+        step('stage', 'begin', r.id, stage, '--session', owner)
+        write(r.id, `${stage}.md`, { plan: 'x', explain: '## What the diff does\n', audit }[stage])
+        step('stage', 'done', r.id, stage, '--session', owner)
+      }
+      const claim = json(run('work', r.id, '--host', 'claude', '--session', owner))
+      const result = { claim, execute: stageOf(r.id, 'execute') }
+      step('run', 'cancel', r.id)
+      return result
+    }
+    const none = go('standard', '## Untested high-risk cases\nnone\n')
+    expect(none.execute).toMatchObject({ state: 'skipped', reason: 'Standard: the audit left no untested high-risk case' })
+    expect(none.claim.began).not.toBe('execute')
+    // A listed case, a missing section, or Deep: execute runs.
+    expect(go('standard', '## Untested high-risk cases\n- Retry after a timeout saves twice\n').claim.began).toBe('execute')
+    expect(go('standard', 'Audit with no such section.').claim.began).toBe('execute')
+    expect(go('deep', '## Untested high-risk cases\nnone\n').claim.began).toBe('execute')
+  })
+
   it('claims subagent stages first, returns the spec with the ledger, and completes only the current attempt', () => {
     const r = seed()
     meta(r)
@@ -2939,7 +3003,7 @@ describe('work and submit, through the bundle', () => {
     step('stage', 'fail', r.id, 'explain', '--attempt', explain.attempt, '--reason', 'worker crashed')
     const again = json(work(r.id, '--stage', 'explain'))
     expect(again.attempt).not.toBe(explain.attempt)
-    write(r.id, 'explain.md')
+    write(r.id, 'explain.md', '## What the diff does\n')
     const stale = submit(r.id, 'explain', explain.attempt, '--host', 'claude')
     expect(stale.stderr).toContain(`attempt ${explain.attempt} is no longer explain's current attempt (${again.attempt}): another claim took the stage over`)
     expect(stale.stderr).not.toContain('fix it and submit again')

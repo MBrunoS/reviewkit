@@ -377,10 +377,11 @@ function plannedSkips(level, settings) {
     const s = settings[stage];
     if (!s.run) skips[stage] = s.reason ?? "turned off";
     else if (level === "quick" && stage !== "handoff") skips[stage] = "Quick";
+    else if (level === "standard" && stage === "nearby") skips[stage] = STANDARD_NEARBY;
   }
   return skips;
 }
-var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, satisfied, AFTER, runId, workspaceOf, LITE_SKIPS;
+var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, satisfied, AFTER, runId, workspaceOf, LITE_SKIPS, STANDARD_NEARBY;
 var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
@@ -410,6 +411,7 @@ var init_runs = __esm({
     runId = (pr, seq) => `${pr}-${seq}`;
     workspaceOf = (pr, seq) => `.review/pr-${pr}/runs/${seq}`;
     LITE_SKIPS = ["plan", "explain", "audit", "execute", "nearby", "handoff"];
+    STANDARD_NEARBY = "Standard: runs at Deep and Ultra";
   }
 });
 
@@ -577,13 +579,14 @@ function readVerification(ws, candidates) {
   }
   return { model, decisions, stale };
 }
-var PLACEHOLDER_MODELS, knownModel, isVerificationClaim;
+var PLACEHOLDER_MODELS, knownModel, isVerificationClaim, inVerificationScope;
 var init_verification = __esm({
   "scripts/review/verification.ts"() {
     "use strict";
     PLACEHOLDER_MODELS = ["inherit", "unknown"];
     knownModel = (model) => typeof model === "string" && Boolean(model.trim()) && !PLACEHOLDER_MODELS.includes(modelName(model));
     isVerificationClaim = (category, evidenceKind) => category === "Should fix" && (evidenceKind ?? "claim") === "claim";
+    inVerificationScope = (level, details) => level !== "standard" || details?.raisedAs === "Blocker";
   }
 });
 
@@ -9005,7 +9008,9 @@ function reviewProblems(input) {
       const claims = findings.filter((f) => "path" in f && isVerificationClaim(f.category, f.evidence.kind));
       const known = claims.filter((f) => knownSourceModels(f.sourceModels));
       const overlap = model === void 0 ? void 0 : model === null ? known.length : known.filter((f) => !independent(model, f)).length;
-      if (excluded.unknownAttribution !== claims.length - known.length || excluded.modelOverlap !== overlap) {
+      const scoped = input.level === "standard";
+      const agrees = (count, all) => scoped ? count === void 0 === (all === void 0) && (count ?? 0) <= (all ?? 0) : count === all;
+      if (!agrees(excluded.unknownAttribution, claims.length - known.length) || !agrees(excluded.modelOverlap, overlap)) {
         problems.push("verification exclusions do not agree with findings");
       }
     }
@@ -13250,7 +13255,9 @@ var init_budget = __esm({
 var report_exports = {};
 __export(report_exports, {
   LITE_NOTE: () => LITE_NOTE,
+  STANDARD_NOTE: () => STANDARD_NOTE,
   checkCitations: () => checkCitations,
+  deepReasons: () => deepReasons,
   exclusionNote: () => exclusionNote,
   main: () => main11,
   renderRecord: () => renderRecord,
@@ -13260,6 +13267,14 @@ import { execFileSync as execFileSync7 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { existsSync as existsSync11, readFileSync as readFileSync13, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join13 } from "node:path";
+function deepReasons(blockers, gaps, explain = "") {
+  const needs = /^## Needs Deep\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(explain)?.[1].split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, "").trim()).filter((line) => line && !/^_?none\.?_?$/i.test(line)) ?? [];
+  return [
+    ...blockers ? [`${blockers} blocker${blockers === 1 ? "" : "s"}`] : [],
+    ...gaps ? [`${gaps} removed behaviour not fully replaced`] : [],
+    ...needs.map((line) => `the explainer flagged: ${line}`)
+  ];
+}
 function readProse(ws) {
   const prose = JSON.parse(readFileSync13(join13(ws, "report-prose.json"), "utf8"));
   if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("report-prose.json must be an object");
@@ -13460,7 +13475,13 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
           throw new Error(`report-prose.json: details.${finding.findingId}.sourceStages must list distinct stages from ${FINDING_STAGES.join(", ")}`);
         }
       }
-      const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind));
+      for (const finding of findings) {
+        const raisedAs = prose.details?.[finding.findingId]?.raisedAs;
+        if (raisedAs !== void 0 && (raisedAs !== "Blocker" || finding.category !== "Should fix")) {
+          throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`);
+        }
+      }
+      const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run2.level, prose.details?.[finding.findingId]));
       const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
       const verifyStage = prose.trivial ? void 0 : run2.level === "lite" ? { run: false, reason: "Lite" } : effectiveStages(loadSettings(), false).verifyFindings;
       if (values2["verification-input"]) {
@@ -13542,6 +13563,8 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
         run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
         removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
         run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? "")})`).join(", ")}` : "",
+        run2.level === "standard" && !prose.trivial ? STANDARD_NOTE : "",
+        ...run2.level === "standard" && !prose.trivial ? [deepReasons(review.verdict.counts.Blocker, gaps.length, explain)].filter((reasons) => reasons.length).map((reasons) => `Deep suggested: ${plain(reasons.join("; "))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.`) : [],
         budgetNote(db, run2),
         unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join("; ")})` : "",
         unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
@@ -13574,7 +13597,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
     db.close();
   }
 }
-var SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain, generatedHeading, excerpt;
+var STANDARD_NOTE, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain, generatedHeading, excerpt;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -13592,6 +13615,7 @@ var init_report = __esm({
     init_depth();
     init_state();
     init_verification();
+    STANDARD_NOTE = "Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.";
     SECTIONS = ["Blockers", "Should fix", "Test improvements", "Follow-ups"];
     CAPS = [Infinity, 5, 3, 3];
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
@@ -14299,7 +14323,7 @@ ${shown}${more}`;
 ` : "") + `  Review level: ${depth.level} (${depth.reason})
 ` + (depth.risk && !headless ? `  ${ULTRA_HINT}
 ` : "") + (depth.level === "lite" ? "  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n" : `  Explanation: ${explainInline ? "inline" : "eligible for a background explainer"}
-`) + describeEstimate(estimate).map((line) => `  ${line}
+` + (depth.level === "standard" ? "  Standard: explanation targets removed behaviour, claims and signals; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n" : "")) + describeEstimate(estimate).map((line) => `  ${line}
 `).join("") + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
 ` : "") + `  ${TOKEN_NOTE}
 ` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. ${levelName("lite")} estimate: ~${liteEstimate.inputTokens.toLocaleString("en-US")} tokens.
@@ -14650,6 +14674,10 @@ function emptyLeadSection(path, heading, optional = false) {
   }
   return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, "$1")));
 }
+function executeOnDemand(run2, stage) {
+  if (stage !== "execute" || run2.level !== "standard") return null;
+  return emptyLeadSection(join16(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING) ? EXECUTE_NOT_NEEDED : null;
+}
 function routesInBackground(run2, stage, settings, diffBytes, trivialCandidate, noNearbyLeads) {
   return !noNearbyLeads && !trivialCandidate && settings.subagents && isStoredLevel(run2.level) && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
 }
@@ -14682,6 +14710,11 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
       model: background ? settings.models[host][role] : "inherit",
       ...background && host === "codex" ? { reasoningEffort: stage === "nearby" ? "low" : deepWorkflow(run2.level) ? "medium" : "high" } : {}
     },
+    ...stage === "explain" ? {
+      explainScope: explainScope(run2.level),
+      // A subagent explainer gets only this spec, so it reads the intent first when its skill says to. Inline, the plan already read it.
+      paraphrase: { blind: background }
+    } : {},
     ...stage === "report" && !lite ? {
       verification: {
         ...effectiveStages(settings, false).verifyFindings,
@@ -14722,6 +14755,10 @@ function stageSpec(run2, stage, host, settings, root, diffBytes, trivialCandidat
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       "For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.",
       ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : [],
+      ...stage === "explain" ? [
+        `Write explain.md's "What the diff does" section from the code before you read intent.md, and keep it as written.${background ? "" : " paraphrase.blind is false: this session already read the intent, so mark the paraphrase as the skill says."}`,
+        ...explainScope(run2.level) === "targeted" ? ["explainScope is targeted (Standard): explain only removed behaviour, the intent's claims and what signals.md flags, with no Change map. Deep explains every hunk."] : []
+      ] : [],
       ...noNearbyLeads ? ["The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation."] : [],
       ...background ? ["Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked."] : [],
       ...lite ? ["This is a Lite review: one pass in this session. Do not dispatch subagents, run a verifier, start the revert check or execute PR code. Write findings, report-prose.json and the rendered report as the skill says."] : [],
@@ -14787,7 +14824,7 @@ workspace: ${result.workspace}`);
     db.close();
   }
 }
-var SKILLS, INPUTS, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS;
+var SKILLS, INPUTS, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainScope;
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
@@ -14838,6 +14875,9 @@ var init_stage_spec = __esm({
       probes: "cases to probe on the local app",
       checks: "checks to prepare"
     };
+    UNTESTED_HEADING = "Untested high-risk cases";
+    EXECUTE_NOT_NEEDED = "Standard: the audit left no untested high-risk case";
+    explainScope = (level) => level === "standard" ? "targeted" : "full";
   }
 });
 
@@ -14922,6 +14962,9 @@ function completeStage(db, run2, root, stage, { model, session, attempt } = {}) 
   const file = OUTPUT[stage];
   if (file && (!existsSync14(join17(ws, file)) || statSync5(join17(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
+  }
+  if (stage === "explain" && !PARAPHRASE.test(readFileSync16(join17(ws, file), "utf8"))) {
+    throw new Refused(`explain.md has no "## What the diff does" section. Write it from the code, before reading intent.md, then mark the stage done`);
   }
   const files = [...file && stage !== "report" ? [file] : [], ...stage === "finish" ? Object.values(OUTPUT).filter((f) => f !== "report.md") : []];
   let hashes;
@@ -15077,7 +15120,7 @@ function listRuns({ positionals }) {
     db.close();
   }
 }
-var ACTIONS, AFTER_WORD;
+var ACTIONS, PARAPHRASE, AFTER_WORD;
 var init_stage = __esm({
   "scripts/review/stage.ts"() {
     "use strict";
@@ -15092,6 +15135,7 @@ var init_stage = __esm({
     init_state();
     init_verification();
     ACTIONS = ["begin", "done", "fail", "skip"];
+    PARAPHRASE = /^## What the diff does\s*$/m;
     AFTER_WORD = { begin: "begun", done: "done", fail: "failed", skip: "skipped" };
   }
 });
@@ -15213,6 +15257,15 @@ function claim(db, repo, _root, id, options) {
     }).filter((c) => c !== void 0).sort((a, b) => Number(b.subagent) - Number(a.subagent));
     if (!ordered.length) continue;
     const { stage } = ordered[0];
+    const notNeeded = wanted === void 0 ? executeOnDemand(run2, stage) : null;
+    if (notNeeded) {
+      try {
+        stageStep(db, run2.key, "skip", stage, notNeeded, { session });
+      } catch (error) {
+        skip(stage, error);
+      }
+      continue;
+    }
     let spec2;
     try {
       if (stage === "finish") guardFinish(run2, "begin");
@@ -16485,6 +16538,7 @@ var init_check_config = __esm({
 var trace_check_exports = {};
 __export(trace_check_exports, {
   RULES: () => RULES,
+  blindParaphrase: () => blindParaphrase,
   blindPlan: () => blindPlan,
   checkTrace: () => checkTrace,
   main: () => main19,
@@ -16674,6 +16728,22 @@ function blindPlan(trace, isTest = testPath()) {
   const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned);
   return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation("blind-plan", c, `read ${p} before plan.md was written`)));
 }
+function blindParaphrase(trace) {
+  if (!subagentPlan(trace).includes("explain")) return [];
+  const explainer = (c) => c.worker && (c.reads.some((p) => p.endsWith(EXPLAIN_SKILL)) || c.writes.some((p) => basename3(p) === "explain.md"));
+  const out = [];
+  for (const log of new Set(trace.calls.filter(explainer).map((c) => c.log))) {
+    const calls = trace.calls.filter((c) => c.log === log);
+    const written = calls.findIndex((c) => c.writes.some((p) => basename3(p) === "explain.md") && PARAPHRASE2.test(c.input));
+    const before = written < 0 ? calls : calls.slice(0, written);
+    for (const c of before) {
+      for (const p of c.reads.filter((p2) => basename3(p2) === "intent.md")) {
+        out.push(violation("blind-paraphrase", c, `the explainer read ${p} before writing "What the diff does" to explain.md`));
+      }
+    }
+  }
+  return out;
+}
 function subagentPlan(trace) {
   return SUBAGENT_STAGES.filter((stage) => trace.calls.some((c) => specFor(c) === stage && /"mode":\s*"subagent"/.test(c.result ?? "")));
 }
@@ -16724,7 +16794,7 @@ function workerLifecycle(trace) {
   });
 }
 function checkTrace(trace, isTest = testPath(), { planRan = true } = {}) {
-  return [...planRan ? blindPlan(trace, isTest) : [], ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
+  return [...planRan ? blindPlan(trace, isTest) : [], ...blindParaphrase(trace), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 }
 function main19({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit trace-check <run> [--json]");
@@ -16755,7 +16825,7 @@ function main19({ positionals, values: values2 }) {
   }
   if (violations.length) process.exitCode = 1;
 }
-var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, specFor, violation, testPath, SUBAGENT_STAGES, REPEATS;
+var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, specFor, violation, testPath, SUBAGENT_STAGES, PARAPHRASE2, EXPLAIN_SKILL, REPEATS;
 var init_trace_check = __esm({
   "scripts/review/trace-check.ts"() {
     "use strict";
@@ -16766,7 +16836,7 @@ var init_trace_check = __esm({
     init_runs();
     init_usage();
     init_state();
-    RULES = ["blind-plan", "subagents", "no-polling", "worker-lifecycle"];
+    RULES = ["blind-plan", "blind-paraphrase", "subagents", "no-polling", "worker-lifecycle"];
     PREFIXES = ["sudo", "command", "env", "exec", "time", "nice", "!", "{", "if", "then", "else", "elif", "while", "until", "do"];
     READERS = /* @__PURE__ */ new Set(["cat", "head", "tail", "less", "more", "nl", "bat", "wc", "sed", "awk", "grep", "egrep", "rg", "jq", "diff", "strings"]);
     PATTERN_FIRST = /* @__PURE__ */ new Set(["sed", "awk", "grep", "egrep", "rg", "jq"]);
@@ -16780,6 +16850,8 @@ var init_trace_check = __esm({
     violation = (rule, c, detail) => ({ rule, ts: c.ts, log: c.log, detail });
     testPath = (cfg) => (path) => basename3(path) === "tests.diff" || !isAbsolute5(path) && classifyPath(path, cfg) === "test";
     SUBAGENT_STAGES = ["explain", "nearby"];
+    PARAPHRASE2 = /## What the diff does/;
+    EXPLAIN_SKILL = "skills/review-explain/SKILL.md";
     REPEATS = 3;
   }
 });

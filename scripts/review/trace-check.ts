@@ -9,6 +9,10 @@
  * with the paths each one read or wrote. Each rule is a small function over
  * that list:
  *   - blindPlan: nothing reads `tests.diff` or a test file before `plan.md` is written.
+ *   - blindParaphrase: when explain runs in a subagent, that subagent writes
+ *     explain.md's "What the diff does" before it reads `intent.md`. Inline,
+ *     the plan has already read the intent in the same session, so there is
+ *     nothing to check: the explainer marks its paraphrase as not blind.
  *   - subagentStages: when explain's or nearby's stage spec says `subagent`,
  *     the stage runs in a subagent, and the coordinator doesn't read its
  *     output before that subagent's log ends.
@@ -56,7 +60,7 @@ export interface Trace {
   logs: { id: string; worker: boolean; /** Its last event. */ end: string }[]
 }
 
-export const RULES = ['blind-plan', 'subagents', 'no-polling', 'worker-lifecycle'] as const
+export const RULES = ['blind-plan', 'blind-paraphrase', 'subagents', 'no-polling', 'worker-lifecycle'] as const
 export type Rule = (typeof RULES)[number]
 
 export interface Violation {
@@ -303,6 +307,31 @@ export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
 
 const SUBAGENT_STAGES = ['explain', 'nearby'] as const
 
+const PARAPHRASE = /## What the diff does/
+const EXPLAIN_SKILL = 'skills/review-explain/SKILL.md'
+
+/**
+ * An explain subagent describes the diff before it reads the stated intent:
+ * no read of `intent.md` comes before its first write of explain.md with the
+ * "What the diff does" heading. Checked only when explain's spec said subagent.
+ */
+export function blindParaphrase(trace: Trace): Violation[] {
+  if (!subagentPlan(trace).includes('explain')) return []
+  const explainer = (c: ToolCall) => c.worker && (c.reads.some((p) => p.endsWith(EXPLAIN_SKILL)) || c.writes.some((p) => basename(p) === 'explain.md'))
+  const out: Violation[] = []
+  for (const log of new Set(trace.calls.filter(explainer).map((c) => c.log))) {
+    const calls = trace.calls.filter((c) => c.log === log)
+    const written = calls.findIndex((c) => c.writes.some((p) => basename(p) === 'explain.md') && PARAPHRASE.test(c.input))
+    const before = written < 0 ? calls : calls.slice(0, written)
+    for (const c of before) {
+      for (const p of c.reads.filter((p) => basename(p) === 'intent.md')) {
+        out.push(violation('blind-paraphrase', c, `the explainer read ${p} before writing "What the diff does" to explain.md`))
+      }
+    }
+  }
+  return out
+}
+
 /** The stages whose stage spec, as the coordinator received it, said to run them in a subagent. The spec applies the settings. */
 export function subagentPlan(trace: Trace): (typeof SUBAGENT_STAGES)[number][] {
   return SUBAGENT_STAGES.filter((stage) => trace.calls.some((c) =>
@@ -372,7 +401,7 @@ export function workerLifecycle(trace: Trace): Violation[] {
 /** Every rule, violations in time order. */
 export function checkTrace(trace: Trace, isTest = testPath(), { planRan = true }: { planRan?: boolean } = {}): Violation[] {
   // A run that never planned (Lite) has no blind plan to protect.
-  return [...(planRan ? blindPlan(trace, isTest) : []), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)]
+  return [...(planRan ? blindPlan(trace, isTest) : []), ...blindParaphrase(trace), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)]
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
 }
 

@@ -96,6 +96,9 @@ export function guardFinish(run: Run, action: StageAction): void {
   }
 }
 
+/** The paraphrase explain writes before it reads the stated intent (#73). */
+const PARAPHRASE = /^## What the diff does\s*$/m
+
 /**
  * Mark a running stage done: its output file must exist, report and finish
  * must pass their review checks, and with an `attempt` it must be the stage's
@@ -109,6 +112,9 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   const file = OUTPUT[stage]
   if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
+  }
+  if (stage === 'explain' && !PARAPHRASE.test(readFileSync(join(ws, file!), 'utf8'))) {
+    throw new Refused(`explain.md has no "## What the diff does" section. Write it from the code, before reading intent.md, then mark the stage done`)
   }
   // Hash the outputs before the done step, and record them inside it: a file that can't be read refuses the step instead of following it.
   const files = [...(file && stage !== 'report' ? [file] : []), ...(stage === 'finish' ? Object.values(OUTPUT).filter((f) => f !== 'report.md') : [])]

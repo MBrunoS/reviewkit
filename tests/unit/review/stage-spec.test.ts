@@ -130,3 +130,18 @@ it('includes the shared prose rules in every stage contract', () => {
     expect(spec.instructions.join(' ')).toContain('output.rules')
   }
 })
+
+it('targets Standard explanation at what signals flag, and says whether the paraphrase is blind', () => {
+  const explain = (over: Partial<Run>, bytes = 100_000, settings = mergeSettings({})) => stageSpec({ ...run, ...over }, 'explain', 'claude', settings, root, bytes)
+  expect(explain({})).toMatchObject({ explainScope: 'targeted', paraphrase: { blind: true } })
+  expect(explain({}).instructions.join(' ')).toContain('explainScope is targeted (Standard)')
+  for (const level of ['deep', 'ultra']) {
+    expect(explain({ level }).explainScope).toBe('full')
+    expect(explain({ level }).instructions.join(' ')).not.toContain('explainScope is targeted')
+  }
+  // Inline, the plan already read the intent in this session.
+  expect(explain({ level: 'deep' }, 1_000).paraphrase).toEqual({ blind: false })
+  expect(explain({}, 100_000, mergeSettings({ subagents: false })).instructions.join(' ')).toContain('paraphrase.blind is false')
+  expect(explain({}).instructions.join(' ')).toContain('"What the diff does" section from the code before you read intent.md')
+  expect(stageSpec(run, 'plan', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('explainScope')
+})
