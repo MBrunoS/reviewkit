@@ -330,6 +330,24 @@ var init_paths = __esm({
 });
 
 // scripts/review/runs.ts
+function loggedText(text2) {
+  const strings = (value2) => typeof value2 === "string" ? [value2] : value2 && typeof value2 === "object" ? Object.values(value2).flatMap(strings) : [];
+  try {
+    return strings(JSON.parse(text2)).join("\n") || text2;
+  } catch {
+    return text2;
+  }
+}
+function hasParaphrase(text2) {
+  const lines = loggedText(text2).replace(/\\r?\\n/g, "\n").split(/\r?\n/).map((line) => line.replace(/^\+/, "").trim());
+  const at = lines.findIndex((line) => /^## What the diff does\s*$/.test(line));
+  if (at < 0) return false;
+  for (const line of lines.slice(at + 1)) {
+    if (/^#{1,6}\s/.test(line) || /^\*\*\* /.test(line)) break;
+    if (/[A-Za-z0-9]/.test(line) && !/^_?(?:none|tbd|todo|\.\.\.|…)\.?_?$/i.test(line) && !/^_Written after the intent was read\._$/.test(line)) return true;
+  }
+  return false;
+}
 function refusal(run2, stages, action, stage) {
   if (run2 === "finished") return "this run is finished. Start a new run to review again";
   if (run2 === "abandoned") return "this run was abandoned";
@@ -14656,7 +14674,7 @@ var init_headless = __esm({
 // scripts/review/stage-spec.ts
 import { existsSync as existsSync13, readFileSync as readFileSync15 } from "node:fs";
 import { join as join16 } from "node:path";
-function emptyLeadSection(path, heading, optional = false) {
+function emptyLeadSection(path, heading, optional = false, explicitNone = false) {
   if (!existsSync13(path)) return false;
   const lines = readFileSync15(path, "utf8").split(/\r?\n/);
   const label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
@@ -14672,11 +14690,12 @@ function emptyLeadSection(path, heading, optional = false) {
     if (/^#{1,6}\s+/.test(line)) break;
     body.push(line);
   }
-  return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, "$1")));
+  const words = body.map((line) => label(line).replace(/^_([^_]+)_$/, "$1"));
+  return words.every((word) => /^(?:none\.?|)$/i.test(word)) && (!explicitNone || words.some((word) => /^none\.?$/i.test(word)));
 }
 function executeOnDemand(run2, stage) {
   if (stage !== "execute" || run2.level !== "standard") return null;
-  return emptyLeadSection(join16(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING) ? EXECUTE_NOT_NEEDED : null;
+  return emptyLeadSection(join16(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
 }
 function routesInBackground(run2, stage, settings, diffBytes, trivialCandidate, noNearbyLeads) {
   return !noNearbyLeads && !trivialCandidate && settings.subagents && isStoredLevel(run2.level) && !inlineExplanation(run2.level, diffBytes) && (stage === "explain" || stage === "nearby");
@@ -14963,8 +14982,8 @@ function completeStage(db, run2, root, stage, { model, session, attempt } = {}) 
   if (file && (!existsSync14(join17(ws, file)) || statSync5(join17(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
   }
-  if (stage === "explain" && !PARAPHRASE.test(readFileSync16(join17(ws, file), "utf8"))) {
-    throw new Refused(`explain.md has no "## What the diff does" section. Write it from the code, before reading intent.md, then mark the stage done`);
+  if (stage === "explain" && !hasParaphrase(readFileSync16(join17(ws, file), "utf8"))) {
+    throw new Refused(`explain.md has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`);
   }
   const files = [...file && stage !== "report" ? [file] : [], ...stage === "finish" ? Object.values(OUTPUT).filter((f) => f !== "report.md") : []];
   let hashes;
@@ -15120,7 +15139,7 @@ function listRuns({ positionals }) {
     db.close();
   }
 }
-var ACTIONS, PARAPHRASE, AFTER_WORD;
+var ACTIONS, AFTER_WORD;
 var init_stage = __esm({
   "scripts/review/stage.ts"() {
     "use strict";
@@ -15135,7 +15154,6 @@ var init_stage = __esm({
     init_state();
     init_verification();
     ACTIONS = ["begin", "done", "fail", "skip"];
-    PARAPHRASE = /^## What the diff does\s*$/m;
     AFTER_WORD = { begin: "begun", done: "done", fail: "failed", skip: "skipped" };
   }
 });
@@ -16734,7 +16752,7 @@ function blindParaphrase(trace) {
   const out = [];
   for (const log of new Set(trace.calls.filter(explainer).map((c) => c.log))) {
     const calls = trace.calls.filter((c) => c.log === log);
-    const written = calls.findIndex((c) => c.writes.some((p) => basename3(p) === "explain.md") && PARAPHRASE2.test(c.input));
+    const written = calls.findIndex((c) => c.writes.some((p) => basename3(p) === "explain.md") && hasParaphrase(c.input));
     const before = written < 0 ? calls : calls.slice(0, written);
     for (const c of before) {
       for (const p of c.reads.filter((p2) => basename3(p2) === "intent.md")) {
@@ -16825,7 +16843,7 @@ function main19({ positionals, values: values2 }) {
   }
   if (violations.length) process.exitCode = 1;
 }
-var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, specFor, violation, testPath, SUBAGENT_STAGES, PARAPHRASE2, EXPLAIN_SKILL, REPEATS;
+var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, specFor, violation, testPath, SUBAGENT_STAGES, EXPLAIN_SKILL, REPEATS;
 var init_trace_check = __esm({
   "scripts/review/trace-check.ts"() {
     "use strict";
@@ -16850,7 +16868,6 @@ var init_trace_check = __esm({
     violation = (rule, c, detail) => ({ rule, ts: c.ts, log: c.log, detail });
     testPath = (cfg) => (path) => basename3(path) === "tests.diff" || !isAbsolute5(path) && classifyPath(path, cfg) === "test";
     SUBAGENT_STAGES = ["explain", "nearby"];
-    PARAPHRASE2 = /## What the diff does/;
     EXPLAIN_SKILL = "skills/review-explain/SKILL.md";
     REPEATS = 3;
   }

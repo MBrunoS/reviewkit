@@ -46,8 +46,11 @@ const LIMIT_WORDS: Record<keyof InvestigationLimits, string> = {
   checks: 'checks to prepare',
 }
 
-/** Missing or unfamiliar sections go to the scout. Only explicit empty lists bypass it. */
-function emptyLeadSection(path: string, heading: string, optional = false): boolean {
+/**
+ * Missing or unfamiliar sections go to the scout. Only explicit empty lists bypass it.
+ * With `explicitNone`, a bare heading isn't empty: the section must say `none`.
+ */
+function emptyLeadSection(path: string, heading: string, optional = false, explicitNone = false): boolean {
   if (!existsSync(path)) return false
   const lines = readFileSync(path, 'utf8').split(/\r?\n/)
   const label = (line: string) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, '').replace(/\*\*/g, '').trim()
@@ -63,7 +66,8 @@ function emptyLeadSection(path: string, heading: string, optional = false): bool
     if (/^#{1,6}\s+/.test(line)) break
     body.push(line)
   }
-  return body.every((line) => /^(?:none\.?|)$/i.test(label(line).replace(/^_([^_]+)_$/, '$1')))
+  const words = body.map((line) => label(line).replace(/^_([^_]+)_$/, '$1'))
+  return words.every((word) => /^(?:none\.?|)$/i.test(word)) && (!explicitNone || words.some((word) => /^none\.?$/i.test(word)))
 }
 
 /** The audit.md heading that lists the high-risk cases the PR's tests leave unproven, or `none`. */
@@ -72,12 +76,12 @@ export const EXECUTE_NOT_NEEDED = 'Standard: the audit left no untested high-ris
 
 /**
  * Why a Standard run's execute isn't needed, or null when it should run. It runs
- * on demand: only when the audit leaves an untested high-risk case. A missing
- * or unfamiliar section runs it, like the nearby leads above.
+ * on demand: only when the audit leaves an untested high-risk case. Only an
+ * explicit `none` skips it: a missing, unfamiliar or bare section runs it.
  */
 export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace'>, stage: Stage): string | null {
   if (stage !== 'execute' || run.level !== 'standard') return null
-  return emptyLeadSection(join(run.root, run.workspace, 'audit.md'), UNTESTED_HEADING) ? EXECUTE_NOT_NEEDED : null
+  return emptyLeadSection(join(run.root, run.workspace, 'audit.md'), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null
 }
 
 /** How much explain covers: every hunk at Deep and Ultra, only what removed behaviour, claims and signals flag at Standard (#61). */

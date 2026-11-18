@@ -774,7 +774,7 @@ ${commands}
     step('run', 'start', '7', '--standard')
     for (const stage of ['plan', 'explain', 'audit']) {
       step('stage', 'begin', '7-1', stage)
-      write('7-1', stage + '.md', stage === 'explain' ? '## What the diff does\n' : 'x')
+      write('7-1', stage + '.md', stage === 'explain' ? '## What the diff does\nSaves a task.\n' : 'x')
       step('stage', 'done', '7-1', stage)
     }
     step('stage', 'skip', '7-1', 'execute', 'handoff', '--reason', 'fixture')
@@ -2947,7 +2947,7 @@ describe('work and submit, through the bundle', () => {
       meta(r)
       for (const stage of ['plan', 'explain', 'audit']) {
         step('stage', 'begin', r.id, stage, '--session', owner)
-        write(r.id, `${stage}.md`, { plan: 'x', explain: '## What the diff does\n', audit }[stage])
+        write(r.id, `${stage}.md`, { plan: 'x', explain: '## What the diff does\nSaves a task.\n', audit }[stage])
         step('stage', 'done', r.id, stage, '--session', owner)
       }
       const claim = json(run('work', r.id, '--host', 'claude', '--session', owner))
@@ -2961,6 +2961,8 @@ describe('work and submit, through the bundle', () => {
     // A listed case, a missing section, or Deep: execute runs.
     expect(go('standard', '## Untested high-risk cases\n- Retry after a timeout saves twice\n').claim.began).toBe('execute')
     expect(go('standard', 'Audit with no such section.').claim.began).toBe('execute')
+    // A bare heading is an unfinished audit, not an explicit none.
+    expect(go('standard', '## Untested high-risk cases\n\n## Findings\n').claim.began).toBe('execute')
     expect(go('deep', '## Untested high-risk cases\nnone\n').claim.began).toBe('execute')
   })
 
@@ -3003,7 +3005,7 @@ describe('work and submit, through the bundle', () => {
     step('stage', 'fail', r.id, 'explain', '--attempt', explain.attempt, '--reason', 'worker crashed')
     const again = json(work(r.id, '--stage', 'explain'))
     expect(again.attempt).not.toBe(explain.attempt)
-    write(r.id, 'explain.md', '## What the diff does\n')
+    write(r.id, 'explain.md', '## What the diff does\nSaves a task.\n')
     const stale = submit(r.id, 'explain', explain.attempt, '--host', 'claude')
     expect(stale.stderr).toContain(`attempt ${explain.attempt} is no longer explain's current attempt (${again.attempt}): another claim took the stage over`)
     expect(stale.stderr).not.toContain('fix it and submit again')

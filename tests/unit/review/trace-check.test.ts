@@ -78,13 +78,16 @@ describe('rules', () => {
     const spec = call({ ts: 'a', command: 'reviewkit stage spec 7-1 explain', result: '{"mode": "subagent"}' })
     const skill = call({ ts: 'b', log: 'w', worker: true, name: 'Read', reads: ['/root/skills/review-explain/SKILL.md'] })
     const intent = (ts: string) => call({ ts, log: 'w', worker: true, name: 'Read', reads: ['.review/pr-7/runs/1/intent.md'] })
-    const paraphrase = call({ ts: 'd', log: 'w', worker: true, name: 'Write', input: '{"content":"## What the diff does\\n"}', writes: ['.review/pr-7/runs/1/explain.md'] })
+    const paraphrase = call({ ts: 'd', log: 'w', worker: true, name: 'Write', input: '{"content":"## What the diff does\\nSaving a task retries once on a timeout."}', writes: ['.review/pr-7/runs/1/explain.md'] })
+    const outline = call({ ts: 'b2', log: 'w', worker: true, name: 'Write', input: '{"content":"## What the diff does\\n\\n## Removed behaviour\\n"}', writes: ['.review/pr-7/runs/1/explain.md'] })
     const other = call({ ts: 'd', log: 'w', worker: true, name: 'Write', input: '{"content":"## Change map\\n"}', writes: ['.review/pr-7/runs/1/explain.md'] })
     expect(blindParaphrase(trace([spec, skill, paraphrase, intent('e')]))).toEqual([])
     expect(blindParaphrase(trace([spec, skill, intent('c'), paraphrase]))).toMatchObject([{ rule: 'blind-paraphrase', ts: 'c' }])
     // A write without the heading doesn't count, and a worker that never writes it can't read the intent at all.
     expect(blindParaphrase(trace([spec, skill, other, intent('e')]))).toHaveLength(1)
     expect(blindParaphrase(trace([spec, skill, intent('c')]))).toHaveLength(1)
+    // An outline (the heading alone) doesn't count: reading the intent after it, before the description, is a violation.
+    expect(blindParaphrase(trace([spec, skill, outline, intent('c'), paraphrase]))).toMatchObject([{ rule: 'blind-paraphrase', ts: 'c' }])
     // Inline, the plan already read the intent in this session: nothing to check.
     expect(blindParaphrase(trace([call({ ts: 'a', command: 'reviewkit stage spec 7-1 explain', result: '{"mode": "inline"}' }), call({ ts: 'b', reads: ['.review/pr-7/runs/1/intent.md'] })]))).toEqual([])
   })

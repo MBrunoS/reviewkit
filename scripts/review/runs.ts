@@ -44,6 +44,31 @@ export const OUTPUT: Partial<Record<Stage, string>> = {
   report: 'report.md',
 }
 
+/** A logged tool call's arguments as text: its string values one per line when they parse as JSON, else as logged. */
+function loggedText(text: string): string {
+  const strings = (value: unknown): string[] => typeof value === 'string' ? [value]
+    : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : []
+  try { return strings(JSON.parse(text)).join('\n') || text } catch { return text }
+}
+
+/**
+ * Whether `text` holds explain.md's "What the diff does" section with a
+ * description under it: a heading alone, or one followed only by blank lines,
+ * `none` or a placeholder, is an outline, not a paraphrase (#73). `text` may be
+ * a logged tool call: escaped newlines and patch `+` prefixes are read through.
+ */
+export function hasParaphrase(text: string): boolean {
+  const lines = loggedText(text).replace(/\\r?\\n/g, '\n').split(/\r?\n/).map((line) => line.replace(/^\+/, '').trim())
+  const at = lines.findIndex((line) => /^## What the diff does\s*$/.test(line))
+  if (at < 0) return false
+  for (const line of lines.slice(at + 1)) {
+    // A heading, or a patch's next file or end, closes the section.
+    if (/^#{1,6}\s/.test(line) || /^\*\*\* /.test(line)) break
+    if (/[A-Za-z0-9]/.test(line) && !/^_?(?:none|tbd|todo|\.\.\.|…)\.?_?$/i.test(line) && !/^_Written after the intent was read\._$/.test(line)) return true
+  }
+  return false
+}
+
 /** Stages a review can't do without. Every other stage can be skipped, with a reason. */
 export const REQUIRED: readonly Stage[] = ['plan', 'report', 'finish']
 

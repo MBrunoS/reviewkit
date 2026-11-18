@@ -1,4 +1,4 @@
-import { nextStages, parseRunId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { hasParaphrase, nextStages, parseRunId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
 
 const run = (states: Partial<Record<Stage, StageState>>): StageRow[] =>
   STAGES.map((stage) => ({ stage, state: states[stage] ?? 'pending' }))
@@ -106,3 +106,21 @@ describe('stages skipped up front', () => {
   })
 })
 
+
+describe('hasParaphrase', () => {
+  it('needs a description under the heading, not only the heading', () => {
+    expect(hasParaphrase('## What the diff does\nSaving a task retries once.\n')).toBe(true)
+    expect(hasParaphrase('## What the diff does\n_Written after the intent was read._\n\n- Retries a save: src/task.ts:12\n')).toBe(true)
+    expect(hasParaphrase('## What the diff does\n')).toBe(false)
+    expect(hasParaphrase('## What the diff does\n\n## Removed behaviour\n| a | b |\n')).toBe(false)
+    expect(hasParaphrase('## What the diff does\n_none_\nTBD\n...\n')).toBe(false)
+    expect(hasParaphrase('## What the diff does\n_Written after the intent was read._\n')).toBe(false)
+    expect(hasParaphrase('Saves a task.')).toBe(false)
+  })
+  it('reads logged tool calls: JSON arguments and patches', () => {
+    expect(hasParaphrase(JSON.stringify({ file_path: 'explain.md', content: '## What the diff does\nSaves a task.\n' }))).toBe(true)
+    expect(hasParaphrase(JSON.stringify({ file_path: 'explain.md', content: '## What the diff does\n' }))).toBe(false)
+    expect(hasParaphrase('*** Begin Patch\n*** Add File: explain.md\n+## What the diff does\n+Saves a task.\n*** End Patch')).toBe(true)
+    expect(hasParaphrase('*** Begin Patch\n*** Add File: explain.md\n+## What the diff does\n*** End Patch')).toBe(false)
+  })
+})

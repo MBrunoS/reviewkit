@@ -29,7 +29,7 @@ import { usageError, type Args } from './args'
 import { loadConfig, type ReviewConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
-import { OUTPUT } from './runs'
+import { hasParaphrase, OUTPUT } from './runs'
 import { claimedStage, CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
 import { stagesOf, type Run } from './state'
 
@@ -307,13 +307,13 @@ export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
 
 const SUBAGENT_STAGES = ['explain', 'nearby'] as const
 
-const PARAPHRASE = /## What the diff does/
 const EXPLAIN_SKILL = 'skills/review-explain/SKILL.md'
 
 /**
  * An explain subagent describes the diff before it reads the stated intent:
  * no read of `intent.md` comes before its first write of explain.md with the
- * "What the diff does" heading. Checked only when explain's spec said subagent.
+ * "What the diff does" heading and a description under it. A heading alone is
+ * an outline and doesn't count. Checked only when explain's spec said subagent.
  */
 export function blindParaphrase(trace: Trace): Violation[] {
   if (!subagentPlan(trace).includes('explain')) return []
@@ -321,7 +321,7 @@ export function blindParaphrase(trace: Trace): Violation[] {
   const out: Violation[] = []
   for (const log of new Set(trace.calls.filter(explainer).map((c) => c.log))) {
     const calls = trace.calls.filter((c) => c.log === log)
-    const written = calls.findIndex((c) => c.writes.some((p) => basename(p) === 'explain.md') && PARAPHRASE.test(c.input))
+    const written = calls.findIndex((c) => c.writes.some((p) => basename(p) === 'explain.md') && hasParaphrase(c.input))
     const before = written < 0 ? calls : calls.slice(0, written)
     for (const c of before) {
       for (const p of c.reads.filter((p) => basename(p) === 'intent.md')) {
