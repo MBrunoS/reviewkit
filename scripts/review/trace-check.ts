@@ -78,11 +78,13 @@ export interface ShellCommand {
   reads: string[]
   /** `> file`, `>> file` */
   writes: string[]
+  /** The bodies of the command's heredocs, in order. */
+  heredocs?: string[]
 }
 
 /**
  * Split a command line into simple commands. Quotes are removed, heredoc
- * bodies skipped, and redirect targets kept apart. No expansion.
+ * bodies kept apart from the words, and redirect targets too. No expansion.
  */
 export function shellCommands(line: string): ShellCommand[] {
   const out: ShellCommand[] = []
@@ -91,12 +93,13 @@ export function shellCommands(line: string): ShellCommand[] {
   let writes: string[] = []
   let word: string | null = null
   let redirect: 'in' | 'out' | 'heredoc' | 'skip' | null = null
-  const heredocs: string[] = []
+  // Each pending heredoc's delimiter, and the index its command takes in `out`.
+  const heredocs: { delimiter: string; owner: number }[] = []
   const endWord = () => {
     if (word === null) return
     if (redirect === 'in') reads.push(word)
     else if (redirect === 'out') writes.push(word)
-    else if (redirect === 'heredoc') heredocs.push(word)
+    else if (redirect === 'heredoc') heredocs.push({ delimiter: word, owner: out.length })
     else if (redirect === null) words.push(word)
     redirect = null
     word = null
@@ -118,8 +121,9 @@ export function shellCommands(line: string): ShellCommand[] {
       let j = i + 1
       let v = ''
       while (j < line.length && line[j] !== '"') {
-        if (line[j] === '\\' && j + 1 < line.length) {
-          v += line[j + 1]
+        // Inside double quotes a backslash escapes only $ ` " \ and a newline; before anything else it stays.
+        if (line[j] === '\\' && j + 1 < line.length && '$`"\\\n'.includes(line[j + 1])) {
+          if (line[j + 1] !== '\n') v += line[j + 1]
           j += 2
         } else v += line[j++]
       }
@@ -130,15 +134,19 @@ export function shellCommands(line: string): ShellCommand[] {
       i++
     } else if (c === '\n') {
       endCommand()
-      // Skip each pending heredoc's body, up to its delimiter line.
-      for (const delimiter of heredocs.splice(0)) {
+      // Take each pending heredoc's body, up to its delimiter line, for the command that opened it.
+      for (const { delimiter, owner } of heredocs.splice(0)) {
+        const body: string[] = []
         let j = i + 1
         while (j < line.length) {
           const k = line.indexOf('\n', j)
-          const body = line.slice(j, k < 0 ? undefined : k)
+          const text = line.slice(j, k < 0 ? undefined : k)
           j = k < 0 ? line.length : k + 1
-          if (body.trim() === delimiter) break
+          if (text.trim() === delimiter) break
+          body.push(text)
         }
+        const cmd = out[owner]
+        if (cmd) (cmd.heredocs ??= []).push(body.join('\n'))
         i = j - 1
       }
     } else if (/\s/.test(c)) endWord()
@@ -213,6 +221,28 @@ function readsOf({ words, reads }: ShellCommand): string[] {
 function writesOf({ words, writes }: ShellCommand): string[] {
   const { program, args } = programOf(words)
   return [...writes, ...(program === 'tee' ? args.filter((a) => !a.startsWith('-')) : [])]
+}
+
+/** printf's and `echo -e`'s escapes: `\n`, `\t`, `\\`. */
+const unescape = (text: string) => text.replace(/\\([nt\\])/g, (_, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : '\\'))
+
+/**
+ * The text a shell command line writes to `file`: a heredoc's body, or the
+ * arguments of `printf` or `echo`. Empty when the line writes it some other
+ * way (a copy, a variable), which this doesn't follow.
+ */
+export function shellPayload(line: string, file: string): string {
+  return shellCommands(line).filter((cmd) => writesOf(cmd).some((p) => basename(p) === file)).map((cmd) => {
+    if (cmd.heredocs?.length) return cmd.heredocs.join('\n')
+    const { program, args } = programOf(cmd.words)
+    if (program === 'printf') return unescape(args.find((a) => !a.startsWith('-')) ?? '')
+    if (program === 'echo') {
+      const flags = args.filter((a) => /^-[neE]+$/.test(a)).join('')
+      const text = args.filter((a) => !/^-[neE]+$/.test(a)).join(' ')
+      return flags.includes('e') ? unescape(text) : text
+    }
+    return ''
+  }).join('\n')
 }
 
 /** A shell call's command line: Claude Code's `command`, Codex's `cmd`, or an argument array (`bash -lc <script>` gives the script). */
@@ -321,7 +351,9 @@ export function blindParaphrase(trace: Trace): Violation[] {
   const out: Violation[] = []
   for (const log of new Set(trace.calls.filter(explainer).map((c) => c.log))) {
     const calls = trace.calls.filter((c) => c.log === log)
-    const written = calls.findIndex((c) => c.writes.some((p) => basename(p) === 'explain.md') && hasParaphrase(c.input))
+    // A shell call's command line isn't what it writes: read the heredoc or printf it writes from.
+    const written = calls.findIndex((c) => c.writes.some((p) => basename(p) === 'explain.md')
+      && hasParaphrase(c.command === undefined ? c.input : shellPayload(c.command, 'explain.md')))
     const before = written < 0 ? calls : calls.slice(0, written)
     for (const c of before) {
       for (const p of c.reads.filter((p) => basename(p) === 'intent.md')) {

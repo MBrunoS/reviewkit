@@ -16563,6 +16563,7 @@ __export(trace_check_exports, {
   noPolling: () => noPolling,
   readTrace: () => readTrace,
   shellCommands: () => shellCommands,
+  shellPayload: () => shellPayload,
   subagentPlan: () => subagentPlan,
   subagentStages: () => subagentStages,
   testPath: () => testPath,
@@ -16582,7 +16583,7 @@ function shellCommands(line) {
     if (word === null) return;
     if (redirect === "in") reads.push(word);
     else if (redirect === "out") writes.push(word);
-    else if (redirect === "heredoc") heredocs.push(word);
+    else if (redirect === "heredoc") heredocs.push({ delimiter: word, owner: out.length });
     else if (redirect === null) words.push(word);
     redirect = null;
     word = null;
@@ -16604,8 +16605,8 @@ function shellCommands(line) {
       let j = i + 1;
       let v = "";
       while (j < line.length && line[j] !== '"') {
-        if (line[j] === "\\" && j + 1 < line.length) {
-          v += line[j + 1];
+        if (line[j] === "\\" && j + 1 < line.length && '$`"\\\n'.includes(line[j + 1])) {
+          if (line[j + 1] !== "\n") v += line[j + 1];
           j += 2;
         } else v += line[j++];
       }
@@ -16616,14 +16617,18 @@ function shellCommands(line) {
       i++;
     } else if (c === "\n") {
       endCommand();
-      for (const delimiter2 of heredocs.splice(0)) {
+      for (const { delimiter: delimiter2, owner } of heredocs.splice(0)) {
+        const body = [];
         let j = i + 1;
         while (j < line.length) {
           const k = line.indexOf("\n", j);
-          const body = line.slice(j, k < 0 ? void 0 : k);
+          const text2 = line.slice(j, k < 0 ? void 0 : k);
           j = k < 0 ? line.length : k + 1;
-          if (body.trim() === delimiter2) break;
+          if (text2.trim() === delimiter2) break;
+          body.push(text2);
         }
+        const cmd = out[owner];
+        if (cmd) (cmd.heredocs ??= []).push(body.join("\n"));
         i = j - 1;
       }
     } else if (/\s/.test(c)) endWord();
@@ -16683,6 +16688,19 @@ function readsOf({ words, reads }) {
 function writesOf({ words, writes }) {
   const { program, args } = programOf(words);
   return [...writes, ...program === "tee" ? args.filter((a) => !a.startsWith("-")) : []];
+}
+function shellPayload(line, file) {
+  return shellCommands(line).filter((cmd) => writesOf(cmd).some((p) => basename3(p) === file)).map((cmd) => {
+    if (cmd.heredocs?.length) return cmd.heredocs.join("\n");
+    const { program, args } = programOf(cmd.words);
+    if (program === "printf") return unescape(args.find((a) => !a.startsWith("-")) ?? "");
+    if (program === "echo") {
+      const flags = args.filter((a) => /^-[neE]+$/.test(a)).join("");
+      const text2 = args.filter((a) => !/^-[neE]+$/.test(a)).join(" ");
+      return flags.includes("e") ? unescape(text2) : text2;
+    }
+    return "";
+  }).join("\n");
 }
 function shellLine(input) {
   const args = input;
@@ -16752,7 +16770,7 @@ function blindParaphrase(trace) {
   const out = [];
   for (const log of new Set(trace.calls.filter(explainer).map((c) => c.log))) {
     const calls = trace.calls.filter((c) => c.log === log);
-    const written = calls.findIndex((c) => c.writes.some((p) => basename3(p) === "explain.md") && hasParaphrase(c.input));
+    const written = calls.findIndex((c) => c.writes.some((p) => basename3(p) === "explain.md") && hasParaphrase(c.command === void 0 ? c.input : shellPayload(c.command, "explain.md")));
     const before = written < 0 ? calls : calls.slice(0, written);
     for (const c of before) {
       for (const p of c.reads.filter((p2) => basename3(p2) === "intent.md")) {
@@ -16843,7 +16861,7 @@ function main19({ positionals, values: values2 }) {
   }
   if (violations.length) process.exitCode = 1;
 }
-var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, specFor, violation, testPath, SUBAGENT_STAGES, EXPLAIN_SKILL, REPEATS;
+var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, specFor, violation, testPath, SUBAGENT_STAGES, EXPLAIN_SKILL, REPEATS;
 var init_trace_check = __esm({
   "scripts/review/trace-check.ts"() {
     "use strict";
@@ -16859,6 +16877,7 @@ var init_trace_check = __esm({
     READERS = /* @__PURE__ */ new Set(["cat", "head", "tail", "less", "more", "nl", "bat", "wc", "sed", "awk", "grep", "egrep", "rg", "jq", "diff", "strings"]);
     PATTERN_FIRST = /* @__PURE__ */ new Set(["sed", "awk", "grep", "egrep", "rg", "jq"]);
     VALUE_FLAGS = /* @__PURE__ */ new Set(["-g", "--glob", "--iglob", "--include", "--exclude", "--exclude-dir", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count", "-c", "--bytes", "--lines"]);
+    unescape = (text2) => text2.replace(/\\([nt\\])/g, (_, c) => c === "n" ? "\n" : c === "t" ? "	" : "\\");
     patchFiles = (patch) => [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim());
     STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z]+)`);
     STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z]+)`);
