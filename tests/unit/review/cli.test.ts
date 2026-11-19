@@ -358,6 +358,17 @@ describe('saved review analytics', () => {
     expect(budget().tokens.lite).toBeNull()
   })
 
+  it('refuses in one line a PR head that shares no history with the base', () => {
+    taskCommit(12)
+    const setPr = mockPr()
+    // A head from before the base was rewritten: no common ancestor.
+    const head = git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit-tree', 'HEAD^{tree}', '-m', 'Old head')
+    setPr(head, 'Save the task.')
+    const result = run('run', 'start', '7', '--standard')
+    expect(result.status).toBe(1)
+    expect(result.stderr.trim()).toBe(`reviewkit run start: PR #7: head ${head} isn't reachable from origin/base. Fetch the PR again, or review its current head`)
+  })
+
   it('captures the host and settings at run start and keeps them when settings change', () => {
     taskCommit(12)
     const setPr = mockPr()
