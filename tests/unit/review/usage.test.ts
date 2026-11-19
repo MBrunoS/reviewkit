@@ -53,6 +53,37 @@ describe('parseClaudeLog', () => {
     expect(usage[0]).toMatchObject({ tokens: { input: 1, cacheRead: 10, output: 7 } })
   })
 
+  it('counts a server tool\'s iteration, such as the advisor\'s, as its own call with its own model (#86)', () => {
+    // The top-level usage adds up the "message" iterations; the advisor's is left out of it.
+    const iterations = [
+      { type: 'message', input_tokens: 2, output_tokens: 105, cache_read_input_tokens: 154794, cache_creation_input_tokens: 318 },
+      { type: 'advisor_message', model: 'claude-opus-5-5', input_tokens: 139990, output_tokens: 6751, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      { type: 'message', input_tokens: 2, output_tokens: 2443, cache_read_input_tokens: 155112, cache_creation_input_tokens: 830 },
+    ]
+    const a = reply(null, { in: 4, write: 1148, read: 309906, out: 2548 })
+    const withAdvisor = { ...a, message: { ...a.message, usage: { ...a.message.usage, iterations } } }
+    // Streamed: the same message logged twice, the first time before the advisor's round.
+    const early = { ...a, message: { ...a.message, usage: { ...a.message.usage, output_tokens: 100, iterations: iterations.slice(0, 1) } } }
+    const [s] = parseClaudeLog(jsonl([early, withAdvisor]), 'main.jsonl')
+    const usage = s.events.filter((e) => e.kind === 'usage')
+    expect(usage).toEqual([
+      expect.objectContaining({ model: 'claude-test', tokens: { input: 4, cacheWrite: 1148, cacheRead: 309906, output: 2548 } }),
+      expect.objectContaining({ model: 'claude-opus-5-5', role: 'advisor', tokens: { input: 139990, cacheWrite: 0, cacheRead: 0, output: 6751 } }),
+    ])
+    expect(usage[0]).not.toHaveProperty('role')
+
+    const review = parseClaudeLog(jsonl([prompt('/review-pr 7'), reply('reviewkit run start 7', { in: 10 }), withAdvisor]), 'review.jsonl')
+    const summary = summarize(review, 7)!
+    expect(summary.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'setup', agent: 'claude', role: 'advisor', model: 'claude-opus-5-5', calls: 1, tokens: { input: 139990, cacheWrite: 0, cacheRead: 0, output: 6751 } }),
+    ]))
+    expect(summary.total.tokens.input).toBe(10 + 4 + 139990)
+    expect(summary.total.tokens.output).toBe(5 + 2548 + 6751)
+    const table = formatTable(summary)
+    expect(table).toMatch(/setup\s+claude advisor\s+claude-opus-5-5\s+1\s+140k/)
+    expect(table).toContain('Claude advisor (server tool): 1 calls, 140k input, 7k output, 31% of input')
+  })
+
   it('keeps prompts, drops tool results and injected text', () => {
     const [s] = parseClaudeLog(jsonl([prompt('/review-pr 7'), toolResult(), prompt('skill text', { isMeta: true }), prompt('<system-reminder>x')]), 'm.jsonl')
     expect(s.events.map((e) => e.kind)).toEqual(['prompt'])

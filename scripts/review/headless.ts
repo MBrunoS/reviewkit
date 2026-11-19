@@ -40,7 +40,12 @@ function optionsOf(values: Args['values']): Options {
   return { host: selected, level: override.level }
 }
 
-function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal): Promise<string | undefined> {
+/**
+ * The agent's command line, environment and working directory for a headless
+ * run: everything `launchAgent` needs but the process. Separate so the launch
+ * can be tested without starting an agent.
+ */
+export function agentLaunch(run: Run, host: Host, database: string): { args: string[]; env: NodeJS.ProcessEnv; cwd: string } {
   const root = toolRoot()
   const workspace = realpathSync(join(run.root, run.workspace))
   const skill = join(root, 'skills', 'review', 'SKILL.md')
@@ -90,6 +95,10 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
     REVIEWKIT_STATE_DB: database,
     GH_PROMPT_DISABLED: '1',
     GIT_TERMINAL_PROMPT: '0',
+    // `--setting-sources user` keeps the user's auth and model, and with them an
+    // `advisorModel`: its server-side advisor ignores `--tools` and once added a
+    // 140k-token Opus round to a Standard review (#86). This is the documented switch.
+    ...(host === 'claude' ? { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' } : {}),
   }
   // The launcher has fetched the inputs. The selected host still needs its own authentication.
   for (const key of [
@@ -101,8 +110,13 @@ function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal
     if (key.startsWith('ACTIONS_')) delete env[key]
   }
 
+  return { args, env, cwd: workspace }
+}
+
+function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal): Promise<string | undefined> {
+  const { args, env, cwd } = agentLaunch(run, host, database)
   return new Promise((resolveLaunch) => {
-    const child = spawn(host, args, { cwd: workspace, env, signal, stdio: ['ignore', 2, 2] })
+    const child = spawn(host, args, { cwd, env, signal, stdio: ['ignore', 2, 2] })
     let error: Error | undefined
     child.once('error', (cause) => { error = cause })
     child.once('close', (code, killedBy) => {

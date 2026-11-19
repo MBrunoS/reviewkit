@@ -10788,13 +10788,33 @@ function parseClaudeLog(text2, id) {
         output: num(u.output_tokens)
       };
       const key = m.id ?? d.requestId ?? d.uuid;
-      const seen = key ? usageById.get(key) : void 0;
-      if (seen) seen.tokens = tokens2;
-      else {
-        const ev = { kind: "usage", ts, model: String(m.model ?? "unknown"), tokens: tokens2, msg: key };
-        if (key) usageById.set(key, ev);
-        stream(d).events.push(ev);
-      }
+      const record = (id2, ev) => {
+        const seen = id2 ? usageById.get(id2) : void 0;
+        if (seen) seen.tokens = ev.tokens;
+        else {
+          if (id2) usageById.set(id2, ev);
+          stream(d).events.push(ev);
+        }
+      };
+      record(key, { kind: "usage", ts, model: String(m.model ?? "unknown"), tokens: tokens2, msg: key });
+      const iterations = Array.isArray(u.iterations) ? u.iterations : [];
+      iterations.forEach((it, i) => {
+        const iteration = it;
+        if (!iteration || typeof iteration.type !== "string" || iteration.type === "message") return;
+        record(key === void 0 ? void 0 : `${key}\0${i}`, {
+          kind: "usage",
+          ts,
+          model: String(iteration.model ?? m.model ?? "unknown"),
+          msg: key,
+          role: iteration.type.replace(/_message$/, ""),
+          tokens: {
+            input: num(iteration.input_tokens),
+            cacheWrite: num(iteration.cache_creation_input_tokens),
+            cacheRead: num(iteration.cache_read_input_tokens),
+            output: num(iteration.output_tokens)
+          }
+        });
+      });
     }
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type !== "tool_use") continue;
@@ -11108,7 +11128,7 @@ function summarize(streams, pr, startedBy, run2) {
   const { start } = review;
   const rows = /* @__PURE__ */ new Map();
   const sessions = { claude: 0, codex: 0 };
-  const count = (agent, stage, e, role) => {
+  const count = (agent, stage, e, role = e.role) => {
     const key = `${agent}\0${role ?? ""}\0${stage}\0${e.model}`;
     let r = rows.get(key);
     if (!r) rows.set(key, r = { stage, agent, ...role ? { role } : {}, model: e.model, calls: 0, tokens: zero2() });
@@ -11264,12 +11284,15 @@ function formatTable(s, c) {
     s.sessions.codex && `${s.sessions.codex} Codex`,
     guardians && `${guardians} Codex guardian`
   ].filter(Boolean).join(", ");
-  const guardian = s.rows.filter((r) => r.role === "guardian");
-  const guarded = guardian.reduce((t, r) => {
+  const ofRole = (role) => s.rows.filter((r) => r.role === role).reduce((t, r) => {
     add(t.tokens, r.tokens);
     t.calls += r.calls;
     return t;
   }, { calls: 0, tokens: zero2() });
+  const share = (label, role) => {
+    const used = ofRole(role);
+    return used.calls ? [`${label}: ${used.calls} calls, ${formatTokens(inputOf(used.tokens))} input, ${formatTokens(used.tokens.output)} output, ${pct(inputOf(used.tokens), inputOf(s.total.tokens))} of input; included in the total.`] : [];
+  };
   return [
     `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex + guardians === 1 ? "" : "s"})`,
     "",
@@ -11278,7 +11301,8 @@ function formatTable(s, c) {
     fmt(total),
     "",
     `${explainUsage(s, c).join("; ")}.`.replace(/^./, (x) => x.toUpperCase()),
-    ...guardian.length ? [`Codex guardian (command approvals): ${guarded.calls} calls, ${formatTokens(inputOf(guarded.tokens))} input, ${formatTokens(guarded.tokens.output)} output, ${pct(inputOf(guarded.tokens), inputOf(s.total.tokens))} of input; included in the total.`] : [],
+    ...share("Codex guardian (command approvals)", "guardian"),
+    ...share("Claude advisor (server tool)", "advisor"),
     ...c?.estimate && "schema" in c.estimate ? estimateAgainstActual(c.estimate, s) : [],
     `input = everything the model read, cached re-reads included. ${TOKEN_NOTE} Stages are approximate: explicit markers indicate stage transitions in new reviews.`
   ].join("\n");
@@ -14687,6 +14711,7 @@ var init_run_start = __esm({
 // scripts/review/headless.ts
 var headless_exports = {};
 __export(headless_exports, {
+  agentLaunch: () => agentLaunch,
   main: () => main13,
   watch: () => watch
 });
@@ -14715,7 +14740,7 @@ function optionsOf(values2) {
   const selected = host ?? (installed("claude") ? "claude" : "codex");
   return { host: selected, level: override.level };
 }
-function launchAgent(run2, host, database, signal) {
+function agentLaunch(run2, host, database) {
   const root = toolRoot();
   const workspace = realpathSync5(join15(run2.root, run2.workspace));
   const skill = join15(root, "skills", "review", "SKILL.md");
@@ -14783,7 +14808,11 @@ function launchAgent(run2, host, database, signal) {
     REVIEWKIT_SESSION: run2.coordinatorSession,
     REVIEWKIT_STATE_DB: database,
     GH_PROMPT_DISABLED: "1",
-    GIT_TERMINAL_PROMPT: "0"
+    GIT_TERMINAL_PROMPT: "0",
+    // `--setting-sources user` keeps the user's auth and model, and with them an
+    // `advisorModel`: its server-side advisor ignores `--tools` and once added a
+    // 140k-token Opus round to a Standard review (#86). This is the documented switch.
+    ...host === "claude" ? { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1" } : {}
   };
   for (const key of [
     "GH_TOKEN",
@@ -14802,8 +14831,12 @@ function launchAgent(run2, host, database, signal) {
   for (const key of Object.keys(env)) {
     if (key.startsWith("ACTIONS_")) delete env[key];
   }
+  return { args, env, cwd: workspace };
+}
+function launchAgent(run2, host, database, signal) {
+  const { args, env, cwd } = agentLaunch(run2, host, database);
   return new Promise((resolveLaunch) => {
-    const child = spawn(host, args, { cwd: workspace, env, signal, stdio: ["ignore", 2, 2] });
+    const child = spawn(host, args, { cwd, env, signal, stdio: ["ignore", 2, 2] });
     let error;
     child.once("error", (cause) => {
       error = cause;

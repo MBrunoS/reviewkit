@@ -36,6 +36,11 @@
  * move forward. Work before the first marker is "setup" in the main session;
  * in other sessions it goes to the first stage they open.
  *
+ * **Claude server tools.** A reply's top-level usage counts only its own
+ * iterations. A server tool's model call inside it, such as the advisor's
+ * (`usage.iterations[]` of type `advisor_message`), counts as its own call with
+ * role `advisor` and the iteration's model, under the reply's stage.
+ *
  * **The Codex guardian.** `codex exec` approves commands through a separate
  * auto-review session (`session_meta.source.subagent.other = "guardian"`).
  * Its usage counts as role `guardian`, under the stage of the review session
@@ -70,7 +75,7 @@ export type LogEvent =
     /** The tool's name and its arguments as logged, for `trace-check`. */
     name?: string; input?: unknown
   }
-  | { kind: 'usage'; ts: string; model: string; tokens: Tokens; msg?: string }
+  | { kind: 'usage'; ts: string; model: string; tokens: Tokens; msg?: string; /** A server-side tool's own model call inside the message (Claude's `advisor`), counted apart. */ role?: string }
 
 export interface LogStream {
   /** File path, plus `#agent` for subagent entries logged inline. */
@@ -94,8 +99,13 @@ export type Stage = (typeof STAGES)[number]
 export interface UsageRow {
   stage: Stage
   agent: LogStream['tool']
-  /** `guardian`: Codex's command-approval session, counted under the stage it approved commands for. Absent for the agents' own calls. */
-  role?: 'guardian'
+  /**
+   * Calls that aren't the agent's own turns, counted apart: `guardian`, Codex's
+   * command-approval session, under the stage it approved commands for, and
+   * `advisor`, a Claude server tool's model call inside a reply (#86). Absent
+   * for the agents' own calls.
+   */
+  role?: string
   model: string
   calls: number
   tokens: Tokens
@@ -196,13 +206,31 @@ export function parseClaudeLog(text: string, id: string): LogStream[] {
         output: num(u.output_tokens),
       }
       const key = m.id ?? d.requestId ?? d.uuid
-      const seen = key ? usageById.get(key) : undefined
-      if (seen) seen.tokens = tokens
-      else {
-        const ev = { kind: 'usage' as const, ts, model: String(m.model ?? 'unknown'), tokens, msg: key }
-        if (key) usageById.set(key, ev)
-        stream(d).events.push(ev)
+      const record = (id: string | undefined, ev: Extract<LogEvent, { kind: 'usage' }>) => {
+        const seen = id ? usageById.get(id) : undefined
+        if (seen) seen.tokens = ev.tokens
+        else {
+          if (id) usageById.set(id, ev)
+          stream(d).events.push(ev)
+        }
       }
+      record(key, { kind: 'usage', ts, model: String(m.model ?? 'unknown'), tokens, msg: key })
+      // The top-level usage adds up the reply's own iterations ("message") only. A server
+      // tool's model call, such as the advisor's ("advisor_message"), is its own iteration,
+      // with its own model, that the top-level counts leave out (#86).
+      const iterations: unknown[] = Array.isArray(u.iterations) ? u.iterations : []
+      iterations.forEach((it, i) => {
+        const iteration = it as Record<string, any> | null
+        if (!iteration || typeof iteration.type !== 'string' || iteration.type === 'message') return
+        record(key === undefined ? undefined : `${key}\u0000${i}`, {
+          kind: 'usage', ts, model: String(iteration.model ?? m.model ?? 'unknown'), msg: key,
+          role: iteration.type.replace(/_message$/, ''),
+          tokens: {
+            input: num(iteration.input_tokens), cacheWrite: num(iteration.cache_creation_input_tokens),
+            cacheRead: num(iteration.cache_read_input_tokens), output: num(iteration.output_tokens),
+          },
+        })
+      })
     }
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type !== 'tool_use') continue
@@ -627,7 +655,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
   const { start } = review
   const rows = new Map<string, UsageRow>()
   const sessions: UsageSummary['sessions'] = { claude: 0, codex: 0 }
-  const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>, role?: 'guardian') => {
+  const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>, role = e.role) => {
     const key = `${agent}\u0000${role ?? ''}\u0000${stage}\u0000${e.model}`
     let r = rows.get(key)
     if (!r) rows.set(key, (r = { stage, agent, ...(role ? { role } : {}), model: e.model, calls: 0, tokens: zero() }))
@@ -829,8 +857,13 @@ export function formatTable(s: UsageSummary, c?: Comparison): string {
   const guardians = s.sessions.guardian ?? 0
   const who = [s.sessions.claude && `${s.sessions.claude} Claude Code`, s.sessions.codex && `${s.sessions.codex} Codex`,
     guardians && `${guardians} Codex guardian`].filter(Boolean).join(', ')
-  const guardian = s.rows.filter((r) => r.role === 'guardian')
-  const guarded = guardian.reduce((t, r) => { add(t.tokens, r.tokens); t.calls += r.calls; return t }, { calls: 0, tokens: zero() })
+  const ofRole = (role: string) => s.rows.filter((r) => r.role === role)
+    .reduce((t, r) => { add(t.tokens, r.tokens); t.calls += r.calls; return t }, { calls: 0, tokens: zero() })
+  const share = (label: string, role: string) => {
+    const used = ofRole(role)
+    return used.calls ? [`${label}: ${used.calls} calls, ${formatTokens(inputOf(used.tokens))} input, ` +
+      `${formatTokens(used.tokens.output)} output, ${pct(inputOf(used.tokens), inputOf(s.total.tokens))} of input; included in the total.`] : []
+  }
   return [
     `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex + guardians === 1 ? '' : 's'})`,
     '',
@@ -839,8 +872,8 @@ export function formatTable(s: UsageSummary, c?: Comparison): string {
     fmt(total),
     '',
     `${explainUsage(s, c).join('; ')}.`.replace(/^./, (x) => x.toUpperCase()),
-    ...(guardian.length ? [`Codex guardian (command approvals): ${guarded.calls} calls, ${formatTokens(inputOf(guarded.tokens))} input, ` +
-      `${formatTokens(guarded.tokens.output)} output, ${pct(inputOf(guarded.tokens), inputOf(s.total.tokens))} of input; included in the total.`] : []),
+    ...share('Codex guardian (command approvals)', 'guardian'),
+    ...share('Claude advisor (server tool)', 'advisor'),
     ...(c?.estimate && 'schema' in c.estimate ? estimateAgainstActual(c.estimate, s) : []),
     `input = everything the model read, cached re-reads included. ${TOKEN_NOTE} Stages are approximate: explicit markers indicate stage transitions in new reviews.`,
   ].join('\n')
