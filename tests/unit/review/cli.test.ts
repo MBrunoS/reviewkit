@@ -2560,7 +2560,7 @@ esac`)
 
 describe('stage specs and live model settings, through the bundle', () => {
   it('returns both host contracts, reads model changes without reinstalling, and never mutates stages', () => {
-    const r = seed()
+    const r = seed({ level: 'deep' })
     write(r.id, 'meta.json', JSON.stringify({ run: r.id, head: r.head, base: r.base, diffBytes: 100_000 }))
     const spec = (host: string, stage = 'explain') => run('stage', 'spec', r.id, stage, '--host', host, '--json')
     for (const host of ['claude', 'codex']) {
@@ -2574,7 +2574,7 @@ describe('stage specs and live model settings, through the bundle', () => {
       expect(data.inputs).not.toContain(join(repo, r.workspace, 'tests.diff'))
     }
     const before = run('next', r.id, '--json').stdout
-    const changed = invoke(['settings', 'set', '--json'], JSON.stringify({ models: { codex: { explain: 'test-model' } }, stages: { nearby: false } }))
+    const changed = invoke(['settings', 'set', '--json'], JSON.stringify({ models: { codex: { explainDeep: 'test-model' } }, stages: { nearby: false } }))
     expect(changed.status, changed.stderr).toBe(0)
     expect(JSON.parse(spec('codex').stdout).execution.model).toBe('test-model')
     expect(run('next', r.id, '--json').stdout).toBe(before)
@@ -2607,7 +2607,7 @@ describe('stage specs and live model settings, through the bundle', () => {
 })
 
 it('uses valid legacy settings and routes empty nearby leads inline', () => {
-  const r = seed({ skip: { execute: 'disabled' } })
+  const r = seed({ level: 'deep', skip: { execute: 'disabled' } })
   write(r.id, 'meta.json', JSON.stringify({ run: r.id, head: r.head, base: r.base, diffBytes: 100_000 }))
   mkdirSync(env.REVIEWKIT_CONFIG_DIR!, { recursive: true })
   writeFileSync(join(env.REVIEWKIT_CONFIG_DIR!, 'settings.json'), '{"stages":{"revert":false,"revertCheck":false,"handoff":"old"}}')
@@ -2982,7 +2982,7 @@ describe('work and submit, through the bundle', () => {
   })
 
   it('claims subagent stages first, returns the spec with the ledger, and completes only the current attempt', () => {
-    const r = seed()
+    const r = seed({ level: 'deep' })
     meta(r)
     const explain = json(work(r.id))
     expect(explain).toMatchObject({ run: r.id, status: 'claimed', began: 'explain', ready: ['plan'], running: ['explain'] })

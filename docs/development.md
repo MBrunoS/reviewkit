@@ -110,7 +110,7 @@ These docs follow the same rules throughout:
 - **`review init`** has been followed by hand on one repository. It hasn't been run as a skill yet.
 - **Live plugin-host reviews** still need a manual smoke test in Claude Code and Codex; automated checks exercise the committed bundle, both host specs, installer migration, package paths and quiet hook behavior.
 - **`reviewkit trace-check`** has only been run on the logs in `tests/fixtures/traces/`, written by hand in each host's format. It hasn't been run on a real review yet.
-- **`reviewkit usage`** has been checked against a real Claude Code log and against synthetic review logs. Its Codex reader follows Codex's rollout format (cumulative `token_count` events) but hasn't been run on a real Codex review yet.
+- **`reviewkit usage`** has been checked against a real Claude Code log and against synthetic review logs. Its Codex reader follows Codex's rollout format (cumulative `token_count` events). It counts the guardian session `codex exec` approves commands through (`source.subagent.other = "guardian"`) as role `guardian`, linked to the review by a parent thread id, else by working directory and time. The guardian link and the stage attribution fix of #86 were checked on synthetic logs only, not yet on a real Codex review.
 
 
 ## Plugin releases
