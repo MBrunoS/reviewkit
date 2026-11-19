@@ -3431,6 +3431,8 @@ describe('work and submit: what a plain claim leaves alone', () => {
       expect(run('stage', 'begin', r.id, 'explain').stderr).toContain('this headless session runs only plan')
       const plan = json(run('work', r.id, '--host', 'claude'))
       expect(plan).toMatchObject({ status: 'claimed', began: 'plan' })
+      // A blind stage's claim names its closed test paths, config files included (#91).
+      expect(plan.spec.closed.tests).toEqual(expect.arrayContaining([expect.stringContaining('vitest|jest')]))
       write(r.id, 'plan.md', 'Plan\n')
       const submitted = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude'))
       expect(submitted).toMatchObject({ submitted: 'plan', status: 'available' })

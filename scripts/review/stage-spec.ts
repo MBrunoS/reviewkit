@@ -10,6 +10,8 @@ import { ENFORCEMENT } from './budget'
 import { BLIND_STAGES, type listEvidence } from './evidence'
 import { effectiveStages, limitsFor, loadSettings, verificationModels, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
+import { loadConfig } from './config'
+import { testPatterns } from './paths'
 import { getRun, Refused, stagesOf, type Db, type Run } from './state'
 
 const SKILLS: Record<Stage, string> = {
@@ -149,7 +151,7 @@ function standardScope(stage: Stage): string | null {
   return null
 }
 
-export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, _diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false) {
+export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, _diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false, tests = testPatterns()) {
   const findingsKnown = run.incremental && earlierFindings && !EARLY_STAGES.includes(stage)
   if (!isStoredLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
   const lite = isLitePass(run, stage)
@@ -188,6 +190,8 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
         independence: 'Give the verifier only the verification input and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier.',
       },
     } : {}),
+    // The blind stages' closed paths, from the classifier the ledger withholds by (#91).
+    ...(blind ? { closed: { tests } } : {}),
     budget: { limits, tokens, enforcement: ENFORCEMENT, ...(standard && OUTPUT_STAGES.includes(stage) ? { output: STANDARD_OUTPUT } : {}) },
     evidence: {
       ...(ledger ? { current: ledger } : {}),
@@ -218,7 +222,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       ...(standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage]!)] : []),
       ...(standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === 'report' ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check-report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ''}`] : []),
       `Evidence ledger: ${ledger ? 'evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more' : 'run evidence.list before reading'}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
-      ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : []),
+      ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : []),
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
       ...(run.mode === 'headless' && stage !== 'finish' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check.'] : []),
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
@@ -289,7 +293,7 @@ export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Hos
   const baseline = run.incremental && ctx.meta.baseline === 'baseline' ? join(run.root, run.workspace, 'baseline') : undefined
   const result = stageSpec(run, name, host, ctx.settings, toolRoot(), ctx.meta.diffBytes, ctx.trivialCandidate, previous, noNearbyLeadsFor(run, name, ctx.stages), baseline,
     // A headless stage session starts fresh: plan's reads stayed in plan's session, so explain is blind whatever began first.
-    run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages) && !pinnedStage(run))
+    run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages) && !pinnedStage(run), testPatterns(loadConfig(run.root)))
   if (!existsSync(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`)
   return result
 }

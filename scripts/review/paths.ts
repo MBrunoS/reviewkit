@@ -68,6 +68,17 @@ function extra(cfg: ReviewConfig) {
   return c
 }
 
+/**
+ * What makes a path a test, as regular expressions over its
+ * repository-relative path: the built-in layouts, then the project's
+ * `paths.test`. The source `classifyPath` reads, so the blind stages' specs
+ * name exactly the paths the ledger withholds from them (#91). A generated
+ * file is never a test, whatever these say.
+ */
+export function testPatterns(cfg: ReviewConfig = DEFAULT_CONFIG): string[] {
+  return [...TEST_PATTERNS.map((re) => re.source), ...cfg.paths.test]
+}
+
 export function classifyPath(path: string, cfg: ReviewConfig = DEFAULT_CONFIG): PathKind {
   const x = extra(cfg)
   const hit = (base: RegExp[], more: RegExp[]) => base.some((re) => re.test(path)) || more.some((re) => re.test(path))

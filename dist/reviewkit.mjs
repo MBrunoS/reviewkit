@@ -244,6 +244,9 @@ function extra(cfg) {
   }
   return c;
 }
+function testPatterns(cfg = DEFAULT_CONFIG) {
+  return [...TEST_PATTERNS.map((re) => re.source), ...cfg.paths.test];
+}
 function classifyPath(path, cfg = DEFAULT_CONFIG) {
   const x = extra(cfg);
   const hit = (base, more) => base.some((re) => re.test(path)) || more.some((re) => re.test(path));
@@ -14805,7 +14808,7 @@ function standardScope(stage) {
   if (stage === "report") return 'Standard scope: consolidate what the stages found; do not investigate new risks. The renderer reads "## Needs Deep" from plan.md, explain.md and audit.md for its "Deep suggested" line.';
   return null;
 }
-function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings, ledger2, planStarted = false) {
+function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings, ledger2, planStarted = false, tests = testPatterns()) {
   const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!isStoredLevel(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
   const lite = isLitePass(run2, stage);
@@ -14851,6 +14854,8 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
         independence: "Give the verifier only the verification input and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier."
       }
     } : {},
+    // The blind stages' closed paths, from the classifier the ledger withholds by (#91).
+    ...blind ? { closed: { tests } } : {},
     budget: { limits, tokens: tokens2, enforcement: ENFORCEMENT, ...standard && OUTPUT_STAGES.includes(stage) ? { output: STANDARD_OUTPUT } : {} },
     evidence: {
       ...ledger2 ? { current: ledger2 } : {},
@@ -14881,7 +14886,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage])] : [],
       ...standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check-report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : [],
       `Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
-      ...blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : [],
+      ...blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...run2.mode === "headless" && stage !== "finish" ? ["Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check."] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
@@ -14932,7 +14937,8 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     // A headless stage session starts fresh: plan's reads stayed in plan's session, so explain is blind whatever began first.
     run2.incremental ? baselineFindings(db, run2) : void 0,
     ledger2,
-    planStartedIn(ctx.stages) && !pinnedStage(run2)
+    planStartedIn(ctx.stages) && !pinnedStage(run2),
+    testPatterns(loadConfig(run2.root))
   );
   if (!existsSync14(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
   return result;
@@ -14971,6 +14977,8 @@ var init_stage_spec = __esm({
     init_evidence();
     init_settings();
     init_lifecycle();
+    init_config();
+    init_paths();
     init_state();
     SKILLS = {
       plan: "review-plan",
