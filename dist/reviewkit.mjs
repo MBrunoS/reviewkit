@@ -484,9 +484,11 @@ function plannedSkips(level, settings) {
   }
   return skips;
 }
-function pinnedStage(run2) {
-  const stage = process.env.REVIEWKIT_HEADLESS_STAGE;
-  return run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run2.id && stage && isStage(stage) ? stage : void 0;
+function pinnedStages(run2) {
+  const list = process.env.REVIEWKIT_HEADLESS_STAGE;
+  if (run2.mode !== "headless" || process.env.REVIEWKIT_HEADLESS_RUN !== run2.id || !list) return void 0;
+  const stages = list.split(",").map((s) => s.trim());
+  return stages.every(isStage) ? stages : void 0;
 }
 var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, satisfied, AFTER, runId, workspaceOf, LITE_SKIPS, STANDARD_NEARBY;
 var init_runs = __esm({
@@ -14930,6 +14932,13 @@ function noNearbyLeadsFor(run2, stage, stages) {
 function runsInSubagent(run2, stage, host, ctx) {
   return routing(run2, stage, host, ctx.settings, ctx.trivialCandidate, noNearbyLeadsFor(run2, stage, ctx.stages)).background;
 }
+function planReadHere(run2) {
+  const pinned = pinnedStages(run2);
+  if (!pinned) return true;
+  const plan = pinned.indexOf("plan");
+  const explain = pinned.indexOf("explain");
+  return plan >= 0 && (explain < 0 || plan < explain);
+}
 function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specContext(db, run2), running = false } = {}) {
   const why = refusal(run2.state, ctx.stages, running ? "done" : "begin", name);
   if (why) throw new Refused(why);
@@ -14946,10 +14955,9 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     previous,
     noNearbyLeadsFor(run2, name, ctx.stages),
     baseline,
-    // A headless stage session starts fresh: plan's reads stayed in plan's session, so explain is blind whatever began first.
     run2.incremental ? baselineFindings(db, run2) : void 0,
     ledger2,
-    planStartedIn(ctx.stages) && !pinnedStage(run2),
+    planStartedIn(ctx.stages) && planReadHere(run2),
     testPatterns(loadConfig(run2.root))
   );
   if (!existsSync14(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
@@ -15116,9 +15124,10 @@ function main13({ positionals, values: values2 }) {
   console.log(`PR #${run2.pr}: ${what} (run ${id}; ${then})`);
 }
 function guardPinned(run2, stage, action) {
-  const pinned = pinnedStage(run2);
-  if (pinned && action !== "skip" && stage !== pinned) {
-    throw new Refused(`this headless session runs only ${pinned}; the launcher starts a new session for ${stage}. Submit ${pinned} and stop`);
+  const pinned = pinnedStages(run2);
+  if (pinned && action !== "skip" && !pinned.includes(stage)) {
+    const own = pinned.join(" and ");
+    throw new Refused(`this headless session runs only ${own}; the launcher starts a new session for ${stage}. Submit ${own} and stop`);
   }
 }
 function guardFinish(run2, action) {
@@ -15554,6 +15563,10 @@ function copiedProblems(db, run2) {
   }));
   return [...unchecked, ...deep];
 }
+function pinnedNext(db, run2, pinned) {
+  const rows = stagesOf(db, run2.key);
+  return pinned.find((stage) => !["done", "skipped"].includes(rows.find((row) => row.stage === stage)?.state ?? ""));
+}
 function sessionOf(values2) {
   const session = sessionArg(values2);
   if (session !== void 0) process.env.REVIEWKIT_SESSION = session;
@@ -15580,8 +15593,8 @@ function main14({ positionals, values: values2 }) {
   const session = sessionOf(values2);
   const { db, repo, root, run: run2 } = openRun(positionals[0]);
   try {
-    const pinned = pinnedStage(run2);
-    const wanted = stage ?? pinned;
+    const pinned = pinnedStages(run2);
+    const wanted = stage ?? (pinned ? pinnedNext(db, run2, pinned) ?? pinned[pinned.length - 1] : void 0);
     if (wanted !== void 0) guardPinned(run2, wanted, "begin");
     print(claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt }));
   } catch (error) {
@@ -15614,7 +15627,7 @@ function submit({ positionals, values: values2 }) {
       process.exitCode = 1;
       return;
     }
-    const stageSession = pinnedStage(run2) !== void 0;
+    const pinned = pinnedStages(run2);
     const completedBy = (a) => {
       const row = stagesOf(db, run2.key).find((s) => s.stage === stage);
       return row.state === "done" && row.attempt === a;
@@ -15662,16 +15675,19 @@ function submit({ positionals, values: values2 }) {
     try {
       if (repeated) {
         const current = getRun(db, repo, id);
-        const again = noClaim || stageSession || !current ? void 0 : resend(db, repo, current, attempt, host, session);
+        const again = noClaim || !current ? void 0 : resend(db, repo, current, attempt, host, session);
         const { run: _2, ...result2 } = again ?? { run: run2.id, ...status2() };
         print({ run: run2.id, ...done, ...result2 });
         return;
       }
-      if (noClaim || stageSession || run2.mode === "headless" && stage === "report") {
+      const after = pinned ? getRun(db, repo, id) : void 0;
+      const following = pinned && after ? pinnedNext(db, after, pinned) : void 0;
+      const ready = following && standing(after, stagesOf(db, after.key)).ready.includes(following);
+      if (noClaim || pinned && !ready || run2.mode === "headless" && stage === "report") {
         print({ run: run2.id, ...done, ...status2() });
         return;
       }
-      const { run: _, ...result } = claim(db, repo, root, id, { host, session, claimedBy: attempt });
+      const { run: _, ...result } = claim(db, repo, root, id, { host, session, claimedBy: attempt, ...following ? { stage: following } : {} });
       print({ run: run2.id, ...done, ...result });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -15712,6 +15728,7 @@ __export(headless_exports, {
   main: () => main15,
   perStageSessions: () => perStageSessions,
   runStages: () => runStages,
+  sessionStages: () => sessionStages,
   watch: () => watch
 });
 import { randomUUID as randomUUID7 } from "node:crypto";
@@ -15742,7 +15759,10 @@ function optionsOf(values2) {
 function headlessPromptLine(run2, stage) {
   return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ""}for existing run ${run2.id} of PR #${run2.pr}${run2.createdAt ? ` (created ${run2.createdAt})` : ""}.`;
 }
-function agentLaunch(run2, host, database, stage) {
+function agentLaunch(run2, host, database, only) {
+  const stages = only === void 0 ? void 0 : Array.isArray(only) ? only : [only];
+  const stage = stages?.[0];
+  const last = stages?.[stages.length - 1];
   const root = toolRoot();
   const workspace = realpathSync5(join18(run2.root, run2.workspace));
   const skill = join18(root, "skills", "review", "SKILL.md");
@@ -15761,7 +15781,8 @@ function agentLaunch(run2, host, database, stage) {
     `Read only the "One stage per session" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
     ...shared,
     `Claim the stage with: ${globbed ? "reviewkit" : quotedCli} work ${run2.id} --host ${host} --stage ${stage}`,
-    `Do not check out or execute PR code, make external changes, ask questions or begin another stage. Stop after submit for ${stage} succeeds.`
+    ...stages.length > 1 ? [`This session runs ${stages.join(", then ")}. Each submit claims the next of them and replies with its spec: follow it the same way, in this session.`] : [],
+    `Do not check out or execute PR code, make external changes, ask questions or begin any other stage. Stop after submit for ${last} succeeds.`
   ] : [
     headlessPromptLine(run2),
     `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
@@ -15821,7 +15842,7 @@ function agentLaunch(run2, host, database, stage) {
     PATH: join18(root, "bin") + delimiter + (process.env.PATH ?? ""),
     REVIEWKIT_HEADLESS_RUN: run2.id,
     // `work`, `submit` and `stage` refuse any other stage in this session, so it can't claim the next one.
-    ...stage ? { REVIEWKIT_HEADLESS_STAGE: stage } : {},
+    ...stages ? { REVIEWKIT_HEADLESS_STAGE: stages.join(",") } : {},
     REVIEWKIT_SESSION: run2.coordinatorSession,
     REVIEWKIT_STATE_DB: database,
     GH_PROMPT_DISABLED: "1",
@@ -15851,8 +15872,8 @@ function agentLaunch(run2, host, database, stage) {
   if (!stage) delete env.REVIEWKIT_HEADLESS_STAGE;
   return { args, env, cwd: workspace };
 }
-function launchAgent(run2, host, database, signal, stage) {
-  const { args, env, cwd } = agentLaunch(run2, host, database, stage);
+function launchAgent(run2, host, database, signal, stages) {
+  const { args, env, cwd } = agentLaunch(run2, host, database, stages);
   return new Promise((resolveLaunch) => {
     const child = spawn(host, args, { cwd, env, signal, stdio: ["ignore", 2, 2] });
     let error;
@@ -15878,6 +15899,12 @@ function budgetCheckpoint(db, repo, id, session, measure) {
     else process.env.REVIEWKIT_SESSION = was;
   }
 }
+function sessionStages(run2, first, rows) {
+  const shared = ["explain", "plan"];
+  if (run2.level !== "standard" || !shared.includes(first)) return [first];
+  const open = (stage) => !["done", "skipped", "failed"].includes(rows.find((row) => row.stage === stage)?.state ?? "");
+  return [first, ...shared.filter((stage) => stage !== first && open(stage))];
+}
 async function runStages(db, repo, run2, host, launch, signal, measure) {
   if (!perStageSessions(run2)) return launch();
   const session = run2.coordinatorSession;
@@ -15887,29 +15914,32 @@ async function runStages(db, repo, run2, host, launch, signal, measure) {
     if (reportDone(db, run2.key)) return void 0;
     budgetCheckpoint(db, repo, run2.id, session, measure);
     let stage = resumed.shift();
+    const resumedStage = stage !== void 0;
     if (!stage) {
       const next2 = nextClaim(db, repo, run2.id, host, session);
       if ("result" in next2) return `no stage left to claim before the report (${next2.result.status}${next2.result.message ? `: ${next2.result.message}` : ""})`;
       stage = next2.stage;
     }
     if (ran.has(stage)) return `${stage} came up again after its session; stopping`;
-    ran.add(stage);
-    const error = await launch(stage);
+    const stages = resumedStage ? [stage] : sessionStages(run2, stage, stagesOf(db, run2.key));
+    stages.forEach((s) => ran.add(s));
+    const error = await launch(stages);
     if (signal?.aborted) return error ?? "stopped";
-    const row = stagesOf(db, run2.key).find((s) => s.stage === stage);
-    if (row.state === "done" || row.state === "skipped") {
-      if (error) console.error(`${stage}: ${error}`);
+    const label = stages.join(" and ");
+    const unfinished = stages.map((s) => stagesOf(db, run2.key).find((row) => row.stage === s)).find((row) => row.state !== "done" && row.state !== "skipped");
+    if (!unfinished) {
+      if (error) console.error(`${label}: ${error}`);
       continue;
     }
-    const why = `the ${stage} session ended without submitting it${error ? `: ${error}` : ""}`;
-    if (row.state === "running") {
+    const why = `the ${label} session ended without submitting ${stages.length > 1 ? unfinished.stage : "it"}${error ? `: ${error}` : ""}`;
+    if (unfinished.state === "running") {
       try {
-        transaction(db, () => stageStep(db, run2.key, "fail", stage, why, { session, ...row.attempt ? { attempt: row.attempt } : {} }));
+        transaction(db, () => stageStep(db, run2.key, "fail", unfinished.stage, why, { session, ...unfinished.attempt ? { attempt: unfinished.attempt } : {} }));
       } catch (failure) {
-        console.error(`run ${run2.id}: could not fail ${stage}: ${failure.message}`);
+        console.error(`run ${run2.id}: could not fail ${unfinished.stage}: ${failure.message}`);
       }
     }
-    return row.state === "failed" ? `${stage} failed: ${row.reason ?? "no reason recorded"}` : why;
+    return unfinished.state === "failed" ? `${unfinished.stage} failed: ${unfinished.reason ?? "no reason recorded"}` : why;
   }
 }
 async function reviewHead(db, repo, root, database, pr, options, signal, selection) {
@@ -15955,7 +15985,7 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
   try {
     if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`);
     const stop = AbortSignal.any([signal, lostClaim.signal]);
-    const error = reportDone(db, started.key) ? void 0 : await runStages(db, repo, started, options.host, (stage) => launchAgent(started, options.host, database, stop, stage), stop);
+    const error = reportDone(db, started.key) ? void 0 : await runStages(db, repo, started, options.host, (stages) => launchAgent(started, options.host, database, stop, stages), stop);
     const artifacts = publishHeadlessReview(db, started.key, (run2) => {
       if (!reportDone(db, run2.key)) {
         throw new Error(`run ${run2.id} ended without completing the report${error ? `: ${error}` : ""}`);
@@ -17448,7 +17478,15 @@ function toolCall(e, stream, root) {
   };
 }
 function traceOf(slices, root) {
-  const calls = slices.flatMap(({ stream, events, stage }) => events.flatMap((e) => e.kind === "call" ? [{ ...toolCall(e, stream, root), ...stage ? { stage } : {} }] : []));
+  const calls = slices.flatMap(({ stream, events, stage: launched }) => {
+    let stage = launched;
+    return events.flatMap((e) => {
+      if (e.kind !== "call") return [];
+      const call = toolCall(e, stream, root);
+      if (launched) stage = claimedStage(call.command ?? "", void 0, printed(call.result))?.stage ?? stage;
+      return [{ ...call, ...stage ? { stage } : {} }];
+    });
+  });
   return {
     calls: calls.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0),
     logs: slices.map(({ stream, events }) => ({ id: stream.id, worker: !!stream.subagent, end: events.reduce((end, e) => e.ts > end ? e.ts : end, "") }))

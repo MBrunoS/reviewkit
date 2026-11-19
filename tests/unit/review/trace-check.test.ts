@@ -290,6 +290,23 @@ describe('one headless session per stage (#91)', () => {
     expect(checkTrace(config)).toEqual([expect.objectContaining({
       rule: 'blind-plan', detail: 'read vitest.sandbox.config.ts while explain was claimed (explain keeps tests closed too) before plan.md was written' })])
   })
+
+  it('follows the claim through Standard\'s shared explain and plan session', () => {
+    const chained: [string, object, string] = ['Bash', { command: 'reviewkit submit 7-1 explain --attempt a --host claude' },
+      '{"run":"7-1","submitted":"explain","began":"plan","attempt":"b","status":"claimed","spec":{"execution":{"mode":"inline","model":"inherit"}}}']
+    const shared = (plan: [string, object, string?][]) => readTrace([
+      ...session('explain', [claim('explain', ',"paraphrase":{"blind":true}'), paraphrase, chained, intent, ...plan,
+        ['Write', { file_path: `${ws}/plan.md`, content: 'Plan' }], submit('plan')]),
+      ...session('audit', [claim('audit'), ['Read', { file_path: `${ws}/tests.diff` }], submit('audit')]),
+    ], 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created })!
+    const trace = shared([])
+    expect(trace.calls.filter((c) => c.log === 's-explain.jsonl').map((c) => c.stage)).toEqual(['explain', 'explain', 'plan', 'plan', 'plan', 'plan'])
+    // Plan reads the intent after explain's paraphrase, in the same session, as the single-session layout did.
+    expect(checkTrace(trace)).toEqual([])
+    // A test plan opened is plan's own, not explain's.
+    expect(checkTrace(shared([['Read', { file_path: '/repo/vitest.config.ts' }]]))).toEqual([expect.objectContaining({
+      rule: 'blind-plan', detail: 'read vitest.config.ts before plan.md was written' })])
+  })
 })
 
 describe('stage specs', () => {

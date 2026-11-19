@@ -53,7 +53,7 @@ export interface ToolCall {
   writes: string[]
   /** Starts a subagent. */
   spawn: boolean
-  /** The stage its log's headless stage session was launched for (#91). */
+  /** In a headless stage session (#91), the stage it had claimed: its prompt's, until it claims another. */
   stage?: string
 }
 
@@ -366,8 +366,16 @@ function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, roo
 
 /** The review's tool calls, in time order, from the parts of the logs that joined it. */
 export function traceOf(slices: ReviewSlice[], root?: string): Trace {
-  const calls = slices.flatMap(({ stream, events, stage }) =>
-    events.flatMap((e) => (e.kind === 'call' ? [{ ...toolCall(e, stream, root), ...(stage ? { stage } : {}) }] : [])))
+  // A stage session starts in its prompt's stage, and a claim moves it on: at Standard, explain and plan share one.
+  const calls = slices.flatMap(({ stream, events, stage: launched }) => {
+    let stage = launched
+    return events.flatMap((e) => {
+      if (e.kind !== 'call') return []
+      const call = toolCall(e, stream, root)
+      if (launched) stage = claimedStage(call.command ?? '', undefined, printed(call.result))?.stage ?? stage
+      return [{ ...call, ...(stage ? { stage } : {}) }]
+    })
+  })
   return {
     calls: calls.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)),
     logs: slices.map(({ stream, events }) => ({ id: stream.id, worker: !!stream.subagent, end: events.reduce((end, e) => (e.ts > end ? e.ts : end), '') })),

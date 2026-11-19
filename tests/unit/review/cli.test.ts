@@ -538,14 +538,14 @@ describe('headless review and watch', () => {
     publish(head)
     const commands = complete ? `
 run="$REVIEWKIT_HEADLESS_RUN"
-# A Standard or Lite launch starts one session per stage: do only the pinned one.
+# A Standard or Lite launch starts one session per stage (explain and plan share one at Standard): do only the pinned ones.
 pinned="${'\${REVIEWKIT_HEADLESS_STAGE:-}'}"
 printf '%s\n' "${'\${pinned:-all}'}" >> "$REVIEWKIT_TEST_LAUNCHES.stages"
 stages="plan explain audit"
 # A Lite run skipped every analysis stage: its one pass is the report.
 if "$cli" status "$run" --json | grep -q '"reason": *"Lite"'; then stages=""; fi
 for stage in $stages; do
-  if [ -n "$pinned" ] && [ "$stage" != "$pinned" ]; then continue; fi
+  if [ -n "$pinned" ]; then case ",$pinned," in *",$stage,"*) ;; *) continue ;; esac; fi
   if [ "$stage" = plan ] && [ "${'\${REVIEWKIT_TEST_KEEP_PLAN:-}'}" = 1 ]; then continue; fi
   if [ "$stage" = audit ] && [ -n "${'\${REVIEWKIT_TEST_PAUSE_AFTER_PLAN:-}'}" ]; then
     touch "$REVIEWKIT_TEST_PAUSE_AFTER_PLAN"
@@ -789,7 +789,7 @@ ${commands}
     step('watch', '--host', 'codex', '--author', 'test', '--standard')
     const launches = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
     expect(reviewsLaunched()).toBe(1)
-    expect(stagesLaunched()).toEqual(['explain', 'plan', 'audit', 'report'])
+    expect(stagesLaunched()).toEqual(['explain,plan', 'audit', 'report'])
     expect(agentEnv()).toEqual({
       present: [...codexAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'],
       shell: ['REVIEWKIT_HEADLESS_RUN'],
@@ -3465,6 +3465,32 @@ describe('work and submit: what a plain claim leaves alone', () => {
       expect(submitted).toMatchObject({ submitted: 'plan', status: 'available' })
       expect(submitted).not.toHaveProperty('began')
       expect(stateOf(r.id, 'explain')).toBe('pending')
+    } finally {
+      delete env.REVIEWKIT_HEADLESS_RUN
+      delete env.REVIEWKIT_HEADLESS_STAGE
+    }
+  })
+
+  it('runs Standard\'s explain and plan in one session: submit for explain claims plan, and nothing after it', () => {
+    const r = seed({ mode: 'headless', skip: { nearby: 'off' } })
+    meta(r)
+    write(r.id, 'intent.md', '# PR #7\n')
+    env.REVIEWKIT_HEADLESS_RUN = r.id
+    env.REVIEWKIT_HEADLESS_STAGE = 'explain,plan'
+    try {
+      const explain = json(run('work', r.id, '--host', 'codex'))
+      expect(explain).toMatchObject({ status: 'claimed', began: 'explain' })
+      // Explain comes first here, so nothing in the session has read the intent.
+      expect(explain.spec.paraphrase).toEqual({ blind: true })
+      write(r.id, 'explain.md', '## What the diff does\n\nSaves a task.\n')
+      const chained = json(run('submit', r.id, 'explain', '--attempt', explain.attempt, '--host', 'codex'))
+      expect(chained).toMatchObject({ submitted: 'explain', status: 'claimed', began: 'plan' })
+      expect(run('stage', 'begin', r.id, 'audit').stderr).toContain('this headless session runs only explain and plan')
+      write(r.id, 'plan.md', 'Plan\n')
+      const submitted = json(run('submit', r.id, 'plan', '--attempt', chained.attempt, '--host', 'codex'))
+      expect(submitted).toMatchObject({ submitted: 'plan' })
+      expect(submitted).not.toHaveProperty('began')
+      expect(stateOf(r.id, 'audit')).toBe('pending')
     } finally {
       delete env.REVIEWKIT_HEADLESS_RUN
       delete env.REVIEWKIT_HEADLESS_STAGE

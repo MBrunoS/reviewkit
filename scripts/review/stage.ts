@@ -27,7 +27,7 @@ import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { needsDeep, renderRecord, requireHumanConfirmation } from './report'
 import { copiedTextProblem } from './check-report'
-import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStage, type RunState, type Stage, type StageAction } from './runs'
+import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, type RunState, type Stage, type StageAction } from './runs'
 import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
 
@@ -84,14 +84,15 @@ export function main({ positionals, values }: Args): void {
 }
 
 /**
- * A stage session begins, completes and fails only its own stage, so it can't
- * claim the next one and exit with it running. Skips stay open: a trivial
- * plan skips the analysis stages. Throws `Refused`.
+ * A stage session begins, completes and fails only its own stages, so it
+ * can't claim a later one and exit with it running. Skips stay open: a
+ * trivial plan skips the analysis stages. Throws `Refused`.
  */
 export function guardPinned(run: Pick<Run, 'id' | 'mode'>, stage: Stage, action: StageAction): void {
-  const pinned = pinnedStage(run)
-  if (pinned && action !== 'skip' && stage !== pinned) {
-    throw new Refused(`this headless session runs only ${pinned}; the launcher starts a new session for ${stage}. Submit ${pinned} and stop`)
+  const pinned = pinnedStages(run)
+  if (pinned && action !== 'skip' && !pinned.includes(stage)) {
+    const own = pinned.join(' and ')
+    throw new Refused(`this headless session runs only ${own}; the launcher starts a new session for ${stage}. Submit ${own} and stop`)
   }
 }
 

@@ -12,7 +12,7 @@ import { HeadChanged, startReview } from './run-start'
 import { dbPath } from './repo'
 import type { Host } from './settings'
 import { enqueueReviews, getRun, HEADLESS_HEARTBEAT_MS, openRepoDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, resumeHeadlessRun, reportDone, stagesOf, stageStep, transaction, type Db, type Run } from './state'
-import type { Stage } from './runs'
+import type { Stage, StageRow } from './runs'
 import { nextClaim, standing } from './work'
 import { checkpoint, type Measure } from './budget'
 
@@ -55,7 +55,8 @@ export const HEADLESS_CLAUDE_EFFORT: Partial<Record<string, 'low' | 'medium' | '
  * Whether the launcher starts one agent session per stage. A headless review
  * was one growing session: the report stage re-read every earlier stage's
  * diffs, reads and drafts on each call (#91). A session per stage gets its
- * skill, its inputs and the files earlier stages wrote.
+ * skill, its inputs and the files earlier stages wrote. At Standard, explain
+ * and plan share one (`sessionStages`).
  *
  * Standard and Lite only: every stage of theirs runs inline (Lite has one).
  * Deep and Ultra stay one session. Their layout dispatches explain and nearby
@@ -82,7 +83,10 @@ export function headlessPromptLine(run: Pick<Run, 'id' | 'pr' | 'createdAt'>, st
  * without starting an agent. Every session gets the same restrictions; only
  * the prompt and `REVIEWKIT_HEADLESS_STAGE` differ.
  */
-export function agentLaunch(run: Run, host: Host, database: string, stage?: Stage): { args: string[]; env: NodeJS.ProcessEnv; cwd: string } {
+export function agentLaunch(run: Run, host: Host, database: string, only?: Stage | Stage[]): { args: string[]; env: NodeJS.ProcessEnv; cwd: string } {
+  const stages = only === undefined ? undefined : Array.isArray(only) ? only : [only]
+  const stage = stages?.[0]
+  const last = stages?.[stages.length - 1]
   const root = toolRoot()
   const workspace = realpathSync(join(run.root, run.workspace))
   const skill = join(root, 'skills', 'review', 'SKILL.md')
@@ -103,7 +107,8 @@ export function agentLaunch(run: Run, host: Host, database: string, stage?: Stag
     `Read only the "One stage per session" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
     ...shared,
     `Claim the stage with: ${globbed ? 'reviewkit' : quotedCli} work ${run.id} --host ${host} --stage ${stage}`,
-    `Do not check out or execute PR code, make external changes, ask questions or begin another stage. Stop after submit for ${stage} succeeds.`,
+    ...(stages!.length > 1 ? [`This session runs ${stages!.join(', then ')}. Each submit claims the next of them and replies with its spec: follow it the same way, in this session.`] : []),
+    `Do not check out or execute PR code, make external changes, ask questions or begin any other stage. Stop after submit for ${last} succeeds.`,
   ] : [
     headlessPromptLine(run),
     `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
@@ -145,7 +150,7 @@ export function agentLaunch(run: Run, host: Host, database: string, stage?: Stag
     PATH: join(root, 'bin') + delimiter + (process.env.PATH ?? ''),
     REVIEWKIT_HEADLESS_RUN: run.id,
     // `work`, `submit` and `stage` refuse any other stage in this session, so it can't claim the next one.
-    ...(stage ? { REVIEWKIT_HEADLESS_STAGE: stage } : {}),
+    ...(stages ? { REVIEWKIT_HEADLESS_STAGE: stages.join(',') } : {}),
     REVIEWKIT_SESSION: run.coordinatorSession,
     REVIEWKIT_STATE_DB: database,
     GH_PROMPT_DISABLED: '1',
@@ -170,8 +175,8 @@ export function agentLaunch(run: Run, host: Host, database: string, stage?: Stag
   return { args, env, cwd: workspace }
 }
 
-function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal, stage?: Stage): Promise<string | undefined> {
-  const { args, env, cwd } = agentLaunch(run, host, database, stage)
+function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[]): Promise<string | undefined> {
+  const { args, env, cwd } = agentLaunch(run, host, database, stages)
   return new Promise((resolveLaunch) => {
     const child = spawn(host, args, { cwd, env, signal, stdio: ['ignore', 2, 2] })
     let error: Error | undefined
@@ -198,8 +203,24 @@ function budgetCheckpoint(db: Db, repo: number, id: string, session: string | un
   }
 }
 
-/** Start one agent session: for `stage`, or the whole of Phase A. Resolves to an error message, if any. */
-export type LaunchSession = (stage?: Stage) => Promise<string | undefined>
+/** Start one agent session: for `stages`, in order, or the whole of Phase A. Resolves to an error message, if any. */
+export type LaunchSession = (stages?: Stage[]) => Promise<string | undefined>
+
+/**
+ * The stages one session runs, starting with `first`. At Standard, explain
+ * and plan share one: inline explain runs first, and plan works from what it
+ * loaded (the source, the diff, explain.md). Apart, the PR 92 measurement's
+ * plan sessions read all of it again, and plan went from about 100k to
+ * 350–430k input tokens on both hosts. Audit and report each get a fresh
+ * session, where leaving the earlier context behind paid off. Between the
+ * two, `submit`'s claim of plan runs the same budget checkpoint `work` does.
+ */
+export function sessionStages(run: Pick<Run, 'level'>, first: Stage, rows: Pick<StageRow, 'stage' | 'state'>[]): Stage[] {
+  const shared: Stage[] = ['explain', 'plan']
+  if (run.level !== 'standard' || !shared.includes(first)) return [first]
+  const open = (stage: Stage) => !['done', 'skipped', 'failed'].includes(rows.find((row) => row.stage === stage)?.state ?? '')
+  return [first, ...shared.filter((stage) => stage !== first && open(stage))]
+}
 
 /**
  * Run Phase A: one session for the whole review (`perStageSessions` false),
@@ -223,29 +244,34 @@ export async function runStages(db: Db, repo: number, run: Run, host: Host, laun
     // it skips gets no session that would only find nothing to claim.
     budgetCheckpoint(db, repo, run.id, session, measure)
     let stage = resumed.shift()
+    const resumedStage = stage !== undefined
     if (!stage) {
       const next = nextClaim(db, repo, run.id, host, session)
       if ('result' in next) return `no stage left to claim before the report (${next.result.status}${next.result.message ? `: ${next.result.message}` : ''})`
       stage = next.stage
     }
     if (ran.has(stage)) return `${stage} came up again after its session; stopping`
-    ran.add(stage)
-    const error = await launch(stage)
+    // A resumed stage runs alone: the interruption may have left the one beside it done.
+    const stages = resumedStage ? [stage] : sessionStages(run, stage, stagesOf(db, run.key))
+    stages.forEach((s) => ran.add(s))
+    const error = await launch(stages)
     if (signal?.aborted) return error ?? 'stopped'
-    const row = stagesOf(db, run.key).find((s) => s.stage === stage)!
-    if (row.state === 'done' || row.state === 'skipped') {
-      if (error) console.error(`${stage}: ${error}`)
+    const label = stages.join(' and ')
+    // Every stage of the session, in order: the first it left unfinished stops the run. Never relaunch one alone.
+    const unfinished = stages.map((s) => stagesOf(db, run.key).find((row) => row.stage === s)!).find((row) => row.state !== 'done' && row.state !== 'skipped')
+    if (!unfinished) {
+      if (error) console.error(`${label}: ${error}`)
       continue
     }
-    const why = `the ${stage} session ended without submitting it${error ? `: ${error}` : ''}`
-    if (row.state === 'running') {
+    const why = `the ${label} session ended without submitting ${stages.length > 1 ? unfinished.stage : 'it'}${error ? `: ${error}` : ''}`
+    if (unfinished.state === 'running') {
       try {
-        transaction(db, () => stageStep(db, run.key, 'fail', stage, why, { session, ...(row.attempt ? { attempt: row.attempt } : {}) }))
+        transaction(db, () => stageStep(db, run.key, 'fail', unfinished.stage, why, { session, ...(unfinished.attempt ? { attempt: unfinished.attempt } : {}) }))
       } catch (failure) {
-        console.error(`run ${run.id}: could not fail ${stage}: ${(failure as Error).message}`)
+        console.error(`run ${run.id}: could not fail ${unfinished.stage}: ${(failure as Error).message}`)
       }
     }
-    return row.state === 'failed' ? `${stage} failed: ${row.reason ?? 'no reason recorded'}` : why
+    return unfinished.state === 'failed' ? `${unfinished.stage} failed: ${unfinished.reason ?? 'no reason recorded'}` : why
   }
 }
 
@@ -304,7 +330,7 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
     if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`)
     const stop = AbortSignal.any([signal, lostClaim.signal])
     const error = reportDone(db, started.key) ? undefined
-      : await runStages(db, repo, started, options.host, (stage) => launchAgent(started, options.host, database, stop, stage), stop)
+      : await runStages(db, repo, started, options.host, (stages) => launchAgent(started, options.host, database, stop, stages), stop)
     const artifacts = publishHeadlessReview(db, started.key, (run) => {
       if (!reportDone(db, run.key)) {
         throw new Error(`run ${run.id} ended without completing the report${error ? `: ${error}` : ''}`)

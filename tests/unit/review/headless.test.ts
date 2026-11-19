@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentLaunch, headlessPromptLine, perStageSessions, runStages } from '../../../scripts/review/headless'
+import { agentLaunch, headlessPromptLine, perStageSessions, runStages, sessionStages } from '../../../scripts/review/headless'
 import { guardPinned } from '../../../scripts/review/stage'
 import { toolRoot } from '../../../scripts/review/cli'
 import type { Stage } from '../../../scripts/review/runs'
@@ -76,29 +76,31 @@ describe('one agent session per stage (#91)', () => {
     return run
   }
   const state = (run: Run, stage: Stage) => stagesOf(db, run.key).find((row) => row.stage === stage)!
-  /** A fake agent session: claims its stage, does `act`, and completes it unless `act` says otherwise. */
+  /** A fake agent session: claims each of its stages in order, does `act`, and completes it unless `act` says otherwise. */
   const agent = (run: Run, act: (stage: Stage) => 'done' | 'fail' | 'leave' | 'idle' = () => 'done') => {
-    const launched: (Stage | undefined)[] = []
-    const launch = async (stage?: Stage) => {
-      launched.push(stage)
-      if (!stage) return undefined
-      const what = act(stage)
-      if (what === 'idle') return 'codex exited with status 1'
-      stageStep(db, run.key, 'begin', stage, undefined, { session: SESSION })
-      // Standard's audit leaves nothing for execute, which then never gets a session.
-      if (stage === 'audit') writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\nnone\n')
-      if (what === 'done') stageStep(db, run.key, 'done', stage, undefined, { session: SESSION })
-      if (what === 'fail') stageStep(db, run.key, 'fail', stage, 'could not read the diff', { session: SESSION })
+    const launched: (Stage[] | undefined)[] = []
+    const launch = async (stages?: Stage[]) => {
+      launched.push(stages)
+      for (const stage of stages ?? []) {
+        const what = act(stage)
+        if (what === 'idle') return 'codex exited with status 1'
+        stageStep(db, run.key, 'begin', stage, undefined, { session: SESSION })
+        // Standard's audit leaves nothing for execute, which then never gets a session.
+        if (stage === 'audit') writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\nnone\n')
+        if (what === 'done') stageStep(db, run.key, 'done', stage, undefined, { session: SESSION })
+        if (what === 'fail') stageStep(db, run.key, 'fail', stage, 'could not read the diff', { session: SESSION })
+        if (what !== 'done') return undefined
+      }
       return undefined
     }
     return { launched, launch }
   }
 
-  it('starts Standard\'s stages in claim order, one session each, and skips an execute the audit left nothing for', async () => {
+  it('starts Standard\'s stages in claim order, explain and plan in one session, and skips an execute the audit left nothing for', async () => {
     const run = start()
     const { launched, launch } = agent(run)
     expect(await runStages(db, repo, run, 'claude', launch)).toBeUndefined()
-    expect(launched).toEqual(['explain', 'plan', 'audit', 'report'])
+    expect(launched).toEqual([['explain', 'plan'], ['audit'], ['report']])
     expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: expect.stringContaining('no untested high-risk case') })
     expect(state(run, 'report').state).toBe('done')
   })
@@ -107,23 +109,42 @@ describe('one agent session per stage (#91)', () => {
     const run = start()
     const { launched, launch } = agent(run, (stage) => (stage === 'plan' ? 'fail' : 'done'))
     expect(await runStages(db, repo, run, 'codex', launch)).toBe('plan failed: could not read the diff')
-    expect(launched).toEqual(['explain', 'plan'])
+    expect(launched).toEqual([['explain', 'plan']])
     expect(state(run, 'audit').state).toBe('pending')
   })
 
   it('fails a stage its session left running, with the reason, and stops', async () => {
     const run = start()
     const { launched, launch } = agent(run, (stage) => (stage === 'explain' ? 'leave' : 'done'))
-    expect(await runStages(db, repo, run, 'claude', launch)).toBe('the explain session ended without submitting it')
-    expect(launched).toEqual(['explain'])
-    expect(state(run, 'explain')).toMatchObject({ state: 'failed', reason: 'the explain session ended without submitting it' })
+    expect(await runStages(db, repo, run, 'claude', launch)).toBe('the explain and plan session ended without submitting explain')
+    expect(launched).toEqual([['explain', 'plan']])
+    expect(state(run, 'explain')).toMatchObject({ state: 'failed', reason: 'the explain and plan session ended without submitting explain' })
+  })
+
+  it('fails the stage a shared session left running after submitting the first, and never relaunches it alone', async () => {
+    const run = start()
+    const { launched, launch } = agent(run, (stage) => (stage === 'plan' ? 'leave' : 'done'))
+    expect(await runStages(db, repo, run, 'codex', launch)).toBe('the explain and plan session ended without submitting plan')
+    expect(launched).toEqual([['explain', 'plan']])
+    expect(state(run, 'explain').state).toBe('done')
+    expect(state(run, 'plan')).toMatchObject({ state: 'failed', reason: 'the explain and plan session ended without submitting plan' })
+  })
+
+  it('shares a session only between Standard\'s explain and plan, in the order they come up', () => {
+    const rows = (done: Stage[] = []) => (['plan', 'explain', 'audit', 'report'] as const).map((stage) => ({ stage, state: done.includes(stage) ? 'done' as const : 'pending' as const }))
+    expect(sessionStages({ level: 'standard' }, 'explain', rows())).toEqual(['explain', 'plan'])
+    // A trivial candidate plans first, and its plan may skip explain.
+    expect(sessionStages({ level: 'standard' }, 'plan', rows())).toEqual(['plan', 'explain'])
+    expect(sessionStages({ level: 'standard' }, 'plan', rows(['explain']))).toEqual(['plan'])
+    expect(sessionStages({ level: 'standard' }, 'audit', rows(['explain', 'plan']))).toEqual(['audit'])
+    expect(sessionStages({ level: 'lite' }, 'plan', rows())).toEqual(['plan'])
   })
 
   it('stops when a session never claims its stage', async () => {
     const run = start()
     const { launched, launch } = agent(run, () => 'idle')
-    expect(await runStages(db, repo, run, 'codex', launch)).toBe('the explain session ended without submitting it: codex exited with status 1')
-    expect(launched).toEqual(['explain'])
+    expect(await runStages(db, repo, run, 'codex', launch)).toBe('the explain and plan session ended without submitting explain: codex exited with status 1')
+    expect(launched).toEqual([['explain', 'plan']])
     expect(state(run, 'explain').state).toBe('pending')
   })
 
@@ -137,7 +158,7 @@ describe('one agent session per stage (#91)', () => {
     stageStep(db, run.key, 'fail', 'audit', 'Headless launcher stopped by a signal', { session: SESSION })
     const { launched, launch } = agent(run)
     expect(await runStages(db, repo, run, 'claude', launch)).toBeUndefined()
-    expect(launched).toEqual(['audit', 'report'])
+    expect(launched).toEqual([['audit'], ['report']])
   })
 
   it('applies the headless budget policy before naming a stage, so a stage it skips gets no session', async () => {
@@ -154,14 +175,14 @@ describe('one agent session per stage (#91)', () => {
     // The audit leaves an untested case, so execute would run; the budget is spent by then.
     let used = 0
     const { launched, launch } = agent(run)
-    const counted = async (stage?: Stage) => {
-      const error = await launch(stage)
-      if (stage === 'audit') writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\n- a retry\n')
+    const counted = async (stages?: Stage[]) => {
+      const error = await launch(stages)
+      if (stages?.includes('audit')) writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\n- a retry\n')
       used += 600
       return error
     }
     expect(await runStages(db, repo, run, 'claude', counted, undefined, () => ({ used, gaps: [] }))).toBeUndefined()
-    expect(launched).toEqual(['explain', 'plan', 'audit', 'report'])
+    expect(launched).toEqual([['explain', 'plan'], ['audit'], ['report']])
     expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: expect.stringContaining('review budget spent') })
   })
 
@@ -193,6 +214,13 @@ describe('one agent session per stage (#91)', () => {
         expect(cwd).toBe(whole.cwd)
       }
       expect(whole.env).not.toHaveProperty('REVIEWKIT_HEADLESS_STAGE')
+      // Standard's shared session: the same, pinned to both stages, and told the order.
+      const shared = agentLaunch(r, host, join(dir, 'state.db'), ['explain', 'plan'])
+      expect(shared.args.slice(0, promptAt)).toEqual(whole.args.slice(0, promptAt))
+      expect(shared.args[promptAt]).toContain(headlessPromptLine(r, 'explain'))
+      expect(shared.args[promptAt]).toContain('This session runs explain, then plan. Each submit claims the next of them')
+      expect(shared.args[promptAt]).toContain('Stop after submit for plan succeeds.')
+      expect(shared.env.REVIEWKIT_HEADLESS_STAGE).toBe('explain,plan')
     }
   })
 
@@ -207,5 +235,10 @@ describe('one agent session per stage (#91)', () => {
     // Another run, or an interactive one, isn't pinned.
     expect(() => guardPinned({ id: '42-2', mode: 'headless' }, 'audit', 'begin')).not.toThrow()
     expect(() => guardPinned({ id: '42-1', mode: 'interactive' }, 'audit', 'begin')).not.toThrow()
+    // Standard's shared session runs both of its stages, and still no other.
+    vi.stubEnv('REVIEWKIT_HEADLESS_STAGE', 'explain,plan')
+    expect(() => guardPinned(r, 'explain', 'done')).not.toThrow()
+    expect(() => guardPinned(r, 'plan', 'begin')).not.toThrow()
+    expect(() => guardPinned(r, 'audit', 'begin')).toThrow(/runs only explain and plan/)
   })
 })

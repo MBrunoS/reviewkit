@@ -38,7 +38,7 @@ import { hostArg, sessionArg, usageError, type Args } from './args'
 import { checkpoint, describeBudget, type BudgetStatus, type Measure } from './budget'
 import { evidenceOf, listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
-import { isStage, nextStages, pinnedStage, refusal, type Stage, type StageRow } from './runs'
+import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
 import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
 import { adoptStage, assertCoordinator, checkAdopt, checkStep, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
@@ -393,6 +393,12 @@ function copiedProblems(db: Db, run: Run): string[] {
   return [...unchecked, ...deep]
 }
 
+/** The first of a stage session's stages still to run: what its `work`, and a `submit` before it, claim. */
+function pinnedNext(db: Db, run: Run, pinned: Stage[]): Stage | undefined {
+  const rows = stagesOf(db, run.key)
+  return pinned.find((stage) => !['done', 'skipped'].includes(rows.find((row) => row.stage === stage)?.state ?? ''))
+}
+
 /** The coordinator's session. The budget checkpoint reads it from the environment. */
 function sessionOf(values: Args['values']): string | undefined {
   const session = sessionArg(values)
@@ -430,9 +436,9 @@ export function main({ positionals, values }: Args): void {
   const session = sessionOf(values)
   const { db, repo, root, run } = openRun(positionals[0])
   try {
-    // A headless stage session claims its own stage, by name, and no other.
-    const pinned = pinnedStage(run)
-    const wanted = (stage as Stage | undefined) ?? pinned
+    // A headless stage session claims its own stages, by name, and no other.
+    const pinned = pinnedStages(run)
+    const wanted = (stage as Stage | undefined) ?? (pinned ? pinnedNext(db, run, pinned) ?? pinned[pinned.length - 1] : undefined)
     if (wanted !== undefined) guardPinned(run, wanted, 'begin')
     print(claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt }))
   } catch (error) {
@@ -464,8 +470,8 @@ export function submit({ positionals, values }: Args): void {
       process.exitCode = 1
       return
     }
-    // A headless stage session submits its stage and stops: the launcher starts the next session.
-    const stageSession = pinnedStage(run) !== undefined
+    // A headless stage session claims only its own next stage, if it has one, and then stops: the launcher starts the next session.
+    const pinned = pinnedStages(run)
     const completedBy = (a: string) => {
       const row = stagesOf(db, run.key).find((s) => s.stage === stage)!
       return row.state === 'done' && row.attempt === a
@@ -519,17 +525,20 @@ export function submit({ positionals, values }: Args): void {
       // A repeated submission begins nothing: it returns the claim the first one made, if that stage still runs.
       if (repeated) {
         const current = getRun(db, repo, id)
-        const again = noClaim || stageSession || !current ? undefined : resend(db, repo, current, attempt, host!, session)
+        const again = noClaim || !current ? undefined : resend(db, repo, current, attempt, host!, session)
         const { run: _, ...result } = again ?? { run: run.id, ...status() }
         print({ run: run.id, ...done, ...result })
         return
       }
       // Headless Phase A ends at the report; the launcher validates the draft.
-      if (noClaim || stageSession || (run.mode === 'headless' && stage === 'report')) {
+      const after = pinned ? getRun(db, repo, id) : undefined
+      const following = pinned && after ? pinnedNext(db, after, pinned) : undefined
+      const ready = following && standing(after!, stagesOf(db, after!.key)).ready.includes(following)
+      if (noClaim || (pinned && !ready) || (run.mode === 'headless' && stage === 'report')) {
         print({ run: run.id, ...done, ...status() })
         return
       }
-      const { run: _, ...result } = claim(db, repo, root, id, { host: host!, session, claimedBy: attempt })
+      const { run: _, ...result } = claim(db, repo, root, id, { host: host!, session, claimedBy: attempt, ...(following ? { stage: following } : {}) })
       print({ run: run.id, ...done, ...result })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
