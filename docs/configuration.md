@@ -18,7 +18,7 @@ All three are optional.
 
 | Field | Off means |
 | --- | --- |
-| `subagents` | Explain and nearby run in the main session. Independent finding verification is skipped |
+| `subagents` | Explain and nearby run in the main session at Deep and Ultra too (Standard always runs them there), with explain before plan. Independent finding verification is skipped |
 | `stages.nearby` | No search for pre-existing bugs. The planner's and explainer's leads go to "Also noted", unproven |
 | `stages.verifyFindings` | Skip the independent check of unproven findings before rendering |
 | `stages.revertCheck` | No revert check. The audit maps tests to the plan, and no test counts as verified by revert |
