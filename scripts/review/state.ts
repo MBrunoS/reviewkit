@@ -414,6 +414,22 @@ export function transaction<T>(db: Db, fn: () => T): T {
   }
 }
 
+/**
+ * Add each item in one transaction, in order. A refused item rolls the whole
+ * batch back, and in a batch its message names its position: recording nothing
+ * keeps a corrected retry simple, since adding an identical item again returns it.
+ */
+export function addAll<T, R>(db: Db, items: T[], batch: boolean, add: (item: T) => R): R[] {
+  return transaction(db, () => items.map((item, i) => {
+    try {
+      return add(item)
+    } catch (error) {
+      if (batch && error instanceof Refused) throw new Refused(`item ${i + 1} of ${items.length}: ${error.message}`)
+      throw error
+    }
+  }))
+}
+
 const now = () => new Date().toISOString()
 
 export type WaitingFor = 'confirmation' | 'reviewer'

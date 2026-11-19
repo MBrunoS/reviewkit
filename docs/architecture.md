@@ -46,7 +46,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 | `reviewkit next <run> [--json]` | `stage.ts` | The stages that can begin now, or `done`. It is also the budget checkpoint: with a token budget, it measures usage and applies the headless policy or asks for an interactive decision |
 | `reviewkit stage begin\|done\|fail <run> <stage>`, `stage skip <run> <stage>… --reason <why>` | `stage.ts` | Moves a run through its stages. Refuses a step out of order, or on a finished or replaced run. `done` and `fail` take `--attempt <id>` to act only on that attempt |
 | `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs, activity, stages and disposition. Open runs can be active, stale or interrupted |
-| `reviewkit finding add <run> --json` | `findings.ts` | Records one finding from standard input and returns its stored data with a `findingId` |
+| `reviewkit finding add <run> --json` | `findings.ts` | Records one finding, or a JSON array of them, from standard input and returns the stored data with each `findingId` |
 | `reviewkit finding file\|dismiss <run> <id>… [--reason <text>]`, `finding status <run> [--json]` | `findings.ts`, `lifecycle.ts` | Records the reviewer's decision on findings, and shows each finding's status ([finding-lifecycle.md](finding-lifecycle.md)) |
 | `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
 | `reviewkit report <run> [--final\|--show]` | `report.ts` | Renders the Markdown and versioned JSON from the run's findings. `--show` reads the finished report from the database |
@@ -59,7 +59,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 | `reviewkit trace-check <run> [--json]` | `trace-check.ts` | Checks a run's session logs against the review's rules: blind plan, subagents, no polling, workers outside the lifecycle ([development.md](development.md), "Checking a review's logs") |
 | `reviewkit compare <run> <run> [--rates <file>] [--json]` | `compare.ts` | Reads two completed reviews and their measurements from the database |
 | `reviewkit stats [--json\|--csv runs\|stages\|findings] [--since <date>] [--pr <N>] [--all-repos]` | `stats.ts`, `stats-export.ts`, `lifecycle.ts`, `stage-yield.ts` | Summarizes finished reviews, or exports them as versioned JSON or CSV ([stats-export.md](stats-export.md)). Includes filed, dismissed and resolved counts per rule and per model ([finding-lifecycle.md](finding-lifecycle.md)), and accepted findings per 1k input tokens by level and stage ([review-comparison.md](review-comparison.md)) |
-| `reviewkit evidence add <run> --json`, `evidence list <run> --stage <stage> [--environment <text>] [--json]`, `evidence resolve <run> <id> --stage <stage> --by <id> [--environment <text>]` | `evidence.ts` | Records what a running stage established (revert-check passes from the check's own report), lists what a stage may reuse, revalidated and filtered by its reading restrictions, and closes unchecked work with newer, valid evidence (`budgets.md`) |
+| `reviewkit evidence add <run> --json`, `evidence list <run> --stage <stage> [--environment <text>] [--json]`, `evidence resolve <run> <id> --stage <stage> --by <id> [--environment <text>]` | `evidence.ts` | Records what a running stage established, one item or a JSON array of them (revert-check passes from the check's own report), lists what a stage may reuse, revalidated and filtered by its reading restrictions, and closes unchecked work with newer, valid evidence (`budgets.md`) |
 | `reviewkit budget <run> [--json]`, `budget <run> --continue <tokens>\|--finish` | `budget.ts` | Shows a run's soft token budget, raises it, or stops optional work (`budgets.md`) |
 | `reviewkit cleanup [<N>…] [--all] [--dry-run]` | `cleanup.ts` | Removes PR workspaces, refs, local apps and unfinished runs |
 | `reviewkit cleanup <N> --history`, `cleanup --retention [--dry-run]` | `cleanup.ts` | Deletes finished reviews by PR or retention policy |
@@ -123,7 +123,7 @@ Each review of a PR is a **run**, recorded in a database rather than inferred fr
 
 ### Recording findings
 
-Pass one JSON object per call to `reviewkit finding add <run> --json`. The run must be active. Use one of the report's four categories and a risk of `H`, `M` or `L`. Use a repository-relative path and a 1-based inclusive line range at the run's reviewed head. Give the source excerpt in `quote`, name the applicable rule and describe the proof or the claim to verify in `evidence`.
+Pass one JSON object, or a JSON array of them, to `reviewkit finding add <run> --json`. An array is recorded in one transaction: an invalid or refused item rejects the whole batch, the message names its position (`item 2 of 3: …`), and the reply is an array in the same order. The run must be active. Use one of the report's four categories and a risk of `H`, `M` or `L`. Use a repository-relative path and a 1-based inclusive line range at the run's reviewed head. Give the source excerpt in `quote`, name the applicable rule and describe the proof or the claim to verify in `evidence`.
 
 ```sh
 reviewkit finding add 42-1 --json <<'JSON'

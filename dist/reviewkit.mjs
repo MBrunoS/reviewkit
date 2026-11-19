@@ -8443,6 +8443,36 @@ var init_run_context = __esm({
   }
 });
 
+// scripts/review/json.ts
+import { readFileSync as readFileSync5 } from "node:fs";
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync5(path, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return void 0;
+    throw error;
+  }
+}
+function parseBatch(input, parse) {
+  if (!Array.isArray(input)) return { items: [parse(input)], batch: false };
+  if (!input.length) throw new Error("expected one object or a non-empty array of them");
+  return {
+    items: input.map((item, i) => {
+      try {
+        return parse(item);
+      } catch (error) {
+        throw new Error(`item ${i + 1} of ${input.length}: ${error.message}`);
+      }
+    }),
+    batch: true
+  };
+}
+var init_json = __esm({
+  "scripts/review/json.ts"() {
+    "use strict";
+  }
+});
+
 // scripts/review/lifecycle.ts
 var lifecycle_exports = {};
 __export(lifecycle_exports, {
@@ -8716,7 +8746,7 @@ __export(findings_exports, {
   main: () => main2
 });
 import { randomUUID } from "node:crypto";
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 import { toUSVString } from "node:util";
 function parseFinding(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -8823,20 +8853,27 @@ function main2(args) {
   const update = action === "update" && positionals.length === 3 && values2.json;
   const remove = action === "remove" && positionals.length === 3 && !values2.json;
   if (!add2 && !update && !remove) {
-    usageError("usage: reviewkit finding add <run> --json | update <run> <finding-id> --json | remove <run> <finding-id> | file|dismiss <run> <finding-id>\u2026 [--reason <text>] | status <run> [--json]");
+    usageError("usage: reviewkit finding add <run> --json (one object or an array) | update <run> <finding-id> --json | remove <run> <finding-id> | file|dismiss <run> <finding-id>\u2026 [--reason <text>] | status <run> [--json]");
   }
   let input;
   if (!remove) {
     try {
-      input = parseFinding(JSON.parse(readFileSync5(0, "utf8")));
+      const parsed = JSON.parse(readFileSync6(0, "utf8"));
+      if (update && Array.isArray(parsed)) throw new Error("finding update takes one finding object");
+      input = parseBatch(parsed, parseFinding);
     } catch (error) {
       usageError(`reviewkit finding: ${error.message}`);
     }
   }
   const { db, repo } = openRun(run2);
   try {
-    const saved = add2 ? addFinding(db, repo, run2, input) : reviseFinding(db, repo, run2, id, input);
-    if (saved) console.log(JSON.stringify(saved));
+    if (add2) {
+      const saved = addAll(db, input.items, input.batch, (item) => addFinding(db, repo, run2, item));
+      console.log(JSON.stringify(input.batch ? saved : saved[0]));
+    } else {
+      const saved = reviseFinding(db, repo, run2, id, input?.items[0]);
+      if (saved) console.log(JSON.stringify(saved));
+    }
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     console.error(`reviewkit finding refused: ${error.message}`);
@@ -8854,6 +8891,7 @@ var init_findings = __esm({
     init_run_context();
     init_scope();
     init_state();
+    init_json();
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
     RISKS = ["H", "M", "L"];
     FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "report"];
@@ -8879,7 +8917,7 @@ __export(check_report_exports, {
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems
 });
-import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
+import { existsSync as existsSync5, readFileSync as readFileSync7 } from "node:fs";
 import { join as join5 } from "node:path";
 function pullRequestFromIntent(intent) {
   const [rawHeading, urlLine] = intent.split(/\r?\n/, 2);
@@ -9020,7 +9058,7 @@ function recordedLinks(ws) {
   const file = join5(ws, "review.json");
   if (!existsSync5(file)) return void 0;
   try {
-    const { findings } = JSON.parse(readFileSync6(file, "utf8"));
+    const { findings } = JSON.parse(readFileSync7(file, "utf8"));
     return gapLinks(Array.isArray(findings) ? findings : []);
   } catch {
     return { covered: [], disputed: [] };
@@ -9033,7 +9071,7 @@ function markdownProblems(ws, report, opts) {
     ...opts,
     gapLinks: opts.gapLinks ?? recordedLinks(ws),
     // explain.md may be deleted by the trim, after the check has already run.
-    explain: existsSync5(explainFile) ? readFileSync6(explainFile, "utf8") : void 0
+    explain: existsSync5(explainFile) ? readFileSync7(explainFile, "utf8") : void 0
   });
 }
 function lengthWarning(level, report) {
@@ -9053,10 +9091,10 @@ function main3({ positionals, values: values2 }) {
     console.error(`no report at ${file}`);
     process.exit(2);
   }
-  const report = readFileSync6(file, "utf8");
+  const report = readFileSync7(file, "utf8");
   const intentFile = join5(ws, "intent.md");
   const exportFile = join5(ws, "review.json");
-  const origin = existsSync5(intentFile) ? pullRequestFromIntent(readFileSync6(intentFile, "utf8"))?.origin : existsSync5(exportFile) ? JSON.parse(readFileSync6(exportFile, "utf8")).subject?.origin : void 0;
+  const origin = existsSync5(intentFile) ? pullRequestFromIntent(readFileSync7(intentFile, "utf8"))?.origin : existsSync5(exportFile) ? JSON.parse(readFileSync7(exportFile, "utf8")).subject?.origin : void 0;
   const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin });
   if (problems.length) {
     console.error(`report.md is incomplete:
@@ -9094,7 +9132,7 @@ __export(check_review_exports, {
   validateReviewArtifacts: () => validateReviewArtifacts,
   verdictOf: () => verdictOf
 });
-import { existsSync as existsSync6, lstatSync, readFileSync as readFileSync7 } from "node:fs";
+import { existsSync as existsSync6, lstatSync, readFileSync as readFileSync8 } from "node:fs";
 import { join as join6 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function verdictOf(findings, includeDisputed = false) {
@@ -9222,7 +9260,7 @@ function hasStructuredReview(db, run2) {
   return ["report-prose.json", "review.json"].some((file) => existsSync6(join6(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
 }
 function checkRunReview(db, run2, final = false) {
-  const review = JSON.parse(readFileSync7(join6(run2.root, run2.workspace, "review.json"), "utf8"));
+  const review = JSON.parse(readFileSync8(join6(run2.root, run2.workspace, "review.json"), "utf8"));
   const problems = reviewProblems(review);
   return problems.length ? problems : runReviewProblems(db, run2, review, final);
 }
@@ -9231,7 +9269,7 @@ function validateReviewArtifacts(db, run2) {
   const report = join6(workspace, "report.md");
   const review = join6(workspace, "review.json");
   if (![report, review].every((file) => lstatSync(file).isFile())) throw new Error("report artifacts must be regular files");
-  const exported = JSON.parse(readFileSync7(review, "utf8"));
+  const exported = JSON.parse(readFileSync8(review, "utf8"));
   const problems = reviewProblems(exported);
   if (!problems.length) problems.push(...runReviewProblems(db, run2, exported));
   if (problems.length) throw new Error(problems.join("\n"));
@@ -9242,7 +9280,7 @@ function main4({ positionals }) {
   const [target] = positionals;
   const opened = parseRunId(target) ? openRun(target) : void 0;
   try {
-    const problems = opened ? checkRunReview(opened.db, opened.run) : reviewProblems(JSON.parse(readFileSync7(target, "utf8")));
+    const problems = opened ? checkRunReview(opened.db, opened.run) : reviewProblems(JSON.parse(readFileSync8(target, "utf8")));
     if (problems.length) throw new Error(problems.join("\n"));
     console.log("review.json ok");
   } catch (error) {
@@ -9273,7 +9311,7 @@ var init_check_review = __esm({
 // scripts/review/state.ts
 import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
-import { existsSync as existsSync7, mkdirSync as mkdirSync3, readFileSync as readFileSync8, readlinkSync } from "node:fs";
+import { existsSync as existsSync7, mkdirSync as mkdirSync3, readFileSync as readFileSync9, readlinkSync } from "node:fs";
 import { dirname as dirname2, join as join7 } from "node:path";
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
@@ -9301,7 +9339,7 @@ function readLegacyReview(run2) {
   let review;
   let markdown;
   try {
-    const parsed = JSON.parse(readFileSync8(join7(ws, "review.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync9(join7(ws, "review.json"), "utf8"));
     if (!reviewProblems(parsed).length && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
@@ -9309,7 +9347,7 @@ function readLegacyReview(run2) {
     }
   }
   try {
-    markdown = readFileSync8(join7(ws, "report.md"), "utf8");
+    markdown = readFileSync9(join7(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
       console.warn(`reviewkit: could not import report.md for run ${run2.id}: ${error.message}`);
@@ -9476,6 +9514,16 @@ function transaction(db, fn) {
     openTransactions.delete(db);
   }
 }
+function addAll(db, items, batch, add2) {
+  return transaction(db, () => items.map((item, i) => {
+    try {
+      return add2(item);
+    } catch (error) {
+      if (batch && error instanceof Refused) throw new Refused(`item ${i + 1} of ${items.length}: ${error.message}`);
+      throw error;
+    }
+  }));
+}
 function getRun(db, repo, id) {
   const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
   return row && toRun(row);
@@ -9600,7 +9648,7 @@ function processAlive(pid) {
 }
 function localPidScope() {
   try {
-    const boot = readFileSync8("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const boot = readFileSync9("/proc/sys/kernel/random/boot_id", "utf8").trim();
     const namespace = readlinkSync("/proc/self/ns/pid");
     return `${boot}/${namespace}`;
   } catch {
@@ -10168,7 +10216,7 @@ CREATE TABLE run_sequences (
     Refused = class extends Error {
     };
     leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
-    sha256 = (path) => createHash4("sha256").update(readFileSync8(path)).digest("hex");
+    sha256 = (path) => createHash4("sha256").update(readFileSync9(path)).digest("hex");
     workspaceFrom = (run2, root) => run2.root === root ? run2.workspace : join7(run2.root, run2.workspace);
   }
 });
@@ -10191,7 +10239,7 @@ __export(cleanup_exports, {
   worktreeOwner: () => worktreeOwner
 });
 import { execFileSync as execFileSync5, spawnSync } from "node:child_process";
-import { existsSync as existsSync8, readdirSync, readFileSync as readFileSync9, realpathSync as realpathSync3, rmSync as rmSync2, statSync as statSync2 } from "node:fs";
+import { existsSync as existsSync8, readdirSync, readFileSync as readFileSync10, realpathSync as realpathSync3, rmSync as rmSync2, statSync as statSync2 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname as dirname3, join as join8, resolve as resolve2 } from "node:path";
 function unfiledDrafts(drafts) {
@@ -10212,7 +10260,7 @@ function olderThan(p, ms2) {
 }
 function worktreeOwner(p) {
   try {
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync9(join8(p, ".git"), "utf8"));
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync10(join8(p, ".git"), "utf8"));
     if (!m) return void 0;
     const gitdir = resolve2(p, m[1].trim());
     if (basename(dirname3(gitdir)) !== "worktrees") return void 0;
@@ -10266,12 +10314,12 @@ function draftsIn(ws) {
   const dir = join8(ws, "issues");
   if (!existsSync8(dir)) return {};
   return Object.fromEntries(
-    readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync9(join8(dir, f), "utf8")])
+    readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync10(join8(dir, f), "utf8")])
   );
 }
 function stopPids(file, log = console.log) {
   if (!existsSync8(file)) return;
-  const pids = readFileSync9(file, "utf8").split("\n").map(Number).filter((p) => Number.isInteger(p) && p > 0);
+  const pids = readFileSync10(file, "utf8").split("\n").map(Number).filter((p) => Number.isInteger(p) && p > 0);
   for (const pid of pids) {
     for (const target of [-pid, pid]) {
       try {
@@ -10621,9 +10669,9 @@ var init_signals = __esm({
 });
 
 // scripts/review/rates.ts
-import { readFileSync as readFileSync10 } from "node:fs";
+import { readFileSync as readFileSync11 } from "node:fs";
 function ratesFrom(path) {
-  const data = JSON.parse(readFileSync10(path, "utf8"));
+  const data = JSON.parse(readFileSync11(path, "utf8"));
   const date = data?.asOf && Date.parse(data.asOf);
   if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
     throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
@@ -10650,22 +10698,6 @@ var init_rates = __esm({
     init_verification();
     tokenKinds = ["input", "cacheWrite", "cacheRead", "output"];
     formatAmount = (n) => n >= 1 || n === 0 ? n.toFixed(2) : n.toPrecision(2);
-  }
-});
-
-// scripts/review/json.ts
-import { readFileSync as readFileSync11 } from "node:fs";
-function readJson(path) {
-  try {
-    return JSON.parse(readFileSync11(path, "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT" || error instanceof SyntaxError) return void 0;
-    throw error;
-  }
-}
-var init_json = __esm({
-  "scripts/review/json.ts"() {
-    "use strict";
   }
 });
 
@@ -13266,7 +13298,7 @@ function main9({ positionals, values: values2 }) {
   let input;
   if (add2) {
     try {
-      input = parseEvidence(JSON.parse(readFileSync13(0, "utf8")));
+      input = parseBatch(JSON.parse(readFileSync13(0, "utf8")), parseEvidence);
     } catch (error) {
       usageError(`reviewkit evidence: ${error.message}`);
     }
@@ -13278,7 +13310,9 @@ function main9({ positionals, values: values2 }) {
       const config = loadConfig(run2.root);
       const report = join12(run2.root, run2.workspace, "revert-check.json");
       const readRevertCheck = () => existsSync11(report) ? JSON.parse(readFileSync13(report, "utf8")) : void 0;
-      console.log(JSON.stringify(addEvidence(db, repo, id, input, git2, (path) => classifyPath(path, config) === "test", readRevertCheck)));
+      const isTest = (path) => classifyPath(path, config) === "test";
+      const saved = addAll(db, input.items, input.batch, (item) => addEvidence(db, repo, id, item, git2, isTest, readRevertCheck));
+      console.log(JSON.stringify(input.batch ? saved : saved[0]));
       return;
     }
     if (resolve5) {
@@ -13304,6 +13338,7 @@ var init_evidence = __esm({
   "scripts/review/evidence.ts"() {
     "use strict";
     init_args();
+    init_json();
     init_config();
     init_paths();
     init_run_context();
@@ -13318,7 +13353,7 @@ var init_evidence = __esm({
     isObject2 = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
     revisionOf = (run2, at) => at === "head" ? run2.head : at === "base" ? run2.base : run2.mergeBase;
     sequence = (evidenceId) => Number(evidenceId.slice(1));
-    USAGE = "evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]";
+    USAGE = "evidence add <run> --json (one object or an array) | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]";
   }
 });
 
@@ -15054,7 +15089,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key)}`).join("; ")}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : [],
       ...standard && standardScope(stage) ? [standardScope(stage)] : [],
       ...standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check-report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : [],
-      `Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
+      `Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
       ...blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...run2.mode === "headless" && stage !== "finish" ? ["Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check."] : [],

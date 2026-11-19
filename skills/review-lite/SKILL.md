@@ -43,13 +43,13 @@ Read `<root>/skills/review-pr/categories.md` for the categories and the evidence
 
 ## Record and render
 
-For each finding, pipe one JSON object into `"<cli>" finding add R --json` with exactly these keys, all required, and no others:
+Record all findings in one call: pipe a JSON array of finding objects, `printf '%s' '[{…},{…}]' | "<cli>" finding add R --json`, each with exactly these keys, all required, and no others:
 
 ```json
 {"category":"Should fix","risk":"H","path":"src/task.ts","startLine":12,"endLine":14,"quote":"if (retry) return save()","rule":"change:retry-once","evidence":"A save that times out twice is reported as saved."}
 ```
 
-`category` is `Blocker`, `Should fix`, `Test improvement` or `Follow-up`; `risk` is `H`, `M` or `L`. `path` is repository-relative, and `startLine`/`endLine` are inclusive at the head. `quote` is short and verbatim from that range; the render refuses a quote it can't find there. `rule` is a `project:`, `org:` or `change:` id when one applies, else a short kebab-case rule, never `scope:expected-paths`. `evidence` is in words. Keep excerpts short and safe to share. The reply carries the `findingId` that keys `details`.
+`category` is `Blocker`, `Should fix`, `Test improvement` or `Follow-up`; `risk` is `H`, `M` or `L`. `path` is repository-relative, and `startLine`/`endLine` are inclusive at the head. `quote` is short and verbatim from that range; the render refuses a quote it can't find there. `rule` is a `project:`, `org:` or `change:` id when one applies, else a short kebab-case rule, never `scope:expected-paths`. `evidence` is in words. Keep excerpts short and safe to share. Inside the single-quoted printf, write ’ instead of a straight apostrophe in `evidence` and `rule` text. Never change `quote`: it must match the code exactly. Pick a short part of the range without a straight apostrophe, or write the apostrophe as `'\''` (close the shell quote, add one, reopen). A refused item rejects the whole batch and names its position. The reply lists the saved findings in order, each with the `findingId` that keys `details`.
 
 Write `<ws>/report-prose.json`, one JSON object (you don't need ReviewKit's docs or source for it):
 

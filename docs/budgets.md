@@ -9,7 +9,7 @@ A review has two ways to keep its work bounded without losing what it proved:
 
 ## The evidence ledger
 
-`reviewkit evidence add <run> --json` records one item from a running stage. `reviewkit evidence list <run> --stage <stage> [--json]` shows what that stage may use, each item with a status. Stage specs carry both commands, and `skills/review-pr/evidence.md` is the stage-facing guide.
+`reviewkit evidence add <run> --json` records one item, or a JSON array of items in one transaction, from a running stage. An invalid or refused item rejects the whole array and names its position. `reviewkit evidence list <run> --stage <stage> [--json]` shows what that stage may use, each item with a status. Stage specs carry both commands, and `skills/review-pr/evidence.md` is the stage-facing guide.
 
 | Kind | What's stored | Valid while |
 | --- | --- | --- |

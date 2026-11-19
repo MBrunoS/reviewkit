@@ -219,3 +219,14 @@ it('gives the stages that record findings and prose their exact shapes, so none 
   expect(skill('review-explain')).not.toMatch(/^- \*\*(?:Replaced|Fewer situations|Dropped|Mechanical)/m)
   expect(skill('review-audit')).toContain('the report stage records them with `finding add`')
 })
+
+it('tells every stage to record its evidence in one batched call (#86)', () => {
+  for (const stage of STAGES) {
+    const text = stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' ')
+    expect(text, stage).toContain(`pipe a JSON array of evidence objects, each with "stage": "${stage}"`)
+    expect(text, stage).toContain('A refused item rejects the whole batch')
+  }
+  expect(readFileSync(join(root, 'skills/review-pr/evidence.md'), 'utf8')).toContain('Record all of a stage\'s items in one call')
+  // ’ in prose, but a finding's quote stays verbatim: the render matches it against the code.
+  for (const name of ['review-report', 'review-lite']) expect(readFileSync(join(root, 'skills', name, 'SKILL.md'), 'utf8')).toContain('Never change `quote`: it must match the code exactly')
+})

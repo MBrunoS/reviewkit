@@ -1192,6 +1192,31 @@ require('node:module').syncBuiltinESMExports()
     }
   })
 
+  it('records a batch of findings in one call, and rejects the whole batch when one item is invalid (#86)', () => {
+    const { id } = seed()
+    const second = { ...finding, rule: 'Second rule', category: 'Test improvement' }
+    const invalid = addFinding(id, [finding, { ...second, risk: 'X' }])
+    expect(invalid.status).toBe(2)
+    expect(invalid.stderr).toContain('item 2 of 2: risk must be H, M or L')
+    expect(addFinding(id, []).status).toBe(2)
+    const { db, repoId } = openState()
+    try {
+      expect(findingsFor(db, repoId, id)).toEqual([])
+      const result = addFinding(id, [finding, second])
+      expect(result.status, result.stderr).toBe(0)
+      const saved = JSON.parse(result.stdout)
+      expect(saved).toMatchObject([{ ...finding, findingId: expect.any(String) }, { ...second, findingId: expect.any(String) }])
+      expect(findingsFor(db, repoId, id)).toEqual(saved)
+      // A corrected retry of the same batch returns the same findings.
+      expect(JSON.parse(addFinding(id, [finding, second]).stdout)).toEqual(saved)
+      // One object still prints one object, and update takes one finding only.
+      expect(JSON.parse(addFinding(id).stdout)).toEqual(saved[0])
+      expect(invoke(['finding', 'update', id, saved[0].findingId, '--json'], JSON.stringify([finding])).status).toBe(2)
+    } finally {
+      db.close()
+    }
+  })
+
   it('rejects unpaired surrogates on both submissions without persisting a finding', () => {
     const { id } = seed()
     for (const field of ['path', 'quote', 'rule', 'evidence']) {
@@ -2653,6 +2678,25 @@ describe('evidence and budgets, through the bundle', () => {
       .toEqual(['E1 valid', 'E2 unconfirmed', 'E3 open', 'E4 open'])
     expect(list('plan')).toMatchObject({ items: [{ evidenceId: 'E1' }], withheld: 3 })
     expect(run('evidence', 'list', r.id, '--stage', 'audit').stdout).toContain('E1 7-1 plan valid  src/task.ts:12-12 at head')
+
+
+    // A batch is recorded in one call, in order, or not at all (#86).
+    const refused = evidence([
+      { kind: 'source', stage: 'audit', path: finding.path, startLine: 12, endLine: 12, supports: 'batched' },
+      { kind: 'source', stage: 'audit', path: finding.path, startLine: 900, endLine: 900 },
+    ])
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(/item 2 of 2: .*lines at the run's head/)
+    expect(evidence([{ kind: 'source', stage: 'audit', path: finding.path, startLine: 12, endLine: 12 }, { kind: 'nope', stage: 'audit' }]).stderr)
+      .toContain('item 2 of 2: kind must be')
+    expect(list('audit').items).toHaveLength(4)
+    const batch = evidence([
+      { kind: 'source', stage: 'audit', path: finding.path, startLine: 12, endLine: 12, supports: 'batched' },
+      { kind: 'source', stage: 'audit', path: finding.path, startLine: 11, endLine: 12, supports: 'batched too' },
+    ])
+    expect(batch.status, batch.stderr).toBe(0)
+    expect(JSON.parse(batch.stdout).map((item: { evidenceId: string }) => item.evidenceId)).toEqual(['E5', 'E6'])
+    expect(list('audit').items).toHaveLength(6)
 
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(run('report', r.id).status).toBe(0)

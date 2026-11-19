@@ -5,7 +5,8 @@ import { usageError, type Args } from './args'
 import { matchFindings } from './fingerprint'
 import { openRun } from './run-context'
 import { SCOPE_RULE } from './scope'
-import { getRun, Refused, transaction, type Db } from './state'
+import { addAll, getRun, Refused, transaction, type Db } from './state'
+import { parseBatch } from './json'
 
 export const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
 export const RISKS = ['H', 'M', 'L'] as const
@@ -157,12 +158,15 @@ export function main(args: Args): void | Promise<void> {
   const update = action === 'update' && positionals.length === 3 && values.json
   const remove = action === 'remove' && positionals.length === 3 && !values.json
   if (!add && !update && !remove) {
-    usageError('usage: reviewkit finding add <run> --json | update <run> <finding-id> --json | remove <run> <finding-id> | file|dismiss <run> <finding-id>… [--reason <text>] | status <run> [--json]')
+    usageError('usage: reviewkit finding add <run> --json (one object or an array) | update <run> <finding-id> --json | remove <run> <finding-id> | file|dismiss <run> <finding-id>… [--reason <text>] | status <run> [--json]')
   }
-  let input: FindingInput | undefined
+  let input: { items: FindingInput[]; batch: boolean } | undefined
   if (!remove) {
     try {
-      input = parseFinding(JSON.parse(readFileSync(0, 'utf8')))
+      const parsed = JSON.parse(readFileSync(0, 'utf8'))
+      // Only add takes a batch: update and remove name one finding.
+      if (update && Array.isArray(parsed)) throw new Error('finding update takes one finding object')
+      input = parseBatch(parsed, parseFinding)
     } catch (error) {
       usageError(`reviewkit finding: ${(error as Error).message}`)
     }
@@ -170,8 +174,13 @@ export function main(args: Args): void | Promise<void> {
 
   const { db, repo } = openRun(run)
   try {
-    const saved = add ? addFinding(db, repo, run, input!) : reviseFinding(db, repo, run, id, input)
-    if (saved) console.log(JSON.stringify(saved))
+    if (add) {
+      const saved = addAll(db, input!.items, input!.batch, (item) => addFinding(db, repo, run, item))
+      console.log(JSON.stringify(input!.batch ? saved : saved[0]))
+    } else {
+      const saved = reviseFinding(db, repo, run, id, input?.items[0])
+      if (saved) console.log(JSON.stringify(saved))
+    }
   } catch (error) {
     if (!(error instanceof Refused)) throw error
     console.error(`reviewkit finding refused: ${error.message}`)

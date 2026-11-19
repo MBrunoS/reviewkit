@@ -27,7 +27,7 @@ The report must stand alone after trim: no stage filenames, diffs, probe paths o
 
 ## Record and render
 
-Record each finding with `"<cli>" finding add R --json`: one JSON object on stdin with exactly these keys, all required, and no others. Use a surviving head site for removed/nearby behavior and describe base evidence there. You never need ReviewKit's docs or source for this shape.
+Record all findings in one call: `printf '%s' '[{…},{…}]' | "<cli>" finding add R --json`, a JSON array of finding objects with exactly these keys, all required, and no others. Inside the single-quoted printf, write ’ instead of a straight apostrophe in `evidence` and `rule` text. Never change `quote`: it must match the code exactly. Pick a short part of the range without a straight apostrophe, or write the apostrophe as `'\''` (close the shell quote, add one, reopen). A refused item rejects the whole batch and names its position; fix it and send the batch again. Use a surviving head site for removed/nearby behavior and describe base evidence there. You never need ReviewKit's docs or source for this shape.
 
 ```json
 {"category":"Should fix","risk":"H","path":"src/task.ts","startLine":12,"endLine":14,"quote":"if (retry) return save()","rule":"change:retry-once","evidence":"A save that times out twice is reported as saved."}
@@ -39,7 +39,7 @@ Record each finding with `"<cli>" finding add R --json`: one JSON object on stdi
 - `rule`: the applicable org:/project:/change: rule ID, else a short kebab-case rule. Never `scope:expected-paths`: the renderer owns it.
 - `evidence`: in words, safe to share.
 
-The reply is the saved finding with its `findingId`; key `details` by it. Recording the same object again returns the same finding. To change one, use `finding update R <findingId> --json` with the full object.
+The reply is an array of the saved findings, in the same order, each with its `findingId`; key `details` by them. Recording the same object again returns the same finding. To change one, use `finding update R <findingId> --json` with the full object.
 
 Write `<ws>/report-prose.json`: one JSON object with these fields.
 
