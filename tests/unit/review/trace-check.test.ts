@@ -386,6 +386,37 @@ describe('paths', () => {
   })
 })
 
+describe('Codex batched scripts (#91)', () => {
+  const rollout = (scripts: string[]) => {
+    const out: object[] = [{ timestamp: 't0', type: 'event_msg', payload: { type: 'user_message', message: '$review 7' } }]
+    // The run's start anchors the review, as in a real coordinator's log.
+    ;['text(await tools.exec_command({cmd:"reviewkit run start 7"}));', ...scripts].forEach((input, i) => {
+      out.push({ timestamp: `t${i + 1}`, type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: `c${i}`, input } })
+      if (input === claimExplain) out.push({ timestamp: `t${i + 1}`, type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: `c${i}`, output: '{"run":"7-1","began":"explain","attempt":"a","spec":{"execution":{"mode":"inline","model":"inherit"}}}' } })
+    })
+    return readTrace([parseCodexLog(out.map((x) => JSON.stringify(x)).join('\n'), 'rollout.jsonl')], 7, '/repo')!
+  }
+  const claimExplain = 'text(await tools.exec_command({cmd:"reviewkit work 7-1 --host codex --stage explain"}));'
+  // As Codex writes it: the patch is a string literal, its newlines escaped.
+  const patch = String.raw`text(await tools.apply_patch("*** Begin Patch\n*** Add File: /repo/.review/pr-7/runs/1/explain.md\n+## What the diff does\n+Saving a task retries once on a timeout.\n*** End Patch"));`
+  const readIntent = 'text(await tools.exec_command({cmd:"cat intent.md; cat files.md"}));'
+
+  it('reads an apply_patch in a code-mode script as the write it is, and orders the reads within the script', () => {
+    // Codex Standard #5 and #8: the paraphrase first, then the intent, in one script.
+    const after = rollout([claimExplain, `${patch}\n${readIntent}`])
+    expect(after.calls[2].writes).toEqual(['.review/pr-7/runs/1/explain.md'])
+    expect(blindParaphrase(after)).toEqual([])
+    // The intent first, in the same script, is still a violation.
+    expect(blindParaphrase(rollout([claimExplain, `${readIntent}\n${patch}`]))).toMatchObject([{ rule: 'blind-paraphrase' }])
+  })
+
+  it('leaves exclude pathspecs out of what a git command reads', () => {
+    // Codex Standard #5 and #7: `-- src ':!**/tests/**'` searched src and left tests out.
+    const trace = rollout([String.raw`text(await tools.exec_command({cmd:"git -C /repo grep -n retry HEAD -- packages/database/src ':!**/tests/**' ':^**/*.test.*' ':(exclude)e2e'"}));`])
+    expect(trace.calls[1].reads).toEqual(['packages/database/src'])
+  })
+})
+
 describe('shellCommands', () => {
   it('splits commands, keeps redirect targets apart and skips heredoc bodies', () => {
     const cmds = shellCommands("cd /repo && sed -n '1,20p' \"a b.ts\" 2>&1 | tee out.log\ncat > plan.md <<'EOF'\ncat tests/x.test.ts\nEOF\nwc -l < in.txt")

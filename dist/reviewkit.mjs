@@ -17378,7 +17378,8 @@ function readsOf({ words, reads }) {
     const [sub, ...rest] = plain2;
     if (sub === "show" || sub === "cat-file") return [...reads, ...rest.flatMap((a) => /^[^:\s]*:(.+)$/.exec(a)?.[1] ?? [])];
     const dashes = args.indexOf("--");
-    return [...reads, ...dashes >= 0 && ["diff", "log", "grep"].includes(sub) ? args.slice(dashes + 1) : []];
+    const read = (path) => !/^:(?:[!^]|\([^)]*\bexclude\b[^)]*\))/.test(path);
+    return [...reads, ...dashes >= 0 && ["diff", "log", "grep"].includes(sub) ? args.slice(dashes + 1).filter(read) : []];
   }
   if (!READERS.has(program)) return reads;
   return [...reads, ...PATTERN_FIRST.has(program) ? plain2.slice(1) : plain2];
@@ -17554,7 +17555,11 @@ function blindPlan(trace, isTest = testPath()) {
 }
 function intentReadsBefore(calls) {
   const written = calls.findIndex(writesParaphrase);
-  return (written < 0 ? calls : calls.slice(0, written)).flatMap((call) => call.reads.filter((p) => basename3(p) === "intent.md").map((path) => ({ call, path })));
+  const intent = (call) => call.reads.filter((p) => basename3(p) === "intent.md").map((path) => ({ call, path }));
+  if (written < 0) return calls.flatMap(intent);
+  const writer = calls[written];
+  const readFirst = writer.input.indexOf("intent.md") >= 0 && writer.input.indexOf("intent.md") < writer.input.indexOf("explain.md");
+  return [...calls.slice(0, written).flatMap(intent), ...readFirst ? intent(writer) : []];
 }
 function blindParaphrase(trace) {
   const mode = specModes(trace).explain;
@@ -17684,7 +17689,7 @@ function main19({ positionals, values: values2 }) {
   }
   if (violations.length) process.exitCode = 1;
 }
-var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, violation, testPath, SUBAGENT_STAGES2, EXPLAIN_SKILL, writesParaphrase, EXPLAIN_SKIPPED, INLINE_REASON_FLAG, REPEATS;
+var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape, unescapeLines, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, violation, testPath, SUBAGENT_STAGES2, EXPLAIN_SKILL, writesParaphrase, EXPLAIN_SKIPPED, INLINE_REASON_FLAG, REPEATS;
 var init_trace_check = __esm({
   "scripts/review/trace-check.ts"() {
     "use strict";
@@ -17701,7 +17706,8 @@ var init_trace_check = __esm({
     PATTERN_FIRST = /* @__PURE__ */ new Set(["sed", "awk", "grep", "egrep", "rg", "jq"]);
     VALUE_FLAGS = /* @__PURE__ */ new Set(["-g", "--glob", "--iglob", "--include", "--exclude", "--exclude-dir", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count", "-c", "--bytes", "--lines"]);
     unescape = (text2) => text2.replace(/\\([nt\\])/g, (_, c) => c === "n" ? "\n" : c === "t" ? "	" : "\\");
-    patchFiles = (patch) => [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim());
+    unescapeLines = (text2) => text2.replace(/(?:\\r)?\\n/g, "\n");
+    patchFiles = (patch) => [...unescapeLines(patch).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim());
     STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z]+)`);
     STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z]+)`);
     WORK_STEP = new RegExp(String.raw`${CLI}\s+(work|submit)\s+\d+-\d+(?:\s+([a-z]+))?`);
@@ -17710,7 +17716,7 @@ var init_trace_check = __esm({
     testPath = (cfg) => (path) => basename3(path) === "tests.diff" || !isAbsolute5(path) && classifyPath(path, cfg) === "test";
     SUBAGENT_STAGES2 = ["explain", "nearby"];
     EXPLAIN_SKILL = "skills/review-explain/SKILL.md";
-    writesParaphrase = (c) => c.writes.some((p) => basename3(p) === "explain.md") && hasParaphrase(c.command === void 0 ? c.input : shellPayload(c.command, "explain.md"));
+    writesParaphrase = (c) => c.writes.some((p) => basename3(p) === "explain.md") && (hasParaphrase(c.command === void 0 ? c.input : shellPayload(c.command, "explain.md")) || c.command !== void 0 && patchFiles(c.input).some((p) => basename3(p) === "explain.md") && hasParaphrase(unescapeLines(c.input)));
     EXPLAIN_SKIPPED = new RegExp(String.raw`${CLI}\s+stage\s+skip\s+\d+-\d+\s+explain\b`);
     INLINE_REASON_FLAG = "--inline-reason";
     REPEATS = 3;
