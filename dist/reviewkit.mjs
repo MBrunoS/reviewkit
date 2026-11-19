@@ -15043,6 +15043,9 @@ function routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads) {
   if (trivialCandidate) return { background: false, reason: "trivial candidate: the plan may skip it" };
   return { background: true };
 }
+function standardSearchRule(file) {
+  return `Searches count at Standard: a search or listing past the diff and the context files (git grep, git ls-tree, Grep, Glob) is a lead, and counts toward budget.limits.leads. The first ${STANDARD_FREE_SEARCHES} in this stage are free, to locate code the diff names; check callers.md for callers before searching. Past the limit, record what you would search for as kind "unchecked", reason "limit", or write it under "## Needs Deep" in ${file}.`;
+}
 function standardScope(stage) {
   const file = NEEDS_DEEP_FILES[stage];
   if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. With nothing to add, leave the section out.`;
@@ -15121,6 +15124,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key)}`).join("; ")}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : [],
       ...standard && standardScope(stage) ? [standardScope(stage)] : [],
+      ...standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage])] : [],
       ...standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check-report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : [],
       `Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
       ...blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : [],
@@ -15199,7 +15203,7 @@ workspace: ${result.workspace}`);
     db.close();
   }
 }
-var SKILLS, INPUTS, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainScope, explainBeforePlan, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, planStartedIn;
+var SKILLS, INPUTS, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainScope, explainBeforePlan, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, planStartedIn;
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
@@ -15262,6 +15266,7 @@ var init_stage_spec = __esm({
     };
     OUTPUT_STAGES = ["plan", "explain", "audit", "execute", "report"];
     NEEDS_DEEP_FILES = { plan: "plan.md", explain: "explain.md", audit: "audit.md" };
+    STANDARD_FREE_SEARCHES = 2;
     planStartedIn = (stages) => stages.some((row) => row.stage === "plan" && row.state !== "pending");
   }
 });

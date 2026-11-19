@@ -5,7 +5,7 @@ import { CATEGORIES, FINDING_FIELDS, FINDING_STAGES, RISKS } from '../../../scri
 import { FINDING_PROSE_FIELDS, PROSE_FIELDS } from '../../../scripts/review/report'
 import { REMOVED_VERDICTS } from '../../../scripts/review/check-report'
 import { mergeSettings } from '../../../scripts/review/settings'
-import { stageSpec } from '../../../scripts/review/stage-spec'
+import { STANDARD_FREE_SEARCHES, stageSpec } from '../../../scripts/review/stage-spec'
 import type { Run } from '../../../scripts/review/state'
 
 const root = resolve(__dirname, '../../..')
@@ -229,4 +229,21 @@ it('tells every stage to record its evidence in one batched call (#86)', () => {
   expect(readFileSync(join(root, 'skills/review-pr/evidence.md'), 'utf8')).toContain('Record all of a stage\'s items in one call')
   // ’ in prose, but a finding's quote stays verbatim: the render matches it against the code.
   for (const name of ['review-report', 'review-lite']) expect(readFileSync(join(root, 'skills', name, 'SKILL.md'), 'utf8')).toContain('Never change `quote`: it must match the code exactly')
+})
+
+it('counts searches and listings toward the leads budget at Standard only (#86)', () => {
+  for (const stage of ['plan', 'explain', 'audit'] as const) {
+    const standard = stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000)
+    const text = standard.instructions.join(' ')
+    expect(standard.budget.limits).toHaveProperty('leads')
+    expect(text, stage).toContain('a search or listing past the diff and the context files (git grep, git ls-tree, Grep, Glob) is a lead, and counts toward budget.limits.leads')
+    expect(text, stage).toContain(`The first ${STANDARD_FREE_SEARCHES} in this stage are free`)
+    expect(text, stage).toContain(`under "## Needs Deep" in ${stage}.md`)
+    for (const level of ['deep', 'ultra', 'lite']) {
+      expect(stageSpec({ ...run, level }, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' '), `${level} ${stage}`).not.toContain('Searches count at Standard')
+    }
+  }
+  for (const stage of ['report', 'nearby', 'execute'] as const) {
+    expect(stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' '), stage).not.toContain('Searches count at Standard')
+  }
 })

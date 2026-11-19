@@ -74,7 +74,7 @@ Interactive and headless starts apply the limits. Run `reviewkit cleanup --reten
 | `budget.tokens.standard`, `.deep`, `.ultra` | unset | Soft input-token budget for a review at that level. Unset: no token budget, and no usage is measured mid-review |
 | `budget.limits.<level>` | `lite`: `{ "additionalFiles": 2 }`, `standard`: `{ "additionalFiles": 3, "leads": 1 }` | Overrides of the limits below for reviews at one level (`lite`, `standard`, `deep` or `ultra`). A level without overrides uses the shared limits. A shared limit you set replaces Standard's built-in default for it, so limits set before Standard had its own still apply there; Lite's default stays |
 | `budget.limits.additionalFiles` | 5 | Non-test files plan and explain (at Standard also audit and report) may open beyond the diff and listed callers |
-| `budget.limits.leads` | 2 | Nearby leads investigated at the merge base; at Standard, the follow-up leads plan, explain and audit trace |
+| `budget.limits.leads` | 2 | Nearby leads investigated at the merge base; at Standard, the follow-up leads plan, explain and audit trace, counting each search or listing after a stage's first two |
 | `budget.limits.probes` | 6 | Cases execute probes on the local app |
 | `budget.limits.checks` | 8 | Checks the hand-off prepares |
 | `budget.limits.intentChars` | 12000 | Maximum characters of PR description and linked/referenced issue context; identity and run warnings are retained separately |

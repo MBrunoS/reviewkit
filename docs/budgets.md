@@ -30,7 +30,7 @@ The ledger holds excerpts, not transcripts: 80 lines per source item and 4000 ch
 
 ## Investigation limits
 
-`budget.limits` in your settings (see [Configuration](configuration.md#review-budgets)) bounds optional investigation: extra files for plan and explain, nearby leads, execute probes and hand-off checks. At Standard, `additionalFiles` also bounds audit and report, and `leads` the follow-up leads plan, explain and audit trace. A run settles its limits when it starts and keeps them in its config snapshot, so `reviewkit compare` warns when two runs had different limits. Each stage spec carries only its own limits in `budget.limits`. The stage ranks by risk, stops at the limit and records what remains as `unchecked`.
+`budget.limits` in your settings (see [Configuration](configuration.md#review-budgets)) bounds optional investigation: extra files for plan and explain, nearby leads, execute probes and hand-off checks. At Standard, `additionalFiles` also bounds audit and report, and `leads` the follow-up leads plan, explain and audit trace. There a search or listing past the diff and context files (`git grep`, `git ls-tree`, Grep, Glob) is a lead too, after the first two in each stage, which are free for locating code the diff names. A run settles its limits when it starts and keeps them in its config snapshot, so `reviewkit compare` warns when two runs had different limits. Each stage spec carries only its own limits in `budget.limits`. The stage ranks by risk, stops at the limit and records what remains as `unchecked`.
 
 Investigation limits are instructions. Nothing can count the files an agent opens.
 
