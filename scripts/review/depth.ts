@@ -69,8 +69,42 @@ export function chooseDepth(places: number, paths: string[], patterns: RegExp[],
 /** Deep and Ultra share their workflow until #62 adds Ultra's own stages. */
 export const deepWorkflow = (level: string) => level === 'deep' || level === 'ultra'
 
-/** A small patch can still warrant Deep checks while sharing one context. Lite has no explanation stage. */
-export function inlineExplanation(level: StoredLevel, diffBytes: number): boolean {
+/**
+ * Standard's output budget (#86): short evidence and fix text, and a length
+ * target for the report that check-report warns past. Deep has none.
+ */
+export const STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 } as const
+
+/** What the subagent layout depends on besides the level. */
+export interface LayoutContext {
+  /** The reviewer's `subagents` setting. Off forces every stage inline. */
+  subagents: boolean
+  host?: 'claude' | 'codex' | null
+  headless?: boolean
+}
+
+/** Why headless Codex runs explain and nearby inline (#86). */
+export const HEADLESS_CODEX_INLINE = 'headless codex exec cannot spawn agents: multi_agent is deprecated and multi_agent_v2 is off'
+
+/**
+ * Where explain and nearby run, one layout per level (#86): Lite is one pass,
+ * Standard runs both inline in the coordinator's session, with explain before
+ * plan, and Deep and Ultra give them subagents whatever the diff's size. The
+ * `subagents` setting and headless Codex force them inline, with a reason.
+ */
+export function explanationLayout(level: StoredLevel, { subagents, host, headless }: LayoutContext): { inline: boolean; reason?: string } {
+  if (level === 'lite' || level === 'quick') return { inline: true, reason: `${levelName(level)} is one pass` }
+  if (level === 'standard') return { inline: true, reason: 'Standard runs explain inline, before plan' }
+  if (!subagents) return { inline: true, reason: 'subagents are off in settings' }
+  if (headless && host === 'codex') return { inline: true, reason: HEADLESS_CODEX_INLINE }
+  return { inline: false }
+}
+
+/**
+ * The layout runs recorded before #86 used, for estimates that compare with
+ * them: Deep and Ultra inline up to 64 KB of diff, Standard in a subagent.
+ */
+export function inlineExplanationBefore86(level: StoredLevel, diffBytes: number): boolean {
   return level === 'quick' || level === 'lite' || (deepWorkflow(level) && diffBytes <= 64 * 1024)
 }
 

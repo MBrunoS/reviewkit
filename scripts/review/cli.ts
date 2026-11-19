@@ -80,9 +80,9 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     load: () => import('./work'),
   },
   submit: {
-    usage: 'submit <run> <stage> --attempt <id> [--model <id>] (--host claude|codex | --no-claim) [--session <uuid>]',
+    usage: 'submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim) [--session <uuid>]',
     summary: "check a claimed stage's output, complete it, and claim the next",
-    options: { attempt: value, model: value, host: value, 'no-claim': flag, session: value },
+    options: { attempt: value, model: value, 'inline-reason': value, host: value, 'no-claim': flag, session: value },
     load: async () => ({ main: (await import('./work')).submit }),
   },
   next: {

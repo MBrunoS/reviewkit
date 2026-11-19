@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
 import { openRun } from './run-context'
+import { STANDARD_OUTPUT } from './depth'
 
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
@@ -250,6 +251,19 @@ export function markdownProblems(ws: string, report: string, opts: { final?: boo
   })
 }
 
+/**
+ * A Standard report longer than its target (#86), as a warning: length
+ * alone never fails a report, since caps and Also noted keep every finding.
+ * Counts non-blank lines. Null when within the target or at another level.
+ */
+export function lengthWarning(level: string, report: string): string | null {
+  if (level !== 'standard' || isTrivialReport(report)) return null
+  const lines = report.split(/\r?\n/).filter((line) => line.trim()).length
+  return lines > STANDARD_OUTPUT.reportLines
+    ? `report.md has ${lines} lines, past Standard's target of ${STANDARD_OUTPUT.reportLines}: shorten evidence and fix text, and move overflow to Also noted`
+    : null
+}
+
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
   if (positionals.length !== 1) {
@@ -276,6 +290,8 @@ export function main({ positionals, values }: Args): void {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
     process.exit(1)
   }
+  const long = values.trivial ? null : lengthWarning(run.level, report)
+  if (long) console.error(`warning: ${long}`)
   console.log('report.md ok')
 }
 

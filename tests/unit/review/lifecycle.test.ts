@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
-import { baselineFindings, findingStats, recordDecision, recordLifecycle, runStatus } from '../../../scripts/review/lifecycle'
+import { baselineFindings, findingStats, recordDecision, recordLifecycle, runStatus, withdrawnFindings } from '../../../scripts/review/lifecycle'
 import { ensureRepo, getRun, openDb, Refused, stageStep, startRun, type Db, type Run, type StartRun } from '../../../scripts/review/state'
 
 let dir: string
@@ -122,6 +122,21 @@ describe('finding lifecycle', () => {
     expect(runStatus(db, getRun(db, repo, rerun.id)!)).toMatchObject({ tracked: true, findings: [], resolved: [] })
     expect(baselineFindings(db, { ...rerun, seq: rerun.seq + 1 }).open).toEqual([expect.objectContaining({ findingId: kept.findingId, status: 'new' })])
     expect(db.prepare('SELECT COUNT(*) AS n FROM finding_status').get()).toEqual({ n: 1 })
+  })
+
+  it('lists a finding dismissed at finish and then removed from the final review as withdrawn, still new', () => {
+    const first = start()
+    const kept = addFinding(db, repo, first.id, input())
+    const noise = addFinding(db, repo, first.id, input({ rule: 'noise', quote: 'let x' }))
+    reportDone(first)
+    recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended.')
+    db.prepare('DELETE FROM findings WHERE run = ? AND finding_id = ?').run(first.key, noise.findingId)
+    finish(first)
+    const done = getRun(db, repo, first.id)!
+    expect(runStatus(db, done).findings.map(({ findingId }) => findingId)).toEqual([kept.findingId])
+    expect(withdrawnFindings(db, done)).toEqual([expect.objectContaining({
+      findingId: noise.findingId, track: noise.findingId, rule: 'noise', status: 'new', decision: 'dismissed', reason: 'Intended.',
+    })])
   })
 
   it('records a late decision on a finished run under its track', () => {

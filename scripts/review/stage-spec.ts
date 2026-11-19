@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './cli'
-import { deepWorkflow, inlineExplanation, isStoredLevel } from './depth'
+import { deepWorkflow, explanationLayout, isStoredLevel, STANDARD_OUTPUT } from './depth'
 import { openRun } from './run-context'
 import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
@@ -44,6 +44,11 @@ const LIMIT_WORDS: Record<keyof InvestigationLimits, string> = {
   leads: 'nearby leads to investigate',
   probes: 'cases to probe on the local app',
   checks: 'checks to prepare',
+}
+
+/** A limit in a stage's words: leads are nearby's leads, or elsewhere the follow-up threads a stage traces. */
+function limitWords(stage: Stage, key: keyof InvestigationLimits): string {
+  return key === 'leads' && stage !== 'nearby' ? 'follow-up leads to trace past the changed code and its listed callers (a removed helper\'s own callees, a caller\'s callers)' : LIMIT_WORDS[key]
 }
 
 /**
@@ -87,21 +92,63 @@ export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace'>, 
 /** How much explain covers: every hunk at Deep and Ultra, only what removed behaviour, claims and signals flag at Standard (#61). */
 export const explainScope = (level: string): 'targeted' | 'full' => (level === 'standard' ? 'targeted' : 'full')
 
-/** Whether a stage runs in a background subagent rather than inline. */
-function routesInBackground(run: Run, stage: Stage, settings: UserSettings, diffBytes: number, trivialCandidate: boolean, noNearbyLeads: boolean): boolean {
-  return !noNearbyLeads && !trivialCandidate && settings.subagents && isStoredLevel(run.level) && !inlineExplanation(run.level, diffBytes) && (stage === 'explain' || stage === 'nearby')
+/**
+ * Whether a stage runs in a background subagent rather than inline, and for
+ * explain and nearby, why one runs inline. The level's layout decides
+ * (`explanationLayout`); a trivial candidate and a nearby with no leads stay
+ * inline at any level.
+ */
+function routing(run: Run, stage: Stage, host: Host, settings: UserSettings, trivialCandidate: boolean, noNearbyLeads: boolean): { background: boolean; reason?: string } {
+  if ((stage !== 'explain' && stage !== 'nearby') || !isStoredLevel(run.level)) return { background: false }
+  const layout = explanationLayout(run.level, { subagents: settings.subagents, host, headless: run.mode === 'headless' })
+  if (layout.inline) return { background: false, reason: layout.reason }
+  if (stage === 'nearby' && noNearbyLeads) return { background: false, reason: 'the CLI found no nearby leads' }
+  if (trivialCandidate) return { background: false, reason: 'trivial candidate: the plan may skip it' }
+  return { background: true }
 }
 
-export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger) {
+/**
+ * Whether an inline explain is claimed before plan, so it writes "What the
+ * diff does" before anything in the session reads intent.md (#86). A trivial
+ * candidate plans first: the plan may skip explain.
+ */
+export const explainBeforePlan = (ctx: Pick<SpecContext, 'trivialCandidate'>): boolean => !ctx.trivialCandidate
+
+/**
+ * At Standard, the limits a stage gets besides its own: reading beyond the
+ * diff and context files for every stage that reads code, and follow-up leads
+ * for those that trace effects (#86). Deep keeps the per-stage list alone.
+ */
+const STANDARD_LIMITS: Partial<Record<Stage, (keyof InvestigationLimits)[]>> = {
+  plan: ['additionalFiles', 'leads'], explain: ['additionalFiles', 'leads'], audit: ['additionalFiles', 'leads'], report: ['additionalFiles'],
+}
+
+const OUTPUT_STAGES: readonly Stage[] = ['plan', 'explain', 'audit', 'execute', 'report']
+
+/** The stages whose output can carry a `## Needs Deep` section, which the report's "Deep suggested" line reads. */
+export const NEEDS_DEEP_FILES: Partial<Record<Stage, string>> = { plan: 'plan.md', explain: 'explain.md', audit: 'audit.md' }
+
+/** What Standard looks for, said in each Standard spec that reads code (#86). Open-ended reasoning past it is Deep's. */
+function standardScope(stage: Stage): string | null {
+  const file = NEEDS_DEEP_FILES[stage]
+  if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. With nothing to add, leave the section out.`
+  if (stage === 'report') return 'Standard scope: consolidate what the stages found; do not investigate new risks. The renderer reads "## Needs Deep" from plan.md, explain.md and audit.md for its "Deep suggested" line.'
+  return null
+}
+
+export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, _diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false) {
   const findingsKnown = run.incremental && earlierFindings && !EARLY_STAGES.includes(stage)
   if (!isStoredLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
   const lite = isLitePass(run, stage)
   const workspace = join(run.root, run.workspace)
-  const background = routesInBackground(run, stage, settings, diffBytes, trivialCandidate, noNearbyLeads)
+  const route = routing(run, stage, host, settings, trivialCandidate, noNearbyLeads)
+  const background = route.background
+  const standard = run.level === 'standard' && !lite
   const role = stage === 'nearby' ? 'nearby' : deepWorkflow(run.level) ? 'explainDeep' : 'explain'
   // Settled at run start; older runs fall back to the current settings.
   const allLimits = run.config?.budget?.limits ?? limitsFor(settings.budget, run.level)
-  const limitKeys: (keyof InvestigationLimits)[] = lite ? ['additionalFiles'] : STAGE_LIMITS[stage] ?? []
+  const limitKeys: (keyof InvestigationLimits)[] = lite ? ['additionalFiles']
+    : [...new Set([...STAGE_LIMITS[stage] ?? [], ...(standard ? STANDARD_LIMITS[stage] ?? [] : [])])]
   const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]])) as Partial<InvestigationLimits>
   const tokens = run.config?.budget ? run.config.budget.tokens : settings.budget.tokens[run.level as BudgetLevel] ?? null
   const blind = BLIND_STAGES.includes(stage)
@@ -112,11 +159,13 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       mode: background ? 'subagent' : 'inline',
       model: background ? settings.models[host][role] : 'inherit',
       ...(background && host === 'codex' ? { reasoningEffort: stage === 'nearby' ? 'low' : deepWorkflow(run.level) ? 'medium' : 'high' } : {}),
+      ...(route.reason ? { reason: route.reason } : {}),
     },
     ...(stage === 'explain' ? {
       explainScope: explainScope(run.level),
-      // A subagent explainer gets only this spec, so it reads the intent first when its skill says to. Inline, the plan already read it.
-      paraphrase: { blind: background },
+      // A subagent explainer gets only this spec. Inline, explain is claimed before plan, so the session hasn't read
+      // the intent yet, unless plan already began: a trivial candidate's plan, a claim by name, or a resume.
+      paraphrase: { blind: background || !planStarted },
     } : {}),
     ...(stage === 'report' && !lite ? {
       verification: {
@@ -126,7 +175,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
         independence: 'Give the verifier only the verification input and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier.',
       },
     } : {}),
-    budget: { limits, tokens, enforcement: ENFORCEMENT },
+    budget: { limits, tokens, enforcement: ENFORCEMENT, ...(standard && OUTPUT_STAGES.includes(stage) ? { output: STANDARD_OUTPUT } : {}) },
     evidence: {
       ...(ledger ? { current: ledger } : {}),
       list: `${cliQuoted} evidence list ${run.id} --stage ${stage} --json`,
@@ -150,7 +199,9 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       'Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.',
       ...(run.mode === 'headless' && stage !== 'finish' ? ['For headless Phase A, use the supplied PATH as-is. If the installation path contains shell glob characters, use reviewkit on PATH as <cli>.'] : []),
       'The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.',
-      ...(Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${LIMIT_WORDS[key as keyof InvestigationLimits]}`).join('; ')}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : []),
+      ...(Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key as keyof InvestigationLimits)}`).join('; ')}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : []),
+      ...(standard && standardScope(stage) ? [standardScope(stage)!] : []),
+      ...(standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === 'report' ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check-report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ''}`] : []),
       `Evidence ledger: ${ledger ? 'evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more' : 'run evidence.list before reading'}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on with evidence.add (one JSON object on stdin, "stage": "${stage}"), and record required or optional work you could not do as kind "unchecked". When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
       ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : []),
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
@@ -159,7 +210,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.',
       ...(findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : []),
       ...(stage === 'explain' ? [
-        `Write explain.md's "What the diff does" section from the code before you read intent.md, and keep it as written.${background ? '' : ' paraphrase.blind is false: this session already read the intent, so mark the paraphrase as the skill says.'}`,
+        `Write explain.md's "What the diff does" section from the code before you read intent.md, and keep it as written.${background || !planStarted ? ' Do not open intent.md until that section has a description under it.' : ' paraphrase.blind is false: plan already began in this session and may have read the intent, so mark the paraphrase as the skill says.'}`,
         ...(explainScope(run.level) === 'targeted' ? ['explainScope is targeted (Standard): explain only removed behaviour, the intent\'s claims and what signals.md flags, with no Change map. Deep explains every hunk.'] : []),
       ] : []),
       ...(noNearbyLeads ? ['The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation.'] : []),
@@ -202,9 +253,12 @@ function noNearbyLeadsFor(run: Run, stage: Stage, stages: SpecContext['stages'])
 }
 
 /** Whether `stage`'s spec would say `subagent`, without building the spec. */
-export function runsInSubagent(run: Run, stage: Stage, ctx: SpecContext): boolean {
-  return routesInBackground(run, stage, ctx.settings, ctx.meta.diffBytes, ctx.trivialCandidate, noNearbyLeadsFor(run, stage, ctx.stages))
+export function runsInSubagent(run: Run, stage: Stage, host: Host, ctx: SpecContext): boolean {
+  return routing(run, stage, host, ctx.settings, ctx.trivialCandidate, noNearbyLeadsFor(run, stage, ctx.stages)).background
 }
+
+/** Whether plan has begun: an inline explain claimed after it can't be blind. */
+const planStartedIn = (stages: SpecContext['stages']): boolean => stages.some((row) => row.stage === 'plan' && row.state !== 'pending')
 
 /**
  * The stage spec for a run as `stage spec` and `work` return it. Throws
@@ -219,7 +273,7 @@ export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Hos
   const previous = run.previous ? getRun(db, repo, run.previous) : undefined
   const baseline = run.incremental && ctx.meta.baseline === 'baseline' ? join(run.root, run.workspace, 'baseline') : undefined
   const result = stageSpec(run, name, host, ctx.settings, toolRoot(), ctx.meta.diffBytes, ctx.trivialCandidate, previous, noNearbyLeadsFor(run, name, ctx.stages), baseline,
-    run.incremental ? baselineFindings(db, run) : undefined, ledger)
+    run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages))
   if (!existsSync(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`)
   return result
 }

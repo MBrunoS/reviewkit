@@ -682,3 +682,162 @@ describe('the run commands (reviewkit run start, stage begin N-<seq>)', () => {
   })
 })
 
+
+describe('Codex stage attribution and the guardian', () => {
+  // Codex rollout entries, in the native exec_command format.
+  let callId = 0
+  const meta = (payload: object) => ({ timestamp: ts(), type: 'session_meta', payload })
+  const turn = (model = 'gpt-test') => ({ timestamp: ts(), type: 'turn_context', payload: { cwd: '/r', model } })
+  const user = (message: string) => ({ timestamp: ts(), type: 'event_msg', payload: { type: 'user_message', message } })
+  const tc = (total: { n: number }, step: number) => ({
+    timestamp: ts(), type: 'event_msg',
+    payload: { type: 'token_count', info: { total_token_usage: { input_tokens: (total.n += step), cached_input_tokens: 0, output_tokens: 0 } } },
+  })
+  const exec = (cmd: string, output: string) => {
+    const call_id = `call_${callId++}`
+    return [
+      { timestamp: ts(), type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id, arguments: JSON.stringify({ cmd, workdir: '/r' }) } },
+      { timestamp: ts(), type: 'response_item', payload: { type: 'function_call_output', call_id, output } },
+    ]
+  }
+  const poll = (session: number, output: string) => {
+    const call_id = `call_${callId++}`
+    return [
+      { timestamp: ts(), type: 'response_item', payload: { type: 'function_call', name: 'write_stdin', call_id, arguments: JSON.stringify({ session_id: session, chars: '' }) } },
+      { timestamp: ts(), type: 'response_item', payload: { type: 'function_call_output', call_id, output } },
+    ]
+  }
+  const native = (body: string, running?: number) =>
+    `Chunk ID: ab12\nWall time: ${running ? '10.0' : '0.2'} seconds\n${running ? `Process running with session ID ${running}` : 'Process exited with code 0'}\nOriginal token count: 40\nOutput:\n${body}`
+  const claim = (stage: string) => JSON.stringify({ run: '7-1', began: stage, attempt: `a-${stage}`, status: 'claimed', spec: { stage } })
+  const cli = 'REVIEWKIT_SESSION="s1" reviewkit'
+
+  /** A Standard review run in one Codex session: explain inline before plan, every stage claimed by `work` or `submit`. */
+  const review = () => {
+    const total = { n: 0 }
+    return [
+      meta({ id: 't1', cwd: '/r', source: 'exec' }),
+      turn(),
+      user('review 7'),
+      ...exec(`${cli} run start 7`, native('Standard review.\n→ run 7-1, workspace .review/pr-7/runs/1')),
+      tc(total, 10),
+      // A slow claim: its reply arrives through write_stdin.
+      ...exec(`${cli} work 7-1 --host codex`, native('', 5)),
+      ...poll(5, native(claim('explain'))),
+      tc(total, 100),
+      ...exec('sed -n 1,400p .review/pr-7/runs/1/source.diff', native('diff --git a/x b/x')),
+      tc(total, 100),
+      // A reply cut short by Codex: the JSON envelope no longer parses, so the claim's quotes stay escaped.
+      ...exec(`${cli} submit 7-1 explain --attempt a-explain --host codex`, JSON.stringify({ output: claim('plan'), metadata: { exit_code: 0 } }).slice(0, 60)),
+      tc(total, 1000),
+      ...exec('sed -n 1,400p .review/pr-7/runs/1/intent.md', native('Retry saves.')),
+      tc(total, 1000),
+      ...exec(`${cli} submit 7-1 plan --attempt a-plan --host codex`, native(claim('audit'))),
+      tc(total, 2000),
+      ...exec(`${cli} submit 7-1 audit --attempt a-audit --host codex --model gpt-test`, native(claim('report'))),
+      tc(total, 300),
+      ...exec(`${cli} check-report 7-1`, native('ok')),
+      tc(total, 300),
+      ...exec(`${cli} submit 7-1 report --attempt a-report --host codex`, native(JSON.stringify({ run: '7-1', status: 'held', ready: [], running: [] }))),
+      tc(total, 5),
+    ]
+  }
+  const byStage = (s: NonNullable<ReturnType<typeof summarize>>, role?: string) =>
+    Object.fromEntries(s.rows.filter((r) => r.role === role).map((r) => [r.stage, r.tokens.input]))
+
+  it('gives explain and report their tokens when Codex claims them through slow or escaped replies, explain before plan', () => {
+    const s = summarize([parseCodexLog(jsonl(review()), 'rollout-main.jsonl')], 7)!
+    expect(byStage(s)).toEqual({ setup: 10, plan: 2000, explain: 200, audit: 2000, report: 605 })
+  })
+
+  it('does not leave explain and report at 0 under plan and audit, as on the pilot Codex runs', () => {
+    const total = { n: 0 }
+    const s = summarize([parseCodexLog(jsonl([
+      meta({ id: 't1', cwd: '/r', source: 'exec' }),
+      turn(),
+      user('review 7'),
+      ...exec(`${cli} run start 7`, native('→ run 7-1, workspace .review/pr-7/runs/1')),
+      tc(total, 10),
+      ...exec(`${cli} work 7-1 --host codex`, native(claim('plan'))),
+      tc(total, 1000),
+      // Submitting plan validates it and claims explain: slow, so its reply comes through write_stdin.
+      ...exec(`${cli} submit 7-1 plan --attempt a-plan --host codex`, native('', 9)),
+      ...poll(9, native(claim('explain'))),
+      tc(total, 200),
+      ...exec(`${cli} submit 7-1 explain --attempt a-explain --host codex`, native(claim('audit'))),
+      tc(total, 2000),
+      // The audit's submission claims report in a reply cut short.
+      ...exec(`${cli} submit 7-1 audit --attempt a-audit --host codex`, JSON.stringify({ output: claim('report') }).slice(0, 50)),
+      tc(total, 300),
+      ...exec(`${cli} submit 7-1 report --attempt a-report --host codex`, native('{"run":"7-1","status":"held"}')),
+      tc(total, 5),
+    ]), 'rollout-main.jsonl')], 7)!
+    expect(byStage(s)).toEqual({ setup: 10, plan: 1000, explain: 200, audit: 2000, report: 305 })
+  })
+
+  it('reads a claim whose quotes are escaped', () => {
+    expect(claimedStage('reviewkit work 7-1 --host codex', 7, String.raw`{"output":"{\"run\":\"7-1\",\"began\":\"explain\"`)).toEqual({ run: '7-1', stage: 'explain' })
+  })
+
+  it('follows a Claude coordinator that claims a subagent stage, then the inline one it works on', () => {
+    let id = 0
+    const call = (command: string, result: string, usage = 10) => {
+      const r = reply(command, { in: usage, read: 0, out: 0 })
+      const toolId = `toolu_${id++}`
+      ;(r.message.content[0] as Record<string, unknown>).id = toolId
+      return [r, { type: 'user', timestamp: ts(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolId, content: result }] } }]
+    }
+    const s = summarize(parseClaudeLog(jsonl([
+      prompt('/review-pr 7'),
+      ...call('reviewkit run start 7', '→ run 7-1, workspace .review/pr-7/runs/1', 1),
+      ...call('reviewkit work 7-1 --host claude', claim('explain'), 2),
+      ...call('reviewkit work 7-1 --host claude', claim('plan'), 4),
+      reply('cat .review/pr-7/runs/1/intent.md', { in: 100, read: 0, out: 0 }),
+      ...call('reviewkit submit 7-1 plan --attempt a-plan --host claude', claim('audit'), 8),
+      reply('cat src/x.ts', { in: 1000, read: 0, out: 0 }),
+    ]), 'main.jsonl'), 7)!
+    // The claim's own reply already belongs to the stage it begins.
+    expect(byStage(s)).toEqual({ setup: 1, explain: 2, plan: 104, audit: 1008 })
+  })
+
+  it('counts the guardian under the stage it approved commands for, linked by time and folder', () => {
+    const main = parseCodexLog(jsonl(review()), 'rollout-main.jsonl')
+    const at = (stage: string) => {
+      const claimed = main.events.find((e) => e.kind === 'call' && e.result?.includes(`began\\":\\"${stage}`) || (e.kind === 'call' && e.result?.includes(`"began":"${stage}"`)))!
+      return new Date(Date.parse(claimed.ts) + 500).toISOString()
+    }
+    const guardian = (payload: object, times: string[], step = 7) => {
+      const total = { n: 0 }
+      return parseCodexLog(jsonl([
+        meta({ cwd: '/r', originator: 'codex_exec', ...payload }),
+        turn('gpt-guardian'),
+        ...times.flatMap((t) => [{ ...user('Approve: reviewkit submit 7-1 …'), timestamp: t }, { ...tc(total, step), timestamp: t }]),
+      ]), `rollout-${JSON.stringify(payload).length}-guardian.jsonl`)
+    }
+    const source = { subagent: { other: 'guardian' } }
+    const later = new Date(Date.parse(main.events.at(-1)!.ts) + 60 * 60 * 1000).toISOString()
+    const served = guardian({ id: 'g1', source }, [at('plan'), at('audit'), later])
+    const elsewhere = guardian({ id: 'g2', source, cwd: '/other' }, [at('plan')], 1000)
+    const otherParent = guardian({ id: 'g3', source: { subagent: { other: 'guardian', parent_thread_id: 't9' } } }, [at('plan')], 1000)
+    const linked = guardian({ id: 'g4', cwd: '/elsewhere', source: { subagent: { other: 'guardian', parent_thread_id: 't1' } } }, [at('report')], 3)
+    expect(served.guardian).toEqual({})
+    expect(linked.guardian).toEqual({ parent: 't1' })
+
+    const s = summarize([main, served, elsewhere, otherParent, linked], 7)!
+    // The agent's own rows are unchanged; the guardian's sit beside them.
+    expect(byStage(s)).toEqual({ setup: 10, plan: 2000, explain: 200, audit: 2000, report: 605 })
+    expect(byStage(s, 'guardian')).toEqual({ plan: 7, audit: 7, report: 3 })
+    expect(s.rows.filter((r) => r.role === 'guardian').every((r) => r.agent === 'codex' && r.model === 'gpt-guardian')).toBe(true)
+    expect(s.sessions).toEqual({ claude: 0, codex: 1, guardian: 2 })
+    expect(s.total.tokens.input).toBe(4815 + 17)
+    const table = formatTable(s)
+    expect(table).toMatch(/^plan\s+codex guardian\s+gpt-guardian\s+1\s+7\b/m)
+    expect(table).toContain('1 Codex, 2 Codex guardian session logs')
+    expect(table).toContain('Codex guardian (command approvals): 3 calls, 17 input, 0 output, 0% of input; included in the total.')
+  })
+
+  it('leaves a guardian out when no review ran', () => {
+    const g = parseCodexLog(jsonl([meta({ id: 'g1', cwd: '/r', source: { subagent: { other: 'guardian' } } }), user('Approve: ls'), tc({ n: 0 }, 50)]), 'rollout-g.jsonl')
+    expect(summarize([g], 7)).toBeNull()
+  })
+})

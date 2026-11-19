@@ -30,8 +30,16 @@
  * (`reviewkit stage N <stage>` in older logs), and `reviewkit work|submit N-<seq>`
  * calls whose output names the stage they began, delimit the stages.
  * Older logs fall back to skill reads and check-report/cleanup calls.
- * Work before the first marker is "setup" in the main session; in other
- * sessions it goes to the first stage they open.
+ * An explicit marker moves to its stage whatever came before (a Standard
+ * review runs inline explain before plan, and a coordinator claims a subagent
+ * stage before the inline one it works on next); the older fallbacks only
+ * move forward. Work before the first marker is "setup" in the main session;
+ * in other sessions it goes to the first stage they open.
+ *
+ * **The Codex guardian.** `codex exec` approves commands through a separate
+ * auto-review session (`session_meta.source.subagent.other = "guardian"`).
+ * Its usage counts as role `guardian`, under the stage of the review session
+ * it served at the time (`guardianOwner`).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -72,6 +80,11 @@ export interface LogStream {
   session: string
   /** A subagent's log, not the conversation's own. */
   subagent?: boolean
+  /** Codex: the rollout's own thread id, and the working directory it ran in. */
+  thread?: string
+  cwd?: string
+  /** Codex's command-approval (guardian) session, and the thread it names as its parent, if any. */
+  guardian?: { parent?: string }
   events: LogEvent[]
 }
 
@@ -81,6 +94,8 @@ export type Stage = (typeof STAGES)[number]
 export interface UsageRow {
   stage: Stage
   agent: LogStream['tool']
+  /** `guardian`: Codex's command-approval session, counted under the stage it approved commands for. Absent for the agents' own calls. */
+  role?: 'guardian'
   model: string
   calls: number
   tokens: Tokens
@@ -89,7 +104,8 @@ export interface UsageRow {
 export interface UsageSummary {
   pr: number
   start: string
-  sessions: { claude: number; codex: number }
+  /** `guardian`: Codex guardian sessions that served the review, when any did. */
+  sessions: { claude: number; codex: number; guardian?: number }
   rows: UsageRow[]
   total: { calls: number; tokens: Tokens }
 }
@@ -209,6 +225,9 @@ export function parseCodexLog(text: string, id: string): LogStream {
   let last = { input: 0, cached: 0, output: 0 }
   let session = id
   let subagent = false
+  let thread: string | undefined
+  let cwd: string | undefined
+  let guardian: LogStream['guardian']
   const callById = new Map<string, Extract<LogEvent, { kind: 'call' }>>()
   const shellSessions = new Map<number, Extract<LogEvent, { kind: 'call' }>>()
   const shellPolls = new Map<LogEvent, number[]>()
@@ -216,11 +235,24 @@ export function parseCodexLog(text: string, id: string): LogStream {
     const ts = typeof d.timestamp === 'string' ? d.timestamp : ''
     const p = d.payload ?? {}
     // A subagent's rollout shares its parent's session_id (and names it in parent_thread_id).
-    if (d.type === 'session_meta' && typeof (p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id) === 'string') {
+    if (d.type === 'session_meta' && isGuardian(p)) {
+      // The guardian keeps its own session: it never joins a review on its own (`guardianOwner` links it).
+      thread = typeof p.id === 'string' ? p.id : thread
+      session = thread ?? session
+      cwd = typeof p.cwd === 'string' ? p.cwd : cwd
+      const parent = parentThread(p)
+      guardian = parent ? { parent } : {}
+    }
+    else if (d.type === 'session_meta' && typeof (p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id) === 'string') {
       session = p.source?.subagent?.thread_spawn?.parent_thread_id ?? p.session_id ?? p.id
       subagent = !!p.source?.subagent
+      thread = typeof p.id === 'string' ? p.id : thread
+      cwd = typeof p.cwd === 'string' ? p.cwd : cwd
     }
-    else if (d.type === 'turn_context' && p.model) model = String(p.model)
+    else if (d.type === 'turn_context' && p.model) {
+      model = String(p.model)
+      cwd ??= typeof p.cwd === 'string' ? p.cwd : undefined
+    }
     else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts, text: typeof p.message === 'string' ? p.message : '' })
     // Newer Codex logs a person's prompt only as a completed UserMessage item.
     else if (d.type === 'event_msg' && p.type === 'item_completed' && p.item?.type === 'UserMessage') {
@@ -268,7 +300,27 @@ export function parseCodexLog(text: string, id: string): LogStream {
       }
     }
   }
-  return { id, tool: 'codex', session, ...(subagent ? { subagent } : {}), events }
+  return { id, tool: 'codex', session, ...(subagent ? { subagent } : {}), ...(thread ? { thread } : {}), ...(cwd ? { cwd } : {}),
+    ...(guardian ? { guardian } : {}), events }
+}
+
+/** Codex's command-approval session: `source.subagent.other = "guardian"` (older builds: the `codex-auto-review` originator). */
+function isGuardian(p: Record<string, any>): boolean {
+  const sub = p.source?.subagent
+  return sub?.other === 'guardian' || sub === 'guardian' || p.originator === 'codex-auto-review' || p.source?.other === 'guardian'
+}
+
+/** Any thread a session_meta names as its parent or origin, searched a few levels deep. */
+function parentThread(p: unknown, depth = 0): string | undefined {
+  if (!p || typeof p !== 'object' || depth > 4) return undefined
+  for (const [key, value] of Object.entries(p)) {
+    if (/^(parent_thread_id|parent_session_id|parent_conversation_id|parent_id|forked_from_id|forked_from)$/.test(key) && typeof value === 'string' && value) return value
+  }
+  for (const value of Object.values(p)) {
+    const found = parentThread(value, depth + 1)
+    if (found) return found
+  }
+  return undefined
 }
 
 /** A Codex call's arguments: a JSON string parsed, anything else (a patch, a shell action) as logged. */
@@ -287,6 +339,12 @@ function codexShellResults(raw: unknown): { output: string; sessionId?: number; 
   return blocks.flatMap((block) => {
     let value = typeof block === 'string' ? block : block?.text ?? block
     if (typeof value === 'string') {
+      // The native exec_command and write_stdin tools print text: a header, then `Output:`.
+      const native = /^(?:Chunk ID: .*\n)?Wall time: .*\n(?:Process exited with code (-?\d+)|Process running with session ID (\d+))/.exec(value)
+      if (native) {
+        const body = value.indexOf('\nOutput:\n')
+        return [{ output: body >= 0 ? value.slice(body + 9) : value, ...(native[2] ? { sessionId: Number(native[2]) } : {}), finished: native[1] !== undefined }]
+      }
       try { value = JSON.parse(value) } catch { return [] }
     }
     if (!value || typeof value.output !== 'string' || typeof value.wall_time_seconds !== 'number') return []
@@ -336,10 +394,15 @@ function explicitStage(text: string, pr: number, result?: string): Stage | undef
 
 const STAGE_NAMES = 'plan|explain|audit|execute|nearby|report|handoff|finish'
 
-/** The run and stage a `reviewkit work` or `submit` call claimed (of PR `pr`, or any), read from its output. */
+/**
+ * The run and stage a `reviewkit work` or `submit` call claimed (of PR `pr`, or any), read from its output.
+ * The output may arrive JSON-encoded inside the host's own envelope (a Codex
+ * shell result that was cut short, or an older `{"output": …}` result), so the
+ * quotes around `began` may be escaped.
+ */
 export function claimedStage(text: string, pr: number | undefined, result?: string): { run: string; stage: Stage } | undefined {
   const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? '\\d+'}-\\d+)(?!\\d)`).exec(text)
-  const began = result && new RegExp(`"began":\\s*"(${STAGE_NAMES})"`).exec(result)
+  const began = result && new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`).exec(result)
   return call && began ? { run: call[1], stage: began[1] as Stage } : undefined
 }
 
@@ -524,20 +587,26 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
 
 /** Add up the logs that joined this review (`reviewSlices`), per stage and model. */
 export function summarize(streams: LogStream[], pr: number, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): UsageSummary | null {
-  const review = reviewSlices(streams, pr, startedBy, run)
+  const guardians = streams.filter((s) => s.guardian)
+  const review = reviewSlices(streams.filter((s) => !s.guardian), pr, startedBy, run)
   if (!review) return null
   const { start } = review
   const rows = new Map<string, UsageRow>()
-  const sessions = { claude: 0, codex: 0 }
-  const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>) => {
-    const key = `${agent}\u0000${stage}\u0000${e.model}`
+  const sessions: UsageSummary['sessions'] = { claude: 0, codex: 0 }
+  const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>, role?: 'guardian') => {
+    const key = `${agent}\u0000${role ?? ''}\u0000${stage}\u0000${e.model}`
     let r = rows.get(key)
-    if (!r) rows.set(key, (r = { stage, agent, model: e.model, calls: 0, tokens: zero() }))
+    if (!r) rows.set(key, (r = { stage, agent, ...(role ? { role } : {}), model: e.model, calls: 0, tokens: zero() }))
     r.calls++
     add(r.tokens, e.tokens)
   }
+  /** Each slice's stage over time, for the guardian: [time, stage] from each move. */
+  const timelines = new Map<ReviewSlice, [string, Stage][]>()
 
-  for (const { stream: s, events, main } of review.slices) {
+  for (const slice of review.slices) {
+    const { stream: s, events, main } = slice
+    const timeline: [string, Stage][] = main && events.length ? [[events[0].ts, 'setup']] : []
+    timelines.set(slice, timeline)
     let stage = (main ? 'setup' : null) as Stage | null // widened: `move` changes it
     let rank = stage === null ? -1 : RANK[stage]
     const before: Extract<LogEvent, { kind: 'usage' }>[] = []
@@ -552,12 +621,16 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
       const explicit = explicitStage(event.text, pr, event.result)
       if (explicit && event.result?.includes('reviewkit stage refused:')) return
       const next = explicitTracking ? explicit : stageMarker(event.text, pr)
-      // The inline nearby stage may start after audit or execute.
+      // An explicit begin or claim is the stage from then on, in any order: inline
+      // explain runs before plan at Standard, and a coordinator claims a subagent
+      // stage before the inline one it works on next. Inline nearby may follow audit
+      // or execute. Older logs' markers only move forward.
       const lateNearby = explicit === 'nearby' && rank < RANK.report
-      if (next && (RANK[next] > rank || lateNearby)) {
+      if (next && (RANK[next] > rank || lateNearby || (explicitTracking && next !== stage))) {
         if (stage === null) before.splice(0).forEach((u) => count(s.tool, next, u))
         stage = next
         rank = Math.max(rank, RANK[next])
+        timeline.push([event.ts, next])
       }
     }
     // A reply that opens a stage's instructions is that stage's work: apply its
@@ -572,6 +645,7 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
         if (stage === 'handoff') { // the reviewer is back from the checklist
           stage = 'finish'
           rank = RANK.finish
+          timeline.push([e.ts, 'finish'])
         }
       } else {
         for (const c of (e.msg && callsOf.get(e.msg)) || []) {
@@ -588,13 +662,63 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
     if (used) sessions[s.tool]++
   }
 
-  const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || a.model.localeCompare(b.model) || a.agent.localeCompare(b.agent))
+  // The guardian's calls, each under the stage of the review session it served then.
+  for (const g of guardians) {
+    let served = false
+    for (const e of g.events) {
+      if (e.kind !== 'usage') continue
+      const owner = guardianOwner(g, e.ts, review.slices)
+      if (!owner) continue
+      const timeline = timelines.get(owner) ?? []
+      const at = lastOf(timeline, ([ts]) => ts <= e.ts) ?? timeline[0]
+      count('codex', at?.[1] ?? 'other', e, 'guardian')
+      served = true
+    }
+    if (served) sessions.guardian = (sessions.guardian ?? 0) + 1
+  }
+
+  const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || (a.role ?? '').localeCompare(b.role ?? '') ||
+    a.model.localeCompare(b.model) || a.agent.localeCompare(b.agent))
   const total = { calls: 0, tokens: zero() }
   for (const r of list) {
     total.calls += r.calls
     add(total.tokens, r.tokens)
   }
   return { pr, start, sessions, rows: list, total }
+}
+
+function lastOf<T>(list: T[], keep: (item: T) => boolean): T | undefined {
+  for (let i = list.length - 1; i >= 0; i--) if (keep(list[i])) return list[i]
+  return undefined
+}
+
+/** How long after a review log's last event a guardian call may still be its approval. */
+const GUARDIAN_GRACE_MS = 2 * 60 * 1000
+
+/**
+ * The review session a guardian call at `ts` served, if any. A guardian that
+ * names a parent thread serves only that conversation. Otherwise it serves a
+ * Codex review log in the same working directory whose part of the review
+ * spans `ts` (up to a short grace after its last event, since an approval
+ * comes before the command's output): the one whose latest event before `ts`
+ * is newest, which is the one waiting on that approval.
+ */
+export function guardianOwner(guardian: LogStream, ts: string, slices: ReviewSlice[]): ReviewSlice | undefined {
+  const at = Date.parse(ts)
+  const parent = guardian.guardian?.parent
+  let best: { slice: ReviewSlice; last: string } | undefined
+  for (const slice of slices) {
+    const { stream, events } = slice
+    if (stream.tool !== 'codex' || !events.length) continue
+    if (parent ? stream.thread !== parent && stream.session !== parent
+      : guardian.cwd && stream.cwd && guardian.cwd !== stream.cwd) continue
+    const first = events[0].ts
+    const end = Date.parse(events.at(-1)!.ts)
+    if (ts < first || !(at <= end + GUARDIAN_GRACE_MS)) continue
+    const last = lastOf(events, (e) => e.ts <= ts)?.ts ?? first
+    if (!best || last > best.last || (last === best.last && slice.main && !best.slice.main)) best = { slice, last }
+  }
+  return best?.slice
 }
 
 export function formatTokens(n: number): string {
@@ -663,20 +787,26 @@ export function formatTable(s: UsageSummary, c?: Comparison): string {
     formatTokens(t.cacheRead),
     formatTokens(t.output),
   ]
-  const body = s.rows.map((r) => row(r.stage, r.agent, r.model, r.calls, r.tokens))
+  const body = s.rows.map((r) => row(r.stage, r.role ? `${r.agent} ${r.role}` : r.agent, r.model, r.calls, r.tokens))
   const total = row('total', '', '', s.total.calls, s.total.tokens)
   const all = [head, ...body, total]
   const width = head.map((_, i) => Math.max(...all.map((r) => r[i].length)))
   const fmt = (r: string[]) => r.map((c, i) => (i >= 3 ? c.padStart(width[i]) : c.padEnd(width[i]))).join('  ').trimEnd()
-  const who = [s.sessions.claude && `${s.sessions.claude} Claude Code`, s.sessions.codex && `${s.sessions.codex} Codex`].filter(Boolean).join(', ')
+  const guardians = s.sessions.guardian ?? 0
+  const who = [s.sessions.claude && `${s.sessions.claude} Claude Code`, s.sessions.codex && `${s.sessions.codex} Codex`,
+    guardians && `${guardians} Codex guardian`].filter(Boolean).join(', ')
+  const guardian = s.rows.filter((r) => r.role === 'guardian')
+  const guarded = guardian.reduce((t, r) => { add(t.tokens, r.tokens); t.calls += r.calls; return t }, { calls: 0, tokens: zero() })
   return [
-    `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex === 1 ? '' : 's'})`,
+    `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex + guardians === 1 ? '' : 's'})`,
     '',
     fmt(head),
     ...body.map(fmt),
     fmt(total),
     '',
     `${explainUsage(s, c).join('; ')}.`.replace(/^./, (x) => x.toUpperCase()),
+    ...(guardian.length ? [`Codex guardian (command approvals): ${guarded.calls} calls, ${formatTokens(inputOf(guarded.tokens))} input, ` +
+      `${formatTokens(guarded.tokens.output)} output, ${pct(inputOf(guarded.tokens), inputOf(s.total.tokens))} of input; included in the total.`] : []),
     ...(c?.estimate && 'schema' in c.estimate ? estimateAgainstActual(c.estimate, s) : []),
     `input = everything the model read, cached re-reads included. ${TOKEN_NOTE} Stages are approximate: explicit markers indicate stage transitions in new reviews.`,
   ].join('\n')
@@ -801,7 +931,9 @@ export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): 
     if (missing.length) gaps.push(`No usage attributed to ${missing.map(({ stage }) => stage).join(', ')}.`)
     if (summary.rows.some(({ model }) => !knownModel(model))) gaps.push('Some calls have unknown models.')
     if (summary.rows.some(({ stage }) => stage === 'other')) gaps.push('Some calls have no stage attribution.')
-    if (summary.sessions.codex) gaps.push('Codex guardian auto-review usage may be absent.')
+    if (summary.sessions.codex && !summary.sessions.guardian) {
+      gaps.push('No Codex guardian auto-review log was matched; if commands were approved through it, that usage is absent.')
+    }
     if (run.mode === 'interactive' || finish?.startedAt) {
       gaps.push('Collection may omit calls after the closeout snapshot.')
     }
@@ -833,7 +965,7 @@ function preferStored(stored: UsageCollection | undefined, live: UsageCollection
   return !!old && (!next || next.start !== old.start ||
     next.sessions.claude < old.sessions.claude || next.sessions.codex < old.sessions.codex ||
     old.rows.some((row) => !next.rows.some((current) =>
-      current.stage === row.stage && current.agent === row.agent && current.model === row.model &&
+      current.stage === row.stage && current.agent === row.agent && current.role === row.role && current.model === row.model &&
       current.calls >= row.calls && Object.entries(row.tokens).every(([key, count]) => current.tokens[key as keyof Tokens] >= count))))
 }
 

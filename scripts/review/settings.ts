@@ -37,9 +37,9 @@ export type BudgetLevel = ReviewLevel
 
 /** Bounds on optional investigation. Stage specs carry them; stage skills follow them. */
 export interface InvestigationLimits {
-  /** Non-test files plan and explain may open beyond the diff and listed callers. */
+  /** Non-test files plan and explain (at Standard also audit and report) may open beyond the diff and listed callers. */
   additionalFiles: number
-  /** Nearby leads investigated at the merge base. */
+  /** Nearby leads investigated at the merge base; at Standard also the follow-up leads plan, explain and audit trace. */
   leads: number
   /** Cases execute probes on the local app. */
   probes: number
@@ -104,14 +104,15 @@ const LIMIT_KEYS = ['additionalFiles', 'leads', 'probes', 'checks', 'intentChars
 
 /**
  * Lite is one pass in the host agent, so it gets a token budget and a smaller
- * reading allowance by default. The other levels have no token budget unless
- * the reviewer sets one.
+ * reading allowance by default. Standard reads three files past the diff and
+ * follows one lead, so Claude and Codex do alike amounts of work (#86). The
+ * other levels have no token budget unless the reviewer sets one.
  */
 export const DEFAULT_SETTINGS: UserSettings = {
   retention: {},
   budget: {
     tokens: { lite: 200_000 },
-    limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 } },
+    limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
     headless: 'skip-optional',
   },
   subagents: true,

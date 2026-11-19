@@ -1,3 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ensureRepo, openDb, startRun, type Db, type Run } from '../../../scripts/review/state'
+import { claim } from '../../../scripts/review/work'
 import { hasParaphrase, nextStages, parseRunId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
 
 const run = (states: Partial<Record<Stage, StageState>>): StageRow[] =>
@@ -122,5 +127,50 @@ describe('hasParaphrase', () => {
     expect(hasParaphrase(JSON.stringify({ file_path: 'explain.md', content: '## What the diff does\n' }))).toBe(false)
     expect(hasParaphrase('*** Begin Patch\n*** Add File: explain.md\n+## What the diff does\n+Saves a task.\n*** End Patch')).toBe(true)
     expect(hasParaphrase('*** Begin Patch\n*** Add File: explain.md\n+## What the diff does\n*** End Patch')).toBe(false)
+  })
+})
+
+describe('claim order (#86)', () => {
+  let dir: string
+  let db: Db
+  let repo: number
+  let oldConfig: string | undefined
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'reviewkit-order-'))
+    oldConfig = process.env.REVIEWKIT_CONFIG_DIR
+    process.env.REVIEWKIT_CONFIG_DIR = join(dir, 'config')
+    db = openDb(join(dir, 'state.db'))
+    repo = ensureRepo(db, 'example.com/o/r')
+  })
+  afterEach(() => {
+    db.close()
+    if (oldConfig === undefined) delete process.env.REVIEWKIT_CONFIG_DIR
+    else process.env.REVIEWKIT_CONFIG_DIR = oldConfig
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const start = (level: string, meta: Record<string, unknown> = {}, mode: 'interactive' | 'headless' = 'interactive'): Run => {
+    const result = startRun(db, { repo, pr: 42, root: dir, base: 'b', mergeBase: 'b', head: 'h', level, incremental: false, previous: null, skip: {}, mode })
+    if (!('started' in result)) throw new Error('expected a new run')
+    const run = result.started
+    mkdirSync(join(dir, run.workspace), { recursive: true })
+    writeFileSync(join(dir, run.workspace, 'meta.json'), JSON.stringify({ run: run.id, head: 'h', base: 'b', diffBytes: 10, ...meta }))
+    writeFileSync(join(dir, run.workspace, 'intent.md'), '# PR #42: x\n')
+    return run
+  }
+  const first = (run: Run, host: 'claude' | 'codex' = 'claude') => claim(db, repo, dir, run.id, { host })
+
+  it('claims an inline Standard explain before plan, with a blind paraphrase', () => {
+    const result = first(start('standard'))
+    expect(result).toMatchObject({ status: 'claimed', began: 'explain', spec: { execution: { mode: 'inline' }, paraphrase: { blind: true } } })
+  })
+
+  it('claims a Deep explainer subagent first, and headless Codex inline explain still before plan', () => {
+    expect(first(start('deep'))).toMatchObject({ began: 'explain', spec: { execution: { mode: 'subagent' } } })
+    db.prepare('DELETE FROM runs').run()
+    expect(first(start('deep', {}, 'headless'), 'codex')).toMatchObject({ began: 'explain', spec: { execution: { mode: 'inline', reason: expect.stringMatching(/headless codex/) }, paraphrase: { blind: true } } })
+  })
+
+  it('plans first for a trivial candidate, whose plan may skip explain', () => {
+    expect(first(start('standard', { trivialTicked: true, intentBoundary: 'x' }))).toMatchObject({ began: 'plan' })
   })
 })
