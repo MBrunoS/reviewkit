@@ -236,6 +236,18 @@ describe('summarize', () => {
     expect(inputByStage(summary!.rows)).toEqual({ plan: 30 })
   })
 
+  it('leaves out an earlier headless attempt that reused the run ID before this record was created', () => {
+    const launched = (file: string, input: number) => parseClaudeLog(jsonl([
+      prompt('Run ReviewKit headless Phase A for existing run 7-1 of PR #7.'),
+      reply('reviewkit stage begin 7-1 setup', { in: input }),
+    ]), file)
+    const earlier = launched('earlier.jsonl', 70)
+    const createdAt = ts()
+    const current = launched('current.jsonl', 10)
+    const summary = summarize([...earlier, ...current], 7, createdAt, { id: '7-1', mode: 'headless' })
+    expect(inputByStage(summary!.rows)).toEqual({ setup: 10 })
+  })
+
   it('keeps another headless launch out even if its session mentions a legacy finish for the same PR', () => {
     const current = parseClaudeLog(jsonl([
       prompt('Run ReviewKit headless Phase A for existing run 7-1 of PR #7.'),
