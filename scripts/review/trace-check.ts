@@ -31,7 +31,7 @@ import { loadConfig, type ReviewConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { hasParaphrase, OUTPUT } from './runs'
-import { claimedStage, CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
+import { claimedStage, claimedStages, CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
 import { stagesOf, type Run } from './state'
 
 export interface ToolCall {
@@ -411,11 +411,28 @@ export type ExecutionMode = 'subagent' | 'inline'
  * form `<stage>: <mode> (<model>)`), or from the spec inside the one-line JSON
  * that `work` or `submit` printed with the stage it claimed.
  */
-export function specOf(c: ToolCall): { stage: string; mode?: ExecutionMode; blind?: boolean } | undefined {
-  if (c.worker) return undefined
+export function specOf(c: ToolCall): Spec | undefined {
+  return specsOf(c).at(-1)
+}
+
+type Spec = { stage: string; mode?: ExecutionMode; blind?: boolean }
+
+/**
+ * Every stage spec a coordinator call obtained, in order. One script may
+ * submit a stage and claim the next more than once: each claim's reply line
+ * (`work` and `submit` print one JSON line) carries its own spec.
+ */
+export function specsOf(c: ToolCall): Spec[] {
+  if (c.worker) return []
   const out = printed(c.result)
-  const stage = STAGE_SPEC.exec(c.command ?? '')?.[1] ?? claimedStage(c.command ?? '', undefined, out)?.stage
-  if (!stage) return undefined
+  const named = STAGE_SPEC.exec(c.command ?? '')?.[1]
+  if (named) return [specIn(named, out)]
+  // Read each claim's spec from its own reply line, never from what other commands in the script printed.
+  return out.split('\n').flatMap((line) => claimedStages(c.command ?? '', undefined, line).map(({ stage }) => specIn(stage, line)))
+}
+
+/** The spec for `stage` in `out`: its execution mode and, for explain, whether its paraphrase is blind. */
+function specIn(stage: string, out: string): Spec {
   const mode = (/"execution"\s*:\s*\{[^{}]*?"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? /"mode"\s*:\s*"(subagent|inline)"/.exec(out)
     ?? new RegExp(`^${stage}: (subagent|inline) \\(`, 'm').exec(out))?.[1] as ExecutionMode | undefined
   // explain's `paraphrase.blind`: false when plan already read the intent in this session.
@@ -435,7 +452,17 @@ export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
     // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
     (!c.worker && PLAN_SUBMITTED.test(c.command ?? '') && /"submitted":\s*"plan"/.test(c.result ?? '')))
   const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned)
-  return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation('blind-plan', c, `read ${p} before plan.md was written`)))
+  // Name the stage the coordinator had claimed: an inline explain runs before plan, and it keeps tests closed too.
+  let claimed: string | undefined
+  return before.flatMap((c) => {
+    if (!c.worker) {
+      const begun = STAGE_STEP.exec(c.command ?? '')
+      claimed = (begun?.[1] === 'begin' ? begun[2] : undefined) ?? claimedStage(c.command ?? '', undefined, printed(c.result))?.stage ?? claimed
+    }
+    const during = c.worker || !claimed || claimed === 'plan' ? ''
+      : ` while ${claimed} was claimed${claimed === 'explain' ? ' (explain keeps tests closed too)' : ''}`
+    return c.reads.filter(isTest).map((p) => violation('blind-plan', c, `read ${p}${during} before plan.md was written`))
+  })
 }
 
 const SUBAGENT_STAGES = ['explain', 'nearby'] as const
@@ -473,7 +500,7 @@ export function blindParaphrase(trace: Trace): Violation[] {
     if (trace.calls.some((c) => !c.worker && EXPLAIN_SKIPPED.test(c.command ?? ''))) return []
     // Plan began first (a trivial candidate, a resume, a claim by name): the spec says
     // `paraphrase.blind: false`, and the explainer marks its paraphrase as written after the intent.
-    if (trace.calls.some((c) => { const spec = specOf(c); return spec?.stage === 'explain' && spec.blind === false })) return []
+    if (trace.calls.some((c) => specsOf(c).some((spec) => spec.stage === 'explain' && spec.blind === false))) return []
     return intentReadsBefore(trace.calls.filter((c) => !c.worker)).map(({ call, path }) =>
       violation('blind-paraphrase', call, `explain ran inline, and the coordinator read ${path} before writing "What the diff does" to explain.md`))
   }
@@ -491,10 +518,9 @@ export function blindParaphrase(trace: Trace): Violation[] {
  */
 export function specModes(trace: Trace): Partial<Record<(typeof SUBAGENT_STAGES)[number], ExecutionMode>> {
   const out: Partial<Record<(typeof SUBAGENT_STAGES)[number], ExecutionMode>> = {}
-  for (const c of trace.calls) {
-    const spec = specOf(c)
-    const stage = SUBAGENT_STAGES.find((s) => s === spec?.stage)
-    if (stage && spec?.mode && out[stage] !== 'subagent') out[stage] = spec.mode
+  for (const spec of trace.calls.flatMap(specsOf)) {
+    const stage = SUBAGENT_STAGES.find((s) => s === spec.stage)
+    if (stage && spec.mode && out[stage] !== 'subagent') out[stage] = spec.mode
   }
   return out
 }
@@ -546,7 +572,7 @@ export function subagentStages(trace: Trace): Violation[] {
     const file = OUTPUT[stage]!
     const skill = `skills/review-${stage}/SKILL.md`
     const does = (c: ToolCall) => c.reads.some((p) => p.endsWith(skill)) || c.writes.some((p) => basename(p) === file)
-    const spec = trace.calls.find((c) => specOf(c)?.stage === stage && specOf(c)?.mode === 'subagent')!
+    const spec = trace.calls.find((c) => specsOf(c).some((s) => s.stage === stage && s.mode === 'subagent'))!
     const workers = new Set(trace.calls.filter((c) => c.worker && does(c)).map((c) => c.log))
     const reason = reasons.get(stage)
     if (!workers.size && reason) {

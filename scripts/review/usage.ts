@@ -283,7 +283,7 @@ export function parseCodexLog(text: string, id: string): LogStream {
       const call = callById.get(p.call_id)
       if (call) {
         const shells = codexShellResults(p.output)
-        call.result = shells.length ? shells.map(({ output }) => output).join('\n').slice(0, 2000) : resultText(p.output)
+        call.result = shells.length ? keptOutput(shells.map(({ output }) => output).join('\n')) : resultText(p.output)
         // exec_command may return before it prints the run ID. Later write_stdin
         // calls carry that output; keep it on the launch event at its original time.
         const polls = shellPolls.get(call)
@@ -291,7 +291,7 @@ export function parseCodexLog(text: string, id: string): LogStream {
           const shellId = polls[0]
           const origin = shellSessions.get(shellId)
           if (origin) {
-            origin.result = ((origin.result ?? '') + '\n' + call.result).slice(0, 2000)
+            origin.result = keptOutput((origin.result ?? '') + '\n' + call.result)
             if (shells.length === 1 && shells[0].finished) shellSessions.delete(shellId)
           }
         } else if (!polls && shells.length === 1 && shells[0].sessionId !== undefined) {
@@ -353,10 +353,31 @@ function codexShellResults(raw: unknown): { output: string; sessionId?: number; 
   })
 }
 
-/** A tool's output as text (a string, or a list of text blocks), cut to its start: only its first lines are matched. */
+/** A tool's output as text (a string, or a list of text blocks), as `keptOutput` keeps it. */
 function resultText(raw: unknown): string {
   const text = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((b) => (typeof b === 'string' ? b : typeof b?.text === 'string' ? b.text : '')).join('\n') : JSON.stringify(raw ?? '')
-  return text.slice(0, 2000)
+  return keptOutput(text)
+}
+
+/** How much of a call's output is kept whatever it says. */
+const OUTPUT_HEAD = 2000
+
+/**
+ * A call's output, cut to its start, plus every later line that is one of
+ * ReviewKit's own replies. A script may run other commands before
+ * `reviewkit work` or `submit`, so a claim and its spec can come anywhere
+ * in the output, and one spec line can be longer than the start.
+ */
+export function keptOutput(text: string): string {
+  if (text.length <= OUTPUT_HEAD) return text
+  const kept: string[] = []
+  let at = 0
+  for (const line of text.split('\n')) {
+    if (REPLY_LINE.test(line)) kept.push(line)
+    else if (at < OUTPUT_HEAD) kept.push(line.slice(0, OUTPUT_HEAD - at))
+    at += line.length + 1
+  }
+  return kept.join('\n')
 }
 
 /**
@@ -395,15 +416,28 @@ function explicitStage(text: string, pr: number, result?: string): Stage | undef
 const STAGE_NAMES = 'plan|explain|audit|execute|nearby|report|handoff|finish'
 
 /**
+ * A line ReviewKit printed that the matchers read: `work` and `submit`'s JSON
+ * reply, `stage spec`'s text form, and `run start`, `run resume` and
+ * `stage`'s status lines.
+ */
+const REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"\d+-\d+"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run \d+-\d+, workspace|\brun \d+-\d+: resumed|reviewkit stage refused:`)
+
+/**
  * The run and stage a `reviewkit work` or `submit` call claimed (of PR `pr`, or any), read from its output.
  * The output may arrive JSON-encoded inside the host's own envelope (a Codex
  * shell result that was cut short, or an older `{"output": …}` result), so the
  * quotes around `began` may be escaped.
  */
 export function claimedStage(text: string, pr: number | undefined, result?: string): { run: string; stage: Stage } | undefined {
+  return claimedStages(text, pr, result).at(-1)
+}
+
+/** Every stage a call's `work` or `submit` claimed, in order: a script may submit one stage and then claim another. */
+export function claimedStages(text: string, pr: number | undefined, result?: string): { run: string; stage: Stage }[] {
   const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? '\\d+'}-\\d+)(?!\\d)`).exec(text)
-  const began = result && new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`).exec(result)
-  return call && began ? { run: call[1], stage: began[1] as Stage } : undefined
+  if (!call || !result) return []
+  const began = new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`, 'g')
+  return [...result.matchAll(began)].map((m) => ({ run: call[1], stage: m[1] as Stage }))
 }
 
 /** Which stage a tool call moves the review to, if any. */
@@ -958,15 +992,35 @@ export function recordCollection(
   })
 }
 
-// A later collection with pruned logs must not replace measured data.
-function preferStored(stored: UsageCollection | undefined, live: UsageCollection): stored is UsageCollection {
+/**
+ * A later collection with pruned logs must not replace measured data. It is
+ * compared by agent, role and model, whatever the stage: a fixed parser may
+ * move tokens between stages (as reading claims past the start of Codex's
+ * output did), and that correction should be recorded. Pruned logs lower a
+ * total instead.
+ */
+export function preferStored(stored: UsageCollection | undefined, live: UsageCollection): stored is UsageCollection {
   const old = stored?.summary
   const next = live.summary
-  return !!old && (!next || next.start !== old.start ||
-    next.sessions.claude < old.sessions.claude || next.sessions.codex < old.sessions.codex ||
-    old.rows.some((row) => !next.rows.some((current) =>
-      current.stage === row.stage && current.agent === row.agent && current.role === row.role && current.model === row.model &&
-      current.calls >= row.calls && Object.entries(row.tokens).every(([key, count]) => current.tokens[key as keyof Tokens] >= count))))
+  if (!old) return false
+  if (!next || next.start !== old.start || next.sessions.claude < old.sessions.claude || next.sessions.codex < old.sessions.codex) return true
+  const totals = (rows: UsageRow[]) => {
+    const out = new Map<string, { calls: number; tokens: Tokens }>()
+    for (const row of rows) {
+      const key = [row.agent, row.role ?? '', row.model].join('\u0000')
+      const total = out.get(key) ?? { calls: 0, tokens: zero() }
+      total.calls += row.calls
+      add(total.tokens, row.tokens)
+      out.set(key, total)
+    }
+    return out
+  }
+  const now = totals(next.rows)
+  return [...totals(old.rows)].some(([key, was]) => {
+    const current = now.get(key)
+    return !current || current.calls < was.calls ||
+      Object.entries(was.tokens).some(([name, count]) => current.tokens[name as keyof Tokens] < count)
+  })
 }
 
 /** This repository's Claude Code and Codex logs, parsed: those written since a day before the run, else in the last 30 days. */

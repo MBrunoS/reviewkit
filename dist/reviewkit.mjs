@@ -10673,6 +10673,7 @@ __export(usage_exports, {
   CLI: () => CLI,
   STAGES: () => STAGES2,
   claimedStage: () => claimedStage,
+  claimedStages: () => claimedStages,
   claudeLogCwd: () => claudeLogCwd,
   claudeProjectDir: () => claudeProjectDir,
   collectUsage: () => collectUsage,
@@ -10684,9 +10685,11 @@ __export(usage_exports, {
   formatTokens: () => formatTokens,
   guardianOwner: () => guardianOwner,
   inputOf: () => inputOf,
+  keptOutput: () => keptOutput,
   main: () => main6,
   parseClaudeLog: () => parseClaudeLog,
   parseCodexLog: () => parseCodexLog,
+  preferStored: () => preferStored,
   readStreams: () => readStreams,
   recordCollection: () => recordCollection,
   reviewSlices: () => reviewSlices,
@@ -10825,13 +10828,13 @@ function parseCodexLog(text2, id) {
       const call = callById.get(p.call_id);
       if (call) {
         const shells = codexShellResults(p.output);
-        call.result = shells.length ? shells.map(({ output }) => output).join("\n").slice(0, 2e3) : resultText(p.output);
+        call.result = shells.length ? keptOutput(shells.map(({ output }) => output).join("\n")) : resultText(p.output);
         const polls = shellPolls.get(call);
         if (polls?.length === 1 && shells.length === 1) {
           const shellId = polls[0];
           const origin = shellSessions.get(shellId);
           if (origin) {
-            origin.result = ((origin.result ?? "") + "\n" + call.result).slice(0, 2e3);
+            origin.result = keptOutput((origin.result ?? "") + "\n" + call.result);
             if (shells.length === 1 && shells[0].finished) shellSessions.delete(shellId);
           }
         } else if (!polls && shells.length === 1 && shells[0].sessionId !== void 0) {
@@ -10900,7 +10903,18 @@ function codexShellResults(raw) {
 }
 function resultText(raw) {
   const text2 = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.map((b) => typeof b === "string" ? b : typeof b?.text === "string" ? b.text : "").join("\n") : JSON.stringify(raw ?? "");
-  return text2.slice(0, 2e3);
+  return keptOutput(text2);
+}
+function keptOutput(text2) {
+  if (text2.length <= OUTPUT_HEAD) return text2;
+  const kept = [];
+  let at = 0;
+  for (const line of text2.split("\n")) {
+    if (REPLY_LINE.test(line)) kept.push(line);
+    else if (at < OUTPUT_HEAD) kept.push(line.slice(0, OUTPUT_HEAD - at));
+    at += line.length + 1;
+  }
+  return kept.join("\n");
 }
 function codexCallText(raw) {
   let args = raw;
@@ -10919,9 +10933,13 @@ function explicitStage(text2, pr, result) {
   return begun ?? claimedStage(text2, pr, result)?.stage;
 }
 function claimedStage(text2, pr, result) {
+  return claimedStages(text2, pr, result).at(-1);
+}
+function claimedStages(text2, pr, result) {
   const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? "\\d+"}-\\d+)(?!\\d)`).exec(text2);
-  const began = result && new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`).exec(result);
-  return call && began ? { run: call[1], stage: began[1] } : void 0;
+  if (!call || !result) return [];
+  const began = new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`, "g");
+  return [...result.matchAll(began)].map((m) => ({ run: call[1], stage: m[1] }));
 }
 function stageMarker(text2, pr) {
   const explicit = explicitStage(text2, pr);
@@ -11348,7 +11366,24 @@ function recordCollection(db, run2, candidate, { diffBytes, trainEstimate = true
 function preferStored(stored, live) {
   const old = stored?.summary;
   const next2 = live.summary;
-  return !!old && (!next2 || next2.start !== old.start || next2.sessions.claude < old.sessions.claude || next2.sessions.codex < old.sessions.codex || old.rows.some((row) => !next2.rows.some((current) => current.stage === row.stage && current.agent === row.agent && current.role === row.role && current.model === row.model && current.calls >= row.calls && Object.entries(row.tokens).every(([key, count]) => current.tokens[key] >= count))));
+  if (!old) return false;
+  if (!next2 || next2.start !== old.start || next2.sessions.claude < old.sessions.claude || next2.sessions.codex < old.sessions.codex) return true;
+  const totals = (rows) => {
+    const out = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      const key = [row.agent, row.role ?? "", row.model].join("\0");
+      const total = out.get(key) ?? { calls: 0, tokens: zero2() };
+      total.calls += row.calls;
+      add(total.tokens, row.tokens);
+      out.set(key, total);
+    }
+    return out;
+  };
+  const now2 = totals(next2.rows);
+  return [...totals(old.rows)].some(([key, was]) => {
+    const current = now2.get(key);
+    return !current || current.calls < was.calls || Object.entries(was.tokens).some(([name, count]) => current.tokens[name] < count);
+  });
 }
 function readStreams(root, run2) {
   const day = 24 * 60 * 60 * 1e3;
@@ -11408,7 +11443,7 @@ function main6({ positionals, values: values2 }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
-var STAGES2, zero2, add, inputOf, num, RANK, CLI, STAGE_NAMES, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
+var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, CLI, STAGE_NAMES, REPLY_LINE, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -11430,9 +11465,11 @@ var init_usage = __esm({
     };
     inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
     num = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
+    OUTPUT_HEAD = 2e3;
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
     CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
     STAGE_NAMES = "plan|explain|audit|execute|nearby|report|handoff|finish";
+    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"\d+-\d+"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run \d+-\d+, workspace|\brun \d+-\d+: resumed|reviewkit stage refused:`);
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
     contextCall = (pr) => new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
@@ -16849,6 +16886,7 @@ __export(trace_check_exports, {
   shellPayload: () => shellPayload,
   specModes: () => specModes,
   specOf: () => specOf,
+  specsOf: () => specsOf,
   subagentPlan: () => subagentPlan,
   subagentStages: () => subagentStages,
   testPath: () => testPath,
@@ -17103,10 +17141,16 @@ function printed(result) {
   return jsString(result, open[0].length - 1, true) ?? result;
 }
 function specOf(c) {
-  if (c.worker) return void 0;
+  return specsOf(c).at(-1);
+}
+function specsOf(c) {
+  if (c.worker) return [];
   const out = printed(c.result);
-  const stage = STAGE_SPEC.exec(c.command ?? "")?.[1] ?? claimedStage(c.command ?? "", void 0, out)?.stage;
-  if (!stage) return void 0;
+  const named = STAGE_SPEC.exec(c.command ?? "")?.[1];
+  if (named) return [specIn(named, out)];
+  return out.split("\n").flatMap((line) => claimedStages(c.command ?? "", void 0, line).map(({ stage }) => specIn(stage, line)));
+}
+function specIn(stage, out) {
   const mode = (/"execution"\s*:\s*\{[^{}]*?"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? /"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? new RegExp(`^${stage}: (subagent|inline) \\(`, "m").exec(out))?.[1];
   const blind = /"paraphrase"\s*:\s*\{\s*"blind"\s*:\s*(true|false)/.exec(out)?.[1];
   return { stage, ...mode && { mode }, ...blind && { blind: blind === "true" } };
@@ -17115,7 +17159,15 @@ function blindPlan(trace, isTest = testPath()) {
   const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename3(p) === "plan.md") || !c.worker && STAGE_STEP.exec(c.command ?? "")?.slice(1, 3).join(" ") === "done plan" || // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
   !c.worker && PLAN_SUBMITTED.test(c.command ?? "") && /"submitted":\s*"plan"/.test(c.result ?? ""));
   const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned);
-  return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation("blind-plan", c, `read ${p} before plan.md was written`)));
+  let claimed2;
+  return before.flatMap((c) => {
+    if (!c.worker) {
+      const begun = STAGE_STEP.exec(c.command ?? "");
+      claimed2 = (begun?.[1] === "begin" ? begun[2] : void 0) ?? claimedStage(c.command ?? "", void 0, printed(c.result))?.stage ?? claimed2;
+    }
+    const during = c.worker || !claimed2 || claimed2 === "plan" ? "" : ` while ${claimed2} was claimed${claimed2 === "explain" ? " (explain keeps tests closed too)" : ""}`;
+    return c.reads.filter(isTest).map((p) => violation("blind-plan", c, `read ${p}${during} before plan.md was written`));
+  });
 }
 function intentReadsBefore(calls) {
   const written = calls.findIndex(writesParaphrase);
@@ -17125,10 +17177,7 @@ function blindParaphrase(trace) {
   const mode = specModes(trace).explain;
   if (mode === "inline") {
     if (trace.calls.some((c) => !c.worker && EXPLAIN_SKIPPED.test(c.command ?? ""))) return [];
-    if (trace.calls.some((c) => {
-      const spec2 = specOf(c);
-      return spec2?.stage === "explain" && spec2.blind === false;
-    })) return [];
+    if (trace.calls.some((c) => specsOf(c).some((spec2) => spec2.stage === "explain" && spec2.blind === false))) return [];
     return intentReadsBefore(trace.calls.filter((c) => !c.worker)).map(({ call, path }) => violation("blind-paraphrase", call, `explain ran inline, and the coordinator read ${path} before writing "What the diff does" to explain.md`));
   }
   if (mode !== "subagent") return [];
@@ -17137,10 +17186,9 @@ function blindParaphrase(trace) {
 }
 function specModes(trace) {
   const out = {};
-  for (const c of trace.calls) {
-    const spec2 = specOf(c);
-    const stage = SUBAGENT_STAGES2.find((s) => s === spec2?.stage);
-    if (stage && spec2?.mode && out[stage] !== "subagent") out[stage] = spec2.mode;
+  for (const spec2 of trace.calls.flatMap(specsOf)) {
+    const stage = SUBAGENT_STAGES2.find((s) => s === spec2.stage);
+    if (stage && spec2.mode && out[stage] !== "subagent") out[stage] = spec2.mode;
   }
   return out;
 }
@@ -17173,7 +17221,7 @@ function subagentStages(trace) {
     const file = OUTPUT[stage];
     const skill = `skills/review-${stage}/SKILL.md`;
     const does = (c) => c.reads.some((p) => p.endsWith(skill)) || c.writes.some((p) => basename3(p) === file);
-    const spec2 = trace.calls.find((c) => specOf(c)?.stage === stage && specOf(c)?.mode === "subagent");
+    const spec2 = trace.calls.find((c) => specsOf(c).some((s) => s.stage === stage && s.mode === "subagent"));
     const workers = new Set(trace.calls.filter((c) => c.worker && does(c)).map((c) => c.log));
     const reason = reasons.get(stage);
     if (!workers.size && reason) {

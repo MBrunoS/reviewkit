@@ -15,6 +15,9 @@ import {
   parseCodexLog,
   stageMarker,
   claimedStage,
+  claimedStages,
+  keptOutput,
+  preferStored,
   summarize,
   type LogStream,
 } from '../../../scripts/review/usage'
@@ -773,6 +776,55 @@ describe('Codex stage attribution and the guardian', () => {
       tc(total, 5),
     ]), 'rollout-main.jsonl')], 7)!
     expect(byStage(s)).toEqual({ setup: 10, plan: 1000, explain: 200, audit: 2000, report: 305 })
+  })
+
+  it('reads a claim printed past the start of a script\'s output, as on PR 199\'s Standard and Deep runs', () => {
+    const total = { n: 0 }
+    // Other commands print first: the claim comes thousands of characters in, and its spec line is long too.
+    const padding = Array.from({ length: 80 }, (_, i) => `src/file-${i}.ts | ${'x'.repeat(40)}`).join('\n')
+    const long = (stage: string) => JSON.stringify({ run: '7-1', began: stage, spec: { stage, notes: 'y'.repeat(3000), execution: { mode: 'inline' } } })
+    const s = summarize([parseCodexLog(jsonl([
+      meta({ id: 't1', cwd: '/r', source: 'exec' }),
+      turn(),
+      user('review 7'),
+      ...exec(`${cli} run start 7`, native('→ run 7-1, workspace .review/pr-7/runs/1')),
+      tc(total, 10),
+      ...exec(`git diff --stat; ${cli} work 7-1 --host codex`, native(`${padding}\n${long('explain')}`)),
+      tc(total, 100),
+      ...exec(`cat explain.md; ${cli} submit 7-1 explain --attempt a --host codex`, native(`${padding}\n${long('plan')}`)),
+      tc(total, 1000),
+      // A slow script: its claim arrives in a later poll, after the start of its output was already kept.
+      ...exec(`cat plan.md; ${cli} submit 7-1 plan --attempt a --host codex`, native(padding, 12)),
+      ...poll(12, native(long('audit'))),
+      tc(total, 2000),
+    ]), 'rollout-main.jsonl')], 7)!
+    expect(byStage(s)).toEqual({ setup: 10, explain: 100, plan: 1000, audit: 2000 })
+  })
+
+  it('takes the last of several claims one script made', () => {
+    const out = `${claim('nearby')}\nok\n${claim('report')}`
+    expect(claimedStages('"$cli" submit 7-1 audit --attempt a; "$cli" submit 7-1 nearby --attempt b', 7, out).map((c) => c.stage)).toEqual(['nearby', 'report'])
+    expect(claimedStage('"$cli" submit 7-1 audit --attempt a', 7, out)).toEqual({ run: '7-1', stage: 'report' })
+  })
+
+  it('keeps the start of a long output and every ReviewKit reply line after it', () => {
+    const text = `${'a'.repeat(2500)}\nnoise\n{"run":"7-1","began":"plan"}\nexplain: inline (inherit)\nPR #7 → run 7-1, workspace w\nmore noise`
+    expect(keptOutput(text)).toBe(`${'a'.repeat(2000)}\n{"run":"7-1","began":"plan"}\nexplain: inline (inherit)\nPR #7 → run 7-1, workspace w`)
+    expect(keptOutput('short')).toBe('short')
+  })
+
+  it('records a re-attribution between stages, but not a collection with pruned logs', () => {
+    const row = (stage: string, input: number, calls = 1) => ({ stage, agent: 'codex', model: 'gpt-test', calls, tokens: { input, cacheWrite: 0, cacheRead: 0, output: 0 } })
+    const collection = (...rows: ReturnType<typeof row>[]) => ({
+      schema: 1 as const, collectedAt: 't', gaps: [],
+      summary: { pr: 7, start: 's', sessions: { claude: 0, codex: 1 }, rows, total: { calls: 0, tokens: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 } } },
+    }) as Parameters<typeof preferStored>[1]
+    // The stored split credited audit with everything; the fixed parse gives plan its share.
+    const stored = collection(row('plan', 0, 0), row('audit', 3000, 2))
+    expect(preferStored(stored, collection(row('plan', 1000), row('audit', 2000)))).toBe(false)
+    expect(preferStored(stored, collection(row('audit', 2000, 1)))).toBe(true)
+    expect(preferStored(stored, collection(row('plan', 1000), row('audit', 2000, 0)))).toBe(true)
+    expect(preferStored(undefined, collection(row('audit', 1)))).toBe(false)
   })
 
   it('reads a claim whose quotes are escaped', () => {

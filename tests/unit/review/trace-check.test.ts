@@ -14,6 +14,7 @@ import {
   shellCommands,
   specModes,
   specOf,
+  specsOf,
   subagentPlan,
   subagentStages,
   workerLifecycle,
@@ -160,6 +161,15 @@ describe('rules', () => {
     expect(blindPlan(trace([call({ ts: 'a', reads: ['qa/flow.ts'] })]), (p) => p.startsWith('qa/'))).toHaveLength(1)
   })
 
+  it('blind plan: names the stage the coordinator had claimed, as when an inline explain opens a test before plan', () => {
+    const explain = call({ ts: 'a', command: 'reviewkit work 7-1 --host claude', result: '{"run":"7-1","began":"explain","spec":{"execution":{"mode":"inline"}}}' })
+    const read = call({ ts: 'b', command: 'git show HEAD:vitest.sandbox.config.ts', reads: ['vitest.sandbox.config.ts'] })
+    expect(blindPlan(trace([explain, read]))).toEqual([expect.objectContaining({
+      detail: 'read vitest.sandbox.config.ts while explain was claimed (explain keeps tests closed too) before plan.md was written' })])
+    const plan = call({ ts: 'a', command: 'reviewkit work 7-1 --host claude', result: '{"run":"7-1","began":"plan"}' })
+    expect(blindPlan(trace([plan, read]))).toEqual([expect.objectContaining({ detail: 'read vitest.sandbox.config.ts before plan.md was written' })])
+  })
+
   it('subagents: a stage run inline with a stated reason is reported once, with the reason', () => {
     const claimed = call({ ts: 'a', command: '"$cli" work 7-1 --host codex', result: '{"run":"7-1","began":"explain","status":"claimed","spec":{"execution":{"mode":"subagent"}}}' })
     const skill = call({ ts: 'b', reads: ['/opt/reviewkit/skills/review-explain/SKILL.md'] })
@@ -244,6 +254,31 @@ describe('stage specs', () => {
     expect(specOf(call({ command: 'reviewkit work 7-1 --host codex', result: 'Output:\n{"run":"7-1","began":"explain","spec":{"mode":"headless","execution":{"model":"inherit","mode":"inline"}}}' }))).toEqual({ stage: 'explain', mode: 'inline' })
     expect(specOf(call({ command: 'reviewkit submit 7-1 plan --attempt a --host claude', result: '{"run":"7-1","submitted":"plan","began":"nearby","spec":{"execution":{"mode":"subagent"}}}' }))).toEqual({ stage: 'nearby', mode: 'subagent' })
     expect(specOf(call({ worker: true, log: 'w', command: 'reviewkit stage spec 7-1 explain', result: '{"execution":{"mode":"subagent"}}' }))).toBeUndefined()
+  })
+
+  it('reads every claim in a script, each from its own reply line', () => {
+    const result = [
+      'M src/x.ts',
+      '{"run":"7-1","submitted":"audit","began":"nearby","spec":{"execution":{"mode":"inline","reason":"headless"}}}',
+      '{"mode":"subagent"}',
+      '{"run":"7-1","submitted":"nearby","began":"report","spec":{"execution":{"mode":"inline"}}}',
+    ].join('\n')
+    const c = call({ command: 'git status --short; "$cli" submit 7-1 audit --attempt a; cat x.json; "$cli" submit 7-1 nearby --attempt b', result })
+    expect(specsOf(c)).toEqual([{ stage: 'nearby', mode: 'inline' }, { stage: 'report', mode: 'inline' }])
+    expect(specOf(c)).toEqual({ stage: 'report', mode: 'inline' })
+    expect(specModes(trace([c]))).toEqual({ nearby: 'inline' })
+  })
+
+  it('reads a spec that Codex printed past the start of a long output', () => {
+    let n = 0
+    const row = (payload: object) => JSON.stringify({ timestamp: `2026-01-01T00:00:${String(n++).padStart(2, '0')}Z`, type: 'response_item', payload })
+    const out = `Wall time: 0.2 seconds\nProcess exited with code 0\nOutput:\n${'line\n'.repeat(600)}{"run":"7-1","submitted":"audit","began":"nearby","spec":{"execution":{"mode":"subagent"}}}`
+    const stream = parseCodexLog([
+      row({ type: 'function_call', name: 'exec_command', call_id: 'c1', arguments: JSON.stringify({ cmd: 'cat audit.md; reviewkit submit 7-1 audit --attempt a --host codex' }) }),
+      row({ type: 'function_call_output', call_id: 'c1', output: out }),
+    ].join('\n'), 'rollout.jsonl')
+    const result = stream.events.find((e) => e.kind === 'call')!
+    expect(result.kind === 'call' && specOf(call({ command: 'reviewkit submit 7-1 audit --attempt a --host codex', result: result.result }))).toEqual({ stage: 'nearby', mode: 'subagent' })
   })
 
   it("opens Codex's older JSON envelope around a shell's output, even when the log cut it short", () => {
