@@ -527,28 +527,28 @@ describe('headless review and watch', () => {
 run="$REVIEWKIT_HEADLESS_RUN"
 stages="plan explain audit"
 # A Lite run skipped every analysis stage: its one pass is the report.
-if "$REVIEWKIT_TEST_CLI" status "$run" --json | grep -q '"reason": *"Lite"'; then stages=""; fi
+if "$cli" status "$run" --json | grep -q '"reason": *"Lite"'; then stages=""; fi
 for stage in $stages; do
   if [ "$stage" = plan ] && [ "${'\${REVIEWKIT_TEST_KEEP_PLAN:-}'}" = 1 ]; then continue; fi
   if [ "$stage" = explain ] && [ -n "${'\${REVIEWKIT_TEST_PAUSE_AFTER_PLAN:-}'}" ]; then
     touch "$REVIEWKIT_TEST_PAUSE_AFTER_PLAN"
     exec sleep 30
   fi
-  "$REVIEWKIT_TEST_CLI" stage begin "$run" "$stage"
-  "$REVIEWKIT_TEST_CLI" evidence list "$run" --stage "$stage" --json > /dev/null
+  "$cli" stage begin "$run" "$stage"
+  "$cli" evidence list "$run" --stage "$stage" --json > /dev/null
   if [ "$stage" = explain ]; then
-    printf '{"kind":"source","stage":"explain","path":"src/task.ts","startLine":2,"endLine":2}' | "$REVIEWKIT_TEST_CLI" evidence add "$run" --json > /dev/null
+    printf '{"kind":"source","stage":"explain","path":"src/task.ts","startLine":2,"endLine":2}' | "$cli" evidence add "$run" --json > /dev/null
   fi
   if [ "$stage" = audit ]; then
-    printf '{"kind":"unchecked","stage":"audit","what":"running the tests","reason":"headless"}' | "$REVIEWKIT_TEST_CLI" evidence add "$run" --json > /dev/null
+    printf '{"kind":"unchecked","stage":"audit","what":"running the tests","reason":"headless"}' | "$cli" evidence add "$run" --json > /dev/null
   fi
   if [ "$stage" = explain ]; then printf '## What the diff does\n\nTest stage\n' > "$stage.md"; else printf 'Test stage\n' > "$stage.md"; fi
-  "$REVIEWKIT_TEST_CLI" stage done "$run" "$stage"
+  "$cli" stage done "$run" "$stage"
 done
-"$REVIEWKIT_TEST_CLI" stage begin "$run" report
+"$cli" stage begin "$run" report
 printf '{"trivial":"Trivial: fixture"}\n' > report-prose.json
-"$REVIEWKIT_TEST_CLI" report "$run"
-"$REVIEWKIT_TEST_CLI" stage done "$run" report
+"$cli" report "$run"
+"$cli" stage done "$run" report
 if [ -n "${'${REVIEWKIT_TEST_CORRUPT:-}'}" ]; then rm review.json; fi
 if [ -n "${'${REVIEWKIT_TEST_PAUSE:-}'}" ]; then
   touch "$REVIEWKIT_TEST_PAUSE.ready"
@@ -582,8 +582,19 @@ set -eu
 if read -r line; then exit 3; fi
 node "$REVIEWKIT_TEST_ENV_CHECK" "${host}" "$@"
 printf '%s\n' "$*" >> "$REVIEWKIT_TEST_LAUNCHES"
+# Like a real agent, call the CLI the prompt (always the last argument) binds, from a login
+# shell whose profile puts another installation first on PATH.
+for prompt; do :; done
+cli=$(node -e 'const m = process.argv[1].match(/^Bind <cli> to (".*?"), quoted/m); console.log(m ? JSON.parse(m[1]) : "reviewkit")' "$prompt")
+printf '%s\n' "$cli" >> "$REVIEWKIT_TEST_CLI_LOG"
+PATH="$REVIEWKIT_TEST_IMPOSTOR:$PATH"
 ${commands}
 `, { mode: 0o755 })
+    const impostor = join(repo, 'impostor')
+    mkdirSync(impostor)
+    writeFileSync(join(impostor, 'reviewkit'), `#!/bin/sh\ntouch "${join(repo, 'impostor-ran')}"\nprintf 'schema 20, and this ReviewKit uses 19\\n' >&2\nexit 1\n`, { mode: 0o755 })
+    env.REVIEWKIT_TEST_IMPOSTOR = impostor
+    env.REVIEWKIT_TEST_CLI_LOG = join(repo, 'agent-cli')
     env.REVIEWKIT_TEST_CLI = join(clone, 'bin', 'reviewkit')
     env.REVIEWKIT_TEST_LAUNCHES = join(repo, 'launches')
     env.REVIEWKIT_TEST_PR = join(repo, 'pr.json')
@@ -637,6 +648,9 @@ ${commands}
     const result = run('review', '7', '--headless', '--host', 'codex', '--json')
     expect(result.status, result.stderr).toBe(0)
     expect(result.stderr).toContain('Review level: lite')
+    // Codex's login shell puts another reviewkit first on PATH; the agent still calls this checkout's CLI.
+    expect(readFileSync(env.REVIEWKIT_TEST_CLI_LOG!, 'utf8')).toBe(`${env.REVIEWKIT_TEST_CLI}\n`)
+    expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, review: expect.stringMatching(/review\.json$/) })
     expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
       specVersion: '0.5', level: 'lite', mode: 'headless', phase: 'draft',
@@ -653,7 +667,10 @@ ${commands}
     expect(launch).toContain('--print')
     expect(launch).toContain(JSON.stringify(`Bash("${env.REVIEWKIT_TEST_CLI}" finding *)`))
     expect(launch).toContain(JSON.stringify(`Bash("${env.REVIEWKIT_TEST_CLI}" evidence *)`))
-    expect(launch).toContain(JSON.stringify('Bash(reviewkit evidence *)'))
+    // A bare reviewkit could resolve to another installation, so the agent may not run one.
+    expect(launch).not.toContain(JSON.stringify('Bash(reviewkit evidence *)'))
+    expect(readFileSync(env.REVIEWKIT_TEST_CLI_LOG!, 'utf8')).toBe(`${env.REVIEWKIT_TEST_CLI}\n`)
+    expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
     expect(JSON.parse(readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8')).present)
       .toEqual([...claudeAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/) })

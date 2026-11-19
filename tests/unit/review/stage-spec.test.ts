@@ -21,6 +21,18 @@ it('all stage contracts resolve to shipped skills and share the same pinned work
   }
 })
 
+it('points headless workers at the absolute CLI, never at whichever reviewkit PATH finds first', () => {
+  const headless: Run = { ...run, mode: 'headless' }
+  for (const host of ['claude', 'codex'] as const) {
+    for (const stage of ['plan', 'audit', 'report'] as const) {
+      const spec = stageSpec(headless, stage, host, mergeSettings({}), root, 1000)
+      expect(spec.cli).toBe(join(root, 'bin/reviewkit'))
+      expect(spec.instructions.join(' ')).toContain('Bind <cli> to the absolute cli field')
+      expect(spec.instructions.join(' ')).not.toMatch(/PATH/)
+    }
+  }
+})
+
 it('runs a Lite review as one inline report pass with its own skill, inputs and no verifier', () => {
   const lite = { ...run, level: 'lite' }
   const spec = stageSpec(lite, 'report', 'codex', mergeSettings({}), root, 1_000_000)
