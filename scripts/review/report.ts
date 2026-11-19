@@ -46,6 +46,14 @@ export interface Prose {
   trivial?: string
 }
 
+/**
+ * The report-prose.json fields a review stage writes, and those of each
+ * `details` entry. The report and Lite skills spell them out, so a stage never
+ * reads this file or the docs to learn the shape (#86).
+ */
+export const PROSE_FIELDS = ['summary', 'header', 'notes', 'details', 'usage', 'trivial'] as const
+export const FINDING_PROSE_FIELDS = ['title', 'what', 'reason', 'fix', 'draft', 'evidenceKind', 'sourceModels', 'sourceStages', 'removedBehaviour', 'raisedAs'] as const
+
 /** What a Standard review leaves to Deep beyond its skipped stages (#61). The `Skipped:` line still lists those. */
 export const STANDARD_NOTE = 'Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.'
 

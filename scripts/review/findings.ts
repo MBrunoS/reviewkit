@@ -18,6 +18,9 @@ export const RISKS = ['H', 'M', 'L'] as const
 export const FINDING_STAGES = ['plan', 'audit', 'explain', 'nearby', 'execute', 'report'] as const
 export type FindingStage = (typeof FINDING_STAGES)[number]
 
+/** The keys of a `finding add` object, all required; any other key is refused. The stage skills spell them out (#86). */
+export const FINDING_FIELDS = ['category', 'risk', 'path', 'startLine', 'endLine', 'quote', 'rule', 'evidence'] as const
+
 export interface FindingInput {
   category: (typeof CATEGORIES)[number]
   risk: (typeof RISKS)[number]

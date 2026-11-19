@@ -193,6 +193,14 @@ describe('reportProblems: removed behaviour from explain.md', () => {
     expect(reportProblems(withHeader(1), () => true, { explain: explain(['Fewer situations', 'Verify X']) }).join()).toContain('"Verify X"')
   })
 
+  it('reads a verdict written in bold or italics as that verdict', () => {
+    expect(removedBehaviourVerdicts(explain(['**Dropped on purpose**: PR body', '_Mechanical_: types only', '**Verify X**']))).toEqual([
+      { verdict: 'Dropped on purpose', known: true },
+      { verdict: 'Mechanical', known: true },
+      { verdict: 'Verify X', known: false },
+    ])
+  })
+
   it('requires the header count to match explain.md', () => {
     const e = explain(['Fewer situations', 'Dropped, not explained', 'Replaced', 'Mechanical'])
     expect(reportProblems(good, () => true, { explain: e }).join()).toContain('Removed behaviour: 2 not fully replaced')

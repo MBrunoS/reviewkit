@@ -55,13 +55,13 @@ Check whether each replacement runs in every old situation: mounted/unmounted sc
 
 Use one table row per effect: `What it did (base) | Now done by (head) | Same situations? | Verdict`. Merge only identical effects with identical verdicts. Link base and head locations. Batch code with no effect (types/imports/renames or state removed with its setter) in one Mechanical row.
 
-The Verdict must begin exactly with:
+The Verdict cell must begin with one of these words, written plain (no bold, italics or code): `Replaced: …`, not `**Replaced**: …`. The report's render refuses any other start.
 
-- **Replaced**: same effect in every situation; no finding.
-- **Fewer situations**: name the missed situation and user consequence in a Should fix; Blocker only for a proven normally reachable failure.
-- **Dropped on purpose**: cite the intent or decision.
-- **Dropped, not explained**: Should fix; Blocker only with a concrete failing scenario.
-- **Mechanical**: no effect.
+- Replaced: same effect in every situation; no finding.
+- Fewer situations: name the missed situation and user consequence in a Should fix; Blocker only for a proven normally reachable failure.
+- Dropped on purpose: cite the intent or decision.
+- Dropped, not explained: Should fix; Blocker only with a concrete failing scenario.
+- Mechanical: no effect.
 
 Never substitute “verify”, “check manually” or “finding below” for a verdict. Each Fewer situations or Dropped, not explained row needs its own applicable finding, later linked by row number in the report.
 

@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { STAGES } from '../../../scripts/review/runs'
+import { CATEGORIES, FINDING_FIELDS, FINDING_STAGES, RISKS } from '../../../scripts/review/findings'
+import { FINDING_PROSE_FIELDS, PROSE_FIELDS } from '../../../scripts/review/report'
+import { REMOVED_VERDICTS } from '../../../scripts/review/check-report'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { stageSpec } from '../../../scripts/review/stage-spec'
 import type { Run } from '../../../scripts/review/state'
@@ -190,4 +193,29 @@ it("gives Standard's stages its scope, a Needs Deep line for more, and an output
   expect(stageSpec(run, 'handoff', 'claude', mergeSettings({}), root, 1).budget).not.toHaveProperty('output')
   // Lite's single pass keeps its own skill's rules.
   expect(stageSpec({ ...run, level: 'lite' }, 'report', 'claude', mergeSettings({}), root, 1).budget).not.toHaveProperty('output')
+})
+
+it('gives the stages that record findings and prose their exact shapes, so none reads ReviewKit to learn them (#86)', () => {
+  const skill = (name: string) => readFileSync(join(root, 'skills', name, 'SKILL.md'), 'utf8')
+  for (const name of ['review-report', 'review-lite']) {
+    const text = skill(name)
+    for (const field of FINDING_FIELDS) expect(text, `${name}: ${field}`).toContain(`"${field}":`)
+    for (const value of [...CATEGORIES, ...RISKS]) expect(text, `${name}: ${value}`).toContain(`\`${value}\``)
+    for (const field of ['summary', 'header', 'details']) expect(text, `${name}: ${field}`).toContain(`\`${field}\``)
+    expect(text).not.toContain('docs/the-report.md')
+    expect(text).toContain('## How it\'s built')
+    expect(text).toMatch(/blob\/<40-character commit>/)
+  }
+  const report = skill('review-report')
+  for (const field of [...PROSE_FIELDS, ...FINDING_PROSE_FIELDS]) expect(report, field).toContain(`\`${field}\``)
+  for (const stage of FINDING_STAGES) expect(report, stage).toContain(`\`${stage}\``)
+  for (const verdict of REMOVED_VERDICTS) expect(report, verdict).toContain(verdict)
+  // The example parses and uses only fields the renderer knows.
+  const examples = [...report.matchAll(/```json\n(.*)\n```/g)].map(([, json]) => JSON.parse(json))
+  expect(Object.keys(examples[0]).sort()).toEqual([...FINDING_FIELDS].sort())
+  for (const key of Object.keys(examples[1])) expect(PROSE_FIELDS).toContain(key)
+  for (const entry of Object.values(examples[1].details as Record<string, object>)) for (const key of Object.keys(entry)) expect(FINDING_PROSE_FIELDS).toContain(key)
+  // The explainer writes plain verdicts, and the audit leaves finding add to the report.
+  expect(skill('review-explain')).not.toMatch(/^- \*\*(?:Replaced|Fewer situations|Dropped|Mechanical)/m)
+  expect(skill('review-audit')).toContain('the report stage records them with `finding add`')
 })

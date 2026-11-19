@@ -8708,6 +8708,7 @@ var init_lifecycle = __esm({
 var findings_exports = {};
 __export(findings_exports, {
   CATEGORIES: () => CATEGORIES,
+  FINDING_FIELDS: () => FINDING_FIELDS,
   FINDING_STAGES: () => FINDING_STAGES,
   RISKS: () => RISKS,
   addFinding: () => addFinding,
@@ -8844,7 +8845,7 @@ function main2(args) {
     db.close();
   }
 }
-var CATEGORIES, RISKS, FINDING_STAGES, sameCode, sameRange2, DECIDE;
+var CATEGORIES, RISKS, FINDING_STAGES, FINDING_FIELDS, sameCode, sameRange2, DECIDE;
 var init_findings = __esm({
   "scripts/review/findings.ts"() {
     "use strict";
@@ -8856,6 +8857,7 @@ var init_findings = __esm({
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
     RISKS = ["H", "M", "L"];
     FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "report"];
+    FINDING_FIELDS = ["category", "risk", "path", "startLine", "endLine", "quote", "rule", "evidence"];
     sameCode = (a, b) => a.path === b.path && a.rule === b.rule && a.quote === b.quote;
     sameRange2 = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
     DECIDE = { file: "filed", dismiss: "dismissed" };
@@ -8910,7 +8912,7 @@ function removedBehaviourVerdicts(explain) {
   if (!m) return [];
   return m[1].split("\n").filter((l) => /^\|/.test(l)).slice(2).map((row) => {
     const cells = row.split("|").slice(1, -1).map((c) => c.trim());
-    const cell = cells[cells.length - 1] ?? "";
+    const cell = (cells[cells.length - 1] ?? "").replace(/\*+/g, "").replace(/^_+/, "");
     const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()));
     return { verdict: verdict ?? cell, known: Boolean(verdict) };
   });
@@ -13493,7 +13495,9 @@ var init_budget = __esm({
 // scripts/review/report.ts
 var report_exports = {};
 __export(report_exports, {
+  FINDING_PROSE_FIELDS: () => FINDING_PROSE_FIELDS,
   LITE_NOTE: () => LITE_NOTE,
+  PROSE_FIELDS: () => PROSE_FIELDS,
   STANDARD_NOTE: () => STANDARD_NOTE,
   checkCitations: () => checkCitations,
   deepReasons: () => deepReasons,
@@ -13859,7 +13863,7 @@ ${ANALYTICS_USAGE.replace("usage: ", "   or: ")}`);
     db.close();
   }
 }
-var STANDARD_NOTE, readIfThere, NEEDS_DEEP_BY, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain, generatedHeading, excerpt;
+var PROSE_FIELDS, FINDING_PROSE_FIELDS, STANDARD_NOTE, readIfThere, NEEDS_DEEP_BY, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain, generatedHeading, excerpt;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -13877,6 +13881,8 @@ var init_report = __esm({
     init_depth();
     init_state();
     init_verification();
+    PROSE_FIELDS = ["summary", "header", "notes", "details", "usage", "trivial"];
+    FINDING_PROSE_FIELDS = ["title", "what", "reason", "fix", "draft", "evidenceKind", "sourceModels", "sourceStages", "removedBehaviour", "raisedAs"];
     STANDARD_NOTE = "Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.";
     readIfThere = (path) => existsSync12(path) ? readFileSync14(path, "utf8") : void 0;
     NEEDS_DEEP_BY = [

@@ -80,7 +80,8 @@ export function removedBehaviourVerdicts(explain: string): { verdict: string; kn
     .slice(2)
     .map((row) => {
       const cells = row.split('|').slice(1, -1).map((c) => c.trim())
-      const cell = cells[cells.length - 1] ?? ''
+      // A verdict in bold or italics (`**Dropped on purpose**: …`) is still that verdict.
+      const cell = (cells[cells.length - 1] ?? '').replace(/\*+/g, '').replace(/^_+/, '')
       const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()))
       return { verdict: verdict ?? cell, known: Boolean(verdict) }
     })
