@@ -11,7 +11,7 @@ Use the stage spec's quoted `cli` as <cli>, `toolRoot` as <root>, run id R and w
 
 Read `"<cli>" status R --json` and results only for stages that ran. Include skip reasons in the header. At Standard the renderer says what Standard leaves to Deep, and suggests `--deep` itself for a Blocker, removed behaviour not fully replaced, or a line under `## Needs Deep` in plan.md, explain.md or audit.md. Consolidate; don't investigate new risks at Standard. Add one `header` line suggesting `--deep` only for a risk the renderer can't see, such as auth, permissions, tenancy, schema or payments that routing didn't catch. The renderer supplies budget, Not checked and Incomplete from the ledger; do not repeat them or claim unchecked work was verified. Findings already proven survive optional-work limits. If incremental, first read `references/incremental.md`.
 
-If explanation was skipped for trivial and plan.md is a single Trivial line, copy it to report-prose.json's trivial field, run report and check-review, and return. Otherwise require explain.md; never ship a report without its explanation.
+If explanation was skipped for trivial and plan.md is a single Trivial line, copy it to report-prose.json's trivial field and submit (see Submit). Otherwise require explain.md; never ship a report without its explanation.
 
 Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines (at Standard, `budget.output.reportLines`), using enough space to preserve each finding's scenario, consequence and fix. When the spec has `budget.output` (Standard), keep each finding's evidence and fix within its sentence counts; `check-report` warns past `reportLines`. Move overflow to Also noted rather than drop a finding. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere. A Standard explain.md has no Change map: build “How it's built” from its “What the diff does” effects and “Not explained by the intent”, linking each path:line at head.
 
@@ -71,6 +71,11 @@ The render refuses, so get these right the first time:
 - An explain.md "Removed behaviour" Verdict cell that doesn't begin with Replaced, Fewer situations, Dropped on purpose, Dropped, not explained or Mechanical. Fix explain.md's cell, then render again.
 - A Fewer situations or Dropped, not explained row that no Blocker or Should fix lists in `removedBehaviour`.
 
-When the spec enables verification, first obtain `"<cli>" report R --verification-input --host <host>`. If candidates or exclusions exist, read `references/verification.md` and follow its independent batch protocol. Empty batches require no worker. An unavailable verifier leaves claims in place and the renderer notes missing verification. Never give the verifier stage outputs, ledger evidence or earlier conclusions.
+## Submit
 
-Run `"<cli>" report R` and `"<cli>" check-review R`. Fix inputs and rerender on failure. The CLI owns verdict, counts, finding sections and links. Read the draft for clarity and the evidence bar before returning.
+Once the findings and report-prose.json are written, run the claim's `submit` command for report. Do not run `report` or `check-review` first: `submit` renders the draft, runs check-review on it, and only then completes the stage. The CLI owns the verdict, counts, finding sections and links.
+
+- If it refuses with render or check problems, they are all in that one reply. Fix the inputs it names and submit again.
+- If the spec enables verification and unproven claims need the verifier, `submit` refuses once and returns the verification input, the batch `report R --verification-input` prints. Read `references/verification.md` and follow it from step 2 with that input, then submit again. An unavailable verifier leaves the claims in place, and the renderer notes that verification did not run. Never give the verifier stage outputs, ledger evidence or earlier conclusions.
+
+Without a stage claim to submit, run `"<cli>" report R --verification-input --host <host>` when the spec enables verification, then `"<cli>" report R` and `"<cli>" check-review R`, fixing inputs and rendering again on failure.

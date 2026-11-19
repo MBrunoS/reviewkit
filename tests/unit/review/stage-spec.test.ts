@@ -5,6 +5,8 @@ import { CATEGORIES, FINDING_FIELDS, FINDING_STAGES, RISKS } from '../../../scri
 import { FINDING_PROSE_FIELDS, PROSE_FIELDS } from '../../../scripts/review/report'
 import { REMOVED_VERDICTS } from '../../../scripts/review/check-report'
 import { mergeSettings } from '../../../scripts/review/settings'
+import { mergeConfig } from '../../../scripts/review/config'
+import { classifyPath, testPatterns } from '../../../scripts/review/paths'
 import { STANDARD_FREE_SEARCHES, stageSpec } from '../../../scripts/review/stage-spec'
 import type { Run } from '../../../scripts/review/state'
 
@@ -159,6 +161,22 @@ it('tells the blind stages that tests and executions are withheld, and keeps the
   expect(stageSpec(run, 'report', 'claude', mergeSettings({}), root, 1000).verification?.independence).toMatch(/Never pass ledger evidence/)
 })
 
+it('names the blind stages\' closed test paths from the classifier the ledger withholds by, config files included (#91)', () => {
+  const cfg = mergeConfig({ paths: { test: ['^qa/'], generated: [], docs: [], config: [] } })
+  const explain = stageSpec(run, 'explain', 'claude', mergeSettings({}), root, 1000, false, undefined, false, undefined, undefined, undefined, false, testPatterns(cfg))
+  expect(explain.closed?.tests).toEqual(testPatterns(cfg))
+  expect(explain.instructions.join(' ')).toMatch(/matching any regular expression in closed\.tests is a test.*vitest\.sandbox\.config\.ts/)
+  // The spec's patterns and the ledger's classifier agree, path by path.
+  const closed = (path: string) => explain.closed!.tests.some((source) => new RegExp(source).test(path))
+  for (const path of ['vitest.sandbox.config.ts', 'apps/web/jest.config.js', 'playwright.config.mts', 'tests/sandbox/resources.ts', 'src/a.test.ts',
+    'pkg/api_test.go', 'qa/flow.ts', 'src/app.ts', 'vite.config.ts', 'docs/testing.md', 'src/contest.ts']) {
+    expect(closed(path), path).toBe(classifyPath(path, cfg) === 'test')
+  }
+  expect(closed('vitest.sandbox.config.ts')).toBe(true)
+  expect(stageSpec(run, 'plan', 'codex', mergeSettings({}), root, 1000).closed?.tests).toEqual(testPatterns())
+  expect(stageSpec(run, 'audit', 'codex', mergeSettings({}), root, 1000)).not.toHaveProperty('closed')
+})
+
 it('includes the shared prose rules in every stage contract', () => {
   const rules = readFileSync(join(root, 'skills/review-pr/output-rules.md'), 'utf8').trim()
   for (const stage of STAGES) {
@@ -189,6 +207,12 @@ it('targets Standard explanation at what signals flag, and says whether the para
   expect(stageSpec(run, 'plan', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('explainScope')
 })
 
+it('tells a headless stage that work only running PR code could do is never required', () => {
+  const text = (mode: string) => stageSpec({ ...run, mode } as typeof run, 'audit', 'codex', mergeSettings({}), root, 1).instructions.join(' ')
+  expect(text('headless')).toContain('as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish')
+  expect(text('interactive')).not.toContain('reason "headless"')
+})
+
 it("gives Standard's stages its scope, a Needs Deep line for more, and an output budget; Deep gets neither", () => {
   const text = (stage: (typeof STAGES)[number], level = 'standard') => stageSpec({ ...run, level }, stage, 'codex', mergeSettings({}), root, 1).instructions.join(' ')
   for (const [stage, file] of [['plan', 'plan.md'], ['explain', 'explain.md'], ['audit', 'audit.md']] as const) {
@@ -197,6 +221,10 @@ it("gives Standard's stages its scope, a Needs Deep line for more, and an output
     expect(text(stage, 'deep')).not.toContain('Standard scope')
   }
   expect(text('report')).toContain('do not investigate new risks')
+  // A plan on its own planned at Deep's breadth (#91): Standard caps the cases, and only Standard.
+  expect(text('plan')).toContain('At Standard, plan at most 10 cases, ranked by risk')
+  expect(text('plan', 'deep')).not.toContain('plan at most')
+  expect(text('audit')).not.toContain('plan at most')
   for (const stage of ['plan', 'explain', 'audit', 'execute', 'report'] as const) {
     expect(stageSpec(run, stage, 'claude', mergeSettings({}), root, 1).budget.output).toEqual({ evidenceSentences: 2, fixSentences: 1, reportLines: 50 })
     expect(stageSpec({ ...run, level: 'deep' }, stage, 'claude', mergeSettings({}), root, 1).budget).not.toHaveProperty('output')

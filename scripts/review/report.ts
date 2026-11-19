@@ -14,7 +14,7 @@ import { effectiveStages, loadSettings, verificationModels, type Host } from './
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { isStoredLevel } from './depth'
-import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type RenderableReview, type ReviewRecord, type RunExclusions } from './state'
+import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type ReviewRecord, type RunExclusions } from './state'
 import { inVerificationScope, isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
 interface FindingProse {
@@ -289,178 +289,189 @@ export function main({ positionals, values }: Args): void {
       process.stdout.write(markdown)
       return
     }
-    const message = transaction(db, () => {
-      const run = getRun(db, repo, id)
-      if (!run) throw new Error(`no run ${id} in this repository`)
-      if (run.state !== 'active') throw new Error(`run ${id} is ${run.state}`)
-      const ws = join(run.root, run.workspace)
-      const intentFile = join(ws, 'intent.md')
-      const subject = existsSync(intentFile) ? pullRequestFromIntent(readFileSync(intentFile, 'utf8')) : undefined
-      const reportFile = join(ws, 'report.md')
-      if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
-        const report = readFileSync(reportFile, 'utf8')
-        const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin })
-        if (issues.length) throw new Error(issues.join('\n'))
-        saveReviewRecord(db, run.key, { markdown: report })
-        return 'validated legacy report.md'
-      }
-      if (!subject || subject.number !== run.pr) throw new Error('intent.md must identify the run’s GitHub pull request')
-      const { heading, origin, repository } = subject
-      const title = heading.replace(/^# PR #\d+: /, '')
-      const prose = readProse(ws)
-      if (run.mode === 'headless' && values.final) {
-        if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
-            !stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
-          throw new Error('finishing a headless review requires a published Phase A draft')
-        }
-        requireHumanConfirmation(ws, prose)
-      }
-      const findings = findingsOf(db, run.key)
-      const explainFile = join(ws, 'explain.md')
-      const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
-      const removals = removedBehaviourVerdicts(explain ?? '')
-      const gaps = removals.filter((r) => isGap(r.verdict))
-      for (const finding of findings) {
-        const links = prose.details?.[finding.findingId]?.removedBehaviour
-        if (links === undefined) continue
-        // explain.md may already be trimmed on a later render; the links were checked against it then.
-        if (!Array.isArray(links) || !links.length || new Set(links).size !== links.length ||
-            links.some((row) => !Number.isInteger(row) || row < 1 || (explain !== undefined && !isGap(removals[row - 1]?.verdict ?? '')))) {
-          throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
-        }
-      }
-      for (const finding of findings) {
-        const stages = prose.details?.[finding.findingId]?.sourceStages
-        if (stages === undefined) continue
-        if (!Array.isArray(stages) || !stages.length || new Set(stages).size !== stages.length ||
-            stages.some((stage) => !(FINDING_STAGES as readonly unknown[]).includes(stage))) {
-          throw new Error(`report-prose.json: details.${finding.findingId}.sourceStages must list distinct stages from ${FINDING_STAGES.join(', ')}`)
-        }
-      }
-      for (const finding of findings) {
-        const raisedAs = prose.details?.[finding.findingId]?.raisedAs
-        if (raisedAs !== undefined && (raisedAs !== 'Blocker' || finding.category !== 'Should fix')) {
-          throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`)
-        }
-      }
-      // Claims this level leaves out of verification on purpose aren't counted as unverified.
-      const claims = findings.filter((finding) =>
-        isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run.level, prose.details?.[finding.findingId]))
-      const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
-      const verifyStage = prose.trivial ? undefined
-        : run.level === 'lite' ? { run: false, reason: 'Lite' } : effectiveStages(loadSettings(), false).verifyFindings
-      if (values['verification-input']) {
-        if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] })
-        const batch = selectVerificationBatch(verificationModels(loadSettings(), host as Host), candidates)
-        const citations = checkCitations(run.root, run.head, batch.candidates)
-        return JSON.stringify({
-          model: batch.model,
-          candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
-          excluded: verificationExclusions(claims.length, candidates, batch.model),
-        })
-      }
-      const recorded = prose.trivial ? undefined : readVerification(ws, candidates)
-      const decisions = recorded?.decisions
-      const checked = decisions?.size ?? 0
-      const refuted = [...(decisions?.values() ?? [])].filter((decision) => decision.outcome === 'disputed').length
-      // verification.json is written whenever a verifier was selected and ran,
-      // so its absence means verification never ran for this report.
-      const ran = recorded !== undefined && recorded.model !== undefined
-      const notRun = ran || !claims.length ? undefined
-        : verifyStage && !verifyStage.run ? verifyStage.reason ?? 'off' : 'no verifier result was recorded'
-      const excluded = ran || (notRun && verifyStage?.run) ? verificationExclusions(claims.length, candidates, recorded?.model) : undefined
-      const hasExclusions = excluded !== undefined && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0)
-      const drift = scopeFinding(run.scope, repository, run.pr, origin)
-      const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
-        const details = prose.details?.[f.findingId]
-        const kind = details?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
-        const verification = decisions?.get(f.findingId)
-        return {
-          ...f, ...(verification ? { verification } : {}),
-          ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
-          ...(details?.sourceStages !== undefined ? { sourceStages: details.sourceStages as FindingStage[] } : {}),
-          // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
-          ...(details?.removedBehaviour !== undefined ? { removedBehaviour: details.removedBehaviour } : {}),
-          evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence },
-        }
-      })
-      if (drift) exportedFindings.unshift(drift)
-      const unchecked = uncheckedOf(db, run.key)
-      const skippedStages = stagesOf(db, run.key).filter((row) => row.state === 'skipped')
-      const budgetRow = budgetRowOf(db, run.key)
-      const budgetTokens = tokensOf(db, run)
-      const review: Review = {
-        specVersion: '0.5',
-        reviewId: run.id,
-        ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
-        phase: values.final ? 'final' : 'draft',
-        mode: values.final ? 'interactive' : run.mode,
-        confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
-        subject: {
-          repository, pullRequest: run.pr, base: run.base, head: run.head,
-          ...(origin === GITHUB_ORIGIN ? {} : { origin }),
-        },
-        verdict: { ...verdictOf(exportedFindings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
-        findings: exportedFindings,
-        verification: {
-          checked, refuted, ...(ran ? { model: recorded.model } : {}), ...(notRun ? { notRun } : {}),
-          ...(hasExclusions ? { excluded } : {}),
-        },
-        provenance: prose.provenance ?? {},
-        ...(run.scope ? { scope: run.scope } : {}),
-        ...(isStoredLevel(run.level) ? { level: run.level } : {}),
-        coverage: {
-          complete: !unchecked.some((item) => item.required),
-          unchecked,
-          skipped: skippedStages.map((row) => ({ stage: row.stage, reason: row.reason ?? '' })),
-          ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
-        },
-      }
-      const problems = reviewProblems(review)
-      if (problems.length) throw new Error(problems.join('\n'))
-      checkCitations(run.root, run.head, findings)
-      const skipped = skippedStages
-      const stageNotes = [
-        run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
-        removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
-        run.level === 'lite' ? LITE_NOTE
-          : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
-        run.level === 'standard' && !prose.trivial ? STANDARD_NOTE : '',
-        run.level === 'standard' && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
-          plan: readIfThere(join(ws, 'plan.md')), explain, audit: readIfThere(join(ws, 'audit.md')),
-        })) ?? '' : '',
-        inlineNote(stagesOf(db, run.key)),
-        budgetNote(db, run),
-        unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
-        unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
-        ran ? `Independent verification: ${checked} checked, ${refuted} refuted`
-          : notRun ? `Independent verification: not run (${plain(notRun)})` : '',
-        hasExclusions ? `Excluded from verification: ${[
-          `${excluded.unknownAttribution} with unknown producer attribution`,
-          ...(excluded.modelOverlap === undefined ? [] : [`${excluded.modelOverlap} with model overlap`]),
-        ].join(', ')}` : '',
-      ]
-      const exclusions = exclusionNote(run.config?.exclude)
-      const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, ...(exclusions ? { exclusions } : {}) }
-      validateRenderInputs(record)
-      const report = render(record)
-      const issues = prose.trivial ? [] : markdownProblems(ws, report, {
-        final: values.final === true, origin,
-        gapLinks: gapLinks(exportedFindings),
-      })
-      if (issues.length) throw new Error(issues.join('\n'))
-      publish(ws, report, review)
-      recordArtifacts(db, run, ['report.md', 'review.json'])
-      saveReviewRecord(db, run.key, record)
-      return recorded?.stale
-        ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)`
-        : 'rendered report.md and review.json'
-    })
-    console.log(message)
+    console.log(renderReport(db, repo, id, { final: values.final === true, verificationInput: values['verification-input'] ? host as Host : undefined }))
   } catch (error) {
     console.error(`reviewkit report: ${(error as Error).message}`)
     process.exitCode = 1
   } finally {
     db.close()
   }
+}
+
+/**
+ * Render a run's draft (or, with `final`, its final review), or with
+ * `verificationInput` return the verifier's batch as JSON instead. Returns
+ * what `reviewkit report` prints; throws with every problem the render found.
+ * `submit` renders the report stage with it too (#91).
+ */
+export function renderReport(db: Db, repo: number, id: string, { final = false, verificationInput }: { final?: boolean; verificationInput?: Host } = {}): string {
+  const values = { final, 'verification-input': verificationInput !== undefined }
+  const host = verificationInput
+  return transaction(db, () => {
+    const run = getRun(db, repo, id)
+    if (!run) throw new Error(`no run ${id} in this repository`)
+    if (run.state !== 'active') throw new Error(`run ${id} is ${run.state}`)
+    const ws = join(run.root, run.workspace)
+    const intentFile = join(ws, 'intent.md')
+    const subject = existsSync(intentFile) ? pullRequestFromIntent(readFileSync(intentFile, 'utf8')) : undefined
+    const reportFile = join(ws, 'report.md')
+    if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
+      const report = readFileSync(reportFile, 'utf8')
+      const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin })
+      if (issues.length) throw new Error(issues.join('\n'))
+      saveReviewRecord(db, run.key, { markdown: report })
+      return 'validated legacy report.md'
+    }
+    if (!subject || subject.number !== run.pr) throw new Error('intent.md must identify the run’s GitHub pull request')
+    const { heading, origin, repository } = subject
+    const title = heading.replace(/^# PR #\d+: /, '')
+    const prose = readProse(ws)
+    if (run.mode === 'headless' && values.final) {
+      if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
+          !stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
+        throw new Error('finishing a headless review requires a published Phase A draft')
+      }
+      requireHumanConfirmation(ws, prose)
+    }
+    const findings = findingsOf(db, run.key)
+    const explainFile = join(ws, 'explain.md')
+    const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
+    const removals = removedBehaviourVerdicts(explain ?? '')
+    const gaps = removals.filter((r) => isGap(r.verdict))
+    for (const finding of findings) {
+      const links = prose.details?.[finding.findingId]?.removedBehaviour
+      if (links === undefined) continue
+      // explain.md may already be trimmed on a later render; the links were checked against it then.
+      if (!Array.isArray(links) || !links.length || new Set(links).size !== links.length ||
+          links.some((row) => !Number.isInteger(row) || row < 1 || (explain !== undefined && !isGap(removals[row - 1]?.verdict ?? '')))) {
+        throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
+      }
+    }
+    for (const finding of findings) {
+      const stages = prose.details?.[finding.findingId]?.sourceStages
+      if (stages === undefined) continue
+      if (!Array.isArray(stages) || !stages.length || new Set(stages).size !== stages.length ||
+          stages.some((stage) => !(FINDING_STAGES as readonly unknown[]).includes(stage))) {
+        throw new Error(`report-prose.json: details.${finding.findingId}.sourceStages must list distinct stages from ${FINDING_STAGES.join(', ')}`)
+      }
+    }
+    for (const finding of findings) {
+      const raisedAs = prose.details?.[finding.findingId]?.raisedAs
+      if (raisedAs !== undefined && (raisedAs !== 'Blocker' || finding.category !== 'Should fix')) {
+        throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`)
+      }
+    }
+    // Claims this level leaves out of verification on purpose aren't counted as unverified.
+    const claims = findings.filter((finding) =>
+      isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run.level, prose.details?.[finding.findingId]))
+    const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId]) ?? [])
+    const verifyStage = prose.trivial ? undefined
+      : run.level === 'lite' ? { run: false, reason: 'Lite' } : effectiveStages(loadSettings(), false).verifyFindings
+    if (values['verification-input']) {
+      if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] })
+      const batch = selectVerificationBatch(verificationModels(loadSettings(), host as Host), candidates)
+      const citations = checkCitations(run.root, run.head, batch.candidates)
+      return JSON.stringify({
+        model: batch.model,
+        candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
+        excluded: verificationExclusions(claims.length, candidates, batch.model),
+      })
+    }
+    const recorded = prose.trivial ? undefined : readVerification(ws, candidates)
+    const decisions = recorded?.decisions
+    const checked = decisions?.size ?? 0
+    const refuted = [...(decisions?.values() ?? [])].filter((decision) => decision.outcome === 'disputed').length
+    // verification.json is written whenever a verifier was selected and ran,
+    // so its absence means verification never ran for this report.
+    const ran = recorded !== undefined && recorded.model !== undefined
+    const notRun = ran || !claims.length ? undefined
+      : verifyStage && !verifyStage.run ? verifyStage.reason ?? 'off' : 'no verifier result was recorded'
+    const excluded = ran || (notRun && verifyStage?.run) ? verificationExclusions(claims.length, candidates, recorded?.model) : undefined
+    const hasExclusions = excluded !== undefined && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0)
+    const drift = scopeFinding(run.scope, repository, run.pr, origin)
+    const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
+      const details = prose.details?.[f.findingId]
+      const kind = details?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
+      const verification = decisions?.get(f.findingId)
+      return {
+        ...f, ...(verification ? { verification } : {}),
+        ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
+        ...(details?.sourceStages !== undefined ? { sourceStages: details.sourceStages as FindingStage[] } : {}),
+        // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
+        ...(details?.removedBehaviour !== undefined ? { removedBehaviour: details.removedBehaviour } : {}),
+        evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence },
+      }
+    })
+    if (drift) exportedFindings.unshift(drift)
+    const unchecked = uncheckedOf(db, run.key)
+    const skippedStages = stagesOf(db, run.key).filter((row) => row.state === 'skipped')
+    const budgetRow = budgetRowOf(db, run.key)
+    const budgetTokens = tokensOf(db, run)
+    const review: Review = {
+      specVersion: '0.5',
+      reviewId: run.id,
+      ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
+      phase: values.final ? 'final' : 'draft',
+      mode: values.final ? 'interactive' : run.mode,
+      confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
+      subject: {
+        repository, pullRequest: run.pr, base: run.base, head: run.head,
+        ...(origin === GITHUB_ORIGIN ? {} : { origin }),
+      },
+      verdict: { ...verdictOf(exportedFindings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
+      findings: exportedFindings,
+      verification: {
+        checked, refuted, ...(ran ? { model: recorded.model } : {}), ...(notRun ? { notRun } : {}),
+        ...(hasExclusions ? { excluded } : {}),
+      },
+      provenance: prose.provenance ?? {},
+      ...(run.scope ? { scope: run.scope } : {}),
+      ...(isStoredLevel(run.level) ? { level: run.level } : {}),
+      coverage: {
+        complete: !unchecked.some((item) => item.required),
+        unchecked,
+        skipped: skippedStages.map((row) => ({ stage: row.stage, reason: row.reason ?? '' })),
+        ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
+      },
+    }
+    const problems = reviewProblems(review)
+    if (problems.length) throw new Error(problems.join('\n'))
+    checkCitations(run.root, run.head, findings)
+    const skipped = skippedStages
+    const stageNotes = [
+      run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
+      removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
+      run.level === 'lite' ? LITE_NOTE
+        : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
+      run.level === 'standard' && !prose.trivial ? STANDARD_NOTE : '',
+      run.level === 'standard' && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
+        plan: readIfThere(join(ws, 'plan.md')), explain, audit: readIfThere(join(ws, 'audit.md')),
+      })) ?? '' : '',
+      inlineNote(stagesOf(db, run.key)),
+      budgetNote(db, run),
+      unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
+      unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
+      ran ? `Independent verification: ${checked} checked, ${refuted} refuted`
+        : notRun ? `Independent verification: not run (${plain(notRun)})` : '',
+      hasExclusions ? `Excluded from verification: ${[
+        `${excluded.unknownAttribution} with unknown producer attribution`,
+        ...(excluded.modelOverlap === undefined ? [] : [`${excluded.modelOverlap} with model overlap`]),
+      ].join(', ')}` : '',
+    ]
+    const exclusions = exclusionNote(run.config?.exclude)
+    const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, ...(exclusions ? { exclusions } : {}) }
+    validateRenderInputs(record)
+    const report = render(record)
+    const issues = prose.trivial ? [] : markdownProblems(ws, report, {
+      final: values.final === true, origin,
+      gapLinks: gapLinks(exportedFindings),
+    })
+    if (issues.length) throw new Error(issues.join('\n'))
+    publish(ws, report, review)
+    recordArtifacts(db, run, ['report.md', 'review.json'])
+    saveReviewRecord(db, run.key, record)
+    return recorded?.stale
+      ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)`
+      : 'rendered report.md and review.json'
+  })
 }

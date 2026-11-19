@@ -29,6 +29,20 @@ const GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g
 
 export const GITHUB_ORIGIN = 'https://github.com'
 
+/**
+ * Why text the renderer copies into the report as written (unchecked work, a
+ * `## Needs Deep` line) would fail the report check below: a plan case ID, or a
+ * file the trim deletes. Checked where its writer can still fix it: the report
+ * stage can't edit another stage's ledger items.
+ */
+export function copiedTextProblem(text: string): string | undefined {
+  const id = PLAN_ID.exec(text.replace(/`[^`]*`/g, ''))
+  if (id) return `names plan case ID "${id[0]}", which means nothing in the report once plan.md is gone: describe the case instead`
+  const file = text.match(DELETED_FILES)
+  if (file) return `names ${file[0]}, which the trim deletes: say what it holds instead`
+  return undefined
+}
+
 export function pullRequestFromIntent(intent: string) {
   const [rawHeading, urlLine] = intent.split(/\r?\n/, 2)
   const heading = rawHeading.replace(/^(# PR #\d+: )<(untrusted_pr_title_[a-f0-9-]{36})>(.*)<\/\2>$/, '$1$3')

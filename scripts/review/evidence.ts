@@ -36,6 +36,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
+import { copiedTextProblem } from './check-report'
 import { parseBatch } from './json'
 import { loadConfig } from './config'
 import { classifyPath } from './paths'
@@ -165,7 +166,15 @@ export function parseEvidence(input: unknown): EvidenceInput {
         throw new Error(`reason must be one of ${UNCHECKED_REASONS.join(', ')}`)
       }
       if (rest.required !== undefined && typeof rest.required !== 'boolean') throw new Error('required must be a boolean')
-      return { kind, stage, what: text(rest.what, 'what'), reason: rest.reason as (typeof UNCHECKED_REASONS)[number], required: rest.required === true }
+      // Phase A never runs PR code, so every headless review would be incomplete: the reviewer runs it at --finish (#91).
+      if (rest.reason === 'headless' && rest.required === true) {
+        throw new Error('headless work is never required: Phase A never runs PR code, and the reviewer runs it at --finish. Record it with "required": false')
+      }
+      const what = text(rest.what, 'what')
+      // The report's "Not checked" line copies what as written, and the report stage can't edit it.
+      const problem = copiedTextProblem(what)
+      if (problem) throw new Error(`what ${problem}; the report copies it as written`)
+      return { kind, stage, what, reason: rest.reason as (typeof UNCHECKED_REASONS)[number], required: rest.required === true }
     }
     default:
       throw new Error('kind must be source, command, revert-check or unchecked')

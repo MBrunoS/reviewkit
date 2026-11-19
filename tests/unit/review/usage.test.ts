@@ -257,6 +257,41 @@ describe('summarize', () => {
     expect(summary?.rows).toEqual([expect.objectContaining({ stage: 'plan', agent: 'claude', tokens: expect.objectContaining({ input: 10 }) })])
   })
 
+  it('counts each Claude stage session under its stage from its prompt (#91)', () => {
+    const created = '2026-11-10T12:00:00.000Z'
+    const session = (stage: string, input: number) => parseClaudeLog(jsonl([
+      prompt(`Run ReviewKit headless Phase A stage ${stage} for existing run 7-1 of PR #7 (created ${created}).\nClaim the stage with: reviewkit work 7-1 --host claude --stage ${stage}`, { sessionId: `s-${stage}` }),
+      reply(null, { in: input, read: 0, out: 0 }, { sessionId: `s-${stage}` }),
+      reply(`reviewkit work 7-1 --host claude --stage ${stage}`, { in: input, read: 0, out: 0 }, { sessionId: `s-${stage}` }),
+      reply(`reviewkit submit 7-1 ${stage} --attempt a --host claude`, { in: input, read: 0, out: 0 }, { sessionId: `s-${stage}` }),
+    ]), `s-${stage}.jsonl`)
+    const logs = ['explain', 'plan', 'audit', 'report'].flatMap((stage, i) => session(stage, i + 1))
+    const summary = summarize(logs, 7, created, { id: '7-1', mode: 'headless' })!
+    // Even the call before the stage's own claim belongs to it.
+    expect(inputByStage(summary.rows)).toEqual({ explain: 3, plan: 6, audit: 9, report: 12 })
+    expect(summary.sessions.claude).toBe(4)
+  })
+
+  it('splits Standard\'s shared explain and plan session at the claim its explain submit made', () => {
+    const created = '2026-11-10T12:00:00.000Z'
+    const call = (id: string, command: string, input: number, result: string) => [
+      { ...reply(command, { in: input, read: 0, out: 0 }, { sessionId: 's-ep' }), message: { ...reply(command, { in: input, read: 0, out: 0 }).message, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } },
+      { type: 'user', timestamp: ts(), sessionId: 's-ep', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } },
+    ]
+    const logs = parseClaudeLog(jsonl([
+      prompt(`Run ReviewKit headless Phase A stage explain for existing run 7-1 of PR #7 (created ${created}).\nThis session runs explain, then plan.`, { sessionId: 's-ep' }),
+      ...call('t1', 'reviewkit work 7-1 --host claude --stage explain', 1, '{"run":"7-1","began":"explain","status":"claimed"}'),
+      ...call('t2', 'cat source.diff', 2, 'diff'),
+      // The submit's own reply claims plan: from here on, the session works on plan.
+      ...call('t3', 'reviewkit submit 7-1 explain --attempt a --host claude', 4, '{"run":"7-1","submitted":"explain","began":"plan","status":"claimed"}'),
+      ...call('t4', 'cat intent.md', 8, 'intent'),
+      ...call('t5', 'reviewkit submit 7-1 plan --attempt b --host claude', 16, '{"run":"7-1","submitted":"plan","status":"available"}'),
+    ]), 's-ep.jsonl')
+    const summary = summarize(logs, 7, created, { id: '7-1', mode: 'headless' })!
+    expect(inputByStage(summary.rows)).toEqual({ explain: 3, plan: 28 })
+    expect(summary.sessions.claude).toBe(1)
+  })
+
   it('keeps usage from both headless attempts when the same run is resumed', () => {
     const launched = (file: string, id: string, input: number) => parseClaudeLog(jsonl([
       prompt(`Run ReviewKit headless Phase A for existing run ${id} of PR #7.`),
@@ -929,6 +964,64 @@ describe('Codex stage attribution and the guardian', () => {
     expect(table).toMatch(/^plan\s+codex guardian\s+gpt-guardian\s+1\s+7\b/m)
     expect(table).toContain('1 Codex, 2 Codex guardian session logs')
     expect(table).toContain('Codex guardian (command approvals): 3 calls, 17 input, 0 output, 0% of input; included in the total.')
+  })
+
+  it('adds up one Codex session per stage, with its guardian, and leaves another database\'s attempt out (#91)', () => {
+    const created = '2026-11-10T12:00:00.000Z'
+    const session = (stage: string, thread: string, input: number, when = created) => {
+      const total = { n: 0 }
+      return parseCodexLog(jsonl([
+        meta({ id: thread, cwd: '/r', source: 'exec' }),
+        turn(),
+        user(`Run ReviewKit headless Phase A stage ${stage} for existing run 7-1 of PR #7 (created ${when}).\nRead only the "One stage per session" section.`),
+        ...exec(`${cli} work 7-1 --host codex --stage ${stage}`, native(claim(stage))),
+        tc(total, input),
+        ...exec(`${cli} submit 7-1 ${stage} --attempt a-${stage} --host codex`, native(JSON.stringify({ run: '7-1', submitted: stage, status: 'available', ready: [], running: [] }))),
+        tc(total, 1),
+      ]), `rollout-${thread}.jsonl`)
+    }
+    // A failed attempt of a run with the same id, from another state database, in the same workspace.
+    const stale = session('explain', 't0', 5000, '2026-11-09T08:00:00.000Z')
+    const stages = [session('explain', 't1', 100), session('plan', 't2', 200), session('audit', 't3', 300), session('report', 't4', 400)]
+    const plan = stages[1]
+    const approval = new Date(Date.parse(plan.events.find((e) => e.kind === 'call')!.ts) + 500).toISOString()
+    const guardian = parseCodexLog(jsonl([
+      meta({ id: 'g1', cwd: '/r', source: { subagent: { other: 'guardian' } } }),
+      turn('gpt-guardian'),
+      { ...user('Approve: reviewkit submit 7-1 plan'), timestamp: approval },
+      { ...tc({ n: 0 }, 7), timestamp: approval },
+    ]), 'rollout-g1.jsonl')
+    const s = summarize([stale, ...stages, guardian], 7, created, { id: '7-1', mode: 'headless' })!
+    // Each session counts from its prompt under its own stage: no setup, nothing from the stale attempt.
+    expect(byStage(s)).toEqual({ explain: 101, plan: 201, audit: 301, report: 401 })
+    expect(byStage(s, 'guardian')).toEqual({ plan: 7 })
+    expect(s.sessions).toEqual({ claude: 0, codex: 4, guardian: 1 })
+    expect(s.start).toBe(stages[0].events[0].ts)
+    // The other database's run sees only its own attempt.
+    expect(byStage(summarize([stale, ...stages], 7, '2026-11-09T08:00:00.000Z', { id: '7-1', mode: 'headless' })!)).toEqual({ explain: 5001 })
+  })
+
+  it('splits a Codex shared explain and plan session at the claim its submit printed after other output', () => {
+    const created = '2026-11-10T12:00:00.000Z'
+    const total = { n: 0 }
+    const chained = JSON.stringify({ run: '7-1', submitted: 'explain', began: 'plan', attempt: 'a-plan', status: 'claimed', spec: { stage: 'plan', notes: 'x'.repeat(2500) } })
+    const rollout = parseCodexLog(jsonl([
+      meta({ id: 't1', cwd: '/r', source: 'exec' }),
+      turn(),
+      user(`Run ReviewKit headless Phase A stage explain for existing run 7-1 of PR #7 (created ${created}).\nThis session runs explain, then plan.`),
+      ...exec(`${cli} work 7-1 --host codex --stage explain`, native(claim('explain'))),
+      tc(total, 100),
+      // One script: other output first, then the submit whose reply claims plan, past the first 2,000 characters.
+      ...exec(`cat explain.md; ${cli} submit 7-1 explain --attempt a-explain --host codex`, native(`${'## What the diff does\n'.repeat(120)}${chained}`)),
+      tc(total, 10),
+      ...exec('cat intent.md', native('intent')),
+      tc(total, 200),
+      ...exec(`${cli} submit 7-1 plan --attempt a-plan --host codex`, native(JSON.stringify({ run: '7-1', submitted: 'plan', status: 'available', ready: [], running: [] }))),
+      tc(total, 1),
+    ]), 'rollout-t1.jsonl')
+    const s = summarize([rollout], 7, created, { id: '7-1', mode: 'headless' })!
+    expect(byStage(s)).toEqual({ explain: 100, plan: 211 })
+    expect(s.sessions).toEqual({ claude: 0, codex: 1 })
   })
 
   it('leaves a guardian out when no review ran', () => {
