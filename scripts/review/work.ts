@@ -29,6 +29,10 @@
  * to split a review's tokens by stage, so it comes before the spec.
  */
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { hasStructuredReview } from './check-review'
+import { renderReport } from './report'
 import { hostArg, sessionArg, usageError, type Args } from './args'
 import { checkpoint, describeBudget, type BudgetStatus, type Measure } from './budget'
 import { listEvidence, repoGit } from './evidence'
@@ -36,7 +40,7 @@ import { openRun } from './run-context'
 import { isStage, nextStages, pinnedStage, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
 import { buildSpec, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
-import { adoptStage, assertCoordinator, checkAdopt, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
+import { adoptStage, assertCoordinator, checkAdopt, checkStep, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
 import type { Host } from './settings'
 import { knownModel } from './verification'
 
@@ -337,6 +341,35 @@ function resend(db: Db, repo: number, run: Run, attempt: string, host: Host, ses
   return claimed(db, run, row.stage, row.attempt!, host, spec, { resent: true })
 }
 
+/**
+ * The report stage's submission renders the draft itself, so the stage needs
+ * no separate `report` and `check-review` calls (#91); `completeStage` then
+ * runs check-review on what it rendered. Returns why the stage can't be done
+ * yet, or undefined:
+ * - the render's problems, all of them, in one reply;
+ * - unproven claims the verifier must see first: the verification input, as
+ *   `report --verification-input` prints it, so that needs no call of its own.
+ *   It asks once: after `verification-input.json` is written (the protocol's
+ *   step 2), a host that can't run the verifier continues without it.
+ * Ownership and the attempt are checked first: a stale worker must not
+ * overwrite the live attempt's report. A run without report-prose.json (an
+ * older Markdown report) is left to completeStage.
+ */
+function renderForSubmit(db: Db, repo: number, run: Run, host: Host, session: string | undefined, attempt: string): string | undefined {
+  checkStep(db, run.key, 'done', 'report', { session, attempt })
+  if (!hasStructuredReview(db, run)) return undefined
+  try {
+    renderReport(db, repo, run.id)
+  } catch (error) {
+    return `the report did not render; fix report-prose.json or the findings and submit again:\n${(error as Error).message}`
+  }
+  const ws = join(run.root, run.workspace)
+  if (['verification.json', 'verification-input.json'].some((file) => existsSync(join(ws, file)))) return undefined
+  const batch = JSON.parse(renderReport(db, repo, run.id, { verificationInput: host })) as { model: string | null; candidates: unknown[] }
+  if (!batch.model || !batch.candidates.length) return undefined
+  return `${batch.candidates.length} unproven claim(s) need the independent verifier before the report is done. Follow the report skill's verification steps with this verification input, then submit again:\n${JSON.stringify(batch)}`
+}
+
 /** The coordinator's session. The budget checkpoint reads it from the environment. */
 function sessionOf(values: Args['values']): string | undefined {
   const session = sessionArg(values)
@@ -427,6 +460,10 @@ export function submit({ positionals, values }: Args): void {
     }
     if (!repeated) {
       try {
+        if (stage === 'report') {
+          const problem = renderForSubmit(db, repo, run, host ?? run.config?.host ?? 'claude', session, attempt)
+          if (problem) throw new Refused(problem)
+        }
         completeStage(db, run, root, stage, { model: model as string | undefined, session, attempt, inlineReason })
       } catch (error) {
         if (!(error instanceof Refused)) throw error

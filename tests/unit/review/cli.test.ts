@@ -2160,6 +2160,50 @@ esac`)
     }
   })
 
+  it('renders and checks the report in its submit, and asks once for the verifier with its input (#91)', () => {
+    const head = taskCommit(12)
+    const skipped = Object.fromEntries(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((stage) => [stage, 'test']))
+    const { id, workspace } = seed({ base: head, head, level: 'deep', skip: skipped })
+    intent(id)
+    const begun = run('stage', 'begin', id, 'report')
+    expect(begun.status, begun.stderr).toBe(0)
+    const attempt = /attempt ([0-9a-f-]{36})/.exec(begun.stdout)![1]
+    const saved = JSON.parse(addFinding(id, { ...finding, category: 'Should fix' }).stdout)
+    const submit = () => run('submit', id, 'report', '--attempt', attempt, '--no-claim')
+    const prose = (extra = '') => write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12) + extra,
+      details: { [saved.findingId]: { ...details, sourceModels: ['gpt-6-luna'] } },
+    }))
+    const states = () => JSON.parse(run('status', id, '--json').stdout).runs[0].stages.find((s: { stage: string }) => s.stage === 'report').state
+
+    // No report or check-review call first: submit renders, and a render problem refuses with the stage still running.
+    prose('\nSee <placeholder>.')
+    const broken = submit()
+    expect(broken.status).toBe(1)
+    expect(broken.stderr).toContain('the report did not render')
+    expect(broken.stderr).toContain(`report is still running as attempt ${attempt}`)
+    expect(states()).toBe('running')
+
+    // An unproven claim: submit returns the verifier's input, the batch report --verification-input prints.
+    prose()
+    const verify = submit()
+    expect(verify.status).toBe(1)
+    expect(verify.stderr).toContain('1 unproven claim(s) need the independent verifier')
+    const input = JSON.parse(verify.stderr.split('\n').find((line) => line.startsWith('{"model"'))!)
+    expect(input).toEqual(JSON.parse(run('report', id, '--verification-input', '--host', 'claude').stdout))
+    expect(input.candidates.map((c: { findingId: string }) => c.findingId)).toEqual([saved.findingId])
+    expect(states()).toBe('running')
+
+    // Once the protocol has written the batch, a host that can't run the verifier goes on without it.
+    write(id, 'verification-input.json', JSON.stringify(input.candidates))
+    const done = submit()
+    expect(done.status, done.stderr).toBe(0)
+    expect(JSON.parse(done.stdout)).toMatchObject({ submitted: 'report' })
+    expect(states()).toBe('done')
+    expect(readFileSync(join(repo, workspace, 'report.md'), 'utf8')).toContain('Independent verification: not run')
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toMatchObject({ checked: 0, notRun: 'no verifier result was recorded' })
+  })
+
   it('verifies one batch against pinned code and retains disputes outside the verdict', () => {
     const head = taskCommit(12)
     const { id } = seed({ base: head, head, level: 'deep' })
