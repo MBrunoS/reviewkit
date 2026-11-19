@@ -29,17 +29,18 @@
  * to split a review's tokens by stage, so it comes before the spec.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hasStructuredReview } from './check-review'
-import { renderReport } from './report'
+import { needsDeep, renderReport } from './report'
+import { copiedTextProblem } from './check-report'
 import { hostArg, sessionArg, usageError, type Args } from './args'
 import { checkpoint, describeBudget, type BudgetStatus, type Measure } from './budget'
-import { listEvidence, repoGit } from './evidence'
+import { evidenceOf, listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
 import { isStage, nextStages, pinnedStage, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
-import { buildSpec, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
+import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
 import { adoptStage, assertCoordinator, checkAdopt, checkStep, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
 import type { Host } from './settings'
 import { knownModel } from './verification'
@@ -361,13 +362,35 @@ function renderForSubmit(db: Db, repo: number, run: Run, host: Host, session: st
   try {
     renderReport(db, repo, run.id)
   } catch (error) {
-    return `the report did not render; fix report-prose.json or the findings and submit again:\n${(error as Error).message}`
+    const copied = copiedProblems(db, run)
+    return `the report did not render; fix report-prose.json or the findings and submit again:\n${(error as Error).message}${copied.length
+      ? `\nThe report copies these as written, so they can cause it: ${copied.join('; ')}. Edit a Needs Deep line in its file. An unchecked item can't be edited: resolve it only if you did the work, otherwise fail the report and name the item`
+      : ''}`
   }
   const ws = join(run.root, run.workspace)
   if (['verification.json', 'verification-input.json'].some((file) => existsSync(join(ws, file)))) return undefined
   const batch = JSON.parse(renderReport(db, repo, run.id, { verificationInput: host })) as { model: string | null; candidates: unknown[] }
   if (!batch.model || !batch.candidates.length) return undefined
   return `${batch.candidates.length} unproven claim(s) need the independent verifier before the report is done. Follow the report skill's verification steps with this verification input, then submit again:\n${JSON.stringify(batch)}`
+}
+
+/**
+ * The text the renderer copies from earlier stages that the report check
+ * would refuse: open unchecked items and `## Needs Deep` lines, named by where
+ * they are, since report-prose.json and the findings don't hold them.
+ */
+function copiedProblems(db: Db, run: Run): string[] {
+  const ws = join(run.root, run.workspace)
+  const unchecked = evidenceOf(db, run.key).flatMap(({ evidenceId, stage, record }) => {
+    const problem = record.kind === 'unchecked' && !record.resolved ? copiedTextProblem(record.what) : undefined
+    return problem ? [`unchecked ${evidenceId} (${stage}) ${problem}`] : []
+  })
+  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync(join(ws, file)) ? []
+    : needsDeep(readFileSync(join(ws, file), 'utf8')).flatMap((line) => {
+      const problem = copiedTextProblem(line)
+      return problem ? [`${file}'s "## Needs Deep" line "${line}" ${problem}`] : []
+    }))
+  return [...unchecked, ...deep]
 }
 
 /** The coordinator's session. The budget checkpoint reads it from the environment. */

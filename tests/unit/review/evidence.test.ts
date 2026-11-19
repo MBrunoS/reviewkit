@@ -304,4 +304,14 @@ describe('the evidence ledger', () => {
     expect(() => parseEvidence({ kind: 'unchecked', stage: 'audit', what: 'x', reason: 'tired' })).toThrow(/reason/)
     expect(() => parseEvidence({ ...source, stage: 'plan', excerpt: 'trust me' })).toThrow(/unknown source evidence field: excerpt/)
   })
+
+  it('refuses unchecked work the report could not copy: a plan case ID or a file the trim deletes', () => {
+    const unchecked = (what: string) => parseEvidence({ kind: 'unchecked', stage: 'plan', what, reason: 'limit' })
+    // Codex Standard #6 (#91): plan wrote "for P01–P03", and the report stage had no way to change it.
+    expect(() => unchecked('Trace retry handling for P01–P03')).toThrow(/plan case ID "P01"/)
+    expect(() => unchecked('Cases in plan.md need the worker')).toThrow(/plan\.md, which the trim deletes/)
+    expect(unchecked('Trace retry handling for the Checks API outage cases')).toMatchObject({ what: 'Trace retry handling for the Checks API outage cases' })
+    // A code span is the report check's own exception.
+    expect(unchecked('Read `P1` in the config')).toMatchObject({ kind: 'unchecked' })
+  })
 })

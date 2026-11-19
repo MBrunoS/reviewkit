@@ -8925,6 +8925,7 @@ var check_report_exports = {};
 __export(check_report_exports, {
   GITHUB_ORIGIN: () => GITHUB_ORIGIN,
   REMOVED_VERDICTS: () => REMOVED_VERDICTS,
+  copiedTextProblem: () => copiedTextProblem,
   gapLinks: () => gapLinks,
   isGap: () => isGap,
   isTrivialReport: () => isTrivialReport,
@@ -8937,6 +8938,13 @@ __export(check_report_exports, {
 });
 import { existsSync as existsSync5, readFileSync as readFileSync7 } from "node:fs";
 import { join as join5 } from "node:path";
+function copiedTextProblem(text2) {
+  const id = PLAN_ID.exec(text2.replace(/`[^`]*`/g, ""));
+  if (id) return `names plan case ID "${id[0]}", which means nothing in the report once plan.md is gone: describe the case instead`;
+  const file = text2.match(DELETED_FILES);
+  if (file) return `names ${file[0]}, which the trim deletes: say what it holds instead`;
+  return void 0;
+}
 function pullRequestFromIntent(intent) {
   const [rawHeading, urlLine] = intent.split(/\r?\n/, 2);
   const heading = rawHeading.replace(/^(# PR #\d+: )<(untrusted_pr_title_[a-f0-9-]{36})>(.*)<\/\2>$/, "$1$3");
@@ -13145,7 +13153,10 @@ function parseEvidence(input) {
         throw new Error(`reason must be one of ${UNCHECKED_REASONS.join(", ")}`);
       }
       if (rest.required !== void 0 && typeof rest.required !== "boolean") throw new Error("required must be a boolean");
-      return { kind, stage, what: text(rest.what, "what"), reason: rest.reason, required: rest.required === true };
+      const what = text(rest.what, "what");
+      const problem = copiedTextProblem(what);
+      if (problem) throw new Error(`what ${problem}; the report copies it as written`);
+      return { kind, stage, what, reason: rest.reason, required: rest.required === true };
     }
     default:
       throw new Error("kind must be source, command, revert-check or unchecked");
@@ -13397,6 +13408,7 @@ var init_evidence = __esm({
   "scripts/review/evidence.ts"() {
     "use strict";
     init_args();
+    init_check_report();
     init_json();
     init_config();
     init_paths();
@@ -14804,7 +14816,7 @@ function standardSearchRule(file) {
 }
 function standardScope(stage) {
   const file = NEEDS_DEEP_FILES[stage];
-  if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. With nothing to add, leave the section out.`;
+  if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. The report copies that line as written: describe the risk, without plan case IDs or workspace file names. With nothing to add, leave the section out.`;
   if (stage === "report") return 'Standard scope: consolidate what the stages found; do not investigate new risks. The renderer reads "## Needs Deep" from plan.md, explain.md and audit.md for its "Deep suggested" line.';
   return null;
 }
@@ -14885,7 +14897,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...standard && standardScope(stage) ? [standardScope(stage)] : [],
       ...standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage])] : [],
       ...standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check-report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : [],
-      `Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
+      `Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
       ...blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...run2.mode === "headless" && stage !== "finish" ? ["Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check."] : [],
@@ -15131,6 +15143,20 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
   if (stage === "explain" && !hasParaphrase(readFileSync17(join16(ws, file), "utf8"))) {
     throw new Refused(`explain.md has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`);
   }
+  const deepFile = NEEDS_DEEP_FILES[stage];
+  const deepText = deepFile ? (() => {
+    try {
+      return readFileSync17(join16(ws, deepFile), "utf8");
+    } catch {
+      return "";
+    }
+  })() : "";
+  if (deepText) {
+    for (const line of needsDeep(deepText)) {
+      const problem = copiedTextProblem(line);
+      if (problem) throw new Refused(`${deepFile}'s "## Needs Deep" line "${line}" ${problem}; the report copies it as written. Fix the line, then mark the stage done`);
+    }
+  }
   const files = [...file && stage !== "report" ? [file] : [], ...stage === "finish" ? Object.values(OUTPUT).filter((f) => f !== "report.md") : []];
   let hashes;
   try {
@@ -15298,6 +15324,7 @@ var init_stage = __esm({
     init_lifecycle();
     init_run_context();
     init_report();
+    init_check_report();
     init_runs();
     init_state();
     init_verification();
@@ -15318,7 +15345,7 @@ __export(work_exports, {
   submit: () => submit
 });
 import { randomUUID as randomUUID6 } from "node:crypto";
-import { existsSync as existsSync16 } from "node:fs";
+import { existsSync as existsSync16, readFileSync as readFileSync18 } from "node:fs";
 import { join as join17 } from "node:path";
 function standing(run2, stages) {
   const next2 = nextStages(run2.state, stages);
@@ -15503,8 +15530,10 @@ function renderForSubmit(db, repo, run2, host, session, attempt) {
   try {
     renderReport(db, repo, run2.id);
   } catch (error) {
+    const copied = copiedProblems(db, run2);
     return `the report did not render; fix report-prose.json or the findings and submit again:
-${error.message}`;
+${error.message}${copied.length ? `
+The report copies these as written, so they can cause it: ${copied.join("; ")}. Edit a Needs Deep line in its file. An unchecked item can't be edited: resolve it only if you did the work, otherwise fail the report and name the item` : ""}`;
   }
   const ws = join17(run2.root, run2.workspace);
   if (["verification.json", "verification-input.json"].some((file) => existsSync16(join17(ws, file)))) return void 0;
@@ -15512,6 +15541,18 @@ ${error.message}`;
   if (!batch.model || !batch.candidates.length) return void 0;
   return `${batch.candidates.length} unproven claim(s) need the independent verifier before the report is done. Follow the report skill's verification steps with this verification input, then submit again:
 ${JSON.stringify(batch)}`;
+}
+function copiedProblems(db, run2) {
+  const ws = join17(run2.root, run2.workspace);
+  const unchecked = evidenceOf(db, run2.key).flatMap(({ evidenceId, stage, record }) => {
+    const problem = record.kind === "unchecked" && !record.resolved ? copiedTextProblem(record.what) : void 0;
+    return problem ? [`unchecked ${evidenceId} (${stage}) ${problem}`] : [];
+  });
+  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync16(join17(ws, file)) ? [] : needsDeep(readFileSync18(join17(ws, file), "utf8")).flatMap((line) => {
+    const problem = copiedTextProblem(line);
+    return problem ? [`${file}'s "## Needs Deep" line "${line}" ${problem}`] : [];
+  }));
+  return [...unchecked, ...deep];
 }
 function sessionOf(values2) {
   const session = sessionArg(values2);
@@ -15647,6 +15688,7 @@ var init_work = __esm({
     "use strict";
     init_check_review();
     init_report();
+    init_check_report();
     init_args();
     init_budget();
     init_evidence();
@@ -16467,7 +16509,7 @@ __export(revert_check_exports, {
   main: () => main16
 });
 import { execFileSync as execFileSync10, spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync17, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync18, readlinkSync as readlinkSync2, realpathSync as realpathSync6, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "node:fs";
+import { existsSync as existsSync17, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync19, readlinkSync as readlinkSync2, realpathSync as realpathSync6, rmSync as rmSync5, writeFileSync as writeFileSync6 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join19 } from "node:path";
 function main16({ positionals, values: values2 }) {
@@ -16504,7 +16546,7 @@ function main16({ positionals, values: values2 }) {
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync18(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync19(metaPath, "utf8")));
   } else {
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
@@ -16606,7 +16648,7 @@ Not applicable: ${why}.
     }
     const envFile = join19(root, ".env");
     if (existsSync17(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync18(envFile, "utf8"))?.[1];
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync19(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
@@ -16684,7 +16726,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let results;
     if (existsSync17(inv.report)) {
       try {
-        results = parseReport(inv.format, readFileSync18(inv.report, "utf8"), {
+        results = parseReport(inv.format, readFileSync19(inv.report, "utf8"), {
           roots: [.../* @__PURE__ */ new Set([wt, realpathSync6(wt)])],
           cwd: inv.cwd,
           files: g.files,
@@ -16878,7 +16920,7 @@ __export(purge_exports, {
   main: () => main17
 });
 import { execFileSync as execFileSync11, spawnSync as spawnSync5 } from "node:child_process";
-import { existsSync as existsSync18, readdirSync as readdirSync3, readFileSync as readFileSync19, realpathSync as realpathSync7, rmSync as rmSync6 } from "node:fs";
+import { existsSync as existsSync18, readdirSync as readdirSync3, readFileSync as readFileSync20, realpathSync as realpathSync7, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join20 } from "node:path";
 function main17({ values: values2 }) {
@@ -16911,7 +16953,7 @@ function main17({ values: values2 }) {
   const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
   const unfiled = folders.filter(({ ws, f }) => existsSync18(join20(ws, f, "issues"))).flatMap(({ ws, f }) => {
     const dir = join20(ws, f, "issues");
-    const drafts = Object.fromEntries(readdirSync3(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync19(join20(dir, n), "utf8")]));
+    const drafts = Object.fromEntries(readdirSync3(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync20(join20(dir, n), "utf8")]));
     return unfiledDrafts(drafts).map((n) => `${f}/issues/${n}`);
   });
   const plan = [
@@ -16979,7 +17021,7 @@ __export(check_config_exports, {
   validateShape: () => validateShape
 });
 import { execFileSync as execFileSync12 } from "node:child_process";
-import { existsSync as existsSync19, readFileSync as readFileSync20 } from "node:fs";
+import { existsSync as existsSync19, readFileSync as readFileSync21 } from "node:fs";
 import { join as join21 } from "node:path";
 function validateShape(raw) {
   const errors = [];
@@ -17107,7 +17149,7 @@ function main18({ positionals, values: values2 }) {
   let raw = null;
   if (report.configFile) {
     try {
-      raw = JSON.parse(readFileSync20(file, "utf8"));
+      raw = JSON.parse(readFileSync21(file, "utf8"));
       report.errors = validateShape(raw);
     } catch (e) {
       report.errors = [`not valid JSON: ${e.message}`];
@@ -17120,8 +17162,8 @@ function main18({ positionals, values: values2 }) {
   }
   const notes = typeof values2.notes === "string" ? values2.notes : join21(root, PROJECT_NOTES_PATH);
   const org = join21(root, ORG_RULES_PATH);
-  const projectNotes = existsSync19(notes) ? readFileSync20(notes, "utf8") : "";
-  const orgRules = existsSync19(org) ? readFileSync20(org, "utf8") : "";
+  const projectNotes = existsSync19(notes) ? readFileSync21(notes, "utf8") : "";
+  const orgRules = existsSync19(org) ? readFileSync21(org, "utf8") : "";
   if (!report.errors.length) {
     const titles = raw?.signals?.map(({ title }) => title) ?? [];
     report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) => `${error.startsWith("org:") ? org : notes}: ${error}`));

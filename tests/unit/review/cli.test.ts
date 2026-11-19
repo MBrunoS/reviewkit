@@ -2204,6 +2204,33 @@ esac`)
     expect(JSON.parse(artifact(id, 'review.json')).verification).toMatchObject({ checked: 0, notRun: 'no verifier result was recorded' })
   })
 
+  it('keeps plan case IDs out of the text the report copies, and names that text when a render fails on it (#91)', () => {
+    const head = taskCommit(12)
+    const skipped = Object.fromEntries(['explain', 'audit', 'execute', 'nearby', 'handoff'].map((stage) => [stage, 'test']))
+    const { id } = seed({ base: head, head, skip: skipped })
+    intent(id)
+    step('stage', 'begin', id, 'plan')
+    const plan = (line: string) => write(id, 'plan.md', `| ID | Risk |\n|---|---|\n| P3 | H |\n\n## Needs Deep\n\n- ${line}\n`)
+    // Codex Standard #6: the report stage can't edit another stage's line, so plan hears about it while it still can.
+    plan('Retry timing behind P3')
+    const refused = run('stage', 'done', id, 'plan')
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toContain('plan.md\'s "## Needs Deep" line "Retry timing behind P3" names plan case ID "P3"')
+    plan('Retry timing behind the Checks outage cases')
+    step('stage', 'done', id, 'plan')
+
+    // A run whose plan wrote the ID before this check: the refusal says where it is, not only that it is there.
+    plan('Retry timing behind P3')
+    const begun = run('stage', 'begin', id, 'report')
+    const attempt = /attempt ([0-9a-f-]{36})/.exec(begun.stdout)![1]
+    const saved = JSON.parse(addFinding(id, { ...finding, category: 'Test improvement' }).stdout)
+    write(id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: details } }))
+    const broken = run('submit', id, 'report', '--attempt', attempt, '--no-claim')
+    expect(broken.status).toBe(1)
+    expect(broken.stderr).toContain('uses plan case IDs like "P3"')
+    expect(broken.stderr).toContain('The report copies these as written, so they can cause it: plan.md\'s "## Needs Deep" line "Retry timing behind P3"')
+  })
+
   it('verifies one batch against pinned code and retains disputes outside the verdict', () => {
     const head = taskCommit(12)
     const { id } = seed({ base: head, head, level: 'deep' })

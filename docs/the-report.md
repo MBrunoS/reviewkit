@@ -88,7 +88,7 @@ The renderer applies the same checks as `reviewkit check-report <run>`. Fix the 
 - the verdict line, "What this PR does" or "How it's built" is missing, or template placeholders are left;
 - a code location isn't a GitHub link pinned to a commit, with the matching `path:line` as its label;
 - a Blocker or Should fix is missing one of its four fields;
-- the report points at a file the review deletes, or at a plan case ID;
+- the report points at a file the review deletes, or at a plan case ID. The report copies unchecked work and `## Needs Deep` lines from earlier stages as written, so those are checked where they're written: `evidence add` refuses such an unchecked item, and a stage can't be marked done with such a Needs Deep line. If an older run still has one, the refusal names it;
 - the removed-behaviour count disagrees with what the explainer found, or there are gaps but no Blocker or Should fix;
 - with `--final`, the hand-off is still pending.
 

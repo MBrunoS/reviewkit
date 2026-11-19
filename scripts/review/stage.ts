@@ -19,13 +19,14 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { spec } from './stage-spec'
+import { NEEDS_DEEP_FILES, spec } from './stage-spec'
 import { checkpoint, describeBudget } from './budget'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
-import { renderRecord, requireHumanConfirmation } from './report'
+import { needsDeep, renderRecord, requireHumanConfirmation } from './report'
+import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStage, type RunState, type Stage, type StageAction } from './runs'
 import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
@@ -125,6 +126,16 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   }
   if (stage === 'explain' && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
     throw new Refused(`explain.md has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`)
+  }
+  // The report's "Deep suggested" line copies these as written, and the report stage can't edit another stage's output.
+  const deepFile = NEEDS_DEEP_FILES[stage]
+  // An unreadable output is refused by the hashing below, with its own message.
+  const deepText = deepFile ? (() => { try { return readFileSync(join(ws, deepFile), 'utf8') } catch { return '' } })() : ''
+  if (deepText) {
+    for (const line of needsDeep(deepText)) {
+      const problem = copiedTextProblem(line)
+      if (problem) throw new Refused(`${deepFile}'s "## Needs Deep" line "${line}" ${problem}; the report copies it as written. Fix the line, then mark the stage done`)
+    }
   }
   // Hash the outputs before the done step, and record them inside it: a file that can't be read refuses the step instead of following it.
   const files = [...(file && stage !== 'report' ? [file] : []), ...(stage === 'finish' ? Object.values(OUTPUT).filter((f) => f !== 'report.md') : [])]
