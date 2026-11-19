@@ -41,6 +41,14 @@ function optionsOf(values: Args['values']): Options {
 }
 
 /**
+ * Headless Claude's effort per level, passed as `--effort`, which overrides the
+ * user's `effortLevel` for the session. Standard runs at medium, like Codex's
+ * Standard subagents: at the user's high, 16.5k of a measured Standard run's
+ * 39k output tokens were thinking (#86). Other levels keep the user's setting.
+ */
+export const HEADLESS_CLAUDE_EFFORT: Partial<Record<string, 'low' | 'medium' | 'high'>> = { standard: 'medium' }
+
+/**
  * The agent's command line, environment and working directory for a headless
  * run: everything `launchAgent` needs but the process. Separate so the launch
  * can be tested without starting an agent.
@@ -75,6 +83,7 @@ export function agentLaunch(run: Run, host: Host, database: string): { args: str
   const args = host === 'claude' ? [
     '--print', '--permission-mode', 'dontAsk', '--strict-mcp-config', '--setting-sources', 'user',
     '--plugin-dir', root,
+    ...(HEADLESS_CLAUDE_EFFORT[run.level] ? ['--effort', HEADLESS_CLAUDE_EFFORT[run.level]!] : []),
     '--tools', 'Bash,Read,Glob,Grep,Write,Edit,Agent',
     '--settings', JSON.stringify({ permissions: { allow } }),
     '--', prompt,

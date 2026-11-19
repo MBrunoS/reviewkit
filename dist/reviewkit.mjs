@@ -14711,6 +14711,7 @@ var init_run_start = __esm({
 // scripts/review/headless.ts
 var headless_exports = {};
 __export(headless_exports, {
+  HEADLESS_CLAUDE_EFFORT: () => HEADLESS_CLAUDE_EFFORT,
   agentLaunch: () => agentLaunch,
   main: () => main13,
   watch: () => watch
@@ -14779,6 +14780,7 @@ function agentLaunch(run2, host, database) {
     "user",
     "--plugin-dir",
     root,
+    ...HEADLESS_CLAUDE_EFFORT[run2.level] ? ["--effort", HEADLESS_CLAUDE_EFFORT[run2.level]] : [],
     "--tools",
     "Bash,Read,Glob,Grep,Write,Edit,Agent",
     "--settings",
@@ -14988,7 +14990,7 @@ async function watch({ positionals, values: values2 }) {
     }
   });
 }
-var isHead;
+var isHead, HEADLESS_CLAUDE_EFFORT;
 var init_headless = __esm({
   "scripts/review/headless.ts"() {
     "use strict";
@@ -15002,6 +15004,7 @@ var init_headless = __esm({
     init_repo();
     init_state();
     isHead = (head) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head);
+    HEADLESS_CLAUDE_EFFORT = { standard: "medium" };
   }
 });
 

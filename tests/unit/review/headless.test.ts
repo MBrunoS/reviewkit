@@ -31,3 +31,16 @@ it('leaves the Codex launch alone', () => {
   expect(args.slice(0, 3)).toEqual(['-a', 'never', 'exec'])
   expect(env).not.toHaveProperty('CLAUDE_CODE_DISABLE_ADVISOR_TOOL')
 })
+
+it('runs headless Claude at medium effort for Standard and keeps the user\'s effort otherwise (#86)', () => {
+  const effort = (level: string) => {
+    const { args } = agentLaunch({ ...run(), level }, 'claude', join(dir, 'state.db'))
+    return args.includes('--effort') ? args[args.indexOf('--effort') + 1] : undefined
+  }
+  expect(effort('standard')).toBe('medium')
+  for (const level of ['lite', 'deep', 'ultra']) expect(effort(level), level).toBeUndefined()
+  // The prompt stays last, after `--`.
+  const { args } = agentLaunch(run(), 'claude', join(dir, 'state.db'))
+  expect(args.at(-2)).toBe('--')
+  expect(agentLaunch(run(), 'codex', join(dir, 'state.db')).args).not.toContain('--effort')
+})

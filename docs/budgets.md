@@ -59,6 +59,8 @@ When the budget is spent and optional work remains:
 
 `reviewkit budget <run>` shows the status. `--finish` also works before the budget is spent, when the reviewer wants to stop optional work early.
 
+A headless Claude review at Standard runs at `--effort medium`, which overrides your `effortLevel` for that session only. Other levels keep your setting. A headless Claude review also runs without the advisor tool, whatever your `advisorModel` says.
+
 ## What the report says
 
 The header gains up to three lines: **Review budget** (used against budget, and what happened), **Incomplete** (required work that couldn't be done) and **Not checked** (everything left unchecked, with the stage and why). `review.json` v0.4 carries the same in `coverage`, and `coverage.complete` is false when required work went unchecked. A headless run with incomplete required work prints that next to its result and returns `"complete": false` in `--json` output.
