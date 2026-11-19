@@ -23,7 +23,7 @@
     },
     {
       "if": { "properties": { "specVersion": { "const": "0.5" } } },
-      "then": { "required": ["level", "coverage"], "properties": { "coverage": { "required": ["skipped"] } } }
+      "then": { "required": ["level", "coverage"], "properties": { "coverage": { "type": "object", "required": ["skipped"] } } }
     },
     {
       "if": {

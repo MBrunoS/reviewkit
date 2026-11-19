@@ -102,7 +102,7 @@ export function guardFinish(run: Run, action: StageAction): void {
  * current attempt. Records the output's hash. Throws `Refused` and changes
  * nothing when a check fails, so the stage stays running and can be fixed.
  */
-export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt }: { model?: string; session?: string; attempt?: string } = {}): Run {
+export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt, inlineReason }: { model?: string; session?: string; attempt?: string; inlineReason?: string } = {}): Run {
   // Owner, state and attempt first: a stale worker must hear that, not to write the output the live attempt owns.
   checkStep(db, run.key, 'done', stage, { session, attempt })
   const ws = join(run.root, run.workspace)
@@ -123,6 +123,7 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   }
   return stageStep(db, run.key, 'done', stage, undefined, {
     model,
+    inlineReason,
     session,
     attempt,
     beforeDone(current) {
@@ -238,8 +239,8 @@ export function status({ positionals, values }: Args): void {
       workspace: workspaceFrom(run, root),
       createdAt: run.createdAt,
       next,
-      stages: stages.map(({ stage, state, reason, model, endedAt }) => ({
-        stage, state, ...(reason ? { reason } : {}), ...(model ? { model } : {}),
+      stages: stages.map(({ stage, state, reason, model, endedAt, inlineReason }) => ({
+        stage, state, ...(reason ? { reason } : {}), ...(model ? { model } : {}), ...(inlineReason ? { inlineReason } : {}),
         ...(state === 'failed' && endedAt ? { endedAt } : {}),
       })),
     }
@@ -257,7 +258,7 @@ export function status({ positionals, values }: Args): void {
       : r.waitingFor ? ` · waiting for ${r.waitingFor}`
       : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
     console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
-    console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)
+    console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)
   }
 }
 

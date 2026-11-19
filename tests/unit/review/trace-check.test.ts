@@ -6,9 +6,14 @@ import {
   shellPayload,
   blindPlan,
   checkTrace,
+  INLINE_REASON_FLAG,
+  inlineReasons,
   noPolling,
+  printed,
   readTrace,
   shellCommands,
+  specModes,
+  specOf,
   subagentPlan,
   subagentStages,
   workerLifecycle,
@@ -57,11 +62,26 @@ describe.each(HOSTS)('%s logs', (host) => {
     expect(checkTrace(fixture(host, 'pass'))).toEqual([])
   })
 
+  it('keep every rule in a review whose specs said inline, read from what work and submit printed', () => {
+    // Explain is claimed first and describes the diff before anything reads the intent; plan reads it after.
+    const inline = fixture(host, 'inline-pass')
+    expect(specModes(inline)).toEqual({ explain: 'inline', nearby: 'inline' })
+    expect(subagentPlan(inline)).toEqual([])
+    expect(checkTrace(inline)).toEqual([])
+  })
+
+  it('read the spec of a stage claimed by work, or by submit as its next claim', () => {
+    expect(subagentPlan(fixture(host, 'subagent-claimed-inline'))).toEqual(['explain', 'nearby'])
+  })
+
   it.each<[string, Rule, RegExp]>([
     ['blind-plan', 'blind-plan', /read (\.review\/pr-7\/runs\/1\/tests\.diff|tests\/tasks\/retry\.test\.ts) before plan\.md was written/],
     ['blind-paraphrase', 'blind-paraphrase', /the explainer read \.review\/pr-7\/runs\/1\/intent\.md before writing "What the diff does" to explain\.md/],
     ['subagent-peek', 'subagents', /the coordinator read \.review\/pr-7\/runs\/1\/explain\.md before the explain subagent finished/],
     ['subagent-inline', 'subagents', /explain's spec said subagent, but no subagent ran it|the coordinator did explain's work itself/],
+    ['subagent-claimed-inline', 'subagents', /^(explain|nearby)'s spec said subagent, but no subagent ran it$|^the coordinator did (explain|nearby)'s work itself$/],
+    ['inline-reason', 'subagents', /^(explain|nearby)'s spec said subagent, but it ran inline; the coordinator said why: "this host session has no agent tool"$/],
+    ['inline-paraphrase', 'blind-paraphrase', /^explain ran inline, and the coordinator read \.review\/pr-7\/runs\/1\/intent\.md before writing "What the diff does" to explain\.md$/],
     ['polling', 'no-polling', host === 'claude' ? /^sleep in the coordinator/ : /the same call 3 times in a row/],
     ['worker-lifecycle', 'worker-lifecycle', /a subagent ran stage done explain/],
   ])('catch a broken rule: %s', (name, rule, detail) => {
@@ -108,8 +128,23 @@ describe('rules', () => {
     expect(blindParaphrase(trace([spec, skill, shell('b2', "cat > .review/pr-7/runs/1/explain.md <<'EOF'\n## What the diff does\nSaves a task.\nEOF"), intent('e')]))).toEqual([])
     expect(blindParaphrase(trace([spec, skill, shell('b2', "cat > .review/pr-7/runs/1/explain.md <<'EOF'\n## What the diff does\nEOF"), intent('c'), paraphrase]))).toMatchObject([{ rule: 'blind-paraphrase', ts: 'c' }])
     expect(blindParaphrase(trace([spec, skill, shell('b2', "printf '%s\\n' '## What the diff does' 'Saves a task.' > .review/pr-7/runs/1/explain.md"), intent('e')]))).toEqual([])
-    // Inline, the plan already read the intent in this session: nothing to check.
-    expect(blindParaphrase(trace([call({ ts: 'a', command: 'reviewkit stage spec 7-1 explain', result: '{"mode": "inline"}' }), call({ ts: 'b', reads: ['.review/pr-7/runs/1/intent.md'] })]))).toEqual([])
+  })
+
+  it('blind paraphrase inline: the coordinator reads the intent only after writing what the diff does', () => {
+    const spec = call({ ts: 'a', command: 'reviewkit work 7-1 --host codex', result: '{"run":"7-1","began":"explain","status":"claimed","spec":{"mode":"headless","execution":{"mode":"inline","model":"inherit","reason":"headless Codex"}}}' })
+    const intent = (ts: string, over: Partial<ToolCall> = {}) => call({ ts, name: 'Read', reads: ['.review/pr-7/runs/1/intent.md'], ...over })
+    const paraphrase = call({ ts: 'c', name: 'Write', input: '{"content":"## What the diff does\\nSaving a task retries once on a timeout."}', writes: ['.review/pr-7/runs/1/explain.md'] })
+    expect(blindParaphrase(trace([spec, paraphrase, intent('d')]))).toEqual([])
+    expect(blindParaphrase(trace([spec, intent('b'), paraphrase]))).toMatchObject([{ rule: 'blind-paraphrase', ts: 'b' }])
+    // Whatever stage the coordinator was on: plan reading the intent before explain wrote it counts too.
+    const plan = call({ ts: 'b', command: "sed -n '1,400p' /repo/.review/pr-7/runs/1/intent.md", reads: ['.review/pr-7/runs/1/intent.md'] })
+    expect(blindParaphrase(trace([spec, plan]))).toHaveLength(1)
+    // A subagent of another stage isn't the coordinator; reviewkit writing the file isn't a read.
+    expect(blindParaphrase(trace([spec, intent('b', { worker: true, log: 'w' }), call({ ts: 'b2', command: 'reviewkit run start 7' }), paraphrase]))).toEqual([])
+    // A skipped explain writes nothing to check.
+    expect(blindParaphrase(trace([spec, call({ ts: 'b', command: 'reviewkit stage skip 7-1 explain --reason trivial' }), intent('c')]))).toEqual([])
+    // A spec that said subagent is checked in the subagent's log instead.
+    expect(blindParaphrase(trace([call({ ts: 'a', command: 'reviewkit stage spec 7-1 explain', result: '{"execution":{"mode":"subagent"}}' }), intent('b')]))).toEqual([])
   })
 
   it('blind plan: counts plan done as written when the write was not seen, and judges tests by the config', () => {
@@ -118,6 +153,20 @@ describe('rules', () => {
     expect(blindPlan(trace([call({ ts: 'a', reads: ['src/a.test.ts'] }), done]))).toHaveLength(1)
     expect(blindPlan(trace([call({ ts: 'a', reads: ['/home/test/notes.md', 'src/app.ts'] })]))).toEqual([])
     expect(blindPlan(trace([call({ ts: 'a', reads: ['qa/flow.ts'] })]), (p) => p.startsWith('qa/'))).toHaveLength(1)
+  })
+
+  it('subagents: a stage run inline with a stated reason is reported once, with the reason', () => {
+    const claimed = call({ ts: 'a', command: '"$cli" work 7-1 --host codex', result: '{"run":"7-1","began":"explain","status":"claimed","spec":{"execution":{"mode":"subagent"}}}' })
+    const skill = call({ ts: 'b', reads: ['/opt/reviewkit/skills/review-explain/SKILL.md'] })
+    const submit = (extra: string) => call({ ts: 'c', command: `"$cli" submit 7-1 explain --attempt a --host codex ${extra}` })
+    expect(subagentStages(trace([claimed, skill, submit(`${INLINE_REASON_FLAG} "no agent tool in this session"`)])))
+      .toEqual([expect.objectContaining({ ts: 'a', detail: `explain's spec said subagent, but it ran inline; the coordinator said why: "no agent tool in this session"` })])
+    expect(inlineReasons(trace([submit(`${INLINE_REASON_FLAG}='no agents'`)]))).toEqual(new Map([['explain', 'no agents']]))
+    expect(inlineReasons(trace([call({ command: `reviewkit stage done 7-1 nearby ${INLINE_REASON_FLAG} "no agents"` })]))).toEqual(new Map([['nearby', 'no agents']]))
+    // Without a reason, each call the coordinator made for the stage is reported.
+    expect(subagentStages(trace([claimed, skill, submit('')])).map((v) => v.detail)).toEqual(["explain's spec said subagent, but no subagent ran it", "the coordinator did explain's work itself"])
+    // A reason for another stage, or from a subagent, says nothing about this one.
+    expect(inlineReasons(trace([call({ worker: true, log: 'w', command: `"$cli" submit 7-1 explain --attempt a ${INLINE_REASON_FLAG} x` })]))).toEqual(new Map())
   })
 
   it('subagents: nothing is expected when the spec said inline', () => {
@@ -182,6 +231,25 @@ describe('rules for work and submit', () => {
   })
 })
 
+describe('stage specs', () => {
+  it('reads the mode from a spec as JSON, as text, or inside a work or submit reply', () => {
+    expect(specOf(call({ command: 'reviewkit stage spec 7-1 nearby --host claude', result: 'nearby: subagent (claude-sonnet-4-5)\n/opt/reviewkit/skills/review-nearby/SKILL.md' }))).toEqual({ stage: 'nearby', mode: 'subagent' })
+    // The run's mode comes first in the spec; the execution mode is the one read.
+    expect(specOf(call({ command: 'reviewkit work 7-1 --host codex', result: 'Output:\n{"run":"7-1","began":"explain","spec":{"mode":"headless","execution":{"model":"inherit","mode":"inline"}}}' }))).toEqual({ stage: 'explain', mode: 'inline' })
+    expect(specOf(call({ command: 'reviewkit submit 7-1 plan --attempt a --host claude', result: '{"run":"7-1","submitted":"plan","began":"nearby","spec":{"execution":{"mode":"subagent"}}}' }))).toEqual({ stage: 'nearby', mode: 'subagent' })
+    expect(specOf(call({ worker: true, log: 'w', command: 'reviewkit stage spec 7-1 explain', result: '{"execution":{"mode":"subagent"}}' }))).toBeUndefined()
+  })
+
+  it("opens Codex's older JSON envelope around a shell's output, even when the log cut it short", () => {
+    const reply = '{"run":"7-1","began":"explain","spec":{"execution":{"mode":"subagent"}}}'
+    const envelope = JSON.stringify({ output: `warning\n${reply}`, metadata: { exit_code: 0 } })
+    expect(printed(envelope)).toBe(`warning\n${reply}`)
+    expect(printed(envelope.slice(0, 60))).toBe('warning\n{"run":"7-1","began":"explain",')
+    expect(printed('{"run":"7-1"}')).toBe('{"run":"7-1"}')
+    expect(specOf(call({ command: 'reviewkit work 7-1 --host codex', result: envelope.slice(0, envelope.indexOf('subagent') + 12) }))).toEqual({ stage: 'explain', mode: 'subagent' })
+  })
+})
+
 describe('paths', () => {
   it('reads paths from Claude Code tools, shell commands and Codex patches', () => {
     const stream = parseClaudeLog([
@@ -198,6 +266,20 @@ describe('paths', () => {
     const { calls } = readTrace(stream, 7, '/repo')!
     expect(calls.map((c) => c.reads)).toEqual([[], ['src/a.ts'], ['tests'], ['src', 'e2e/flow.ts'], [], []])
     expect(calls.flatMap((c) => c.writes)).toEqual(['.review/pr-7/runs/1/plan.md', '.review/pr-7/runs/1/audit.md'])
+  })
+
+  it('reads the commands a Codex code-mode script runs', () => {
+    const exec = (input: string) => ({ timestamp: 't', type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'c', input } })
+    const stream = parseCodexLog([
+      { timestamp: 't', type: 'event_msg', payload: { type: 'user_message', message: '$review 7' } },
+      exec('text(await tools.exec_command({cmd:"reviewkit run start 7"}));'),
+      exec(`const a = await tools.exec_command({ workdir: '/repo', cmd: 'cat /repo/src/a.ts' });\nconst b = await tools.exec_command({"cmd": "sed -n '1,9p' \\"tests/x.test.ts\\" > /repo/out.md"});`),
+      exec('text(await tools.exec_command({cmd: `cat ${dir}/a.ts`}));'),
+      { timestamp: 't', type: 'response_item', payload: { type: 'custom_tool_call', name: 'apply_patch', call_id: 'p', input: '*** Begin Patch\n*** Add File: /repo/notes.md\n*** End Patch' } },
+    ].map((x) => JSON.stringify(x)).join('\n'), 'rollout.jsonl')
+    const { calls } = readTrace([stream], 7, '/repo')!
+    expect(calls.map((c) => c.command)).toEqual(['reviewkit run start 7', "cat /repo/src/a.ts\nsed -n '1,9p' \"tests/x.test.ts\" > /repo/out.md", undefined, undefined])
+    expect(calls.map((c) => [c.reads, c.writes])).toEqual([[[], []], [['src/a.ts', 'tests/x.test.ts'], ['out.md']], [[], []], [[], ['notes.md']]])
   })
 })
 

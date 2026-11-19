@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { reviewProblems, type Review } from './check-review'
-import { inlineExplanation, isStoredLevel, type UsageSample } from './depth'
+import { inlineExplanationBefore86, isStoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
 import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
@@ -136,7 +136,8 @@ const RUN_OWNERSHIP_SCHEMA_VERSION = 16
 const RUN_SETUP_SCHEMA_VERSION = 17
 const SETUP_SCOPE_SCHEMA_VERSION = 18
 const STAGE_ATTEMPTS_SCHEMA_VERSION = 19
-export const SCHEMA_VERSION = STAGE_ATTEMPTS_SCHEMA_VERSION
+const INLINE_REASON_SCHEMA_VERSION = 20
+export const SCHEMA_VERSION = INLINE_REASON_SCHEMA_VERSION
 
 export interface RunConfig {
   schema: 1
@@ -144,6 +145,8 @@ export interface RunConfig {
   host: Host | null
   diffBytes: number
   subagents: boolean
+  /** Whether explain ran inline by the level's layout. Absent for runs started before #86's layouts. */
+  explainInline?: boolean
   stages: UserSettings['stages']
   models: UserSettings['models']
   /** Absent for runs started before budgets. */
@@ -334,6 +337,8 @@ export function openDb(path: string): Db {
           ALTER TABLE stages ADD COLUMN claimed_by TEXT;
           ALTER TABLE stages ADD COLUMN attempt_bound INTEGER NOT NULL DEFAULT 0;
         `)
+        // Why a stage its spec routed to a subagent ran inline, as the coordinator reported it (#86).
+        if (version < INLINE_REASON_SCHEMA_VERSION) db.exec('ALTER TABLE stages ADD COLUMN inline_reason TEXT')
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
@@ -524,8 +529,8 @@ export function runsOf(db: Db, repo: number, pr: number): Run[] {
   return (db.prepare('SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC').all(repo, pr) as unknown as RunRow[]).map(toRun)
 }
 
-export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null; attempt: string | null; claimedBy: string | null; attemptBound: boolean })[] {
-  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound FROM stages WHERE run = ?').all(run) as unknown as {
+export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null; attempt: string | null; claimedBy: string | null; attemptBound: boolean; inlineReason: string | null })[] {
+  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?').all(run) as unknown as {
     stage: Stage
     state: StageState
     reason: string | null
@@ -535,6 +540,7 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
     attempt: string | null
     claimed_by: string | null
     attempt_bound: number | null
+    inline_reason: string | null
   }[]
   return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage)
@@ -542,6 +548,7 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
       stage, state: r?.state ?? 'pending', reason: r?.reason ?? null,
       startedAt: r?.started_at ?? null, endedAt: r?.ended_at ?? null, model: r?.model ?? null,
       attempt: r?.attempt ?? null, claimedBy: r?.claimed_by ?? null, attemptBound: r?.attempt_bound === 1,
+      inlineReason: r?.inline_reason ?? null,
     }
   })
 }
@@ -882,6 +889,8 @@ export function resumeRun(db: Db, key: number, session: string, recover?: string
 export interface StepOptions {
   beforeDone?: (run: Run) => void
   model?: string
+  /** For done: why a stage its spec routed to a subagent ran inline. Any other step clears it. */
+  inlineReason?: string
   session?: string
   /** For begin, the attempt id to bind (else a fresh one). For done and fail, the attempt that must be current. */
   attempt?: string
@@ -929,7 +938,7 @@ export function checkStep(db: Db, key: number, action: StageAction, stage: Stage
  */
 export function stageStep(
   db: Db, key: number, action: StageAction, stage: Stage, reason?: string,
-  { beforeDone, model, session, attempt, claimedBy, bound }: StepOptions = {},
+  { beforeDone, model, session, attempt, claimedBy, bound, inlineReason }: StepOptions = {},
 ): Run {
   return transaction(db, () => {
     const { run, stages } = checkStep(db, key, action, stage, { session, attempt })
@@ -939,14 +948,16 @@ export function stageStep(
     const at = now()
     const begin = action === 'begin'
     db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
          started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model,
+         inline_reason = excluded.inline_reason,
          attempt = CASE WHEN ? THEN excluded.attempt ELSE attempt END,
          claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END,
          attempt_bound = CASE WHEN ? THEN excluded.attempt_bound ELSE attempt_bound END`,
     ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), begin ? at : null, begin ? null : at,
-      action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0)
+      action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0,
+      action === 'done' ? inlineReason ?? null : null, begin ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0)
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key)
     }
@@ -1070,7 +1081,7 @@ export function stageHistory(db: Db, repo: number): StageSample[] {
     const level = row.level
     samples.push({
       pr: row.pr, level, incremental: row.incremental === 1, diffBytes: config.diffBytes,
-      explainInline: !config.subagents || inlineExplanation(level, config.diffBytes),
+      explainInline: config.explainInline ?? (!config.subagents || inlineExplanationBefore86(level, config.diffBytes)),
       done: (done.all(row.key) as { stage: string }[]).map(({ stage }) => stage),
       rows: record.summary.rows,
     })

@@ -243,6 +243,29 @@ export function runStatus(db: Db, run: Run) {
 }
 
 /**
+ * Findings a run raised that its final review left out: the reviewer decided
+ * on them at finish (filed or dismissed) and then removed them from the
+ * report. `recordLifecycle` still records them as raised by the run (new or
+ * still there), so they count wherever the lifecycle does. Empty for a run
+ * that predates statuses. Their source stages went with the review that was
+ * replaced, so callers must not guess them.
+ */
+export function withdrawnFindings(db: Db, run: Run): (Snapshot & { track: string; status: Lifecycle; decision: Decision | null; reason?: string })[] {
+  const final = new Set(runFindings(db, run.key).map(({ findingId }) => findingId))
+  const rows = db.prepare('SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id').all(run.key) as unknown as StatusRow[]
+  const decisions = new Map(rows.filter((r) => r.kind === 'decision').map((r) => [r.finding_id, r]))
+  return rows
+    .filter((r) => r.kind === 'lifecycle' && r.status !== 'resolved' && !final.has(r.finding_id))
+    .map((r) => {
+      const decision = decisions.get(r.finding_id)
+      return {
+        ...fromRow(r), track: r.track!, status: r.status as Lifecycle, decision: (decision?.status as Decision | undefined) ?? null,
+        ...(decision?.reason ? { reason: decision.reason } : {}),
+      }
+    })
+}
+
+/**
  * Each finding's lifecycle track in a finished run, and the findings the run
  * resolved. A track is the ID the finding had in the first run of the PR that
  * raised it, so it links one finding across runs. Empty for a run that

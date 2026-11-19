@@ -323,6 +323,56 @@ describe('stats export', () => {
     expect(summary).toContain('all stages\t19.8k\t4\t2\t1\t1\t0.101')
   })
 
+  it('counts a finding dismissed and then removed from the final review, as the lifecycle records it', () => {
+    const run = start({ config })
+    const kept = addFinding(db, repo, run.id, input())
+    const noise = addFinding(db, repo, run.id, input({ rule: 'noise', quote: 'let x' }))
+    const review = (findings: Finding[]) => saveReviewRecord(db, run.key, {
+      review: {
+        verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
+        findings: findings.map(({ evidence, ...f }) => ({ ...f, evidence: { kind: 'claim', text: evidence }, sourceStages: ['audit'] })),
+      } as unknown as Review,
+    })
+    review([kept, noise])
+    saveUsageCollection(db, run.key, usage([{ stage: 'audit', agent: 'claude', model: 'claude-test', calls: 1, tokens: tokens(1000, 10) }]))
+    for (const stage of ['plan', 'explain', 'audit'] as const) {
+      stageStep(db, run.key, 'begin', stage)
+      stageStep(db, run.key, 'done', stage)
+    }
+    stageStep(db, run.key, 'skip', 'execute', 'off')
+    stageStep(db, run.key, 'skip', 'nearby', 'off')
+    stageStep(db, run.key, 'begin', 'report')
+    stageStep(db, run.key, 'done', 'report')
+    stageStep(db, run.key, 'skip', 'handoff', 'off')
+    stageStep(db, run.key, 'begin', 'finish')
+    // At finish the reviewer dismisses one, and the final review leaves it out.
+    recordDecision(db, run, [noise.findingId], 'dismissed', 'Intended.')
+    db.prepare('DELETE FROM findings WHERE run = ? AND finding_id = ?').run(run.key, noise.findingId)
+    review([kept])
+    stageStep(db, run.key, 'done', 'finish', undefined, { beforeDone: (current) => recordLifecycle(db, current) })
+
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    // The lifecycle has it as new and dismissed.
+    expect(doc.findingOutcomes.byRule).toEqual([
+      { rule: 'noise', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 },
+      { rule: 'retry', findings: 1, filed: 0, dismissed: 0, resolved: 0, unknown: 0 },
+    ])
+    const [one] = doc.runs
+    // The final review's findings stay as the review has them.
+    expect(one.findings).toMatchObject({ total: 1, items: [{ findingId: kept.findingId }] })
+    expect(one.outcomes).toEqual({ new: 2, stillThere: 0, resolved: 0, filed: 0, dismissed: 1 })
+    expect(one.withdrawnFindings).toEqual([{
+      findingId: noise.findingId, track: noise.findingId, rule: 'noise', status: 'new', decision: 'dismissed', reason: 'Intended.', models: [], stages: [],
+    }])
+    const [{ total, stages }] = doc.stageYield!.levels
+    expect(total).toMatchObject({ findings: 2, dismissed: 1, open: 1, accepted: 0 })
+    // Its stages went with the review record, so it counts as unattributed, never under a guessed stage.
+    expect(stages.find((r) => r.stage === 'unattributed')).toMatchObject({ findings: 1, dismissed: 1, inputTokens: null })
+    expect(stages.find((r) => r.stage === 'audit')).toMatchObject({ findings: 1, open: 1 })
+    expect(table(statsCsv(doc, 'runs'))[0]).toMatchObject({ new: '2', dismissed: '1', findings: '1' })
+  })
+
   it('leaves out runs that have not finished', () => {
     start()
     expect(statsExport(db, { repo }).runs).toEqual([])
