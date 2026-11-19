@@ -126,7 +126,7 @@ export function mobilePlatformsRequired(paths: string[], sourceDiff: string, cfg
   return 'either'
 }
 
-/** Platforms the author ticked in the template's "Tested on" line. */
+/** Platforms the author ticked in the PR's Mobile section (`docs/pr-template.md`). */
 export function platformsTicked(body: string): { ios: boolean; android: boolean } {
   return {
     ios: /- \[x\] \*\*iOS\*\*/i.test(body),
@@ -135,8 +135,9 @@ export function platformsTicked(body: string): { ios: boolean; android: boolean 
 }
 
 /**
- * Does the PR body carry the template's Mobile section? PRs opened before the
- * template have no platform boxes, so "nothing ticked" means "unknown" there,
+ * Does the PR body carry a Mobile section (`docs/pr-template.md`)? A PR without
+ * one — opened before the template, or in a repository whose template has no
+ * Mobile section — has no platform boxes, so "nothing ticked" means "unknown" there,
  * not "not run".
  */
 export function hasMobileSection(body: string): boolean {
