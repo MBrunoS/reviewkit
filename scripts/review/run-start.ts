@@ -60,6 +60,7 @@ import { capContext, rankCallers } from './context-limits'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, type Host } from './settings'
 import { cancelRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
+import { noInput } from './spawn'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
@@ -199,7 +200,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const log = headless ? console.error : console.log
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } : process.env
   const sh = (cmd: string, args: string[], trim = true) => {
-    const output = execFileSync(cmd, args, { env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    const output = execFileSync(cmd, args, { env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
     return trim ? output.trim() : output
   }
   const cfg = loadConfig(root)

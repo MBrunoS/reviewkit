@@ -93,6 +93,15 @@ var init_args = __esm({
   }
 });
 
+// scripts/review/spawn.ts
+var noInput;
+var init_spawn = __esm({
+  "scripts/review/spawn.ts"() {
+    "use strict";
+    noInput = (stderr = "inherit") => ["ignore", "pipe", stderr];
+  }
+});
+
 // scripts/review/config.ts
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -119,7 +128,7 @@ function loadConfig(root) {
   }
 }
 function ensureReviewDirExcluded(root) {
-  const commonDir = execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8" }).trim();
+  const commonDir = execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
   const excludeFile = join(isAbsolute(commonDir) ? commonDir : join(root, commonDir), "info", "exclude");
   if (existsSync(excludeFile) && /^\/?\.review\/?$/m.test(readFileSync(excludeFile, "utf8"))) return;
   mkdirSync(join(excludeFile, ".."), { recursive: true });
@@ -129,6 +138,7 @@ var RUNNER_NAMES, DEFAULT_CONFIG, CONFIG_PATH, PROJECT_NOTES_PATH, ORG_RULES_PAT
 var init_config = __esm({
   "scripts/review/config.ts"() {
     "use strict";
+    init_spawn();
     RUNNER_NAMES = ["vitest", "jest", "node", "mocha", "bun"];
     DEFAULT_CONFIG = {
       paths: { test: [], generated: [], docs: [], config: [] },
@@ -8443,7 +8453,8 @@ var init_run_context = __esm({
     init_args();
     init_runs();
     init_state();
-    repoRoot = () => execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+    init_spawn();
+    repoRoot = () => execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
   }
 });
 
@@ -10412,6 +10423,7 @@ function trimRun(root, id, log = console.log, opts = {}) {
 function openPrs(root, log, env = process.env) {
   const r = spawnSync("gh", ["pr", "list", "--state", "open", "--limit", "1000", "--json", "number", "--jq", ".[].number"], {
     cwd: root,
+    stdio: noInput("pipe"),
     encoding: "utf8",
     timeout: 3e4,
     env
@@ -10520,9 +10532,10 @@ var init_cleanup = __esm({
     init_runs();
     init_settings();
     init_state();
+    init_spawn();
     REVERT_WORKTREE_PREFIX = "reviewkit-revert-";
     APP_WORKTREE_PREFIX = "reviewkit-app-";
-    git = (args, root) => execFileSync5("git", args, { cwd: root, encoding: "utf8" }).trim();
+    git = (args, root) => execFileSync5("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
     deleteRef = (root, n) => git(["update-ref", "-d", `refs/review/pr-${n}`], root);
     hasRetention = ({ days, perPr }) => days !== void 0 || perPr !== void 0;
   }
@@ -14213,7 +14226,7 @@ function startReview(db, repo, root, pr, options) {
   const log = headless ? console.error : console.log;
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } : process.env;
   const sh = (cmd, args, trim = true) => {
-    const output = execFileSync8(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    const output = execFileSync8(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
     return trim ? output.trim() : output;
   };
   const cfg = loadConfig(root);
@@ -14735,6 +14748,7 @@ var init_run_start = __esm({
     init_evidence();
     init_settings();
     init_state();
+    init_spawn();
     isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
     isSessionId = (id) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
     HeadChanged = class extends Error {
@@ -16457,7 +16471,7 @@ function main16({ positionals, values: values2 }) {
   const keep = values2.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
-  const git2 = (args, cwd) => execFileSync10("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
+  const git2 = (args, cwd) => execFileSync10("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   const cfg = loadConfig(root);
   let base;
@@ -16496,7 +16510,7 @@ function main16({ positionals, values: values2 }) {
   const headText = /* @__PURE__ */ new Map();
   const readAtHead = (p) => {
     if (!headText.has(p)) {
-      const r = spawnSync4("git", ["show", `${head}:${p}`], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      const r = spawnSync4("git", ["show", `${head}:${p}`], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: noInput("pipe") });
       headText.set(p, r.status === 0 ? r.stdout : void 0);
     }
     return headText.get(p);
@@ -16528,7 +16542,7 @@ function main16({ positionals, values: values2 }) {
     return spawnSync4("git", ["cat-file", "-e", `${rev}:${path}`], { cwd: root, stdio: "ignore" }).status === 0;
   }
   function defaultBaseRef() {
-    const r = spawnSync4("git", ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], { cwd: root, encoding: "utf8" });
+    const r = spawnSync4("git", ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], { cwd: root, encoding: "utf8", stdio: noInput("pipe") });
     if (r.status === 0 && r.stdout.trim()) return r.stdout.trim().replace(/^refs\/remotes\//, "");
     for (const b of ["origin/main", "origin/master"]) {
       if (spawnSync4("git", ["rev-parse", "--verify", "--quiet", b], { cwd: root, stdio: "ignore" }).status === 0) return b;
@@ -16568,7 +16582,7 @@ Not applicable: ${why}.
   }
   const wt = join19(tmpdir2(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`);
   if (existsSync17(wt)) {
-    spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root });
+    spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
     rmSync5(wt, { recursive: true, force: true });
   }
   const env = { ...process.env };
@@ -16591,7 +16605,7 @@ Not applicable: ${why}.
     }
   }
   const interrupt = () => {
-    if (!keep) spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root });
+    if (!keep) spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
     process.exit(130);
   };
   process.on("SIGINT", interrupt);
@@ -16710,7 +16724,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     captured.push({ pass: "reverted", ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit });
   } finally {
     if (!keep) {
-      spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root });
+      spawnSync4("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
     }
   }
   const runnerOf = (file) => RUNNER_LABEL[assigned.get(file)?.runner ?? "command"];
@@ -16845,6 +16859,7 @@ var init_revert_check = __esm({
     init_runs();
     init_run_context();
     init_paths();
+    init_spawn();
     init_runners();
   }
 });
@@ -16861,7 +16876,7 @@ import { join as join20 } from "node:path";
 function main17({ values: values2 }) {
   const dryRun = values2["dry-run"] === true;
   const history = values2.history === true;
-  const git2 = (args, cwd) => execFileSync11("git", args, { cwd, encoding: "utf8" }).trim();
+  const git2 = (args, cwd) => execFileSync11("git", args, { cwd, encoding: "utf8", stdio: noInput() }).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
   const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
@@ -16944,6 +16959,7 @@ var init_purge = __esm({
     "use strict";
     init_state();
     init_cleanup();
+    init_spawn();
   }
 });
 
@@ -17076,7 +17092,7 @@ function inspect(files, cfg, raw) {
 }
 function main18({ positionals, values: values2 }) {
   const asJson = values2.json === true;
-  const root = execFileSync12("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const root = execFileSync12("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
   ensureReviewDirExcluded(root);
   const file = typeof values2.config === "string" ? values2.config : join21(root, CONFIG_PATH);
   const report = { configFile: existsSync19(file) ? file : null, errors: [], warnings: [], kinds: {} };
@@ -17090,7 +17106,7 @@ function main18({ positionals, values: values2 }) {
     }
   }
   if (!report.errors.length) {
-    const files = execFileSync12("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).split("\n").filter(Boolean);
+    const files = execFileSync12("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).split("\n").filter(Boolean);
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG;
     Object.assign(report, inspect(files, cfg, raw));
   }
@@ -17125,6 +17141,7 @@ var init_check_config = __esm({
     init_review_rules();
     init_runners();
     init_scope();
+    init_spawn();
     isStringArray = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
     LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i;
     LOOKS_GENERATED_BY_DEFAULT = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|go\.sum|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock)$|\.snap$|__snapshots__\/|\.(gen|generated)\.[cm]?[jt]sx?$/;

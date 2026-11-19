@@ -26,6 +26,7 @@ import { classifyPath, excludeProblem, type PathKind } from './paths'
 import { reviewRules } from './review-rules'
 import { isRunnerName } from './runners'
 import { matchesPath } from './scope'
+import { noInput } from './spawn'
 
 export interface ConfigReport {
   configFile: string | null
@@ -167,7 +168,7 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
   const asJson = values.json === true
-  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
+  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: noInput() }).trim()
   // review-init drafts into .review/init/ before any review has run here.
   ensureReviewDirExcluded(root)
   const file = typeof values.config === 'string' ? values.config : join(root, CONFIG_PATH)
@@ -183,7 +184,7 @@ export function main({ positionals, values }: Args): void {
     }
   }
   if (!report.errors.length) {
-    const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\n').filter(Boolean)
+    const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).split('\n').filter(Boolean)
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG
     Object.assign(report, inspect(files, cfg, raw))
   }
