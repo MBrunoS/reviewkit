@@ -46,7 +46,7 @@ import {
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { markWorkspaceOwner, workspaceOwner } from './repo'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
-import { chooseDepth, inlineExplanation, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
+import { chooseDepth, explanationLayout, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
@@ -364,7 +364,9 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits }
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
   const history = usageHistory(db, repo)
-  const explainInline = inlineExplanation(depth.level, diffBytes)
+  const layoutFor = (level: typeof depth.level) => explanationLayout(level, { subagents: settings.subagents, host: options.host, headless })
+  const layout = layoutFor(depth.level)
+  const explainInline = layout.inline
 
   const fetchIssue = (ref: string): { number: number; title: string; body: string } | null => {
     try {
@@ -429,7 +431,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const stageSamples = stageHistory(db, repo)
   const estimateFor = (level: typeof depth.level, skips: Partial<Record<string, string>>) => estimateReview({
     level, incremental, diffBytes, skip: skips, history, stageHistory: stageSamples, rates,
-    explainInline: !settings.subagents || inlineExplanation(level, diffBytes),
+    explainInline: layoutFor(level).inline,
   })
   const estimate = estimateFor(depth.level, skip)
   const liteEstimate = depth.level === 'lite' ? estimate
@@ -443,7 +445,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     previous: previous?.id ?? null, scope: scope ?? null, skip,
     config: {
       schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
-      subagents: settings.subagents, stages: settings.stages, models: settings.models,
+      subagents: settings.subagents, explainInline, stages: settings.stages, models: settings.models,
       budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
       exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
     },
@@ -678,7 +680,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       `  Review level: ${depth.level} (${depth.reason})\n` +
       (depth.risk && !headless ? `  ${ULTRA_HINT}\n` : '') +
       (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
-        : `  Explanation: ${explainInline ? 'inline' : 'eligible for a background explainer'}\n` +
+        : `  Explanation: ${explainInline ? `inline (${layout.reason})` : 'in a background explainer'}\n` +
           (depth.level === 'standard' ? '  Standard: explanation targets removed behaviour, claims and signals; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n' : '')) +
       describeEstimate(estimate).map((line) => `  ${line}\n`).join('') +
       (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +

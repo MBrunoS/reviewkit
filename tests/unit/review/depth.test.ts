@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, estimateInput, inlineExplanation, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
+import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, estimateInput, explanationLayout, HEADLESS_CODEX_INLINE, inlineExplanationBefore86, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
 
 describe('review depth', () => {
   it('routes a one-hunk authentication change to Deep, and supports an override', () => {
@@ -30,11 +30,18 @@ describe('review depth', () => {
     expect(levelOverride({ quick: true, lite: true }, warn).error).toBeDefined()
   })
 
-  it('explains inline at Lite and on small Deep and Ultra diffs', () => {
-    expect(inlineExplanation('lite', 1e6)).toBe(true)
-    expect(inlineExplanation('standard', 1)).toBe(false)
-    expect(inlineExplanation('ultra', 1000)).toBe(true)
-    expect(inlineExplanation('ultra', 1e6)).toBe(false)
+  it('has one layout per level: Lite one pass, Standard inline, Deep and Ultra in subagents at any size', () => {
+    const on = { subagents: true, host: 'claude' as const }
+    expect(explanationLayout('lite', on)).toEqual({ inline: true, reason: 'Lite is one pass' })
+    expect(explanationLayout('standard', on)).toEqual({ inline: true, reason: expect.stringContaining('before plan') })
+    for (const level of ['deep', 'ultra'] as const) {
+      expect(explanationLayout(level, on)).toEqual({ inline: false })
+      expect(explanationLayout(level, { ...on, headless: true })).toEqual({ inline: false })
+      expect(explanationLayout(level, { ...on, subagents: false })).toEqual({ inline: true, reason: 'subagents are off in settings' })
+      // Headless codex exec has no way to spawn agents.
+      expect(explanationLayout(level, { subagents: true, host: 'codex', headless: true })).toEqual({ inline: true, reason: HEADLESS_CODEX_INLINE })
+      expect(explanationLayout(level, { subagents: true, host: 'codex' })).toEqual({ inline: false })
+    }
   })
 
   it('honours project risk paths and counts separate edits', () => {
@@ -97,11 +104,11 @@ describe('review input estimate', () => {
   })
 })
 
-it('shares context for small Deep reviews and keeps a separate pass for larger ones', () => {
-  expect(inlineExplanation('deep', 48_303)).toBe(true)
-  expect(inlineExplanation('deep', 65_537)).toBe(false)
-  expect(inlineExplanation('quick', 100_000)).toBe(true)
-  expect(inlineExplanation('standard', 48_303)).toBe(false)
+it('classifies runs from before the per-level layouts as they ran: small Deep inline, Standard in a subagent', () => {
+  expect(inlineExplanationBefore86('deep', 48_303)).toBe(true)
+  expect(inlineExplanationBefore86('deep', 65_537)).toBe(false)
+  expect(inlineExplanationBefore86('quick', 100_000)).toBe(true)
+  expect(inlineExplanationBefore86('standard', 48_303)).toBe(false)
 })
 
 it('keeps a fixed Deep review cost when forecasting from a larger PR', () => {

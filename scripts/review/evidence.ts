@@ -2,7 +2,7 @@
  * The evidence ledger: what a stage established, so a later stage can cite it
  * instead of reading or running the same thing again.
  *
- *   reviewkit evidence add <run> --json             one item on stdin
+ *   reviewkit evidence add <run> --json             one item, or a JSON array of items, on stdin
  *   reviewkit evidence list <run> --stage <stage> [--environment <text>] [--json]
  *   reviewkit evidence resolve <run> <id> --stage <stage> --by <id> [--environment <text>]
  *
@@ -36,11 +36,12 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
+import { parseBatch } from './json'
 import { loadConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { isStage, type Stage } from './runs'
-import { getRun, Refused, stagesOf, transaction, type Db, type Run } from './state'
+import { addAll, getRun, Refused, stagesOf, transaction, type Db, type Run } from './state'
 
 /** Stages that work before the PR's tests are read. */
 export const BLIND_STAGES: readonly Stage[] = ['plan', 'explain']
@@ -429,7 +430,7 @@ export function describe(item: Listed): string {
   return `${item.evidenceId} ${item.run} ${item.stage} ${item.status}  ${where}${item.reason ? `  — ${item.reason}` : ''}`
 }
 
-export const USAGE = 'evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]'
+export const USAGE = 'evidence add <run> --json (one object or an array) | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]'
 
 export function main({ positionals, values }: Args): void {
   const [action, id, target] = positionals
@@ -441,10 +442,10 @@ export function main({ positionals, values }: Args): void {
   const resolve = action === 'resolve' && positionals.length === 3 && stage !== undefined && by !== undefined && !values.json
   if (!add && !list && !resolve) usageError(`usage: reviewkit ${USAGE}`)
   if (stage !== undefined && !isStage(stage)) usageError(`not a stage: ${stage}`)
-  let input: EvidenceInput | undefined
+  let input: { items: EvidenceInput[]; batch: boolean } | undefined
   if (add) {
     try {
-      input = parseEvidence(JSON.parse(readFileSync(0, 'utf8')))
+      input = parseBatch(JSON.parse(readFileSync(0, 'utf8')), parseEvidence)
     } catch (error) {
       usageError(`reviewkit evidence: ${(error as Error).message}`)
     }
@@ -456,7 +457,9 @@ export function main({ positionals, values }: Args): void {
       const config = loadConfig(run.root)
       const report = join(run.root, run.workspace, 'revert-check.json')
       const readRevertCheck = () => (existsSync(report) ? JSON.parse(readFileSync(report, 'utf8')) : undefined)
-      console.log(JSON.stringify(addEvidence(db, repo, id, input!, git, (path) => classifyPath(path, config) === 'test', readRevertCheck)))
+      const isTest = (path: string) => classifyPath(path, config) === 'test'
+      const saved = addAll(db, input!.items, input!.batch, (item) => addEvidence(db, repo, id, item, git, isTest, readRevertCheck))
+      console.log(JSON.stringify(input!.batch ? saved : saved[0]))
       return
     }
     if (resolve) {

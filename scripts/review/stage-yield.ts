@@ -5,7 +5,10 @@
  * page agree.
  *
  * A finding is *produced* by the run whose lifecycle status for it is `new`,
- * and by the stages its review recorded in `sourceStages`. Its outcome is its
+ * and by the stages its review recorded in `sourceStages`. A finding decided
+ * on at finish and then removed from the final review still counts (the
+ * run's `withdrawnFindings`), under `unattributed`: its stages went with the
+ * replaced review. Its outcome is its
  * track's latest state across the runs in view:
  *
  *   dismissed   the latest decision is dismissed
@@ -67,12 +70,15 @@ const rate = (accepted: number, input: number | null) => input ? Math.round((acc
 
 interface Track { decision: 'filed' | 'dismissed' | null; resolved: boolean }
 
+/** The final review's findings, then those the reviewer decided on and removed from it, which the lifecycle still counts as raised. */
+const raisedBy = (run: StatsRun) => [...run.findings?.items ?? [], ...run.withdrawnFindings ?? []]
+
 export function stageYield(runs: StatsRun[]): StageYield {
   // Each track's latest decision and resolution, over every run in view, oldest first.
   const tracks = new Map<string, Track>()
   const key = (run: StatsRun, track: string) => JSON.stringify([run.repository, run.pr, track])
   for (const run of runs) {
-    for (const item of run.findings?.items ?? []) {
+    for (const item of raisedBy(run)) {
       if (!item.track) continue
       const track = tracks.get(key(run, item.track)) ?? { decision: null, resolved: false }
       if (item.decision) track.decision = item.decision
@@ -111,7 +117,7 @@ export function stageYield(runs: StatsRun[]): StageYield {
           entry.runs.add(id)
           total.input += inputOf(usage.tokens)
         }
-        for (const item of run.findings?.items ?? []) {
+        for (const item of raisedBy(run)) {
           if (item.status !== 'new' || !item.track) continue
           const track = tracks.get(key(run, item.track))!
           const add = (counts: YieldCounts) => {
@@ -121,7 +127,7 @@ export function stageYield(runs: StatsRun[]): StageYield {
             if (track.decision === 'dismissed') counts.dismissed++
             else if (track.decision === 'filed' || track.resolved) counts.accepted++
             else counts.open++
-            if (item.verification) counts[item.verification]++
+            if ('verification' in item && item.verification) counts[item.verification]++
           }
           add(total)
           const stages = item.stages?.length ? item.stages : [UNATTRIBUTED]

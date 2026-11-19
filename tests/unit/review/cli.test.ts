@@ -1220,6 +1220,31 @@ require('node:module').syncBuiltinESMExports()
     }
   })
 
+  it('records a batch of findings in one call, and rejects the whole batch when one item is invalid (#86)', () => {
+    const { id } = seed()
+    const second = { ...finding, rule: 'Second rule', category: 'Test improvement' }
+    const invalid = addFinding(id, [finding, { ...second, risk: 'X' }])
+    expect(invalid.status).toBe(2)
+    expect(invalid.stderr).toContain('item 2 of 2: risk must be H, M or L')
+    expect(addFinding(id, []).status).toBe(2)
+    const { db, repoId } = openState()
+    try {
+      expect(findingsFor(db, repoId, id)).toEqual([])
+      const result = addFinding(id, [finding, second])
+      expect(result.status, result.stderr).toBe(0)
+      const saved = JSON.parse(result.stdout)
+      expect(saved).toMatchObject([{ ...finding, findingId: expect.any(String) }, { ...second, findingId: expect.any(String) }])
+      expect(findingsFor(db, repoId, id)).toEqual(saved)
+      // A corrected retry of the same batch returns the same findings.
+      expect(JSON.parse(addFinding(id, [finding, second]).stdout)).toEqual(saved)
+      // One object still prints one object, and update takes one finding only.
+      expect(JSON.parse(addFinding(id).stdout)).toEqual(saved[0])
+      expect(invoke(['finding', 'update', id, saved[0].findingId, '--json'], JSON.stringify([finding])).status).toBe(2)
+    } finally {
+      db.close()
+    }
+  })
+
   it('rejects unpaired surrogates on both submissions without persisting a finding', () => {
     const { id } = seed()
     for (const field of ['path', 'quote', 'rule', 'evidence']) {
@@ -2588,7 +2613,7 @@ esac`)
 
 describe('stage specs and live model settings, through the bundle', () => {
   it('returns both host contracts, reads model changes without reinstalling, and never mutates stages', () => {
-    const r = seed()
+    const r = seed({ level: 'deep' })
     write(r.id, 'meta.json', JSON.stringify({ run: r.id, head: r.head, base: r.base, diffBytes: 100_000 }))
     const spec = (host: string, stage = 'explain') => run('stage', 'spec', r.id, stage, '--host', host, '--json')
     for (const host of ['claude', 'codex']) {
@@ -2602,7 +2627,7 @@ describe('stage specs and live model settings, through the bundle', () => {
       expect(data.inputs).not.toContain(join(repo, r.workspace, 'tests.diff'))
     }
     const before = run('next', r.id, '--json').stdout
-    const changed = invoke(['settings', 'set', '--json'], JSON.stringify({ models: { codex: { explain: 'test-model' } }, stages: { nearby: false } }))
+    const changed = invoke(['settings', 'set', '--json'], JSON.stringify({ models: { codex: { explainDeep: 'test-model' } }, stages: { nearby: false } }))
     expect(changed.status, changed.stderr).toBe(0)
     expect(JSON.parse(spec('codex').stdout).execution.model).toBe('test-model')
     expect(run('next', r.id, '--json').stdout).toBe(before)
@@ -2635,7 +2660,7 @@ describe('stage specs and live model settings, through the bundle', () => {
 })
 
 it('uses valid legacy settings and routes empty nearby leads inline', () => {
-  const r = seed({ skip: { execute: 'disabled' } })
+  const r = seed({ level: 'deep', skip: { execute: 'disabled' } })
   write(r.id, 'meta.json', JSON.stringify({ run: r.id, head: r.head, base: r.base, diffBytes: 100_000 }))
   mkdirSync(env.REVIEWKIT_CONFIG_DIR!, { recursive: true })
   writeFileSync(join(env.REVIEWKIT_CONFIG_DIR!, 'settings.json'), '{"stages":{"revert":false,"revertCheck":false,"handoff":"old"}}')
@@ -2681,6 +2706,25 @@ describe('evidence and budgets, through the bundle', () => {
       .toEqual(['E1 valid', 'E2 unconfirmed', 'E3 open', 'E4 open'])
     expect(list('plan')).toMatchObject({ items: [{ evidenceId: 'E1' }], withheld: 3 })
     expect(run('evidence', 'list', r.id, '--stage', 'audit').stdout).toContain('E1 7-1 plan valid  src/task.ts:12-12 at head')
+
+
+    // A batch is recorded in one call, in order, or not at all (#86).
+    const refused = evidence([
+      { kind: 'source', stage: 'audit', path: finding.path, startLine: 12, endLine: 12, supports: 'batched' },
+      { kind: 'source', stage: 'audit', path: finding.path, startLine: 900, endLine: 900 },
+    ])
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(/item 2 of 2: .*lines at the run's head/)
+    expect(evidence([{ kind: 'source', stage: 'audit', path: finding.path, startLine: 12, endLine: 12 }, { kind: 'nope', stage: 'audit' }]).stderr)
+      .toContain('item 2 of 2: kind must be')
+    expect(list('audit').items).toHaveLength(4)
+    const batch = evidence([
+      { kind: 'source', stage: 'audit', path: finding.path, startLine: 12, endLine: 12, supports: 'batched' },
+      { kind: 'source', stage: 'audit', path: finding.path, startLine: 11, endLine: 12, supports: 'batched too' },
+    ])
+    expect(batch.status, batch.stderr).toBe(0)
+    expect(JSON.parse(batch.stdout).map((item: { evidenceId: string }) => item.evidenceId)).toEqual(['E5', 'E6'])
+    expect(list('audit').items).toHaveLength(6)
 
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(run('report', r.id).status).toBe(0)
@@ -3010,7 +3054,7 @@ describe('work and submit, through the bundle', () => {
   })
 
   it('claims subagent stages first, returns the spec with the ledger, and completes only the current attempt', () => {
-    const r = seed()
+    const r = seed({ level: 'deep' })
     meta(r)
     const explain = json(work(r.id))
     expect(explain).toMatchObject({ run: r.id, status: 'claimed', began: 'explain', ready: ['plan'], running: ['explain'] })
@@ -3061,6 +3105,34 @@ describe('work and submit, through the bundle', () => {
     expect(submit(r.id, 'audit', audit.attempt).stderr).toContain('--host is required')
     expect(submit(r.id, 'audit', audit.attempt, '--no-claim', '--host', 'claude').stderr).toContain('takes no --host')
     expect(run('submit', r.id, 'audit').stderr).toContain('--attempt is required')
+  })
+
+  it('records --inline-reason only for a stage its spec routed to a subagent (#86)', () => {
+    const deep = seed({ level: 'deep' })
+    meta(deep)
+    const explain = json(work(deep.id))
+    expect(explain).toMatchObject({ began: 'explain' })
+    expect(explain.spec.execution.mode).toBe('subagent')
+    write(deep.id, 'explain.md', '## What the diff does\nSaves a task.\n')
+    expect(submit(deep.id, 'explain', explain.attempt, '--no-claim', '--inline-reason', '').stderr).toContain('--inline-reason needs the reason')
+    expect(json(submit(deep.id, 'explain', explain.attempt, '--no-claim', '--inline-reason', 'no agent tool'))).toMatchObject({ submitted: 'explain' })
+    expect(stageOf(deep.id, 'explain')).toMatchObject({ state: 'done', inlineReason: 'no agent tool' })
+    expect(run('status', deep.id).stdout).toContain('explain done (ran inline: no agent tool)')
+    step('run', 'cancel', deep.id)
+
+    // Standard's explain is inline by its spec, and is claimed before plan: nothing to explain.
+    const standard = seed({ level: 'standard' })
+    meta(standard)
+    const inline = json(work(standard.id))
+    expect(inline).toMatchObject({ began: 'explain' })
+    expect(inline.spec.execution).toMatchObject({ mode: 'inline' })
+    expect(inline.spec.paraphrase).toEqual({ blind: true })
+    write(standard.id, 'explain.md', '## What the diff does\nSaves a task.\n')
+    const refused = submit(standard.id, 'explain', inline.attempt, '--no-claim', '--inline-reason', 'no agent tool')
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toContain("explain's spec says inline")
+    expect(stageOf(standard.id, 'explain').state).toBe('running')
+    expect(submit(standard.id, 'plan', 'x', '--no-claim', '--inline-reason', 'why').stderr).toContain('--inline-reason is only for explain and nearby')
   })
 
   it('fences out other sessions, waits for the reviewer, and recovers an interrupted claim under a new attempt', () => {

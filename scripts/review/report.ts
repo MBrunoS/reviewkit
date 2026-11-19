@@ -46,22 +46,68 @@ export interface Prose {
   trivial?: string
 }
 
+/**
+ * The report-prose.json fields a review stage writes, and those of each
+ * `details` entry. The report and Lite skills spell them out, so a stage never
+ * reads this file or the docs to learn the shape (#86).
+ */
+export const PROSE_FIELDS = ['summary', 'header', 'notes', 'details', 'usage', 'trivial'] as const
+export const FINDING_PROSE_FIELDS = ['title', 'what', 'reason', 'fix', 'draft', 'evidenceKind', 'sourceModels', 'sourceStages', 'removedBehaviour', 'raisedAs'] as const
+
 /** What a Standard review leaves to Deep beyond its skipped stages (#61). The `Skipped:` line still lists those. */
 export const STANDARD_NOTE = 'Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.'
 
 /**
- * Why a Standard review should be rerun at Deep: a Blocker, removed behaviour
- * not fully replaced, or the explainer's `## Needs Deep` section. Empty when
- * nothing in the run calls for more.
+ * A line that says there is nothing: `none`, `_none_`, `None.`, `(none — nothing
+ * outside scope)`, `_(none: …)_`, `None — …`, `n/a`, `Nothing to add.`, `No risks
+ * past scope.` "None of the callers…" and "No retry on timeout" are reasons.
  */
-export function deepReasons(blockers: number, gaps: number, explain = ''): string[] {
-  const needs = /^## Needs Deep\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(explain)?.[1]
-    .split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, '').trim()).filter((line) => line && !/^_?none\.?_?$/i.test(line)) ?? []
+export function isNoneNote(line: string): boolean {
+  const text = line.replace(/^[\s_*`]+|[\s_*`]+$/g, '')
+  return /^\(\s*(?:none|nothing|n\/a)\b/i.test(text) || /^(?:none|n\/a)(?:[\s.:;,!—–-]*$|\s*[:—–-]|\s*\()/i.test(text)
+    // "Nothing to add.", "No risks past scope." — but "No retry on timeout" names a risk.
+    || /^nothing\b/i.test(text) || /^no (?:further |other |additional |more )?(?:risks?|leads?|concerns?|items?|issues?)\b/i.test(text)
+}
+
+/** The lines under a stage output's `## Needs Deep`, without bullets, none-notes or closing punctuation. */
+export function needsDeep(text = ''): string[] {
+  return /^## Needs Deep\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1]
+    .split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
+    .filter((line) => line && !isNoneNote(line))
+    // The renderer ends the joined reasons with its own period.
+    .map((line) => line.replace(/[\s.;:,]+$/, '')) ?? []
+}
+
+const readIfThere = (path: string): string | undefined => existsSync(path) ? readFileSync(path, 'utf8') : undefined
+
+/** Who wrote each `## Needs Deep` a Standard run reads, in the order the report lists them. */
+const NEEDS_DEEP_BY: { stage: 'plan' | 'explain' | 'audit'; who: string }[] = [
+  { stage: 'plan', who: 'the planner' }, { stage: 'explain', who: 'the explainer' }, { stage: 'audit', who: 'the audit' },
+]
+
+/**
+ * Why a Standard review should be rerun at Deep: a Blocker, removed behaviour
+ * not fully replaced, or a `## Needs Deep` line in plan.md, explain.md or
+ * audit.md. Empty when nothing in the run calls for more. A string is explain.md.
+ */
+export function deepReasons(blockers: number, gaps: number, outputs: string | Partial<Record<'plan' | 'explain' | 'audit', string>> = {}): string[] {
+  const texts = typeof outputs === 'string' ? { explain: outputs } : outputs
   return [
     ...(blockers ? [`${blockers} blocker${blockers === 1 ? '' : 's'}`] : []),
     ...(gaps ? [`${gaps} removed behaviour not fully replaced`] : []),
-    ...needs.map((line) => `the explainer flagged: ${line}`),
+    ...NEEDS_DEEP_BY.flatMap(({ stage, who }) => needsDeep(texts[stage]).map((line) => `${who} flagged: ${line}`)),
   ]
+}
+
+/** The "Deep suggested" header line, or null when nothing calls for Deep. */
+export function deepSuggestion(reasons: string[]): string | null {
+  return reasons.length ? `Deep suggested: ${plain(reasons.join('; '))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.` : null
+}
+
+/** The header line for stages their spec routed to a subagent that the coordinator ran inline, with why (#86). */
+export function inlineNote(stages: { stage: string; inlineReason?: string | null }[]): string {
+  const inline = stages.filter((row) => row.inlineReason)
+  return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain(row.inlineReason!)})`).join(', ')}` : ''
 }
 const SECTIONS = ['Blockers', 'Should fix', 'Test improvements', 'Follow-ups']
 const CAPS = [Infinity, 5, 3, 3]
@@ -380,8 +426,10 @@ export function main({ positionals, values }: Args): void {
         run.level === 'lite' ? LITE_NOTE
           : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
         run.level === 'standard' && !prose.trivial ? STANDARD_NOTE : '',
-        ...(run.level === 'standard' && !prose.trivial ? [deepReasons(review.verdict.counts.Blocker, gaps.length, explain)]
-          .filter((reasons) => reasons.length).map((reasons) => `Deep suggested: ${plain(reasons.join('; '))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.`) : []),
+        run.level === 'standard' && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
+          plan: readIfThere(join(ws, 'plan.md')), explain, audit: readIfThere(join(ws, 'audit.md')),
+        })) ?? '' : '',
+        inlineNote(stagesOf(db, run.key)),
         budgetNote(db, run),
         unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
         unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',

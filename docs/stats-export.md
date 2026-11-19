@@ -66,6 +66,7 @@ Each run has:
 | `findings` | `total`, `byCategory`, and `items`: each finding's ID, category, risk, rule, path, lines, quote, verification outcome, source models, lifecycle `status`, reviewer `decision` and `reason`, `track`: the ID the finding had in the first run of the PR that raised it, the same in every run that raises it again (null before statuses; added after version 1 shipped), and `stages`: the stages that raised it, `setup` for the scope finding, empty when the review did not record them (added after version 1 shipped). Null for older reviews kept only as Markdown |
 | `outcomes` | What the run recorded: `new`, `stillThere`, `resolved`, `filed`, `dismissed`. Null when the run predates finding statuses |
 | `resolvedFindings` | The findings this run resolved: `findingId`, `track` and `rule`. Null when the run predates finding statuses. Added after version 1 shipped, so older documents may lack it |
+| `withdrawnFindings` | Findings the run raised that its final review left out: the reviewer filed or dismissed them at finish, then removed them from the report. Each has `findingId`, `track`, `rule`, `status`, `decision`, `reason`, `models` and `stages` (always empty: the stages went with the replaced review). `outcomes` and the stage yield count them, under `unattributed`. Null when the run predates finding statuses. Added after version 1 shipped (#86) |
 
 `stats` reads what is stored and does not read host logs. Run `reviewkit usage <run> --record` while the logs exist to save a run's usage.
 

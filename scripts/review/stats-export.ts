@@ -16,7 +16,7 @@ import schema from '../../spec/stats.schema.json'
 import type { Review } from './check-review'
 import { predatesFinish, reviewTiming } from './compare'
 import { CATEGORIES, findingsOf, type Finding } from './findings'
-import { findingStats, runStatus, runTracks, type Decision, type Status } from './lifecycle'
+import { findingStats, runStatus, runTracks, withdrawnFindings, type Decision, type Lifecycle, type Status } from './lifecycle'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
 import { finishedRunsWhere, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
@@ -131,6 +131,27 @@ export interface StatsRun {
    * lack it.
    */
   resolvedFindings?: { findingId: string; track: string; rule: string }[] | null
+  /**
+   * Findings the run raised that its final review left out: the reviewer filed
+   * or dismissed them at finish, then removed them from the report. The
+   * lifecycle records them as raised by this run, so `outcomes`, the finding
+   * outcomes and the stage yield count them; `findings` stays the final
+   * review's. Their stages went with the replaced review, so `stages` is
+   * empty. Null when the run predates statuses. Added after version 1
+   * shipped, so older documents may lack it.
+   */
+  withdrawnFindings?: WithdrawnFinding[] | null
+}
+
+export interface WithdrawnFinding {
+  findingId: string
+  track: string
+  rule: string
+  status: Lifecycle
+  decision: Decision | null
+  reason: string | null
+  models: string[]
+  stages: string[]
 }
 
 type Outcomes = ReturnType<typeof findingStats>
@@ -208,7 +229,13 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
   const status = runStatus(db, run)
   const estimate = runEstimateOf(db, run.key)
   const lifecycle = runTracks(db, run)
-  const decided = (decision: Decision) => status.findings.filter((f) => f.decision === decision).length
+  const withdrawn: WithdrawnFinding[] = status.tracked
+    ? withdrawnFindings(db, run).map(({ findingId, track, rule, status: lifecycleStatus, decision, reason, models }) => ({
+        findingId, track, rule, status: lifecycleStatus, decision, reason: reason ?? null, models, stages: [],
+      }))
+    : []
+  const all = [...status.findings, ...withdrawn]
+  const decided = (decision: Decision) => all.filter((f) => f.decision === decision).length
   return {
     repository: run.repository,
     id: run.id, pr: run.pr, base: run.base, mergeBase: run.mergeBase, head: run.head,
@@ -232,14 +259,15 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     findings: findingItems(db, run, review, lifecycle.tracks),
     outcomes: status.tracked
       ? {
-          new: status.findings.filter((f) => f.status === 'new').length,
-          stillThere: status.findings.filter((f) => f.status === 'still there').length,
+          new: all.filter((f) => f.status === 'new').length,
+          stillThere: all.filter((f) => f.status === 'still there').length,
           resolved: status.resolved.length,
           filed: decided('filed'),
           dismissed: decided('dismissed'),
         }
       : null,
     resolvedFindings: status.tracked ? lifecycle.resolved : null,
+    withdrawnFindings: status.tracked ? withdrawn : null,
   }
 }
 

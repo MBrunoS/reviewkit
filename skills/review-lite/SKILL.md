@@ -43,12 +43,20 @@ Read `<root>/skills/review-pr/categories.md` for the categories and the evidence
 
 ## Record and render
 
-For each finding, pipe one JSON object into `"<cli>" finding add R --json`: category, risk, path, inclusive startLine/endLine at the head, a short verbatim quote from that range, rule (a `project:`, `org:` or `change:` id when one applies, else a short kebab-case rule), and the evidence in words. Keep excerpts short and safe to share.
+Record all findings in one call: pipe a JSON array of finding objects, `printf '%s' '[{…},{…}]' | "<cli>" finding add R --json`, each with exactly these keys, all required, and no others:
 
-Write `<ws>/report-prose.json` following `<root>/docs/the-report.md`:
+```json
+{"category":"Should fix","risk":"H","path":"src/task.ts","startLine":12,"endLine":14,"quote":"if (retry) return save()","rule":"change:retry-once","evidence":"A save that times out twice is reported as saved."}
+```
+
+`category` is `Blocker`, `Should fix`, `Test improvement` or `Follow-up`; `risk` is `H`, `M` or `L`. `path` is repository-relative, and `startLine`/`endLine` are inclusive at the head. `quote` is short and verbatim from that range; the render refuses a quote it can't find there. `rule` is a `project:`, `org:` or `change:` id when one applies, else a short kebab-case rule, never `scope:expected-paths`. `evidence` is in words. Keep excerpts short and safe to share. Inside the single-quoted printf, write ’ instead of a straight apostrophe in `evidence` and `rule` text. Never change `quote`: it must match the code exactly. Pick a short part of the range without a straight apostrophe, or write the apostrophe as `'\''` (close the shell quote, add one, reopen). A refused item rejects the whole batch and names its position. The reply lists the saved findings in order, each with the `findingId` that keys `details`.
+
+Write `<ws>/report-prose.json`, one JSON object (you don't need ReviewKit's docs or source for it):
 
 - `summary`: at most five product-level bullets for "What this PR does", then a `## How it's built` table (Change | Where | Why) linking each logical change to its lines at the pinned head, then a `## Focus` section of one or two sentences on where the risk is.
-- `details`, keyed by each returned `findingId`: `title`, `what`, `reason` and `fix` for every Blocker and Should fix; `evidenceKind` `proof` only for a proven Blocker; `sourceStages: ["report"]`; `sourceModels` with this session's model when you know it.
-- `header`: only when the signals look risky for a Lite review, for example removed behaviour, an auth, permission or schema change the routing didn't catch, or a claim you could not check. Say why in one line and suggest rerunning with `--standard`.
+- `details`, keyed by each returned `findingId`: `title`, and `what`, `reason` and `fix` (required) for every Blocker and Should fix; `evidenceKind` `proof` only for a proven Blocker; `sourceStages: ["report"]`; `sourceModels` with this session's model when you know it.
+- `header` (optional): only when the signals look risky for a Lite review, for example removed behaviour, an auth, permission or schema change the routing didn't catch, or a claim you could not check. Say why in one line and suggest rerunning with `--standard`.
+
+Leave out `notes`, `usage` and `trivial` unless they apply. The render refuses: a `## What this PR does` or finding-section heading inside the prose (the renderer adds them); a Where cell holding anything but `[path:line](https://github.com/<owner>/<repo>/blob/<40-character commit>/path#Lline)` links, with the label's path and lines matching the URL (put words like "removed" in the Change cell); `<word>` text outside backticks; workspace file names such as source.diff; and a Blocker or Should fix without `what`, `reason` and `fix`.
 
 Run `"<cli>" report R`, then `"<cli>" check-review R`. On a failure, fix the inputs it names and render again. The CLI owns the verdict, counts, finding sections and links. Read the rendered draft once for clarity and the evidence bar, then return.

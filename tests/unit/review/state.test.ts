@@ -468,7 +468,7 @@ describe('schema', () => {
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(19)
+    expect(SCHEMA_VERSION).toBe(20)
     expect(getRun(db, repo, run.id)?.key).toBe(run.key)
     expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
     expect(db.prepare('SELECT COUNT(*) AS n FROM finding_status').get()).toEqual({ n: 0 })
@@ -590,4 +590,19 @@ describe('two processes racing to start a run', () => {
     expect(results).toEqual(['active 42-1', 'active 42-1', 'started 42-1'])
     expect(runsOf(db, repo, 42)).toHaveLength(1)
   }, 30000)
+})
+
+describe('inline reasons (#86)', () => {
+  it('stores why a subagent stage ran inline on its done step, and clears it when the stage moves again', () => {
+    const run = started(startRun(db, start()))
+    const reasonOf = () => stagesOf(db, run.key).find((row) => row.stage === 'explain')!.inlineReason
+    stageStep(db, run.key, 'begin', 'explain')
+    expect(reasonOf()).toBeNull()
+    stageStep(db, run.key, 'done', 'explain', undefined, { inlineReason: 'codex exec cannot spawn agents' })
+    expect(reasonOf()).toBe('codex exec cannot spawn agents')
+    stageStep(db, run.key, 'begin', 'plan')
+    stageStep(db, run.key, 'done', 'plan')
+    expect(stagesOf(db, run.key).find((row) => row.stage === 'plan')!.inlineReason).toBeNull()
+    expect(reasonOf()).toBe('codex exec cannot spawn agents')
+  })
 })

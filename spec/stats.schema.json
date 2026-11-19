@@ -330,6 +330,28 @@
             },
             { "type": "null" }
           ]
+        },
+        "withdrawnFindings": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["findingId", "track", "rule", "status", "decision", "reason", "models", "stages"],
+                "properties": {
+                  "findingId": { "type": "string", "minLength": 1 },
+                  "track": { "type": "string", "minLength": 1 },
+                  "rule": { "type": "string" },
+                  "status": { "enum": ["new", "still there"] },
+                  "decision": { "enum": ["filed", "dismissed", null] },
+                  "reason": { "$ref": "#/$defs/nullableString" },
+                  "models": { "type": "array", "items": { "type": "string" } },
+                  "stages": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+                }
+              }
+            },
+            { "type": "null" }
+          ]
         }
       }
     }
