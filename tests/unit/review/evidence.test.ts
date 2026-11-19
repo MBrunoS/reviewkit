@@ -311,6 +311,9 @@ describe('the evidence ledger', () => {
     expect(() => unchecked('Trace retry handling for P01–P03')).toThrow(/plan case ID "P01"/)
     expect(() => unchecked('Cases in plan.md need the worker')).toThrow(/plan\.md, which the trim deletes/)
     expect(unchecked('Trace retry handling for the Checks API outage cases')).toMatchObject({ what: 'Trace retry handling for the Checks API outage cases' })
+    // Codex Standard #5 and #7 (#91): audit made the tests it could not run headless required, so the draft read as incomplete.
+    expect(() => parseEvidence({ kind: 'unchecked', stage: 'audit', what: 'Run the unit tests', reason: 'headless', required: true })).toThrow(/headless work is never required/)
+    expect(parseEvidence({ kind: 'unchecked', stage: 'audit', what: 'Run the unit tests', reason: 'blocked', required: true })).toMatchObject({ required: true })
     // A code span is the report check's own exception.
     expect(unchecked('Read `P1` in the config')).toMatchObject({ kind: 'unchecked' })
   })

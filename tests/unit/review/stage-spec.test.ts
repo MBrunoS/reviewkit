@@ -207,6 +207,12 @@ it('targets Standard explanation at what signals flag, and says whether the para
   expect(stageSpec(run, 'plan', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('explainScope')
 })
 
+it('tells a headless stage that work only running PR code could do is never required', () => {
+  const text = (mode: string) => stageSpec({ ...run, mode } as typeof run, 'audit', 'codex', mergeSettings({}), root, 1).instructions.join(' ')
+  expect(text('headless')).toContain('as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish')
+  expect(text('interactive')).not.toContain('reason "headless"')
+})
+
 it("gives Standard's stages its scope, a Needs Deep line for more, and an output budget; Deep gets neither", () => {
   const text = (stage: (typeof STAGES)[number], level = 'standard') => stageSpec({ ...run, level }, stage, 'codex', mergeSettings({}), root, 1).instructions.join(' ')
   for (const [stage, file] of [['plan', 'plan.md'], ['explain', 'explain.md'], ['audit', 'audit.md']] as const) {
