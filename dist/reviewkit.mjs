@@ -10867,6 +10867,7 @@ function reviewSlices(streams, pr, startedBy, run2) {
   let start = "";
   for (const s of streams)
     for (const e of s.events) {
+      if (headless && startedBy !== void 0 && e.ts < startedBy) continue;
       if (startsRun(e) && (!start || (headless ? e.ts < start : e.ts > start))) start = e.ts;
     }
   if (!start) return null;
@@ -13786,6 +13787,7 @@ var init_context_limits = __esm({
 var run_start_exports = {};
 __export(run_start_exports, {
   HeadChanged: () => HeadChanged,
+  HeadUnreachable: () => HeadUnreachable,
   cancel: () => cancel,
   main: () => main12,
   resume: () => resume,
@@ -13837,6 +13839,10 @@ function main12({ positionals, values: values2 }) {
     console.error(
       `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` + (active.coordinatorSession && active.coordinatorSession !== session ? "Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run." : "Pass --join to continue it, or --replace after confirming its worker stopped.")
     );
+    process.exitCode = 1;
+  } catch (error) {
+    if (!(error instanceof HeadUnreachable)) throw error;
+    console.error(`reviewkit run start: ${error.message}`);
     process.exitCode = 1;
   } finally {
     db.close();
@@ -13959,7 +13965,12 @@ function startReview(db, repo, root, pr, options) {
     console.warn(`warning: base branch ${view.baseRefName} is gone; diffing against ${baseBranch}`);
     sh("git", ["fetch", "--quiet", "origin", baseBranch]);
   }
-  const mergeBase = sh("git", ["merge-base", `origin/${baseBranch}`, head]);
+  let mergeBase;
+  try {
+    mergeBase = sh("git", ["merge-base", `origin/${baseBranch}`, head]);
+  } catch {
+    throw new HeadUnreachable(`PR #${pr}: head ${head} isn't reachable from origin/${baseBranch}. Fetch the PR again, or review its current head`);
+  }
   const last = sinceLast ? lastFinished(db, repo, Number(pr)) : void 0;
   const previousDir = last && join14(last.root, last.workspace);
   const record = last && reviewRecordOf(db, last.key);
@@ -14386,7 +14397,7 @@ ${shown}${more}`;
   );
   return started;
 }
-var isAncestor, isSessionId, HeadChanged;
+var isAncestor, isSessionId, HeadChanged, HeadUnreachable;
 var init_run_start = __esm({
   "scripts/review/run-start.ts"() {
     "use strict";
@@ -14414,6 +14425,8 @@ var init_run_start = __esm({
     isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
     isSessionId = (id) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
     HeadChanged = class extends Error {
+    };
+    HeadUnreachable = class extends Error {
     };
   }
 });

@@ -411,6 +411,9 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
   let start = ''
   for (const s of streams)
     for (const e of s.events) {
+      // A headless launch comes after its run record: an earlier one is
+      // another attempt that reused the workspace with its own record.
+      if (headless && startedBy !== undefined && e.ts < startedBy) continue
       if (startsRun(e) && (!start || (headless ? e.ts < start : e.ts > start))) start = e.ts
     }
   if (!start) return null

@@ -112,6 +112,10 @@ export function main({ positionals, values }: Args): void {
           : 'Pass --join to continue it, or --replace after confirming its worker stopped.'),
     )
     process.exitCode = 1
+  } catch (error) {
+    if (!(error instanceof HeadUnreachable)) throw error
+    console.error(`reviewkit run start: ${error.message}`)
+    process.exitCode = 1
   } finally { db.close() }
 }
 
@@ -187,6 +191,8 @@ interface StartOptions {
 }
 
 export class HeadChanged extends Error {}
+/** The PR head shares no history with its base branch. */
+export class HeadUnreachable extends Error {}
 
 export function startReview(db: Db, repo: number, root: string, pr: string, options: StartOptions): StartResult | { unchanged: Run } {
   const { sinceLast, replace, headless, expectedHead } = options
@@ -268,7 +274,15 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     console.warn(`warning: base branch ${view.baseRefName} is gone; diffing against ${baseBranch}`)
     sh('git', ['fetch', '--quiet', 'origin', baseBranch])
   }
-  const mergeBase = sh('git', ['merge-base', `origin/${baseBranch}`, head])
+  let mergeBase: string
+  try {
+    mergeBase = sh('git', ['merge-base', `origin/${baseBranch}`, head])
+  } catch {
+    // No common history: the head predates a rewrite of the base, such as a
+    // pinned PR head after a force-push.
+    throw new HeadUnreachable(`PR #${pr}: head ${head} isn't reachable from origin/${baseBranch}. ` +
+      'Fetch the PR again, or review its current head')
+  }
   // --since-last builds on the PR's newest finished run, if the PR still has the
   // same merge base and that run's head is in this one's history.
   const last = sinceLast ? lastFinished(db, repo, Number(pr)) : undefined
