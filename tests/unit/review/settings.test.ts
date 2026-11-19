@@ -83,9 +83,12 @@ describe('budget settings', () => {
     const s = mergeSettings({ budget: { limits: { leads: 3, deep: { leads: 5 }, ultra: { leads: 8, probes: 10 } } } })
     expect(limitsFor(s.budget, 'deep')).toMatchObject({ leads: 5, probes: 6, additionalFiles: 5 })
     expect(limitsFor(s.budget, 'ultra')).toMatchObject({ leads: 8, probes: 10 })
-    // Standard's own defaults win over the shared limits; clearing them brings the shared ones back.
-    expect(limitsFor(s.budget, 'standard')).toMatchObject({ leads: 1, additionalFiles: 3, probes: 6 })
+    // A shared limit the reviewer set beats Standard's built-in default for it (#86); Standard's own setting beats both; Lite's default stays.
+    expect(limitsFor(s.budget, 'standard')).toMatchObject({ leads: 3, additionalFiles: 3, probes: 6 })
     expect(limitsFor(mergeSettings({ budget: { limits: { leads: 3, standard: { leads: null } } } }).budget, 'standard')).toMatchObject({ leads: 3, additionalFiles: 3 })
+    expect(limitsFor(mergeSettings({ budget: { limits: { additionalFiles: 8, standard: { additionalFiles: 4 } } } }).budget, 'standard')).toMatchObject({ additionalFiles: 4, leads: 1 })
+    expect(limitsFor(mergeSettings({ budget: { limits: { additionalFiles: 8 } } }).budget, 'lite')).toMatchObject({ additionalFiles: 2 })
+    expect(limitsFor(mergeSettings({}).budget, 'standard')).toMatchObject({ additionalFiles: 3, leads: 1 })
     expect(limitsFor(mergeSettings({ budget: { limits: { standard: null } } }).budget, 'standard')).toMatchObject({ leads: 2, additionalFiles: 5 })
     expect(limitsFor(s.budget, 'lite')).toMatchObject({ additionalFiles: 2 })
     // A run from before Lite has no level of its own here: the shared limits apply.
@@ -110,7 +113,7 @@ describe('budget settings', () => {
 
   it('merges per-level token budgets and limits, and clears a budget with null', () => {
     const s = mergeSettings({ budget: { tokens: { deep: 2_000_000, lite: null }, limits: { leads: 0 }, headless: 'continue' } })
-    expect(s.budget).toEqual({ tokens: { lite: null, deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0 }, headless: 'continue' })
+    expect(s.budget).toEqual({ tokens: { lite: null, deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0, standard: { additionalFiles: 3 } }, headless: 'continue' })
     expect(mergeSettings({ budget: { tokens: { deep: null } } }).budget.tokens).toEqual({ lite: 200_000 })
   })
 

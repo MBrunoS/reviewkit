@@ -411,14 +411,16 @@ export type ExecutionMode = 'subagent' | 'inline'
  * form `<stage>: <mode> (<model>)`), or from the spec inside the one-line JSON
  * that `work` or `submit` printed with the stage it claimed.
  */
-export function specOf(c: ToolCall): { stage: string; mode?: ExecutionMode } | undefined {
+export function specOf(c: ToolCall): { stage: string; mode?: ExecutionMode; blind?: boolean } | undefined {
   if (c.worker) return undefined
   const out = printed(c.result)
   const stage = STAGE_SPEC.exec(c.command ?? '')?.[1] ?? claimedStage(c.command ?? '', undefined, out)?.stage
   if (!stage) return undefined
   const mode = (/"execution"\s*:\s*\{[^{}]*?"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? /"mode"\s*:\s*"(subagent|inline)"/.exec(out)
     ?? new RegExp(`^${stage}: (subagent|inline) \\(`, 'm').exec(out))?.[1] as ExecutionMode | undefined
-  return { stage, ...(mode && { mode }) }
+  // explain's `paraphrase.blind`: false when plan already read the intent in this session.
+  const blind = /"paraphrase"\s*:\s*\{\s*"blind"\s*:\s*(true|false)/.exec(out)?.[1]
+  return { stage, ...(mode && { mode }), ...(blind && { blind: blind === 'true' }) }
 }
 const violation = (rule: Rule, c: ToolCall, detail: string): Violation => ({ rule, ts: c.ts, log: c.log, detail })
 
@@ -469,6 +471,9 @@ export function blindParaphrase(trace: Trace): Violation[] {
   const mode = specModes(trace).explain
   if (mode === 'inline') {
     if (trace.calls.some((c) => !c.worker && EXPLAIN_SKIPPED.test(c.command ?? ''))) return []
+    // Plan began first (a trivial candidate, a resume, a claim by name): the spec says
+    // `paraphrase.blind: false`, and the explainer marks its paraphrase as written after the intent.
+    if (trace.calls.some((c) => { const spec = specOf(c); return spec?.stage === 'explain' && spec.blind === false })) return []
     return intentReadsBefore(trace.calls.filter((c) => !c.worker)).map(({ call, path }) =>
       violation('blind-paraphrase', call, `explain ran inline, and the coordinator read ${path} before writing "What the diff does" to explain.md`))
   }
@@ -514,9 +519,9 @@ export function inlineReasons(trace: Trace): Map<string, string> {
   for (const c of trace.calls) {
     if (c.worker || c.command === undefined) continue
     for (const { words } of shellCommands(c.command)) {
-      const at = words.findIndex((w, i) => cli(words[i - 1]) && (w === 'submit' || (w === 'stage' && /^(done|fail)$/.test(words[i + 1] ?? ''))))
+      const at = words.findIndex((w, i) => cli(words[i - 1]) && w === 'submit')
       if (at < 0) continue
-      const [run, stage] = words[at] === 'submit' ? words.slice(at + 1, at + 3) : words.slice(at + 2, at + 4)
+      const [run, stage] = words.slice(at + 1, at + 3)
       if (!/^\d+-\d+$/.test(run ?? '') || !stage) continue
       for (let i = at; i < words.length; i++) {
         const reason = words[i] === INLINE_REASON_FLAG ? words[i + 1] : words[i].startsWith(`${INLINE_REASON_FLAG}=`) ? words[i].slice(INLINE_REASON_FLAG.length + 1) : undefined

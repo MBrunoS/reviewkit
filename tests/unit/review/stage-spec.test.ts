@@ -76,7 +76,7 @@ it('runs explain and nearby inline under headless Codex, which cannot spawn agen
 
 it('keeps a trivial candidate inline and gives only its planner the conditional skip instruction', () => {
   const explain = stageSpec({ ...run, level: 'deep' }, 'explain', 'claude', mergeSettings({}), root, 100_000, true)
-  expect(explain.execution).toMatchObject({ mode: 'inline', reason: 'trivial candidate: the plan may skip it' })
+  expect(explain.execution).toMatchObject({ mode: 'inline', reason: 'trivial candidate: plan runs first and may skip explain' })
   expect(explain.instructions.join(' ')).not.toContain('stage skip')
   const plan = stageSpec(run, 'plan', 'codex', mergeSettings({}), root, 100_000, true)
   expect(plan.instructions.join(' ')).toContain('stage skip 42-1 explain audit execute nearby handoff --reason trivial')
@@ -127,8 +127,8 @@ it('gives each stage its own investigation limits from the run, and the evidence
   expect(spec('report', deep).budget.limits).toEqual({})
   // A run from before budgets uses the current settings.
   expect(spec('plan', { ...run, level: 'deep' }).budget).toMatchObject({ limits: { additionalFiles: 9 }, tokens: null })
-  // Standard's own default overrides the shared limit.
-  expect(spec('plan', run).budget.limits).toEqual({ additionalFiles: 3, leads: 1 })
+  // A shared limit the reviewer set beats Standard's built-in default for it.
+  expect(spec('plan', run).budget.limits).toEqual({ additionalFiles: 9, leads: 1 })
   expect(spec('audit').evidence).toEqual({
     list: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence list 42-1 --stage audit --json`,
     add: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence add 42-1 --json`,

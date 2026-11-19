@@ -85,7 +85,8 @@ describe('deepReasons', () => {
       expect(isNoneNote(note.replace(/^- /, ''))).toBe(true)
       expect(deepReasons(0, 0, `## Needs Deep\n${note}\n## Nearby leads\nnone`)).toEqual([])
     }
-    for (const reason of ['None of the retry paths are tested', 'Nonempty filters bypass the tenant check', 'Token refresh crosses tenants']) {
+    for (const note of ['n/a', 'Nothing to add.', 'nothing past scope', 'No risks past scope.', 'No further leads']) expect(isNoneNote(note)).toBe(true)
+    for (const reason of ['None of the retry paths are tested', 'Nonempty filters bypass the tenant check', 'Token refresh crosses tenants', 'No retry on timeout', 'Nothingness is a valid name']) {
       expect(isNoneNote(reason)).toBe(false)
     }
     expect(deepReasons(0, 0, '## Needs Deep\n- (none — nothing outside scope)\n- Renames across src/legacy\n')).toEqual(['the explainer flagged: Renames across src/legacy'])

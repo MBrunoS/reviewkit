@@ -40,7 +40,7 @@ Caller candidates are symbol/path pairs, ranked by whether the caller changed, t
 
 ## The token budget
 
-`budget.tokens.<level>` sets a soft input-token budget for reviews at that level. Lite has one by default (200,000 input tokens); the other levels have none unless you set one. `budget.limits.<level>` overrides the shared limits for one level. By default Lite opens 2 extra files, and Standard opens 3 and follows 1 lead (decided 2026-11-19, #86). In pilot runs of the same PR at Standard, Claude made 99 tool calls and Codex 21, and Claude's extra findings came from reasoning past the PR's claims, which is Deep's job. An explicit limit gives both models the same allowance.
+`budget.tokens.<level>` sets a soft input-token budget for reviews at that level. Lite has one by default (200,000 input tokens); the other levels have none unless you set one. `budget.limits.<level>` overrides the shared limits for one level. By default Lite opens 2 extra files, and Standard opens 3 and follows 1 lead (decided 2026-11-19, #86). A shared limit you set replaces Standard's built-in default for it. In pilot runs of the same PR at Standard, Claude made 99 tool calls and Codex 21, and Claude's extra findings came from reasoning past the PR's claims, which is Deep's job. An explicit limit gives both models the same allowance.
 
 **What Standard looks for.** Standard's specs limit plan, explain and audit to the intent's claims, removed behaviour, what `signals.md` flags, and untested high-risk cases. A risk past those is written as one line under `## Needs Deep` in that stage's output and isn't investigated. The report's **Deep suggested** line names it.
 

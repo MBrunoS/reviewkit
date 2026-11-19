@@ -145,6 +145,11 @@ describe('rules', () => {
     expect(blindParaphrase(trace([spec, call({ ts: 'b', command: 'reviewkit stage skip 7-1 explain --reason trivial' }), intent('c')]))).toEqual([])
     // A spec that said subagent is checked in the subagent's log instead.
     expect(blindParaphrase(trace([call({ ts: 'a', command: 'reviewkit stage spec 7-1 explain', result: '{"execution":{"mode":"subagent"}}' }), intent('b')]))).toEqual([])
+    // Plan went first (a trivial candidate, a resume): the spec says paraphrase.blind false, so the read is expected.
+    const planFirst = call({ ts: 'a', command: 'reviewkit work 7-1 --host claude', result: '{"run":"7-1","began":"plan","status":"claimed","spec":{"execution":{"mode":"inline"}}}' })
+    const afterPlan = call({ ts: 'c', command: 'reviewkit submit 7-1 plan --attempt p --host claude', result: '{"run":"7-1","submitted":"plan","began":"explain","status":"claimed","spec":{"execution":{"mode":"inline","model":"inherit"},"paraphrase":{"blind":false}}}' })
+    expect(specOf(afterPlan)).toMatchObject({ stage: 'explain', mode: 'inline', blind: false })
+    expect(blindParaphrase(trace([planFirst, intent('b'), afterPlan, call({ ...paraphrase, ts: 'd' })]))).toEqual([])
   })
 
   it('blind plan: counts plan done as written when the write was not seen, and judges tests by the config', () => {
@@ -162,7 +167,8 @@ describe('rules', () => {
     expect(subagentStages(trace([claimed, skill, submit(`${INLINE_REASON_FLAG} "no agent tool in this session"`)])))
       .toEqual([expect.objectContaining({ ts: 'a', detail: `explain's spec said subagent, but it ran inline; the coordinator said why: "no agent tool in this session"` })])
     expect(inlineReasons(trace([submit(`${INLINE_REASON_FLAG}='no agents'`)]))).toEqual(new Map([['explain', 'no agents']]))
-    expect(inlineReasons(trace([call({ command: `reviewkit stage done 7-1 nearby ${INLINE_REASON_FLAG} "no agents"` })]))).toEqual(new Map([['nearby', 'no agents']]))
+    // Only submit takes the flag: the CLI refuses it on stage done.
+    expect(inlineReasons(trace([call({ ts: 'z', command: `reviewkit stage done 7-1 explain ${INLINE_REASON_FLAG} x` })]))).toEqual(new Map())
     // Without a reason, each call the coordinator made for the stage is reported.
     expect(subagentStages(trace([claimed, skill, submit('')])).map((v) => v.detail)).toEqual(["explain's spec said subagent, but no subagent ran it", "the coordinator did explain's work itself"])
     // A reason for another stage, or from a subagent, says nothing about this one.
