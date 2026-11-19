@@ -1,6 +1,6 @@
 ---
 name: review-init
-description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.reviewkit/project.md` and `.reviewkit/config.json`, validates the config, then writes them only after the user approves. Use when asked to set up, initialise or tune the PR review for a repository, or when the review entry point suggests it.
+description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.reviewkit/project.md`, `.reviewkit/config.json` and, when the repo has none, a PR template; validates the config, then writes them only after the user approves. Use when asked to set up, initialise or tune the PR review for a repository, or when the review entry point suggests it.
 user-invocable: false
 disable-model-invocation: true
 argument-hint: "[--update]"
@@ -17,7 +17,9 @@ You write the two optional files every review reads, so the review knows this pr
 
 `<root>/docs/configuration.md` defines every config field.
 
-**Never write either file until the user approves the draft. Never commit.** You may write drafts to `.review/init/`, which git ignores.
+You also offer a **PR template** (`<root>/docs/pr-template.md`), which asks authors for what the review can't get from the diff. It's optional: never make the other files depend on it.
+
+**Never write any file until the user approves the draft. Never commit.** You may write drafts to `.review/init/`, which git ignores.
 
 With `--update`, or when the files already exist, read them first and propose changes as a diff against them. Keep what's there unless the repo contradicts it.
 
@@ -64,7 +66,7 @@ Add a field only when the repo needs it. Every regex is a JSON string, so a back
   - The schema file changed.
 
   Rules with `added` match single added lines, so the pattern has to be something written on one line.
-- **`neverTrivial`:** only when the PR template has a "trivial change" box. Then also set `trivialCheckbox` if its wording differs from the default.
+- **`neverTrivial`:** only when the PR template, existing or drafted in step 5, has a "trivial change" box. Then also set `trivialCheckbox` if its wording differs from the default.
 - **`mobileRoot`:** only for an app whose PRs need checking on a device.
 - **`revert.runners`:** only when the revert check would pick the wrong runner or config for some tests: a root vitest config that sets up aliases, a package whose runner it can't tell, or a runner without an adapter that can write JUnit XML (`docs/configuration.md`, "Revert check runners").
 
@@ -142,15 +144,26 @@ Write it to `.review/init/project.md`, and validate its Risk paths and rule sele
 
 Fix any validation errors before showing the draft.
 
-## 5. Show, then write on approval
+## 5. Draft the PR template
+
+Look for an existing template: `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/` or the repository root under the same names, or a `.github/PULL_REQUEST_TEMPLATE/` folder.
+
+- **None:** copy `<root>/templates/pull_request_template.md` to `.review/init/pull_request_template.md`. Then fit it to the repo:
+  - With a `mobileRoot`, add the Mobile section from `<root>/docs/pr-template.md`, "Optional sections", word for word.
+  - Delete Blast radius lines that can't apply here, such as Schema with no database or Outbound messaging with no sends.
+  - With `neverTrivial` set, name those paths in the trivial box's sentence.
+  - Add nothing project-specific beyond that, and keep the `**Trivial change**`, `## Mobile`, `**iOS**` and `**Android**` wording exactly.
+- **One exists:** don't replace it. Compare it with the shipped template and list what it lacks (Acceptance criteria, Decisions, Uncertainty, Evidence, the trivial box) as suggestions. If it has a trivial box worded differently from the default, set `trivialCheckbox` in the config draft to match it.
+
+## 6. Show, then write on approval
 
 Show the user:
-1. Both drafts, in full.
+1. The drafts, in full, or the template suggestions.
 2. What `check-config` makes of the repo with the draft config: counts per kind, and each warning with what you did about it.
 3. The Open questions.
 
-Then ask whether to write them. On yes, copy both to `.reviewkit/` and run `"<cli>" check-config` once more on the real file. Then tell the user:
-- To commit `.reviewkit/`, so the whole team's reviews use it. Don't commit it yourself.
+Then ask whether to write them; the PR template is a separate yes. On yes, copy `project.md` and `config.json` to `.reviewkit/` and run `"<cli>" check-config` once more on the real file, and copy an approved template to `.github/pull_request_template.md`. Then tell the user:
+- To commit `.reviewkit/` and the template, so the whole team's reviews use them. Don't commit them yourself.
 - That they can try it with `<entry> <N>` on an open PR. Substitute the entry command for the current installation.
 
 On no, or on requested changes, revise the drafts and show them again. When you're done, delete `.review/init/` either way.

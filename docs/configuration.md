@@ -117,7 +117,7 @@ Every field is optional, and regexes are JSON strings: a backslash is written tw
 | `exclude` | Path globs for changed files to leave out of `source.diff` and `tests.diff`, to save tokens. See "Excluding files" |
 | `signals` | Rules for `signals.md`. See "Signal rules" |
 | `neverTrivial` | Paths that make a PR ticked "trivial" not trivial, however small |
-| `trivialCheckbox` | Regex for the PR template's "trivial change" box. `""` turns the trivial fast path off |
+| `trivialCheckbox` | Regex for the [PR template](pr-template.md)'s "trivial change" box. `""` turns the trivial fast path off |
 | `mobileRoot` | The mobile app's folder (`"apps/mobile/"`). Turns on device-platform requirements: which of iOS and Android a change must be run on |
 | `revert.runners` | Which runner the revert check runs matching test files with, instead of detecting it. See "Revert check runners" |
 
@@ -215,7 +215,8 @@ Drafts both project files for the repository it runs in:
 1. Reads the agent and contributor guides, the layout, the test setup and CI, and how auth, data access, the schema and outbound sends are done, and how the app is started.
 2. Drafts `config.json` and validates it with `reviewkit check-config`.
 3. Drafts `project.md`. Every rule cites a path; anything it couldn't tell goes under Open questions.
-4. Shows you both, and writes them to `.reviewkit/` only after your yes. It never commits.
+4. If the repository has no PR template, drafts `.github/pull_request_template.md` from `templates/pull_request_template.md`, with the optional sections that fit ([The PR template](pr-template.md)). If it has one, suggests the sections it lacks.
+5. Shows you the drafts, and writes them only after your yes. It never commits.
 
 Run it again with `--update` to revise existing files; it proposes changes as a diff.
 

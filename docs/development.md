@@ -29,6 +29,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/analytics.test.ts` | The analytics page: an empty database, runs without usage, settings or statuses, Markdown-only reviews, the page's own script run against a stub document, JSON that no quote can break out of, no external references, the tracked-tree guard, and the opener with its fallbacks |
 | `tests/unit/review/trace-check.test.ts` | The trace checker on review logs written in Claude Code's and Codex's formats, in `tests/fixtures/traces/`: one review that keeps every rule, and one that breaks each, per host |
 | `tests/unit/review/state.test.ts` | The database: runs and their numbering, joining an active run, replacing one, two connections and three racing processes on one file, usage history, deletion |
+| `tests/unit/review/pr-template.test.ts` | The shipped PR template: identical to ReviewKit's own, its trivial box matched by the default `trivialCheckbox`, no live `## Expected paths` heading |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
 The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and revert check runner overrides.
