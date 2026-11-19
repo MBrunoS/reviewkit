@@ -28,7 +28,7 @@ A Blocker needs **proof**: a concrete failing scenario tied to `path:line`, a re
 
 - An H-risk plan case with no test, or with a test that covers only part of it.
 - A new test that claims to test the change but still passes with the change reverted, and isn't a deliberate negative control.
-- A required device platform that nobody ran. When the PR predates the template's Mobile section, "no device evidence" is still a Should fix, but at M risk.
+- A required device platform that nobody ran. When the PR has no Mobile section, "no device evidence" is still a Should fix, but at M risk.
 - Behaviour the PR removed that nothing replaces, or that is replaced only in some of the situations the old code covered (the screen open, the connection up, one tab, one caller).
 - Code the intent doesn't explain, when it carries risk. Mechanical or harmless unexplained code is a Test improvement, or gets left out.
 - A template claim that's false or incomplete. For example, "Schema: none" when the schema changed, or a Blast radius that misses a caller depending on the changed behaviour.

@@ -14169,9 +14169,9 @@ ${issue.body || "_(no body)_"}`
     const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
     const ticked = platformsTicked(body);
     const missing = mobile === "both" ? ["ios", "android"].filter((p) => !ticked[p]) : mobile === "ios" || mobile === "android" ? ticked[mobile] ? [] : [mobile] : mobile === "either" && !ticked.ios && !ticked.android ? ["any device"] : [];
-    const preTemplate = !hasMobileSection(body);
-    const mobileLine = mobile === "none" ? "" : preTemplate ? `
-> **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}. The PR has no template Mobile section, so platform testing is **unknown**: look for device evidence in the description.` : `
+    const noMobileSection = !hasMobileSection(body);
+    const mobileLine = mobile === "none" ? "" : noMobileSection ? `
+> **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}. The PR has no Mobile section, so platform testing is **unknown**: look for device evidence in the description.` : `
 > **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}; author ticked ${[ticked.ios && "iOS", ticked.android && "Android"].filter(Boolean).join(" + ") || "nothing"}` + (missing.length ? `. **Not run on: ${missing.join(", ")}.**` : ".");
     let remaining = contextLimits.intentChars;
     let omitted = 0;
@@ -14357,7 +14357,7 @@ ${shown}${more}`;
       intentBoundary,
       trivialTicked: trivialTicked && !trivialConflicts.length && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
-      mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== "none" && preTemplate }
+      mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== "none" && noMobileSection }
     };
     writeFileSync5(join14(outDir, "report-prose.json"), "{}\n");
     return { meta, files, cuts };

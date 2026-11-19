@@ -47,7 +47,7 @@ Interpret revert verdicts:
 - broken-at-head: mention environment/flake once; a PR-caused demonstrated defect may be a Blocker.
 - e2e: unverified here; consult CI, execute or a person for coverage.
 
-When intent has a Mobile line, read `references/mobile.md` to assess required platforms and unknown older-template evidence.
+When intent has a Mobile line, read `references/mobile.md` to assess required platforms, and device evidence when the PR has no Mobile section.
 
 ## Output
 

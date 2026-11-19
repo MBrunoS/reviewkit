@@ -495,12 +495,12 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       : mobile === 'ios' || mobile === 'android' ? (ticked[mobile] ? [] : [mobile])
       : mobile === 'either' && !ticked.ios && !ticked.android ? ['any device']
       : []
-    const preTemplate = !hasMobileSection(body)
+    const noMobileSection = !hasMobileSection(body)
     const mobileLine =
       mobile === 'none' ? ''
-      : preTemplate
+      : noMobileSection
         ? `\n> **Mobile:** needs ${mobile === 'either' ? 'either platform' : mobile === 'both' ? 'iOS and Android' : mobile}` +
-          '. The PR has no template Mobile section, so platform testing is **unknown**: look for device evidence in the description.'
+          '. The PR has no Mobile section, so platform testing is **unknown**: look for device evidence in the description.'
       : `\n> **Mobile:** needs ${mobile === 'either' ? 'either platform' : mobile === 'both' ? 'iOS and Android' : mobile}` +
         `; author ticked ${[ticked.ios && 'iOS', ticked.android && 'Android'].filter(Boolean).join(' + ') || 'nothing'}` +
         (missing.length ? `. **Not run on: ${missing.join(', ')}.**` : '.')
@@ -646,7 +646,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     }
     const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, intentBoundary, trivialTicked: trivialTicked && !trivialConflicts.length && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
-      mobile: { required: mobile, ticked, missing: preTemplate ? [] : missing, unknown: mobile !== 'none' && preTemplate } }
+      mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== 'none' && noMobileSection } }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
     return { meta, files, cuts }
   }
