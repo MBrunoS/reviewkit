@@ -159,3 +159,13 @@ export function plannedSkips(
   }
   return skips
 }
+
+/**
+ * The one stage this headless session runs, when the launcher started one
+ * session per stage (`REVIEWKIT_HEADLESS_STAGE`, with `REVIEWKIT_HEADLESS_RUN`
+ * naming this run). Undefined otherwise.
+ */
+export function pinnedStage(run: { id: string; mode: string }): Stage | undefined {
+  const stage = process.env.REVIEWKIT_HEADLESS_STAGE
+  return run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === run.id && stage && isStage(stage) ? stage : undefined
+}

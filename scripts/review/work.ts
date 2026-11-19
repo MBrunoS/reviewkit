@@ -33,8 +33,8 @@ import { hostArg, sessionArg, usageError, type Args } from './args'
 import { checkpoint, describeBudget, type BudgetStatus, type Measure } from './budget'
 import { listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
-import { isStage, nextStages, refusal, type Stage, type StageRow } from './runs'
-import { completeStage, guardFinish, runDetails } from './stage'
+import { isStage, nextStages, pinnedStage, refusal, type Stage, type StageRow } from './runs'
+import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
 import { buildSpec, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
 import { adoptStage, assertCoordinator, checkAdopt, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
 import type { Host } from './settings'
@@ -208,41 +208,9 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     if (!unavailable.some((u) => u.stage === stage)) unavailable.push({ stage, reason: error.message })
   }
   for (;;) {
-    const run = getRun(db, repo, id)
-    if (!run) throw new Refused(`run ${id} was removed`)
-    const stopNow = closed(db, run, session)
-    if (stopNow) return stopNow
-    const where = standing(run, stagesOf(db, run.key))
-    const base = { run: run.id, ...withBudget, ready: where.ready, running: where.running, ...(where.held.length ? { held: where.held } : {}) }
-    if (wanted !== undefined && !where.ready.includes(wanted)) {
-      throw new Refused(refusal(run.state, stagesOf(db, run.key), 'begin', wanted) ?? `${wanted} is not ready`)
-    }
-    const candidates = (wanted !== undefined ? [wanted] : where.claimable).filter((stage) => !taken.has(stage) && !unavailable.some((u) => u.stage === stage))
-    if (!candidates.length) {
-      if (unavailable.length) {
-        return { ...base, unavailable, status: 'blocked', message: `no ready stage could be claimed: ${unavailable.map(({ stage, reason }) => `${stage}: ${reason}`).join('; ')}` }
-      }
-      const status = where.status === 'available' ? 'running' : where.status
-      return {
-        ...base, status,
-        message: status === 'running' ? `wait for ${where.running.join(', ')}` : status === 'held' ? 'every ready stage needs claiming by name: see held' : 'every stage is settled',
-      }
-    }
-    // Subagent stages first, so workers start before inline work, then an inline explain
-    // before plan, so its paraphrase is written before the session reads intent.md (#86).
-    // Routing needs no full spec.
-    const ctx = specContext(db, run)
-    const ordered = candidates.map((stage) => {
-      try { return { stage, rank: claimRank(run, stage, host, ctx) } } catch (error) { skip(stage, error); return undefined }
-    }).filter((c) => c !== undefined).sort((a, b) => a.rank - b.rank)
-    if (!ordered.length) continue
-    const { stage } = ordered[0]
-    // Standard's execute runs on demand: skipped, with its reason, when the audit left nothing for it.
-    const notNeeded = wanted === undefined ? executeOnDemand(run, stage) : null
-    if (notNeeded) {
-      try { stageStep(db, run.key, 'skip', stage, notNeeded, { session }) } catch (error) { skip(stage, error) }
-      continue
-    }
+    const next = selectStage(db, repo, id, { host, session, wanted, taken, unavailable, skip })
+    if ('result' in next) return { ...next.result, ...withBudget }
+    const { run, stage, ctx } = next
     let spec: ReturnType<typeof buildSpec>
     try {
       if (stage === 'finish') guardFinish(run, 'begin')
@@ -262,6 +230,83 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     }
     return { ...claimed(db, run, stage, attempt, host, spec, unavailable.length ? { unavailable } : {}), ...withBudget }
   }
+}
+
+interface Selection {
+  host: Host
+  session?: string
+  wanted?: Stage
+  /** Stages another claim began first. */
+  taken?: Set<Stage>
+  /** Stages that could not be claimed, and why: skipped, and reported when nothing else is left. */
+  unavailable?: { stage: Stage; reason: string }[]
+  /** Called with a stage whose routing failed; rethrows what it doesn't handle. */
+  skip?: (stage: Stage, error: unknown) => void
+}
+
+/**
+ * The stage a claim takes next, or the reply when it takes none. Applies
+ * Standard's on-demand skip of execute on the way, as a plain claim does.
+ * Throws `Refused` when a stage asked for by name isn't ready.
+ */
+function selectStage(db: Db, repo: number, id: string, { host, session, wanted, taken = new Set(), unavailable = [], skip = (_s, error) => { throw error } }: Selection):
+  { run: Run; stage: Stage; ctx: SpecContext } | { result: WorkResult } {
+  for (;;) {
+    const run = getRun(db, repo, id)
+    if (!run) throw new Refused(`run ${id} was removed`)
+    const stopNow = closed(db, run, session)
+    if (stopNow) return { result: stopNow }
+    const where = standing(run, stagesOf(db, run.key))
+    const base = { run: run.id, ready: where.ready, running: where.running, ...(where.held.length ? { held: where.held } : {}) }
+    if (wanted !== undefined && !where.ready.includes(wanted)) {
+      throw new Refused(refusal(run.state, stagesOf(db, run.key), 'begin', wanted) ?? `${wanted} is not ready`)
+    }
+    const candidates = (wanted !== undefined ? [wanted] : where.claimable).filter((stage) => !taken.has(stage) && !unavailable.some((u) => u.stage === stage))
+    if (!candidates.length) {
+      if (unavailable.length) {
+        return { result: { ...base, unavailable, status: 'blocked', message: `no ready stage could be claimed: ${unavailable.map(({ stage, reason }) => `${stage}: ${reason}`).join('; ')}` } }
+      }
+      const status = where.status === 'available' ? 'running' : where.status
+      return {
+        result: {
+          ...base, status,
+          message: status === 'running' ? `wait for ${where.running.join(', ')}` : status === 'held' ? 'every ready stage needs claiming by name: see held' : 'every stage is settled',
+        },
+      }
+    }
+    // Subagent stages first, so workers start before inline work, then an inline explain
+    // before plan, so its paraphrase is written before the session reads intent.md (#86).
+    // Routing needs no full spec.
+    const ctx = specContext(db, run)
+    const ordered = candidates.map((stage) => {
+      try { return { stage, rank: claimRank(run, stage, host, ctx) } } catch (error) { skip(stage, error); return undefined }
+    }).filter((c) => c !== undefined).sort((a, b) => a.rank - b.rank)
+    if (!ordered.length) continue
+    const { stage } = ordered[0]
+    // Standard's execute runs on demand: skipped, with its reason, when the audit left nothing for it.
+    const notNeeded = wanted === undefined ? executeOnDemand(run, stage) : null
+    if (notNeeded) {
+      try { stageStep(db, run.key, 'skip', stage, notNeeded, { session }) } catch (error) { skip(stage, error) }
+      continue
+    }
+    return { run, stage, ctx }
+  }
+}
+
+/**
+ * The stage a plain `work` would claim next, without beginning it, or the
+ * reply when there is none. Standard's on-demand skips are applied, so the
+ * stage returned is one that will run. The headless launcher names each
+ * session's stage with it, in the same order `claim` uses.
+ */
+export function nextClaim(db: Db, repo: number, id: string, host: Host, session: string | undefined): { stage: Stage } | { result: WorkResult } {
+  const unavailable: { stage: Stage; reason: string }[] = []
+  const skip = (stage: Stage, error: unknown) => {
+    if (!(error instanceof Refused)) throw error
+    unavailable.push({ stage, reason: error.message })
+  }
+  const next = selectStage(db, repo, id, { host, session, unavailable, skip })
+  return 'result' in next ? next : { stage: next.stage }
 }
 
 /**
@@ -327,9 +372,13 @@ export function main({ positionals, values }: Args): void {
   if (adopt && stage === undefined) usageError('--adopt needs --stage: the running stage to take over')
   const host = hostArg(values.host)
   const session = sessionOf(values)
-  const { db, repo, root } = openRun(positionals[0])
+  const { db, repo, root, run } = openRun(positionals[0])
   try {
-    print(claim(db, repo, root, positionals[0], { host, session, stage: stage as Stage | undefined, adopt }))
+    // A headless stage session claims its own stage, by name, and no other.
+    const pinned = pinnedStage(run)
+    const wanted = (stage as Stage | undefined) ?? pinned
+    if (wanted !== undefined) guardPinned(run, wanted, 'begin')
+    print(claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt }))
   } catch (error) {
     if (!(error instanceof Refused)) throw error
     console.error(`reviewkit work refused: ${error.message}`)
@@ -354,6 +403,13 @@ export function submit({ positionals, values }: Args): void {
   const session = sessionOf(values)
   const { db, repo, run, root } = openRun(id)
   try {
+    try { guardPinned(run, stage, 'done') } catch (error) {
+      console.error(`reviewkit submit refused: ${(error as Error).message}`)
+      process.exitCode = 1
+      return
+    }
+    // A headless stage session submits its stage and stops: the launcher starts the next session.
+    const stageSession = pinnedStage(run) !== undefined
     const completedBy = (a: string) => {
       const row = stagesOf(db, run.key).find((s) => s.stage === stage)!
       return row.state === 'done' && row.attempt === a
@@ -403,13 +459,13 @@ export function submit({ positionals, values }: Args): void {
       // A repeated submission begins nothing: it returns the claim the first one made, if that stage still runs.
       if (repeated) {
         const current = getRun(db, repo, id)
-        const again = noClaim || !current ? undefined : resend(db, repo, current, attempt, host!, session)
+        const again = noClaim || stageSession || !current ? undefined : resend(db, repo, current, attempt, host!, session)
         const { run: _, ...result } = again ?? { run: run.id, ...status() }
         print({ run: run.id, ...done, ...result })
         return
       }
       // Headless Phase A ends at the report; the launcher validates the draft.
-      if (noClaim || (run.mode === 'headless' && stage === 'report')) {
+      if (noClaim || stageSession || (run.mode === 'headless' && stage === 'report')) {
         print({ run: run.id, ...done, ...status() })
         return
       }

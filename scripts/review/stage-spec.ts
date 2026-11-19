@@ -5,7 +5,7 @@ import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './cli'
 import { deepWorkflow, explanationLayout, isStoredLevel, STANDARD_OUTPUT } from './depth'
 import { openRun } from './run-context'
-import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
+import { isStage, OUTPUT, pinnedStage, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
 import { BLIND_STAGES, type listEvidence } from './evidence'
 import { effectiveStages, limitsFor, loadSettings, verificationModels, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
@@ -288,7 +288,8 @@ export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Hos
   const previous = run.previous ? getRun(db, repo, run.previous) : undefined
   const baseline = run.incremental && ctx.meta.baseline === 'baseline' ? join(run.root, run.workspace, 'baseline') : undefined
   const result = stageSpec(run, name, host, ctx.settings, toolRoot(), ctx.meta.diffBytes, ctx.trivialCandidate, previous, noNearbyLeadsFor(run, name, ctx.stages), baseline,
-    run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages))
+    // A headless stage session starts fresh: plan's reads stayed in plan's session, so explain is blind whatever began first.
+    run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages) && !pinnedStage(run))
   if (!existsSync(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`)
   return result
 }

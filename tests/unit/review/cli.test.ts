@@ -497,6 +497,19 @@ describe('headless review and watch', () => {
   const codexAuth = ['CODEX_API_KEY', 'OPENAI_API_KEY']
   const shellSecrets = ['SERVICE_PASSWORD', 'SERVICE_SECRET', 'SERVICE_TOKEN_FILE']
 
+  /** The stage each agent session was started for, in order: `all` for a single-session launch. */
+  const stagesLaunched = () => readFileSync(env.REVIEWKIT_TEST_LAUNCHES + '.stages', 'utf8').trim().split('\n')
+  /** Launches that reached the report: one per review, whatever the number of sessions. */
+  const reviewsLaunched = () => stagesLaunched().filter((stage) => stage === 'report' || stage === 'all').length
+  /** The <cli> each agent session bound from its prompt, without repeats: every stage session binds the same one. */
+  const cliBindings = () => [...new Set(readFileSync(env.REVIEWKIT_TEST_CLI_LOG!, 'utf8').trim().split('\n'))]
+  /** Every session's environment check, which must agree. */
+  const agentEnv = () => {
+    const lines = readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8').trim().split('\n')
+    expect(new Set(lines).size, 'every stage session gets the same environment').toBe(1)
+    return JSON.parse(lines[0])
+  }
+
   function prepare(host: 'claude' | 'codex', complete = true) {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'Base')
     // The fake agent goes from audit straight to the report.
@@ -525,12 +538,16 @@ describe('headless review and watch', () => {
     publish(head)
     const commands = complete ? `
 run="$REVIEWKIT_HEADLESS_RUN"
+# A Standard or Lite launch starts one session per stage: do only the pinned one.
+pinned="${'\${REVIEWKIT_HEADLESS_STAGE:-}'}"
+printf '%s\n' "${'\${pinned:-all}'}" >> "$REVIEWKIT_TEST_LAUNCHES.stages"
 stages="plan explain audit"
 # A Lite run skipped every analysis stage: its one pass is the report.
 if "$cli" status "$run" --json | grep -q '"reason": *"Lite"'; then stages=""; fi
 for stage in $stages; do
+  if [ -n "$pinned" ] && [ "$stage" != "$pinned" ]; then continue; fi
   if [ "$stage" = plan ] && [ "${'\${REVIEWKIT_TEST_KEEP_PLAN:-}'}" = 1 ]; then continue; fi
-  if [ "$stage" = explain ] && [ -n "${'\${REVIEWKIT_TEST_PAUSE_AFTER_PLAN:-}'}" ]; then
+  if [ "$stage" = audit ] && [ -n "${'\${REVIEWKIT_TEST_PAUSE_AFTER_PLAN:-}'}" ]; then
     touch "$REVIEWKIT_TEST_PAUSE_AFTER_PLAN"
     exec sleep 30
   fi
@@ -545,6 +562,7 @@ for stage in $stages; do
   if [ "$stage" = explain ]; then printf '## What the diff does\n\nTest stage\n' > "$stage.md"; else printf 'Test stage\n' > "$stage.md"; fi
   "$cli" stage done "$run" "$stage"
 done
+if [ -n "$pinned" ] && [ "$pinned" != report ]; then exit 0; fi
 "$cli" stage begin "$run" report
 printf '{"trivial":"Trivial: fixture"}\n' > report-prose.json
 "$cli" report "$run"
@@ -649,7 +667,7 @@ ${commands}
     expect(result.status, result.stderr).toBe(0)
     expect(result.stderr).toContain('Review level: lite')
     // Codex's login shell puts another reviewkit first on PATH; the agent still calls this checkout's CLI.
-    expect(readFileSync(env.REVIEWKIT_TEST_CLI_LOG!, 'utf8')).toBe(`${env.REVIEWKIT_TEST_CLI}\n`)
+    expect(cliBindings()).toEqual([env.REVIEWKIT_TEST_CLI])
     expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, review: expect.stringMatching(/review\.json$/) })
     expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
@@ -669,9 +687,9 @@ ${commands}
     expect(launch).toContain(JSON.stringify(`Bash("${env.REVIEWKIT_TEST_CLI}" evidence *)`))
     // A bare reviewkit could resolve to another installation, so the agent may not run one.
     expect(launch).not.toContain(JSON.stringify('Bash(reviewkit evidence *)'))
-    expect(readFileSync(env.REVIEWKIT_TEST_CLI_LOG!, 'utf8')).toBe(`${env.REVIEWKIT_TEST_CLI}\n`)
+    expect(cliBindings()).toEqual([env.REVIEWKIT_TEST_CLI])
     expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
-    expect(JSON.parse(readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8')).present)
+    expect(agentEnv().present)
       .toEqual([...claudeAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/) })
     expect(artifact('7-1', 'report.md')).toContain('Headless')
@@ -770,8 +788,9 @@ ${commands}
     step(...watch)
     step('watch', '--host', 'codex', '--author', 'test', '--standard')
     const launches = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
-    expect(launches.match(/-a never exec/g)).toHaveLength(1)
-    expect(JSON.parse(readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8'))).toEqual({
+    expect(reviewsLaunched()).toBe(1)
+    expect(stagesLaunched()).toEqual(['explain', 'plan', 'audit', 'report'])
+    expect(agentEnv()).toEqual({
       present: [...codexAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'],
       shell: ['REVIEWKIT_HEADLESS_RUN'],
     })
@@ -794,7 +813,7 @@ ${commands}
     publish(nextHead)
     step(...watch)
     expect(JSON.parse(artifact('7-2', 'review.json')).subject.head).toBe(nextHead)
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(2)
+    expect(reviewsLaunched()).toBe(2)
   })
 
   it('recognizes an interactive draft and a finished interactive review at the same head', () => {
@@ -862,7 +881,7 @@ ${commands}
     delete env.REVIEWKIT_TEST_CORRUPT
     step(...watch)
     step('check-review', '7-2')
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(2)
+    expect(reviewsLaunched()).toBe(2)
   })
 
   it('claims one launch when two watchers race from worktrees with different bases', async () => {
@@ -884,7 +903,7 @@ ${commands}
       execute(process.execPath, args, { cwd: other, env: { ...env, REVIEWKIT_TEST_RACE: race, REVIEWKIT_TEST_WORKER: 'second', REVIEWKIT_TEST_PR: otherPr } }),
     ])
     expect(readdirSync(race).sort()).toEqual(['first', 'second'])
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(1)
+    expect(reviewsLaunched()).toBe(1)
     const status = JSON.parse(run('status', '7', '--json').stdout)
     expect(status.runs).toHaveLength(1)
     expect(JSON.parse(readFileSync(resolve(repo, status.runs[0].workspace, 'review.json'), 'utf8')).subject.head)
@@ -906,7 +925,7 @@ ${commands}
       const join = run('run', 'start', '7', '--join')
       expect(join.status).toBe(1)
       expect(join.stderr).toContain('headless launcher still owns run 7-1')
-      expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(1)
+      expect(reviewsLaunched()).toBe(1)
     } finally {
       launcher!.kill('SIGKILL')
       writeFileSync(pause + '.release', '')
@@ -922,7 +941,7 @@ ${commands}
     step('review', '7', '--headless', '--host', 'codex', '--resume', '7-1')
     step('check-review', '7-1')
     expect(status()).toMatchObject([{ run: '7-1', state: 'active', activity: 'draft', waitingFor: 'reviewer' }])
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8').match(/-a never exec/g)).toHaveLength(1)
+    expect(reviewsLaunched()).toBe(1)
   }, 12_000)
 
   it('resumes the same headless run after SIGTERM without repeating completed stages', async () => {
@@ -3353,6 +3372,31 @@ describe('work and submit: what a plain claim leaves alone', () => {
   }
   const stateOf = (id: string, stage: string) =>
     JSON.parse(run('status', id, '--json').stdout).runs[0].stages.find((s: { stage: string }) => s.stage === stage).state
+
+  it('keeps a headless stage session to its own stage: work claims it, submit claims nothing after it (#91)', () => {
+    const r = seed({ mode: 'headless', skip: { nearby: 'off' } })
+    meta(r)
+    write(r.id, 'intent.md', '# PR #7\n')
+    env.REVIEWKIT_HEADLESS_RUN = r.id
+    env.REVIEWKIT_HEADLESS_STAGE = 'plan'
+    try {
+      // Explain would come first in a plain claim; this session runs plan.
+      const other = run('work', r.id, '--host', 'claude', '--stage', 'explain')
+      expect(other.status).toBe(1)
+      expect(other.stderr).toContain('this headless session runs only plan')
+      expect(run('stage', 'begin', r.id, 'explain').stderr).toContain('this headless session runs only plan')
+      const plan = json(run('work', r.id, '--host', 'claude'))
+      expect(plan).toMatchObject({ status: 'claimed', began: 'plan' })
+      write(r.id, 'plan.md', 'Plan\n')
+      const submitted = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude'))
+      expect(submitted).toMatchObject({ submitted: 'plan', status: 'available' })
+      expect(submitted).not.toHaveProperty('began')
+      expect(stateOf(r.id, 'explain')).toBe('pending')
+    } finally {
+      delete env.REVIEWKIT_HEADLESS_RUN
+      delete env.REVIEWKIT_HEADLESS_STAGE
+    }
+  })
 
   it('holds a failed stage until it is claimed by name, instead of retrying it in a loop', () => {
     const r = seed({ skip: { explain: 'test' } })

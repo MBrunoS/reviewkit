@@ -26,7 +26,7 @@ import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { renderRecord, requireHumanConfirmation } from './report'
-import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, type RunState, type Stage, type StageAction } from './runs'
+import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStage, type RunState, type Stage, type StageAction } from './runs'
 import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
 
@@ -64,6 +64,7 @@ export function main({ positionals, values }: Args): void {
   if (stages.includes('finish')) {
     try { guardFinish(run, action as StageAction) } catch (error) { refuse((error as Error).message) }
   }
+  try { for (const stage of stages) guardPinned(run, stage, action as StageAction) } catch (error) { refuse((error as Error).message) }
   let after = run
   // Printed, so a stage begun here can be submitted with its attempt.
   const begun = action === 'begin' ? randomUUID() : undefined
@@ -79,6 +80,18 @@ export function main({ positionals, values }: Args): void {
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
   const what = action === 'begin' ? `${stages[0]} stage, attempt ${begun}` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
   console.log(`PR #${run.pr}: ${what} (run ${id}; ${then})`)
+}
+
+/**
+ * A stage session begins, completes and fails only its own stage, so it can't
+ * claim the next one and exit with it running. Skips stay open: a trivial
+ * plan skips the analysis stages. Throws `Refused`.
+ */
+export function guardPinned(run: Pick<Run, 'id' | 'mode'>, stage: Stage, action: StageAction): void {
+  const pinned = pinnedStage(run)
+  if (pinned && action !== 'skip' && stage !== pinned) {
+    throw new Refused(`this headless session runs only ${pinned}; the launcher starts a new session for ${stage}. Submit ${pinned} and stop`)
+  }
 }
 
 /**

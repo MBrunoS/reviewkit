@@ -247,6 +247,51 @@ describe('rules for work and submit', () => {
   })
 })
 
+describe('one headless session per stage (#91)', () => {
+  let n = 0
+  const at = () => new Date(Date.UTC(2026, 10, 10, 12, 0, n++)).toISOString()
+  const created = '2026-11-10T11:00:00.000Z'
+  /** A Claude stage session: its launch prompt, then each [tool, input, result] in turn. */
+  const session = (stage: string, steps: [string, object, string?][]) => {
+    const sessionId = `s-${stage}`
+    const entries: object[] = [{ type: 'user', timestamp: at(), sessionId, cwd: '/repo/.review/pr-7/runs/1', message: { role: 'user', content: `Run ReviewKit headless Phase A stage ${stage} for existing run 7-1 of PR #7 (created ${created}).` } }]
+    steps.forEach(([name, input, result], i) => {
+      const id = `${stage}-${i}`
+      entries.push({ type: 'assistant', timestamp: at(), sessionId, message: { id: `m-${id}`, model: 'claude-test', usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: 'tool_use', id, name, input }] } })
+      entries.push({ type: 'user', timestamp: at(), sessionId, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result ?? 'ok' }] } })
+    })
+    return parseClaudeLog(entries.map((e) => JSON.stringify(e)).join('\n'), `${sessionId}.jsonl`)
+  }
+  const claim = (stage: string, extra = '') => ['Bash', { command: `reviewkit work 7-1 --host claude --stage ${stage}` },
+    `{"run":"7-1","began":"${stage}","attempt":"a","status":"claimed","spec":{"execution":{"mode":"inline","model":"inherit"}${extra}}}`] as [string, object, string]
+  const ws = '/repo/.review/pr-7/runs/1'
+  const paraphrase: [string, object] = ['Write', { file_path: `${ws}/explain.md`, content: '## What the diff does\nSaving a task retries once on a timeout.' }]
+  const intent: [string, object] = ['Read', { file_path: `${ws}/intent.md` }]
+  const submit = (stage: string): [string, object, string] => ['Bash', { command: `reviewkit submit 7-1 ${stage} --attempt a --host claude` }, `{"run":"7-1","submitted":"${stage}","status":"available"}`]
+  const review = (explain: [string, object, string?][]) => readTrace([
+    ...session('explain', [claim('explain', ',"paraphrase":{"blind":true}'), ...explain, submit('explain')]),
+    ...session('plan', [claim('plan'), intent, ['Write', { file_path: `${ws}/plan.md`, content: 'Plan' }], submit('plan')]),
+    ...session('audit', [claim('audit'), ['Read', { file_path: `${ws}/tests.diff` }], submit('audit')]),
+    ...session('report', [claim('report'), submit('report')]),
+  ], 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created })!
+
+  it('reads every stage session as a coordinator log and keeps every rule', () => {
+    const trace = review([paraphrase, intent])
+    expect(trace.logs).toHaveLength(4)
+    expect(trace.logs.every((log) => !log.worker)).toBe(true)
+    expect(specModes(trace)).toEqual({ explain: 'inline' })
+    expect(checkTrace(trace)).toEqual([])
+  })
+
+  it('checks the blind paraphrase in explain\'s own session, and names explain for a test it opened', () => {
+    const early = review([intent, paraphrase])
+    expect(checkTrace(early)).toEqual([expect.objectContaining({ rule: 'blind-paraphrase', log: 's-explain.jsonl' })])
+    const config = review([['Read', { file_path: '/repo/vitest.sandbox.config.ts' }], paraphrase])
+    expect(checkTrace(config)).toEqual([expect.objectContaining({
+      rule: 'blind-plan', detail: 'read vitest.sandbox.config.ts while explain was claimed (explain keeps tests closed too) before plan.md was written' })])
+  })
+})
+
 describe('stage specs', () => {
   it('reads the mode from a spec as JSON, as text, or inside a work or submit reply', () => {
     expect(specOf(call({ command: 'reviewkit stage spec 7-1 nearby --host claude', result: 'nearby: subagent (claude-sonnet-4-5)\n/opt/reviewkit/skills/review-nearby/SKILL.md' }))).toEqual({ stage: 'nearby', mode: 'subagent' })
