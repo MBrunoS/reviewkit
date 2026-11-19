@@ -596,7 +596,7 @@ function estimateInput(level, diffBytes, history) {
   const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
   return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
 }
-var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, defaultRiskPaths, deepWorkflow, STANDARD_OUTPUT, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
+var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, defaultRiskPaths, deepWorkflow, STANDARD_OUTPUT, STANDARD_PLAN_CASES, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
 var init_depth = __esm({
   "scripts/review/depth.ts"() {
     "use strict";
@@ -609,6 +609,7 @@ var init_depth = __esm({
     defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i;
     deepWorkflow = (level) => level === "deep" || level === "ultra";
     STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 };
+    STANDARD_PLAN_CASES = 10;
     HEADLESS_CODEX_INLINE = "headless codex exec cannot spawn agents: multi_agent is deprecated and multi_agent_v2 is off";
     BIG_DIFF_BYTES = 2e5;
     TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
@@ -14897,6 +14898,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key)}`).join("; ")}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : [],
       ...standard && standardScope(stage) ? [standardScope(stage)] : [],
+      ...standard && stage === "plan" ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : [],
       ...standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage])] : [],
       ...standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check-report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : [],
       `Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,

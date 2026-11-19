@@ -215,6 +215,10 @@ it("gives Standard's stages its scope, a Needs Deep line for more, and an output
     expect(text(stage, 'deep')).not.toContain('Standard scope')
   }
   expect(text('report')).toContain('do not investigate new risks')
+  // A plan on its own planned at Deep's breadth (#91): Standard caps the cases, and only Standard.
+  expect(text('plan')).toContain('At Standard, plan at most 10 cases, ranked by risk')
+  expect(text('plan', 'deep')).not.toContain('plan at most')
+  expect(text('audit')).not.toContain('plan at most')
   for (const stage of ['plan', 'explain', 'audit', 'execute', 'report'] as const) {
     expect(stageSpec(run, stage, 'claude', mergeSettings({}), root, 1).budget.output).toEqual({ evidenceSentences: 2, fixSentences: 1, reportLines: 50 })
     expect(stageSpec({ ...run, level: 'deep' }, stage, 'claude', mergeSettings({}), root, 1).budget).not.toHaveProperty('output')
