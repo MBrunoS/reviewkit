@@ -1,8 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { STAGES } from '../../../scripts/review/runs'
+import { CATEGORIES, FINDING_FIELDS, FINDING_STAGES, RISKS } from '../../../scripts/review/findings'
+import { FINDING_PROSE_FIELDS, PROSE_FIELDS } from '../../../scripts/review/report'
+import { REMOVED_VERDICTS } from '../../../scripts/review/check-report'
 import { mergeSettings } from '../../../scripts/review/settings'
-import { stageSpec } from '../../../scripts/review/stage-spec'
+import { STANDARD_FREE_SEARCHES, stageSpec } from '../../../scripts/review/stage-spec'
 import type { Run } from '../../../scripts/review/state'
 
 const root = resolve(__dirname, '../../..')
@@ -57,25 +60,38 @@ it('gives Ultra the Deep explainer and effort', () => {
   expect(spec.execution).toMatchObject({ mode: 'subagent', model: mergeSettings({}).models.codex.explainDeep, reasoningEffort: 'medium' })
 })
 
-it('routes quick and small deep work inline, respects opt-out, and resolves host models for eligible workers', () => {
+it('routes by level: Standard inline, Deep and Ultra in subagents at any size, with the reason for each inline stage', () => {
   for (const stage of ['explain', 'nearby'] as const) {
     for (const host of ['claude', 'codex'] as const) {
       const spec = (over: Partial<Run>, bytes = 100_000, settings = mergeSettings({})) => stageSpec({ ...run, ...over }, stage, host, settings, root, bytes)
       expect(spec({ level: 'quick' }).execution.mode).toBe('inline')
-      expect(spec({ level: 'deep' }, 64 * 1024).execution.mode).toBe('inline')
-      expect(spec({ level: 'deep' }, 64 * 1024 + 1).execution.mode).toBe('subagent')
-      expect(spec({}, 100_000, mergeSettings({ subagents: false })).execution).toEqual({ mode: 'inline', model: 'inherit' })
+      expect(spec({}).execution).toEqual({ mode: 'inline', model: 'inherit', reason: 'Standard runs explain inline, before plan' })
+      for (const level of ['deep', 'ultra']) {
+        expect(spec({ level }, 1).execution.mode).toBe('subagent')
+        expect(spec({ level }, 64 * 1024 + 1).execution.mode).toBe('subagent')
+        expect(spec({ level }, 1).execution).not.toHaveProperty('reason')
+        expect(spec({ level }, 1, mergeSettings({ subagents: false })).execution).toEqual({ mode: 'inline', model: 'inherit', reason: 'subagents are off in settings' })
+      }
       const custom = mergeSettings({ models: { [host]: { explain: 'my-explainer', explainDeep: 'my-deep', nearby: 'my-scout' } } })
-      expect(spec({}, 100_000, custom).execution.model).toBe(stage === 'explain' ? 'my-explainer' : 'my-scout')
       expect(spec({ level: 'deep' }, 100_000, custom).execution.model).toBe(stage === 'explain' ? 'my-deep' : 'my-scout')
     }
   }
+  for (const stage of ['plan', 'audit', 'report'] as const) expect(stageSpec(run, stage, 'claude', mergeSettings({}), root, 1).execution).toEqual({ mode: 'inline', model: 'inherit' })
+})
+
+it('runs explain and nearby inline under headless Codex, which cannot spawn agents, and says why', () => {
+  const headless: Run = { ...run, level: 'deep', mode: 'headless' }
+  for (const stage of ['explain', 'nearby'] as const) {
+    expect(stageSpec(headless, stage, 'codex', mergeSettings({}), root, 1).execution).toEqual({ mode: 'inline', model: 'inherit', reason: expect.stringMatching(/headless codex exec cannot spawn agents/) })
+    expect(stageSpec(headless, stage, 'claude', mergeSettings({}), root, 1).execution.mode).toBe('subagent')
+  }
+  expect(stageSpec(headless, 'explain', 'codex', mergeSettings({}), root, 1).paraphrase).toEqual({ blind: true })
 })
 
 
 it('keeps a trivial candidate inline and gives only its planner the conditional skip instruction', () => {
-  const explain = stageSpec(run, 'explain', 'claude', mergeSettings({}), root, 100_000, true)
-  expect(explain.execution.mode).toBe('inline')
+  const explain = stageSpec({ ...run, level: 'deep' }, 'explain', 'claude', mergeSettings({}), root, 100_000, true)
+  expect(explain.execution).toMatchObject({ mode: 'inline', reason: 'trivial candidate: plan runs first and may skip explain' })
   expect(explain.instructions.join(' ')).not.toContain('stage skip')
   const plan = stageSpec(run, 'plan', 'codex', mergeSettings({}), root, 100_000, true)
   expect(plan.instructions.join(' ')).toContain('stage skip 42-1 explain audit execute nearby handoff --reason trivial')
@@ -113,10 +129,21 @@ it('gives each stage its own investigation limits from the run, and the evidence
   expect(spec('nearby').budget.limits).toEqual({ leads: 1 })
   expect(spec('execute').budget.limits).toEqual({ probes: 4 })
   expect(spec('handoff').budget.limits).toEqual({ checks: 2 })
-  expect(spec('audit').budget.limits).toEqual({})
+  expect(spec('audit').budget.limits).toEqual({ additionalFiles: 3, leads: 1 })
   expect(spec('nearby').instructions.join(' ')).toContain('at most 1 nearby leads to investigate')
+  // Standard bounds reading and follow-up leads in every stage that reads code; Deep keeps only the per-stage limits.
+  expect(spec('plan').budget.limits).toEqual({ additionalFiles: 3, leads: 1 })
+  expect(spec('explain').budget.limits).toEqual({ additionalFiles: 3, leads: 1 })
+  expect(spec('report').budget.limits).toEqual({ additionalFiles: 3 })
+  expect(spec('audit').instructions.join(' ')).toContain('at most 1 follow-up leads to trace past the changed code')
+  const deep = { ...pinned, level: 'deep' }
+  expect(spec('plan', deep).budget.limits).toEqual({ additionalFiles: 3 })
+  expect(spec('audit', deep).budget.limits).toEqual({})
+  expect(spec('report', deep).budget.limits).toEqual({})
   // A run from before budgets uses the current settings.
-  expect(spec('plan', run).budget).toMatchObject({ limits: { additionalFiles: 9 }, tokens: null })
+  expect(spec('plan', { ...run, level: 'deep' }).budget).toMatchObject({ limits: { additionalFiles: 9 }, tokens: null })
+  // A shared limit the reviewer set beats Standard's built-in default for it.
+  expect(spec('plan', run).budget.limits).toEqual({ additionalFiles: 9, leads: 1 })
   expect(spec('audit').evidence).toEqual({
     list: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence list 42-1 --stage audit --json`,
     add: `${JSON.stringify(join(root, 'bin/reviewkit'))} evidence add 42-1 --json`,
@@ -151,9 +178,84 @@ it('targets Standard explanation at what signals flag, and says whether the para
     expect(explain({ level }).explainScope).toBe('full')
     expect(explain({ level }).instructions.join(' ')).not.toContain('explainScope is targeted')
   }
-  // Inline, the plan already read the intent in this session.
-  expect(explain({ level: 'deep' }, 1_000).paraphrase).toEqual({ blind: false })
-  expect(explain({}, 100_000, mergeSettings({ subagents: false })).instructions.join(' ')).toContain('paraphrase.blind is false')
+  // Inline explain is claimed before plan, so it is blind too; only once plan has begun is it not.
+  expect(explain({ level: 'deep' }, 1_000, mergeSettings({ subagents: false })).paraphrase).toEqual({ blind: true })
+  expect(explain({}).instructions.join(' ')).toContain('Do not open intent.md until that section has a description under it')
+  const afterPlan = stageSpec(run, 'explain', 'claude', mergeSettings({}), root, 1, false, undefined, false, undefined, undefined, undefined, true)
+  expect(afterPlan.paraphrase).toEqual({ blind: false })
+  expect(afterPlan.instructions.join(' ')).toContain('paraphrase.blind is false')
+  expect(stageSpec({ ...run, level: 'deep' }, 'explain', 'claude', mergeSettings({}), root, 1, false, undefined, false, undefined, undefined, undefined, true).paraphrase).toEqual({ blind: true })
   expect(explain({}).instructions.join(' ')).toContain('"What the diff does" section from the code before you read intent.md')
   expect(stageSpec(run, 'plan', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('explainScope')
+})
+
+it("gives Standard's stages its scope, a Needs Deep line for more, and an output budget; Deep gets neither", () => {
+  const text = (stage: (typeof STAGES)[number], level = 'standard') => stageSpec({ ...run, level }, stage, 'codex', mergeSettings({}), root, 1).instructions.join(' ')
+  for (const [stage, file] of [['plan', 'plan.md'], ['explain', 'explain.md'], ['audit', 'audit.md']] as const) {
+    expect(text(stage)).toContain('Standard scope: look only at the intent\'s claims, removed behaviour, what signals.md flags, and untested high-risk cases')
+    expect(text(stage)).toContain(`under "## Needs Deep" in ${file}`)
+    expect(text(stage, 'deep')).not.toContain('Standard scope')
+  }
+  expect(text('report')).toContain('do not investigate new risks')
+  for (const stage of ['plan', 'explain', 'audit', 'execute', 'report'] as const) {
+    expect(stageSpec(run, stage, 'claude', mergeSettings({}), root, 1).budget.output).toEqual({ evidenceSentences: 2, fixSentences: 1, reportLines: 50 })
+    expect(stageSpec({ ...run, level: 'deep' }, stage, 'claude', mergeSettings({}), root, 1).budget).not.toHaveProperty('output')
+  }
+  expect(text('report')).toContain('Aim for at most 50 lines in report.md')
+  expect(stageSpec(run, 'handoff', 'claude', mergeSettings({}), root, 1).budget).not.toHaveProperty('output')
+  // Lite's single pass keeps its own skill's rules.
+  expect(stageSpec({ ...run, level: 'lite' }, 'report', 'claude', mergeSettings({}), root, 1).budget).not.toHaveProperty('output')
+})
+
+it('gives the stages that record findings and prose their exact shapes, so none reads ReviewKit to learn them (#86)', () => {
+  const skill = (name: string) => readFileSync(join(root, 'skills', name, 'SKILL.md'), 'utf8')
+  for (const name of ['review-report', 'review-lite']) {
+    const text = skill(name)
+    for (const field of FINDING_FIELDS) expect(text, `${name}: ${field}`).toContain(`"${field}":`)
+    for (const value of [...CATEGORIES, ...RISKS]) expect(text, `${name}: ${value}`).toContain(`\`${value}\``)
+    for (const field of ['summary', 'header', 'details']) expect(text, `${name}: ${field}`).toContain(`\`${field}\``)
+    expect(text).not.toContain('docs/the-report.md')
+    expect(text).toContain('## How it\'s built')
+    expect(text).toMatch(/blob\/<40-character commit>/)
+  }
+  const report = skill('review-report')
+  for (const field of [...PROSE_FIELDS, ...FINDING_PROSE_FIELDS]) expect(report, field).toContain(`\`${field}\``)
+  for (const stage of FINDING_STAGES) expect(report, stage).toContain(`\`${stage}\``)
+  for (const verdict of REMOVED_VERDICTS) expect(report, verdict).toContain(verdict)
+  // The example parses and uses only fields the renderer knows.
+  const examples = [...report.matchAll(/```json\n(.*)\n```/g)].map(([, json]) => JSON.parse(json))
+  expect(Object.keys(examples[0]).sort()).toEqual([...FINDING_FIELDS].sort())
+  for (const key of Object.keys(examples[1])) expect(PROSE_FIELDS).toContain(key)
+  for (const entry of Object.values(examples[1].details as Record<string, object>)) for (const key of Object.keys(entry)) expect(FINDING_PROSE_FIELDS).toContain(key)
+  // The explainer writes plain verdicts, and the audit leaves finding add to the report.
+  expect(skill('review-explain')).not.toMatch(/^- \*\*(?:Replaced|Fewer situations|Dropped|Mechanical)/m)
+  expect(skill('review-audit')).toContain('the report stage records them with `finding add`')
+})
+
+it('tells every stage to record its evidence in one batched call (#86)', () => {
+  for (const stage of STAGES) {
+    const text = stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' ')
+    expect(text, stage).toContain(`pipe a JSON array of evidence objects, each with "stage": "${stage}"`)
+    expect(text, stage).toContain('A refused item rejects the whole batch')
+  }
+  expect(readFileSync(join(root, 'skills/review-pr/evidence.md'), 'utf8')).toContain('Record all of a stage\'s items in one call')
+  // ’ in prose, but a finding's quote stays verbatim: the render matches it against the code.
+  for (const name of ['review-report', 'review-lite']) expect(readFileSync(join(root, 'skills', name, 'SKILL.md'), 'utf8')).toContain('Never change `quote`: it must match the code exactly')
+})
+
+it('counts searches and listings toward the leads budget at Standard only (#86)', () => {
+  for (const stage of ['plan', 'explain', 'audit'] as const) {
+    const standard = stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000)
+    const text = standard.instructions.join(' ')
+    expect(standard.budget.limits).toHaveProperty('leads')
+    expect(text, stage).toContain('a search or listing past the diff and the context files (git grep, git ls-tree, Grep, Glob) is a lead, and counts toward budget.limits.leads')
+    expect(text, stage).toContain(`The first ${STANDARD_FREE_SEARCHES} in this stage are free`)
+    expect(text, stage).toContain(`under "## Needs Deep" in ${stage}.md`)
+    for (const level of ['deep', 'ultra', 'lite']) {
+      expect(stageSpec({ ...run, level }, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' '), `${level} ${stage}`).not.toContain('Searches count at Standard')
+    }
+  }
+  for (const stage of ['report', 'nearby', 'execute'] as const) {
+    expect(stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' '), stage).not.toContain('Searches count at Standard')
+  }
 })

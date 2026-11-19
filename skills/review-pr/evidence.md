@@ -20,7 +20,7 @@ Plan and explain work before anyone reads the PR's tests. The ledger withholds t
 
 ## Recording
 
-Pipe one JSON object into `evidence.add`. `stage` is the stage you are running; only a running stage can record.
+Record all of a stage's items in one call: pipe a JSON array of objects into `evidence.add`, as `printf '%s' '[{…},{…}]' | <evidence.add>`. Inside the single-quoted printf, write ’ instead of a straight apostrophe in text, or write the apostrophe as `'\''` (close the shell quote, add one, reopen). `stage` is the stage you are running; only a running stage can record. A refused item rejects the whole batch, and the message names its position: fix it and send the batch again. The reply lists the recorded items in order. One object instead of an array records one item. Each example below is one array element.
 
 ```json
 { "kind": "source", "stage": "explain", "path": "src/task.ts", "startLine": 12, "endLine": 14, "at": "head", "supports": "save now retries" }

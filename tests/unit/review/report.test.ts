@@ -1,5 +1,5 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
-import { deepReasons, exclusionNote, renderRecord } from '../../../scripts/review/report'
+import { deepReasons, deepSuggestion, exclusionNote, inlineNote, isNoneNote, renderRecord } from '../../../scripts/review/report'
 import type { RenderableReview } from '../../../scripts/review/state'
 
 const findings: Review['findings'] = [{
@@ -78,5 +78,38 @@ describe('deepReasons', () => {
     expect(deepReasons(2, 1, '## Needs Deep\n- Token refresh crosses tenants\n## Nearby leads\nnone')).toEqual([
       '2 blockers', '1 removed behaviour not fully replaced', 'the explainer flagged: Token refresh crosses tenants',
     ])
+  })
+
+  it('treats any none-note under Needs Deep as empty (#86)', () => {
+    for (const note of ['none', 'None.', '_none_', '- none.', '(none — nothing outside scope)', '_(none: every risk is in scope)_', 'None — nothing outside scope', 'none: in scope', '*None*', 'None (all in scope)']) {
+      expect(isNoneNote(note.replace(/^- /, ''))).toBe(true)
+      expect(deepReasons(0, 0, `## Needs Deep\n${note}\n## Nearby leads\nnone`)).toEqual([])
+    }
+    for (const note of ['n/a', 'Nothing to add.', 'nothing past scope', 'No risks past scope.', 'No further leads']) expect(isNoneNote(note)).toBe(true)
+    for (const reason of ['None of the retry paths are tested', 'Nonempty filters bypass the tenant check', 'Token refresh crosses tenants', 'No retry on timeout', 'Nothingness is a valid name']) {
+      expect(isNoneNote(reason)).toBe(false)
+    }
+    expect(deepReasons(0, 0, '## Needs Deep\n- (none — nothing outside scope)\n- Renames across src/legacy\n')).toEqual(['the explainer flagged: Renames across src/legacy'])
+  })
+
+  it('reads Needs Deep from plan.md and audit.md too', () => {
+    expect(deepReasons(0, 0, { plan: '## Cases\n| P1 |\n## Needs Deep\n- The cron path\n', explain: '## Needs Deep\nnone\n', audit: '## Needs Deep\n- Malformed exclude values.\n' })).toEqual([
+      'the planner flagged: The cron path', 'the audit flagged: Malformed exclude values',
+    ])
+  })
+
+  it('renders the Deep suggested line with a single period', () => {
+    const line = deepSuggestion(deepReasons(0, 0, '## Needs Deep\n- Excluded test names leak to the planner.\n- Renames across src/legacy;\n'))
+    expect(line).toBe('Deep suggested: the explainer flagged: Excluded test names leak to the planner; the explainer flagged: Renames across src/legacy. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.')
+    expect(line).not.toMatch(/\.\./)
+    expect(deepSuggestion([])).toBeNull()
+  })
+})
+
+describe('inlineNote', () => {
+  it('names each subagent stage the coordinator ran inline, with its reason', () => {
+    expect(inlineNote([{ stage: 'plan' }, { stage: 'explain', inlineReason: 'codex exec cannot spawn agents' }, { stage: 'nearby', inlineReason: null }]))
+      .toBe('Ran inline instead of in a subagent: explain (codex exec cannot spawn agents)')
+    expect(inlineNote([{ stage: 'explain' }])).toBe('')
   })
 })

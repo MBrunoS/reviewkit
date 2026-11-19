@@ -9,11 +9,11 @@ disable-model-invocation: true
 
 Use the stage spec's quoted `cli` as <cli>, `toolRoot` as <root>, run id R and workspace <ws>. The coordinator owns lifecycle commands. Follow `output.rules`; without a spec, read `<root>/skills/review-pr/output-rules.md` and resolve paths through the review entry.
 
-Read `"<cli>" status R --json` and results only for stages that ran. Include skip reasons in the header. At Standard the renderer says what Standard leaves to Deep, and suggests `--deep` itself for a Blocker, removed behaviour not fully replaced, or explain.md's `## Needs Deep`. Add one `header` line suggesting `--deep` only for a risk the renderer can't see, such as auth, permissions, tenancy, schema or payments that routing didn't catch. The renderer supplies budget, Not checked and Incomplete from the ledger; do not repeat them or claim unchecked work was verified. Findings already proven survive optional-work limits. If incremental, first read `references/incremental.md`.
+Read `"<cli>" status R --json` and results only for stages that ran. Include skip reasons in the header. At Standard the renderer says what Standard leaves to Deep, and suggests `--deep` itself for a Blocker, removed behaviour not fully replaced, or a line under `## Needs Deep` in plan.md, explain.md or audit.md. Consolidate; don't investigate new risks at Standard. Add one `header` line suggesting `--deep` only for a risk the renderer can't see, such as auth, permissions, tenancy, schema or payments that routing didn't catch. The renderer supplies budget, Not checked and Incomplete from the ledger; do not repeat them or claim unchecked work was verified. Findings already proven survive optional-work limits. If incremental, first read `references/incremental.md`.
 
 If explanation was skipped for trivial and plan.md is a single Trivial line, copy it to report-prose.json's trivial field, run report and check-review, and return. Otherwise require explain.md; never ship a report without its explanation.
 
-Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines, using enough space to preserve each finding's scenario, consequence and fix. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere. A Standard explain.md has no Change map: build “How it's built” from its “What the diff does” effects and “Not explained by the intent”, linking each path:line at head.
+Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines (at Standard, `budget.output.reportLines`), using enough space to preserve each finding's scenario, consequence and fix. When the spec has `budget.output` (Standard), keep each finding's evidence and fix within its sentence counts; `check-report` warns past `reportLines`. Move overflow to Also noted rather than drop a finding. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere. A Standard explain.md has no Change map: build “How it's built” from its “What the diff does” effects and “Not explained by the intent”, linking each path:line at head.
 
 ## Consolidate findings
 
@@ -27,9 +27,49 @@ The report must stand alone after trim: no stage filenames, diffs, probe paths o
 
 ## Record and render
 
-Pipe one finding object into `"<cli>" finding add R --json`: category, risk, path, inclusive startLine/endLine, short verbatim quote at head, rule, and evidence in words. Use a surviving head site for removed/nearby behavior and describe base evidence. Keep excerpts safe to share. Preserve applicable org:/project:/change: rule IDs. The renderer owns scope:expected-paths and recalculates it.
+Record all findings in one call: `printf '%s' '[{…},{…}]' | "<cli>" finding add R --json`, a JSON array of finding objects with exactly these keys, all required, and no others. Inside the single-quoted printf, write ’ instead of a straight apostrophe in `evidence` and `rule` text. Never change `quote`: it must match the code exactly. Pick a short part of the range without a straight apostrophe, or write the apostrophe as `'\''` (close the shell quote, add one, reopen). A refused item rejects the whole batch and names its position; fix it and send the batch again. Use a surviving head site for removed/nearby behavior and describe base evidence there. You never need ReviewKit's docs or source for this shape.
 
-Write report-prose.json using `<root>/docs/the-report.md`: explanation, header, notes and details keyed by returned findingId. Include removedBehaviour row links. For each Should fix, including demoted Blockers, set sourceModels to every known originating model, from completed status stages, current session for new report claims, and prior review.json for carried claims. Merged claims retain all sources. Omit sourceModels if any source is unknown. For every finding, set sourceStages to the stages whose output raised it: plan and audit for a test gap, explain, nearby, execute, or report for a claim the report raised itself; carried claims keep their prior sourceStages. Omit it when unsure; never guess.
+```json
+{"category":"Should fix","risk":"H","path":"src/task.ts","startLine":12,"endLine":14,"quote":"if (retry) return save()","rule":"change:retry-once","evidence":"A save that times out twice is reported as saved."}
+```
+
+- `category`: `Blocker`, `Should fix`, `Test improvement` or `Follow-up`. `risk`: `H`, `M` or `L`.
+- `path`: repository-relative. `startLine` and `endLine`: positive integers, inclusive, at head, `startLine` ≤ `endLine`.
+- `quote`: short and verbatim from that range at head (whitespace is normalized). The render refuses a quote it can't find there.
+- `rule`: the applicable org:/project:/change: rule ID, else a short kebab-case rule. Never `scope:expected-paths`: the renderer owns it.
+- `evidence`: in words, safe to share.
+
+The reply is an array of the saved findings, in the same order, each with its `findingId`; key `details` by them. Recording the same object again returns the same finding. To change one, use `finding update R <findingId> --json` with the full object.
+
+Write `<ws>/report-prose.json`: one JSON object with these fields.
+
+- `summary` (required): Markdown that starts with at most five `- ` bullets for "What this PR does", without that heading (the renderer adds it). Then `## How it's built` as a table `| Change | Where | Explained by |`, then `## Focus` with one or two sentences.
+- `header` (optional): extra header lines, such as `Intent: clear · Plan: 9 cases (H: 3) · Tests: …` and a `--deep` suggestion. The renderer writes the title, verdict and counts, Removed behaviour, Skipped, Standard, Not checked, budget and verification lines; never repeat them.
+- `notes` (optional): Markdown sections `## Verified`, `## Checked by hand`, `## Check manually` and `## On device`, only those with content.
+- `details` (required when there are findings): an object keyed by findingId. Each entry may have:
+  - `what`, `reason`, `fix`: required for every Blocker and every Should fix within the cap of 5. `reason` is why it blocks or why to ask before approving.
+  - `title`: the finding's short label (else its rule is shown). `draft`: a Follow-up's issue URL or unfiled `issues/<slug>.md`.
+  - `evidenceKind`: `claim`, `proof` or `red-green`. A Blocker defaults to `proof`, everything else to `claim`.
+  - `sourceModels`: model IDs, as below. `sourceStages`: distinct values from `plan`, `audit`, `explain`, `nearby`, `execute`, `report`.
+  - `removedBehaviour`: 1-based data-row numbers of explain.md's "Removed behaviour" table whose verdict is Fewer situations or Dropped, not explained.
+  - `raisedAs`: only `"Blocker"`, only on a Should fix demoted for want of proof.
+- `trivial`: only for the trivial fast path, the single `Trivial: …` line, with no other prose and no findings.
+- `usage`: leave it out; finish adds it.
+
+```json
+{"summary":"- Saving retries once after a timeout.\n\n## How it's built\n\n| Change | Where | Explained by |\n| --- | --- | --- |\n| Save retries once | [src/task.ts:12-14](https://github.com/acme/app/blob/0123456789abcdef0123456789abcdef01234567/src/task.ts#L12-L14) | Intent: retry on timeout |\n\n## Focus\n\nThe retry path is untested.","details":{"9f1c2d3e-0000-4000-8000-000000000000":{"title":"A double timeout reports success","what":"…","reason":"…","fix":"…","sourceStages":["plan","audit"]}}}
+```
+
+Include removedBehaviour row links. For each Should fix, including demoted Blockers, set sourceModels to every known originating model, from completed status stages, current session for new report claims, and prior review.json for carried claims. Merged claims retain all sources. Omit sourceModels if any source is unknown. For every finding, set sourceStages to the stages whose output raised it: plan and audit for a test gap, explain, nearby, execute, or report for a claim the report raised itself; carried claims keep their prior sourceStages. Omit it when unsure; never guess.
+
+The render refuses, so get these right the first time:
+
+- A `## What this PR does`, `## Blockers`, `## Should fix`, `## Test improvements`, `## Follow-ups` or `## Also noted` heading, or a verdict line, inside `summary`, `header` or `notes`.
+- A "How it's built" Where cell holding anything but links `[path:line](https://github.com/<owner>/<repo>/blob/<40-character commit>/path#Lline)` (or `:start-end` with `#Lstart-Lend`), separated by `,`, `;` or `<br>`. The label must be the full path and the same lines as the URL. Put words such as "removed" in the Change cell; link removed code at the base commit.
+- `<word>` text outside backticks (it reads as a template placeholder), stage file names (plan.md, explain.md, audit.md, source.diff, meta.json and the like), and plan IDs such as P3. Describe cases in words.
+- A Blocker or Should fix without `what`, `reason` and `fix`, or a quote not found in its range at head.
+- An explain.md "Removed behaviour" Verdict cell that doesn't begin with Replaced, Fewer situations, Dropped on purpose, Dropped, not explained or Mechanical. Fix explain.md's cell, then render again.
+- A Fewer situations or Dropped, not explained row that no Blocker or Should fix lists in `removedBehaviour`.
 
 When the spec enables verification, first obtain `"<cli>" report R --verification-input --host <host>`. If candidates or exclusions exist, read `references/verification.md` and follow its independent batch protocol. Empty batches require no worker. An unavailable verifier leaves claims in place and the renderer notes missing verification. Never give the verifier stage outputs, ledger evidence or earlier conclusions.
 

@@ -10,7 +10,7 @@ argument-hint: <run-id | pr-number>
 
 Use the stage spec's quoted `cli` as <cli>, `toolRoot` as <root>, run id as R, workspace as <ws>, and pinned base/head. The coordinator owns lifecycle commands. Without a spec, read `<root>/skills/review-plan/references/direct.md`. Follow `output.rules`; direct calls read `<root>/skills/review-pr/output-rules.md`.
 
-Leave plan, tests and revert/execution results closed. Apply applicable rule IDs from signals. Read source using `git show SHA:path`, never moving refs or the checkout. Beyond changed files and listed callers, open at most `budget.limits.additionalFiles` non-test files (five without a spec). Excluded files need a specific claim or lead. Reuse valid evidence; record supporting excerpts and unchecked work (`limit`). Consult `<root>/skills/review-pr/evidence.md` when the API is unfamiliar.
+Leave plan, tests and revert/execution results closed. Apply applicable rule IDs from signals. Read source using `git show SHA:path`, never moving refs or the checkout. Beyond changed files and listed callers, open at most `budget.limits.additionalFiles` non-test files (five without a spec), and when the spec sets `budget.limits.leads` (Standard), trace at most that many follow-up leads past them. Excluded files need a specific claim or lead. Reuse valid evidence; record supporting excerpts and unchecked work (`limit`). Consult `<root>/skills/review-pr/evidence.md` when the API is unfamiliar.
 
 Read `<root>/skills/review-pr/categories.md` for categories, evidence bars, copyable findings and source links. Verify all links against pinned code, including direct calls.
 
@@ -20,7 +20,7 @@ Read source.diff, signals, callers and pinned source only. Leave `intent.md` and
 
 - `## What the diff does`: two to four sentences on what the change does, then one bullet per user-visible or system-visible effect (behaviour, data, requests, jobs, config, permissions), each with its `path:line` at head (plain text: the repository URL is in `intent.md`). Describe the code, not what it seems meant to do.
 
-Keep this section as written: later steps add to `explain.md` and never reword it. A paraphrase the intent contradicts is a finding, not a typo. When the spec says the paraphrase is not blind, the intent was already read in this session: write it from the code anyway, and add the line `_Written after the intent was read._` under the heading.
+Keep this section as written: later steps add to `explain.md` and never reword it. A paraphrase the intent contradicts is a finding, not a typo. The paraphrase is blind whether explain runs in a subagent or inline: an inline explain is claimed before plan, so nothing in the session has read the intent yet. Only when the spec says `paraphrase.blind` is false (plan already began in this session, as on a trivial candidate or a resume) write it from the code anyway, and add the line `_Written after the intent was read._` under the heading.
 
 ## 2. Read the intent and compare
 
@@ -34,7 +34,7 @@ Now read intent, files, project and optional org-misses. Compare them with the p
 The spec's `explainScope` sets how much to explain. Without a spec, use `full`.
 
 - `full` (Deep and Ultra): every section below.
-- `targeted` (Standard): no Change map. Analyze only removed behaviour, the claims the intent makes, and what signals flags (env vars, removed exports and routes, removed behaviour, project rule hits). Replace the Change map with `## Not explained by the intent`: paraphrase effects the intent doesn't account for, or `none`. Don't walk hunks signals doesn't flag. If you see a risk outside that scope that needs Deep's coverage, put one line under `## Needs Deep` naming it; the report suggests `--deep` for it.
+- `targeted` (Standard): no Change map. Analyze only removed behaviour, the claims the intent makes, and what signals flags (env vars, removed exports and routes, removed behaviour, project rule hits). Replace the Change map with `## Not explained by the intent`: paraphrase effects the intent doesn't account for, or `none`. Don't walk hunks signals doesn't flag, and don't reason open-endedly past that scope. If you see a risk outside it, or a lead past your limits, put one line under `## Needs Deep` naming it instead of investigating; the report suggests `--deep` for it. Leave the section out when there is none.
 
 Add to `explain.md`:
 
@@ -55,13 +55,13 @@ Check whether each replacement runs in every old situation: mounted/unmounted sc
 
 Use one table row per effect: `What it did (base) | Now done by (head) | Same situations? | Verdict`. Merge only identical effects with identical verdicts. Link base and head locations. Batch code with no effect (types/imports/renames or state removed with its setter) in one Mechanical row.
 
-The Verdict must begin exactly with:
+The Verdict cell must begin with one of these words, written plain (no bold, italics or code): `Replaced: …`, not `**Replaced**: …`. The report's render refuses any other start.
 
-- **Replaced**: same effect in every situation; no finding.
-- **Fewer situations**: name the missed situation and user consequence in a Should fix; Blocker only for a proven normally reachable failure.
-- **Dropped on purpose**: cite the intent or decision.
-- **Dropped, not explained**: Should fix; Blocker only with a concrete failing scenario.
-- **Mechanical**: no effect.
+- Replaced: same effect in every situation; no finding.
+- Fewer situations: name the missed situation and user consequence in a Should fix; Blocker only for a proven normally reachable failure.
+- Dropped on purpose: cite the intent or decision.
+- Dropped, not explained: Should fix; Blocker only with a concrete failing scenario.
+- Mechanical: no effect.
 
 Never substitute “verify”, “check manually” or “finding below” for a verdict. Each Fewer situations or Dropped, not explained row needs its own applicable finding, later linked by row number in the report.
 

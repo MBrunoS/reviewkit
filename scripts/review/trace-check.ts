@@ -9,19 +9,20 @@
  * with the paths each one read or wrote. Each rule is a small function over
  * that list:
  *   - blindPlan: nothing reads `tests.diff` or a test file before `plan.md` is written.
- *   - blindParaphrase: when explain runs in a subagent, that subagent writes
- *     explain.md's "What the diff does" before it reads `intent.md`. Inline,
- *     the plan has already read the intent in the same session, so there is
- *     nothing to check: the explainer marks its paraphrase as not blind.
+ *   - blindParaphrase: explain.md's "What the diff does" is written before
+ *     `intent.md` is read: in the explain subagent's log when explain's spec
+ *     says `subagent`, across the coordinator's calls when it says `inline`.
  *   - subagentStages: when explain's or nearby's stage spec says `subagent`,
  *     the stage runs in a subagent, and the coordinator doesn't read its
- *     output before that subagent's log ends.
+ *     output before that subagent's log ends. A stage run inline anyway is
+ *     reported, with the reason the coordinator gave (`--inline-reason`).
  *   - noPolling: the coordinator never sleeps, watches, or repeats the same call
  *     three times in a row.
  *   - workerLifecycle: a subagent never runs `reviewkit stage begin|done|fail`, `work` or `submit`.
  *
  * Paths come from tool arguments and a best-effort reading of shell commands
- * (no expansion: a path built from a variable isn't seen).
+ * (no expansion: a path built from a variable isn't seen), including the
+ * commands a Codex code-mode script runs through `tools.exec_command`.
  */
 import { basename, isAbsolute } from 'node:path'
 
@@ -30,7 +31,7 @@ import { loadConfig, type ReviewConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { hasParaphrase, OUTPUT } from './runs'
-import { claimedStage, CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
+import { claimedStage, claimedStages, CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
 import { stagesOf, type Run } from './state'
 
 export interface ToolCall {
@@ -265,8 +266,56 @@ export function shellPayload(line: string, file: string): string {
   }).join('\n')
 }
 
-/** A shell call's command line: Claude Code's `command`, Codex's `cmd`, or an argument array (`bash -lc <script>` gives the script). */
+/**
+ * A JavaScript (or JSON) string literal's value, from its opening quote at
+ * `at`: `'…'`, `"…"` or a template without substitutions. `cut`: the text may
+ * end before the closing quote; return what came before the cut.
+ */
+function jsString(text: string, at: number, cut = false): string | undefined {
+  const quote = text[at]
+  if (!quote || !`'"\``.includes(quote)) return undefined
+  const escapes: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' }
+  let out = ''
+  for (let i = at + 1; i < text.length; i++) {
+    const c = text[i]
+    if (c === quote) return out
+    if (quote === '`' && c === '$' && text[i + 1] === '{') return undefined
+    if (c !== '\\') {
+      out += c
+      continue
+    }
+    const e = text[++i]
+    if (e === 'u' && /^[\da-fA-F]{4}$/.test(text.slice(i + 1, i + 5))) {
+      out += String.fromCharCode(parseInt(text.slice(i + 1, i + 5), 16))
+      i += 4
+    } else if (e === 'x' && /^[\da-fA-F]{2}$/.test(text.slice(i + 1, i + 3))) {
+      out += String.fromCharCode(parseInt(text.slice(i + 1, i + 3), 16))
+      i += 2
+    } else if (e !== '\n') out += escapes[e] ?? e ?? ''
+  }
+  return cut ? out : undefined
+}
+
+/**
+ * The commands a Codex code-mode `exec` call runs: its script calls
+ * `tools.exec_command({cmd: "…"})`, once or more. Undefined when it runs none.
+ */
+function codeModeLine(script: string): string | undefined {
+  const lines: string[] = []
+  for (const m of script.matchAll(/\btools\.exec_command\s*\(\s*\{[^]*?\bcmd["']?\s*:\s*/g)) {
+    const cmd = jsString(script, m.index + m[0].length)
+    if (cmd !== undefined) lines.push(cmd)
+  }
+  return lines.length ? lines.join('\n') : undefined
+}
+
+/**
+ * A shell call's command line: Claude Code's `command`, Codex's `cmd`, an
+ * argument array (`bash -lc <script>` gives the script), or the commands a
+ * Codex code-mode script runs.
+ */
 function shellLine(input: unknown): string | undefined {
+  if (typeof input === 'string') return codeModeLine(input)
   const args = input as { cmd?: unknown; command?: unknown } | null
   if (typeof args?.cmd === 'string') return args.cmd
   const c = args?.command
@@ -292,7 +341,8 @@ function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, roo
       reads.push(...readsOf(c))
       writes.push(...writesOf(c))
     }
-  } else if (typeof input === 'string') writes.push(...patchFiles(input))
+  }
+  if (typeof input === 'string') writes.push(...patchFiles(input))
   else if (input && typeof input === 'object') {
     const path = input.file_path ?? input.notebook_path
     if (typeof path === 'string' && name === 'Read') reads.push(path)
@@ -336,9 +386,59 @@ const STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z
 const WORK_STEP = new RegExp(String.raw`${CLI}\s+(work|submit)\s+\d+-\d+(?:\s+([a-z]+))?`)
 const PLAN_SUBMITTED = new RegExp(String.raw`${CLI}\s+submit\s+\d+-\d+\s+plan\b`)
 
-/** The stage a coordinator call obtained a spec for: `stage spec R <stage>`, or the stage `work` or `submit` claimed. */
-const specFor = (c: ToolCall): string | undefined =>
-  c.worker ? undefined : STAGE_SPEC.exec(c.command ?? '')?.[1] ?? claimedStage(c.command ?? '', undefined, c.result)?.stage
+/**
+ * What a call printed. Older Codex logs wrap a shell's output in a JSON
+ * envelope, `{"output":"…","metadata":{…}}`, its quotes escaped; open it, even
+ * when the log cut it short. Other results are kept as logged: their own
+ * wrapping (`Output:` and the like) comes before what the command printed.
+ */
+export function printed(result: string | undefined): string {
+  if (!result) return ''
+  const open = /^\s*\{\s*"output"\s*:\s*"/.exec(result)
+  if (!open) return result
+  try {
+    const value = JSON.parse(result) as { output?: unknown }
+    if (typeof value.output === 'string') return value.output
+  } catch { /* cut short: decode the string up to its end or the cut */ }
+  return jsString(result, open[0].length - 1, true) ?? result
+}
+
+export type ExecutionMode = 'subagent' | 'inline'
+
+/**
+ * The stage a coordinator call obtained a spec for, and the execution mode
+ * that spec gave: from `stage spec R <stage>` (its JSON, or its one-line text
+ * form `<stage>: <mode> (<model>)`), or from the spec inside the one-line JSON
+ * that `work` or `submit` printed with the stage it claimed.
+ */
+export function specOf(c: ToolCall): Spec | undefined {
+  return specsOf(c).at(-1)
+}
+
+type Spec = { stage: string; mode?: ExecutionMode; blind?: boolean }
+
+/**
+ * Every stage spec a coordinator call obtained, in order. One script may
+ * submit a stage and claim the next more than once: each claim's reply line
+ * (`work` and `submit` print one JSON line) carries its own spec.
+ */
+export function specsOf(c: ToolCall): Spec[] {
+  if (c.worker) return []
+  const out = printed(c.result)
+  const named = STAGE_SPEC.exec(c.command ?? '')?.[1]
+  if (named) return [specIn(named, out)]
+  // Read each claim's spec from its own reply line, never from what other commands in the script printed.
+  return out.split('\n').flatMap((line) => claimedStages(c.command ?? '', undefined, line).map(({ stage }) => specIn(stage, line)))
+}
+
+/** The spec for `stage` in `out`: its execution mode and, for explain, whether its paraphrase is blind. */
+function specIn(stage: string, out: string): Spec {
+  const mode = (/"execution"\s*:\s*\{[^{}]*?"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? /"mode"\s*:\s*"(subagent|inline)"/.exec(out)
+    ?? new RegExp(`^${stage}: (subagent|inline) \\(`, 'm').exec(out))?.[1] as ExecutionMode | undefined
+  // explain's `paraphrase.blind`: false when plan already read the intent in this session.
+  const blind = /"paraphrase"\s*:\s*\{\s*"blind"\s*:\s*(true|false)/.exec(out)?.[1]
+  return { stage, ...(mode && { mode }), ...(blind && { blind: blind === 'true' }) }
+}
 const violation = (rule: Rule, c: ToolCall, detail: string): Violation => ({ rule, ts: c.ts, log: c.log, detail })
 
 /** A path that is a test, or the PR's tests: `tests.diff` anywhere, else a repository-relative path the config classifies as a test. */
@@ -352,58 +452,133 @@ export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
     // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
     (!c.worker && PLAN_SUBMITTED.test(c.command ?? '') && /"submitted":\s*"plan"/.test(c.result ?? '')))
   const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned)
-  return before.flatMap((c) => c.reads.filter(isTest).map((p) => violation('blind-plan', c, `read ${p} before plan.md was written`)))
+  // Name the stage the coordinator had claimed: an inline explain runs before plan, and it keeps tests closed too.
+  let claimed: string | undefined
+  return before.flatMap((c) => {
+    if (!c.worker) {
+      const begun = STAGE_STEP.exec(c.command ?? '')
+      claimed = (begun?.[1] === 'begin' ? begun[2] : undefined) ?? claimedStage(c.command ?? '', undefined, printed(c.result))?.stage ?? claimed
+    }
+    const during = c.worker || !claimed || claimed === 'plan' ? ''
+      : ` while ${claimed} was claimed${claimed === 'explain' ? ' (explain keeps tests closed too)' : ''}`
+    return c.reads.filter(isTest).map((p) => violation('blind-plan', c, `read ${p}${during} before plan.md was written`))
+  })
 }
 
 const SUBAGENT_STAGES = ['explain', 'nearby'] as const
 
 const EXPLAIN_SKILL = 'skills/review-explain/SKILL.md'
 
+/** A write of explain.md with "What the diff does" and a description under it. A shell write counts by what it writes, not its command line. */
+const writesParaphrase = (c: ToolCall) => c.writes.some((p) => basename(p) === 'explain.md')
+  && hasParaphrase(c.command === undefined ? c.input : shellPayload(c.command, 'explain.md'))
+
+/** Each read of `intent.md` among `calls` before the first of them writes the paraphrase. */
+function intentReadsBefore(calls: ToolCall[]): { call: ToolCall; path: string }[] {
+  const written = calls.findIndex(writesParaphrase)
+  return (written < 0 ? calls : calls.slice(0, written))
+    .flatMap((call) => call.reads.filter((p) => basename(p) === 'intent.md').map((path) => ({ call, path })))
+}
+
+const EXPLAIN_SKIPPED = new RegExp(String.raw`${CLI}\s+stage\s+skip\s+\d+-\d+\s+explain\b`)
+
 /**
- * An explain subagent describes the diff before it reads the stated intent:
- * no read of `intent.md` comes before its first write of explain.md with the
- * "What the diff does" heading and a description under it. A heading alone is
- * an outline and doesn't count. Checked only when explain's spec said subagent.
+ * Explain describes the diff before it reads the stated intent: no read of
+ * `intent.md` comes before the first write of explain.md with the "What the
+ * diff does" heading and a description under it. A heading alone is an
+ * outline and doesn't count.
+ * - Explain's spec said subagent: checked in each explain subagent's log.
+ * - It said inline: checked across the coordinator's calls, whatever stage
+ *   made them (inline explain runs before plan, so nothing in the session has
+ *   read the intent yet). Subagents of other stages aren't counted, nor is
+ *   `reviewkit` writing the file: only a call that reads it. A skipped explain
+ *   writes nothing, so there is nothing to check.
  */
 export function blindParaphrase(trace: Trace): Violation[] {
-  if (!subagentPlan(trace).includes('explain')) return []
+  const mode = specModes(trace).explain
+  if (mode === 'inline') {
+    if (trace.calls.some((c) => !c.worker && EXPLAIN_SKIPPED.test(c.command ?? ''))) return []
+    // Plan began first (a trivial candidate, a resume, a claim by name): the spec says
+    // `paraphrase.blind: false`, and the explainer marks its paraphrase as written after the intent.
+    if (trace.calls.some((c) => specsOf(c).some((spec) => spec.stage === 'explain' && spec.blind === false))) return []
+    return intentReadsBefore(trace.calls.filter((c) => !c.worker)).map(({ call, path }) =>
+      violation('blind-paraphrase', call, `explain ran inline, and the coordinator read ${path} before writing "What the diff does" to explain.md`))
+  }
+  if (mode !== 'subagent') return []
   const explainer = (c: ToolCall) => c.worker && (c.reads.some((p) => p.endsWith(EXPLAIN_SKILL)) || c.writes.some((p) => basename(p) === 'explain.md'))
-  const out: Violation[] = []
-  for (const log of new Set(trace.calls.filter(explainer).map((c) => c.log))) {
-    const calls = trace.calls.filter((c) => c.log === log)
-    // A shell call's command line isn't what it writes: read the heredoc or printf it writes from.
-    const written = calls.findIndex((c) => c.writes.some((p) => basename(p) === 'explain.md')
-      && hasParaphrase(c.command === undefined ? c.input : shellPayload(c.command, 'explain.md')))
-    const before = written < 0 ? calls : calls.slice(0, written)
-    for (const c of before) {
-      for (const p of c.reads.filter((p) => basename(p) === 'intent.md')) {
-        out.push(violation('blind-paraphrase', c, `the explainer read ${p} before writing "What the diff does" to explain.md`))
+  return [...new Set(trace.calls.filter(explainer).map((c) => c.log))].flatMap((log) =>
+    intentReadsBefore(trace.calls.filter((c) => c.log === log)).map(({ call, path }) =>
+      violation('blind-paraphrase', call, `the explainer read ${path} before writing "What the diff does" to explain.md`)))
+}
+
+/**
+ * The execution mode each of explain's and nearby's stage specs gave, as the
+ * coordinator received them. The spec applies the settings. A stage whose
+ * specs disagree counts as `subagent`: it was asked for at least once.
+ */
+export function specModes(trace: Trace): Partial<Record<(typeof SUBAGENT_STAGES)[number], ExecutionMode>> {
+  const out: Partial<Record<(typeof SUBAGENT_STAGES)[number], ExecutionMode>> = {}
+  for (const spec of trace.calls.flatMap(specsOf)) {
+    const stage = SUBAGENT_STAGES.find((s) => s === spec.stage)
+    if (stage && spec.mode && out[stage] !== 'subagent') out[stage] = spec.mode
+  }
+  return out
+}
+
+/** The stages whose stage spec, as the coordinator received it, said to run them in a subagent. */
+export function subagentPlan(trace: Trace): (typeof SUBAGENT_STAGES)[number][] {
+  const modes = specModes(trace)
+  return SUBAGENT_STAGES.filter((stage) => modes[stage] === 'subagent')
+}
+
+/**
+ * The flag a coordinator passes to `submit` (or `stage done|fail`) to say why
+ * it ran a `subagent` stage inline: `--inline-reason "<why>"`. The only place
+ * trace-check reads its name.
+ */
+export const INLINE_REASON_FLAG = '--inline-reason'
+
+/** The reason the coordinator gave for running each stage inline, by stage: the last one given. */
+export function inlineReasons(trace: Trace): Map<string, string> {
+  const out = new Map<string, string>()
+  const cli = (w: string | undefined) => !!w && (basename(w) === 'reviewkit' || /^\$\{?[A-Za-z_]\w*\}?$/.test(w))
+  for (const c of trace.calls) {
+    if (c.worker || c.command === undefined) continue
+    for (const { words } of shellCommands(c.command)) {
+      const at = words.findIndex((w, i) => cli(words[i - 1]) && w === 'submit')
+      if (at < 0) continue
+      const [run, stage] = words.slice(at + 1, at + 3)
+      if (!/^\d+-\d+$/.test(run ?? '') || !stage) continue
+      for (let i = at; i < words.length; i++) {
+        const reason = words[i] === INLINE_REASON_FLAG ? words[i + 1] : words[i].startsWith(`${INLINE_REASON_FLAG}=`) ? words[i].slice(INLINE_REASON_FLAG.length + 1) : undefined
+        if (reason?.trim()) out.set(stage, reason.trim())
       }
     }
   }
   return out
 }
 
-/** The stages whose stage spec, as the coordinator received it, said to run them in a subagent. The spec applies the settings. */
-export function subagentPlan(trace: Trace): (typeof SUBAGENT_STAGES)[number][] {
-  return SUBAGENT_STAGES.filter((stage) => trace.calls.some((c) =>
-    specFor(c) === stage && /"mode":\s*"subagent"/.test(c.result ?? '')))
-}
-
 /**
  * Explain and nearby run in a subagent when their spec says so: a subagent
  * opens the stage's skill or writes its output, and the coordinator does
  * neither. The coordinator doesn't read that output before the subagent's
- * log ends.
+ * log ends. A stage that ran inline instead is still a violation when the
+ * coordinator said why (`--inline-reason`), reported once with that reason.
  */
 export function subagentStages(trace: Trace): Violation[] {
   const out: Violation[] = []
+  const reasons = inlineReasons(trace)
   for (const stage of subagentPlan(trace)) {
     const file = OUTPUT[stage]!
     const skill = `skills/review-${stage}/SKILL.md`
     const does = (c: ToolCall) => c.reads.some((p) => p.endsWith(skill)) || c.writes.some((p) => basename(p) === file)
-    const spec = trace.calls.find((c) => specFor(c) === stage)!
+    const spec = trace.calls.find((c) => specsOf(c).some((s) => s.stage === stage && s.mode === 'subagent'))!
     const workers = new Set(trace.calls.filter((c) => c.worker && does(c)).map((c) => c.log))
+    const reason = reasons.get(stage)
+    if (!workers.size && reason) {
+      out.push(violation('subagents', spec, `${stage}'s spec said subagent, but it ran inline; the coordinator said why: "${reason}"`))
+      continue
+    }
     if (!workers.size) out.push(violation('subagents', spec, `${stage}'s spec said subagent, but no subagent ran it`))
     for (const c of trace.calls) if (!c.worker && does(c)) out.push(violation('subagents', c, `the coordinator did ${stage}'s work itself`))
     const output = (p: string) => basename(p) === file || (stage === 'nearby' && /(^|\/)issues\/[^/]+\.md$/.test(p))
@@ -468,12 +643,14 @@ export function main({ positionals, values }: Args): void {
   const violations = checkTrace(trace, testPath(loadConfig(root)), { planRan })
   const workers = trace.logs.filter((l) => l.worker).length
   const subagents = subagentPlan(trace)
+  const inline = Object.entries(specModes(trace)).flatMap(([stage, mode]) => (mode === 'inline' ? [stage] : []))
   if (values.json) {
-    console.log(JSON.stringify({ run: run.id, state: run.state, calls: trace.calls.length, logs: { coordinator: trace.logs.length - workers, subagents: workers }, subagentStages: subagents, violations }, null, 2))
+    console.log(JSON.stringify({ run: run.id, state: run.state, calls: trace.calls.length, logs: { coordinator: trace.logs.length - workers, subagents: workers }, subagentStages: subagents, inlineStages: inline, violations }, null, 2))
   } else {
     if (run.state !== 'finished') console.log(`Run ${run.id} is ${run.state}; its logs may be incomplete.`)
     console.log(`Run ${run.id}: ${trace.calls.length} tool calls in ${trace.logs.length} log${trace.logs.length === 1 ? '' : 's'} (${trace.logs.length - workers} coordinator, ${workers} subagent).`)
     console.log(`Subagent stages checked: ${subagents.join(', ') || 'none (no stage spec said subagent)'}.`)
+    if (inline.length) console.log(`Inline by their spec: ${inline.join(', ')}.${inline.includes('explain') ? ' Explain checked for a blind paraphrase in the coordinator.' : ''}`)
     if (!violations.length) console.log('No violations.')
     else {
       console.log(`${violations.length} violation${violations.length === 1 ? '' : 's'}:`)

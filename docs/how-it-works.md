@@ -35,8 +35,8 @@ Each level does different work:
 | Level | What runs | Selected automatically |
 | --- | --- | --- |
 | **Lite** | One pass in the host agent (`review-lite`). `run start` still builds the scripted context (intent, `source.diff`, `tests.diff`, `signals.md`). Plan, explain, audit, the revert check, verification, nearby, execute and hand-off don't run. Findings use the same categories and proof rule, and the report header says what Lite left out. When the signals look risky, the report suggests `--standard` | Up to 3 diff locations, no risk path |
-| **Standard** | The core: blind plan, audit with the revert check, the claims check against `signals.md`, and the report. Explain is **targeted**: it describes what the diff does, then analyzes only removed behaviour, the PR's claims and what `signals.md` flags, without a per-hunk change map. Nearby doesn't run. Execute runs only when the audit leaves an untested high-risk case and the project says how to run the app. The verifier checks only Blockers demoted for want of proof. The report header says what Standard left out and suggests `--deep` when the run turns up a reason. Sonnet is the default Claude explainer and GPT-6 Luna the default Codex explainer | Everything else |
-| **Deep** | The full workflow: per-hunk explanation with the stronger explainer (Opus on Claude, GPT-6.1 Sol on Codex), nearby search, execute for every untested high-risk case where settings and project support allow, and verification of every code-backed Should fix claim. Small Deep diffs are explained inline | A risk path, or 16 or more locations |
+| **Standard** | The core: blind plan, audit with the revert check, the claims check against `signals.md`, and the report. Explain is **targeted**: it describes what the diff does, then analyzes only removed behaviour, the PR's claims and what `signals.md` flags, without a per-hunk change map. Nearby doesn't run. Execute runs only when the audit leaves an untested high-risk case and the project says how to run the app. The verifier checks only Blockers demoted for want of proof. The report header says what Standard left out and suggests `--deep` when the run turns up a reason. Explain runs inline on the session's model, claimed before plan. Each stage follows Standard's investigation and output limits and writes a wider risk under `## Needs Deep` instead of chasing it ([Budgets](budgets.md)) | Everything else |
+| **Deep** | The full workflow: per-hunk explanation with the stronger explainer (Opus on Claude, GPT-6.1 Sol on Codex), nearby search, execute for every untested high-risk case where settings and project support allow, and verification of every code-backed Should fix claim. Explain and nearby always run in subagents | A risk path, or 16 or more locations |
 | **Ultra** | Today, Deep's workflow recorded as Ultra, with its own budget and history. The extra analysis it will add is tracked separately | Never. When a risk path selects Deep, `run start` says Ultra exists, without asking |
 
 Use `--lite`, `--standard`, `--deep` or `--ultra` to override the route; pass at most one. `--quick` is a deprecated alias for `--lite` for one release and prints a note saying so. Runs started at Quick before Lite stay in the history as Quick: they never train Lite's estimates, and `reviewkit compare` shows each run's level.
@@ -51,14 +51,25 @@ Usage collection links a Codex background shell's polled output back to its laun
 
 ## The flow
 
+Deep and Ultra:
+
 ```
 context ─┬─ revert check (background) ──────────────┐
          ├─ plan ─────────────────── audit ── execute ┬── report ── hand-off?
          └─ explain (subagent) ── nearby (subagent) ──┘
 ```
 
+Standard:
+
+```
+context ─┬─ revert check (background) ─────────────────┐
+         └─ explain ── plan ── audit ── execute? ──────┴── report ── hand-off?
+```
+
+- **One layout per level (decided 2026-11-19, #86).** Lite is one pass. Standard runs explain inline in the coordinator's session, claimed before plan. Deep and Ultra run explain and nearby in background subagents, whatever the diff's size (the 64 KB inline rule is gone). Pilot runs of one PR at Standard had Claude and Codex doing very different amounts of work, partly because headless Codex ran everything in one session anyway; one layout per level keeps the hosts comparable.
+- **When the layout can't be followed.** The `subagents: false` setting and headless Codex (`codex exec` can't spawn agents: `multi_agent` is deprecated and `multi_agent_v2` is off) put explain and nearby inline. The spec then says `inline` and gives the reason in `execution.reason`. A host that gets a `subagent` spec and can't spawn one runs the stage inline and submits it with `--inline-reason "<why>"`. Status and the report's header show the reason, and `reviewkit trace-check` still flags the stage.
 - **Main session:** context, plan, audit, execute, the report and the hand-off run in the coordinator's own session. They read mostly the same diff and code, so one warm context reads it once.
-- **Background subagents:** explain and nearby run here, each on its own model. Nothing on the main path needs them before the report.
+- **Background subagents (Deep and Ultra):** explain and nearby run here, each on its own model. Nothing on the main path needs them before the report.
 - **The plan stays blind by ordering.** It comes first in the main session, and the PR's tests are first opened by the audit.
 - **No polling.** The coordinator learns that a subagent finished from the runtime. It checks only at stage boundaries, and waits for both subagents just before the report.
 
@@ -100,7 +111,7 @@ These came from real misses. Each one closes a way a review used to go wrong.
   - The planner adds a case for each removed block a user or the system could notice.
   - The explainer compares **effects, not calls**. It follows a removed call into the helper it called, lists each effect separately, and says what takes over each one, and in which situations.
   - Each row gets a fixed verdict: Replaced, Fewer situations, Dropped on purpose, Dropped and not explained, or Mechanical.
-- **The explainer describes the diff before reading what the author says it does.** It writes `explain.md`'s "What the diff does" from `source.diff`, `signals.md`, `callers.md` and source at base and head only, then reads `intent.md` and compares. An effect the intent doesn't mention is "not explained". A claim the paraphrase doesn't support is a claims finding. A plausible but wrong description is easy to confirm once read, and harder to miss once the code has been described without it. When explain runs in a subagent, `reviewkit trace-check` checks the order (`blind-paraphrase`). Inline, the plan has already read the intent in the same session, so the paraphrase says it was written after the intent.
+- **The explainer describes the diff before reading what the author says it does.** It writes `explain.md`'s "What the diff does" from `source.diff`, `signals.md`, `callers.md` and source at base and head only, then reads `intent.md` and compares. An effect the intent doesn't mention is "not explained". A claim the paraphrase doesn't support is a claims finding. A plausible but wrong description is easy to confirm once read, and harder to miss once the code has been described without it. `reviewkit trace-check` checks the order (`blind-paraphrase`): in the explain subagent's log, or, when explain runs inline, across the coordinator's session, since an inline explain is claimed before plan. Only when plan already began in the session (a trivial candidate, or a resume) is the paraphrase written after the intent, and it says so.
 - **High-risk cases are planned under broken conditions too.** For each high-risk case, the planner asks what it silently depends on: the screen open, the connection up, one session, fresh data, the role, the time, a background job. Where the code could behave differently, the broken variant becomes its own case.
 - **The PR's claims are checked against the diff:**
   - a schema change without a stated backfill;
@@ -117,7 +128,7 @@ These came from real misses. Each one closes a way a review used to go wrong.
 | Stage | Claude | Codex | Why |
 | --- | --- | --- | --- |
 | Coordinator: context, plan, audit, execute, report, hand-off | your session's model | your session's model | one context, read once |
-| Explain | Sonnet (Standard), Opus (Deep) | `gpt-6-luna`, high effort (Standard), `gpt-6.1-sol`, medium effort (Deep) | the slowest stage and the subtlest: removed-behaviour analysis |
+| Explain | your session's model, inline (Standard); Opus (Deep) | your session's model, inline (Standard); `gpt-6.1-sol`, medium effort (Deep) | the slowest stage and the subtlest: removed-behaviour analysis |
 | Nearby (Deep and Ultra) | Haiku | `gpt-6-luna`, low effort | lookups at the merge base and `gh` searches |
 | Finding verification | Haiku by default | `gpt-6-luna` by default, low effort | one batch of unproven claims and their cited code |
 

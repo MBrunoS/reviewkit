@@ -8,9 +8,11 @@
  *       Finish (which waits for the reviewer) and failed stages (which wait
  *       for their blocker) are claimed only by name. --adopt takes over a
  *       stage already running with no attempt the coordinator knows
- *   reviewkit submit <run> <stage> --attempt <id> [--model <id>] (--host claude|codex | --no-claim)
+ *   reviewkit submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim)
  *     → validates the stage's output and completes it only if that attempt is
- *       still current, then claims the next stage as a plain `work` would
+ *       still current, then claims the next stage as a plain `work` would.
+ *       --inline-reason records why a stage its spec routed to a subagent ran
+ *       inline: status and the report's header show it
  *
  * They replace the sequence `next`, `stage spec`, `stage begin`, `evidence
  * list` and `stage done`, `next` with the same rules: ownership (#77), stage
@@ -31,9 +33,9 @@ import { hostArg, sessionArg, usageError, type Args } from './args'
 import { checkpoint, describeBudget, type BudgetStatus, type Measure } from './budget'
 import { listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
-import { isStage, nextStages, refusal, type Stage } from './runs'
+import { isStage, nextStages, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardFinish, runDetails } from './stage'
-import { buildSpec, executeOnDemand, runsInSubagent, specContext } from './stage-spec'
+import { buildSpec, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
 import { adoptStage, assertCoordinator, checkAdopt, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
 import type { Host } from './settings'
 import { knownModel } from './verification'
@@ -96,7 +98,7 @@ const quote = (path: string) => JSON.stringify(path)
  * Where a run stands for claiming, from its stages. Pure. `claimable` are the
  * pending stages a plain claim takes; finish and failed stages are `held`.
  */
-export function standing(run: Pick<Run, 'state'>, stages: ReturnType<typeof stagesOf>): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
+export function standing(run: Pick<Run, 'state'>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
   const next = nextStages(run.state, stages)
   const row = (stage: Stage) => stages.find((s) => s.stage === stage)!
   const held: Held[] = next.ready.flatMap((stage): Held[] =>
@@ -107,6 +109,16 @@ export function standing(run: Pick<Run, 'state'>, stages: ReturnType<typeof stag
   const status: WorkStatus = run.state !== 'active' ? run.state
     : next.done ? 'done' : claimable.length ? 'available' : next.running.length ? 'running' : held.length ? 'held' : 'done'
   return { status, ready: next.ready, running: next.running, claimable, held }
+}
+
+/**
+ * The order a plain claim offers ready stages in, lowest first: subagent
+ * stages, then an inline explain that goes before plan, then the rest in
+ * review order (the sort is stable).
+ */
+function claimRank(run: Run, stage: Stage, host: Host, ctx: SpecContext): number {
+  if (runsInSubagent(run, stage, host, ctx)) return 0
+  return stage === 'explain' && explainBeforePlan(ctx) ? 1 : 2
 }
 
 /** Why `run` can't be claimed from at all: stopped, another coordinator's, or waiting. Undefined when it can. */
@@ -216,11 +228,13 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
         message: status === 'running' ? `wait for ${where.running.join(', ')}` : status === 'held' ? 'every ready stage needs claiming by name: see held' : 'every stage is settled',
       }
     }
-    // Subagent stages first, so workers start before inline work. Routing needs no full spec.
+    // Subagent stages first, so workers start before inline work, then an inline explain
+    // before plan, so its paraphrase is written before the session reads intent.md (#86).
+    // Routing needs no full spec.
     const ctx = specContext(db, run)
     const ordered = candidates.map((stage) => {
-      try { return { stage, subagent: runsInSubagent(run, stage, ctx) } } catch (error) { skip(stage, error); return undefined }
-    }).filter((c) => c !== undefined).sort((a, b) => Number(b.subagent) - Number(a.subagent))
+      try { return { stage, rank: claimRank(run, stage, host, ctx) } } catch (error) { skip(stage, error); return undefined }
+    }).filter((c) => c !== undefined).sort((a, b) => a.rank - b.rank)
     if (!ordered.length) continue
     const { stage } = ordered[0]
     // Standard's execute runs on demand: skipped, with its reason, when the audit left nothing for it.
@@ -285,6 +299,21 @@ function sessionOf(values: Args['values']): string | undefined {
   return session
 }
 
+/** Stages a spec can route to a subagent: only they can have run inline against it. */
+export const SUBAGENT_STAGES: readonly Stage[] = ['explain', 'nearby']
+
+/**
+ * `--inline-reason`: why a stage its spec said `subagent` for ran inline (the
+ * host couldn't spawn an agent or set its model). Stored on the stage (#86).
+ */
+export function inlineReasonArg(value: unknown, stage: Stage): string | undefined {
+  if (value === undefined) return undefined
+  const reason = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+  if (!reason) usageError('--inline-reason needs the reason: why the stage ran inline instead of in a subagent')
+  if (!SUBAGENT_STAGES.includes(stage)) usageError(`--inline-reason is only for ${SUBAGENT_STAGES.join(' and ')}: no other stage runs in a subagent`)
+  return reason
+}
+
 function print(result: object): void {
   console.log(JSON.stringify(result))
 }
@@ -311,13 +340,14 @@ export function main({ positionals, values }: Args): void {
 }
 
 export function submit({ positionals, values }: Args): void {
-  const usage = 'usage: reviewkit submit <run> <stage> --attempt <id> [--model <id>] (--host claude|codex | --no-claim)'
+  const usage = 'usage: reviewkit submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim)'
   const [id, stage] = positionals
   if (positionals.length !== 2 || !isStage(stage)) usageError(usage)
   const attempt = values.attempt
   if (typeof attempt !== 'string' || !attempt.trim()) usageError('--attempt is required: the attempt id work returned with the stage')
   const model = typeof values.model === 'string' ? values.model.trim() : values.model
   if (model !== undefined && !knownModel(model)) usageError('--model requires a known model ID')
+  const inlineReason = inlineReasonArg(values['inline-reason'], stage)
   const noClaim = values['no-claim'] === true
   if (noClaim && values.host !== undefined) usageError('--no-claim claims nothing, so it takes no --host')
   const host = noClaim ? undefined : hostArg(values.host)
@@ -329,9 +359,19 @@ export function submit({ positionals, values }: Args): void {
       return row.state === 'done' && row.attempt === a
     }
     let repeated = completedBy(attempt)
+    // Only a stage its spec routed to a subagent can have run inline against it. Without
+    // --host, either host's routing counts: they differ only for headless Codex.
+    if (!repeated && inlineReason) {
+      const ctx = specContext(db, run)
+      if (!(host ? [host] : (['claude', 'codex'] as const)).some((h) => runsInSubagent(run, stage, h, ctx))) {
+        console.error(`reviewkit submit refused: ${stage}'s spec says inline, so --inline-reason has nothing to explain; submit without it`)
+        process.exitCode = 1
+        return
+      }
+    }
     if (!repeated) {
       try {
-        completeStage(db, run, root, stage, { model: model as string | undefined, session, attempt })
+        completeStage(db, run, root, stage, { model: model as string | undefined, session, attempt, inlineReason })
       } catch (error) {
         if (!(error instanceof Refused)) throw error
         // An earlier submission of this attempt completed the stage while this one ran: answer as its repeat.

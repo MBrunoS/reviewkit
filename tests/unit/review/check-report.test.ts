@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gapLinks, removedBehaviourVerdicts, reportProblems, type GapLinks } from '../../../scripts/review/check-report'
+import { gapLinks, lengthWarning, removedBehaviourVerdicts, reportProblems, type GapLinks } from '../../../scripts/review/check-report'
 
 const where = `[apps/api/src/lib/storage/note-store.ts:998](https://github.com/acme/app/blob/${'a'.repeat(40)}/apps/api/src/lib/storage/note-store.ts#L998)`
 
@@ -193,6 +193,14 @@ describe('reportProblems: removed behaviour from explain.md', () => {
     expect(reportProblems(withHeader(1), () => true, { explain: explain(['Fewer situations', 'Verify X']) }).join()).toContain('"Verify X"')
   })
 
+  it('reads a verdict written in bold or italics as that verdict', () => {
+    expect(removedBehaviourVerdicts(explain(['**Dropped on purpose**: PR body', '_Mechanical_: types only', '**Verify X**']))).toEqual([
+      { verdict: 'Dropped on purpose', known: true },
+      { verdict: 'Mechanical', known: true },
+      { verdict: 'Verify X', known: false },
+    ])
+  })
+
   it('requires the header count to match explain.md', () => {
     const e = explain(['Fewer situations', 'Dropped, not explained', 'Replaced', 'Mechanical'])
     expect(reportProblems(good, () => true, { explain: e }).join()).toContain('Removed behaviour: 2 not fully replaced')
@@ -240,5 +248,16 @@ describe('gapLinks', () => {
       { category: 'Should fix', removedBehaviour: 'x' },
       { category: 'Should fix' },
     ])).toEqual({ covered: [1, 3, 2], disputed: [4] })
+  })
+})
+
+describe('lengthWarning', () => {
+  it('warns, without failing, when a Standard report passes its length target', () => {
+    const long = good + Array.from({ length: 60 }, (_, i) => `- line ${i}`).join('\n')
+    expect(reportProblems(long, () => true, {})).toEqual(reportProblems(good, () => true, {}))
+    expect(lengthWarning('standard', long)).toMatch(/past Standard's target of 50/)
+    expect(lengthWarning('standard', good)).toBeNull()
+    expect(lengthWarning('deep', long)).toBeNull()
+    expect(lengthWarning('standard', 'Trivial: copy only')).toBeNull()
   })
 })

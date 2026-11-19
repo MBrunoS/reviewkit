@@ -9,7 +9,7 @@ A review has two ways to keep its work bounded without losing what it proved:
 
 ## The evidence ledger
 
-`reviewkit evidence add <run> --json` records one item from a running stage. `reviewkit evidence list <run> --stage <stage> [--json]` shows what that stage may use, each item with a status. Stage specs carry both commands, and `skills/review-pr/evidence.md` is the stage-facing guide.
+`reviewkit evidence add <run> --json` records one item, or a JSON array of items in one transaction, from a running stage. An invalid or refused item rejects the whole array and names its position. `reviewkit evidence list <run> --stage <stage> [--json]` shows what that stage may use, each item with a status. Stage specs carry both commands, and `skills/review-pr/evidence.md` is the stage-facing guide.
 
 | Kind | What's stored | Valid while |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ The ledger holds excerpts, not transcripts: 80 lines per source item and 4000 ch
 
 ## Investigation limits
 
-`budget.limits` in your settings (see [Configuration](configuration.md#review-budgets)) bounds optional investigation: extra files for plan and explain, nearby leads, execute probes and hand-off checks. A run settles its limits when it starts and keeps them in its config snapshot, so `reviewkit compare` warns when two runs had different limits. Each stage spec carries only its own limits in `budget.limits`. The stage ranks by risk, stops at the limit and records what remains as `unchecked`.
+`budget.limits` in your settings (see [Configuration](configuration.md#review-budgets)) bounds optional investigation: extra files for plan and explain, nearby leads, execute probes and hand-off checks. At Standard, `additionalFiles` also bounds audit and report, and `leads` the follow-up leads plan, explain and audit trace. There a search or listing past the diff and context files (`git grep`, `git ls-tree`, Grep, Glob) is a lead too, after the first two in each stage, which are free for locating code the diff names. A run settles its limits when it starts and keeps them in its config snapshot, so `reviewkit compare` warns when two runs had different limits. Each stage spec carries only its own limits in `budget.limits`. The stage ranks by risk, stops at the limit and records what remains as `unchecked`.
 
 Investigation limits are instructions. Nothing can count the files an agent opens.
 
@@ -40,7 +40,11 @@ Caller candidates are symbol/path pairs, ranked by whether the caller changed, t
 
 ## The token budget
 
-`budget.tokens.<level>` sets a soft input-token budget for reviews at that level. Lite has one by default (200,000 input tokens); the other levels have none unless you set one. `budget.limits.<level>` overrides the shared limits for one level.
+`budget.tokens.<level>` sets a soft input-token budget for reviews at that level. Lite has one by default (200,000 input tokens); the other levels have none unless you set one. `budget.limits.<level>` overrides the shared limits for one level. By default Lite opens 2 extra files, and Standard opens 3 and follows 1 lead (decided 2026-11-19, #86). A shared limit you set replaces Standard's built-in default for it. In pilot runs of the same PR at Standard, Claude made 99 tool calls and Codex 21, and Claude's extra findings came from reasoning past the PR's claims, which is Deep's job. An explicit limit gives both models the same allowance.
+
+**What Standard looks for.** Standard's specs limit plan, explain and audit to the intent's claims, removed behaviour, what `signals.md` flags, and untested high-risk cases. A risk past those is written as one line under `## Needs Deep` in that stage's output and isn't investigated. The report's **Deep suggested** line names it.
+
+**Output budget.** At Standard, the specs of plan, explain, audit, execute and report carry `budget.output` (`scripts/review/depth.ts`, `STANDARD_OUTPUT`): at most 2 sentences of evidence and 1 of fix per finding, and a report of about 50 lines. `check-report` warns, without failing, when a Standard `report.md` runs past that. Caps and Also noted keep every finding; none is dropped to fit.
 
 - **When it's checked.** `reviewkit work` (and the claim `submit` makes) is the stage boundary, as is `reviewkit next`. With a token budget, it measures the run's usage from the host logs, the same way `reviewkit usage` does. Without one, it reads no logs. It reads the logs before taking the database lock, then rereads the budget under the lock, so a budget a reviewer raised meanwhile is kept.
 - **What it can't promise.** A stage that is already running can overshoot. There is no hard token or money cap, because the host owns a running stage. If usage can't be measured, the state is `unmeasured` and the review continues.
@@ -54,6 +58,8 @@ When the budget is spent and optional work remains:
 | Headless | `next` applies `budget.headless` and never waits. `skip-optional` skips nearby and execute with the reason and token counts. `continue` keeps going and records the overrun |
 
 `reviewkit budget <run>` shows the status. `--finish` also works before the budget is spent, when the reviewer wants to stop optional work early.
+
+A headless Claude review at Standard runs at `--effort medium`, which overrides your `effortLevel` for that session only. Other levels keep your setting. A headless Claude review also runs without the advisor tool, whatever your `advisorModel` says.
 
 ## What the report says
 
