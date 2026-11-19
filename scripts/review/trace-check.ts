@@ -53,6 +53,8 @@ export interface ToolCall {
   writes: string[]
   /** Starts a subagent. */
   spawn: boolean
+  /** In a headless stage session (#91), the stage it had claimed: its prompt's, until it claims another. */
+  stage?: string
 }
 
 export interface Trace {
@@ -212,7 +214,9 @@ function readsOf({ words, reads }: ShellCommand): string[] {
     // `git show <rev>:<path>`, `git cat-file -p <rev>:<path>`, `git diff <a> <b> -- <path>`
     if (sub === 'show' || sub === 'cat-file') return [...reads, ...rest.flatMap((a) => /^[^:\s]*:(.+)$/.exec(a)?.[1] ?? [])]
     const dashes = args.indexOf('--')
-    return [...reads, ...(dashes >= 0 && ['diff', 'log', 'grep'].includes(sub) ? args.slice(dashes + 1) : [])]
+    // An exclude pathspec (`:!tests`, `:^tests`, `:(exclude)tests`) names what the command leaves out, not what it reads.
+    const read = (path: string) => !/^:(?:[!^]|\([^)]*\bexclude\b[^)]*\))/.test(path)
+    return [...reads, ...(dashes >= 0 && ['diff', 'log', 'grep'].includes(sub) ? args.slice(dashes + 1).filter(read) : [])]
   }
   if (!READERS.has(program)) return reads
   return [...reads, ...(PATTERN_FIRST.has(program) ? plain.slice(1) : plain)]
@@ -325,8 +329,12 @@ function shellLine(input: unknown): string | undefined {
   return c.map((a) => (/[\s'"]/.test(a) ? `'${a.replace(/'/g, `'\\''`)}'` : a)).join(' ')
 }
 
-/** The files an `apply_patch` patch adds, changes or deletes. */
-const patchFiles = (patch: string) => [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim())
+/**
+ * The files an `apply_patch` patch adds, changes or deletes. In a Codex
+ * code-mode script the patch is a string literal, its newlines escaped.
+ */
+const unescapeLines = (text: string) => text.replace(/(?:\\r)?\\n/g, '\n')
+const patchFiles = (patch: string) => [...unescapeLines(patch).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim())
 
 // ---- the trace ----
 
@@ -364,8 +372,16 @@ function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, roo
 
 /** The review's tool calls, in time order, from the parts of the logs that joined it. */
 export function traceOf(slices: ReviewSlice[], root?: string): Trace {
-  const calls = slices.flatMap(({ stream, events }) =>
-    events.flatMap((e) => (e.kind === 'call' ? [toolCall(e, stream, root)] : [])))
+  // A stage session starts in its prompt's stage, and a claim moves it on: at Standard, explain and plan share one.
+  const calls = slices.flatMap(({ stream, events, stage: launched }) => {
+    let stage = launched
+    return events.flatMap((e) => {
+      if (e.kind !== 'call') return []
+      const call = toolCall(e, stream, root)
+      if (launched) stage = claimedStage(call.command ?? '', undefined, printed(call.result))?.stage ?? stage
+      return [{ ...call, ...(stage ? { stage } : {}) }]
+    })
+  })
   return {
     calls: calls.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)),
     logs: slices.map(({ stream, events }) => ({ id: stream.id, worker: !!stream.subagent, end: events.reduce((end, e) => (e.ts > end ? e.ts : end), '') })),
@@ -457,7 +473,7 @@ export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
   return before.flatMap((c) => {
     if (!c.worker) {
       const begun = STAGE_STEP.exec(c.command ?? '')
-      claimed = (begun?.[1] === 'begin' ? begun[2] : undefined) ?? claimedStage(c.command ?? '', undefined, printed(c.result))?.stage ?? claimed
+      claimed = c.stage ?? (begun?.[1] === 'begin' ? begun[2] : undefined) ?? claimedStage(c.command ?? '', undefined, printed(c.result))?.stage ?? claimed
     }
     const during = c.worker || !claimed || claimed === 'plan' ? ''
       : ` while ${claimed} was claimed${claimed === 'explain' ? ' (explain keeps tests closed too)' : ''}`
@@ -469,15 +485,28 @@ const SUBAGENT_STAGES = ['explain', 'nearby'] as const
 
 const EXPLAIN_SKILL = 'skills/review-explain/SKILL.md'
 
-/** A write of explain.md with "What the diff does" and a description under it. A shell write counts by what it writes, not its command line. */
+/**
+ * A write of explain.md with "What the diff does" and a description under it.
+ * A shell write counts by what it writes, not its command line. A Codex
+ * code-mode script can also apply a patch beside its shell commands: the
+ * patch counts by its text.
+ */
 const writesParaphrase = (c: ToolCall) => c.writes.some((p) => basename(p) === 'explain.md')
-  && hasParaphrase(c.command === undefined ? c.input : shellPayload(c.command, 'explain.md'))
+  && (hasParaphrase(c.command === undefined ? c.input : shellPayload(c.command, 'explain.md'))
+    || (c.command !== undefined && patchFiles(c.input).some((p) => basename(p) === 'explain.md') && hasParaphrase(unescapeLines(c.input))))
 
-/** Each read of `intent.md` among `calls` before the first of them writes the paraphrase. */
+/**
+ * Each read of `intent.md` among `calls` before the first of them writes the
+ * paraphrase. The call that writes it counts too when its text reads the
+ * intent first: one Codex script can write explain.md and then read intent.md.
+ */
 function intentReadsBefore(calls: ToolCall[]): { call: ToolCall; path: string }[] {
   const written = calls.findIndex(writesParaphrase)
-  return (written < 0 ? calls : calls.slice(0, written))
-    .flatMap((call) => call.reads.filter((p) => basename(p) === 'intent.md').map((path) => ({ call, path })))
+  const intent = (call: ToolCall) => call.reads.filter((p) => basename(p) === 'intent.md').map((path) => ({ call, path }))
+  if (written < 0) return calls.flatMap(intent)
+  const writer = calls[written]
+  const readFirst = writer.input.indexOf('intent.md') >= 0 && writer.input.indexOf('intent.md') < writer.input.indexOf('explain.md')
+  return [...calls.slice(0, written).flatMap(intent), ...(readFirst ? intent(writer) : [])]
 }
 
 const EXPLAIN_SKIPPED = new RegExp(String.raw`${CLI}\s+stage\s+skip\s+\d+-\d+\s+explain\b`)
@@ -488,9 +517,10 @@ const EXPLAIN_SKIPPED = new RegExp(String.raw`${CLI}\s+stage\s+skip\s+\d+-\d+\s+
  * diff does" heading and a description under it. A heading alone is an
  * outline and doesn't count.
  * - Explain's spec said subagent: checked in each explain subagent's log.
- * - It said inline: checked across the coordinator's calls, whatever stage
- *   made them (inline explain runs before plan, so nothing in the session has
- *   read the intent yet). Subagents of other stages aren't counted, nor is
+ * - It said inline: checked across the calls of the coordinator session that
+ *   ran explain, whatever stage made them (inline explain runs before plan, so
+ *   nothing in the session has read the intent yet). With one headless session
+ *   per stage, that is explain's own session. Subagents of other stages aren't counted, nor is
  *   `reviewkit` writing the file: only a call that reads it. A skipped explain
  *   writes nothing, so there is nothing to check.
  */
@@ -501,7 +531,10 @@ export function blindParaphrase(trace: Trace): Violation[] {
     // Plan began first (a trivial candidate, a resume, a claim by name): the spec says
     // `paraphrase.blind: false`, and the explainer marks its paraphrase as written after the intent.
     if (trace.calls.some((c) => specsOf(c).some((spec) => spec.stage === 'explain' && spec.blind === false))) return []
-    return intentReadsBefore(trace.calls.filter((c) => !c.worker)).map(({ call, path }) =>
+    // Only the session that ran explain: with one session per stage (#91), plan's session reads
+    // intent.md in its own context, which neither breaks explain's blindness nor proves it.
+    const explainLogs = new Set(trace.calls.filter((c) => !c.worker && (c.stage === 'explain' || specsOf(c).some((spec) => spec.stage === 'explain'))).map((c) => c.log))
+    return intentReadsBefore(trace.calls.filter((c) => !c.worker && explainLogs.has(c.log))).map(({ call, path }) =>
       violation('blind-paraphrase', call, `explain ran inline, and the coordinator read ${path} before writing "What the diff does" to explain.md`))
   }
   if (mode !== 'subagent') return []

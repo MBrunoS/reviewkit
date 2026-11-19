@@ -7,6 +7,7 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import { noInput } from './spawn'
 
 /**
  * A fact to pull from the diff for the explainer: "this file changed", or
@@ -117,7 +118,7 @@ export function loadConfig(root: string): ReviewConfig {
  * repo's own exclude list (shared by every worktree), not its .gitignore.
  */
 export function ensureReviewDirExcluded(root: string): void {
-  const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()
+  const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, encoding: 'utf8', stdio: noInput() }).trim()
   const excludeFile = join(isAbsolute(commonDir) ? commonDir : join(root, commonDir), 'info', 'exclude')
   if (existsSync(excludeFile) && /^\/?\.review\/?$/m.test(readFileSync(excludeFile, 'utf8'))) return
   mkdirSync(join(excludeFile, '..'), { recursive: true })

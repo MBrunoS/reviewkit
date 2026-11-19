@@ -75,6 +75,14 @@ export const deepWorkflow = (level: string) => level === 'deep' || level === 'ul
  */
 export const STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 } as const
 
+/**
+ * The most cases a Standard plan lists, past the skill's "normally 8–20"
+ * (#91). Single-session Standard plans had 9–11. A plan session of its own
+ * wrote 16–17 on Codex, and audit and the report followed it: 5–7 Should fix
+ * where earlier runs found 0–1.
+ */
+export const STANDARD_PLAN_CASES = 10
+
 /** What the subagent layout depends on besides the level. */
 export interface LayoutContext {
   /** The reviewer's `subagents` setting. Off forces every stage inline. */

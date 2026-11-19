@@ -3,13 +3,15 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './cli'
-import { deepWorkflow, explanationLayout, isStoredLevel, STANDARD_OUTPUT } from './depth'
+import { deepWorkflow, explanationLayout, isStoredLevel, STANDARD_OUTPUT, STANDARD_PLAN_CASES } from './depth'
 import { openRun } from './run-context'
-import { isStage, OUTPUT, refusal, REQUIRED, STAGES, type Stage } from './runs'
+import { isStage, OUTPUT, pinnedStages, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
 import { BLIND_STAGES, type listEvidence } from './evidence'
 import { effectiveStages, limitsFor, loadSettings, verificationModels, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
+import { loadConfig } from './config'
+import { testPatterns } from './paths'
 import { getRun, Refused, stagesOf, type Db, type Run } from './state'
 
 const SKILLS: Record<Stage, string> = {
@@ -144,12 +146,12 @@ export function standardSearchRule(file: string): string {
 /** What Standard looks for, said in each Standard spec that reads code (#86). Open-ended reasoning past it is Deep's. */
 function standardScope(stage: Stage): string | null {
   const file = NEEDS_DEEP_FILES[stage]
-  if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. With nothing to add, leave the section out.`
+  if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. The report copies that line as written: describe the risk, without plan case IDs or workspace file names. With nothing to add, leave the section out.`
   if (stage === 'report') return 'Standard scope: consolidate what the stages found; do not investigate new risks. The renderer reads "## Needs Deep" from plan.md, explain.md and audit.md for its "Deep suggested" line.'
   return null
 }
 
-export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, _diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false) {
+export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, _diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false, tests = testPatterns()) {
   const findingsKnown = run.incremental && earlierFindings && !EARLY_STAGES.includes(stage)
   if (!isStoredLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
   const lite = isLitePass(run, stage)
@@ -188,6 +190,8 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
         independence: 'Give the verifier only the verification input and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier.',
       },
     } : {}),
+    // The blind stages' closed paths, from the classifier the ledger withholds by (#91).
+    ...(blind ? { closed: { tests } } : {}),
     budget: { limits, tokens, enforcement: ENFORCEMENT, ...(standard && OUTPUT_STAGES.includes(stage) ? { output: STANDARD_OUTPUT } : {}) },
     evidence: {
       ...(ledger ? { current: ledger } : {}),
@@ -215,12 +219,13 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       'The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.',
       ...(Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key as keyof InvestigationLimits)}`).join('; ')}. These replace any number in the skill. Rank by risk, stop at the limit, and record what remains with evidence add as kind "unchecked", reason "limit".`] : []),
       ...(standard && standardScope(stage) ? [standardScope(stage)!] : []),
+      ...(standard && stage === 'plan' ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : []),
       ...(standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage]!)] : []),
       ...(standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === 'report' ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check-report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ''}`] : []),
-      `Evidence ledger: ${ledger ? 'evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more' : 'run evidence.list before reading'}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
-      ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere.`] : []),
+      `Evidence ledger: ${ledger ? 'evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more' : 'run evidence.list before reading'}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`,
+      ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : []),
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
-      ...(run.mode === 'headless' && stage !== 'finish' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check.'] : []),
+      ...(run.mode === 'headless' && stage !== 'finish' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : []),
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
       'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.',
       ...(findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : []),
@@ -280,6 +285,20 @@ const planStartedIn = (stages: SpecContext['stages']): boolean => stages.some((r
  * `Refused` when the stage can't begin (or, with `running`, isn't running) or
  * the workspace doesn't match the run. Changes nothing.
  */
+/**
+ * Whether a plan that began could have put the intent in this session's
+ * context. A headless stage session starts fresh: plan's reads stay in the
+ * session that ran plan, so explain is blind unless this session ran plan
+ * first (a trivial candidate's order, when the two share a session).
+ */
+function planReadHere(run: Run): boolean {
+  const pinned = pinnedStages(run)
+  if (!pinned) return true
+  const plan = pinned.indexOf('plan')
+  const explain = pinned.indexOf('explain')
+  return plan >= 0 && (explain < 0 || plan < explain)
+}
+
 export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Host,
   { ledger, ctx = specContext(db, run), running = false }: { ledger?: Ledger; ctx?: SpecContext; running?: boolean } = {}) {
   // A running stage gets its spec again only when its claim is delivered again or adopted.
@@ -288,7 +307,7 @@ export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Hos
   const previous = run.previous ? getRun(db, repo, run.previous) : undefined
   const baseline = run.incremental && ctx.meta.baseline === 'baseline' ? join(run.root, run.workspace, 'baseline') : undefined
   const result = stageSpec(run, name, host, ctx.settings, toolRoot(), ctx.meta.diffBytes, ctx.trivialCandidate, previous, noNearbyLeadsFor(run, name, ctx.stages), baseline,
-    run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages))
+    run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages) && planReadHere(run), testPatterns(loadConfig(run.root)))
   if (!existsSync(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`)
   return result
 }

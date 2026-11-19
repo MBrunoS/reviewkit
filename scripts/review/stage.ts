@@ -19,14 +19,15 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { spec } from './stage-spec'
+import { NEEDS_DEEP_FILES, spec } from './stage-spec'
 import { checkpoint, describeBudget } from './budget'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
-import { renderRecord, requireHumanConfirmation } from './report'
-import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, type RunState, type Stage, type StageAction } from './runs'
+import { needsDeep, renderRecord, requireHumanConfirmation } from './report'
+import { copiedTextProblem } from './check-report'
+import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, type RunState, type Stage, type StageAction } from './runs'
 import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
 
@@ -64,6 +65,7 @@ export function main({ positionals, values }: Args): void {
   if (stages.includes('finish')) {
     try { guardFinish(run, action as StageAction) } catch (error) { refuse((error as Error).message) }
   }
+  try { for (const stage of stages) guardPinned(run, stage, action as StageAction) } catch (error) { refuse((error as Error).message) }
   let after = run
   // Printed, so a stage begun here can be submitted with its attempt.
   const begun = action === 'begin' ? randomUUID() : undefined
@@ -79,6 +81,19 @@ export function main({ positionals, values }: Args): void {
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
   const what = action === 'begin' ? `${stages[0]} stage, attempt ${begun}` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
   console.log(`PR #${run.pr}: ${what} (run ${id}; ${then})`)
+}
+
+/**
+ * A stage session begins, completes and fails only its own stages, so it
+ * can't claim a later one and exit with it running. Skips stay open: a
+ * trivial plan skips the analysis stages. Throws `Refused`.
+ */
+export function guardPinned(run: Pick<Run, 'id' | 'mode'>, stage: Stage, action: StageAction): void {
+  const pinned = pinnedStages(run)
+  if (pinned && action !== 'skip' && !pinned.includes(stage)) {
+    const own = pinned.join(' and ')
+    throw new Refused(`this headless session runs only ${own}; the launcher starts a new session for ${stage}. Submit ${own} and stop`)
+  }
 }
 
 /**
@@ -112,6 +127,16 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   }
   if (stage === 'explain' && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
     throw new Refused(`explain.md has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`)
+  }
+  // The report's "Deep suggested" line copies these as written, and the report stage can't edit another stage's output.
+  const deepFile = NEEDS_DEEP_FILES[stage]
+  // An unreadable output is refused by the hashing below, with its own message.
+  const deepText = deepFile ? (() => { try { return readFileSync(join(ws, deepFile), 'utf8') } catch { return '' } })() : ''
+  if (deepText) {
+    for (const line of needsDeep(deepText)) {
+      const problem = copiedTextProblem(line)
+      if (problem) throw new Refused(`${deepFile}'s "## Needs Deep" line "${line}" ${problem}; the report copies it as written. Fix the line, then mark the stage done`)
+    }
   }
   // Hash the outputs before the done step, and record them inside it: a file that can't be read refuses the step instead of following it.
   const files = [...(file && stage !== 'report' ? [file] : []), ...(stage === 'finish' ? Object.values(OUTPUT).filter((f) => f !== 'report.md') : [])]

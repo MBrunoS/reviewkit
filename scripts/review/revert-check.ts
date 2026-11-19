@@ -54,6 +54,7 @@ import { loadConfig } from './config'
 import { parseRunId } from './runs'
 import { openRun } from './run-context'
 import { classifyPath } from './paths'
+import { noInput } from './spawn'
 import {
   detectRunner, groupKey, invocation, isRunnableTest, parseReport, RUNNER_LABEL,
   type Assignment, type CaseResult, type CaseStatus, type FileResult, type Group,
@@ -72,7 +73,7 @@ export function main({ positionals, values }: Args): void {
   const useDb = Boolean(databaseUrl)
 
   const git = (args: string[], cwd?: string) =>
-    execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).trim()
+    execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).trim()
   const root = git(['rev-parse', '--show-toplevel'])
   const cfg = loadConfig(root)
 
@@ -117,7 +118,7 @@ export function main({ positionals, values }: Args): void {
   const headText = new Map<string, string | undefined>()
   const readAtHead = (p: string) => {
     if (!headText.has(p)) {
-      const r = spawnSync('git', ['show', `${head}:${p}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      const r = spawnSync('git', ['show', `${head}:${p}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: noInput('pipe') })
       headText.set(p, r.status === 0 ? r.stdout : undefined)
     }
     return headText.get(p)
@@ -156,7 +157,7 @@ export function main({ positionals, values }: Args): void {
 
   /** The remote's default branch, for --head without --base. */
   function defaultBaseRef(): string {
-    const r = spawnSync('git', ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd: root, encoding: 'utf8' })
+    const r = spawnSync('git', ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd: root, encoding: 'utf8', stdio: noInput('pipe') })
     if (r.status === 0 && r.stdout.trim()) return r.stdout.trim().replace(/^refs\/remotes\//, '')
     for (const b of ['origin/main', 'origin/master']) {
       if (spawnSync('git', ['rev-parse', '--verify', '--quiet', b], { cwd: root, stdio: 'ignore' }).status === 0) return b
@@ -210,7 +211,7 @@ export function main({ positionals, values }: Args): void {
 
   const wt = join(tmpdir(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`)
   if (existsSync(wt)) {
-    spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root })
+    spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
     rmSync(wt, { recursive: true, force: true })
   }
 
@@ -237,7 +238,7 @@ export function main({ positionals, values }: Args): void {
   }
 
   const interrupt = () => {
-    if (!keep) spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root })
+    if (!keep) spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
     process.exit(130)
   }
   process.on('SIGINT', interrupt)
@@ -381,7 +382,7 @@ export function main({ positionals, values }: Args): void {
     captured.push({ pass: 'reverted', ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit })
   } finally {
     if (!keep) {
-      spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root })
+      spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
     }
   }
 

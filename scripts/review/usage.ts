@@ -502,8 +502,23 @@ const touches = (pr: number) =>
 export interface ReviewSlice {
   stream: LogStream
   events: LogEvent[]
-  /** The log that launched the review. */
+  /** The log that launched the review, or one of its stage sessions. */
   main: boolean
+  /** The stage a headless stage session was launched for (#91). */
+  stage?: Stage
+}
+
+/**
+ * A headless launch prompt's first line: the run, and for a stage session its
+ * stage, and the run's creation time when the launcher named it. Older
+ * launches name the run only.
+ */
+export function headlessLaunch(text: string): { run: string; stage?: Stage; created?: string } | undefined {
+  const m = /^Run ReviewKit headless Phase A (?:stage ([a-z]+) )?for existing run ((\d+)-\d+) of PR #\3(?: \(created ([^)\s]+)\))?\./.exec(text)
+  if (!m) return undefined
+  const stage = STAGES.find((s) => s === m[1] && s !== 'setup' && s !== 'other')
+  if (m[1] && !stage) return undefined
+  return { run: m[2], ...(stage ? { stage } : {}), ...(m[4] ? { created: m[4] } : {}) }
 }
 
 /**
@@ -521,11 +536,14 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
   const joinsRun = (e: LogEvent) => e.kind === 'call' && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
   const touchesPr = touches(pr)
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
-  const headlessRun = (e: LogEvent) => e.kind === 'prompt'
-    ? /^Run ReviewKit headless Phase A for existing run ((\d+)-\d+) of PR #\2\./.exec(e.text)?.[1]
-    : undefined
+  const headlessRun = (e: LogEvent) => (e.kind === 'prompt' ? headlessLaunch(e.text)?.run : undefined)
   const headless = run?.mode === 'headless'
-  const launchesHeadless = (e: LogEvent) => headlessRun(e) === run?.id
+  // A launch names its run's creation time (#91): another state database's run with the
+  // same id in the same workspace, such as an earlier failed attempt, has its own.
+  const launchesHeadless = (e: LogEvent) => {
+    const launch = e.kind === 'prompt' ? headlessLaunch(e.text) : undefined
+    return !!launch && launch.run === run?.id && (!launch.created || !startedBy || launch.created === startedBy)
+  }
   const startsRun = (e: LogEvent) => {
     if (headless) return launchesHeadless(e)
     if (e.kind !== 'call' || !isContext.test(e.text, e) || (startedBy !== undefined && e.ts > startedBy)) return false
@@ -645,7 +663,9 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
         }
       }
     }
-    slices.push({ stream: s, events: s.events.slice(from, to), main: s.events.some(isLaunch) })
+    const launch = s.events.find(isLaunch)
+    const stage = launch?.kind === 'prompt' ? headlessLaunch(launch.text)?.stage : undefined
+    slices.push({ stream: s, events: s.events.slice(from, to), main: launch !== undefined, ...(stage ? { stage } : {}) })
   }
   return { start, slices }
 }
@@ -670,9 +690,11 @@ export function summarize(streams: LogStream[], pr: number, startedBy?: string, 
 
   for (const slice of review.slices) {
     const { stream: s, events, main } = slice
-    const timeline: [string, Stage][] = main && events.length ? [[events[0].ts, 'setup']] : []
+    // A stage session is its stage from its prompt on; the one session of a whole review starts in setup.
+    const first: Stage | null = slice.stage ?? (main ? 'setup' : null)
+    const timeline: [string, Stage][] = first && events.length ? [[events[0].ts, first]] : []
     timelines.set(slice, timeline)
-    let stage = (main ? 'setup' : null) as Stage | null // widened: `move` changes it
+    let stage = first as Stage | null // widened: `move` changes it
     let rank = stage === null ? -1 : RANK[stage]
     const before: Extract<LogEvent, { kind: 'usage' }>[] = []
     let used = false

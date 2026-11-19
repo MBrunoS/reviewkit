@@ -29,6 +29,7 @@ import { workspaceOwner } from './repo'
 import { parseRunId } from './runs'
 import { loadSettings, type Retention } from './settings'
 import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, transaction } from './state'
+import { noInput } from './spawn'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the PR head out to run it: `<tmp>/<prefix><N>`. */
@@ -53,7 +54,7 @@ export function selectPrs(
   return local.filter((n) => !opts.open!.has(n) && n !== opts.except)
 }
 
-const git = (args: string[], root?: string) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+const git = (args: string[], root?: string) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: noInput() }).trim()
 
 /** Whether `p` was last modified over `ms` ago; true if it can't be read (already gone). */
 export function olderThan(p: string, ms: number): boolean {
@@ -275,6 +276,7 @@ export function trimRun(
 function openPrs(root: string, log: (message: string) => void, env = process.env): Set<number> | null {
   const r = spawnSync('gh', ['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'number', '--jq', '.[].number'], {
     cwd: root,
+    stdio: noInput('pipe'),
     encoding: 'utf8',
     timeout: 30000,
     env,
