@@ -42,7 +42,8 @@ export function estimateCost(summary: { rows: { model: string; tokens: Tokens }[
     }
     for (const kind of tokenKinds) amount += tokens[kind] / 1_000_000 * rates.models[model][kind]
   }
-  return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() }
+  // Price what has rates; report the rest as missing.
+  return { amount: Number.isFinite(amount) ? amount : null, missingModels: [...missing].sort() }
 }
 
 /** Two decimals, or two significant digits for amounts under one unit, so a small amount doesn't read as zero. */
