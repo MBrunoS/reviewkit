@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentLaunch, headlessPromptLine, perStageSessions, runStages, sessionStages } from '../../../scripts/review/headless'
+import { agentLaunch, headlessPromptLine, perStageSessions, runStages, sessionStages, stageSection } from '../../../scripts/review/headless'
 import { guardPinned } from '../../../scripts/review/stage'
 import { toolRoot } from '../../../scripts/review/cli'
 import type { Stage } from '../../../scripts/review/runs'
@@ -221,6 +221,13 @@ describe('one agent session per stage (#91)', () => {
       expect(shared.args[promptAt]).toContain('This session runs explain, then plan. Each submit claims the next of them')
       expect(shared.args[promptAt]).toContain('Stop after submit for plan succeeds.')
       expect(shared.env.REVIEWKIT_HEADLESS_STAGE).toBe('explain,plan')
+      // The coordination text comes in the prompt, so no session spends calls finding and reading it.
+      const section = stageSection(join(toolRoot(), 'skills', 'review', 'references', 'headless.md'))
+      expect(section).toMatch(/^For a Standard or Lite review/)
+      expect(section).not.toContain('## ')
+      expect(shared.args[promptAt]).toContain(section)
+      expect(shared.args[promptAt]).not.toMatch(/Read only the "One stage per session"|output-rules\.md/)
+      expect(whole.args[promptAt]).toContain('Read only the "Headless Phase A" section')
     }
   })
 
