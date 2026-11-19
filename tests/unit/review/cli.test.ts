@@ -3035,6 +3035,34 @@ describe('work and submit, through the bundle', () => {
     expect(run('submit', r.id, 'audit').stderr).toContain('--attempt is required')
   })
 
+  it('records --inline-reason only for a stage its spec routed to a subagent (#86)', () => {
+    const deep = seed({ level: 'deep' })
+    meta(deep)
+    const explain = json(work(deep.id))
+    expect(explain).toMatchObject({ began: 'explain' })
+    expect(explain.spec.execution.mode).toBe('subagent')
+    write(deep.id, 'explain.md', '## What the diff does\nSaves a task.\n')
+    expect(submit(deep.id, 'explain', explain.attempt, '--no-claim', '--inline-reason', '').stderr).toContain('--inline-reason needs the reason')
+    expect(json(submit(deep.id, 'explain', explain.attempt, '--no-claim', '--inline-reason', 'no agent tool'))).toMatchObject({ submitted: 'explain' })
+    expect(stageOf(deep.id, 'explain')).toMatchObject({ state: 'done', inlineReason: 'no agent tool' })
+    expect(run('status', deep.id).stdout).toContain('explain done (ran inline: no agent tool)')
+    step('run', 'cancel', deep.id)
+
+    // Standard's explain is inline by its spec, and is claimed before plan: nothing to explain.
+    const standard = seed({ level: 'standard' })
+    meta(standard)
+    const inline = json(work(standard.id))
+    expect(inline).toMatchObject({ began: 'explain' })
+    expect(inline.spec.execution).toMatchObject({ mode: 'inline' })
+    expect(inline.spec.paraphrase).toEqual({ blind: true })
+    write(standard.id, 'explain.md', '## What the diff does\nSaves a task.\n')
+    const refused = submit(standard.id, 'explain', inline.attempt, '--no-claim', '--inline-reason', 'no agent tool')
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toContain("explain's spec says inline")
+    expect(stageOf(standard.id, 'explain').state).toBe('running')
+    expect(submit(standard.id, 'plan', 'x', '--no-claim', '--inline-reason', 'why').stderr).toContain('--inline-reason is only for explain and nearby')
+  })
+
   it('fences out other sessions, waits for the reviewer, and recovers an interrupted claim under a new attempt', () => {
     const r = seed()
     meta(r, 10)

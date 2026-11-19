@@ -794,6 +794,12 @@ function mergeBudget(budget, partial, strict) {
       for (const [limit, count] of withQuickAsLite(value2)) {
         if (LIMIT_KEYS.includes(limit) && limitCount(count)) {
           budget.limits[limit] = count;
+          const standard = budget.limits.standard;
+          const builtIn = DEFAULT_SETTINGS.budget.limits.standard?.[limit];
+          if (standard && builtIn !== void 0 && standard[limit] === builtIn) {
+            const { [limit]: _, ...rest } = standard;
+            budget.limits.standard = rest;
+          }
         } else if (isLevel(limit) && (count === null || isObject(count))) {
           if (count === null) {
             clear(budget.limits, limit, defaults.limits);
@@ -13469,7 +13475,7 @@ import { existsSync as existsSync12, readFileSync as readFileSync14, renameSync 
 import { join as join13 } from "node:path";
 function isNoneNote(line) {
   const text2 = line.replace(/^[\s_*`]+|[\s_*`]+$/g, "");
-  return /^\(\s*none\b/i.test(text2) || /^none(?:[\s.:;,!—–-]*$|\s*[:—–-]|\s*\()/i.test(text2);
+  return /^\(\s*(?:none|nothing|n\/a)\b/i.test(text2) || /^(?:none|n\/a)(?:[\s.:;,!—–-]*$|\s*[:—–-]|\s*\()/i.test(text2) || /^nothing\b/i.test(text2) || /^no (?:further |other |additional |more )?(?:risks?|leads?|concerns?|items?|issues?)\b/i.test(text2);
 }
 function needsDeep(text2 = "") {
   return /^## Needs Deep\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text2)?.[1].split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, "").trim()).filter((line) => line && !isNoneNote(line)).map((line) => line.replace(/[\s.;:,]+$/, "")) ?? [];
@@ -14919,6 +14925,7 @@ function executeOnDemand(run2, stage) {
 }
 function routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads) {
   if (stage !== "explain" && stage !== "nearby" || !isStoredLevel(run2.level)) return { background: false };
+  if (stage === "explain" && trivialCandidate) return { background: false, reason: "trivial candidate: plan runs first and may skip explain" };
   const layout = explanationLayout(run2.level, { subagents: settings.subagents, host, headless: run2.mode === "headless" });
   if (layout.inline) return { background: false, reason: layout.reason };
   if (stage === "nearby" && noNearbyLeads) return { background: false, reason: "the CLI found no nearby leads" };
@@ -15630,6 +15637,14 @@ function submit({ positionals, values: values2 }) {
       return row.state === "done" && row.attempt === a;
     };
     let repeated = completedBy(attempt);
+    if (!repeated && inlineReason) {
+      const ctx = specContext(db, run2);
+      if (!(host ? [host] : ["claude", "codex"]).some((h) => runsInSubagent(run2, stage, h, ctx))) {
+        console.error(`reviewkit submit refused: ${stage}'s spec says inline, so --inline-reason has nothing to explain; submit without it`);
+        process.exitCode = 1;
+        return;
+      }
+    }
     if (!repeated) {
       try {
         completeStage(db, run2, root, stage, { model, session, attempt, inlineReason });
@@ -17093,7 +17108,8 @@ function specOf(c) {
   const stage = STAGE_SPEC.exec(c.command ?? "")?.[1] ?? claimedStage(c.command ?? "", void 0, out)?.stage;
   if (!stage) return void 0;
   const mode = (/"execution"\s*:\s*\{[^{}]*?"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? /"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? new RegExp(`^${stage}: (subagent|inline) \\(`, "m").exec(out))?.[1];
-  return { stage, ...mode && { mode } };
+  const blind = /"paraphrase"\s*:\s*\{\s*"blind"\s*:\s*(true|false)/.exec(out)?.[1];
+  return { stage, ...mode && { mode }, ...blind && { blind: blind === "true" } };
 }
 function blindPlan(trace, isTest = testPath()) {
   const planned = trace.calls.findIndex((c) => c.writes.some((p) => basename3(p) === "plan.md") || !c.worker && STAGE_STEP.exec(c.command ?? "")?.slice(1, 3).join(" ") === "done plan" || // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
@@ -17109,6 +17125,10 @@ function blindParaphrase(trace) {
   const mode = specModes(trace).explain;
   if (mode === "inline") {
     if (trace.calls.some((c) => !c.worker && EXPLAIN_SKIPPED.test(c.command ?? ""))) return [];
+    if (trace.calls.some((c) => {
+      const spec2 = specOf(c);
+      return spec2?.stage === "explain" && spec2.blind === false;
+    })) return [];
     return intentReadsBefore(trace.calls.filter((c) => !c.worker)).map(({ call, path }) => violation("blind-paraphrase", call, `explain ran inline, and the coordinator read ${path} before writing "What the diff does" to explain.md`));
   }
   if (mode !== "subagent") return [];
@@ -17134,9 +17154,9 @@ function inlineReasons(trace) {
   for (const c of trace.calls) {
     if (c.worker || c.command === void 0) continue;
     for (const { words } of shellCommands(c.command)) {
-      const at = words.findIndex((w, i) => cli(words[i - 1]) && (w === "submit" || w === "stage" && /^(done|fail)$/.test(words[i + 1] ?? "")));
+      const at = words.findIndex((w, i) => cli(words[i - 1]) && w === "submit");
       if (at < 0) continue;
-      const [run2, stage] = words[at] === "submit" ? words.slice(at + 1, at + 3) : words.slice(at + 2, at + 4);
+      const [run2, stage] = words.slice(at + 1, at + 3);
       if (!/^\d+-\d+$/.test(run2 ?? "") || !stage) continue;
       for (let i = at; i < words.length; i++) {
         const reason = words[i] === INLINE_REASON_FLAG ? words[i + 1] : words[i].startsWith(`${INLINE_REASON_FLAG}=`) ? words[i].slice(INLINE_REASON_FLAG.length + 1) : void 0;

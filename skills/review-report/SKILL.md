@@ -13,7 +13,7 @@ Read `"<cli>" status R --json` and results only for stages that ran. Include ski
 
 If explanation was skipped for trivial and plan.md is a single Trivial line, copy it to report-prose.json's trivial field, run report and check-review, and return. Otherwise require explain.md; never ship a report without its explanation.
 
-Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines, using enough space to preserve each finding's scenario, consequence and fix. When the spec has `budget.output` (Standard), keep each finding's evidence and fix within its sentence counts and the report within `reportLines`; `check-report` warns past it. Move overflow to Also noted rather than drop a finding. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere. A Standard explain.md has no Change map: build “How it's built” from its “What the diff does” effects and “Not explained by the intent”, linking each path:line at head.
+Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines (at Standard, `budget.output.reportLines`), using enough space to preserve each finding's scenario, consequence and fix. When the spec has `budget.output` (Standard), keep each finding's evidence and fix within its sentence counts; `check-report` warns past `reportLines`. Move overflow to Also noted rather than drop a finding. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere. A Standard explain.md has no Change map: build “How it's built” from its “What the diff does” effects and “Not explained by the intent”, linking each path:line at head.
 
 ## Consolidate findings
 

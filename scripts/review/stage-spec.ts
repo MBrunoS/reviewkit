@@ -100,6 +100,8 @@ export const explainScope = (level: string): 'targeted' | 'full' => (level === '
  */
 function routing(run: Run, stage: Stage, host: Host, settings: UserSettings, trivialCandidate: boolean, noNearbyLeads: boolean): { background: boolean; reason?: string } {
   if ((stage !== 'explain' && stage !== 'nearby') || !isStoredLevel(run.level)) return { background: false }
+  // Plan goes first on a trivial candidate (`explainBeforePlan`), whatever the level's layout says.
+  if (stage === 'explain' && trivialCandidate) return { background: false, reason: 'trivial candidate: plan runs first and may skip explain' }
   const layout = explanationLayout(run.level, { subagents: settings.subagents, host, headless: run.mode === 'headless' })
   if (layout.inline) return { background: false, reason: layout.reason }
   if (stage === 'nearby' && noNearbyLeads) return { background: false, reason: 'the CLI found no nearby leads' }

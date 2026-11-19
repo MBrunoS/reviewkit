@@ -246,6 +246,14 @@ function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: b
         // Zero is a valid limit: no optional investigation of that kind.
         if ((LIMIT_KEYS as readonly string[]).includes(limit) && limitCount(count)) {
           budget.limits[limit as (typeof LIMIT_KEYS)[number]] = count
+          // A shared limit the reviewer sets beats Standard's built-in default for it (#86),
+          // so limits set before Standard had its own keep applying there. Lite's stays.
+          const standard = budget.limits.standard
+          const builtIn = DEFAULT_SETTINGS.budget.limits.standard?.[limit as keyof LevelLimits]
+          if (standard && builtIn !== undefined && standard[limit as keyof LevelLimits] === builtIn) {
+            const { [limit as keyof LevelLimits]: _, ...rest } = standard
+            budget.limits.standard = rest
+          }
         } else if (isLevel(limit) && (count === null || isObject(count))) {
           if (count === null) {
             clear(budget.limits, limit, defaults.limits)

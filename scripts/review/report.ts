@@ -51,11 +51,14 @@ export const STANDARD_NOTE = 'Standard review: the explanation covers removed be
 
 /**
  * A line that says there is nothing: `none`, `_none_`, `None.`, `(none — nothing
- * outside scope)`, `_(none: …)_`, `None — …`. "None of the callers…" is a reason.
+ * outside scope)`, `_(none: …)_`, `None — …`, `n/a`, `Nothing to add.`, `No risks
+ * past scope.` "None of the callers…" and "No retry on timeout" are reasons.
  */
 export function isNoneNote(line: string): boolean {
   const text = line.replace(/^[\s_*`]+|[\s_*`]+$/g, '')
-  return /^\(\s*none\b/i.test(text) || /^none(?:[\s.:;,!—–-]*$|\s*[:—–-]|\s*\()/i.test(text)
+  return /^\(\s*(?:none|nothing|n\/a)\b/i.test(text) || /^(?:none|n\/a)(?:[\s.:;,!—–-]*$|\s*[:—–-]|\s*\()/i.test(text)
+    // "Nothing to add.", "No risks past scope." — but "No retry on timeout" names a risk.
+    || /^nothing\b/i.test(text) || /^no (?:further |other |additional |more )?(?:risks?|leads?|concerns?|items?|issues?)\b/i.test(text)
 }
 
 /** The lines under a stage output's `## Needs Deep`, without bullets, none-notes or closing punctuation. */

@@ -359,6 +359,16 @@ export function submit({ positionals, values }: Args): void {
       return row.state === 'done' && row.attempt === a
     }
     let repeated = completedBy(attempt)
+    // Only a stage its spec routed to a subagent can have run inline against it. Without
+    // --host, either host's routing counts: they differ only for headless Codex.
+    if (!repeated && inlineReason) {
+      const ctx = specContext(db, run)
+      if (!(host ? [host] : (['claude', 'codex'] as const)).some((h) => runsInSubagent(run, stage, h, ctx))) {
+        console.error(`reviewkit submit refused: ${stage}'s spec says inline, so --inline-reason has nothing to explain; submit without it`)
+        process.exitCode = 1
+        return
+      }
+    }
     if (!repeated) {
       try {
         completeStage(db, run, root, stage, { model: model as string | undefined, session, attempt, inlineReason })
