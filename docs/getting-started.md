@@ -151,7 +151,8 @@ With no setup, any GitHub repository gets the full analysis. A repository can te
 Run **`/reviewkit:review init`** (Claude plugin) or **`$review init`** (Codex) to draft these files:
 1. The agent reads the repo and drafts both files.
 2. It validates the config with `reviewkit check-config`.
-3. It shows you the drafts, and writes them only after you say yes.
+3. If the repository has no PR template, it drafts one from [ReviewKit's template](pr-template.md).
+4. It shows you the drafts, and writes them only after you say yes.
 
 You can edit the files directly and commit them so the whole team uses the same rules. On each review, the CLI matches the configured paths and diff signals. The agent reads the applicable rules and checks whether the change follows them. See [Configuration](configuration.md).
 

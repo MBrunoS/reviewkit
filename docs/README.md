@@ -13,6 +13,7 @@ Every `.md` under `docs/` (other than this index) is listed here exactly once. N
 - [Finding lifecycle](finding-lifecycle.md) — What happened to each finding across runs, and filed, dismissed and resolved counts per rule and model
 - `budgets.md` — Investigation limits, the soft token budget, and how stages reuse evidence without unblinding the planner
 - `revert-check.md` — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports
+- [The PR template](pr-template.md) — The optional template ReviewKit ships, what each section gives the review, and how to add it to a repository
 - `configuration.md` — Your settings (which stages run), a project's `.reviewkit/` files, `review init` and `reviewkit check-config`
 - `running-the-app.md` — Execute and the hand-off: running the PR locally with data and logins, and the project notes they need
 

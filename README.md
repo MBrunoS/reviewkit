@@ -38,6 +38,8 @@ Use `review init`, `review settings`, `review cost 123`, and `review clean` thro
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 
+Reviews work on any PR description. ReviewKit also ships an optional [PR template](docs/pr-template.md) that asks authors for what the review can't get from the diff: the intent, the decisions behind it, where they were unsure, and what they ran. `review init` offers to add it.
+
 **JavaScript and TypeScript only, for now.** The revert check runs JS/TS test runners (vitest, jest, node:test, mocha, bun test, or any that writes JUnit XML), and the defaults assume a Node project. In a repository in another language, a review still plans, explains and audits, but no test is proven by revert, so the report is weaker.
 
 ## Documentation
@@ -49,6 +51,7 @@ You need git, Node 22.13+, and the `gh` CLI logged in.
 | [Reading the report](docs/the-report.md) | The verdict line, the finding categories, every section |
 | [The revert check](docs/revert-check.md) | How a test is proven to depend on the change |
 | [Budgets and evidence reuse](docs/budgets.md) | Investigation limits, the soft token budget, and how stages reuse what they found |
+| [The PR template](docs/pr-template.md) | An optional template that asks authors for what the diff can't show: intent, decisions, uncertainty, evidence |
 | [Configuration](docs/configuration.md) | Your settings, a project's `.reviewkit/` files, `review init`, `check-config` |
 | [Running the app](docs/running-the-app.md) | Execute and the hand-off: probing the PR running locally, and a prepared app for your manual checks |
 | [Architecture](docs/architecture.md) | The pieces, the workspace, the installer, isolation and cleanup |

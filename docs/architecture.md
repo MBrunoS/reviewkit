@@ -29,7 +29,8 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `scripts/review/` | The scripts (below) |
 | `scripts/install/` | The installer (below) |
 | `install.sh` | Checks prerequisites, installs the installer's dependencies, starts the installer |
-| `.github/pull_request_template.md` | A PR template that asks for what the review works from: intent, acceptance criteria, decisions, blast radius |
+| `templates/pull_request_template.md` | The optional PR template ReviewKit ships ([pr-template.md](pr-template.md)). `review init` drafts a repository's copy from it |
+| `.github/pull_request_template.md` | ReviewKit's own PR template: a copy of the shipped one, kept identical by `tests/unit/review/pr-template.test.ts` |
 
 ### Skills address the tool, not a path
 
