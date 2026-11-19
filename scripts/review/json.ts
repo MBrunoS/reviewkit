@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs'
 
-/** Parse a JSON file, or `undefined` when it's missing or not JSON. */
+/** Parse a JSON file, or `undefined` when it's missing, empty or not JSON. */
 export function readJson<T>(path: string): T | undefined {
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as T
+    const text = readFileSync(path, 'utf8')
+    if (!text.trim()) return undefined
+    return JSON.parse(text) as T
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError) return undefined
     throw error
