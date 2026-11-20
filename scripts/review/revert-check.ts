@@ -44,6 +44,7 @@
  *
  * Your checkout, its .env and the shared git stash are never touched.
  */
+import { isPrTarget, kindOf } from './target'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -95,7 +96,7 @@ export function main({ positionals, values }: Args): void {
     outDir = join(run.root, run.workspace)
     const metaPath = join(outDir, 'meta.json')
     if (!existsSync(metaPath)) {
-      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run.pr}`)
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run.target) ? run.pr : kindOf(run.target) === 'commit' ? `--commit ${run.head}` : `--range ${run.base}..${run.head}`}`)
       process.exit(2)
     }
     ;({ base, head } = JSON.parse(readFileSync(metaPath, 'utf8')))

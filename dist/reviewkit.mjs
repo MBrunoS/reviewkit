@@ -414,6 +414,49 @@ var init_repo = __esm({
   }
 });
 
+// scripts/review/target.ts
+function prOf(key) {
+  const m = /^pr-([1-9]\d*)$/.exec(key);
+  return m ? Number(m[1]) : void 0;
+}
+function kindOf(key) {
+  return key.slice(0, key.indexOf("-"));
+}
+function commitKey(head) {
+  return `commit-${short(head)}`;
+}
+function rangeKey(base, head) {
+  return `range-${short(base)}-${short(head)}`;
+}
+function describeTarget(key) {
+  const pr = prOf(key);
+  if (pr !== void 0) return `PR #${pr}`;
+  const [kind, ...shas] = key.split("-");
+  if (kind === "range") return `range ${shas[0]}..${shas[1]}`;
+  if (kind === "uncommitted") return `uncommitted changes (snapshot ${shas[0]})`;
+  return `commit ${shas[0]}`;
+}
+function parseRunIdOf(id) {
+  const m = new RegExp(`^(?:([1-9]\\d*)|(${KEY}))-([1-9]\\d*)$`).exec(id);
+  if (!m || m[2]?.startsWith("pr-")) return null;
+  const seq = Number(m[3]);
+  return m[1] !== void 0 ? { target: prKey(Number(m[1])), pr: Number(m[1]), seq } : { target: m[2], seq };
+}
+var SHA12, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, short, runIdOf;
+var init_target = __esm({
+  "scripts/review/target.ts"() {
+    "use strict";
+    SHA12 = "[0-9a-f]{12}";
+    KEY = `pr-[1-9]\\d*|commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    TARGET_KEY = new RegExp(`^(?:${KEY})$`);
+    prKey = (pr) => `pr-${pr}`;
+    isTargetKey = (key) => TARGET_KEY.test(key);
+    isPrTarget = (key) => kindOf(key) === "pr";
+    short = (sha) => sha.slice(0, 12);
+    runIdOf = (key, seq) => `${prOf(key) ?? key}-${seq}`;
+  }
+});
+
 // scripts/review/runs.ts
 function loggedText(text2) {
   const strings = (value2) => typeof value2 === "string" ? [value2] : value2 && typeof value2 === "object" ? Object.values(value2).flatMap(strings) : [];
@@ -466,10 +509,6 @@ function nextStages(run2, stages) {
     done
   };
 }
-function parseRunId(id) {
-  const m = /^([1-9]\d*)-([1-9]\d*)$/.exec(id);
-  return m ? { pr: Number(m[1]), seq: Number(m[2]) } : null;
-}
 function plannedSkips(level, settings) {
   const skips = {};
   if (level === "lite") {
@@ -490,10 +529,11 @@ function pinnedStages(run2) {
   const stages = list.split(",").map((s) => s.trim());
   return stages.every(isStage) ? stages : void 0;
 }
-var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, satisfied, AFTER, runId, workspaceOf, LITE_SKIPS, STANDARD_NEARBY;
+var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, satisfied, AFTER, runId, parseRunId, workspaceOf, LITE_SKIPS, STANDARD_NEARBY;
 var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
+    init_target();
     STAGES = ["plan", "explain", "audit", "execute", "nearby", "report", "handoff", "finish"];
     PREREQUISITES = {
       plan: [],
@@ -517,8 +557,9 @@ var init_runs = __esm({
     isStage = (name) => STAGES.includes(name);
     satisfied = (s) => s === "done" || s === "skipped";
     AFTER = { begin: "running", done: "done", fail: "failed", skip: "skipped" };
-    runId = (pr, seq) => `${pr}-${seq}`;
-    workspaceOf = (pr, seq) => `.review/pr-${pr}/runs/${seq}`;
+    runId = runIdOf;
+    parseRunId = parseRunIdOf;
+    workspaceOf = (target, seq) => `.review/${target}/runs/${seq}`;
     LITE_SKIPS = ["plan", "explain", "audit", "execute", "nearby", "handoff"];
     STANDARD_NEARBY = "Standard: runs at Deep and Ultra";
   }
@@ -7897,7 +7938,7 @@ var init_review_schema = __esm({
   "spec/review.schema.json"() {
     review_schema_default = {
       $schema: "http://json-schema.org/draft-07/schema#",
-      title: "ReviewKit review v0.1\u2013v0.5",
+      title: "ReviewKit review v0.1\u2013v0.6",
       type: "object",
       required: [
         "specVersion",
@@ -7915,12 +7956,17 @@ var init_review_schema = __esm({
           then: { required: ["scope"] }
         },
         {
-          if: { properties: { specVersion: { enum: ["0.3", "0.4", "0.5"] } } },
+          if: { properties: { specVersion: { enum: ["0.3", "0.4", "0.5", "0.6"] } } },
           then: { required: ["verification"] }
         },
         {
-          if: { properties: { specVersion: { const: "0.5" } } },
+          if: { properties: { specVersion: { enum: ["0.5", "0.6"] } } },
           then: { required: ["level", "coverage"], properties: { coverage: { type: "object", required: ["skipped"] } } }
+        },
+        {
+          if: { properties: { specVersion: { const: "0.6" } } },
+          then: { properties: { subject: { type: "object", required: ["kind"] } } },
+          else: { properties: { subject: { type: "object", required: ["pullRequest"], not: { required: ["kind"] } } } }
         },
         {
           if: {
@@ -7941,7 +7987,8 @@ var init_review_schema = __esm({
             "0.2",
             "0.3",
             "0.4",
-            "0.5"
+            "0.5",
+            "0.6"
           ]
         },
         level: {
@@ -7951,12 +7998,12 @@ var init_review_schema = __esm({
         reviewId: {
           type: "string",
           minLength: 1,
-          pattern: "^[1-9][0-9]*-[1-9][0-9]*$"
+          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
         },
         supersedes: {
           type: "string",
           minLength: 1,
-          pattern: "^[1-9][0-9]*-[1-9][0-9]*$"
+          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
         },
         phase: {
           enum: [
@@ -7978,11 +8025,17 @@ var init_review_schema = __esm({
           type: "object",
           required: [
             "repository",
-            "pullRequest",
             "base",
             "head"
           ],
+          if: { properties: { kind: { const: "pullRequest" } } },
+          then: { required: ["pullRequest"] },
+          else: { not: { required: ["pullRequest"] } },
           properties: {
+            kind: {
+              description: "v0.6. What the review looked at: a pull request, one commit, a commit range, or uncommitted work. Earlier versions review pull requests only.",
+              enum: ["pullRequest", "commit", "range", "uncommitted"]
+            },
             repository: {
               type: "string",
               minLength: 1,
@@ -8442,13 +8495,13 @@ var init_fingerprint = __esm({
 // scripts/review/run-context.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
 function openRun(id) {
-  if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1; \`reviewkit status <pr>\` lists them`);
+  if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1 or commit-0123456789ab-1; \`reviewkit status <pr|target>\` lists them`);
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   const run2 = getRun(db, repo, id);
   if (!run2) {
     db.close();
-    console.error(`reviewkit: no run ${id} in this repository. \`reviewkit status ${parseRunId(id).pr}\` lists that PR's runs`);
+    console.error(`reviewkit: no run ${id} in this repository. \`reviewkit status ${parseRunId(id).pr ?? parseRunId(id).target}\` lists its target's runs`);
     process.exit(1);
   }
   return { db, repo, run: run2, root };
@@ -8936,9 +8989,10 @@ __export(check_report_exports, {
   lengthWarning: () => lengthWarning,
   main: () => main3,
   markdownProblems: () => markdownProblems,
-  pullRequestFromIntent: () => pullRequestFromIntent,
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
-  reportProblems: () => reportProblems
+  reportProblems: () => reportProblems,
+  subjectFromIntent: () => subjectFromIntent,
+  titleOf: () => titleOf
 });
 import { existsSync as existsSync5, readFileSync as readFileSync7 } from "node:fs";
 import { join as join5 } from "node:path";
@@ -8949,13 +9003,16 @@ function copiedTextProblem(text2) {
   if (file) return `names ${file[0]}, which the trim deletes: say what it holds instead`;
   return void 0;
 }
-function pullRequestFromIntent(intent) {
+function subjectFromIntent(intent) {
   const [rawHeading, urlLine] = intent.split(/\r?\n/, 2);
-  const heading = rawHeading.replace(/^(# PR #\d+: )<(untrusted_pr_title_[a-f0-9-]{36})>(.*)<\/\2>$/, "$1$3");
+  const heading = rawHeading.replace(/^(# [^:<]*: )<(untrusted_(?:pr_title|commit_subject|stated_intent)_[a-f0-9-]{36})>(.*)<\/\2>$/, "$1$3");
   const url = URL.parse(urlLine?.split(/\s+/, 1)[0] ?? "");
   if (!url || url.protocol !== "https:" || url.username || url.password) return;
-  const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url.pathname);
-  if (match) return { heading, origin: url.origin, repository: match[1], number: Number(match[2]) };
+  const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:pull\/([1-9]\d*)|commit\/[a-f0-9]{40}|compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40})\/?$/.exec(url.pathname);
+  if (!match) return;
+  const pr = /^# PR #([1-9]\d*): /.exec(heading);
+  if (match[2] === void 0 !== (pr === null) || pr && pr[1] !== match[2]) return;
+  return { heading, origin: url.origin, repository: match[1], ...match[2] ? { number: Number(match[2]) } : {} };
 }
 function hasGithubLocations(cell, origin) {
   const links = [...cell.matchAll(GITHUB_LINK)];
@@ -9124,7 +9181,7 @@ function main3({ positionals, values: values2 }) {
   const report = readFileSync7(file, "utf8");
   const intentFile = join5(ws, "intent.md");
   const exportFile = join5(ws, "review.json");
-  const origin = existsSync5(intentFile) ? pullRequestFromIntent(readFileSync7(intentFile, "utf8"))?.origin : existsSync5(exportFile) ? JSON.parse(readFileSync7(exportFile, "utf8")).subject?.origin : void 0;
+  const origin = existsSync5(intentFile) ? subjectFromIntent(readFileSync7(intentFile, "utf8"))?.origin : existsSync5(exportFile) ? JSON.parse(readFileSync7(exportFile, "utf8")).subject?.origin : void 0;
   const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin });
   if (problems.length) {
     console.error(`report.md is incomplete:
@@ -9135,17 +9192,18 @@ ${problems.map((p) => `- ${p}`).join("\n")}`);
   if (long) console.error(`warning: ${long}`);
   console.log("report.md ok");
 }
-var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, REMOVED_VERDICTS, isGap, isTrivialReport;
+var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, titleOf, REMOVED_VERDICTS, isGap, isTrivialReport;
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
     init_run_context();
     init_depth();
     DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
-    VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/pr-\d+\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
+    VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
     PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
     GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
     GITHUB_ORIGIN = "https://github.com";
+    titleOf = (heading) => heading.replace(/^# [^:]*: /, "");
     REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
     isGap = (v) => v === "Fewer situations" || v === "Dropped, not explained";
     isTrivialReport = (report) => /^Trivial: [^\r\n]+$/.test(report.trim());
@@ -9155,16 +9213,30 @@ var init_check_report = __esm({
 // scripts/review/check-review.ts
 var check_review_exports = {};
 __export(check_review_exports, {
+  SUBJECT_KINDS: () => SUBJECT_KINDS,
   checkRunReview: () => checkRunReview,
   hasStructuredReview: () => hasStructuredReview,
   main: () => main4,
   reviewProblems: () => reviewProblems,
+  subjectLabel: () => subjectLabel,
   validateReviewArtifacts: () => validateReviewArtifacts,
   verdictOf: () => verdictOf
 });
 import { existsSync as existsSync6, lstatSync, readFileSync as readFileSync8 } from "node:fs";
 import { join as join6 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
+function subjectLabel({ kind, pullRequest, base, head }) {
+  switch (kind ?? "pullRequest") {
+    case "pullRequest":
+      return `PR #${pullRequest}`;
+    case "commit":
+      return `commit ${short(head)}`;
+    case "range":
+      return `range ${short(base)}..${short(head)}`;
+    case "uncommitted":
+      return `uncommitted changes on ${short(base)}`;
+  }
+}
 function verdictOf(findings, includeDisputed = false) {
   const active = includeDisputed ? findings : findings.filter((finding) => finding.verification?.outcome !== "disputed");
   const counts = { Blocker: 0, "Should fix": 0, "Test improvement": 0, "Follow-up": 0 };
@@ -9186,7 +9258,7 @@ function reviewProblems(input) {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push("finding ids must be unique");
   if (input.coverage) {
-    if (input.specVersion !== "0.4" && input.specVersion !== "0.5") problems.push("coverage requires specVersion 0.4 or later");
+    if (!["0.4", "0.5", "0.6"].includes(input.specVersion)) problems.push("coverage requires specVersion 0.4 or later");
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push("coverage.complete must be false exactly when required work went unchecked");
     }
@@ -9249,7 +9321,8 @@ function reviewProblems(input) {
 }
 function runReviewProblems(db, run2, review, final = false) {
   const problems = [];
-  if (review.reviewId !== run2.id || review.subject.pullRequest !== run2.pr || review.subject.head !== run2.head || review.subject.base !== run2.base) {
+  const kind = review.subject.kind ?? "pullRequest";
+  if (review.reviewId !== run2.id || kind !== SUBJECT_KINDS[kindOf(run2.target)] || kind === "pullRequest" && review.subject.pullRequest !== run2.pr || review.subject.head !== run2.head || review.subject.base !== run2.base) {
     problems.push("review.json belongs to a different run");
   }
   if (final && review.phase !== "final") problems.push("render the final review with reviewkit report --final");
@@ -9320,7 +9393,7 @@ function main4({ positionals }) {
     opened?.db.close();
   }
 }
-var import_ajv, currentSpec, validate;
+var import_ajv, SUBJECT_KINDS, currentSpec, validate;
 var init_check_review = __esm({
   "scripts/review/check-review.ts"() {
     "use strict";
@@ -9329,12 +9402,14 @@ var init_check_review = __esm({
     init_args();
     init_findings();
     init_runs();
+    init_target();
     init_run_context();
     init_check_report();
     init_scope();
     init_state();
     init_verification();
-    currentSpec = (version) => version === "0.3" || version === "0.4" || version === "0.5";
+    SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", uncommitted: "uncommitted" };
+    currentSpec = (version) => version === "0.3" || version === "0.4" || version === "0.5" || version === "0.6";
   }
 });
 
@@ -9370,7 +9445,7 @@ function readLegacyReview(run2) {
   let markdown;
   try {
     const parsed = JSON.parse(readFileSync9(join7(ws, "review.json"), "utf8"));
-    if (!reviewProblems(parsed).length && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
+    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
       console.warn(`reviewkit: could not import review.json for run ${run2.id}: ${error.message}`);
@@ -9481,6 +9556,15 @@ function openDb(path) {
           ALTER TABLE stages ADD COLUMN attempt_bound INTEGER NOT NULL DEFAULT 0;
         `);
         if (version < INLINE_REASON_SCHEMA_VERSION) db.exec("ALTER TABLE stages ADD COLUMN inline_reason TEXT");
+        if (version < TARGETS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN target TEXT;
+          CREATE TABLE targets (
+            id INTEGER PRIMARY KEY,
+            repo INTEGER NOT NULL REFERENCES repos (id),
+            key TEXT NOT NULL,
+            UNIQUE (repo, key)
+          );
+        `);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -9496,6 +9580,21 @@ function ensureRepo(db, key) {
   if (found !== void 0) return found;
   db.prepare("INSERT INTO repos (key, created_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING").run(key, now());
   return find();
+}
+function targetNumber(db, repo, key, create = false) {
+  const pr = prOf(key);
+  if (pr !== void 0) return pr;
+  const find = () => db.prepare("SELECT id FROM targets WHERE repo = ? AND key = ?").get(repo, key)?.id;
+  let id = find();
+  if (id === void 0 && create) {
+    db.prepare("INSERT INTO targets (repo, key) VALUES (?, ?) ON CONFLICT (repo, key) DO NOTHING").run(repo, key);
+    id = find();
+  }
+  return id === void 0 ? void 0 : -id;
+}
+function targetKeyOf(db, repo, pr) {
+  if (pr > 0) return prKey(pr);
+  return db.prepare("SELECT key FROM targets WHERE repo = ? AND id = ?").get(repo, -pr)?.key;
 }
 function openRepoDb(root) {
   const key = repoKey(root);
@@ -9698,8 +9797,9 @@ function preparingRun(db, repo, pr, scope) {
 }
 function startRun(db, start, opts = {}) {
   const { repo, pr } = start;
+  const target = start.target ?? prKey(pr);
   const reservation = transaction(db, () => {
-    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`PR #${pr} is being cleaned up; retry run start`);
+    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`${describeTarget(target)} is being cleaned up; retry run start`);
     const preparing = preparingRun(db, repo, pr, start);
     if (preparing) return { active: preparing };
     const expired = db.prepare(
@@ -9717,7 +9817,7 @@ function startRun(db, start, opts = {}) {
     const active = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND base = ? AND head = ? AND state = 'active'").get(repo, start.pr, start.base, start.head);
     const selected = opts.replaceRun === void 0 ? void 0 : getRun(db, repo, opts.replaceRun);
     if (opts.replaceRun !== void 0 && (!selected || selected.pr !== start.pr || selected.replacedBy || selected.state !== "active" && selected.disposition !== "cancelled")) {
-      throw new Refused(`run ${opts.replaceRun} is not an active or cancelled replacement target for PR #${start.pr}`);
+      throw new Refused(`run ${opts.replaceRun} is not an active or cancelled replacement target for ${describeTarget(target)}`);
     }
     if (active && (selected ? active.key !== selected.key : !opts.replace)) return { active: toRun(active) };
     const replacement2 = selected ?? (active && toRun(active));
@@ -9730,14 +9830,15 @@ function startRun(db, start, opts = {}) {
     const { seq } = db.prepare(
       "INSERT INTO run_sequences (repo, pr, seq) VALUES (?, ?, 1) ON CONFLICT (repo, pr) DO UPDATE SET seq = seq + 1 RETURNING seq"
     ).get(repo, start.pr);
-    const id = runId(start.pr, seq);
+    const id = runId(target, seq);
     const createdAt = new Date(Date.now()).toISOString();
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key"
+      "INSERT INTO runs (repo, id, pr, target, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key"
     ).get(
       repo,
       id,
       start.pr,
+      start.target ?? null,
       seq,
       start.root,
       start.base,
@@ -10053,7 +10154,7 @@ function retentionCandidates(db, repo, open, policy, except) {
     ORDER BY r.pr, rank
   `).all(repo);
   return rows.filter((row) => {
-    if (row.baseline || row.rank === 1 && open.has(row.pr) || row.pr === except && row.seq === row.newest_seq) return false;
+    if (row.baseline || row.rank === 1 && (open.has(row.pr) || row.pr < 0) || row.pr === except && row.seq === row.newest_seq) return false;
     return policy.perPr !== void 0 && row.rank > policy.perPr || policy.days !== void 0 && row.finished_at !== null && Date.parse(row.finished_at) < at - policy.days * 864e5;
   }).map(toRun);
 }
@@ -10109,13 +10210,14 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
     init_check_review();
     init_depth();
     init_repo();
+    init_target();
     init_runs();
     SCHEMA = `
 CREATE TABLE repos (
@@ -10208,7 +10310,8 @@ CREATE TABLE run_sequences (
     SETUP_SCOPE_SCHEMA_VERSION = 18;
     STAGE_ATTEMPTS_SCHEMA_VERSION = 19;
     INLINE_REASON_SCHEMA_VERSION = 20;
-    SCHEMA_VERSION = INLINE_REASON_SCHEMA_VERSION;
+    TARGETS_SCHEMA_VERSION = 21;
+    SCHEMA_VERSION = TARGETS_SCHEMA_VERSION;
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
@@ -10216,6 +10319,7 @@ CREATE TABLE run_sequences (
       repo: r.repo,
       id: r.id,
       pr: r.pr,
+      target: r.target ?? prKey(r.pr),
       seq: r.seq,
       root: r.root,
       base: r.base,
@@ -10237,7 +10341,7 @@ CREATE TABLE run_sequences (
       state: r.state,
       createdAt: r.created_at,
       finishedAt: r.finished_at,
-      workspace: workspaceOf(r.pr, r.seq)
+      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
     });
     HEADLESS_LEASE_MS = 12e4;
     HEADLESS_HEARTBEAT_MS = 2e4;
@@ -10378,7 +10482,7 @@ function selectPrs(local, opts) {
   if (opts.explicit.length) return opts.explicit;
   if (opts.all) return local;
   if (!opts.open) return [];
-  return local.filter((n) => !opts.open.has(n) && n !== opts.except);
+  return local.filter((n) => n > 0 && !opts.open.has(n) && n !== opts.except);
 }
 function olderThan(p, ms2) {
   try {
@@ -10423,19 +10527,30 @@ function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
 }
 function localPrs(root, history = false) {
   const reviewDir = join9(root, ".review");
-  const workspaces = existsSync9(reviewDir) ? readdirSync2(reviewDir).flatMap((d) => /^pr-\d+$/.test(d) ? [Number(d.slice(3))] : []) : [];
-  const refs = git(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").flatMap((r) => /^refs\/review\/pr-\d+$/.test(r) ? [Number(r.slice("refs/review/pr-".length))] : []);
   const { db, repo } = openRepoDb(root);
-  let recorded;
   try {
-    recorded = recordedPrs(db, repo, root, history);
+    const numbered = (keys) => keys.filter(isTargetKey).map((key) => targetNumber(db, repo, key, true));
+    const workspaces = numbered(existsSync9(reviewDir) ? readdirSync2(reviewDir) : []);
+    const refs = numbered(git(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").map((r) => r.slice("refs/review/".length)));
+    const recorded = recordedPrs(db, repo, root, history);
+    return { refs, all: [.../* @__PURE__ */ new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) };
   } finally {
     db.close();
   }
-  return { refs, all: [.../* @__PURE__ */ new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) };
 }
-function runFolders(root, n) {
-  const pr = join9(root, ".review", `pr-${n}`);
+function nameOf(root, n, opened) {
+  if (n > 0) return prKey(n);
+  const { db, repo } = opened ?? openRepoDb(root);
+  try {
+    const key = targetKeyOf(db, repo, n);
+    if (!key) throw new Error(`no review target numbered ${n} in this repository`);
+    return key;
+  } finally {
+    if (!opened) db.close();
+  }
+}
+function runFolders(root, name) {
+  const pr = join9(root, ".review", name);
   const runs = join9(pr, "runs");
   return [pr, ...existsSync9(runs) ? readdirSync2(runs).map((d) => join9(runs, d)) : []];
 }
@@ -10461,9 +10576,9 @@ function stopPids(file, log = console.log) {
   }
   rmSync3(file, { force: true });
 }
-function stopApp(root, n, log = console.log) {
-  for (const folder of runFolders(root, n)) stopPids(join9(folder, "app.pids"), log);
-  const wt = join9(tmpdir2(), `${APP_WORKTREE_PREFIX}${n}`);
+function stopApp(root, name, log = console.log) {
+  for (const folder of runFolders(root, name)) stopPids(join9(folder, "app.pids"), log);
+  const wt = join9(tmpdir2(), `${APP_WORKTREE_PREFIX}${prOf(name) ?? name}`);
   if (!existsSync9(wt)) return;
   const owner = worktreeOwner(wt);
   if (owner !== void 0 && owner !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) return;
@@ -10471,28 +10586,29 @@ function stopApp(root, n, log = console.log) {
   rmSync3(wt, { recursive: true, force: true });
 }
 function removePr(root, n, log = console.log, { history = false, protectActive = false, foreign = false } = {}) {
-  const ws = join9(root, ".review", `pr-${n}`);
+  const name = nameOf(root, n);
+  const ws = join9(root, ".review", name);
   const owner = workspaceOwner(ws);
   if (owner.owner === "foreign" && !foreign) {
-    log(`pr-${n}: kept, its runs are recorded in another state database (${owner.path}); \`reviewkit cleanup ${n}\` removes it anyway`);
+    log(`${name}: kept, its runs are recorded in another state database (${owner.path}); \`reviewkit cleanup ${prOf(name) ?? name}\` removes it anyway`);
     return false;
   }
   const { db, repo } = openRepoDb(root);
   let unfiled;
   try {
     if (!claimPrCleanup(db, repo, n, protectActive)) {
-      if (!protectActive) log(`pr-${n}: cleanup deferred while workspace setup or another cleanup is in progress`);
+      if (!protectActive) log(`${name}: cleanup deferred while workspace setup or another cleanup is in progress`);
       return false;
     }
     try {
       const local = localPrs(root, history);
       if (!local.all.includes(n)) {
-        if (!protectActive) log(`pr-${n}: nothing to remove`);
+        if (!protectActive) log(`${name}: nothing to remove`);
         return false;
       }
-      unfiled = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)));
-      if (local.refs.includes(n)) deleteRef(root, n);
-      stopApp(root, n, log);
+      unfiled = runFolders(root, name).flatMap((folder) => unfiledDrafts(draftsIn(folder)));
+      if (local.refs.includes(n)) deleteRef(root, name);
+      stopApp(root, name, log);
       rmSync3(ws, { recursive: true, force: true });
       deletePrs(db, repo, root, [n], history);
     } finally {
@@ -10501,7 +10617,7 @@ function removePr(root, n, log = console.log, { history = false, protectActive =
   } finally {
     db.close();
   }
-  log(`removed pr-${n}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(", ")})` : ""}`);
+  log(`removed ${name}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(", ")})` : ""}`);
   return true;
 }
 function trimRun(root, id, log = console.log, opts = {}) {
@@ -10519,8 +10635,8 @@ function trimRun(root, id, log = console.log, opts = {}) {
     throw new Error(`refusing to trim run ${id}: no ${results.join(" or ")} at ${ws}`);
   }
   const othersActive = runsOf(db, repo, run2.pr).some((r) => r.id !== id && r.state === "active");
-  stopApp(run2.root, run2.pr, log);
-  if (!othersActive && localPrs(run2.root).refs.includes(run2.pr)) deleteRef(run2.root, run2.pr);
+  stopApp(run2.root, run2.target, log);
+  if (!othersActive && localPrs(run2.root).refs.includes(run2.pr)) deleteRef(run2.root, run2.target);
   const unfiled = new Set(unfiledDrafts(draftsIn(ws)));
   for (const entry of existsSync9(ws) ? readdirSync2(ws) : []) {
     if (kept.includes(entry)) continue;
@@ -10577,7 +10693,7 @@ function applyRetention(root, open, policy, dryRun, log, except) {
   }
 }
 function removeClosedPrs(root, except, log = console.log, policy = {}, env = process.env, sinceLast = false) {
-  const local = localPrs(root).all.filter((n) => n !== except);
+  const local = localPrs(root).all.filter((n) => n > 0 && n !== except);
   if (!local.length && !hasRetention(policy)) return;
   const open = openPrs(root, log, env);
   if (!open) return;
@@ -10616,7 +10732,7 @@ async function main6({ positionals, values: values2 }) {
     if (!applyRetention(root, open2, policy, dryRun, console.log)) console.log("nothing to prune");
     return;
   }
-  if (history && (trim || all || !positionals.length)) usageError("reviewkit cleanup: --history needs explicit PR numbers");
+  if (history && (trim || all || !positionals.length)) usageError("reviewkit cleanup: --history needs explicit PR numbers or target keys");
   if (trim) {
     const notRun = positionals.find((a) => !parseRunId(a));
     if (!positionals.length || notRun !== void 0) usageError(`reviewkit cleanup --trim needs run ids, like 42-1${notRun ? `; not a run id: ${notRun}` : ""}`);
@@ -10624,9 +10740,9 @@ async function main6({ positionals, values: values2 }) {
     process.exit(0);
   }
   if (keepAudit || keepExecute || keepReview) usageError("reviewkit cleanup: --keep-* only go with --trim");
-  const notPr = positionals.find((a) => !/^\d+$/.test(a));
-  if (notPr !== void 0) usageError(`reviewkit cleanup: not a PR number: ${notPr}`);
-  const explicit = positionals.map(Number);
+  const notPr = positionals.find((a) => !/^\d+$/.test(a) && !isTargetKey(a));
+  if (notPr !== void 0) usageError(`reviewkit cleanup: not a PR number or target key: ${notPr}`);
+  const explicit = numberTargets(root, positionals);
   const local = localPrs(root, history).all;
   let open = null;
   if (!explicit.length && !all && local.length) {
@@ -10636,11 +10752,21 @@ async function main6({ positionals, values: values2 }) {
   if (!dryRun) pruneRevertWorktrees();
   const targets = selectPrs(local, { explicit, all, open });
   for (const n of targets) {
-    const kept = !explicit.includes(n) && workspaceOwner(join9(root, ".review", `pr-${n}`)).owner === "foreign";
-    if (dryRun) console.log(!local.includes(n) ? `pr-${n}: nothing to remove` : kept ? `would keep pr-${n}: its runs are recorded in another state database` : `would remove pr-${n}${history ? " including finished reviews" : ""}`);
+    const name = nameOf(root, n);
+    const kept = !explicit.includes(n) && workspaceOwner(join9(root, ".review", name)).owner === "foreign";
+    if (dryRun) console.log(!local.includes(n) ? `${name}: nothing to remove` : kept ? `would keep ${name}: its runs are recorded in another state database` : `would remove ${name}${history ? " including finished reviews" : ""}`);
     else removePr(root, n, console.log, { history, foreign: explicit.includes(n) });
   }
   if (!targets.length) console.log(local.length ? "nothing to remove: every reviewed PR is still open" : "nothing to remove");
+}
+function numberTargets(root, names) {
+  if (names.every((name) => /^\d+$/.test(name))) return names.map(Number);
+  const { db, repo } = openRepoDb(root);
+  try {
+    return names.map((name) => /^\d+$/.test(name) ? Number(name) : targetNumber(db, repo, name, true));
+  } finally {
+    db.close();
+  }
 }
 var REVERT_WORKTREE_PREFIX, APP_WORKTREE_PREFIX, git, deleteRef, hasRetention;
 var init_cleanup = __esm({
@@ -10651,11 +10777,12 @@ var init_cleanup = __esm({
     init_runs();
     init_settings();
     init_state();
+    init_target();
     init_spawn();
     REVERT_WORKTREE_PREFIX = "reviewkit-revert-";
     APP_WORKTREE_PREFIX = "reviewkit-app-";
     git = (args, root) => execFileSync6("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
-    deleteRef = (root, n) => git(["update-ref", "-d", `refs/review/pr-${n}`], root);
+    deleteRef = (root, name) => git(["update-ref", "-d", `refs/review/${name}`], root);
     hasRetention = ({ days, perPr }) => days !== void 0 || perPr !== void 0;
   }
 });
@@ -11098,7 +11225,7 @@ function claimedStage(text2, pr, result) {
   return claimedStages(text2, pr, result).at(-1);
 }
 function claimedStages(text2, pr, result) {
-  const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? "\\d+"}-\\d+)(?!\\d)`).exec(text2);
+  const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? RUN_STEM}-\\d+)(?!\\d)`).exec(text2);
   if (!call || !result) return [];
   const began = new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`, "g");
   return [...result.matchAll(began)].map((m) => ({ run: call[1], stage: m[1] }));
@@ -11109,7 +11236,7 @@ function stageMarker(text2, pr) {
   const skill = text2.match(/skills\/review-(plan|explain|nearby|audit|execute|handoff)\/SKILL\.md/);
   if (skill) return skill[1];
   const n = `${pr}(?!\\d)`;
-  if (new RegExp(`\\.review/pr-${n}/runs/\\d+/verification-input\\.json`).test(text2)) return "report";
+  if (new RegExp(`\\.review/${folderOf(pr)}(?!\\d)/runs/\\d+/verification-input\\.json`).test(text2)) return "report";
   if (new RegExp(`check(?:-|\\s+)report\\s+${n}[^"\\n]*--final`).test(text2)) return "finish";
   if (new RegExp(`cleanup\\s+(?:--trim\\s+)?${n}`).test(text2)) return "finish";
   if (new RegExp(`check(?:-|\\s+)report\\s+${n}(?!\\s+--head)`).test(text2)) return "report";
@@ -11139,7 +11266,7 @@ function reviewSlices(streams, pr, startedBy, run2) {
     if (headless) return launchesHeadless(e);
     if (e.kind !== "call" || !isContext.test(e.text, e) || startedBy !== void 0 && e.ts > startedBy) return false;
     if (!run2) return true;
-    const loggedRun = /→ run (\d+-\d+), workspace/.exec(e.result ?? "")?.[1];
+    const loggedRun = new RegExp(`\u2192 run (${RUN_ID}), workspace`).exec(e.result ?? "")?.[1];
     return loggedRun ? loggedRun === run2.id : !run2.config;
   };
   let start = "";
@@ -11225,7 +11352,9 @@ function reviewSlices(streams, pr, startedBy, run2) {
       if (launched && run2 && launched !== run2.id) return true;
       if (e.kind !== "call" || NOTHING_NEW.test(e.result ?? "")) return false;
       const m = e.text.match(otherContext);
-      return m !== null && (Number(m[1]) !== pr || isContext.test(e.text, e) && e.ts > start);
+      if (m === null) return false;
+      const started = new RegExp(`\u2192 run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? "")?.[1] ?? m[1];
+      return started !== String(pr) || isContext.test(e.text, e) && e.ts > start;
     });
     if (other >= 0) {
       to = other;
@@ -11416,7 +11545,7 @@ function formatTable(s, c) {
     return used.calls ? [`${label}: ${used.calls} calls, ${formatTokens(inputOf(used.tokens))} input, ${formatTokens(used.tokens.output)} output, ${pct(inputOf(used.tokens), inputOf(s.total.tokens))} of input; included in the total.`] : [];
   };
   return [
-    `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex + guardians === 1 ? "" : "s"})`,
+    `${typeof s.pr === "number" ? `PR #${s.pr}` : describeTarget(s.pr)} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex + guardians === 1 ? "" : "s"})`,
     "",
     fmt(head),
     ...body.map(fmt),
@@ -11509,7 +11638,7 @@ function collectUsage(db, run2, stages = stagesOf(db, run2.key)) {
   const finish = stages.find(({ stage }) => stage === "finish");
   const phase = run2.state === "finished" || finish?.startedAt ? "closeout" : "draft";
   try {
-    summary = readUsage(run2.root, run2.pr, run2);
+    summary = readUsage(run2.root, stemOf(run2), run2);
   } catch (error) {
     if (!error.code) throw error;
     return { schema: 1, collectedAt, phase, summary: null, gaps: ["Host logs could not be read."] };
@@ -11578,13 +11707,15 @@ function readUsage(root, pr, run2) {
 }
 function main7({ positionals, values: values2 }) {
   const target = positionals[0];
-  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
-    usageError("usage: reviewkit status <run|pr> --verbose [--line | --json] [--record]");
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) {
+    usageError("usage: reviewkit status <run|pr|target> --verbose [--line | --json] [--record]");
   }
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
-  const pr = parseRunId(target)?.pr ?? Number(target);
-  const run2 = parseRunId(target) ? getRun(db, repo, target) : runsOf(db, repo, pr)[0];
+  const key = parseRunId(target)?.target ?? (isTargetKey(target) ? target : prKey(Number(target)));
+  const number = targetNumber(db, repo, key);
+  const pr = prOf(key) ?? key;
+  const run2 = parseRunId(target) ? getRun(db, repo, target) : number === void 0 ? void 0 : runsOf(db, repo, number)[0];
   if (parseRunId(target) && !run2) {
     console.error(`reviewkit status: no run ${target} in this repository`);
     process.exit(1);
@@ -11606,7 +11737,7 @@ function main7({ positionals, values: values2 }) {
     return;
   }
   if (!summary?.rows.length) {
-    console.error(`reviewkit status: usage unavailable for ${run2?.id ?? `PR #${pr}`}. ${collection?.gaps.join(" ") ?? "No attributable host token records were found."}`);
+    console.error(`reviewkit status: usage unavailable for ${run2?.id ?? describeTarget(key)}. ${collection?.gaps.join(" ") ?? "No attributable host token records were found."}`);
     process.exitCode = 1;
     db.close();
     return;
@@ -11614,7 +11745,7 @@ function main7({ positionals, values: values2 }) {
   const own = run2 ? usageOf(db, run2.key) : void 0;
   const level = workspace?.depth?.level ?? own?.level;
   const diffBytes = run2?.config?.diffBytes ?? workspace?.diffBytes ?? own?.diffBytes;
-  const comparison = level && diffBytes !== void 0 ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: estimate ?? workspace?.estimate } : void 0;
+  const comparison = level && diffBytes !== void 0 ? { level, diffBytes, history: usageHistory(db, repo, number), estimate: estimate ?? workspace?.estimate } : void 0;
   if (values2.json) console.log(JSON.stringify(summary, null, 2));
   else if (values2.line) console.log(formatLine(summary, comparison) + (fromRecord ? ` From the record of ${collection.collectedAt}.` : ""));
   else {
@@ -11623,10 +11754,11 @@ function main7({ positionals, values: values2 }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
-var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, CLI, STAGE_NAMES, REPLY_LINE, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
+var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, stemOf, folderOf, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
+    init_target();
     init_json();
     init_args();
     init_run_context();
@@ -11647,19 +11779,23 @@ var init_usage = __esm({
     num = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
     OUTPUT_HEAD = 2e3;
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
+    stemOf = (run2) => run2.pr > 0 ? run2.pr : run2.target;
+    folderOf = (pr) => typeof pr === "number" ? `pr-${pr}` : pr;
+    RUN_STEM = String.raw`(?:\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})`;
+    RUN_ID = String.raw`${RUN_STEM}-\d+`;
     CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
     STAGE_NAMES = "plan|explain|audit|execute|nearby|report|handoff|finish";
-    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"\d+-\d+"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run \d+-\d+, workspace|\brun \d+-\d+: resumed|reviewkit stage refused:`);
+    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
-    contextCall = (pr) => new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
-    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)`);
+    contextCall = (pr) => typeof pr === "string" ? new RegExp(`${CLI}\\s+run\\s+start\\s+--(?:commit|range)\\b`) : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
+    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+|--commit|--range)`);
     finishOf = (pr) => ({
       // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
       prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
       call: new RegExp(`${CLI}\\s+check(?:-|\\s+)report\\s+${pr}(?!\\d)[^"\\n]*--final`)
     });
-    touches = (pr) => new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|report|review|trace|--trim))?\\s+${pr}(?!\\d)`);
+    touches = (pr) => new RegExp(`\\.review/${folderOf(pr)}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|report|review|trace|--trim))?\\s+${pr}(?!\\d)`);
     GUARDIAN_GRACE_MS = 2 * 60 * 1e3;
     pct = (part, whole) => whole ? `${Math.round(part / whole * 100)}%` : "0%";
     versus = (estimated, actual) => `~${formatTokens(estimated)} estimated, ${formatTokens(actual)} used`;
@@ -12429,7 +12565,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions }) 
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
   const countLine = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
   const sections = [
-    `# Review: PR #${review.subject.pullRequest}, ${plain(title)}
+    `# Review: ${subjectLabel(review.subject)}, ${plain(title)}
 **${countLine}**: ${verdict}`,
     review.mode === "headless" ? HEADLESS_NOTE : void 0,
     prose.header,
@@ -12522,7 +12658,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     if (run2.state !== "active") throw new Error(`run ${id} is ${run2.state}`);
     const ws = join12(run2.root, run2.workspace);
     const intentFile = join12(ws, "intent.md");
-    const subject = existsSync12(intentFile) ? pullRequestFromIntent(readFileSync15(intentFile, "utf8")) : void 0;
+    const subject = existsSync12(intentFile) ? subjectFromIntent(readFileSync15(intentFile, "utf8")) : void 0;
     const reportFile = join12(ws, "report.md");
     if (values2.final && existsSync12(reportFile) && !hasStructuredReview(db, run2)) {
       const report2 = readFileSync15(reportFile, "utf8");
@@ -12531,9 +12667,11 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       saveReviewRecord(db, run2.key, { markdown: report2 });
       return "validated legacy report.md";
     }
-    if (!subject || subject.number !== run2.pr) throw new Error("intent.md must identify the run\u2019s GitHub pull request");
+    if (!subject || (isPrTarget(run2.target) ? subject.number !== run2.pr : subject.number !== void 0)) {
+      throw new Error(`intent.md must identify the run\u2019s ${isPrTarget(run2.target) ? "GitHub pull request" : "GitHub repository"}`);
+    }
     const { heading, origin, repository } = subject;
-    const title = heading.replace(/^# PR #\d+: /, "");
+    const title = titleOf(heading);
     const prose = readProse(ws);
     if (run2.mode === "headless" && values2.final) {
       if (process.env.REVIEWKIT_HEADLESS_RUN === id || run2.headlessLeaseUntil !== void 0 || !stagesOf(db, run2.key).some((stage) => stage.stage === "report" && stage.state === "done")) {
@@ -12608,7 +12746,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const budgetRow = budgetRowOf(db, run2.key);
     const budgetTokens = tokensOf(db, run2);
     const review = {
-      specVersion: "0.5",
+      specVersion: "0.6",
       reviewId: run2.id,
       ...run2.incremental && run2.previous ? { supersedes: run2.previous } : {},
       phase: values2.final ? "final" : "draft",
@@ -12616,7 +12754,8 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       confirmedBy: run2.mode === "headless" && !values2.final ? void 0 : prose.confirmedBy,
       subject: {
         repository,
-        pullRequest: run2.pr,
+        kind: SUBJECT_KINDS[kindOf(run2.target)],
+        ...isPrTarget(run2.target) ? { pullRequest: run2.pr } : {},
         base: run2.base,
         head: run2.head,
         ...origin === GITHUB_ORIGIN ? {} : { origin }
@@ -12688,6 +12827,7 @@ var init_report = __esm({
     init_args();
     init_check_report();
     init_check_review();
+    init_target();
     init_findings();
     init_run_context();
     init_scope();
@@ -12831,6 +12971,7 @@ var run_start_exports = {};
 __export(run_start_exports, {
   HeadChanged: () => HeadChanged,
   HeadUnreachable: () => HeadUnreachable,
+  TargetUnresolved: () => TargetUnresolved,
   cancel: () => cancel,
   main: () => main11,
   resume: () => resume,
@@ -12844,6 +12985,12 @@ import { dirname as dirname5, join as join13 } from "node:path";
 function main11({ positionals, values: values2 }) {
   const [pr] = positionals;
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`;
+  const { commit, range } = values2;
+  const local = typeof commit === "string" ? { commit } : typeof range === "string" ? { range } : void 0;
+  if (commit !== void 0 || range !== void 0) {
+    if (!local || positionals.length || commit !== void 0 && range !== void 0) usageError(usage);
+    if (values2["since-last"] === true) usageError("reviewkit run start: --since-last is for PRs; a commit or range review always starts from its base");
+  }
   const session = coordinatorSession(values2.session);
   const override = levelOverride(values2);
   if (override.error) usageError(override.error);
@@ -12853,7 +13000,7 @@ function main11({ positionals, values: values2 }) {
   const replaceRun = values2["replace-run"];
   const host = values2.host;
   if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || replaceRun !== void 0 && (typeof replaceRun !== "string" || !parseRunId(replaceRun)) || [joinExisting, replace, replaceRun !== void 0].filter(Boolean).length > 1) usageError(usage);
+  if (!local && (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr)) || replaceRun !== void 0 && (typeof replaceRun !== "string" || !parseRunId(replaceRun)) || [joinExisting, replace, replaceRun !== void 0].filter(Boolean).length > 1) usageError(usage);
   const exclude = Array.isArray(values2.exclude) ? values2.exclude : [];
   for (const glob of exclude) {
     const problem = excludeProblem(glob);
@@ -12862,29 +13009,30 @@ function main11({ positionals, values: values2 }) {
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   try {
-    const result = startReview(db, repo, root, pr, { level: override.level, sinceLast, replace, replaceRun, session, host, exclude });
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, replace, replaceRun, session, host, exclude });
     if (!("active" in result)) return;
     const { active } = result;
+    const label = describeTarget(active.target);
     if (active.state === "preparing") {
       console.error(`reviewkit run refused: run ${active.id} is preparing its workspace; retry after setup settles`);
       process.exitCode = 1;
       return;
     }
     if (active.headlessLeaseUntil !== void 0) {
-      console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of PR #${pr}`);
+      console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of ${label}`);
       process.exitCode = 1;
       return;
     }
     if (joinExisting && (active.coordinatorSession === void 0 || active.coordinatorSession === session)) {
-      console.log(`PR #${pr} \u2192 joined run ${active.id}, workspace ${active.workspace}`);
+      console.log(`${label} \u2192 joined run ${active.id}, workspace ${active.workspace}`);
       return;
     }
     console.error(
-      `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` + (active.coordinatorSession && active.coordinatorSession !== session ? "Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run." : "Pass --join to continue it, or --replace after confirming its worker stopped.")
+      `reviewkit run refused: run ${active.id} is already reviewing this head of ${label} (started ${active.createdAt}). ` + (active.coordinatorSession && active.coordinatorSession !== session ? "Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run." : "Pass --join to continue it, or --replace after confirming its worker stopped.")
     );
     process.exitCode = 1;
   } catch (error) {
-    if (!(error instanceof HeadUnreachable)) throw error;
+    if (!(error instanceof HeadUnreachable) && !(error instanceof TargetUnresolved)) throw error;
     console.error(`reviewkit run start: ${error.message}`);
     process.exitCode = 1;
   } finally {
@@ -12941,8 +13089,54 @@ function resume({ positionals, values: values2 }) {
     return "resumed";
   });
 }
-function startReview(db, repo, root, pr, options) {
-  const { sinceLast, replace, headless, expectedHead } = options;
+function resolveLocal(request, sh) {
+  const rev = (name2) => {
+    if (!name2 || name2.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name2)} is not a commit`);
+    try {
+      return sh("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name2}^{commit}`]);
+    } catch {
+      throw new TargetUnresolved(`${name2} is not a commit in this repository`);
+    }
+  };
+  let base;
+  let head;
+  let key;
+  if ("commit" in request) {
+    head = rev(request.commit);
+    const [, parent] = sh("git", ["rev-list", "--parents", "-n", "1", head]).split(" ");
+    if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`);
+    base = parent;
+    key = commitKey(head);
+  } else {
+    const ends = request.range.includes("...") ? null : /^(.+?)\.\.(.+)$/.exec(request.range);
+    if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`);
+    head = rev(ends[2]);
+    const from = rev(ends[1]);
+    try {
+      base = sh("git", ["merge-base", from, head]);
+    } catch {
+      throw new TargetUnresolved(`${ends[1]} and ${ends[2]} share no history`);
+    }
+    if (base === head) throw new TargetUnresolved(`${request.range} has no commits: ${ends[2]} is already in ${ends[1]}`);
+    key = rangeKey(base, head);
+  }
+  const log = sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${base}..${head}`]);
+  const commits = log.split("").map((entry) => entry.replace(/^\n/, "")).filter(Boolean).map((entry) => {
+    const [sha, subject, body] = entry.split("\0");
+    return { sha, subject, body: (body ?? "").trim() };
+  });
+  let remote;
+  try {
+    remote = sh("git", ["remote", "get-url", "origin"]);
+  } catch {
+    throw new TargetUnresolved("this repository has no origin remote; report links need its GitHub repository");
+  }
+  const [host, owner, name] = normaliseRemote(remote).split("/");
+  if (host === "file" || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`);
+  return { key, base, head, commits, repositoryUrl: `https://${host}/${owner}/${name}` };
+}
+function startReview(db, repo, root, subject, options) {
+  const { replace, headless, expectedHead } = options;
   const log = headless ? console.error : console.log;
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } : process.env;
   const sh = (cmd, args, trim = true) => {
@@ -12956,63 +13150,83 @@ function startReview(db, repo, root, pr, options) {
   }
   const excluded = excludePatterns(cfg, options.exclude);
   const settings = loadSettings();
+  if (headless && typeof subject !== "string") throw new Error("headless reviews are for PRs");
+  const local = typeof subject === "string" ? void 0 : resolveLocal(subject, sh);
+  const pr = typeof subject === "string" ? subject : "";
+  const key = local ? local.key : prKey(Number(pr));
+  const label = describeTarget(key);
+  const sinceLast = !local && options.sinceLast;
   ensureReviewDirExcluded(root);
-  const prDir = join13(root, ".review", `pr-${pr}`);
+  const prDir = join13(root, ".review", key);
   const owner = workspaceOwner(prDir);
   if (owner.owner === "foreign") {
     throw new Error(`${prDir} holds runs recorded in another state database (${owner.path}). Set REVIEWKIT_STATE_DB to that database, or review from another checkout`);
   }
+  const number = local ? targetNumber(db, repo, key, true) : Number(pr);
   pruneRevertWorktrees(log);
-  removeClosedPrs(root, Number(pr), log, settings.retention, env, sinceLast);
-  const view = JSON.parse(
-    sh("gh", [
-      "pr",
-      "view",
-      pr,
-      "--json",
-      "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences"
-    ])
-  );
-  if (expectedHead && view.headRefOid !== expectedHead) {
-    throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`);
-  }
-  if (headless) {
-    const existing = reviewOfHead(db, repo, Number(pr), view.headRefOid);
-    if (existing) return existing;
-    options.beforeNewRun?.();
-  }
-  const headRef = `refs/review/pr-${pr}`;
-  const fetchRef = `refs/review/incoming/${randomUUID4()}`;
+  removeClosedPrs(root, number, log, settings.retention, env, sinceLast);
+  const headRef = `refs/review/${key}`;
   let head;
-  try {
-    sh("git", [
-      "fetch",
-      "--quiet",
-      ...headless ? ["--no-write-fetch-head", "--no-tags"] : [],
-      "origin",
-      `+pull/${pr}/head:${fetchRef}`
-    ]);
-    head = sh("git", ["rev-parse", fetchRef]);
-  } finally {
-    sh("git", ["update-ref", "-d", fetchRef]);
-  }
-  if (head !== view.headRefOid) {
-    if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`);
-    console.warn(`warning: fetched head ${head} differs from GitHub's ${view.headRefOid}; re-run after the push lands`);
-  }
-  let baseBranch = view.baseRefName;
-  try {
-    sh("git", ["fetch", "--quiet", "origin", baseBranch]);
-  } catch {
-    baseBranch = sh("gh", ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"]);
-    console.warn(`warning: base branch ${view.baseRefName} is gone; diffing against ${baseBranch}`);
-    sh("git", ["fetch", "--quiet", "origin", baseBranch]);
-  }
   let mergeBase;
-  try {
-    mergeBase = sh("git", ["merge-base", `origin/${baseBranch}`, head]);
-  } catch {
-    throw new HeadUnreachable(`PR #${pr}: head ${head} isn't reachable from origin/${baseBranch}. Fetch the PR again, or review its current head`);
+  let baseBranch;
+  let view;
+  if (local) {
+    head = local.head;
+    mergeBase = local.base;
+  } else {
+    view = JSON.parse(
+      sh("gh", [
+        "pr",
+        "view",
+        pr,
+        "--json",
+        "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences"
+      ])
+    );
+    if (expectedHead && view.headRefOid !== expectedHead) {
+      throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`);
+    }
+    if (headless) {
+      const existing = reviewOfHead(db, repo, Number(pr), view.headRefOid);
+      if (existing) return existing;
+      options.beforeNewRun?.();
+    }
+    ({ head, mergeBase, baseBranch } = fetchPr(view));
+  }
+  function fetchPr(view2) {
+    const fetchRef = `refs/review/incoming/${randomUUID4()}`;
+    let head2;
+    try {
+      sh("git", [
+        "fetch",
+        "--quiet",
+        ...headless ? ["--no-write-fetch-head", "--no-tags"] : [],
+        "origin",
+        `+pull/${pr}/head:${fetchRef}`
+      ]);
+      head2 = sh("git", ["rev-parse", fetchRef]);
+    } finally {
+      sh("git", ["update-ref", "-d", fetchRef]);
+    }
+    if (head2 !== view2.headRefOid) {
+      if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head2} differs from GitHub's ${view2.headRefOid}`);
+      console.warn(`warning: fetched head ${head2} differs from GitHub's ${view2.headRefOid}; re-run after the push lands`);
+    }
+    let baseBranch2 = view2.baseRefName;
+    try {
+      sh("git", ["fetch", "--quiet", "origin", baseBranch2]);
+    } catch {
+      baseBranch2 = sh("gh", ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"]);
+      console.warn(`warning: base branch ${view2.baseRefName} is gone; diffing against ${baseBranch2}`);
+      sh("git", ["fetch", "--quiet", "origin", baseBranch2]);
+    }
+    let mergeBase2;
+    try {
+      mergeBase2 = sh("git", ["merge-base", `origin/${baseBranch2}`, head2]);
+    } catch {
+      throw new HeadUnreachable(`PR #${pr}: head ${head2} isn't reachable from origin/${baseBranch2}. Fetch the PR again, or review its current head`);
+    }
+    return { head: head2, mergeBase: mergeBase2, baseBranch: baseBranch2 };
   }
   const last = sinceLast ? lastFinished(db, repo, Number(pr)) : void 0;
   const previousDir = last && join13(last.root, last.workspace);
@@ -13035,7 +13249,7 @@ function startReview(db, repo, root, pr, options) {
   }
   if (previous && previous.head === head) {
     const report = storedReport !== void 0 ? `reviewkit report ${previous.id} --show` : join13(previous.root, previous.workspace, "report.md");
-    log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}`);
+    log(`${label} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}`);
     return { unchanged: previous };
   }
   const baseline = previous ? {
@@ -13089,7 +13303,7 @@ function startReview(db, repo, root, pr, options) {
       return null;
     }
   };
-  const linked = view.closingIssuesReferences;
+  const linked = view?.closingIssuesReferences ?? [];
   const intentBoundary = randomUUID4();
   const scrubBoundary = (text2) => text2.replace(new RegExp(intentBoundary, "gi"), "[redacted]");
   const linkedBodies = [];
@@ -13102,7 +13316,7 @@ ${url}
 
 ${issue.body || "_(no body)_"}` }];
   });
-  if (linked.length === 0) {
+  if (view && linked.length === 0) {
     for (const n of referencedIssueNumbers(view.title, view.headRefName, [view.number])) {
       const issue = fetchIssue(String(n));
       if (issue) {
@@ -13115,7 +13329,7 @@ ${issue.body || "_(no body)_"}`
       }
     }
   }
-  const body = (view.body ?? "").replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  const body = (view?.body ?? "").replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
   const expectedPaths2 = scopeFromIntent(body, linkedBodies);
   const changedPaths = incremental && expectedPaths2.length ? diff(["--no-renames", "--name-only", "-z", mergeBase, head]).split("\0").filter(Boolean) : numstat.map(({ path }) => path);
   const scope = assessScope(changedPaths, expectedPaths2);
@@ -13147,7 +13361,8 @@ ${issue.body || "_(no body)_"}`
   const liteEstimate = depth.level === "lite" ? estimate : estimateFor("lite", { ...plannedSkips("lite", effectiveStages(settings, projectRunsApp(root))), ...skip });
   const start = {
     repo,
-    pr: Number(pr),
+    pr: number,
+    ...local ? { target: key } : {},
     root,
     base,
     mergeBase,
@@ -13228,11 +13443,11 @@ ${issue.body || "_(no body)_"}`
     const missing = mobile === "both" ? ["ios", "android"].filter((p) => !ticked[p]) : mobile === "ios" || mobile === "android" ? ticked[mobile] ? [] : [mobile] : mobile === "either" && !ticked.ios && !ticked.android ? ["any device"] : [];
     const noMobileSection = !hasMobileSection(body);
     const mobileLine = mobile === "none" ? "" : noMobileSection ? `
-> **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}. The PR has no Mobile section, so platform testing is **unknown**: look for device evidence in the description.` : `
+> **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}` + (view ? ". The PR has no Mobile section, so platform testing is **unknown**: look for device evidence in the description." : ". Commit messages carry no device checklist, so platform testing is **unknown**.") : `
 > **Mobile:** needs ${mobile === "either" ? "either platform" : mobile === "both" ? "iOS and Android" : mobile}; author ticked ${[ticked.ios && "iOS", ticked.android && "Android"].filter(Boolean).join(" + ") || "nothing"}` + (missing.length ? `. **Not run on: ${missing.join(", ")}.**` : ".");
     let remaining = contextLimits.intentChars;
     let omitted = 0;
-    const intentBlock = (kind, label, text2) => {
+    const intentBlock = (kind, label2, text2) => {
       const safe = scrubBoundary(text2);
       const capped = capContext(safe, remaining);
       const kept = safe.slice(0, safe.length - capped.omitted);
@@ -13241,15 +13456,16 @@ ${issue.body || "_(no body)_"}`
       if (!kept) return "";
       const tag = `untrusted_${kind}_${intentBoundary}`;
       return `
-## ${label}
+## ${label2}
 
 <${tag}>
 ${kept}
 </${tag}>`;
     };
-    const titleTag = `untrusted_pr_title_${intentBoundary}`;
-    const intent = [
-      `# PR #${view.number}: <${titleTag}>${scrubBoundary(view.title).replace(/[\r\n]/g, " ")}</${titleTag}>`,
+    const titleTag = `untrusted_${view ? "pr_title" : "commit_subject"}_${intentBoundary}`;
+    const oneLine = (text2) => scrubBoundary(text2).replace(/[\r\n]/g, " ");
+    const intent = view ? [
+      `# PR #${view.number}: <${titleTag}>${oneLine(view.title)}</${titleTag}>`,
       `${view.url} \u2014 by @${view.author.login}${view.isDraft ? " (draft)" : ""}`,
       trivialConflicts.length ? `
 > **Marked trivial, but touches runtime code:** ${trivialConflicts.length} path(s); inspect files.md for the changed paths.` : "",
@@ -13257,8 +13473,8 @@ ${kept}
       incremental ? `
 > Incremental review: changes since previously reviewed head \`${base}\`.` : "",
       body ? intentBlock("pr_body", "PR description", body) : "\n## PR description\n\n_(empty \u2014 no stated intent; say so in every report)_",
-      ...issues.length ? issues.map(({ label, text: text2 }) => intentBlock("issue", label, text2)) : ["\n_No linked issue._"]
-    ];
+      ...issues.length ? issues.map(({ label: label2, text: text2 }) => intentBlock("issue", label2, text2)) : ["\n_No linked issue._"]
+    ] : localIntent(local, titleTag, oneLine, intentBlock, mobileLine);
     if (omitted) {
       cuts.push(`intent context: ${omitted} characters omitted by budget.limits.intentChars`);
       intent.push(`
@@ -13278,7 +13494,7 @@ Left out of source.diff and tests.diff by ${excluded.map((glob) => `\`${glob}\``
     writeFileSync4(
       join13(outDir, "files.md"),
       [
-        `# Changed files \u2014 PR #${pr}`,
+        `# Changed files \u2014 ${label}`,
         `
 ## Source
 ${table(byKind("source"))}`,
@@ -13333,7 +13549,7 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
     writeContext(
       "signals",
       [
-        `# Signals from the diff: PR #${pr}`,
+        `# Signals from the diff: ${label}`,
         'Pulled by regex from source.diff. A miss means "no signal", not "proven absent".',
         `
 ## Scope drift
@@ -13399,7 +13615,8 @@ ${shown}${more}`;
     }
     const meta = {
       baseline: baseline ? "baseline" : void 0,
-      pr: Number(pr),
+      target: key,
+      ...local ? {} : { pr: Number(pr) },
       base,
       head,
       headRef,
@@ -13425,7 +13642,7 @@ ${shown}${more}`;
   const skipped = stagesOf(db, run2.key).filter((st) => st.state === "skipped");
   const lines = (k) => changedLines(byKind(k));
   log(
-    `PR #${pr} \u2192 run ${run2.id}, workspace ${run2.workspace}
+    `${label} \u2192 run ${run2.id}, workspace ${run2.workspace}
 ` + (previous ? `  Previous review: run ${previous.id}, baseline files in ${join13(run2.workspace, "baseline")}
 ` : "") + (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(" and ")} unavailable; using the ${storedReport === void 0 ? "" : "stored "}report as baseline.
 ` : "") + (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(", ")}
@@ -13443,7 +13660,20 @@ ${shown}${more}`;
   );
   return started;
 }
-var isAncestor, isSessionId, HeadChanged, HeadUnreachable;
+function localIntent(local, titleTag, oneLine, block, mobileLine) {
+  const newest = local.commits.at(-1);
+  const range = local.key.startsWith("range-");
+  return [
+    range ? `# Range ${short(local.base)}..${short(local.head)}: <${titleTag}>${oneLine(`${local.commits.length} commit(s), newest: ${newest?.subject ?? ""}`)}</${titleTag}>` : `# Commit ${short(local.head)}: <${titleTag}>${oneLine(newest?.subject ?? "")}</${titleTag}>`,
+    range ? `${local.repositoryUrl}/compare/${local.base}...${local.head}` : `${local.repositoryUrl}/commit/${local.head}`,
+    "\n> **Intent is limited to commit messages:** there is no PR description or linked issue. Say so in the report.",
+    mobileLine,
+    ...local.commits.map((commit) => block("commit_message", `Commit ${short(commit.sha)}`, `${commit.subject}
+
+${commit.body || "_(no body)_"}`))
+  ];
+}
+var isAncestor, isSessionId, HeadChanged, TargetUnresolved, HeadUnreachable;
 var init_run_start = __esm({
   "scripts/review/run-start.ts"() {
     "use strict";
@@ -13453,6 +13683,7 @@ var init_run_start = __esm({
     init_paths();
     init_cleanup();
     init_repo();
+    init_target();
     init_signals();
     init_depth();
     init_estimate();
@@ -13472,6 +13703,8 @@ var init_run_start = __esm({
     isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
     isSessionId = (id) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
     HeadChanged = class extends Error {
+    };
+    TargetUnresolved = class extends Error {
     };
     HeadUnreachable = class extends Error {
     };
@@ -14513,7 +14746,7 @@ function main13({ positionals, values: values2 }) {
   } finally {
     db.close();
   }
-  const trace = readTrace(readStreams(root, run2), run2.pr, root, run2);
+  const trace = readTrace(readStreams(root, run2), stemOf(run2), root, run2);
   if (!trace) throw new Error(`no session logs found for run ${run2.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`);
   const violations = checkTrace(trace, testPath(loadConfig(root)), { planRan });
   const workers = trace.logs.filter((l) => l.worker).length;
@@ -14638,7 +14871,8 @@ function describeRun({ run: run2, review, stages, usage: stored, estimate }, rat
   const usage = stored && predatesFinish(run2, stored, stages) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before closeout."] } : stored ?? null;
   return {
     id: run2.id,
-    pr: run2.pr,
+    pr: run2.pr > 0 ? run2.pr : null,
+    target: run2.target,
     base: run2.base,
     mergeBase: run2.mergeBase,
     head: run2.head,
@@ -14720,7 +14954,7 @@ function main14({ positionals, values: values2 }) {
       lines.push(`Rates per million tokens: ${JSON.stringify(rates.models)}`);
     }
     for (const run2 of [before, after]) {
-      lines.push("", `${run2.id} \xB7 PR #${run2.pr} \xB7 ${run2.level} ${run2.incremental ? `incremental from ${run2.previous ?? "unknown"}` : "full"} \xB7 ${run2.mode} ${run2.phase} \xB7 ReviewKit ${run2.version ?? "unknown"}`);
+      lines.push("", `${run2.id} \xB7 ${run2.pr === null ? describeTarget(run2.target) : `PR #${run2.pr}`} \xB7 ${run2.level} ${run2.incremental ? `incremental from ${run2.previous ?? "unknown"}` : "full"} \xB7 ${run2.mode} ${run2.phase} \xB7 ReviewKit ${run2.version ?? "unknown"}`);
       lines.push(`  base ${run2.base} \xB7 merge base ${run2.mergeBase} \xB7 head ${run2.head}`);
       lines.push(`  Run settings: ${run2.config ? JSON.stringify(run2.config) : "unavailable"}`);
       lines.push(`  Expected scope: ${run2.scope ? JSON.stringify(run2.scope.expectedPaths) : "unavailable"}`);
@@ -14756,6 +14990,7 @@ var ms, findingLabel;
 var init_compare = __esm({
   "scripts/review/compare.ts"() {
     "use strict";
+    init_target();
     init_args();
     init_fingerprint();
     init_rates();
@@ -14775,7 +15010,7 @@ var init_compare = __esm({
 // scripts/review/stage-yield.ts
 function stageYield(runs) {
   const tracks = /* @__PURE__ */ new Map();
-  const key = (run2, track) => JSON.stringify([run2.repository, run2.pr, track]);
+  const key = (run2, track) => JSON.stringify([run2.repository, run2.target ?? run2.pr, track]);
   for (const run2 of runs) {
     for (const item of raisedBy(run2)) {
       if (!item.track) continue;
@@ -14924,7 +15159,8 @@ function describe2(db, run2) {
   return {
     repository: run2.repository,
     id: run2.id,
-    pr: run2.pr,
+    pr: run2.pr > 0 ? run2.pr : null,
+    target: run2.target,
     base: run2.base,
     mergeBase: run2.mergeBase,
     head: run2.head,
@@ -15387,7 +15623,7 @@ function pageViews(doc) {
       });
       const first = prRuns[0];
       return {
-        title: `${several ? `${first.repository} ` : ""}PR #${first.pr}`,
+        title: `${several ? `${first.repository} ` : ""}${first.pr === null ? describeTarget(first.target ?? "") : `PR #${first.pr}`}`,
         runs: prRuns.map((run2) => ({
           id: run2.id,
           head: run2.head.slice(0, 7),
@@ -15807,6 +16043,7 @@ var ANALYTICS_USAGE, ANALYTICS_FLAGS, STYLE, tryRepoRoot;
 var init_analytics = __esm({
   "scripts/review/analytics.ts"() {
     "use strict";
+    init_target();
     init_args();
     init_repo();
     init_run_context();
@@ -16007,7 +16244,8 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     version: 1,
     toolRoot: root,
     run: run2.id,
-    pr: run2.pr,
+    ...isPrTarget(run2.target) ? { pr: run2.pr } : {},
+    target: run2.target,
     stage,
     host,
     workspace,
@@ -16155,6 +16393,7 @@ var SKILLS, INPUTS, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIM
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
+    init_target();
     init_args();
     init_cli();
     init_depth();
@@ -16288,7 +16527,7 @@ function main16({ positionals, values: values2 }) {
   const next2 = nextStages(after.state, stagesOf(db, run2.key));
   const then = after.state === "finished" ? "run finished" : next2.done ? "every stage settled" : `next: ${next2.ready.join(", ") || "wait for " + next2.running.join(", ")}`;
   const what = action === "begin" ? `${stages[0]} stage, attempt ${begun}` : `${stages.join(", ")} ${AFTER_WORD[action]}`;
-  console.log(`PR #${run2.pr}: ${what} (run ${id}; ${then})`);
+  console.log(`${describeTarget(run2.target)}: ${what} (run ${id}; ${then})`);
 }
 function guardPinned(run2, stage, action) {
   const pinned = pinnedStages(run2);
@@ -16442,11 +16681,12 @@ function status({ positionals, values: values2 }) {
 }
 function runsOfPr({ positionals, values: values2 }) {
   const target = positionals[0];
-  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError("usage: reviewkit status [<pr|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table> | --open] [--since <date>] [--pr <n>] [--all-repos]");
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) usageError("usage: reviewkit status [<pr|target|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table> | --open] [--since <date>] [--pr <n>] [--all-repos]");
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
-  const pr = parseRunId(target)?.pr ?? Number(target);
-  const all = runsOf(db, repo, pr);
+  const key = parseRunId(target)?.target ?? (isTargetKey(target) ? target : prKey(Number(target)));
+  const pr = targetNumber(db, repo, key);
+  const all = pr === void 0 ? [] : runsOf(db, repo, pr);
   const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all;
   const rows = runs.map((run2) => {
     const stages = stagesOf(db, run2.key);
@@ -16478,11 +16718,11 @@ function runsOfPr({ positionals, values: values2 }) {
     };
   });
   if (values2.json) {
-    console.log(JSON.stringify({ pr, runs: rows }, null, 2));
+    console.log(JSON.stringify({ ...isPrTarget(key) ? { pr } : {}, target: key, runs: rows }, null, 2));
     return;
   }
   if (!rows.length) {
-    console.log(`no review runs of PR #${pr} here`);
+    console.log(`no review runs of ${describeTarget(key)} here`);
     return;
   }
   for (const r of rows) {
@@ -16502,7 +16742,7 @@ function listRuns({ positionals }) {
     }
     console.log("RUN	PR	HEAD	LEVEL	FINISHED	FINDINGS");
     for (const run2 of runs) {
-      console.log([run2.id, run2.pr, run2.head, run2.level, run2.finishedAt ?? "-", run2.findingCount].join("	"));
+      console.log([run2.id, isPrTarget(run2.target) ? run2.pr : run2.target, run2.head, run2.level, run2.finishedAt ?? "-", run2.findingCount].join("	"));
     }
   } finally {
     db.close();
@@ -16512,6 +16752,7 @@ var ACTIONS, AFTER_WORD, ALL_REVIEWS_FLAGS;
 var init_stage = __esm({
   "scripts/review/stage.ts"() {
     "use strict";
+    init_target();
     init_stats();
     init_usage();
     init_stage_spec();
@@ -17345,7 +17586,7 @@ function main19({ positionals, values: values2 }) {
     outDir = join21(run2.root, run2.workspace);
     const metaPath = join21(outDir, "meta.json");
     if (!existsSync19(metaPath)) {
-      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run2.pr}`);
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run2.target) ? run2.pr : kindOf(run2.target) === "commit" ? `--commit ${run2.head}` : `--range ${run2.base}..${run2.head}`}`);
       process.exit(2);
     }
     ;
@@ -17707,6 +17948,7 @@ ${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
 var init_revert_check = __esm({
   "scripts/review/revert-check.ts"() {
     "use strict";
+    init_target();
     init_cleanup();
     init_config();
     init_runs();
@@ -17808,9 +18050,9 @@ var init_cli = __esm({
     levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag };
     RUN_COMMANDS = {
       start: {
-        usage: "run start <pr> [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026",
+        usage: "run start <pr> | --commit <rev> | --range <base>..<head> [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026",
         summary: "prepare a review workspace and estimate input",
-        options: { ...levelFlags, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
+        options: { ...levelFlags, commit: value, range: value, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
         load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
       },
       cancel: {

@@ -11,7 +11,7 @@ import { STANDARD_FREE_SEARCHES, stageSpec } from '../../../scripts/review/stage
 import type { Run } from '../../../scripts/review/state'
 
 const root = resolve(__dirname, '../../..')
-const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, seq: 1, root: '/repo with spaces', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null }
+const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo with spaces', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null }
 
 it('all stage contracts resolve to shipped skills and share the same pinned workspace and CLI', () => {
   for (const host of ['claude', 'codex'] as const) {

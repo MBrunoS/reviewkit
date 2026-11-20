@@ -1,4 +1,5 @@
 /** One host-neutral stage contract. The CLI owns routing; plugins only dispatch it. */
+import { isPrTarget } from './target'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
@@ -169,7 +170,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
   const blind = BLIND_STAGES.includes(stage)
   const cliQuoted = JSON.stringify(join(root, 'bin', 'reviewkit'))
   return {
-    version: 1, toolRoot: root, run: run.id, pr: run.pr, stage, host, workspace, base: run.base, head: run.head, mode: run.mode,
+    version: 1, toolRoot: root, run: run.id, ...(isPrTarget(run.target) ? { pr: run.pr } : {}), target: run.target, stage, host, workspace, base: run.base, head: run.head, mode: run.mode,
     execution: {
       mode: background ? 'subagent' : 'inline',
       model: background ? settings.models[host][role] : 'inherit',

@@ -695,7 +695,7 @@ ${commands}
     expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, review: expect.stringMatching(/review\.json$/) })
     expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
-      specVersion: '0.5', level: 'lite', mode: 'headless', phase: 'draft',
+      specVersion: '0.6', level: 'lite', mode: 'headless', phase: 'draft',
       coverage: { skipped: expect.arrayContaining([{ stage: 'plan', reason: 'Lite' }, { stage: 'execute', reason: 'headless review does not run PR code' }]) },
     })
     step('check', 'review', '7-1')
@@ -1766,7 +1766,7 @@ describe('structured reports', () => {
     step('check', 'review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
-      specVersion: '0.5', level: 'standard', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      specVersion: '0.6', level: 'standard', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
       verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
       findings: [
         { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
@@ -2026,6 +2026,7 @@ esac`)
     step('report', r.id)
     const legacy = JSON.stringify({
       ...JSON.parse(artifact(r.id, 'review.json')), specVersion: '0.1', verification: undefined, coverage: undefined,
+      subject: { ...JSON.parse(artifact(r.id, 'review.json')).subject, kind: undefined },
     })
     write(r.id, 'review.json', legacy)
     expect(JSON.parse(legacy)).toMatchObject({
@@ -2843,7 +2844,7 @@ describe('evidence and budgets, through the bundle', () => {
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(run('report', r.id).status).toBe(0)
     const review = JSON.parse(artifact(r.id, 'review.json'))
-    expect(review.specVersion).toBe('0.5')
+    expect(review.specVersion).toBe('0.6')
     expect(review.level).toBeDefined()
     expect(review.coverage).toEqual({
       complete: false,
@@ -3005,6 +3006,119 @@ describe('trace-check, through the bundle', () => {
   })
 })
 
+describe('commit and range targets, through the bundle (#57)', () => {
+  const json = (result: ReturnType<typeof run>) => {
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout)
+  }
+  const at = (id: string) => {
+    const [, key, seq] = /^(.+)-(\d+)$/.exec(id)!
+    return join(repo, '.review', key, 'runs', seq)
+  }
+  const github = () => git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+
+  it('reviews one commit at Lite against its parent, with intent from its message, and cleans it up by key', () => {
+    const parent = taskCommit(10)
+    const head = taskCommit(12)
+    github()
+    const key = `commit-${head.slice(0, 12)}`
+    const started = run('run', 'start', '--commit', 'HEAD', '--host', 'claude')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain(`commit ${head.slice(0, 12)} → run ${key}-1, workspace .review/${key}/runs/1`)
+    expect(started.stdout).toContain('Review level: lite')
+    const intent = readFileSync(join(at(`${key}-1`), 'intent.md'), 'utf8')
+    expect(intent).toMatch(new RegExp(`^# Commit ${head.slice(0, 12)}: <untrusted_commit_subject_[a-f0-9-]{36}>Save task</untrusted_commit_subject_`))
+    expect(intent.split('\n')[1]).toBe(`https://github.com/example/tasks/commit/${head}`)
+    expect(intent).toContain('Intent is limited to commit messages')
+    expect(JSON.parse(readFileSync(join(at(`${key}-1`), 'meta.json'), 'utf8'))).toMatchObject({ target: key, base: parent, head, mergeBase: parent })
+    expect(git('rev-parse', `refs/review/${key}`)).toBe(head)
+
+    const id = `${key}-1`
+    const claim = json(run('work', id, '--host', 'claude'))
+    expect(claim).toMatchObject({ status: 'claimed', began: 'report' })
+    expect(claim.spec).toMatchObject({ target: key, base: parent, head })
+    expect(claim.spec).not.toHaveProperty('pr')
+    const { findingId } = json(addFinding(id))
+    writeFileSync(join(at(id), 'report-prose.json'), JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12), details: { [findingId]: { ...details, sourceStages: ['report'] } },
+    }))
+    step('report', id)
+    step('check', 'review', id)
+    const review = JSON.parse(readFileSync(join(at(id), 'review.json'), 'utf8'))
+    expect(review).toMatchObject({ specVersion: '0.6', reviewId: id, subject: { repository: 'example/tasks', kind: 'commit', base: parent, head } })
+    expect(review.subject).not.toHaveProperty('pullRequest')
+    expect(readFileSync(join(at(id), 'report.md'), 'utf8')).toMatch(new RegExp(`^# Review: commit ${head.slice(0, 12)}, Save task`))
+    expect(json(run('submit', id, 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report' })
+    step('stage', 'begin', id, 'finish')
+    step('report', id, '--final')
+    step('stage', 'done', id, 'finish')
+    expect(json(run('status', key, '--json'))).toMatchObject({ target: key, runs: [{ run: id, state: 'finished' }] })
+
+    // A second start of the same commit is a new run of the same target.
+    expect(run('run', 'start', '--commit', head.slice(0, 7), '--host', 'claude').stdout).toContain(`run ${key}-2`)
+    step('run', 'cancel', `${key}-2`)
+    const cleaned = run('cleanup', key)
+    expect(cleaned.status, cleaned.stderr).toBe(0)
+    expect(cleaned.stdout).toContain(`removed ${key}`)
+    expect(existsSync(join(repo, '.review', key))).toBe(false)
+    expect(git('for-each-ref', 'refs/review/')).toBe('')
+  })
+
+  it('reviews a range at Standard from its merge base, and records the range in review.json', () => {
+    const base = taskCommit(10)
+    git('branch', 'side')
+    taskCommit(11)
+    const head = taskCommit(12)
+    github()
+    // The range names the side branch: the commits on HEAD that it lacks.
+    const key = `range-${base.slice(0, 12)}-${head.slice(0, 12)}`
+    const id = `${key}-1`
+    const started = run('run', 'start', '--range', 'side..HEAD', '--standard')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain(`range ${base.slice(0, 12)}..${head.slice(0, 12)} → run ${id}`)
+    const intent = readFileSync(join(at(id), 'intent.md'), 'utf8')
+    expect(intent.split('\n')[1]).toBe(`https://github.com/example/tasks/compare/${base}...${head}`)
+    expect(intent.match(/^## Commit [a-f0-9]{12}$/gm)).toHaveLength(2)
+    step('stage', 'skip', id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'fixture')
+    step('stage', 'begin', id, 'plan')
+    writeFileSync(join(at(id), 'plan.md'), 'x')
+    step('stage', 'done', id, 'plan')
+    step('stage', 'begin', id, 'report')
+    const { findingId } = json(addFinding(id))
+    writeFileSync(join(at(id), 'report-prose.json'), JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [findingId]: details } }))
+    step('report', id)
+    step('check', 'review', id)
+    expect(JSON.parse(readFileSync(join(at(id), 'review.json'), 'utf8'))).toMatchObject({
+      reviewId: id, level: 'standard', subject: { kind: 'range', base, head },
+    })
+    expect(readFileSync(join(at(id), 'report.md'), 'utf8')).toMatch(new RegExp(`^# Review: range ${base.slice(0, 12)}\\.\\.${head.slice(0, 12)}, `))
+  })
+
+  it('refuses what a commit or range review cannot do', () => {
+    const root = taskCommit(10)
+    taskCommit(12)
+    expect(run('run', 'start', '--commit', 'HEAD', '--since-last').status).toBe(2)
+    expect(run('run', 'start', '7', '--commit', 'HEAD').status).toBe(2)
+    expect(run('run', 'start', '--commit', 'HEAD', '--range', 'HEAD~1..HEAD').status).toBe(2)
+    const noRemote = run('run', 'start', '--commit', 'HEAD')
+    expect(noRemote.status).toBe(1)
+    expect(noRemote.stderr).toContain('no origin remote')
+    github()
+    for (const [args, message] of [
+      [['--commit', root], 'is a root commit'],
+      [['--commit', 'nonsense'], 'nonsense is not a commit in this repository'],
+      [['--commit=--output=x'], 'is not a commit'],
+      [['--range', 'HEAD..HEAD~1'], 'has no commits'],
+      [['--range', 'HEAD...HEAD~1'], '--range takes <base>..<head>'],
+    ] as const) {
+      const refused = run('run', 'start', ...args)
+      expect(refused.status, refused.stderr).toBe(1)
+      expect(refused.stderr).toContain(message)
+    }
+    expect(existsSync(join(repo, '.review'))).toBe(false)
+  })
+})
+
 describe('a Lite review, through the bundle', () => {
   const json = (result: ReturnType<typeof run>) => {
     expect(result.status, result.stderr).toBe(0)
@@ -3040,7 +3154,7 @@ describe('a Lite review, through the bundle', () => {
     step('report', '7-1')
     step('check', 'review', '7-1')
     const review = JSON.parse(artifact('7-1', 'review.json'))
-    expect(review).toMatchObject({ specVersion: '0.5', level: 'lite', verification: { notRun: 'Lite' } })
+    expect(review).toMatchObject({ specVersion: '0.6', level: 'lite', verification: { notRun: 'Lite' } })
     expect(review.coverage.skipped).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((stage) => ({ stage, reason: 'Lite' })))
     const report = artifact('7-1', 'report.md')
     expect(report).toContain('Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.')

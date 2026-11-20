@@ -8,6 +8,7 @@
  *   reviewkit cleanup                 # closed PRs
  *   reviewkit cleanup 3355 3368        # these PRs, open or closed
  *   reviewkit cleanup 3355 --history   # include this PR's finished runs
+ *   reviewkit cleanup commit-0123456789ab   # a commit, range or uncommitted review
  *   reviewkit cleanup --all            # every review workspace here
  *   reviewkit cleanup --retention      # apply the personal history limits
  *   reviewkit cleanup --trim 3355-2    # keep report copies and unfiled drafts
@@ -18,6 +19,11 @@
  *
  * A PR folder whose `.state-db` marker names another state database is kept
  * unless its number is given: this database can't see that one's runs.
+ *
+ * Targets are numbered as the state database keys their runs: a PR by its
+ * number, a commit, range or uncommitted review by a negative number
+ * (state.ts `targetNumber`). Those never close, so only `--all`, retention or
+ * naming their key removes them.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
@@ -28,11 +34,12 @@ import { usageError, type Args } from './args'
 import { workspaceOwner } from './repo'
 import { parseRunId } from './runs'
 import { loadSettings, type Retention } from './settings'
-import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, transaction } from './state'
+import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, targetKeyOf, targetNumber, transaction, type Db } from './state'
+import { isTargetKey, prKey, prOf } from './target'
 import { noInput } from './spawn'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
-/** Where execute and the hand-off check the PR head out to run it: `<tmp>/<prefix><N>`. */
+/** Where execute and the hand-off check the head out to run it: `<tmp>/<prefix><N>`, N the PR number or target key. */
 export const APP_WORKTREE_PREFIX = 'reviewkit-app-'
 
 /** Issue drafts (`issues/*.md` contents by name) that were never filed. */
@@ -51,7 +58,8 @@ export function selectPrs(
   if (opts.explicit.length) return opts.explicit
   if (opts.all) return local
   if (!opts.open) return [] // couldn't ask GitHub: delete nothing rather than guess
-  return local.filter((n) => !opts.open!.has(n) && n !== opts.except)
+  // Only PRs close. A commit, range or uncommitted review (negative) stays until removed by name.
+  return local.filter((n) => n > 0 && !opts.open!.has(n) && n !== opts.except)
 }
 
 const git = (args: string[], root?: string) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: noInput() }).trim()
@@ -120,25 +128,35 @@ export function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 100
 
 function localPrs(root: string, history = false): { refs: number[]; all: number[] } {
   const reviewDir = join(root, '.review')
-  const workspaces = existsSync(reviewDir)
-    ? readdirSync(reviewDir).flatMap((d) => (/^pr-\d+$/.test(d) ? [Number(d.slice(3))] : []))
-    : []
-  const refs = git(['for-each-ref', '--format=%(refname)', 'refs/review/'], root)
-    .split('\n')
-    .flatMap((r) => (/^refs\/review\/pr-\d+$/.test(r) ? [Number(r.slice('refs/review/pr-'.length))] : []))
   const { db, repo } = openRepoDb(root)
-  let recorded: number[]
   try {
-    recorded = recordedPrs(db, repo, root, history)
+    const numbered = (keys: string[]) => keys.filter(isTargetKey).map((key) => targetNumber(db, repo, key, true)!)
+    const workspaces = numbered(existsSync(reviewDir) ? readdirSync(reviewDir) : [])
+    const refs = numbered(git(['for-each-ref', '--format=%(refname)', 'refs/review/'], root)
+      .split('\n').map((r) => r.slice('refs/review/'.length)))
+    const recorded = recordedPrs(db, repo, root, history)
+    return { refs, all: [...new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) }
   } finally {
     db.close()
   }
-  return { refs, all: [...new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) }
 }
 
-/** A PR's run folders in this checkout, plus the PR folder itself for files from before runs had folders. */
-function runFolders(root: string, n: number): string[] {
-  const pr = join(root, '.review', `pr-${n}`)
+/** The folder and ref name of a target by its number: `pr-<N>`, or a commit, range or uncommitted key. */
+function nameOf(root: string, n: number, opened?: { db: Db; repo: number }): string {
+  if (n > 0) return prKey(n)
+  const { db, repo } = opened ?? openRepoDb(root)
+  try {
+    const key = targetKeyOf(db, repo, n)
+    if (!key) throw new Error(`no review target numbered ${n} in this repository`)
+    return key
+  } finally {
+    if (!opened) db.close()
+  }
+}
+
+/** A target's run folders in this checkout, plus its folder itself for files from before runs had folders. */
+function runFolders(root: string, name: string): string[] {
+  const pr = join(root, '.review', name)
   const runs = join(pr, 'runs')
   return [pr, ...(existsSync(runs) ? readdirSync(runs).map((d) => join(runs, d)) : [])]
 }
@@ -153,7 +171,7 @@ function draftsIn(ws: string): Record<string, string> {
 
 // Delete the ref first. A sandbox/permission failure must leave the workspace
 // available for a retry, rather than delete files and claim cleanup succeeded.
-const deleteRef = (root: string, n: number) => git(['update-ref', '-d', `refs/review/pr-${n}`], root)
+const deleteRef = (root: string, name: string) => git(['update-ref', '-d', `refs/review/${name}`], root)
 
 /** Stop each process listed in an `app.pids` file, with its children, then delete the file. */
 export function stopPids(file: string, log = console.log): void {
@@ -176,12 +194,12 @@ export function stopPids(file: string, log = console.log): void {
 }
 
 /**
- * The local app that execute or the hand-off started for a PR: stop its
- * processes (`app.pids` in the workspace) and remove its temp worktree.
+ * The local app that execute or the hand-off started for a target (`pr-<N>` or
+ * another key): stop its processes (`app.pids` in the workspace) and remove its temp worktree.
  */
-export function stopApp(root: string, n: number, log = console.log): void {
-  for (const folder of runFolders(root, n)) stopPids(join(folder, 'app.pids'), log)
-  const wt = join(tmpdir(), `${APP_WORKTREE_PREFIX}${n}`)
+export function stopApp(root: string, name: string, log = console.log): void {
+  for (const folder of runFolders(root, name)) stopPids(join(folder, 'app.pids'), log)
+  const wt = join(tmpdir(), `${APP_WORKTREE_PREFIX}${prOf(name) ?? name}`)
   if (!existsSync(wt)) return
   const owner = worktreeOwner(wt)
   if (owner !== undefined && owner !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root)) return
@@ -195,28 +213,29 @@ export function stopApp(root: string, n: number, log = console.log): void {
  * this database can't see that one's runs, so it can't tell whether they're still in use.
  */
 export function removePr(root: string, n: number, log = console.log, { history = false, protectActive = false, foreign = false } = {}): boolean {
-  const ws = join(root, '.review', `pr-${n}`)
+  const name = nameOf(root, n)
+  const ws = join(root, '.review', name)
   const owner = workspaceOwner(ws)
   if (owner.owner === 'foreign' && !foreign) {
-    log(`pr-${n}: kept, its runs are recorded in another state database (${owner.path}); \`reviewkit cleanup ${n}\` removes it anyway`)
+    log(`${name}: kept, its runs are recorded in another state database (${owner.path}); \`reviewkit cleanup ${prOf(name) ?? name}\` removes it anyway`)
     return false
   }
   const { db, repo } = openRepoDb(root)
   let unfiled: string[]
   try {
     if (!claimPrCleanup(db, repo, n, protectActive)) {
-      if (!protectActive) log(`pr-${n}: cleanup deferred while workspace setup or another cleanup is in progress`)
+      if (!protectActive) log(`${name}: cleanup deferred while workspace setup or another cleanup is in progress`)
       return false
     }
     try {
       const local = localPrs(root, history)
       if (!local.all.includes(n)) {
-        if (!protectActive) log(`pr-${n}: nothing to remove`)
+        if (!protectActive) log(`${name}: nothing to remove`)
         return false
       }
-      unfiled = runFolders(root, n).flatMap((folder) => unfiledDrafts(draftsIn(folder)))
-      if (local.refs.includes(n)) deleteRef(root, n)
-      stopApp(root, n, log)
+      unfiled = runFolders(root, name).flatMap((folder) => unfiledDrafts(draftsIn(folder)))
+      if (local.refs.includes(n)) deleteRef(root, name)
+      stopApp(root, name, log)
       rmSync(ws, { recursive: true, force: true })
       deletePrs(db, repo, root, [n], history)
     } finally {
@@ -225,7 +244,7 @@ export function removePr(root: string, n: number, log = console.log, { history =
   } finally {
     db.close()
   }
-  log(`removed pr-${n}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(', ')})` : ''}`)
+  log(`removed ${name}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(', ')})` : ''}`)
   return true
 }
 
@@ -257,8 +276,8 @@ export function trimRun(
     throw new Error(`refusing to trim run ${id}: no ${results.join(' or ')} at ${ws}`)
   }
   const othersActive = runsOf(db, repo, run.pr).some((r) => r.id !== id && r.state === 'active')
-  stopApp(run.root, run.pr, log)
-  if (!othersActive && localPrs(run.root).refs.includes(run.pr)) deleteRef(run.root, run.pr)
+  stopApp(run.root, run.target, log)
+  if (!othersActive && localPrs(run.root).refs.includes(run.pr)) deleteRef(run.root, run.target)
   const unfiled = new Set(unfiledDrafts(draftsIn(ws)))
   for (const entry of existsSync(ws) ? readdirSync(ws) : []) {
     if (kept.includes(entry)) continue
@@ -321,7 +340,8 @@ const hasRetention = ({ days, perPr }: Retention) => days !== undefined || perPr
 
 /** Start of every review: clean closed PR workspaces and apply the configured history limits. */
 export function removeClosedPrs(root: string, except?: number, log = console.log, policy: Retention = {}, env = process.env, sinceLast = false): void {
-  const local = localPrs(root).all.filter((n) => n !== except)
+  // Only PRs close: a commit, range or uncommitted review needs no GitHub lookup.
+  const local = localPrs(root).all.filter((n) => n > 0 && n !== except)
   if (!local.length && !hasRetention(policy)) return
   const open = openPrs(root, log, env)
   if (!open) return
@@ -363,7 +383,7 @@ export async function main({ positionals, values }: Args): Promise<void> {
     if (!applyRetention(root, open, policy, dryRun, console.log)) console.log('nothing to prune')
     return
   }
-  if (history && (trim || all || !positionals.length)) usageError('reviewkit cleanup: --history needs explicit PR numbers')
+  if (history && (trim || all || !positionals.length)) usageError('reviewkit cleanup: --history needs explicit PR numbers or target keys')
   if (trim) {
     const notRun = positionals.find((a) => !parseRunId(a))
     if (!positionals.length || notRun !== undefined) usageError(`reviewkit cleanup --trim needs run ids, like 42-1${notRun ? `; not a run id: ${notRun}` : ''}`)
@@ -371,9 +391,9 @@ export async function main({ positionals, values }: Args): Promise<void> {
     process.exit(0)
   }
   if (keepAudit || keepExecute || keepReview) usageError('reviewkit cleanup: --keep-* only go with --trim')
-  const notPr = positionals.find((a) => !/^\d+$/.test(a))
-  if (notPr !== undefined) usageError(`reviewkit cleanup: not a PR number: ${notPr}`)
-  const explicit = positionals.map(Number)
+  const notPr = positionals.find((a) => !/^\d+$/.test(a) && !isTargetKey(a))
+  if (notPr !== undefined) usageError(`reviewkit cleanup: not a PR number or target key: ${notPr}`)
+  const explicit = numberTargets(root, positionals)
 
   const local = localPrs(root, history).all
   let open: Set<number> | null = null
@@ -385,10 +405,22 @@ export async function main({ positionals, values }: Args): Promise<void> {
   if (!dryRun) pruneRevertWorktrees()
   const targets = selectPrs(local, { explicit, all, open })
   for (const n of targets) {
-    const kept = !explicit.includes(n) && workspaceOwner(join(root, '.review', `pr-${n}`)).owner === 'foreign'
-    if (dryRun) console.log(!local.includes(n) ? `pr-${n}: nothing to remove` : kept ? `would keep pr-${n}: its runs are recorded in another state database` : `would remove pr-${n}${history ? ' including finished reviews' : ''}`)
+    const name = nameOf(root, n)
+    const kept = !explicit.includes(n) && workspaceOwner(join(root, '.review', name)).owner === 'foreign'
+    if (dryRun) console.log(!local.includes(n) ? `${name}: nothing to remove` : kept ? `would keep ${name}: its runs are recorded in another state database` : `would remove ${name}${history ? ' including finished reviews' : ''}`)
     else removePr(root, n, console.log, { history, foreign: explicit.includes(n) })
   }
   if (!targets.length) console.log(local.length ? 'nothing to remove: every reviewed PR is still open' : 'nothing to remove')
 }
 
+
+/** PR numbers and target keys as the numbers their runs are keyed by. */
+function numberTargets(root: string, names: string[]): number[] {
+  if (names.every((name) => /^\d+$/.test(name))) return names.map(Number)
+  const { db, repo } = openRepoDb(root)
+  try {
+    return names.map((name) => (/^\d+$/.test(name) ? Number(name) : targetNumber(db, repo, name, true)!))
+  } finally {
+    db.close()
+  }
+}

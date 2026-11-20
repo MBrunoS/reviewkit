@@ -4,8 +4,9 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
-import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type Review } from './check-review'
+import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, subjectFromIntent, titleOf } from './check-report'
+import { hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
+import { isPrTarget, kindOf } from './target'
 import { CATEGORIES, FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
@@ -208,7 +209,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions }: 
   const verdict = blocking ? 'recommend requesting changes' : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const sections = [
-    `# Review: PR #${review.subject.pullRequest}, ${plain(title)}\n**${countLine}**: ${verdict}`,
+    `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`,
     review.mode === 'headless' ? HEADLESS_NOTE : undefined,
     prose.header, ...stageNotes, exclusions, `## What this PR does\n${prose.summary?.trim() ?? ''}`,
   ]
@@ -310,7 +311,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     if (run.state !== 'active') throw new Error(`run ${id} is ${run.state}`)
     const ws = join(run.root, run.workspace)
     const intentFile = join(ws, 'intent.md')
-    const subject = existsSync(intentFile) ? pullRequestFromIntent(readFileSync(intentFile, 'utf8')) : undefined
+    const subject = existsSync(intentFile) ? subjectFromIntent(readFileSync(intentFile, 'utf8')) : undefined
     const reportFile = join(ws, 'report.md')
     if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
       const report = readFileSync(reportFile, 'utf8')
@@ -319,9 +320,11 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       saveReviewRecord(db, run.key, { markdown: report })
       return 'validated legacy report.md'
     }
-    if (!subject || subject.number !== run.pr) throw new Error('intent.md must identify the run’s GitHub pull request')
+    if (!subject || (isPrTarget(run.target) ? subject.number !== run.pr : subject.number !== undefined)) {
+      throw new Error(`intent.md must identify the run’s ${isPrTarget(run.target) ? 'GitHub pull request' : 'GitHub repository'}`)
+    }
     const { heading, origin, repository } = subject
-    const title = heading.replace(/^# PR #\d+: /, '')
+    const title = titleOf(heading)
     const prose = readProse(ws)
     if (run.mode === 'headless' && values.final) {
       if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
@@ -405,14 +408,14 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const budgetRow = budgetRowOf(db, run.key)
     const budgetTokens = tokensOf(db, run)
     const review: Review = {
-      specVersion: '0.5',
+      specVersion: '0.6',
       reviewId: run.id,
       ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
       phase: values.final ? 'final' : 'draft',
       mode: values.final ? 'interactive' : run.mode,
       confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
       subject: {
-        repository, pullRequest: run.pr, base: run.base, head: run.head,
+        repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
         ...(origin === GITHUB_ORIGIN ? {} : { origin }),
       },
       verdict: { ...verdictOf(exportedFindings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },

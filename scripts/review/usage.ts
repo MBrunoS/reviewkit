@@ -46,6 +46,7 @@
  * Its usage counts as role `guardian`, under the stage of the review session
  * it served at the time (`guardianOwner`).
  */
+import { describeTarget, isTargetKey, prKey, prOf } from './target'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -54,7 +55,7 @@ import { readJson } from './json'
 import { usageError, type Args } from './args'
 import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
-import { getRun, openRepoDb, recordUsage, runEstimateOf, runsOf, saveUsageCollection, stagesOf, transaction, usageCollectionOf, usageHistory, usageOf, type Db, type Run } from './state'
+import { getRun, openRepoDb, recordUsage, runEstimateOf, runsOf, saveUsageCollection, targetNumber, stagesOf, transaction, usageCollectionOf, usageHistory, usageOf, type Db, type Run } from './state'
 import { compareToUsual, isStoredLevel, levelName, sizeNote, TOKEN_NOTE, type InputEstimate, type StoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate } from './estimate'
 import { formatAmount } from './rates'
@@ -112,7 +113,8 @@ export interface UsageRow {
 }
 
 export interface UsageSummary {
-  pr: number
+  /** The PR number, or the target key of a commit, range or uncommitted review. */
+  pr: Stem
   start: string
   /** `guardian`: Codex guardian sessions that served the review, when any did. */
   sessions: { claude: number; codex: number; guardian?: number }
@@ -427,6 +429,16 @@ function codexCallText(raw: unknown): string {
 
 const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>
 
+/**
+ * What a target's run ids start with: the PR number, or the target key of a
+ * commit, range or uncommitted review (`commit-0123456789ab`).
+ */
+export type Stem = number | string
+export const stemOf = (run: Pick<Run, 'pr' | 'target'>): Stem => (run.pr > 0 ? run.pr : run.target)
+const folderOf = (pr: Stem) => (typeof pr === 'number' ? `pr-${pr}` : pr)
+const RUN_STEM = String.raw`(?:\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})`
+const RUN_ID = String.raw`${RUN_STEM}-\d+`
+
 // A command can quote its absolute path, including inside serialized tool arguments.
 // The CLI, named (`reviewkit`, `…/bin/reviewkit"`) or through a variable bound
 // to its path (`$cli`, `"${p}"`, as stage specs tell agents to bind it).
@@ -436,7 +448,7 @@ export const CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`
  * A stage's start: `reviewkit stage begin N-<seq> <stage>`, or `reviewkit stage N <stage>` in older logs,
  * or a `reviewkit work|submit N-<seq>` call whose output says which stage it claimed (`"began":"<stage>"`).
  */
-function explicitStage(text: string, pr: number, result?: string): Stage | undefined {
+function explicitStage(text: string, pr: Stem, result?: string): Stage | undefined {
   const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`;&|)]|$)`).exec(text)?.[1] as Stage | undefined
   return begun ?? claimedStage(text, pr, result)?.stage
 }
@@ -448,7 +460,7 @@ const STAGE_NAMES = 'plan|explain|audit|execute|nearby|report|handoff|finish'
  * reply, `stage spec`'s text form, and `run start`, `run resume` and
  * `stage`'s status lines.
  */
-const REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"\d+-\d+"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run \d+-\d+, workspace|\brun \d+-\d+: resumed|reviewkit stage refused:`)
+const REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`)
 
 /**
  * The run and stage a `reviewkit work` or `submit` call claimed (of PR `pr`, or any), read from its output.
@@ -456,26 +468,26 @@ const REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"\d+-\d+"|^(?:${STAGE_NAMES
  * shell result that was cut short, or an older `{"output": …}` result), so the
  * quotes around `began` may be escaped.
  */
-export function claimedStage(text: string, pr: number | undefined, result?: string): { run: string; stage: Stage } | undefined {
+export function claimedStage(text: string, pr: Stem | undefined, result?: string): { run: string; stage: Stage } | undefined {
   return claimedStages(text, pr, result).at(-1)
 }
 
 /** Every stage a call's `work` or `submit` claimed, in order: a script may submit one stage and then claim another. */
-export function claimedStages(text: string, pr: number | undefined, result?: string): { run: string; stage: Stage }[] {
-  const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? '\\d+'}-\\d+)(?!\\d)`).exec(text)
+export function claimedStages(text: string, pr: Stem | undefined, result?: string): { run: string; stage: Stage }[] {
+  const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? RUN_STEM}-\\d+)(?!\\d)`).exec(text)
   if (!call || !result) return []
   const began = new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`, 'g')
   return [...result.matchAll(began)].map((m) => ({ run: call[1], stage: m[1] as Stage }))
 }
 
 /** Which stage a tool call moves the review to, if any. */
-export function stageMarker(text: string, pr: number): Stage | null {
+export function stageMarker(text: string, pr: Stem): Stage | null {
   const explicit = explicitStage(text, pr)
   if (explicit) return explicit
   const skill = text.match(/skills\/review-(plan|explain|nearby|audit|execute|handoff)\/SKILL\.md/)
   if (skill) return skill[1] as Stage
   const n = `${pr}(?!\\d)`
-  if (new RegExp(`\\.review/pr-${n}/runs/\\d+/verification-input\\.json`).test(text)) return 'report'
+  if (new RegExp(`\\.review/${folderOf(pr)}(?!\\d)/runs/\\d+/verification-input\\.json`).test(text)) return 'report'
   if (new RegExp(`check(?:-|\\s+)report\\s+${n}[^"\\n]*--final`).test(text)) return 'finish'
   if (new RegExp(`cleanup\\s+(?:--trim\\s+)?${n}`).test(text)) return 'finish'
   if (new RegExp(`check(?:-|\\s+)report\\s+${n}(?!\\s+--head)`).test(text)) return 'report'
@@ -486,17 +498,19 @@ export function stageMarker(text: string, pr: number): Stage | null {
 const NOTHING_NEW = /has no commits since the last completed review/
 /** A start that built nothing: refused, because another session's run has this head, or a `--join` of that run. */
 const NOT_STARTED = /reviewkit run refused:|joined run /
-const contextCall = (pr: number) =>
-  new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
-const otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)`)
+// A commit or range start names a revision, not its key: its printed run id tells which run it started.
+const contextCall = (pr: Stem) => typeof pr === 'string'
+  ? new RegExp(`${CLI}\\s+run\\s+start\\s+--(?:commit|range)\\b`)
+  : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
+const otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+|--commit|--range)`)
 /** A Phase B session: asked for with `--finish`, or running the finish's final check. */
-const finishOf = (pr: number) => ({
+const finishOf = (pr: Stem) => ({
   // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
   prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
   call: new RegExp(`${CLI}\\s+check(?:-|\\s+)report\\s+${pr}(?!\\d)[^"\\n]*--final`),
 })
-const touches = (pr: number) =>
-  new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|report|review|trace|--trim))?\\s+${pr}(?!\\d)`)
+const touches = (pr: Stem) =>
+  new RegExp(`\\.review/${folderOf(pr)}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|report|review|trace|--trim))?\\s+${pr}(?!\\d)`)
 
 /** The part of one log that belongs to a review. */
 export interface ReviewSlice {
@@ -527,7 +541,7 @@ export function headlessLaunch(text: string): { run: string; stage?: Stage; crea
  * prompt. Older interactive runs use the latest start marker at or before
  * their creation time.
  */
-export function reviewSlices(streams: LogStream[], pr: number, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): { start: string; slices: ReviewSlice[] } | null {
+export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): { start: string; slices: ReviewSlice[] } | null {
   const contextOf = contextCall(pr)
   // Only a run that built the workspace starts a review.
   const builtNothing = (e?: LogEvent) => e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')
@@ -548,7 +562,7 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
     if (headless) return launchesHeadless(e)
     if (e.kind !== 'call' || !isContext.test(e.text, e) || (startedBy !== undefined && e.ts > startedBy)) return false
     if (!run) return true
-    const loggedRun = /→ run (\d+-\d+), workspace/.exec(e.result ?? '')?.[1]
+    const loggedRun = new RegExp(`→ run (${RUN_ID}), workspace`).exec(e.result ?? '')?.[1]
     return loggedRun ? loggedRun === run.id : !run.config
   }
   let start = ''
@@ -651,8 +665,10 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
       if (launched && run && launched !== run.id) return true
       if (e.kind !== 'call' || NOTHING_NEW.test(e.result ?? '')) return false
       const m = e.text.match(otherContext)
-      // Another PR's review, or a newer run of this one (only possible when measuring an older run).
-      return m !== null && (Number(m[1]) !== pr || (isContext.test(e.text, e) && e.ts > start))
+      if (m === null) return false
+      // Another target's review, or a newer run of this one (only possible when measuring an older run).
+      const started = new RegExp(`→ run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? '')?.[1] ?? m[1]
+      return started !== String(pr) || (isContext.test(e.text, e) && e.ts > start)
     })
     if (other >= 0) {
       to = other
@@ -671,7 +687,7 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
 }
 
 /** Add up the logs that joined this review (`reviewSlices`), per stage and model. */
-export function summarize(streams: LogStream[], pr: number, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): UsageSummary | null {
+export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): UsageSummary | null {
   const guardians = streams.filter((s) => s.guardian)
   const review = reviewSlices(streams.filter((s) => !s.guardian), pr, startedBy, run)
   if (!review) return null
@@ -890,7 +906,7 @@ export function formatTable(s: UsageSummary, c?: Comparison): string {
       `${formatTokens(used.tokens.output)} output, ${pct(inputOf(used.tokens), inputOf(s.total.tokens))} of input; included in the total.`] : []
   }
   return [
-    `PR #${s.pr} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex + guardians === 1 ? '' : 's'})`,
+    `${typeof s.pr === 'number' ? `PR #${s.pr}` : describeTarget(s.pr)} review since ${s.start} (${who} session log${s.sessions.claude + s.sessions.codex + guardians === 1 ? '' : 's'})`,
     '',
     fmt(head),
     ...body.map(fmt),
@@ -1010,7 +1026,7 @@ export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): 
   const finish = stages.find(({ stage }) => stage === 'finish')
   const phase = run.state === 'finished' || finish?.startedAt ? 'closeout' : 'draft'
   try {
-    summary = readUsage(run.root, run.pr, run)
+    summary = readUsage(run.root, stemOf(run), run)
   } catch (error) {
     if (!(error as NodeJS.ErrnoException).code) throw error
     return { schema: 1, collectedAt, phase, summary: null, gaps: ['Host logs could not be read.'] }
@@ -1091,21 +1107,23 @@ export function readStreams(root: string, run?: Pick<Run, 'createdAt'>): LogStre
   ]
 }
 
-function readUsage(root: string, pr: number, run?: Run): UsageSummary | null {
+function readUsage(root: string, pr: Stem, run?: Run): UsageSummary | null {
   return summarize(readStreams(root, run), pr, run?.createdAt, run)
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
   const target = positionals[0]
-  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
-    usageError('usage: reviewkit status <run|pr> --verbose [--line | --json] [--record]')
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) {
+    usageError('usage: reviewkit status <run|pr|target> --verbose [--line | --json] [--record]')
   }
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
-  const pr = parseRunId(target)?.pr ?? Number(target)
-  // A PR number means its newest run. Without a recorded run, the logs alone still answer.
-  const run: Run | undefined = parseRunId(target) ? getRun(db, repo, target) : runsOf(db, repo, pr)[0]
+  const key = parseRunId(target)?.target ?? (isTargetKey(target) ? target : prKey(Number(target)))
+  const number = targetNumber(db, repo, key)
+  const pr: Stem = prOf(key) ?? key
+  // A PR number or target key means its newest run. Without a recorded run, the logs alone still answer.
+  const run: Run | undefined = parseRunId(target) ? getRun(db, repo, target) : number === undefined ? undefined : runsOf(db, repo, number)[0]
   if (parseRunId(target) && !run) {
     console.error(`reviewkit status: no run ${target} in this repository`)
     process.exit(1)
@@ -1130,7 +1148,7 @@ export function main({ positionals, values }: Args): void {
     return
   }
   if (!summary?.rows.length) {
-    console.error(`reviewkit status: usage unavailable for ${run?.id ?? `PR #${pr}`}. ${collection?.gaps.join(' ') ?? 'No attributable host token records were found.'}`)
+    console.error(`reviewkit status: usage unavailable for ${run?.id ?? describeTarget(key)}. ${collection?.gaps.join(' ') ?? 'No attributable host token records were found.'}`)
     process.exitCode = 1
     db.close()
     return
@@ -1138,7 +1156,7 @@ export function main({ positionals, values }: Args): void {
   const own = run ? usageOf(db, run.key) : undefined
   const level = workspace?.depth?.level ?? own?.level
   const diffBytes = run?.config?.diffBytes ?? workspace?.diffBytes ?? own?.diffBytes
-  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(db, repo, pr), estimate: estimate ?? workspace?.estimate } : undefined
+  const comparison = level && diffBytes !== undefined ? { level, diffBytes, history: usageHistory(db, repo, number), estimate: estimate ?? workspace?.estimate } : undefined
   if (values.json) console.log(JSON.stringify(summary, null, 2))
   else if (values.line) console.log(formatLine(summary, comparison) + (fromRecord ? ` From the record of ${collection.collectedAt}.` : ''))
   else {

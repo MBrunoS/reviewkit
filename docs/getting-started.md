@@ -73,6 +73,22 @@ A review takes a few minutes. The report lands in the review run's folder, `.rev
 
 What happens during a review: `how-it-works.md`. How to read the result: `the-report.md`.
 
+### Review a commit or a range
+
+To review work before it has a PR, name a commit or a range instead of a PR number:
+
+| Claude Code | Codex | What it reviews |
+| --- | --- | --- |
+| `/reviewkit:review --commit <rev>` | `$review --commit <rev>` | One commit, against its first parent |
+| `/reviewkit:review --range <base>..<head>` | `$review --range <base>..<head>` | The commits in `<head>` that `<base>` lacks, as `git log <base>..<head>` lists them, diffed from their merge base |
+
+Every level works. The differences from a PR review:
+
+- **Intent** comes from the commit messages only, and the report says so. There is no description, linked issue, expected-paths list or device checklist.
+- **Folders and runs** are named by target: `.review/commit-<sha12>/`, `.review/range-<base12>-<head12>/`, with run IDs such as `commit-0123456789ab-1`. `reviewkit status`, `cleanup` and `--verbose` take that key.
+- **Not available:** `--since-last`, `--post`, headless reviews and `watch`, which all need a PR. Cleanup never removes these folders on its own: use `reviewkit cleanup <key>`, `--all` or retention.
+- **Report links** point at the commits on the `origin` repository, so they open once the commits are pushed. A root commit, or a repository with no GitHub `origin`, can't be reviewed this way.
+
 ### Run an advisory review without an interactive session
 
 From a trusted checkout of the target repository, run:

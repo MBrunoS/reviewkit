@@ -23,7 +23,7 @@ import { STANDARD_OUTPUT } from './depth'
 const DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
 // Verifier artifact names can also be repository files. A run path or a link
 // relative to report.md identifies the temporary copy.
-const VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/pr-\d+\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g
+const VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
 const GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g
 
@@ -43,14 +43,27 @@ export function copiedTextProblem(text: string): string | undefined {
   return undefined
 }
 
-export function pullRequestFromIntent(intent: string) {
+/**
+ * What `intent.md`'s first two lines say the run reviews: its heading, with
+ * the untrusted title tags removed, and the GitHub repository from the link
+ * under it. A PR links to `/pull/<N>`, a commit to `/commit/<sha>`, a range to
+ * `/compare/<base>...<head>`, and uncommitted work to the commit it's on.
+ */
+export function subjectFromIntent(intent: string): { heading: string; origin: string; repository: string; number?: number } | undefined {
   const [rawHeading, urlLine] = intent.split(/\r?\n/, 2)
-  const heading = rawHeading.replace(/^(# PR #\d+: )<(untrusted_pr_title_[a-f0-9-]{36})>(.*)<\/\2>$/, '$1$3')
+  const heading = rawHeading.replace(/^(# [^:<]*: )<(untrusted_(?:pr_title|commit_subject|stated_intent)_[a-f0-9-]{36})>(.*)<\/\2>$/, '$1$3')
   const url = URL.parse(urlLine?.split(/\s+/, 1)[0] ?? '')
   if (!url || url.protocol !== 'https:' || url.username || url.password) return
-  const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url.pathname)
-  if (match) return { heading, origin: url.origin, repository: match[1], number: Number(match[2]) }
+  const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:pull\/([1-9]\d*)|commit\/[a-f0-9]{40}|compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40})\/?$/.exec(url.pathname)
+  if (!match) return
+  const pr = /^# PR #([1-9]\d*): /.exec(heading)
+  // The heading and the link must agree on whether this is a PR.
+  if ((match[2] === undefined) !== (pr === null) || (pr && pr[1] !== match[2])) return
+  return { heading, origin: url.origin, repository: match[1], ...(match[2] ? { number: Number(match[2]) } : {}) }
 }
+
+/** The run's title: the heading without its `# PR #N: ` or `# Commit <sha>: ` prefix. */
+export const titleOf = (heading: string) => heading.replace(/^# [^:]*: /, '')
 
 // A Where cell contains only links, separated by commas, semicolons or <br>.
 // Compare the visible location with the URL so a clickable but misleading
@@ -296,7 +309,7 @@ export function main({ positionals, values }: Args): void {
   const intentFile = join(ws, 'intent.md')
   const exportFile = join(ws, 'review.json')
   const origin = existsSync(intentFile)
-    ? pullRequestFromIntent(readFileSync(intentFile, 'utf8'))?.origin
+    ? subjectFromIntent(readFileSync(intentFile, 'utf8'))?.origin
     : existsSync(exportFile) ? JSON.parse(readFileSync(exportFile, 'utf8')).subject?.origin : undefined
   const problems = values.trivial
     ? report.trim() ? [] : ['report.md is empty']

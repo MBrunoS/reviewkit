@@ -1,16 +1,21 @@
 #!/usr/bin/env tsx
 /**
- * Start a review run for a PR, and build its workspace: `.review/pr-<N>/runs/<seq>/`.
+ * Start a review run for a PR, a commit or a commit range, and build its
+ * workspace: `.review/<target>/runs/<seq>/`, where the target is `pr-<N>`,
+ * `commit-<sha12>` or `range-<base12>-<head12>` (target.ts).
  *
  *   reviewkit run start <pr> [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace] [--exclude <glob>]…
+ *   reviewkit run start --commit <rev> | --range <base>..<head> [--lite|--standard|--deep|--ultra] [--join|--replace] [--exclude <glob>]…
  *
- * Fetches the PR head into `refs/review/pr-<N>` (your checkout is never
- * touched), records the run in the state database (state.ts), and writes
+ * Fetches the PR head into `refs/review/pr-<N>`, or pins a local commit at
+ * `refs/review/<target>` (your checkout is never touched), records the run
+ * in the state database (state.ts), and writes
  * into the run's own folder, so a rerun for a new head never touches an
  * earlier run's files:
  *
  *   meta.json      the run id and base/head SHAs, consumed by revert-check.ts
- *   intent.md      PR title + body + linked issue(s) — the stated intent
+ *   intent.md      PR title + body + linked issue(s) — the stated intent; for
+ *                  a commit or range, its commit messages only
  *   source.diff    diff of everything EXCEPT tests, generated and excluded
  *                  files. This is all the test planner may read about the change.
  *   files.md       changed non-test files by kind, with line counts, and the
@@ -44,7 +49,8 @@ import {
   type PathKind,
 } from './paths'
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
-import { markWorkspaceOwner, workspaceOwner } from './repo'
+import { markWorkspaceOwner, normaliseRemote, workspaceOwner } from './repo'
+import { commitKey, describeTarget, prKey, rangeKey, short } from './target'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { chooseDepth, explanationLayout, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
@@ -59,7 +65,7 @@ import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { capContext, rankCallers } from './context-limits'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, type Host } from './settings'
-import { cancelRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
+import { targetNumber, cancelRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
 
 const isAncestor = (ancestor: string, head: string) =>
@@ -69,6 +75,12 @@ const isAncestor = (ancestor: string, head: string) =>
 export function main({ positionals, values }: Args): void {
   const [pr] = positionals
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`
+  const { commit, range } = values
+  const local: LocalRequest | undefined = typeof commit === 'string' ? { commit } : typeof range === 'string' ? { range } : undefined
+  if (commit !== undefined || range !== undefined) {
+    if (!local || positionals.length || (commit !== undefined && range !== undefined)) usageError(usage)
+    if (values['since-last'] === true) usageError('reviewkit run start: --since-last is for PRs; a commit or range review always starts from its base')
+  }
   const session = coordinatorSession(values.session)
   const override = levelOverride(values)
   if (override.error) usageError(override.error)
@@ -78,7 +90,7 @@ export function main({ positionals, values }: Args): void {
   const replaceRun = values['replace-run']
   const host = values.host
   if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) ||
+  if ((!local && (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr))) ||
       (replaceRun !== undefined && (typeof replaceRun !== 'string' || !parseRunId(replaceRun))) ||
       [joinExisting, replace, replaceRun !== undefined].filter(Boolean).length > 1) usageError(usage)
   const exclude = Array.isArray(values.exclude) ? values.exclude : []
@@ -89,32 +101,33 @@ export function main({ positionals, values }: Args): void {
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, pr, { level: override.level, sinceLast, replace, replaceRun, session, host, exclude })
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, replace, replaceRun, session, host, exclude })
     if (!('active' in result)) return
     const { active } = result
+    const label = describeTarget(active.target)
     if (active.state === 'preparing') {
       console.error(`reviewkit run refused: run ${active.id} is preparing its workspace; retry after setup settles`)
       process.exitCode = 1
       return
     }
     if (active.headlessLeaseUntil !== undefined) {
-      console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of PR #${pr}`)
+      console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of ${label}`)
       process.exitCode = 1
       return
     }
     if (joinExisting && (active.coordinatorSession === undefined || active.coordinatorSession === session)) {
-      console.log(`PR #${pr} → joined run ${active.id}, workspace ${active.workspace}`)
+      console.log(`${label} → joined run ${active.id}, workspace ${active.workspace}`)
       return
     }
     console.error(
-      `reviewkit run refused: run ${active.id} is already reviewing this head of PR #${pr} (started ${active.createdAt}). ` +
+      `reviewkit run refused: run ${active.id} is already reviewing this head of ${label} (started ${active.createdAt}). ` +
         (active.coordinatorSession && active.coordinatorSession !== session
           ? 'Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run.'
           : 'Pass --join to continue it, or --replace after confirming its worker stopped.'),
     )
     process.exitCode = 1
   } catch (error) {
-    if (!(error instanceof HeadUnreachable)) throw error
+    if (!(error instanceof HeadUnreachable) && !(error instanceof TargetUnresolved)) throw error
     console.error(`reviewkit run start: ${error.message}`)
     process.exitCode = 1
   } finally { db.close() }
@@ -176,6 +189,19 @@ export function resume({ positionals, values }: Args): void {
   })
 }
 
+interface PrView {
+  number: number
+  url: string
+  title: string
+  body: string
+  baseRefName: string
+  headRefName: string
+  headRefOid: string
+  isDraft: boolean
+  author: { login: string }
+  closingIssuesReferences: { url: string }[]
+}
+
 interface StartOptions {
   session?: string
   replaceRun?: string
@@ -192,11 +218,79 @@ interface StartOptions {
 }
 
 export class HeadChanged extends Error {}
+/** A commit or range that doesn't resolve to something reviewable here. */
+export class TargetUnresolved extends Error {}
+
+/** A local target as typed: `--commit <rev>` or `--range <base>..<head>`. */
+export type LocalRequest = { commit: string } | { range: string }
+
+interface LocalTarget {
+  key: string
+  base: string
+  head: string
+  /** The commits under review, oldest first. */
+  commits: { sha: string; subject: string; body: string }[]
+  /** `https://<host>/<owner>/<repo>`, from the origin remote: report links need it. */
+  repositoryUrl: string
+}
+
+/**
+ * Resolve `--commit` or `--range` against this repository. A commit is compared
+ * with its first parent. A range `A..B` reviews the commits in B that A lacks,
+ * as `git log A..B` lists them: the diff runs from their merge base to B.
+ */
+function resolveLocal(request: LocalRequest, sh: (cmd: string, args: string[]) => string): LocalTarget {
+  const rev = (name: string) => {
+    if (!name || name.startsWith('-')) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`)
+    try {
+      return sh('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`])
+    } catch {
+      throw new TargetUnresolved(`${name} is not a commit in this repository`)
+    }
+  }
+  let base: string
+  let head: string
+  let key: string
+  if ('commit' in request) {
+    head = rev(request.commit)
+    const [, parent] = sh('git', ['rev-list', '--parents', '-n', '1', head]).split(' ')
+    if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`)
+    base = parent
+    key = commitKey(head)
+  } else {
+    // A..B already starts from the merge base, so A...B would mean the same thing here: ask for the one spelling.
+    const ends = request.range.includes('...') ? null : /^(.+?)\.\.(.+)$/.exec(request.range)
+    if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`)
+    head = rev(ends[2])
+    const from = rev(ends[1])
+    try {
+      base = sh('git', ['merge-base', from, head])
+    } catch {
+      throw new TargetUnresolved(`${ends[1]} and ${ends[2]} share no history`)
+    }
+    if (base === head) throw new TargetUnresolved(`${request.range} has no commits: ${ends[2]} is already in ${ends[1]}`)
+    key = rangeKey(base, head)
+  }
+  const log = sh('git', ['log', '--reverse', '--format=%H%x00%s%x00%b%x1e', `${base}..${head}`])
+  const commits = log.split('\x1e').map((entry) => entry.replace(/^\n/, '')).filter(Boolean).map((entry) => {
+    const [sha, subject, body] = entry.split('\0')
+    return { sha, subject, body: (body ?? '').trim() }
+  })
+  let remote: string
+  try {
+    remote = sh('git', ['remote', 'get-url', 'origin'])
+  } catch {
+    throw new TargetUnresolved('this repository has no origin remote; report links need its GitHub repository')
+  }
+  const [host, owner, name] = normaliseRemote(remote).split('/')
+  if (host === 'file' || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`)
+  return { key, base, head, commits, repositoryUrl: `https://${host}/${owner}/${name}` }
+}
 /** The PR head shares no history with its base branch. */
 export class HeadUnreachable extends Error {}
 
-export function startReview(db: Db, repo: number, root: string, pr: string, options: StartOptions): StartResult | { unchanged: Run } {
-  const { sinceLast, replace, headless, expectedHead } = options
+export function startReview(db: Db, repo: number, root: string, subject: string | LocalRequest, options: StartOptions): StartResult | { unchanged: Run } {
+  const { replace, headless, expectedHead } = options
   const log = headless ? console.error : console.log
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } : process.env
   const sh = (cmd: string, args: string[], trim = true) => {
@@ -210,80 +304,88 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   }
   const excluded = excludePatterns(cfg, options.exclude)
   const settings = loadSettings()
+  if (headless && typeof subject !== 'string') throw new Error('headless reviews are for PRs')
+  const local = typeof subject === 'string' ? undefined : resolveLocal(subject, sh)
+  const pr = typeof subject === 'string' ? subject : ''
+  const key = local ? local.key : prKey(Number(pr))
+  const label = describeTarget(key)
+  const sinceLast = !local && options.sinceLast
   ensureReviewDirExcluded(root)
-  // A PR folder that another state database made holds that database's runs:
+  // A target folder that another state database made holds that database's runs:
   // starting here would mix runs from two databases in one folder.
-  const prDir = join(root, '.review', `pr-${pr}`)
+  const prDir = join(root, '.review', key)
   const owner = workspaceOwner(prDir)
   if (owner.owner === 'foreign') {
     throw new Error(`${prDir} holds runs recorded in another state database (${owner.path}). Set REVIEWKIT_STATE_DB to that database, or review from another checkout`)
   }
+  const number = local ? targetNumber(db, repo, key, true)! : Number(pr)
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
   // for PRs that have closed since they were reviewed.
   pruneRevertWorktrees(log)
-  removeClosedPrs(root, Number(pr), log, settings.retention, env, sinceLast)
+  removeClosedPrs(root, number, log, settings.retention, env, sinceLast)
 
-  interface PrView {
-    number: number
-    url: string
-    title: string
-    body: string
-    baseRefName: string
-    headRefName: string
-    headRefOid: string
-    isDraft: boolean
-    author: { login: string }
-    closingIssuesReferences: { url: string }[]
-  }
-  const view: PrView = JSON.parse(
-    sh('gh', [
-      'pr', 'view', pr, '--json',
-      'number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences',
-    ]),
-  )
-  if (expectedHead && view.headRefOid !== expectedHead) {
-    throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`)
-  }
-  if (headless) {
-    const existing = reviewOfHead(db, repo, Number(pr), view.headRefOid)
-    if (existing) return existing
-    options.beforeNewRun?.()
-  }
-
-  const headRef = `refs/review/pr-${pr}`
-  // Each launcher verifies its own fetch before it can claim the run.
-  const fetchRef = `refs/review/incoming/${randomUUID()}`
+  const headRef = `refs/review/${key}`
   let head: string
-  try {
-    sh('git', ['fetch', '--quiet', ...(headless ? ['--no-write-fetch-head', '--no-tags'] : []),
-      'origin', `+pull/${pr}/head:${fetchRef}`])
-    head = sh('git', ['rev-parse', fetchRef])
-  } finally {
-    sh('git', ['update-ref', '-d', fetchRef])
-  }
-  if (head !== view.headRefOid) {
-    if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`)
-    console.warn(`warning: fetched head ${head} differs from GitHub's ${view.headRefOid}; re-run after the push lands`)
-  }
-  // A stacked PR's base branch is deleted once its parent merges; diff against
-  // the default branch then, which by that point contains the parent.
-  let baseBranch = view.baseRefName
-  try {
-    sh('git', ['fetch', '--quiet', 'origin', baseBranch])
-  } catch {
-    baseBranch = sh('gh', ['repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'])
-    console.warn(`warning: base branch ${view.baseRefName} is gone; diffing against ${baseBranch}`)
-    sh('git', ['fetch', '--quiet', 'origin', baseBranch])
-  }
   let mergeBase: string
-  try {
-    mergeBase = sh('git', ['merge-base', `origin/${baseBranch}`, head])
-  } catch {
-    // No common history: the head predates a rewrite of the base, such as a
-    // pinned PR head after a force-push.
-    throw new HeadUnreachable(`PR #${pr}: head ${head} isn't reachable from origin/${baseBranch}. ` +
-      'Fetch the PR again, or review its current head')
+  let baseBranch: string | undefined
+  let view: PrView | undefined
+  if (local) {
+    head = local.head
+    mergeBase = local.base
+  } else {
+    view = JSON.parse(
+      sh('gh', [
+        'pr', 'view', pr, '--json',
+        'number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences',
+      ]),
+    ) as PrView
+    if (expectedHead && view.headRefOid !== expectedHead) {
+      throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`)
+    }
+    if (headless) {
+      const existing = reviewOfHead(db, repo, Number(pr), view.headRefOid)
+      if (existing) return existing
+      options.beforeNewRun?.()
+    }
+    ({ head, mergeBase, baseBranch } = fetchPr(view))
   }
+  function fetchPr(view: PrView) {
+    // Each launcher verifies its own fetch before it can claim the run.
+    const fetchRef = `refs/review/incoming/${randomUUID()}`
+    let head: string
+    try {
+      sh('git', ['fetch', '--quiet', ...(headless ? ['--no-write-fetch-head', '--no-tags'] : []),
+        'origin', `+pull/${pr}/head:${fetchRef}`])
+      head = sh('git', ['rev-parse', fetchRef])
+    } finally {
+      sh('git', ['update-ref', '-d', fetchRef])
+    }
+    if (head !== view.headRefOid) {
+      if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`)
+      console.warn(`warning: fetched head ${head} differs from GitHub's ${view.headRefOid}; re-run after the push lands`)
+    }
+    // A stacked PR's base branch is deleted once its parent merges; diff against
+    // the default branch then, which by that point contains the parent.
+    let baseBranch = view.baseRefName
+    try {
+      sh('git', ['fetch', '--quiet', 'origin', baseBranch])
+    } catch {
+      baseBranch = sh('gh', ['repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'])
+      console.warn(`warning: base branch ${view.baseRefName} is gone; diffing against ${baseBranch}`)
+      sh('git', ['fetch', '--quiet', 'origin', baseBranch])
+    }
+    let mergeBase: string
+    try {
+      mergeBase = sh('git', ['merge-base', `origin/${baseBranch}`, head])
+    } catch {
+      // No common history: the head predates a rewrite of the base, such as a
+      // pinned PR head after a force-push.
+      throw new HeadUnreachable(`PR #${pr}: head ${head} isn't reachable from origin/${baseBranch}. ` +
+        'Fetch the PR again, or review its current head')
+    }
+    return { head, mergeBase, baseBranch }
+  }
+
   // --since-last builds on the PR's newest finished run, if the PR still has the
   // same merge base and that run's head is in this one's history.
   const last = sinceLast ? lastFinished(db, repo, Number(pr)) : undefined
@@ -310,7 +412,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   if (previous && previous.head === head) {
     const report = storedReport !== undefined
       ? `reviewkit report ${previous.id} --show` : join(previous.root, previous.workspace, 'report.md')
-    log(`PR #${pr} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}`)
+    log(`${label} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}`)
     return { unchanged: previous }
   }
   const baseline = previous ? {
@@ -376,7 +478,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       return null // a PR number, a deleted issue, or not an issue at all
     }
   }
-  const linked = view.closingIssuesReferences
+  // A commit or range has no PR text: its intent is its commit messages, and nothing is linked.
+  const linked = view?.closingIssuesReferences ?? []
   const intentBoundary = randomUUID()
   const scrubBoundary = (text: string) => text.replace(new RegExp(intentBoundary, 'gi'), '[redacted]')
   const linkedBodies: string[] = []
@@ -389,7 +492,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   // Partial-work PRs point at their issue from the title or branch ("#1234,
   // section 4") without closing it. Bring that issue in too, labelled as such:
   // the PR covers only part of it.
-  if (linked.length === 0) {
+  if (view && linked.length === 0) {
     for (const n of referencedIssueNumbers(view.title, view.headRefName, [view.number])) {
       const issue = fetchIssue(String(n))
       if (issue) {
@@ -404,7 +507,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   // The author's words only: drop CodeRabbit's generated summary (it explains
   // every hunk, so the planner would find nothing "unexplained") and leftover
   // template guidance comments.
-  const body = (view.body ?? '')
+  const body = (view?.body ?? '')
     .replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, '')
     .replace(/<!--[\s\S]*?-->/g, '')
     .trim()
@@ -439,7 +542,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     : estimateFor('lite', { ...plannedSkips('lite', effectiveStages(settings, projectRunsApp(root))), ...skip })
 
   const start: StartRun = {
-    repo, pr: Number(pr), root, base, mergeBase, head, level: depth.level, incremental,
+    repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
     coordinatorSession: headless ? randomUUID() : options.session,
     waitingFor: !headless && options.session && estimate.confirm ? 'confirmation' : undefined,
@@ -517,7 +620,8 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       mobile === 'none' ? ''
       : noMobileSection
         ? `\n> **Mobile:** needs ${mobile === 'either' ? 'either platform' : mobile === 'both' ? 'iOS and Android' : mobile}` +
-          '. The PR has no Mobile section, so platform testing is **unknown**: look for device evidence in the description.'
+          (view ? '. The PR has no Mobile section, so platform testing is **unknown**: look for device evidence in the description.'
+            : '. Commit messages carry no device checklist, so platform testing is **unknown**.')
       : `\n> **Mobile:** needs ${mobile === 'either' ? 'either platform' : mobile === 'both' ? 'iOS and Android' : mobile}` +
         `; author ticked ${[ticked.ios && 'iOS', ticked.android && 'Android'].filter(Boolean).join(' + ') || 'nothing'}` +
         (missing.length ? `. **Not run on: ${missing.join(', ')}.**` : '.')
@@ -534,9 +638,10 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       const tag = `untrusted_${kind}_${intentBoundary}`
       return `\n## ${label}\n\n<${tag}>\n${kept}\n</${tag}>`
     }
-    const titleTag = `untrusted_pr_title_${intentBoundary}`
-    const intent = [
-      `# PR #${view.number}: <${titleTag}>${scrubBoundary(view.title).replace(/[\r\n]/g, ' ')}</${titleTag}>`,
+    const titleTag = `untrusted_${view ? 'pr_title' : 'commit_subject'}_${intentBoundary}`
+    const oneLine = (text: string) => scrubBoundary(text).replace(/[\r\n]/g, ' ')
+    const intent = view ? [
+      `# PR #${view.number}: <${titleTag}>${oneLine(view.title)}</${titleTag}>`,
       `${view.url} — by @${view.author.login}${view.isDraft ? ' (draft)' : ''}`,
       trivialConflicts.length
         ? `\n> **Marked trivial, but touches runtime code:** ${trivialConflicts.length} path(s); inspect files.md for the changed paths.`
@@ -545,7 +650,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       incremental ? `\n> Incremental review: changes since previously reviewed head \`${base}\`.` : '',
       body ? intentBlock('pr_body', 'PR description', body) : '\n## PR description\n\n_(empty — no stated intent; say so in every report)_',
       ...(issues.length ? issues.map(({ label, text }) => intentBlock('issue', label, text)) : ['\n_No linked issue._']),
-    ]
+    ] : localIntent(local!, titleTag, oneLine, intentBlock, mobileLine)
     if (omitted) {
       cuts.push(`intent context: ${omitted} characters omitted by budget.limits.intentChars`)
       intent.push(`\n> Context cut: ${omitted} characters omitted (limit ${contextLimits.intentChars}). Inspect the pinned source for omitted context.`)
@@ -567,7 +672,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     writeFileSync(
       join(outDir, 'files.md'),
       [
-        `# Changed files — PR #${pr}`,
+        `# Changed files — ${label}`,
         `\n## Source\n${table(byKind('source'))}`,
         `\n## Config\n${table(byKind('config'))}`,
         `\n## Docs\n${table(byKind('docs'))}`,
@@ -617,7 +722,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
     writeContext(
       'signals',
       [
-        `# Signals from the diff: PR #${pr}`,
+        `# Signals from the diff: ${label}`,
         'Pulled by regex from source.diff. A miss means "no signal", not "proven absent".',
         `\n## Scope drift\n${scope
           ? `Expected paths:\n${bullets(scope.expectedPaths.map((path) => JSON.stringify(path)))}\n\nChanged paths outside scope:\n${bullets(scope.outsidePaths.map((path) => JSON.stringify(path)))}`
@@ -661,7 +766,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
         files.push(path)
       }
     }
-    const meta = { baseline: baseline ? 'baseline' : undefined, pr: Number(pr), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, intentBoundary, trivialTicked: trivialTicked && !trivialConflicts.length && cuts.length === 0,
+    const meta = { baseline: baseline ? 'baseline' : undefined, target: key, ...(local ? {} : { pr: Number(pr) }), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, intentBoundary, trivialTicked: trivialTicked && !trivialConflicts.length && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
       mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== 'none' && noMobileSection } }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
@@ -674,7 +779,7 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
   const skipped = stagesOf(db, run.key).filter((st) => st.state === 'skipped')
   const lines = (k: PathKind) => changedLines(byKind(k))
   log(
-    `PR #${pr} → run ${run.id}, workspace ${run.workspace}\n` +
+    `${label} → run ${run.id}, workspace ${run.workspace}\n` +
       (previous ? `  Previous review: run ${previous.id}, baseline files in ${join(run.workspace, 'baseline')}\n` : '') +
       (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(' and ')} unavailable; using the ${storedReport === undefined ? '' : 'stored '}report as baseline.\n` : '') +
       (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
@@ -693,4 +798,26 @@ export function startReview(db: Db, repo: number, root: string, pr: string, opti
       (excluded.length ? `\n  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(', ')})` : ''),
   )
   return started
+}
+
+/**
+ * intent.md for a commit or range: its commit messages, the only stated
+ * intent there is, each in its own untrusted block. The heading names the
+ * newest commit's subject, and the link under it names the repository.
+ */
+function localIntent(
+  local: LocalTarget, titleTag: string, oneLine: (text: string) => string,
+  block: (kind: string, label: string, text: string) => string, mobileLine: string,
+): string[] {
+  const newest = local.commits.at(-1)
+  const range = local.key.startsWith('range-')
+  return [
+    range
+      ? `# Range ${short(local.base)}..${short(local.head)}: <${titleTag}>${oneLine(`${local.commits.length} commit(s), newest: ${newest?.subject ?? ''}`)}</${titleTag}>`
+      : `# Commit ${short(local.head)}: <${titleTag}>${oneLine(newest?.subject ?? '')}</${titleTag}>`,
+    range ? `${local.repositoryUrl}/compare/${local.base}...${local.head}` : `${local.repositoryUrl}/commit/${local.head}`,
+    '\n> **Intent is limited to commit messages:** there is no PR description or linked issue. Say so in the report.',
+    mobileLine,
+    ...local.commits.map((commit) => block('commit_message', `Commit ${short(commit.sha)}`, `${commit.subject}\n\n${commit.body || '_(no body)_'}`)),
+  ]
 }

@@ -15,6 +15,7 @@
  * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
  * session logs to split a review's tokens by stage.
  */
+import { describeTarget, isPrTarget, isTargetKey, prKey } from './target'
 import { main as statsMain } from './stats'
 import { main as usageMain } from './usage'
 import { randomUUID } from 'node:crypto'
@@ -30,7 +31,7 @@ import { openRun, repoRoot } from './run-context'
 import { needsDeep, renderRecord, requireHumanConfirmation } from './report'
 import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, type RunState, type Stage, type StageAction } from './runs'
-import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, workspaceFrom, type Db, type Run } from './state'
+import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
@@ -82,7 +83,7 @@ export function main({ positionals, values }: Args): void {
   const next = nextStages(after.state, stagesOf(db, run.key))
   const then = after.state === 'finished' ? 'run finished' : next.done ? 'every stage settled' : `next: ${next.ready.join(', ') || 'wait for ' + next.running.join(', ')}`
   const what = action === 'begin' ? `${stages[0]} stage, attempt ${begun}` : `${stages.join(', ')} ${AFTER_WORD[action as StageAction]}`
-  console.log(`PR #${run.pr}: ${what} (run ${id}; ${then})`)
+  console.log(`${describeTarget(run.target)}: ${what} (run ${id}; ${then})`)
 }
 
 /**
@@ -269,11 +270,12 @@ export function status({ positionals, values }: Args): void {
 
 function runsOfPr({ positionals, values }: Args): void {
   const target = positionals[0]
-  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError('usage: reviewkit status [<pr|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table> | --open] [--since <date>] [--pr <n>] [--all-repos]')
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) usageError('usage: reviewkit status [<pr|target|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table> | --open] [--since <date>] [--pr <n>] [--all-repos]')
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
-  const pr = parseRunId(target)?.pr ?? Number(target)
-  const all = runsOf(db, repo, pr)
+  const key = parseRunId(target)?.target ?? (isTargetKey(target) ? target : prKey(Number(target)))
+  const pr = targetNumber(db, repo, key)
+  const all = pr === undefined ? [] : runsOf(db, repo, pr)
   const runs = parseRunId(target) ? all.filter((r) => r.id === target) : all
   const rows = runs.map((run) => {
     const stages = stagesOf(db, run.key)
@@ -301,11 +303,11 @@ function runsOfPr({ positionals, values }: Args): void {
     }
   })
   if (values.json) {
-    console.log(JSON.stringify({ pr, runs: rows }, null, 2))
+    console.log(JSON.stringify({ ...(isPrTarget(key) ? { pr } : {}), target: key, runs: rows }, null, 2))
     return
   }
   if (!rows.length) {
-    console.log(`no review runs of PR #${pr} here`)
+    console.log(`no review runs of ${describeTarget(key)} here`)
     return
   }
   for (const r of rows) {
@@ -330,7 +332,7 @@ export function listRuns({ positionals }: Args): void {
     }
     console.log('RUN\tPR\tHEAD\tLEVEL\tFINISHED\tFINDINGS')
     for (const run of runs) {
-      console.log([run.id, run.pr, run.head, run.level, run.finishedAt ?? '-', run.findingCount].join('\t'))
+      console.log([run.id, isPrTarget(run.target) ? run.pr : run.target, run.head, run.level, run.finishedAt ?? '-', run.findingCount].join('\t'))
     }
   } finally {
     db.close()

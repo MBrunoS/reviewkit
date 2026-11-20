@@ -16,7 +16,7 @@ The planner and the explainer each noted problems in code they read that look ol
 
 ## 0. Preconditions
 
-- **The run.** In a coordinated review, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number. Run on its own with a PR number, find the run with `"<cli>" status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
+- **The run.** In a coordinated review, or as a background agent, `$ARGUMENTS` is a run id such as `42-3`: PR 42, its third run. It's **`<run>`** below, and **`<ws>`** is the run's own folder, `.review/pr-42/runs/3/`. Every file named below is in `<ws>`, and **`<N>`** is the PR number (for a commit or range review, the run id names a target key such as `commit-0123456789ab`: use that key, and in drafts write "commit 0123456789ab" instead of "#<N>"). Run on its own with a PR number, find the run with `"<cli>" status <N>`: use the newest `active` run, its id and its `workspace`. If the PR has no active run, stop and say which stage to run first.
 - Run `"<cli>" stage begin <run> nearby` before reading leads. If it refuses, stop and report why: it waits for this run's audit, and for execute to finish or be skipped.
 - `<ws>/plan.md` and `explain.md` must exist. If either is missing, stop and say which stage to run first.
 - Read only these: `plan.md` "Noticed nearby (not this PR)", `explain.md` "Nearby leads", `execute.md` "Nearby leads" if present, and `meta.json` for `mergeBase` (fall back to `base` for older workspaces). You don't need the diffs or any test file.
