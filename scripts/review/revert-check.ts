@@ -44,7 +44,7 @@
  *
  * Your checkout, its .env and the shared git stash are never touched.
  */
-import { isPrTarget, kindOf } from './target'
+import { isPrTarget, kindOf, UNCOMMITTED_REVERT } from './target'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -94,7 +94,7 @@ export function main({ positionals, values }: Args): void {
       process.exit(1)
     }
     if (kindOf(run.target) === 'uncommitted') {
-      console.error('reviewkit revert-check: off for uncommitted work, which has no commit of its own to revert')
+      console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`)
       process.exit(1)
     }
     outDir = join(run.root, run.workspace)

@@ -287,3 +287,14 @@ it('counts searches and listings toward the leads budget at Standard only (#86)'
     expect(stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' '), stage).not.toContain('Searches count at Standard')
   }
 })
+
+it('tells the audit of uncommitted work that the revert check is off, and names a non-PR target without a PR number (#58)', () => {
+  const key = 'uncommitted-0123456789ab'
+  const uncommitted: Run = { ...run, id: `${key}-1`, pr: -1, target: key, workspace: `.review/${key}/runs/1` }
+  const audit = stageSpec(uncommitted, 'audit', 'claude', mergeSettings({}), root, 100_000)
+  expect(audit).toMatchObject({ target: key, revertCheck: { run: false, reason: 'uncommitted work has no commit of its own to revert' } })
+  expect(audit).not.toHaveProperty('pr')
+  expect(stageSpec(uncommitted, 'plan', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('revertCheck')
+  expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000)).toMatchObject({ pr: 42, target: 'pr-42' })
+  expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('revertCheck')
+})

@@ -31,6 +31,9 @@ export function kindOf(key: string): TargetKind {
 
 export const isPrTarget = (key: string) => kindOf(key) === 'pr'
 
+/** Why an uncommitted review has no revert check (#58). */
+export const UNCOMMITTED_REVERT = 'uncommitted work has no commit of its own to revert'
+
 export const short = (sha: string) => sha.slice(0, 12)
 
 export function commitKey(head: string): string {

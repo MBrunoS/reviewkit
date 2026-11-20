@@ -3171,7 +3171,7 @@ describe('uncommitted work, through the bundle (#58)', () => {
     expect(readFileSync(join(ws(key), 'report.md'), 'utf8')).toMatch(new RegExp(`^# Review: uncommitted changes on ${head.slice(0, 12)}, no stated intent`))
     const revert = run('revert-check', id)
     expect(revert.status).toBe(1)
-    expect(revert.stderr).toContain('off for uncommitted work')
+    expect(revert.stderr).toContain('off: uncommitted work has no commit of its own to revert')
 
     // A plain cleanup keeps a snapshot an active run uses, and removes it once the run stops.
     step('cleanup')

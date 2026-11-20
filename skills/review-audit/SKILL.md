@@ -14,7 +14,7 @@ Require a completed plan and read plan.md before tests. Never create a plan afte
 
 ## Revert evidence
 
-In headless mode, never run PR code: record reasoned-only coverage, with no revert-verified cases. Otherwise check `"<cli>" settings`; a disabled revert check is skipped with its reason.
+In headless mode, never run PR code: record reasoned-only coverage, with no revert-verified cases. Otherwise, when the stage spec has `revertCheck` with `run: false` (uncommitted work), or `"<cli>" settings` turns the revert check off, skip it with that reason: it is not missing evidence, so record no unchecked work for it.
 
 Reuse a coordinator's live background handle or a saved revert-check.json matching both pinned base and head. On resume, resolve whether an earlier job still runs before launching another. Without a matching result or live job, start `"<cli>" revert-check R` in the background if supported. Map tests while it runs, then join before interpreting results. Failure is unavailable evidence; continue the manual assessment.
 

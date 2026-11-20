@@ -102,6 +102,7 @@ To review before committing, review the working tree:
 - **What gets reviewed is pinned.** `run start` copies the changes into a snapshot commit on top of `HEAD`, pinned at `refs/review/uncommitted-<sha12>`. Your checkout, index and branches aren't touched, and edits made during the review don't change it. The same changes always make the same snapshot.
 - **Intent** is the `--intent` line alone. Without it only Lite runs, and the report says intent wasn't given; asking for a higher level without `--intent` is refused.
 - **No revert check**: the change has no commit of its own to revert.
+- **Report links** point at the snapshot commit, which is never pushed, so they don't open on GitHub. Read the cited lines in your checkout instead.
 - **Cleanup:** a plain `reviewkit cleanup` removes snapshots that no active run uses, with their refs.
 
 A pre-push hook can run an advisory Lite review of what the push sends, then of anything still uncommitted. It never blocks the push. Save it as `.git/hooks/pre-push` and make it executable; with Codex, use `codex exec '$review …'` instead of `claude -p`:

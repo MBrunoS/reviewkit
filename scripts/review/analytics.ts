@@ -174,7 +174,7 @@ export function pageViews(doc: StatsExport): PageModel {
   // Findings timeline per PR: one row per finding, linked across runs by its lifecycle track.
   const prs = new Map<string, StatsExport['runs']>()
   for (const run of runs) {
-    const key = `${run.repository}#${run.pr}`
+    const key = `${run.repository}#${run.target ?? run.pr}`
     prs.set(key, [...(prs.get(key) ?? []), run])
   }
   const timeline = {

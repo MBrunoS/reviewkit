@@ -445,7 +445,7 @@ function parseRunIdOf(id) {
   const seq = Number(m[3]);
   return m[1] !== void 0 ? { target: prKey(Number(m[1])), pr: Number(m[1]), seq } : { target: m[2], seq };
 }
-var SHA12, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, short, runIdOf;
+var SHA12, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, UNCOMMITTED_REVERT, short, runIdOf;
 var init_target = __esm({
   "scripts/review/target.ts"() {
     "use strict";
@@ -455,6 +455,7 @@ var init_target = __esm({
     prKey = (pr) => `pr-${pr}`;
     isTargetKey = (key) => TARGET_KEY.test(key);
     isPrTarget = (key) => kindOf(key) === "pr";
+    UNCOMMITTED_REVERT = "uncommitted work has no commit of its own to revert";
     short = (sha) => sha.slice(0, 12);
     runIdOf = (key, seq) => `${prOf(key) ?? key}-${seq}`;
   }
@@ -11357,7 +11358,7 @@ function reviewSlices(streams, pr, startedBy, run2) {
       if (e.kind !== "call" || NOTHING_NEW.test(e.result ?? "")) return false;
       const m = e.text.match(otherContext);
       if (m === null) return false;
-      const started = new RegExp(`\u2192 run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? "")?.[1] ?? m[1];
+      const started = new RegExp(`\u2192 run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? "")?.[1] ?? m[1] ?? m[2];
       return started !== String(pr) || isContext.test(e.text, e) && e.ts > start;
     });
     if (other >= 0) {
@@ -11758,7 +11759,7 @@ function main7({ positionals, values: values2 }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
-var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, stemOf, folderOf, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, NOTHING_NEW, NOT_STARTED, contextCall, otherContext, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
+var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, stemOf, folderOf, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, NOTHING_NEW, NOT_STARTED, LOCAL_START, contextCall, otherContext, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -11792,8 +11793,9 @@ var init_usage = __esm({
     REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
-    contextCall = (pr) => typeof pr === "string" ? new RegExp(`${CLI}\\s+run\\s+start\\s+--(?:commit|range)\\b`) : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
-    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+|--commit|--range)`);
+    LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
+    contextCall = (pr) => typeof pr === "string" ? new RegExp(LOCAL_START) : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
+    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
     finishOf = (pr) => ({
       // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
       prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
@@ -13165,7 +13167,7 @@ function snapshot2(parent, staged) {
       const copy = join13(dir, "index");
       if (existsSync13(index)) copyFileSync(index, copy);
       const env = { ...process.env, GIT_INDEX_FILE: copy };
-      run2(["add", "-A", "--", "."], env);
+      run2(["add", "-A", "--", ":/"], env);
       tree = run2(["write-tree"], env);
     } finally {
       rmSync5(dir, { recursive: true, force: true });
@@ -15657,7 +15659,7 @@ function pageViews(doc) {
   };
   const prs = /* @__PURE__ */ new Map();
   for (const run2 of runs) {
-    const key = `${run2.repository}#${run2.pr}`;
+    const key = `${run2.repository}#${run2.target ?? run2.pr}`;
     prs.set(key, [...prs.get(key) ?? [], run2]);
   }
   const timeline = {
@@ -16325,6 +16327,10 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       // A subagent explainer gets only this spec. Inline, explain is claimed before plan, so the session hasn't read
       // the intent yet, unless plan already began: a trivial candidate's plan, a claim by name, or a resume.
       paraphrase: { blind: background || !planStarted }
+    } : {},
+    // Uncommitted work has no commit of its own to revert (#58): the audit skips the check, as when settings turn it off.
+    ...stage === "audit" && kindOf(run2.target) === "uncommitted" ? {
+      revertCheck: { run: false, reason: UNCOMMITTED_REVERT }
     } : {},
     ...stage === "report" && !lite ? {
       verification: {
@@ -17646,7 +17652,7 @@ function main19({ positionals, values: values2 }) {
       process.exit(1);
     }
     if (kindOf(run2.target) === "uncommitted") {
-      console.error("reviewkit revert-check: off for uncommitted work, which has no commit of its own to revert");
+      console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`);
       process.exit(1);
     }
     outDir = join21(run2.root, run2.workspace);

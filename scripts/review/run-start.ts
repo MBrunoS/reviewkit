@@ -328,7 +328,8 @@ function snapshot(parent: string, staged: boolean): string {
       const copy = join(dir, 'index')
       if (existsSync(index)) copyFileSync(index, copy)
       const env = { ...process.env, GIT_INDEX_FILE: copy }
-      run(['add', '-A', '--', '.'], env)
+      // From the top of the worktree, wherever run start was called.
+      run(['add', '-A', '--', ':/'], env)
       tree = run(['write-tree'], env)
     } finally {
       rmSync(dir, { recursive: true, force: true })

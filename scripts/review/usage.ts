@@ -499,10 +499,11 @@ const NOTHING_NEW = /has no commits since the last completed review/
 /** A start that built nothing: refused, because another session's run has this head, or a `--join` of that run. */
 const NOT_STARTED = /reviewkit run refused:|joined run /
 // A commit or range start names a revision, not its key: its printed run id tells which run it started.
+const LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`
 const contextCall = (pr: Stem) => typeof pr === 'string'
-  ? new RegExp(`${CLI}\\s+run\\s+start\\s+--(?:commit|range)\\b`)
+  ? new RegExp(LOCAL_START)
   : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
-const otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+|--commit|--range)`)
+const otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`)
 /** A Phase B session: asked for with `--finish`, or running the finish's final check. */
 const finishOf = (pr: Stem) => ({
   // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
@@ -667,7 +668,7 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
       const m = e.text.match(otherContext)
       if (m === null) return false
       // Another target's review, or a newer run of this one (only possible when measuring an older run).
-      const started = new RegExp(`→ run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? '')?.[1] ?? m[1]
+      const started = new RegExp(`→ run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? '')?.[1] ?? m[1] ?? m[2]
       return started !== String(pr) || (isContext.test(e.text, e) && e.ts > start)
     })
     if (other >= 0) {

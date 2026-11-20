@@ -1,5 +1,5 @@
 /** One host-neutral stage contract. The CLI owns routing; plugins only dispatch it. */
-import { isPrTarget } from './target'
+import { isPrTarget, kindOf, UNCOMMITTED_REVERT } from './target'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
@@ -182,6 +182,10 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       // A subagent explainer gets only this spec. Inline, explain is claimed before plan, so the session hasn't read
       // the intent yet, unless plan already began: a trivial candidate's plan, a claim by name, or a resume.
       paraphrase: { blind: background || !planStarted },
+    } : {}),
+    // Uncommitted work has no commit of its own to revert (#58): the audit skips the check, as when settings turn it off.
+    ...(stage === 'audit' && kindOf(run.target) === 'uncommitted' ? {
+      revertCheck: { run: false, reason: UNCOMMITTED_REVERT },
     } : {}),
     ...(stage === 'report' && !lite ? {
       verification: {
