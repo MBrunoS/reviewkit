@@ -866,6 +866,39 @@ ${commands}
     repeat('final review')
   })
 
+  it('reviews only the commits since a finished review, never since a headless draft, and all of it with --full', () => {
+    const { head, publish } = prepare('codex')
+    step('run', 'start', '7', '--standard')
+    for (const stage of ['plan', 'explain', 'audit']) {
+      step('stage', 'begin', '7-1', stage)
+      write('7-1', stage + '.md', stage === 'explain' ? '## What the diff does\nSaves a task.\n' : 'x')
+      step('stage', 'done', '7-1', stage)
+    }
+    step('stage', 'skip', '7-1', 'execute', 'handoff', '--reason', 'fixture')
+    write('7-1', 'report-prose.json', '{"trivial":"Trivial: fixture"}')
+    step('stage', 'begin', '7-1', 'report')
+    step('report', '7-1')
+    step('stage', 'done', '7-1', 'report')
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    step('stage', 'done', '7-1', 'finish')
+
+    publish(taskCommit(3))
+    const full = run('review', '7', '--headless', '--host', 'codex', '--full', '--json')
+    expect(full.status, full.stderr).toBe(0)
+    expect(full.stderr).not.toContain('Incremental:')
+    expect(JSON.parse(artifact('7-2', 'meta.json'))).toMatchObject({ incremental: false, previous: null })
+
+    // 7-2 is a draft no person confirmed: the next head builds on 7-1.
+    publish(taskCommit(4))
+    const next = run('review', '7', '--headless', '--host', 'codex', '--json')
+    expect(next.status, next.stderr).toBe(0)
+    expect(next.stderr).toContain(`Incremental: reviews the commits since ${head.slice(0, 12)} and rechecks that review's open findings.\n`)
+    expect(JSON.parse(artifact('7-3', 'meta.json'))).toMatchObject({ incremental: true, previous: '7-1', base: head })
+    expect(JSON.parse(artifact('7-3', 'review.json'))).toMatchObject({ mode: 'headless', phase: 'draft', supersedes: '7-1' })
+    step('check', 'review', '7-3')
+  })
+
   it('does not launch an agent when the requested head has changed', () => {
     prepare('codex')
     const result = run('review', '7', '--headless', '--host', 'codex', '--head', '0'.repeat(40))

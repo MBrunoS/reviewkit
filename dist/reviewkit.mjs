@@ -17354,7 +17354,7 @@ function optionsOf(values2) {
   const override = levelOverride(values2);
   if (override.error) usageError(override.error);
   const selected = host ?? (installed("claude") ? "claude" : "codex");
-  return { host: selected, level: override.level };
+  return { host: selected, level: override.level, full: values2.full === true };
 }
 function headlessPromptLine(run2, stage) {
   return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ""}for existing run ${run2.id} of PR #${run2.pr}${run2.createdAt ? ` (created ${run2.createdAt})` : ""}.`;
@@ -17558,6 +17558,9 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
     ...options,
     headless: true,
     expectedHead: selection.expectedHead,
+    // Like run start: a head after a finished review gets the new commits only. A headless
+    // draft isn't finished until a person confirms it, so it is never a baseline.
+    sinceLast: !options.full,
     beforeNewRun: selection.watch ? void 0 : () => requireHost(options.host)
   });
   if ("skipped" in result) return { status: "reviewed", head: result.head };
@@ -18279,15 +18282,15 @@ var init_cli = __esm({
         subcommands: RUN_COMMANDS
       },
       review: {
-        usage: "review <pr> --headless [--host claude|codex] [--lite|--standard|--deep|--ultra] [--head <sha> | --resume <run>] [--json]",
+        usage: "review <pr> --headless [--host claude|codex] [--lite|--standard|--deep|--ultra] [--full] [--head <sha> | --resume <run>] [--json]",
         summary: "review a PR without an interactive session (scripts, cron, CI) and save an advisory draft",
-        options: { headless: flag, host: value, ...levelFlags, head: value, resume: value, json: flag },
+        options: { headless: flag, host: value, ...levelFlags, full: flag, head: value, resume: value, json: flag },
         load: () => Promise.resolve().then(() => (init_headless(), headless_exports))
       },
       watch: {
-        usage: "watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep|--ultra]",
+        usage: "watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep|--ultra] [--full]",
         summary: "review unseen heads of open pull requests matching a label or author",
-        options: { label: value, author: value, host: value, ...levelFlags },
+        options: { label: value, author: value, host: value, ...levelFlags, full: flag },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_headless(), headless_exports))).watch })
       },
       work: {

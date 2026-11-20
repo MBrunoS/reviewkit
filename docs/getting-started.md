@@ -142,6 +142,8 @@ Headless Phase A reads the diff and tests, then saves `report.md` and a validate
 
 Both headless commands reuse the repository’s record of a reviewed PR head. A direct `review --headless` returns the existing draft or final review when its artifacts are available. With `--json`, `status` is `created` or `reviewed`. After cleanup, a completion receipt still gives `status: reviewed` and the head SHA.
 
+A new head of a PR that a person has finished reviewing gets an incremental review, as in a session: only the commits since that review, with its open findings rechecked. A headless draft is never the baseline, since no one has confirmed it. Pass `--full` to `review --headless` or `watch` to review the whole PR every time.
+
 `watch` makes one pass, so it can run from cron or another local scheduler. It selects open PRs whose label **or** author matches and records their heads in the repository's shared SQLite database. A head counts as reviewed after both artifacts pass validation. Later passes skip it, including after a PR is reopened. A failed attempt can be retried on the next pass. If the launcher is hard-stopped, the next pass can retry after its claim expires, within two minutes of its last heartbeat. A PR that advances before it starts will be picked up on a later pass at the new head.
 
 #### GitHub Actions

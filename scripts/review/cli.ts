@@ -98,15 +98,15 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     subcommands: RUN_COMMANDS,
   },
   review: {
-    usage: 'review <pr> --headless [--host claude|codex] [--lite|--standard|--deep|--ultra] [--head <sha> | --resume <run>] [--json]',
+    usage: 'review <pr> --headless [--host claude|codex] [--lite|--standard|--deep|--ultra] [--full] [--head <sha> | --resume <run>] [--json]',
     summary: 'review a PR without an interactive session (scripts, cron, CI) and save an advisory draft',
-    options: { headless: flag, host: value, ...levelFlags, head: value, resume: value, json: flag },
+    options: { headless: flag, host: value, ...levelFlags, full: flag, head: value, resume: value, json: flag },
     load: () => import('./headless'),
   },
   watch: {
-    usage: 'watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep|--ultra]',
+    usage: 'watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep|--ultra] [--full]',
     summary: 'review unseen heads of open pull requests matching a label or author',
-    options: { label: value, author: value, host: value, ...levelFlags },
+    options: { label: value, author: value, host: value, ...levelFlags, full: flag },
     load: async () => ({ main: (await import('./headless')).watch }),
   },
   work: {
