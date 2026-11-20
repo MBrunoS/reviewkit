@@ -177,7 +177,7 @@ describe('the bundled CLI', () => {
   })
 
   it('includes the host flag in run start usage errors', () => {
-    const result = run('run', 'start')
+    const result = run('run', 'start', 'seven')
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('[--host claude|codex]')
   })
@@ -3098,6 +3098,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     const root = taskCommit(10)
     taskCommit(12)
     expect(run('run', 'start', '--commit', 'HEAD', '--since-last').status).toBe(2)
+    expect(run('run', 'start', '--commit', 'HEAD', '--full').status).toBe(2)
     expect(run('run', 'start', '7', '--commit', 'HEAD').status).toBe(2)
     expect(run('run', 'start', '--commit', 'HEAD', '--range', 'HEAD~1..HEAD').status).toBe(2)
     const noRemote = run('run', 'start', '--commit', 'HEAD')
@@ -3193,7 +3194,7 @@ describe('uncommitted work, through the bundle (#58)', () => {
     expect(refused.stderr).toContain('--standard on uncommitted work needs --intent "<one line>"')
     expect(run('run', 'start', '--uncommitted', '--intent', 'two\nlines').status).toBe(2)
     expect(run('run', 'start', '--commit', 'HEAD', '--intent', 'x').status).toBe(2)
-    expect(run('run', 'start', '--staged').status).toBe(2)
+    expect(run('run', 'start', '--commit', 'HEAD', '--staged').status).toBe(2)
 
     const started = run('run', 'start', '--uncommitted', '--staged', '--standard', '--intent', 'Save tasks once')
     expect(started.status, started.stderr).toBe(0)
@@ -3268,6 +3269,61 @@ describe('uncommitted work, through the bundle (#58)', () => {
   })
 })
 
+describe('run start with no target', () => {
+  const ghMock = (script: string) => {
+    mkdirSync(join(repo, 'tools'), { recursive: true })
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+  }
+  const noPr = 'echo \'no pull requests found for branch "task"\' >&2; exit 1'
+  beforeEach(() => {
+    // The fixture's own files aren't the work under review.
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'state.db*\ntmp/\nconfig/\nclaude/\ncodex/\ntools/\npr.json\n')
+  })
+
+  it("picks the branch's open PR, and says what else there is to review", () => {
+    taskCommit(10)
+    const head = taskCommit(12)
+    mockPr(`[ "$3" != --json ] || { echo '{"number":7,"state":"OPEN","headRefOid":"${head}","headRefName":"task"}'; exit 0; }\ncat pr.json`)(head, 'Save the task.')
+    taskCommit(14)
+    writeFileSync(join(repo, 'src', 'draft.ts'), 'export const draft = 1\n')
+    const started = run('run', 'start', '--host', 'claude')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('No target given: reviewing PR #7, the open PR for branch task.')
+    expect(started.stdout).toContain("This branch has 1 commit the PR doesn't: push to include it.")
+    expect(started.stdout).toContain('You also have uncommitted changes: --uncommitted reviews those.')
+    expect(started.stdout).toContain('PR #7 → run 7-1')
+  })
+
+  it('reviews uncommitted work when the branch has no open PR', () => {
+    taskCommit(10)
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+    ghMock(noPr)
+    writeFileSync(join(repo, finding.path), '\n'.repeat(11) + '  return  save(task)\n')
+    const started = run('run', 'start', '--host', 'claude')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('No target given: no open PR for this branch, so reviewing uncommitted work.')
+    expect(started.stdout).toMatch(/run uncommitted-[a-f0-9]{12}-1/)
+    expect(started.stderr).not.toContain("couldn't look up")
+  })
+
+  it("reviews the branch's commits since the default branch when the tree is clean, and refuses when there are none", () => {
+    const main = taskCommit(10)
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+    git('update-ref', 'refs/remotes/origin/main', main)
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    ghMock(noPr)
+    const nothing = run('run', 'start')
+    expect(nothing.status).toBe(2)
+    expect(nothing.stderr).toContain('nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond origin/main')
+    const head = taskCommit(12)
+    const started = run('run', 'start', '--host', 'claude')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('No target given: no open PR for this branch and no uncommitted changes, so reviewing its 1 commit since origin/main.')
+    expect(started.stdout).toContain(`run range-${main.slice(0, 12)}-${head.slice(0, 12)}-1`)
+  })
+})
+
 describe('a Lite review, through the bundle', () => {
   const json = (result: ReturnType<typeof run>) => {
     expect(result.status, result.stderr).toBe(0)
@@ -3316,7 +3372,60 @@ describe('a Lite review, through the bundle', () => {
     expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0].state).toBe('finished')
   })
 
-  it('routes a small follow-up with --since-last to Lite, which gets the earlier findings to carry forward', () => {
+  it('reviews only the new commits by default, says what to do when there are none, and reviews it all with --full', () => {
+    taskCommit(10)
+    const setPr = mockPr()
+    const head = taskCommit(12)
+    setPr(head, 'Save the task.')
+    expect(run('run', 'start', '7', '--full', '--since-last').status).toBe(2)
+    step('run', 'start', '7', '--standard')
+    step('stage', 'skip', '7-1', 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'fixture')
+    step('stage', 'begin', '7-1', 'plan')
+    write('7-1', 'plan.md')
+    step('stage', 'done', '7-1', 'plan')
+    step('stage', 'begin', '7-1', 'report')
+    write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
+    step('report', '7-1')
+    step('stage', 'done', '7-1', 'report')
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    step('stage', 'done', '7-1', 'finish')
+    expect(JSON.parse(run('work', '7-1', '--host', 'claude').stdout).message).toContain('`run start 7` reviews only those')
+
+    // "I fixed it, re-review" with nothing pushed: no new run, and where the fixes are.
+    const same = run('run', 'start', '7')
+    expect(same.status, same.stderr).toBe(0)
+    expect(same.stdout).toContain('has no commits since the last completed review (run 7-1')
+    expect(same.stdout).toContain('there are uncommitted changes: --uncommitted reviews them.')
+    expect(same.stdout).toContain('pass --full or a level')
+
+    // A level asked for at the reviewed head is a new look: a full review.
+    const relevel = run('run', 'start', '7', '--lite')
+    expect(relevel.status, relevel.stderr).toBe(0)
+    expect(relevel.stdout).toContain('PR #7 was already reviewed at this head (run 7-1): --lite reviews it again in full.')
+    expect(JSON.parse(artifact('7-2', 'meta.json'))).toMatchObject({ incremental: false, previous: null })
+    step('run', 'cancel', '7-2')
+
+    writeFileSync(join(repo, 'src', 'note.ts'), 'export const note = 1\n')
+    git('add', 'src')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Note')
+    // Committed but not pushed: the PR still has nothing new.
+    expect(run('run', 'start', '7').stdout).toContain(`this branch has 1 commit the PR doesn't: push and run this again, or review it now with --range ${head.slice(0, 12)}..HEAD.`)
+
+    setPr(git('rev-parse', 'HEAD'), 'Save the task.')
+    const started = run('run', 'start', '7')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain(`Incremental: reviews the commits since ${head.slice(0, 12)}`)
+    expect(started.stderr).not.toContain('No compatible completed review')
+    expect(JSON.parse(artifact('7-3', 'meta.json'))).toMatchObject({ incremental: true, previous: '7-1', base: head })
+    step('run', 'cancel', '7-3')
+    const full = run('run', 'start', '7', '--full')
+    expect(full.status, full.stderr).toBe(0)
+    expect(full.stdout).not.toContain('Incremental:')
+    expect(JSON.parse(artifact('7-4', 'meta.json'))).toMatchObject({ incremental: false, previous: null })
+  })
+
+  it('routes a small follow-up to Lite by default, which gets the earlier findings to carry forward', () => {
     taskCommit(10)
     const setPr = mockPr()
     const head = taskCommit(12)
@@ -3341,7 +3450,7 @@ describe('a Lite review, through the bundle', () => {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Note')
     const next = git('rev-parse', 'HEAD')
     setPr(next, 'Save the task.')
-    const started = run('run', 'start', '7', '--since-last')
+    const started = run('run', 'start', '7')
     expect(started.status, started.stderr).toBe(0)
     expect(started.stdout).toContain('Review level: lite')
     const claim = json(run('work', '7-2', '--host', 'claude'))
@@ -3562,7 +3671,7 @@ describe('work and submit, through the bundle', () => {
     expect(finish).toMatchObject({ status: 'claimed', began: 'finish' })
     step('report', r.id, '--final')
     step('cleanup', '--trim', r.id, '--keep-review')
-    expect(json(submit(r.id, 'finish', finish.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'finish', status: 'finished', message: `run ${r.id} is finished` })
+    expect(json(submit(r.id, 'finish', finish.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'finish', status: 'finished', message: expect.stringMatching(new RegExp(`^run ${r.id} is finished\\. Next: `)) })
     expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
   })
 

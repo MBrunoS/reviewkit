@@ -69,6 +69,10 @@ From inside the repository the PR belongs to:
 | `/reviewkit:review <N> --finish` | `$review <N> --finish` | After the hand-off: merges your results into the final report, from any session |
 | `/reviewkit:review <N> --post` | `$review <N> --post` | Same, and at the end offers to post the report as a PR comment |
 
+You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch", "I fixed it, check again" or "here's what I found in the manual checks", and it runs the matching command. With no PR number, it reviews the branch's open PR, or else your uncommitted changes, or else the branch's commits since the default branch, and says which it picked.
+
+**Reviewing again.** Once a PR has a finished review, reviewing it again covers only the commits pushed since then, and rechecks the earlier review's open findings. Add `--full` (or ask for a full review) to review the whole PR again. If you haven't pushed your fixes yet, nothing starts, and it says how to review them: push them, or review local commits with `--range` or uncommitted changes with `--uncommitted`.
+
 A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent prints it in full at the end. The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
 
 What happens during a review: `how-it-works.md`. How to read the result: `the-report.md`.
@@ -86,7 +90,7 @@ Every level works. The differences from a PR review:
 
 - **Intent** comes from the commit messages only, and the report says so. There is no description, linked issue, expected-paths list or device checklist.
 - **Folders and runs** are named by target: `.review/commit-<sha12>/`, `.review/range-<base12>-<head12>/` (and `.review/uncommitted-<sha12>/` below), with run IDs such as `commit-0123456789ab-1`. `reviewkit status`, `cleanup` and `--verbose` take that key.
-- **Not available:** `--since-last`, `--post`, headless reviews and `watch`, which all need a PR. Cleanup never removes these folders on its own: use `reviewkit cleanup <key>`, `--all` or retention.
+- **Not available:** incremental reviews and `--full`, `--post`, headless reviews and `watch`, which all need a PR. Cleanup never removes these folders on its own: use `reviewkit cleanup <key>`, `--all` or retention.
 - **Report links** point at the commits on the `origin` repository, so they open once the commits are pushed. A root commit, or a repository with no GitHub `origin`, can't be reviewed this way.
 
 ### Review uncommitted work

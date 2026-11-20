@@ -40,7 +40,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 
 | Command | Script | What it does |
 | --- | --- | --- |
-| `reviewkit run start <N> \| --commit <rev> \| --range <base>..<head> [--lite\|--standard\|--deep\|--ultra] [--since-last] [--join\|--replace\|--replace-run <run>] [--session <uuid>] [--exclude <glob>]…` | `run-start.ts` | Starts a review run: fetches the PR into `refs/review/pr-<N>`, or pins a local commit or range at `refs/review/<target>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
+| `reviewkit run start [<N> \| --commit <rev> \| --range <base>..<head> \| --uncommitted] [--lite\|--standard\|--deep\|--ultra] [--full] [--join\|--replace\|--replace-run <run>] [--session <uuid>] [--exclude <glob>]…` | `run-start.ts` | Starts a review run (with no target: the branch's open PR, else uncommitted work, else the branch's commits since the default branch; a PR with a finished review gets an incremental review unless `--full`): fetches the PR into `refs/review/pr-<N>`, or pins a local commit or range at `refs/review/<target>`, records the run, and writes its inputs into the run's own folder. Cleans closed PR workspaces and applies retention |
 | `reviewkit run cancel\|wait\|resume <run>` | `run-start.ts` | Cancels a run, records a wait, or resumes ownership |
 | `reviewkit work <run> --host claude\|codex [--stage <stage>]` | `work.ts` | Claims a ready stage: checks ownership, applies the budget checkpoint, begins the stage under a new attempt id and returns its stage spec with the evidence ledger. Otherwise says why nothing can begin: running, waiting, blocked, a budget decision, finished or stopped ([Coarse operations](#coarse-operations-work-and-submit)) |
 | `reviewkit submit <run> <stage> --attempt <id> [--model <id>] (--host claude\|codex \| --no-claim)` | `work.ts` | Checks a claimed stage's output and completes it only under its current attempt, then claims the next stage as `work` does. A failed check leaves the attempt running |
@@ -112,7 +112,7 @@ Each review of a PR is a **run**, recorded in a database rather than inferred fr
   | handoff | report |
   | finish | report, handoff |
 
-  `stage done` needs the stage's file (`plan.md`, `audit.md`…) in the run's folder, and records its hash. Each `begin` binds a new attempt id to the stage, kept with it in the database. Plan, report and finish can't be skipped. `run start` skips, with their reasons, the stages the review level and the reviewer's settings turn off. Marking `finish` done finishes the run: it's frozen from then on, and a later `--since-last` run builds on it.
+  `stage done` needs the stage's file (`plan.md`, `audit.md`…) in the run's folder, and records its hash. Each `begin` binds a new attempt id to the stage, kept with it in the database. Plan, report and finish can't be skipped. `run start` skips, with their reasons, the stages the review level and the reviewer's settings turn off. Marking `finish` done finishes the run: it's frozen from then on, and a later incremental run builds on it.
 - **Stale.** `status` calls an active run stale once a newer run of the PR exists. Finishing it still records the review of its own head, never of the newer one.
 
 ### The database
@@ -144,7 +144,7 @@ reviewkit finding add 42-1 --json <<'JSON'
 JSON
 ```
 
-Sending the same finding again within an active run returns the existing row. On a `--since-last` run, the CLI looks for the same fingerprint (rule, path and whitespace-normalized quote) in the previous finished run, with the matcher in `fingerprint.ts` that `compare` and the finding lifecycle also use. A unique match keeps its ID even if the line numbers or severity change. If several excerpts match, the CLI uses a unique match at the same range. Otherwise it assigns a new ID. A previous ID can be reused only once per run.
+Sending the same finding again within an active run returns the existing row. On an incremental run, the CLI looks for the same fingerprint (rule, path and whitespace-normalized quote) in the previous finished run, with the matcher in `fingerprint.ts` that `compare` and the finding lifecycle also use. A unique match keeps its ID even if the line numbers or severity change. If several excerpts match, the CLI uses a unique match at the same range. Otherwise it assigns a new ID. A previous ID can be reused only once per run.
 
 Deleting a run from the database also deletes its findings, usage and review record. Workspace cleanup keeps these rows for finished runs so later incremental reviews can match findings.
 
@@ -160,8 +160,8 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 | `source.diff` | run start | plan, explain: everything except tests, generated and excluded files |
 | `tests.diff` | run start | audit only |
 | `signals.md`, `callers.md` | run start | plan, explain |
-| `plan.md` | plan | audit, nearby, report; the next `--since-last` run |
-| `explain.md` | explain | nearby, report, `check report`; the next `--since-last` run |
+| `plan.md` | plan | audit, nearby, report; the next incremental run |
+| `explain.md` | explain | nearby, report, `check report`; the next incremental run |
 | `nearby.md`, `issues/*.md` | nearby | report; drafts are offered for filing |
 | `revert-check.md`, `.json` | revert check | audit |
 | `audit.md` | audit | execute, report |
@@ -169,10 +169,10 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 | `checklist.md` | hand-off | Phase B |
 | `app.pids` | execute, hand-off | cleanup: the local app's processes, stopped by the trim (`running-the-app.md`) |
 | `report-prose.json` | coordinator | the report renderer |
-| `report.md` | report renderer | you and the next `--since-last` run |
+| `report.md` | report renderer | you and the next incremental run |
 | `review.json` | report renderer | consumers of the [review spec](review-spec.md) |
 
-At the end, `cleanup --trim <run> --keep-review` keeps copies of `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled issue drafts. A `--since-last` run copies its baseline report and structured review from the database into its own workspace. It also copies the previous plan and explanation when available and reports which inputs are missing. A rerun rebuilds the other inputs.
+At the end, `cleanup --trim <run> --keep-review` keeps copies of `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled issue drafts. An incremental run copies its baseline report and structured review from the database into its own workspace. It also copies the previous plan and explanation when available and reports which inputs are missing. A rerun rebuilds the other inputs.
 
 ## Installer
 

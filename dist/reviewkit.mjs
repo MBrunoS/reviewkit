@@ -11257,7 +11257,7 @@ function headlessLaunch(text2) {
 function reviewSlices(streams, pr, startedBy, run2) {
   const contextOf = contextCall(pr);
   const builtNothing = (e) => e?.kind === "call" && NOTHING_NEW.test(e.result ?? "");
-  const isContext = { test: (text2, e) => contextOf.test(text2) && !builtNothing(e) && !/--join\b/.test(text2) && !(e?.kind === "call" && NOT_STARTED.test(e.result ?? "")) };
+  const isContext = { test: (text2, e) => startsTarget(contextOf, pr, text2, e) && !builtNothing(e) && !/--join\b/.test(text2) && !(e?.kind === "call" && NOT_STARTED.test(e.result ?? "")) };
   const joinsRun = (e) => e.kind === "call" && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? "");
   const touchesPr = touches(pr);
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`);
@@ -11357,8 +11357,8 @@ function reviewSlices(streams, pr, startedBy, run2) {
       if (launched && run2 && launched !== run2.id) return true;
       if (e.kind !== "call" || NOTHING_NEW.test(e.result ?? "")) return false;
       const m = e.text.match(otherContext);
-      if (m === null) return false;
-      const started = new RegExp(`\u2192 run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? "")?.[1] ?? m[1] ?? m[2];
+      if (m === null && !(ANY_START.test(e.text) && startedIn(e))) return false;
+      const started = startedIn(e) ?? m?.[1] ?? m?.[2];
       return started !== String(pr) || isContext.test(e.text, e) && e.ts > start;
     });
     if (other >= 0) {
@@ -11759,7 +11759,7 @@ function main7({ positionals, values: values2 }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
-var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, stemOf, folderOf, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, NOTHING_NEW, NOT_STARTED, LOCAL_START, contextCall, otherContext, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
+var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, stemOf, folderOf, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, NOTHING_NEW, NOT_STARTED, LOCAL_START, contextCall, otherContext, ANY_START, startedIn, startsTarget, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -11796,6 +11796,9 @@ var init_usage = __esm({
     LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
     contextCall = (pr) => typeof pr === "string" ? new RegExp(LOCAL_START) : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
     otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
+    ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
+    startedIn = (e) => e?.kind === "call" ? new RegExp(`\u2192 run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? "")?.[1] : void 0;
+    startsTarget = (contextOf, pr, text2, e) => contextOf.test(text2) || ANY_START.test(text2) && !otherContext.test(text2) && startedIn(e) === String(pr);
     finishOf = (pr) => ({
       // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
       prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
@@ -12989,26 +12992,31 @@ import { randomUUID as randomUUID4 } from "node:crypto";
 import { copyFileSync, existsSync as existsSync13, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync16, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync4 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { dirname as dirname5, join as join13 } from "node:path";
-function main11({ positionals, values: values2 }) {
+function main11(args) {
+  const { positionals, values: values2 } = withInferredTarget(args);
   const [pr] = positionals;
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`;
   const override = levelOverride(values2);
   if (override.error) usageError(override.error);
   const { commit, range, intent } = values2;
   const uncommitted = values2.uncommitted === true;
+  const full = values2.full === true;
+  const explicitSinceLast = values2["since-last"] === true;
+  if (full && explicitSinceLast) usageError("reviewkit run start: --full and --since-last ask for opposite things; pass one");
   const staged = values2.staged === true;
   if (staged && !uncommitted || intent !== void 0 && !uncommitted) usageError("reviewkit run start: --staged and --intent go with --uncommitted");
   if (intent !== void 0 && (typeof intent !== "string" || !intent.trim() || /[\r\n]/.test(intent))) usageError("reviewkit run start: --intent takes one line saying what the change is for");
   const local = typeof commit === "string" ? { commit } : typeof range === "string" ? { range } : uncommitted ? { uncommitted: true, staged, ...typeof intent === "string" ? { intent: intent.trim() } : {} } : void 0;
   if (commit !== void 0 || range !== void 0 || uncommitted) {
     if (!local || positionals.length || [commit !== void 0, range !== void 0, uncommitted].filter(Boolean).length > 1) usageError(usage);
-    if (values2["since-last"] === true) usageError("reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base");
+    if (explicitSinceLast) usageError("reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base");
+    if (full) usageError("reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it");
     if (uncommitted && intent === void 0 && override.level && override.level !== "lite") {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`);
     }
   }
   const session = coordinatorSession(values2.session);
-  const sinceLast = values2["since-last"] === true;
+  const sinceLast = !full;
   const joinExisting = values2.join === true;
   const replace = values2.replace === true;
   const replaceRun = values2["replace-run"];
@@ -13023,7 +13031,7 @@ function main11({ positionals, values: values2 }) {
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, replace, replaceRun, session, host, exclude });
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude });
     if (!("active" in result)) return;
     const { active } = result;
     const label = describeTarget(active.target);
@@ -13052,6 +13060,64 @@ function main11({ positionals, values: values2 }) {
   } finally {
     db.close();
   }
+}
+function withInferredTarget(args) {
+  const { positionals, values: values2 } = args;
+  if (positionals.length || values2.commit !== void 0 || values2.range !== void 0 || values2.uncommitted === true) return args;
+  const git2 = (...cmd) => execFileSync9("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
+  const picked = (note, target) => {
+    console.log(`No target given: ${note}`);
+    return target;
+  };
+  if (values2.staged === true || values2.intent !== void 0) {
+    return picked("reviewing uncommitted work.", { positionals: [], values: { ...values2, uncommitted: true } });
+  }
+  let dirty;
+  try {
+    dirty = git2("status", "--porcelain", "--untracked-files=normal") !== "";
+  } catch {
+    usageError("reviewkit run start: run it inside the repository to review, or name a target");
+  }
+  const lookup = spawnSync3("gh", ["pr", "view", "--json", "number,state,headRefOid,headRefName"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (lookup.status === 0) {
+    const found = JSON.parse(lookup.stdout);
+    if (found.state === "OPEN") {
+      const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`];
+      let unpushed = 0;
+      try {
+        unpushed = Number(git2("rev-list", "--count", `${found.headRefOid}..HEAD`));
+      } catch {
+      }
+      if (unpushed) notes.push(`This branch has ${unpushed} commit${unpushed === 1 ? "" : "s"} the PR doesn't: push to include ${unpushed === 1 ? "it" : "them"}.`);
+      if (dirty) notes.push("You also have uncommitted changes: --uncommitted reviews those.");
+      return picked(notes.join(" "), { positionals: [String(found.number)], values: values2 });
+    }
+  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr ?? "")) {
+    const why = (lookup.stderr || lookup.error?.message || "gh failed").trim().split("\n")[0];
+    console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`);
+  }
+  if (dirty) {
+    return picked(
+      'no open PR for this branch, so reviewing uncommitted work. Without --intent "<one line>" it runs at Lite.',
+      { positionals: [], values: { ...values2, uncommitted: true } }
+    );
+  }
+  let upstream;
+  try {
+    upstream = git2("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
+  } catch {
+    usageError("reviewkit run start: no open PR for this branch, no uncommitted changes, and origin has no default branch set (`git remote set-head origin --auto`). Name a target: <pr>, --commit, --range or --uncommitted");
+  }
+  let ahead = 0;
+  try {
+    ahead = Number(git2("rev-list", "--count", `${upstream}..HEAD`));
+  } catch {
+  }
+  if (!ahead) usageError(`reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond ${upstream}`);
+  return picked(
+    `no open PR for this branch and no uncommitted changes, so reviewing its ${ahead} commit${ahead === 1 ? "" : "s"} since ${upstream}.`,
+    { positionals: [], values: { ...values2, range: `${upstream}..HEAD` } }
+  );
 }
 function coordinatorSession(explicit) {
   if (explicit !== void 0) {
@@ -13300,15 +13366,35 @@ function startReview(db, repo, root, subject, options) {
   const storedReport = record && renderRecord(record);
   const baselineReport = storedReport ?? readPrevious("report.md");
   const filesGone = last !== void 0 && baselineReport === void 0;
-  const previous = last && !filesGone && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : void 0;
+  const compatible = last && !filesGone && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : void 0;
+  const relevel = compatible !== void 0 && compatible.head === head && options.level !== void 0 && !headless;
+  const previous = relevel ? void 0 : compatible;
   const incremental = previous !== void 0;
-  if (sinceLast && !incremental) {
+  if (relevel) log(`${label} was already reviewed at this head (run ${compatible.id}): --${options.level} reviews it again in full.`);
+  if (sinceLast && !incremental && !relevel && (last !== void 0 || options.explicitSinceLast)) {
     console.warn(filesGone ? `The last completed review (run ${last.id}) has no saved report. Reviewing from the PR merge base.` : "No compatible completed review was found. Reviewing from the PR merge base.");
   }
   if (previous && previous.head === head) {
     const report = storedReport !== void 0 ? `reviewkit report ${previous.id} --show` : join13(previous.root, previous.workspace, "report.md");
-    log(`${label} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}`);
+    log(`${label} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}` + (headless ? "" : `
+  Next: ${nothingNew(head)} To review the whole PR again, pass --full or a level.`));
     return { unchanged: previous };
+  }
+  function nothingNew(prHead) {
+    let ahead = 0;
+    try {
+      if (isAncestor(prHead, "HEAD")) ahead = Number(sh("git", ["rev-list", "--count", `${prHead}..HEAD`]));
+    } catch {
+    }
+    let dirty = false;
+    try {
+      dirty = sh("git", ["status", "--porcelain", "--untracked-files=normal"]) !== "";
+    } catch {
+    }
+    const parts = [];
+    if (ahead) parts.push(`this branch has ${ahead} commit${ahead === 1 ? "" : "s"} the PR doesn't: push and run this again, or review ${ahead === 1 ? "it" : "them"} now with --range ${short(prHead)}..HEAD.`);
+    if (dirty) parts.push(`${ahead ? "There are also" : "there are"} uncommitted changes: --uncommitted reviews them.`);
+    return parts.length ? parts.join(" ") : "if you fixed something, push it and run this again.";
   }
   const baseline = previous ? {
     "report.md": baselineReport,
@@ -13702,6 +13788,7 @@ ${shown}${more}`;
   log(
     `${label} \u2192 run ${run2.id}, workspace ${run2.workspace}
 ` + (previous ? `  Previous review: run ${previous.id}, baseline files in ${join13(run2.workspace, "baseline")}
+  Incremental: reviews the commits since ${short(previous.head)} and rechecks that review's open findings.${headless ? "" : " Pass --full to review the whole PR again."}
 ` : "") + (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(" and ")} unavailable; using the ${storedReport === void 0 ? "" : "stored "}report as baseline.
 ` : "") + (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(", ")}
 ` : "") + `  Review level: ${depth.level} (${unstated ? "uncommitted work without --intent: Lite only" : depth.reason})
@@ -16850,6 +16937,7 @@ var init_stage = __esm({
 var work_exports = {};
 __export(work_exports, {
   SUBAGENT_STAGES: () => SUBAGENT_STAGES2,
+  afterFinish: () => afterFinish,
   claim: () => claim,
   inlineReasonArg: () => inlineReasonArg,
   main: () => main17,
@@ -16872,6 +16960,12 @@ function claimRank(run2, stage, host, ctx) {
   if (runsInSubagent(run2, stage, host, ctx)) return 0;
   return stage === "explain" && explainBeforePlan(ctx) ? 1 : 2;
 }
+function afterFinish(target) {
+  const pr = prOf(target);
+  if (pr !== void 0) return `Next: after new commits are pushed, \`run start ${pr}\` reviews only those and rechecks this review's open findings; --full reviews the whole PR again.`;
+  if (kindOf(target) === "uncommitted") return "Next: after more edits, `run start --uncommitted` reviews the working tree as it is then.";
+  return "Next: after more commits, start a review of the new commits or range.";
+}
 function closed(db, run2, session) {
   const details = runDetails(db, run2, stagesOf(db, run2.key));
   const base = { run: run2.id, ready: [], running: [] };
@@ -16886,7 +16980,7 @@ function closed(db, run2, session) {
       ...details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {},
       ...details.dispositionAt ? { dispositionAt: details.dispositionAt } : {},
       ...details.replacedBy ? { replacedBy: details.replacedBy } : {},
-      message: details.state === "finished" ? `run ${run2.id} is finished` : `run ${run2.id} is ${details.state}; resume it before continuing`
+      message: details.state === "finished" ? `run ${run2.id} is finished. ${afterFinish(run2.target)}` : `run ${run2.id} is ${details.state}; resume it before continuing`
     };
   }
   try {
@@ -17213,6 +17307,7 @@ var init_work = __esm({
     init_budget();
     init_evidence();
     init_run_context();
+    init_target();
     init_runs();
     init_stage();
     init_stage_spec();
@@ -18128,9 +18223,9 @@ var init_cli = __esm({
     levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag };
     RUN_COMMANDS = {
       start: {
-        usage: "run start <pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>] [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026",
+        usage: "run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026",
         summary: "prepare a review workspace and estimate input",
-        options: { ...levelFlags, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
+        options: { ...levelFlags, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
         load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
       },
       cancel: {

@@ -40,9 +40,9 @@ const levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick:
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
-    usage: 'run start <pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>] [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…',
+    usage: 'run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…',
     summary: 'prepare a review workspace and estimate input',
-    options: { ...levelFlags, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, host: value, exclude: values, session: value },
+    options: { ...levelFlags, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, host: value, exclude: values, session: value },
     load: () => import('./run-start'),
   },
   cancel: {

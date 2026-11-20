@@ -38,6 +38,7 @@ import { hostArg, sessionArg, usageError, type Args } from './args'
 import { checkpoint, describeBudget, type BudgetStatus, type Measure } from './budget'
 import { evidenceOf, listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
+import { kindOf, prOf } from './target'
 import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
 import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
@@ -126,6 +127,14 @@ function claimRank(run: Run, stage: Stage, host: Host, ctx: SpecContext): number
   return stage === 'explain' && explainBeforePlan(ctx) ? 1 : 2
 }
 
+/** What a person usually asks for after a finished review, and what the agent runs for it. */
+export function afterFinish(target: string): string {
+  const pr = prOf(target)
+  if (pr !== undefined) return `Next: after new commits are pushed, \`run start ${pr}\` reviews only those and rechecks this review's open findings; --full reviews the whole PR again.`
+  if (kindOf(target) === 'uncommitted') return 'Next: after more edits, `run start --uncommitted` reviews the working tree as it is then.'
+  return 'Next: after more commits, start a review of the new commits or range.'
+}
+
 /** Why `run` can't be claimed from at all: stopped, another coordinator's, or waiting. Undefined when it can. */
 function closed(db: Db, run: Run, session: string | undefined): WorkResult | undefined {
   const details = runDetails(db, run, stagesOf(db, run.key))
@@ -140,7 +149,7 @@ function closed(db: Db, run: Run, session: string | undefined): WorkResult | und
       ...(details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {}),
       ...(details.dispositionAt ? { dispositionAt: details.dispositionAt } : {}),
       ...(details.replacedBy ? { replacedBy: details.replacedBy } : {}),
-      message: details.state === 'finished' ? `run ${run.id} is finished` : `run ${run.id} is ${details.state}; resume it before continuing`,
+      message: details.state === 'finished' ? `run ${run.id} is finished. ${afterFinish(run.target)}` : `run ${run.id} is ${details.state}; resume it before continuing`,
     }
   }
   // The same ownership and waiting rules as every lifecycle step.
