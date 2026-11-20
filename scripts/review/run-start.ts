@@ -36,7 +36,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import versionInfo from '../../package.json'
@@ -71,7 +71,7 @@ import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { capContext, rankCallers } from './context-limits'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, type Host } from './settings'
-import { targetNumber, cancelRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
+import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
 
 const isAncestor = (ancestor: string, head: string) =>
@@ -255,7 +255,7 @@ interface LocalTarget {
  * with its first parent. A range `A..B` reviews the commits in B that A lacks,
  * as `git log A..B` lists them: the diff runs from their merge base to B.
  */
-function resolveLocal(request: LocalRequest, sh: (cmd: string, args: string[]) => string): LocalTarget {
+function resolveLocal(request: LocalRequest, sh: (cmd: string, args: string[]) => string, pinned?: Pick<Run, 'base' | 'head'>): LocalTarget {
   const rev = (name: string) => {
     if (!name || name.startsWith('-')) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`)
     try {
@@ -269,8 +269,8 @@ function resolveLocal(request: LocalRequest, sh: (cmd: string, args: string[]) =
   let key: string
   let uncommitted: LocalTarget['uncommitted']
   if ('uncommitted' in request) {
-    base = rev('HEAD')
-    head = snapshot(base, request.staged)
+    base = rev(pinned?.base ?? 'HEAD')
+    head = pinned ? rev(pinned.head) : snapshot(base, request.staged)
     key = uncommittedKey(head)
     uncommitted = { staged: request.staged, ...(request.intent ? { intent: request.intent } : {}) }
   } else if ('commit' in request) {
@@ -326,7 +326,13 @@ function snapshot(parent: string, staged: boolean): string {
     try {
       const index = run(['rev-parse', '--path-format=absolute', '--git-path', 'index'])
       const copy = join(dir, 'index')
-      if (existsSync(index)) copyFileSync(index, copy)
+      if (existsSync(index)) {
+        const stat = statSync(index)
+        copyFileSync(index, copy)
+        // Git rehashes entries as recent as the index ("racy clean"). A fresh
+        // copy timestamp would let same-size edits reuse stale cached blobs.
+        utimesSync(copy, stat.atime, stat.mtime)
+      }
       const env = { ...process.env, GIT_INDEX_FILE: copy }
       // From the top of the worktree, wherever run start was called.
       run(['add', '-A', '--', ':/'], env)
@@ -362,7 +368,11 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const excluded = excludePatterns(cfg, options.exclude)
   const settings = loadSettings()
   if (headless && typeof subject !== 'string') throw new Error('headless reviews are for PRs')
-  const local = typeof subject === 'string' ? undefined : resolveLocal(subject, sh)
+  // A level change replaces the selected snapshot, even if the developer has
+  // edited or committed more work while deciding. Do not snapshot it again.
+  const selected = options.replaceRun ? getRun(db, repo, options.replaceRun) : undefined
+  const pinned = selected?.target.startsWith('uncommitted-') ? selected : undefined
+  const local = typeof subject === 'string' ? undefined : resolveLocal(subject, sh, pinned)
   const pr = typeof subject === 'string' ? subject : ''
   const key = local ? local.key : prKey(Number(pr))
   const label = describeTarget(key)

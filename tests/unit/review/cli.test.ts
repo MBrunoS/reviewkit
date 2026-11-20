@@ -3216,6 +3216,56 @@ describe('uncommitted work, through the bundle (#58)', () => {
     expect(unstaged.status).toBe(1)
     expect(unstaged.stderr).toContain('nothing is staged')
   })
+
+  it('includes same-size edits whose timestamps still match the index', () => {
+    // Model a filesystem whose stat cache cannot distinguish a rapid edit.
+    git('config', 'core.trustctime', 'false')
+    git('config', 'core.checkStat', 'minimal')
+    const path = join(repo, finding.path)
+    const at = new Date('2000-01-01T00:00:00Z')
+    utimesSync(path, at, at)
+    git('add', finding.path)
+    const index = join(repo, '.git', 'index')
+    utimesSync(index, at, at)
+    const before = readFileSync(index)
+    const changed = readFileSync(path, 'utf8').replace('save(task)', 'send(task)')
+    writeFileSync(path, changed)
+    utimesSync(path, at, at)
+
+    const started = run('run', 'start', '--uncommitted')
+    expect(started.status, started.stderr).toBe(0)
+    const key = keyIn(started.stdout)
+    expect(git('show', `refs/review/${key}:${finding.path}`)).toBe(changed.trim())
+    expect(readFileSync(join(ws(key), 'source.diff'), 'utf8')).toContain('+  return  send(task)')
+    expect(readFileSync(index)).toEqual(before)
+  })
+
+  it.each([false, true])('keeps the pinned snapshot when replacing with Lite after editing (staged: %s)', (staged) => {
+    edit(12)
+    if (staged) git('add', 'src')
+    const flags = ['--uncommitted', ...(staged ? ['--staged'] : []), '--intent', 'Save tasks once']
+    const started = run('run', 'start', ...flags, '--standard')
+    expect(started.status, started.stderr).toBe(0)
+    const key = keyIn(started.stdout)
+    const original = JSON.parse(readFileSync(join(ws(key), 'meta.json'), 'utf8'))
+    const diff = readFileSync(join(ws(key), 'source.diff'), 'utf8')
+    edit(15)
+    git('add', 'src')
+    if (staged) commit('Keep editing during confirmation')
+    const checkout = git('rev-parse', 'HEAD')
+
+    const replaced = run('run', 'start', ...flags, '--lite', '--replace-run', `${key}-1`)
+    expect(replaced.status, replaced.stderr).toBe(0)
+    expect(replaced.stdout).toContain(`run ${key}-2,`)
+    const next = join(repo, '.review', key, 'runs', '2')
+    expect(JSON.parse(readFileSync(join(next, 'meta.json'), 'utf8'))).toMatchObject({ base: original.base, head: original.head, target: key })
+    expect(readFileSync(join(next, 'source.diff'), 'utf8')).toBe(diff)
+    expect(readFileSync(join(next, 'intent.md'), 'utf8')).toContain('Save tasks once')
+    expect(json(run('status', key, '--json')).runs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ run: `${key}-2`, state: 'active', level: 'lite' }),
+    ]))
+    expect(git('rev-parse', 'HEAD')).toBe(checkout)
+  })
 })
 
 describe('a Lite review, through the bundle', () => {

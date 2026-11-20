@@ -12986,7 +12986,7 @@ __export(run_start_exports, {
 });
 import { execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { copyFileSync, existsSync as existsSync13, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync16, renameSync as renameSync3, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { copyFileSync, existsSync as existsSync13, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync16, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync4 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { dirname as dirname5, join as join13 } from "node:path";
 function main11({ positionals, values: values2 }) {
@@ -13103,7 +13103,7 @@ function resume({ positionals, values: values2 }) {
     return "resumed";
   });
 }
-function resolveLocal(request, sh) {
+function resolveLocal(request, sh, pinned) {
   const rev = (name2) => {
     if (!name2 || name2.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name2)} is not a commit`);
     try {
@@ -13117,8 +13117,8 @@ function resolveLocal(request, sh) {
   let key;
   let uncommitted;
   if ("uncommitted" in request) {
-    base = rev("HEAD");
-    head = snapshot2(base, request.staged);
+    base = rev(pinned?.base ?? "HEAD");
+    head = pinned ? rev(pinned.head) : snapshot2(base, request.staged);
     key = uncommittedKey(head);
     uncommitted = { staged: request.staged, ...request.intent ? { intent: request.intent } : {} };
   } else if ("commit" in request) {
@@ -13165,7 +13165,11 @@ function snapshot2(parent, staged) {
     try {
       const index = run2(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       const copy = join13(dir, "index");
-      if (existsSync13(index)) copyFileSync(index, copy);
+      if (existsSync13(index)) {
+        const stat = statSync5(index);
+        copyFileSync(index, copy);
+        utimesSync(copy, stat.atime, stat.mtime);
+      }
       const env = { ...process.env, GIT_INDEX_FILE: copy };
       run2(["add", "-A", "--", ":/"], env);
       tree = run2(["write-tree"], env);
@@ -13202,7 +13206,9 @@ function startReview(db, repo, root, subject, options) {
   const excluded = excludePatterns(cfg, options.exclude);
   const settings = loadSettings();
   if (headless && typeof subject !== "string") throw new Error("headless reviews are for PRs");
-  const local = typeof subject === "string" ? void 0 : resolveLocal(subject, sh);
+  const selected = options.replaceRun ? getRun(db, repo, options.replaceRun) : void 0;
+  const pinned = selected?.target.startsWith("uncommitted-") ? selected : void 0;
+  const local = typeof subject === "string" ? void 0 : resolveLocal(subject, sh, pinned);
   const pr = typeof subject === "string" ? subject : "";
   const key = local ? local.key : prKey(Number(pr));
   const label = describeTarget(key);
@@ -13590,11 +13596,11 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
     const symbols = signals.changedSymbols.map((s) => ({ ...s, callers: callersOf(s.name, s.path) }));
     const bullets = (xs) => xs.length ? xs.map((x) => `- ${x}`).join("\n") : "_none_";
     const candidates = rankCallers(symbols.flatMap((s) => s.callers.map((caller) => ({ name: s.name, path: s.path, caller }))), routedPaths);
-    const selected = candidates.slice(0, contextLimits.callerCandidates);
-    const omittedCallers = candidates.length - selected.length;
+    const selected2 = candidates.slice(0, contextLimits.callerCandidates);
+    const omittedCallers = candidates.length - selected2.length;
     if (omittedCallers) cuts.push(`callers context: ${omittedCallers} caller candidates omitted by budget.limits.callerCandidates`);
     writeContext("callers", [
-      ...selected.map((s) => `- \`${s.name}\` in \`${s.path}\`: \`${s.caller}\``),
+      ...selected2.map((s) => `- \`${s.name}\` in \`${s.path}\`: \`${s.caller}\``),
       ...symbols.filter((s) => !s.callers.length).map((s) => `- \`${s.name}\` in \`${s.path}\`: no matches outside its file`)
     ].join("\n") + "\n", "# Caller candidates at the PR head\nText matches in source files only, ranked by relevance. Check whether each match is a call.\n" + (omittedCallers ? `> Context cut: ${omittedCallers} caller candidates omitted (limit ${contextLimits.callerCandidates}).
 ` : ""));
@@ -16541,7 +16547,7 @@ __export(stage_exports, {
   status: () => status
 });
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { existsSync as existsSync17, readFileSync as readFileSync19, statSync as statSync5 } from "node:fs";
+import { existsSync as existsSync17, readFileSync as readFileSync19, statSync as statSync6 } from "node:fs";
 import { join as join18 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function refuse(why) {
@@ -16620,7 +16626,7 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
   checkStep(db, run2.key, "done", stage, { session, attempt });
   const ws = join18(run2.root, run2.workspace);
   const file = OUTPUT[stage];
-  if (file && (!existsSync17(join18(ws, file)) || statSync5(join18(ws, file)).size === 0)) {
+  if (file && (!existsSync17(join18(ws, file)) || statSync6(join18(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
   }
   if (stage === "explain" && !hasParaphrase(readFileSync19(join18(ws, file), "utf8"))) {
