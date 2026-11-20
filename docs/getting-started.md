@@ -150,7 +150,7 @@ With no setup, any GitHub repository gets the full analysis. A repository can te
 
 Run **`/reviewkit:review init`** (Claude plugin) or **`$review init`** (Codex) to draft these files:
 1. The agent reads the repo and drafts both files.
-2. It validates the config with `reviewkit check-config`.
+2. It validates the config with `reviewkit check config`.
 3. If the repository has no PR template, it drafts one from [ReviewKit's template](pr-template.md).
 4. It shows you the drafts, and writes them only after you say yes.
 
@@ -170,5 +170,5 @@ For Manual installation:
 ~/reviewkit/install.sh --uninstall
 ```
 
-Manual uninstall removes its recorded links and unmodified legacy agent files. Both uninstall methods preserve shared `settings.json` for other installations. To remove what reviews left inside a repository (workspaces, review refs, temp worktrees), run `reviewkit purge` in that repository first (`--history` also removes its finished reviews from `~/.local/share/reviewkit/state.db`).
+Manual uninstall removes its recorded links and unmodified legacy agent files. Both uninstall methods preserve shared `settings.json` for other installations. To remove what reviews left inside a repository (workspaces, review refs, temp worktrees), run `reviewkit cleanup --purge` in that repository first (`--history` also removes its finished reviews from `~/.local/share/reviewkit/state.db`).
 

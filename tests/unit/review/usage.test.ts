@@ -177,6 +177,9 @@ describe('stageMarker', () => {
   it('reads the stage from the skill being opened', () => {
     expect(stageMarker('{"file_path":"/x/skills/review-audit/SKILL.md"}', 7)).toBe('audit')
     expect(stageMarker('cat skills/review-pr/categories.md', 7)).toBeNull()
+    expect(stageMarker('reviewkit check report 7-2 --final', 7)).toBe('finish')
+    expect(stageMarker('reviewkit check-report 7-2 --final', 7)).toBe('finish')
+    expect(stageMarker('reviewkit check report 7-2', 7)).toBe('report')
     expect(stageMarker('reviewkit stage 7 report', 7)).toBe('report')
     expect(stageMarker('reviewkit stage begin 7-2 explain; reviewkit status 7-2', 7)).toBe('explain')
     expect(stageMarker('reviewkit stage begin 7-2 report&& reviewkit status 7-2', 7)).toBe('report')

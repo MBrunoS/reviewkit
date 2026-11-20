@@ -14,7 +14,7 @@
  *   add --dry-run to preview any of these operations
  *
  * --trim also accepts --keep-review (plan and explanation), --keep-audit and
- * --keep-execute. Use reviewkit purge to clean up across all linked worktrees.
+ * --keep-execute. Use reviewkit cleanup --purge to clean up across all linked worktrees.
  *
  * A PR folder whose `.state-db` marker names another state database is kept
  * unless its number is given: this database can't see that one's runs.
@@ -330,7 +330,12 @@ export function removeClosedPrs(root: string, except?: number, log = console.log
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
-export function main({ positionals, values }: Args): void {
+export async function main({ positionals, values }: Args): Promise<void> {
+  if (values.purge === true) {
+    const other = ['all', 'retention', 'trim', 'keep-audit', 'keep-execute', 'keep-review'].find((name) => values[name] === true)
+    if (positionals.length || other) usageError(`reviewkit cleanup --purge takes only --history and --dry-run${other ? `, not --${other}` : ''}`)
+    return (await import('./purge')).main({ positionals, values })
+  }
   const all = values.all === true
   const history = values.history === true
   const trim = values.trim === true

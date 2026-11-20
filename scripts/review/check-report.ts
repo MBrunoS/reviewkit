@@ -5,9 +5,9 @@
  * session (a Codex run once shipped a report with no explanation), so
  * the coordinator runs this and fixes the report until it passes.
  *
- *   reviewkit check-report <run>            # the draft
- *   reviewkit check-report <run> --final    # the finish, after the reviewer's results are merged
- *   reviewkit check-report <run> --trivial  # the trivial fast path's one line: only that it's there
+ *   reviewkit check report <run>            # the draft
+ *   reviewkit check report <run> --final    # the finish, after the reviewer's results are merged
+ *   reviewkit check report <run> --trivial  # the trivial fast path's one line: only that it's there
  *
  * The report is in the run's own folder, so it belongs to the run's head by
  * construction: no check of which head it was drafted for is needed.
@@ -282,7 +282,7 @@ export function lengthWarning(level: string, report: string): string | null {
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
   if (positionals.length !== 1) {
-    console.error('usage: reviewkit check-report <run> [--final|--trivial]')
+    console.error('usage: reviewkit check report <run> [--final|--trivial]')
     process.exit(2)
   }
   const { run } = openRun(positionals[0])

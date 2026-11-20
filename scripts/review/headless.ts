@@ -133,7 +133,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   ]).join('\n')
 
   // Stage specs tell workers to list and record evidence, so the ledger must be reachable here too.
-  const commands = ['work', 'submit', 'next', 'stage', 'report', 'finding', 'evidence', 'check-review', 'check-report', 'status']
+  const commands = ['work', 'submit', 'next', 'stage', 'report', 'finding', 'evidence', 'check review', 'check report', 'status']
   // Only the launcher's own CLI: a bare reviewkit could resolve to another installation.
   const cliForms = globbed ? ['reviewkit', '"reviewkit"'] : [quotedCli]
   if (!globbed && /^[\w./-]+$/.test(cli)) cliForms.push(cli)

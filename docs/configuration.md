@@ -96,7 +96,7 @@ Prose that every stage reads on every review, so it's kept short: about 80 lines
 | Section | Read by | Holds |
 | --- | --- | --- |
 | Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema, first-party code that's imported like a library |
-| Risk paths | context | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. A bullet that doesn't compile is skipped with a warning, and `reviewkit check-config` reports it with its line. |
+| Risk paths | context | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. A bullet that doesn't compile is skipped with a warning, and `reviewkit check config` reports it with its line. |
 | Risk checklist | plan | Rows for the planner's table, in this project's terms, naming the helper or rule: "a query" becomes "a query not scoped with `organizationId`" |
 | Test levels | plan, audit | The names the project uses for its kinds of test, and which ones CI runs |
 | Claim checks | explain | Claims to verify that are specific to this project |
@@ -145,7 +145,7 @@ The revert check picks each changed test file's runner itself (`revert-check.md`
 | `command` | Any runner that writes JUnit XML. It runs from the repository root through the shell. `{files}` becomes the test files, as absolute paths; `{report}` the path the XML must be written to |
 | `format` | `"junit"`, the only format a command can write. Optional |
 
-`revert.vitestConfigs` was the vitest-only form. It is no longer read, and `check-config` names it: write each entry as `{ "match", "runner": "vitest", "config" }`.
+`revert.vitestConfigs` was the vitest-only form. It is no longer read, and `check config` names it: write each entry as `{ "match", "runner": "vitest", "config" }`.
 
 ### Path kinds
 
@@ -189,7 +189,7 @@ reviewkit run start 42 --exclude 'vendor/**' --exclude 'docs/generated/'
 
 Quote each glob so the shell doesn't expand it. A later run, including a `--since-last` run, doesn't reuse the flags: pass them again.
 
-`reviewkit check-config` refuses an entry that isn't a valid glob, and warns about one that matches no tracked file.
+`reviewkit check config` refuses an entry that isn't a valid glob, and warns about one that matches no tracked file.
 
 ### Signal rules
 
@@ -213,19 +213,19 @@ Each rule becomes a section of `signals.md`, which the explainer checks the PR's
 
 Drafts both project files for the repository it runs in:
 1. Reads the agent and contributor guides, the layout, the test setup and CI, and how auth, data access, the schema and outbound sends are done, and how the app is started.
-2. Drafts `config.json` and validates it with `reviewkit check-config`.
+2. Drafts `config.json` and validates it with `reviewkit check config`.
 3. Drafts `project.md`. Every rule cites a path; anything it couldn't tell goes under Open questions.
 4. If the repository has no PR template, drafts `.github/pull_request_template.md` from `templates/pull_request_template.md`, with the optional sections that fit ([The PR template](pr-template.md)). If it has one, suggests the sections it lacks.
 5. Shows you the drafts, and writes them only after your yes. It never commits.
 
 Run it again with `--update` to revise existing files; it proposes changes as a diff.
 
-## `reviewkit check-config`
+## `reviewkit check config`
 
 ```bash
-reviewkit check-config                       # the repository's .reviewkit/config.json
-reviewkit check-config --config draft.json   # a draft
-reviewkit check-config --json                # for agents
+reviewkit check config                       # the repository's .reviewkit/config.json
+reviewkit check config --config draft.json   # a draft
+reviewkit check config --json                # for agents
 ```
 
 - **Errors** (exit 1): invalid JSON, an unknown field, a field of the wrong type, a regex that doesn't compile, an `exclude` entry that isn't a valid glob.
@@ -262,4 +262,4 @@ Signals: `Schema change`
 Check that the deploy can roll back without losing data. See `docs/migrations.md`.
 ```
 
-This rule applies when a migration or schema file changes, or when the configured `Schema change` signal has a hit. Use the `Signals:` line when that signal is defined in your `config.json`. Run `reviewkit check-config` to validate rule IDs and selectors.
+This rule applies when a migration or schema file changes, or when the configured `Schema change` signal has a hit. Use the `Signals:` line when that signal is defined in your `config.json`. Run `reviewkit check config` to validate rule IDs and selectors.

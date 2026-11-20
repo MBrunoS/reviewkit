@@ -4,9 +4,9 @@
  * of it. A running review in another session breaks: run it when no review
  * is in progress. Other repos' records and files stay.
  *
- *   reviewkit purge              # remove it all, but keep finished reviews' history
- *   reviewkit purge --history    # also remove this repo's finished runs
- *   reviewkit purge --dry-run    # only list what would go
+ *   reviewkit cleanup --purge              # remove it all, but keep finished reviews' history
+ *   reviewkit cleanup --purge --history    # also remove this repo's finished runs
+ *   reviewkit cleanup --purge --dry-run    # only list what would go
  *
  * What goes:
  * - every revert-check and local-app worktree of this repo in the temp dir,

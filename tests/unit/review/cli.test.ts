@@ -123,10 +123,10 @@ function mockPr(gh = 'cat pr.json') {
 
 describe('the bundled CLI', () => {
   it('runs only the command it was given', () => {
-    const result = run('usage')
+    const result = run('status', '--line')
     expect(result.status).toBe(2)
     expect(result.stdout).toBe('')
-    expect(result.stderr).toBe('usage: reviewkit usage <run|pr> [--line | --json] [--record]\n')
+    expect(result.stderr).toBe('reviewkit status: --line needs a PR or run\n')
   })
 
   it('refuses an unknown command, and an unknown flag naming the command and its usage', () => {
@@ -135,21 +135,40 @@ describe('the bundled CLI', () => {
       expect(result.status).toBe(2)
       expect(result.stderr).toBe(`reviewkit: unknown command '${name}' (reviewkit help)\n`)
     }
-    const flag = run('usage', '5', '--bogus')
+    const flag = run('settings', '--bogus')
     expect(flag.status).toBe(2)
-    expect(flag.stderr).toBe("reviewkit usage: Unknown option '--bogus'\nusage: reviewkit usage <run|pr> [--line|--json] [--record]\n")
+    expect(flag.stderr).toBe("reviewkit settings: Unknown option '--bogus'\nusage: reviewkit settings [init | set --json]\n")
   })
 
   it('lists every command in its help, and prints the clone for root', () => {
     const help = run('help')
     expect(help.status).toBe(0)
     expect(help.stdout).toBe(helpText() + '\n')
-    for (const name of Object.keys(COMMANDS)) expect(help.stdout).toContain(`\n  ${name}`)
+    const all = run('help', '--all').stdout
+    expect(all).toBe(helpText({ all: true }) + '\n')
+    for (const [name, command] of Object.entries(COMMANDS)) {
+      const audience = command.audience ?? 'user'
+      if (audience === 'user') expect(help.stdout).toContain(`\n  ${name}`)
+      else expect(help.stdout).not.toContain(`\n  ${name} `)
+      if (audience !== 'hidden') expect(all).toContain(`\n  ${name}`)
+    }
+    expect(all).toContain('Run by the review skills for you:')
     expect(run('root').stdout).toBe(clone + '\n')
   })
 
+  it('has no old names for the merged commands', () => {
+    for (const old of ['runs', 'stats', 'usage', 'purge', 'setup', 'check-config', 'check-review', 'check-report', 'trace-check']) {
+      expect(run(old).status, old).toBe(2)
+      expect(run(old).stderr, old).toContain(`unknown command '${old}'`)
+    }
+    expect(run('report', '--html').status).toBe(2)
+    expect(run('help', 'bogus').status).toBe(2)
+    expect(run('cleanup', '--purge', '--all').stderr).toMatch(/--purge takes only --history and --dry-run, not --all/)
+    expect(run('status', '--json', '--open').stderr).toMatch(/choose one of --json, --csv or the page/)
+  })
+
   it('takes run ids where a command works on one run', () => {
-    for (const args of [['check-report', '7'], ['next', '7'], ['stage', 'begin', '7', 'plan'], ['revert-check', '7']]) {
+    for (const args of [['check', 'report', '7'], ['next', '7'], ['stage', 'begin', '7', 'plan'], ['revert-check', '7']]) {
       const result = run(...args)
       expect(result.status, args.join(' ')).toBe(2)
       expect(result.stderr, args.join(' ')).toMatch(/run id|<run>/)
@@ -176,7 +195,7 @@ describe('the analytics page', () => {
 
   it('writes one page to the data folder from an empty database, and prints its path when no opener works', () => {
     env.REVIEWKIT_OPENER = join(repo, 'no-such-opener')
-    const result = run('report', '--open')
+    const result = run('status', '--open')
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toBe(`Wrote ${dataFile()} (0 finished reviews)\n` +
       `Could not open a browser: ${env.REVIEWKIT_OPENER} could not run (ENOENT). Open the file yourself: ${dataFile()}\n`)
@@ -186,7 +205,7 @@ describe('the analytics page', () => {
     expect(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' })).not.toContain('.html')
 
     env.REVIEWKIT_OPENER = '' // none: headless
-    expect(run('report', '--open').stdout).toContain(`Could not open a browser: REVIEWKIT_OPENER is empty. Open the file yourself: ${dataFile()}`)
+    expect(run('status', '--open').stdout).toContain(`Could not open a browser: REVIEWKIT_OPENER is empty. Open the file yourself: ${dataFile()}`)
   })
 
   it('hands the page to the opener', () => {
@@ -194,34 +213,36 @@ describe('the analytics page', () => {
     writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$1" > "${join(repo, 'opened')}"\n`, { mode: 0o755 })
     env.REVIEWKIT_OPENER = opener
     const out = join(data, 'elsewhere', 'page.html')
-    const result = run('report', '--open', '--out', out)
+    const result = run('status', '--open', '--out', out)
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toBe(`Wrote ${out} (0 finished reviews)\n`)
     expect(readFileSync(join(repo, 'opened'), 'utf8')).toBe(out)
   })
 
   it('keeps run reports and the page apart, and never writes into the tracked tree', () => {
-    for (const args of [['report', '7-1', '--html'], ['report', '7-1', '--open'], ['report', '--html', '--show'], ['report', '--html', '--final'], ['report', '--html', '--pr', 'x'], ['report', '--html', '--since', 'soon']]) {
+    for (const args of [['status', '--html', '--pr', 'x'], ['status', '--html', '--since', 'soon'], ['status', '--html', '--csv', 'runs']]) {
       const result = run(...args)
       expect(result.status, args.join(' ')).toBe(2)
-      expect(result.stderr, args.join(' ')).toContain('usage: reviewkit report --html')
+      expect(result.stderr, args.join(' ')).toMatch(/usage: reviewkit status/)
     }
+    expect(run('status', '7', '--html').stderr).toContain('--html is about every finished review')
     expect(run('report').stderr).toContain('usage: reviewkit report <run>')
-    const tracked = run('report', '--html', '--out', join(repo, 'docs', 'page.html'))
+    expect(run('report', '7-1', '--html').status).toBe(2)
+    const tracked = run('status', '--html', '--out', join(repo, 'docs', 'page.html'))
     expect(tracked.status).toBe(2)
     expect(tracked.stderr).toContain('is inside this repository and git does not ignore it')
     expect(existsSync(join(repo, 'docs'))).toBe(false)
     writeFileSync(join(repo, '.gitignore'), 'reports/\n')
-    expect(run('report', '--html', '--out', join(repo, 'reports', 'page.html')).status).toBe(0)
+    expect(run('status', '--html', '--out', join(repo, 'reports', 'page.html')).status).toBe(0)
   })
 
   it('covers every repository with --all-repos, even outside a checkout', () => {
     const outside = mkdtempSync(join(tmpdir(), 'reviewkit-outside-'))
     try {
-      const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'report', '--html', '--all-repos'], { encoding: 'utf8', cwd: outside, env })
+      const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', '--html', '--all-repos'], { encoding: 'utf8', cwd: outside, env })
       expect(result.status, result.stderr).toBe(0)
       expect(result.stdout).toBe(`Wrote ${join(data, 'reports', 'analytics-all-repos.html')} (0 finished reviews)\n`)
-      const inside = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'report', '--html'], { encoding: 'utf8', cwd: outside, env })
+      const inside = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', '--html'], { encoding: 'utf8', cwd: outside, env })
       expect(inside.status).toBe(2)
       expect(inside.stderr).toContain('run it inside a repository, or pass --all-repos')
     } finally {
@@ -261,19 +282,19 @@ describe('saved review analytics', () => {
     const review = seed({ incremental: true })
     write(review.id, 'meta.json', JSON.stringify({ depth: { level: 'standard' }, diffBytes: 1 }))
     mockUsage(review, 'claude-test')
-    const first = json('usage', review.id, '--record')
+    const first = json('status', review.id, '--record', '--verbose')
     expect(first.rows).toEqual([{ agent: 'claude', stage: 'setup', model: 'claude-test', calls: 1,
       tokens: { input: 100, cacheWrite: 20, cacheRead: 500, output: 5 } }])
-    expect(json('usage', review.id, '--record').total).toEqual(first.total)
+    expect(json('status', review.id, '--record', '--verbose').total).toEqual(first.total)
     mockUsage(review, 'claude-test', 50)
-    expect(json('usage', review.id, '--record')).toMatchObject({
+    expect(json('status', review.id, '--record', '--verbose')).toMatchObject({
       total: first.total, collection: { fromRecord: true },
     })
     write(review.id, 'report.md', 'Trivial: fixture review.\n')
     step('cleanup', '--trim', review.id)
     expect(existsSync(join(repo, review.workspace, 'meta.json'))).toBe(false)
     rmSync(logPath())
-    expect(json('usage', review.id, '--record')).toMatchObject({
+    expect(json('status', review.id, '--record', '--verbose')).toMatchObject({
       rows: first.rows, total: first.total, collection: { available: true, fromRecord: true },
     })
     const { db } = openState()
@@ -282,14 +303,14 @@ describe('saved review analytics', () => {
 
   it('exposes missing usage and unknown model attribution', () => {
     const review = seed()
-    const missing = run('usage', review.id, '--record', '--json')
+    const missing = run('status', review.id, '--record', '--json', '--verbose')
     expect(missing.status).toBe(1)
     expect(JSON.parse(missing.stdout)).toEqual({ collection: {
       collectedAt: expect.any(String), available: false, fromRecord: false,
       gaps: ['No attributable host token records were found.'],
     } })
     mockUsage(review)
-    expect(json('usage', review.id, '--record').collection.gaps).toContain('Some calls have unknown models.')
+    expect(json('status', review.id, '--record', '--verbose').collection.gaps).toContain('Some calls have unknown models.')
   })
 
   it('compares completed runs with different heads and calculates a labelled estimate only when rates cover the model', () => {
@@ -300,7 +321,7 @@ describe('saved review analytics', () => {
       db.prepare("UPDATE runs SET state = 'finished' WHERE key IN (?, ?)").run(before.key, after.key)
     } finally { db.close() }
     mockUsage(after, 'claude-test')
-    expect(json('usage', after.id, '--record').total.calls).toBe(1)
+    expect(json('status', after.id, '--record', '--verbose').total.calls).toBe(1)
     const rates = join(repo, 'rates.json')
     writeFileSync(rates, JSON.stringify({ currency: 'USD', source: 'Example rates', asOf: '2026-11-13',
       models: { 'claude-test': { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } } }))
@@ -404,10 +425,13 @@ describe('saved review analytics', () => {
       db.prepare("UPDATE runs SET state = 'finished' WHERE key = ?").run(review.key)
     } finally { db.close() }
     mockUsage(review, 'claude-test')
-    const usage = json('usage', review.id, '--record')
+    const usage = json('status', review.id, '--record', '--verbose')
     expect(usage.estimate).toMatchObject({ schema: 1, level: 'standard', basis: 'total', skipped: ['nearby', 'execute', 'handoff'],
       cost: { currency: 'USD', source: 'Example rates', amount: null } })
-    const table = run('usage', review.id)
+    const table = run('status', review.id, '--verbose')
+    expect(table.stdout.startsWith(`run ${review.id}  `), table.stdout).toBe(true)
+    expect(run('status', review.id).stdout).not.toContain('Estimate at run start')
+    expect(run('status', review.id, '--verbose', '--line', '--json').status).toBe(2)
     expect(table.stdout).toMatch(/Estimate at run start \(whole-review model: no per-stage history\): input ~[\d.]+k estimated, 620 used \(0\.00\d+× the estimate\)/)
     expect(table.stdout).toContain('setup no history, 620 used; plan no history, 0 used')
     const compared = json('compare', review.id, review.id)
@@ -424,7 +448,7 @@ describe('saved review analytics', () => {
     const { db } = openState()
     try {
       db.prepare("INSERT INTO stages (run, stage, state, started_at) VALUES (?, 'finish', 'running', ?)").run(review.key, review.createdAt)
-      const closeout = json('usage', review.id, '--record').collection
+      const closeout = json('status', review.id, '--record', '--verbose').collection
       const retriedAt = new Date(Date.parse(closeout.collectedAt) + 1).toISOString()
       const finishedAt = new Date(Date.parse(closeout.collectedAt) + 2).toISOString()
       if (retry) {
@@ -674,7 +698,7 @@ ${commands}
       specVersion: '0.5', level: 'lite', mode: 'headless', phase: 'draft',
       coverage: { skipped: expect.arrayContaining([{ stage: 'plan', reason: 'Lite' }, { stage: 'execute', reason: 'headless review does not run PR code' }]) },
     })
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
   })
 
   it('launches Claude in print mode and keeps the validated draft available for human confirmation', () => {
@@ -700,7 +724,7 @@ ${commands}
     expect(JSON.parse(run('evidence', 'list', '7-1', '--stage', 'report', '--json').stdout).items
       .map((item: { evidenceId: string; stage: string; status: string }) => `${item.evidenceId} ${item.stage} ${item.status}`))
       .toEqual(['E1 explain valid', 'E2 audit open'])
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
     expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     expect(run('revert-check', '7-1').stderr).toContain('headless Phase A does not execute PR code')
     const multiStage = run('stage', 'begin', '7-1', 'handoff', 'finish')
@@ -774,11 +798,11 @@ ${commands}
     } finally { state.db.close() }
 
     step('cleanup', '8')
-    expect(run('runs').stdout).toContain(closed.id)
+    expect(run('status').stdout).toContain(closed.id)
     expect(run('cleanup', '8', '--history', '--dry-run').stdout).toContain('including finished reviews')
-    expect(run('runs').stdout).toContain(closed.id)
+    expect(run('status').stdout).toContain(closed.id)
     step('cleanup', '8', '--history')
-    expect(run('runs').stdout).not.toContain(closed.id)
+    expect(run('status').stdout).not.toContain(closed.id)
   })
 
   it('skips a reopened PR at the same head after cleanup, then reviews the next head', () => {
@@ -794,7 +818,7 @@ ${commands}
       present: [...codexAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'],
       shell: ['REVIEWKIT_HEADLESS_RUN'],
     })
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
     expect(JSON.parse(run('status', '7', '--json').stdout).runs).toHaveLength(1)
     writeFileSync(env.REVIEWKIT_TEST_CLOSED!, '')
     writeFileSync(env.REVIEWKIT_TEST_PR_LIST!, '[[]]')
@@ -880,7 +904,7 @@ ${commands}
     expect(result.stderr).toContain('review.json')
     delete env.REVIEWKIT_TEST_CORRUPT
     step(...watch)
-    step('check-review', '7-2')
+    step('check', 'review', '7-2')
     expect(reviewsLaunched()).toBe(2)
   })
 
@@ -908,7 +932,7 @@ ${commands}
     expect(status.runs).toHaveLength(1)
     expect(JSON.parse(readFileSync(resolve(repo, status.runs[0].workspace, 'review.json'), 'utf8')).subject.head)
       .toBe(currentHead)
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
   }, 12_000)
 
   it('holds the live claim through report validation and recovers after a hard stop', async () => {
@@ -939,7 +963,7 @@ ${commands}
     const status = () => JSON.parse(run('status', '7', '--json').stdout).runs
     expect(status()).toMatchObject([{ run: '7-1', state: 'interrupted', disposition: 'interrupted' }])
     step('review', '7', '--headless', '--host', 'codex', '--resume', '7-1')
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
     expect(status()).toMatchObject([{ run: '7-1', state: 'active', activity: 'draft', waitingFor: 'reviewer' }])
     expect(reviewsLaunched()).toBe(1)
   }, 12_000)
@@ -965,7 +989,7 @@ ${commands}
     step('review', '7', '--headless', '--host', 'codex', '--resume', '7-1')
     expect(status()).toMatchObject({ state: 'active', activity: 'draft' })
     expect(status()).not.toHaveProperty('disposition')
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
   }, 12_000)
 
   it('takes the lease after preparing a slow workspace', () => {
@@ -985,7 +1009,7 @@ require('node:module').syncBuiltinESMExports()
 `)
     env.NODE_OPTIONS = [env.NODE_OPTIONS, `--require=${clock}`].filter(Boolean).join(' ')
     step(...watch)
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
   })
 
   it('reports failure when the agent exits without a review and releases the head for retry', () => {
@@ -1214,7 +1238,7 @@ require('node:module').syncBuiltinESMExports()
     const before = hash(join(repo, first.workspace))
     const second = seed({ head: 'newer' })
     for (const f of ['report.md', 'source.diff']) write(second.id, f, `second ${f}`)
-    run('check-report', second.id)
+    run('check', 'report', second.id)
     expect(run('cleanup', '--trim', second.id).status).toBe(0)
     expect(readdirSync(join(repo, second.workspace))).toEqual(['report.md'])
     expect(hash(join(repo, first.workspace))).toBe(before)
@@ -1342,28 +1366,28 @@ require('node:module').syncBuiltinESMExports()
     expect(status.status, status.stderr).toBe(0)
     expect(JSON.parse(status.stdout)).toMatchObject({ tracked: true, findings: [{ findingId: saved.findingId, status: 'new', decision: null }] })
     step('finding', 'dismiss', first.id, saved.findingId, '--reason', 'Covered by the queue.')
-    const stats = run('stats')
+    const stats = run('status', '--verbose')
     expect(stats.status, stats.stderr).toBe(0)
     expect(stats.stdout).toContain(`${finding.rule}\t1\t0\t1\t0\t0`)
-    const exported = JSON.parse(run('stats', '--json').stdout)
+    const exported = JSON.parse(run('status', '--json').stdout)
     expect(statsProblems(exported)).toEqual([])
     expect(exported.findingOutcomes.byRule).toContainEqual({ rule: finding.rule, findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 })
     expect(exported.runs).toMatchObject([{ id: first.id, findings: { total: 1, items: [{ findingId: saved.findingId, decision: 'dismissed', reason: 'Covered by the queue.' }] } }])
-    const findingsCsv = run('stats', '--csv', 'findings')
+    const findingsCsv = run('status', '--csv', 'findings')
     expect(findingsCsv.status, findingsCsv.stderr).toBe(0)
     expect(findingsCsv.stdout.split('\n')[0]).toBe(CSV_COLUMNS.findings.join(','))
     expect(findingsCsv.stdout).toContain(`${saved.findingId},Should fix,M,${finding.rule},src/task.ts,12,12,return save(task),,,new,dismissed,Covered by the queue.`)
-    expect(run('stats', '--csv', 'runs').stdout.split('\n').filter(Boolean)).toHaveLength(2)
-    expect(run('stats', '--csv', 'stages').stdout.split('\n')[0]).toBe(CSV_COLUMNS.stages.join(','))
-    expect(run('stats', '--csv', 'nope').status).toBe(2)
-    expect(run('stats', '--json', '--csv', 'runs').status).toBe(2)
-    expect(run('stats', '--since', 'yesterday').status).toBe(2)
-    expect(JSON.parse(run('stats', '--json', '--pr', '8').stdout).runs).toEqual([])
-    expect(JSON.parse(run('stats', '--json', '--since', '2999-01-01').stdout).runs).toEqual([])
-    expect(JSON.parse(run('stats', '--json', '--all-repos').stdout)).toMatchObject({ filters: { allRepos: true }, runs: [{ id: first.id }] })
+    expect(run('status', '--csv', 'runs').stdout.split('\n').filter(Boolean)).toHaveLength(2)
+    expect(run('status', '--csv', 'stages').stdout.split('\n')[0]).toBe(CSV_COLUMNS.stages.join(','))
+    expect(run('status', '--csv', 'nope').status).toBe(2)
+    expect(run('status', '--json', '--csv', 'runs').status).toBe(2)
+    expect(run('status', '--since', 'yesterday').status).toBe(2)
+    expect(JSON.parse(run('status', '--json', '--pr', '8').stdout).runs).toEqual([])
+    expect(JSON.parse(run('status', '--json', '--since', '2999-01-01').stdout).runs).toEqual([])
+    expect(JSON.parse(run('status', '--json', '--all-repos').stdout)).toMatchObject({ filters: { allRepos: true }, runs: [{ id: first.id }] })
     const data = mkdtempSync(join(tmpdir(), 'reviewkit-data-'))
     env.REVIEWKIT_DATA_DIR = data
-    const page = run('report', '--html')
+    const page = run('status', '--html')
     expect(page.status, page.stderr).toBe(0)
     const html = readFileSync(defaultReportPath(repoKey(repo), env), 'utf8')
     rmSync(data, { recursive: true, force: true })
@@ -1377,7 +1401,7 @@ require('node:module').syncBuiltinESMExports()
     expect(shown.status, shown.stderr).toBe(0)
     expect(shown.stdout).toBe(final)
     expect(run('report', first.id, '--show').stdout).toBe(final)
-    expect(run('runs').stdout).toMatch(/7-1\s+7\s+[a-f0-9]+\s+standard\s+\S+\s+1/)
+    expect(run('status').stdout).toMatch(/7-1\s+7\s+[a-f0-9]+\s+standard\s+\S+\s+1/)
 
     const movedHead = taskCommit(20)
     const next = seed({ base: head, head: movedHead, incremental: true, previous: first.id })
@@ -1390,7 +1414,7 @@ require('node:module').syncBuiltinESMExports()
       summary: summary(sourceLink(movedHead, 20), 20), details: { [saved.findingId]: details },
     }))
     step('report', next.id)
-    step('check-review', next.id)
+    step('check', 'review', next.id)
     const markdown = readFileSync(join(repo, next.workspace, 'report.md'), 'utf8')
     expect(markdown).toContain(`**Evidence:** [src/task.ts:20](${sourceLink(movedHead, 20)})`)
     expect(markdown).not.toContain(head)
@@ -1467,7 +1491,7 @@ require('node:module').syncBuiltinESMExports()
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
     step('cleanup', '--trim', id, '--keep-review')
-    step('check-report', id, '--final')
+    step('check', 'report', id, '--final')
     step('stage', 'done', id, 'finish')
     expect(JSON.parse(run('status', id, '--json').stdout).runs[0].state).toBe('finished')
     expect(readFileSync(join(repo, workspace, 'report.md'), 'utf8')).toBe(markdown)
@@ -1495,10 +1519,10 @@ require('node:module').syncBuiltinESMExports()
     } finally {
       db.close()
     }
-    const preview = run('purge', '--dry-run')
+    const preview = run('cleanup', '--purge', '--dry-run')
     expect(preview.stdout).toContain('1 unfinished run')
     expect(preview.stdout).not.toContain('finished run,')
-    const purged = run('purge')
+    const purged = run('cleanup', '--purge')
     expect(purged.status).toBe(0)
     expect(purged.stdout).toMatch(/unfinished runs \(finished runs stay/)
     const after = openState()
@@ -1509,7 +1533,7 @@ require('node:module').syncBuiltinESMExports()
     } finally {
       after.db.close()
     }
-    expect(run('purge', '--history').stdout).toContain('1 finished run, with usage and findings')
+    expect(run('cleanup', '--purge', '--history').stdout).toContain('1 finished run, with usage and findings')
     const cleared = openState()
     try {
       expect(runsOf(cleared.db, cleared.repoId, 9)).toEqual([])
@@ -1547,7 +1571,7 @@ require('node:module').syncBuiltinESMExports()
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toBe(`would prune run ${excess.id}\nwould prune run ${ageOnly.id}\n`)
     expect(existsSync(join(repo, excess.workspace))).toBe(true)
-    expect(run('runs').stdout).toContain(ageOnly.id)
+    expect(run('status').stdout).toContain(ageOnly.id)
     step('cleanup', '--retention')
     const { db, repoId } = openState()
     try {
@@ -1580,7 +1604,7 @@ require('node:module').syncBuiltinESMExports()
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000)
     utimesSync(oldOrphan, twoHoursAgo, twoHoursAgo)
 
-    const purged = run('purge')
+    const purged = run('cleanup', '--purge')
     expect(purged.status, purged.stderr).toBe(0)
     expect(existsSync(mine)).toBe(false)
     expect(existsSync(oldOrphan)).toBe(false)
@@ -1608,7 +1632,7 @@ describe("the coordinator's trivial fast path", () => {
     step('report', r.id)
     expect(artifact(r.id, 'report.md')).toBe('Trivial: a typo. Nothing to review.\n')
     expect(JSON.parse(artifact(r.id, 'review.json')).verification).toEqual({ checked: 0, refuted: 0 })
-    step('check-report', r.id, '--trivial')
+    step('check', 'report', r.id, '--trivial')
     step('stage', 'done', r.id, 'report')
     step('stage', 'begin', r.id, 'finish')
     step('report', r.id, '--final')
@@ -1739,7 +1763,7 @@ describe('structured reports', () => {
     write('7-1', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13) }))
     expect(addFinding('7-1', { ...finding, category: 'Test improvement', startLine: 13, endLine: 13, rule: 'change:retries' }).status).toBe(0)
     step('report', '7-1')
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
       specVersion: '0.5', level: 'standard', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
@@ -1759,7 +1783,7 @@ describe('structured reports', () => {
     step('stage', 'begin', '7-1', 'finish')
     step('report', '7-1', '--final')
     step('cleanup', '--trim', '7-1', '--keep-review')
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
     step('stage', 'done', '7-1', 'finish')
 
     const nextHead = taskCommit(14)
@@ -1769,12 +1793,12 @@ describe('structured reports', () => {
     expect(artifact('7-2', 'signals.md')).not.toContain('### change:remove-plan')
     write('7-2', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(nextHead, 14), 14) }))
     step('report', '7-2')
-    step('check-review', '7-2')
+    step('check', 'review', '7-2')
     const next = JSON.parse(artifact('7-2', 'review.json'))
     expect(next).toMatchObject({ supersedes: '7-1', scope: first.scope, findings: [first.findings[0]] })
 
     // The baseline's workspace is gone, but the stored report still supports an incremental run.
-    step('purge')
+    step('cleanup', '--purge')
     const history = openState()
     try {
       history.db.prepare("UPDATE runs SET finished_at = '2020-01-01T00:00:00.000Z' WHERE id = '7-1'").run()
@@ -1923,7 +1947,7 @@ esac`)
     expect(offersFastPath('7-1')).toBe(true)
     write('7-1', 'report-prose.json', JSON.stringify({ trivial: 'Trivial: move two docs.' }))
     step('report', '7-1')
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
 
     view(head, description + '- `docs/guide/`')
     step('run', 'start', '7', '--standard', '--replace')
@@ -1933,7 +1957,7 @@ esac`)
       summary: `- Move two docs.\n\n## How it's built\n| Change | Where | Why |\n| --- | --- | --- |\n| Move | [docs/guide/new.md:1](${link}) | Reorganize the guide |\n`,
     }))
     step('report', '7-2')
-    step('check-review', '7-2')
+    step('check', 'review', '7-2')
     const review = JSON.parse(artifact('7-2', 'review.json'))
     expect(review.scope.outsidePaths).toEqual(['docs/moved.md', 'docs/outside.md'])
     expect(review.verdict.counts['Should fix']).toBe(1)
@@ -1952,7 +1976,7 @@ esac`)
     intent(id)
     write(id, 'report-prose.json', JSON.stringify({ trivial: 'Trivial: wording only.' }))
     step('report', id)
-    step('check-review', id)
+    step('check', 'review', id)
     expect(readFileSync(join(repo, workspace, 'report.md'), 'utf8')).toContain('Scope could not be checked')
     expect(JSON.parse(readFileSync(join(repo, workspace, 'review.json'), 'utf8'))).not.toHaveProperty('scope')
   })
@@ -1967,24 +1991,24 @@ esac`)
     const exportPath = join(repo, r.workspace, 'review.json')
 
     write(r.id, 'review.json', JSON.stringify({ ...review, specVersion: '0.2', scope: undefined }))
-    const missing = run('check-review', exportPath)
+    const missing = run('check', 'review', exportPath)
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain("required property 'scope'")
 
     write(r.id, 'review.json', JSON.stringify({ ...review, scope: { ...review.scope, outsidePaths: [] } }))
-    const inconsistent = run('check-review', exportPath)
+    const inconsistent = run('check', 'review', exportPath)
     expect(inconsistent.status).toBe(1)
     expect(inconsistent.stderr).toContain('scope finding does not agree with scope')
 
     write(r.id, 'review.json', JSON.stringify({ ...review, scope: { ...review.scope, expectedPaths: ['guide/'] } }))
-    step('check-review', exportPath)
+    step('check', 'review', exportPath)
     const { db, repoId } = openState()
     try {
       recordArtifacts(db, r, ['review.json'])
     } finally {
       db.close()
     }
-    const wrongRun = run('check-review', r.id)
+    const wrongRun = run('check', 'review', r.id)
     expect(wrongRun.status).toBe(1)
     expect(wrongRun.stderr).toContain('review.json scope differs from the recorded run')
   })
@@ -2014,7 +2038,7 @@ esac`)
       db.close()
     }
 
-    step('check-review', r.id)
+    step('check', 'review', r.id)
     expect(artifact(r.id, 'review.json')).toBe(legacy)
     const reopened = openState()
     try {
@@ -2051,15 +2075,15 @@ esac`)
     expect(review.verdict.counts['Should fix']).toBe(1)
     expect(read('report.md')).toContain('0 blockers · 1 should fix')
     expect(read('report.md')).toContain(`blob/${head}/src/task.ts#L12`)
-    expect(run('check-report', r.id).status).toBe(0)
-    expect(run('check-review', r.id).status).toBe(0)
+    expect(run('check', 'report', r.id).status).toBe(0)
+    expect(run('check', 'review', r.id).status).toBe(0)
     step('stage', 'begin', r.id, 'plan')
     write(r.id, 'plan.md')
     step('stage', 'done', r.id, 'plan')
     step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'test')
     step('stage', 'begin', r.id, 'report')
     write(r.id, 'report.md', read('report.md') + '\nAltered after render\n')
-    expect(run('check-review', r.id).stderr).toContain('report.md differs')
+    expect(run('check', 'review', r.id).stderr).toContain('report.md differs')
     expect(run('stage', 'done', r.id, 'report').status).toBe(1)
     step('report', r.id)
     step('stage', 'done', r.id, 'report')
@@ -2067,7 +2091,7 @@ esac`)
     expect(run('stage', 'done', r.id, 'finish').status).toBe(1)
     const updated = invoke(['finding', 'update', r.id, saved.findingId, '--json'], JSON.stringify({ ...finding, category: 'Test improvement' }))
     expect(updated.status, updated.stderr).toBe(0)
-    expect(run('check-review', r.id).stderr).toContain('findings changed')
+    expect(run('check', 'review', r.id).stderr).toContain('findings changed')
     step('report', r.id, '--final')
     write(r.id, 'report-prose.json', JSON.stringify({ ...prose, notes: 'Revised review notes.' }))
     step('report', r.id)
@@ -2083,15 +2107,15 @@ esac`)
     step('report', r.id, '--final')
     const rendered = read('review.json')
     write(r.id, 'review.json', JSON.stringify({ ...JSON.parse(rendered), provenance: { agent: 'edited' } }))
-    step('check-review', join(repo, r.workspace, 'review.json'))
-    for (const result of [run('check-review', r.id), run('stage', 'done', r.id, 'finish')]) {
+    step('check', 'review', join(repo, r.workspace, 'review.json'))
+    for (const result of [run('check', 'review', r.id), run('stage', 'done', r.id, 'finish')]) {
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('review.json differs from the rendered review')
     }
     step('report', r.id, '--final')
     step('cleanup', '--trim', r.id, '--keep-review')
     step('stage', 'done', r.id, 'finish')
-    step('check-review', r.id)
+    step('check', 'review', r.id)
     const final = JSON.parse(read('review.json'))
     expect(final.phase).toBe('final')
     expect(final.findings[0]).toMatchObject({ findingId: saved.findingId, category: 'Test improvement' })
@@ -2121,8 +2145,8 @@ esac`)
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
     step('cleanup', '--trim', id, '--keep-review')
-    step('check-report', id, '--final')
-    step('check-review', id)
+    step('check', 'report', id, '--final')
+    step('check', 'review', id)
     step('stage', 'done', id, 'finish')
     const markdown = readFileSync(join(repo, workspace, 'report.md'), 'utf8')
     if (trivial) expect(markdown).toBe(prose.trivial + '\n')
@@ -2264,7 +2288,7 @@ esac`)
     expect(JSON.parse(run('report', id, '--verification-input', '--host', 'codex').stdout)).toEqual({ model: null, candidates: [] })
     // A verifier finished after opt-out, before the first draft was published.
     step('report', id)
-    step('check-review', id)
+    step('check', 'review', id)
     const review = JSON.parse(artifact(id, 'review.json'))
     expect(review.verification).toEqual({ checked: 2, refuted: 1, model: 'gpt-6.1-sol' })
     expect(review.verdict.counts).toMatchObject({ Blocker: 1, 'Should fix': 1 })
@@ -2278,7 +2302,7 @@ esac`)
     expect(markdown.split('## Also noted\n')[1]).toContain('Verification marker 0')
     expect(markdown.split('## Also noted\n')[0]).not.toContain('Verification marker 0')
     write(id, 'bad-review.json', JSON.stringify({ ...review, verification: { checked: 1, refuted: 0 } }))
-    expect(run('check-review', join(repo, '.review/pr-7/runs/1/bad-review.json')).stderr)
+    expect(run('check', 'review', join(repo, '.review/pr-7/runs/1/bad-review.json')).stderr)
       .toContain('verification counts do not agree with findings')
 
     step('report', id, '--final')
@@ -2292,7 +2316,7 @@ esac`)
       expect(input.status, input.stderr).toBe(0)
       expect(JSON.parse(input.stdout).candidates.map((f: { findingId: string }) => f.findingId)).toEqual([saved[1].findingId])
       step('report', id, '--final')
-      step('check-review', id)
+      step('check', 'review', id)
       const final = JSON.parse(artifact(id, 'review.json'))
       expect(final.verification).toEqual({ checked: 1, refuted: 0, model: 'gpt-6.1-sol' })
       expect(final.verdict.counts['Should fix']).toBe(2)
@@ -2412,7 +2436,7 @@ esac`)
     expect(run('report', id).stderr).toContain('must differ from the source models')
     write(id, 'verification.json', JSON.stringify({ model, decisions }))
     step('report', id)
-    step('check-review', id)
+    step('check', 'review', id)
     const review = JSON.parse(artifact(id, 'review.json'))
     expect(review.verification).toEqual({ checked: 1, refuted: 1, model, excluded })
     expect(review.verdict).toMatchObject({ risk: 'M', counts: { Blocker: 0, 'Should fix': 5 } })
@@ -2428,17 +2452,17 @@ esac`)
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
     expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 1, refuted: 1, model, excluded })
-    step('check-review', id)
+    step('check', 'review', id)
   })
 
   it('uses legacy verdict rules for disputed findings in v0.1 and v0.2', () => {
     const example = join(clone, 'tests', 'fixtures', 'review-v0.2-disputed.json')
-    step('check-review', example)
+    step('check', 'review', example)
     const review = JSON.parse(readFileSync(example, 'utf8'))
     writeFileSync(join(repo, 'v0.1.json'), JSON.stringify({ ...review, specVersion: '0.1', scope: undefined }))
-    step('check-review', 'v0.1.json')
+    step('check', 'review', 'v0.1.json')
     writeFileSync(join(repo, 'v0.3.json'), JSON.stringify({ ...review, specVersion: '0.3', verification: { checked: 1, refuted: 1 } }))
-    expect(run('check-review', 'v0.3.json').stderr).toContain('verdict does not agree with findings')
+    expect(run('check', 'review', 'v0.3.json').stderr).toContain('verdict does not agree with findings')
   })
 
   it('reports model overlap when every configured verifier produced the claim', () => {
@@ -2460,7 +2484,7 @@ esac`)
     expect(review.verification).toEqual({ checked: 0, refuted: 0, model: null, excluded })
     expect(review.verdict.counts['Should fix']).toBe(1)
     write(id, 'understated.json', JSON.stringify({ ...review, verification: { ...review.verification, excluded: { ...excluded, modelOverlap: 0 } } }))
-    expect(run('check-review', join(repo, '.review/pr-7/runs/1/understated.json')).stderr)
+    expect(run('check', 'review', join(repo, '.review/pr-7/runs/1/understated.json')).stderr)
       .toContain('verification exclusions do not agree with findings')
   })
 
@@ -2501,7 +2525,7 @@ esac`)
     expect(overlap).toEqual({ model: null, candidates: [], excluded: { unknownAttribution: 0, modelOverlap: 1 } })
     write(id, 'verification.json', '{"model":null,"decisions":[]}')
     step('report', id)
-    step('check-review', id)
+    step('check', 'review', id)
     expect(JSON.parse(artifact(id, 'review.json')).verification).toEqual({ checked: 0, refuted: 0, model: null, excluded: { unknownAttribution: 0, modelOverlap: 1 } })
   })
 
@@ -2523,8 +2547,8 @@ esac`)
       model: 'gpt-6.1-sol', decisions: [{ findingId, fingerprint: candidates[0].fingerprint, outcome: 'disputed', reason: 'The caller retries.' }],
     }))
     step('report', id)
-    step('check-report', id)
-    step('check-review', id)
+    step('check', 'report', id)
+    step('check', 'review', id)
     const review = JSON.parse(artifact(id, 'review.json'))
     expect(review.verdict.counts['Should fix']).toBe(0)
     expect(review.findings[0]).toMatchObject({ findingId, removedBehaviour: [1] })
@@ -2534,7 +2558,7 @@ esac`)
     step('cleanup', '--trim', id, '--keep-review')
     expect(existsSync(join(repo, '.review/pr-7/runs/1/report-prose.json'))).toBe(false)
     expect(existsSync(join(repo, '.review/pr-7/runs/1/explain.md'))).toBe(true)
-    step('check-report', id, '--final')
+    step('check', 'report', id, '--final')
   })
 
   it('rejects removed-behaviour links that name no gap row', () => {
@@ -2571,7 +2595,7 @@ esac`)
     }))
     prose(['plan', 'audit'])
     step('report', id)
-    step('check-review', id)
+    step('check', 'review', id)
     const review = JSON.parse(artifact(id, 'review.json'))
     expect(review.findings.find((f: { findingId: string }) => f.findingId === gap.findingId).sourceStages).toEqual(['plan', 'audit'])
     expect(review.findings.find((f: { findingId: string }) => f.findingId === plain.findingId)).not.toHaveProperty('sourceStages')
@@ -2582,7 +2606,7 @@ esac`)
     writeFileSync(join(repo, 'bad-stage.json'), JSON.stringify({
       ...review, findings: review.findings.map((f: object) => ({ ...f, sourceStages: ['handoff'] })),
     }))
-    expect(run('check-review', 'bad-stage.json').status).not.toBe(0)
+    expect(run('check', 'review', 'bad-stage.json').status).not.toBe(0)
     expect(reviewSchema.$defs.finding.properties.sourceStages.items.enum).toEqual([...FINDING_STAGES])
   })
 
@@ -2598,7 +2622,7 @@ esac`)
     }))
     // The verifier was selected but never wrote verification.json.
     step('report', id)
-    step('check-review', id)
+    step('check', 'review', id)
     const notRun = 'no verifier result was recorded'
     expect(JSON.parse(artifact(id, 'review.json')).verification)
       .toEqual({ checked: 0, refuted: 0, notRun, excluded: { unknownAttribution: 1 } })
@@ -2609,7 +2633,7 @@ esac`)
 
     expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
     step('report', id)
-    step('check-review', id)
+    step('check', 'review', id)
     const off = JSON.parse(artifact(id, 'review.json')).verification
     expect(off).toMatchObject({ checked: 0, refuted: 0 })
     expect(off).not.toHaveProperty('excluded')
@@ -2631,7 +2655,7 @@ esac`)
       [{ ...claim, sourceModels: ['opus', 'inherit'] }, 'verification requires known source models'],
     ]) {
       writeFileSync(join(repo, 'invalid-review.json'), JSON.stringify({ ...report, findings: [candidate] }))
-      const result = run('check-review', 'invalid-review.json')
+      const result = run('check', 'review', 'invalid-review.json')
       expect(result.status).toBe(1)
       expect(result.stderr).toContain(message)
     }
@@ -2665,8 +2689,8 @@ esac`)
     }))
     step('report', id)
     step('report', id, '--final')
-    step('check-report', id, '--final')
-    step('check-review', id)
+    step('check', 'report', id, '--final')
+    step('check', 'review', id)
     const markdown = artifact(id, 'report.md')
     expect(markdown.split(link)).toHaveLength(3)
     expect(markdown.split('## Also noted\n')[1]).toContain(reason.replaceAll('_', '\\_'))
@@ -2676,7 +2700,7 @@ esac`)
 
   it('validates the public fixture without needing a run', () => {
     const example = join(clone, 'tests', 'fixtures', 'review.json')
-    expect(run('check-review', example).status).toBe(0)
+    expect(run('check', 'review', example).status).toBe(0)
     const review = JSON.parse(readFileSync(example, 'utf8'))
     const [first] = review.findings
     const fixtures = [
@@ -2692,7 +2716,7 @@ esac`)
     ] as const
     for (const [problem, patch] of fixtures) {
       writeFileSync(join(repo, 'invalid-review.json'), JSON.stringify({ ...review, ...patch }))
-      const result = run('check-review', 'invalid-review.json')
+      const result = run('check', 'review', 'invalid-review.json')
       expect(result.status).toBe(1)
       expect(result.stderr).toContain(problem)
     }
@@ -2832,8 +2856,8 @@ describe('evidence and budgets, through the bundle', () => {
     const report = artifact(r.id, 'report.md')
     expect(report).toContain('Incomplete: required work was not done (the migration rollback)')
     expect(report).toContain('Not checked: retry after a lost response (audit, limit); the migration rollback (audit, blocked)')
-    step('check-review', r.id)
-    step('check-report', r.id)
+    step('check', 'review', r.id)
+    step('check', 'report', r.id)
 
     // A retry does the blocked check: newer evidence resolves it, and the review is complete again.
     expect(run('evidence', 'resolve', r.id, 'E4', '--stage', 'audit', '--by', 'E2').stderr).toContain('recorded before E4')
@@ -2956,7 +2980,7 @@ describe('trace-check, through the bundle', () => {
   it('reports no violations for a review that kept the rules', () => {
     const review = seed()
     installLogs('pass')
-    const result = run('trace-check', review.id)
+    const result = run('check', 'trace', review.id)
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toContain('Subagent stages checked: explain, nearby.')
     expect(result.stdout).toContain('No violations.')
@@ -2965,7 +2989,7 @@ describe('trace-check, through the bundle', () => {
   it('reports a broken rule and exits 1', () => {
     const review = seed()
     installLogs('blind-plan')
-    const result = run('trace-check', review.id, '--json')
+    const result = run('check', 'trace', review.id, '--json')
     expect(result.status).toBe(1)
     expect(JSON.parse(result.stdout).violations).toEqual([
       expect.objectContaining({ rule: 'blind-plan', detail: 'read .review/pr-7/runs/1/tests.diff before plan.md was written' }),
@@ -2974,10 +2998,10 @@ describe('trace-check, through the bundle', () => {
 
   it('says when no logs belong to the run', () => {
     const review = seed()
-    const result = run('trace-check', review.id)
+    const result = run('check', 'trace', review.id)
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(`no session logs found for run ${review.id}`)
-    expect(run('trace-check').stderr).toBe('usage: reviewkit trace-check <run> [--json]\n')
+    expect(run('check', 'trace').stderr).toBe('usage: reviewkit check trace <run> [--json]\n')
   })
 })
 
@@ -3014,7 +3038,7 @@ describe('a Lite review, through the bundle', () => {
       details: { [findingId]: { ...details, sourceStages: ['report'] } },
     }))
     step('report', '7-1')
-    step('check-review', '7-1')
+    step('check', 'review', '7-1')
     const review = JSON.parse(artifact('7-1', 'review.json'))
     expect(review).toMatchObject({ specVersion: '0.5', level: 'lite', verification: { notRun: 'Lite' } })
     expect(review.coverage.skipped).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((stage) => ({ stage, reason: 'Lite' })))
@@ -3295,8 +3319,8 @@ describe('work and submit, through the bundle', () => {
   })
 
   it('lists work and submit in help and checks their arguments', () => {
-    expect(helpText()).toMatch(/work <run>.*claim a ready stage/)
-    expect(helpText()).toMatch(/submit <run> <stage>.*complete it, and claim the next/)
+    expect(helpText({ all: true })).toMatch(/work <run>.*claim a ready stage/)
+    expect(helpText({ all: true })).toMatch(/submit <run> <stage>.*complete it, and claim the next/)
     const r = seed()
     expect(run('work', r.id).stderr).toContain('--host is required')
     expect(run('work', r.id, '--host', 'claude', '--stage', 'bogus').stderr).toContain('not a stage: bogus')

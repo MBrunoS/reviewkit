@@ -15,6 +15,8 @@
  * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
  * session logs to split a review's tokens by stage.
  */
+import { main as statsMain } from './stats'
+import { main as usageMain } from './usage'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -236,10 +238,38 @@ function dispositionText({ disposition, dispositionAt, dispositionDetail, replac
     + (replacedBy ? ` · superseded by ${replacedBy}` : '')
 }
 
-/** A PR's runs, newest first. Stale: an active run that a newer run of the PR has overtaken. */
+/** Flags about every finished review, not one PR: `--verbose` and the exports, from stats.ts. */
+const ALL_REVIEWS_FLAGS = ['verbose', 'csv', 'html', 'open', 'out', 'since', 'pr', 'all-repos'] as const
+
+/**
+ * With a PR or run: its runs, newest first (stale: an active run that a newer
+ * run of the PR has overtaken). Without: the finished reviews, and with
+ * `--verbose` or an export flag, the numbers across them (stats.ts).
+ */
 export function status({ positionals, values }: Args): void {
+  const oneRun = (['line', 'record'] as const).find((flag) => values[flag] !== undefined)
+  if (!positionals.length) {
+    if (oneRun) usageError(`reviewkit status: --${oneRun} needs a PR or run`)
+    if (ALL_REVIEWS_FLAGS.some((flag) => values[flag] !== undefined) || values.json) return statsMain({ positionals, values })
+    return listRuns({ positionals, values })
+  }
+  const allReviews = ALL_REVIEWS_FLAGS.find((flag) => flag !== 'verbose' && values[flag] !== undefined)
+  if (allReviews) usageError(`reviewkit status: --${allReviews} is about every finished review; drop the PR, or narrow it with --pr <n>`)
+  // --verbose adds the tokens the review used (usage.ts). --json, --line and --record print only those.
+  if (values.verbose || oneRun) {
+    if (values.line && values.json) usageError('reviewkit status: choose --line or --json')
+    if (!values.json && !values.line) {
+      runsOfPr({ positionals, values })
+      console.log('')
+    }
+    return usageMain({ positionals, values })
+  }
+  runsOfPr({ positionals, values })
+}
+
+function runsOfPr({ positionals, values }: Args): void {
   const target = positionals[0]
-  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError('usage: reviewkit status <pr|run> [--json]')
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) usageError('usage: reviewkit status [<pr|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table> | --open] [--since <date>] [--pr <n>] [--all-repos]')
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   const pr = parseRunId(target)?.pr ?? Number(target)
@@ -290,7 +320,7 @@ export function status({ positionals, values }: Args): void {
 
 /** The repository's finished review history. */
 export function listRuns({ positionals }: Args): void {
-  if (positionals.length) usageError('usage: reviewkit runs')
+  if (positionals.length) usageError('usage: reviewkit status')
   const { db, repo } = openRepoDb(repoRoot())
   try {
     const runs = finishedRuns(db, repo)

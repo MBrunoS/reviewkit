@@ -150,7 +150,7 @@ export function main({ positionals, values }: Args): void {
   try {
     const load = (id: string): RunSnapshot => {
       const run = getRun(db, repo, id)
-      if (!run) throw new Error(`no run ${id} in this repository; reviewkit runs lists finished runs`)
+      if (!run) throw new Error(`no run ${id} in this repository; reviewkit status lists finished runs`)
       const stages = stagesOf(db, run.key)
       if (run.state !== 'finished' && (run.state !== 'active' || run.headlessLeaseUntil !== undefined ||
           !stages.some(({ stage, state }) => stage === 'report' && state === 'done'))) {
@@ -192,7 +192,7 @@ export function main({ positionals, values }: Args): void {
       lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`)
       if (missing.length) lines.push(`  Timing missing for ${missing.join(', ')}`)
       if (run.usage?.summary) lines.push(formatTable(run.usage.summary))
-      else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit usage ${run.id} --record.`)
+      else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit status ${run.id} --verbose --record.`)
       run.usage?.gaps.forEach((gap) => lines.push(`  ${gap}`))
       if (run.estimate && run.usage?.summary) estimateAgainstActual(run.estimate, run.usage.summary).forEach((line) => lines.push(`  ${line}`))
       else if (run.estimate) lines.push(`  Estimate at run start: ~${run.estimate.inputTokens.toLocaleString('en-US')} input tokens; actual usage unavailable.`)

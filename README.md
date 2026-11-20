@@ -34,7 +34,18 @@ Plugin skills are namespaced in Claude Code. `/reviewkit:review-pr` remains an a
 
 In Codex, add this repository as a marketplace (`codex plugin marketplace add MBrunoS/reviewkit`) and install ReviewKit from the desktop app's Plugins directory. Use `$review 123` in a repository. See [Getting started](docs/getting-started.md) for local marketplace setup and the manual installation.
 
-Use `review init`, `review settings`, `review cost 123`, and `review clean` through the same entry point. Both plugins wrap the bundled CLI and initialize shared personal settings. Manual installation also makes `reviewkit` available in your terminal.
+The same entry point does the rest:
+
+| In the agent | What it does |
+| --- | --- |
+| `/reviewkit:review 123` | Review PR 123. Add `--lite`, `--standard`, `--deep` or `--ultra` to pick the level, `--since-last` to review only new commits |
+| `/reviewkit:review 123 --finish` | Merge your hand-off results into the final report. Add `--post` to offer posting it as a PR comment |
+| `/reviewkit:review init` | Draft `.reviewkit/` notes and config for this repository, and offer a PR template |
+| `/reviewkit:review settings` | Show or change models and which optional stages run |
+| `/reviewkit:review cost 123` | Tokens the review used, per stage and model |
+| `/reviewkit:review clean` | Remove review workspaces |
+
+In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`. Manual installation also puts `reviewkit` in your terminal. `reviewkit help` lists its commands: `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more.
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 
@@ -52,7 +63,7 @@ Reviews work on any PR description. ReviewKit also ships an optional [PR templat
 | [The revert check](docs/revert-check.md) | How a test is proven to depend on the change |
 | [Budgets and evidence reuse](docs/budgets.md) | Investigation limits, the soft token budget, and how stages reuse what they found |
 | [The PR template](docs/pr-template.md) | An optional template that asks authors for what the diff can't show: intent, decisions, uncertainty, evidence |
-| [Configuration](docs/configuration.md) | Your settings, a project's `.reviewkit/` files, `review init`, `check-config` |
+| [Configuration](docs/configuration.md) | Your settings, a project's `.reviewkit/` files, `review init`, `check config` |
 | [Running the app](docs/running-the-app.md) | Execute and the hand-off: probing the PR running locally, and a prepared app for your manual checks |
 | [Architecture](docs/architecture.md) | The pieces, the workspace, the installer, isolation and cleanup |
 | [Development](docs/development.md) | Tests, changing a skill, reporting a miss, known gaps |

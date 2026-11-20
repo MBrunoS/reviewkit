@@ -1,8 +1,8 @@
 /**
  * Did a review follow its own rules? Read from the agents' session logs.
  *
- *   reviewkit trace-check 3355-2         # violations, if any; exit 1 when found
- *   reviewkit trace-check 3355-2 --json
+ *   reviewkit check trace 3355-2         # violations, if any; exit 1 when found
+ *   reviewkit check trace 3355-2 --json
  *
  * It reads the same Claude Code and Codex logs as `reviewkit usage`, and the
  * same part of them (`reviewSlices`), and turns them into ordered tool calls
@@ -667,12 +667,12 @@ export function checkTrace(trace: Trace, isTest = testPath(), { planRan = true }
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ positionals, values }: Args): void {
-  if (positionals.length !== 1) usageError('usage: reviewkit trace-check <run> [--json]')
+  if (positionals.length !== 1) usageError('usage: reviewkit check trace <run> [--json]')
   const { db, run, root } = openRun(positionals[0])
   let planRan: boolean
   try { planRan = stagesOf(db, run.key).find((row) => row.stage === 'plan')?.state !== 'skipped' } finally { db.close() }
   const trace = readTrace(readStreams(root, run), run.pr, root, run)
-  if (!trace) throw new Error(`no session logs found for run ${run.id}. trace-check reads the Claude Code and Codex logs \`reviewkit usage\` reads.`)
+  if (!trace) throw new Error(`no session logs found for run ${run.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`)
   const violations = checkTrace(trace, testPath(loadConfig(root)), { planRan })
   const workers = trace.logs.filter((l) => l.worker).length
   const subagents = subagentPlan(trace)

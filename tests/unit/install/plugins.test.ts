@@ -53,7 +53,7 @@ it('keeps plugin and manual commands independent through a plugin upgrade and re
       // Give each bundle an observable version when the real launcher runs it.
       const bundle = join(installed, 'dist/reviewkit.mjs')
       const marker = JSON.stringify(`${name} ${version}`)
-      writeFileSync(bundle, `if (process.argv[2] === 'settings') console.error(${marker})\n` + readFileSync(bundle, 'utf8'))
+      writeFileSync(bundle, `if (process.argv[2] === 'settings' && process.argv[3] !== 'init') console.error(${marker})\n` + readFileSync(bundle, 'utf8'))
       return installed
     }
     const claude = installBundle("Claude's plugin", '1.0.0')

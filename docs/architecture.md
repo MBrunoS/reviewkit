@@ -51,25 +51,27 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 | `reviewkit finding file\|dismiss <run> <id>… [--reason <text>]`, `finding status <run> [--json]` | `findings.ts`, `lifecycle.ts` | Records the reviewer's decision on findings, and shows each finding's status ([finding-lifecycle.md](finding-lifecycle.md)) |
 | `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
 | `reviewkit report <run> [--final\|--show]` | `report.ts` | Renders the Markdown and versioned JSON from the run's findings. `--show` reads the finished report from the database |
-| `reviewkit report --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <N>]` | `report.ts`, `analytics.ts`, `stats-export.ts` | Writes one self-contained HTML page of review analytics to the data folder, and with `--open` opens it ([analytics-page.md](analytics-page.md)) |
-| `reviewkit check-review <run\|file>` | `check-review.ts` | Validates the review spec and checks the rendered pair for a run |
-| `reviewkit check-report <run> [--final\|--trivial]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
+| `reviewkit status --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <N>]` | `stats.ts`, `analytics.ts`, `stats-export.ts` | Writes one self-contained HTML page of review analytics to the data folder, and with `--open` opens it ([analytics-page.md](analytics-page.md)) |
+| `reviewkit check review <run\|file>` | `check-review.ts` | Validates the review spec and checks the rendered pair for a run |
+| `reviewkit check report <run> [--final\|--trivial]` | `check-report.ts` | Validates `report.md` (`the-report.md`, "How the report is checked") |
 | `reviewkit settings` | `settings.ts` | Prints which optional stages run here |
-| `reviewkit check-config` | `check-config.ts` | Validates a project config |
-| `reviewkit usage <run\|N> [--line\|--json] [--record]` | `usage.ts` | Shows live or saved token counts. `--record` saves the breakdown and attribution gaps |
-| `reviewkit trace-check <run> [--json]` | `trace-check.ts` | Checks a run's session logs against the review's rules: blind plan, subagents, no polling, workers outside the lifecycle ([development.md](development.md), "Checking a review's logs") |
+| `reviewkit check config` | `check-config.ts` | Validates a project config |
+| `reviewkit status <run\|N> --verbose [--line\|--json] [--record]` | `stage.ts`, `usage.ts` | The run's stages, then live or saved token counts. `--json` and `--line` print only the counts. `--record` saves the breakdown and attribution gaps |
+| `reviewkit check trace <run> [--json]` | `trace-check.ts` | Checks a run's session logs against the review's rules: blind plan, subagents, no polling, workers outside the lifecycle ([development.md](development.md), "Checking a review's logs") |
 | `reviewkit compare <run> <run> [--rates <file>] [--json]` | `compare.ts` | Reads two completed reviews and their measurements from the database |
-| `reviewkit stats [--json\|--csv runs\|stages\|findings] [--since <date>] [--pr <N>] [--all-repos]` | `stats.ts`, `stats-export.ts`, `lifecycle.ts`, `stage-yield.ts` | Summarizes finished reviews, or exports them as versioned JSON or CSV ([stats-export.md](stats-export.md)). Includes filed, dismissed and resolved counts per rule and per model ([finding-lifecycle.md](finding-lifecycle.md)), and accepted findings per 1k input tokens by level and stage ([review-comparison.md](review-comparison.md)) |
+| `reviewkit status [--verbose\|--json\|--csv runs\|stages\|findings] [--since <date>] [--pr <N>] [--all-repos]` | `stats.ts`, `stats-export.ts`, `lifecycle.ts`, `stage-yield.ts` | Summarizes finished reviews, or exports them as versioned JSON or CSV ([stats-export.md](stats-export.md)). Includes filed, dismissed and resolved counts per rule and per model ([finding-lifecycle.md](finding-lifecycle.md)), and accepted findings per 1k input tokens by level and stage ([review-comparison.md](review-comparison.md)) |
 | `reviewkit evidence add <run> --json`, `evidence list <run> --stage <stage> [--environment <text>] [--json]`, `evidence resolve <run> <id> --stage <stage> --by <id> [--environment <text>]` | `evidence.ts` | Records what a running stage established, one item or a JSON array of them (revert-check passes from the check's own report), lists what a stage may reuse, revalidated and filtered by its reading restrictions, and closes unchecked work with newer, valid evidence (`budgets.md`) |
 | `reviewkit budget <run> [--json]`, `budget <run> --continue <tokens>\|--finish` | `budget.ts` | Shows a run's soft token budget, raises it, or stops optional work (`budgets.md`) |
 | `reviewkit cleanup [<N>…] [--all] [--dry-run]` | `cleanup.ts` | Removes PR workspaces, refs, local apps and unfinished runs |
 | `reviewkit cleanup <N> --history`, `cleanup --retention [--dry-run]` | `cleanup.ts` | Deletes finished reviews by PR or retention policy |
 | `reviewkit cleanup --trim <run> [--keep-review\|--keep-audit [--keep-execute]]` | `cleanup.ts` | Trims one run's folder |
-| `reviewkit runs` | `stage.ts` | Lists finished reviews kept for this repository |
-| `reviewkit purge [--history] [--dry-run]` | `purge.ts` | Removes what ReviewKit created for this repository: local apps, workspaces, refs and unfinished runs. Finished runs stay as history unless `--history` is given. Other repositories' records stay |
+| `reviewkit status [<N>\|<run>] [--json]` | `stage.ts` | With no argument, lists finished reviews kept for this repository; with one, that PR's runs and their stages |
+| `reviewkit cleanup --purge [--history] [--dry-run]` | `purge.ts` | Removes what ReviewKit created for this repository: local apps, workspaces, refs and unfinished runs. Finished runs stay as history unless `--history` is given. Other repositories' records stay |
 | `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
-| `reviewkit setup` | `settings.ts` | Creates personal settings if absent |
-| `reviewkit help [<command>]` | `cli.ts` | Lists the commands, or one command's options |
+| `reviewkit settings init` | `settings.ts` | Creates personal settings if absent |
+| `reviewkit help [--all] [<command>]` | `cli.ts` | Lists the commands you run yourself; `--all` adds those the review skills run. With a command, its options |
+
+`reviewkit help` lists only the commands a person runs. The rest are the review skills' lifecycle API, marked `audience: 'agent'` in `cli.ts` and listed by `reviewkit help --all`. Session-log parsing (`usage.ts`) recognizes both spellings of `check report`.
 
 Library modules, without a command:
 - `paths.ts` classifies a path into its kind.
@@ -91,7 +93,7 @@ The modules that decide things are pure (data in, data out), so they're unit-tes
 
 ## Review runs
 
-Each review of a PR is a **run**, recorded in a database rather than inferred from which files exist. Its id is `<N>-<seq>`, such as `42-3`: PR 42, its third run. The PR stays readable in the agents' logs, which `reviewkit usage` matches on.
+Each review of a PR is a **run**, recorded in a database rather than inferred from which files exist. Its id is `<N>-<seq>`, such as `42-3`: PR 42, its third run. The PR stays readable in the agents' logs, which `reviewkit status --verbose` matches on.
 
 - **A run is keyed by PR, base and head.** `run start` prepares inputs in a private directory and commits a run ID, then installs the workspace outside the database write transaction. An installer that stops leaves its ID reserved. Workspace setup holds a two-minute reservation for the comparison, or for the entire head during a headless launch. A process check can reclaim it earlier when both launchers share a PID namespace. PR-wide cleanup waits for live reservations because it removes the shared PR workspace and Git ref. A replacement takes effect after its workspace installs successfully.
 - **One active run per PR, base and head.** The check and insert share a write lock and a unique index. `--replace` selects that exact comparison tuple. For an unowned run, use it after confirming the previous worker has stopped. `--replace-run R` explicitly selects a run of the PR across comparison bases. An active managed run can be replaced by its own coordinator. A reviewer can use `reviewkit run cancel R` to abandon a specific run while retaining its workspace, findings, evidence and usage, then name it in `--replace-run R`. A competing active run at the new base and head blocks the replacement.
@@ -158,7 +160,7 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 | `tests.diff` | run start | audit only |
 | `signals.md`, `callers.md` | run start | plan, explain |
 | `plan.md` | plan | audit, nearby, report; the next `--since-last` run |
-| `explain.md` | explain | nearby, report, `check-report`; the next `--since-last` run |
+| `explain.md` | explain | nearby, report, `check report`; the next `--since-last` run |
 | `nearby.md`, `issues/*.md` | nearby | report; drafts are offered for filing |
 | `revert-check.md`, `.json` | revert check | audit |
 | `audit.md` | audit | execute, report |
@@ -182,7 +184,7 @@ At the end, `cleanup --trim <run> --keep-review` keeps copies of `report.md`, `r
 | Apply | `apply.ts` | Writes the plan, and records each file in the manifest |
 
 - **Links.** The manual installer links skills and the command into the clone. No agent files are installed. Old recorded model choices migrate into settings, and unmodified old agent files are removed by the existing manifest reconciliation.
-- **Personal settings.** SessionStart and the review skill invoke `reviewkit setup`. Manual installation calls the same settings implementation and can apply user-selected preferences or migrate legacy models.
+- **Personal settings.** SessionStart and the review skill invoke `reviewkit settings init`. Manual installation calls the same settings implementation and can apply user-selected preferences or migrate legacy models.
 - **The manifest.** `install.json` tracks the links owned by Manual installation. A re-run removes what you deselected. `--uninstall` removes its unmodified entries and empty folders it created. Shared settings survive both Manual installation and plugin uninstalls.
 - **Only our own files.** A file is replaced or removed only if it's still ours: a link into the clone, or a file whose content matches what we wrote. Anything else is reported and left alone.
 
@@ -212,17 +214,17 @@ Target folders and the variables that redirect them (used by the tests, and for 
 - Finished reviews stay in the per-user database by default. Set `retention.perPr` or `retention.days` to prune them on review start. Run `reviewkit cleanup --retention --dry-run` to preview the same policy, or omit `--dry-run` to apply it immediately. Automatic cleanup and retention require a complete list of open PRs from GitHub. Automatic workspace cleanup skips closed PRs with active runs.
 - Each PR folder records the state database its runs are in, in `.review/pr-<N>/.state-db`. With `REVIEWKIT_STATE_DB` pointing at another database, that database can't see those runs. So cleanup keeps the folder and its ref, and only `reviewkit cleanup <N>` removes them. `run start` refuses to add a run to such a folder. Folders from before the marker have none and are cleaned up as before.
 - Retention protects active runs, the newest finished run of each open PR, and finished runs another run references as its baseline.
-- `reviewkit runs` lists the finished reviews for the repository. Use `reviewkit report <run> --show` to render one directly from the database.
+- `reviewkit status` lists the finished reviews for the repository. Use `reviewkit report <run> --show` to render one directly from the database.
 
 To remove everything at once, in every worktree of the repository:
 
 ```bash
-reviewkit purge --dry-run   # list only
-reviewkit purge             # remove files, refs, worktrees and unfinished runs
-reviewkit purge --history   # also remove this repository's finished runs, with their usage and findings
+reviewkit cleanup --purge --dry-run   # list only
+reviewkit cleanup --purge             # remove files, refs, worktrees and unfinished runs
+reviewkit cleanup --purge --history   # also remove this repository's finished runs, with their usage and findings
 ```
 
-`purge` only touches the current repository's records; the database itself is shared and stays. A review running in another session breaks if you purge.
+`cleanup --purge` only touches the current repository's records; the database itself is shared and stays. A review running in another session breaks if you purge.
 
 
 ## Plugin dispatch contract
@@ -249,4 +251,4 @@ The coordinator drives a review with two calls per stage instead of about seven 
 - **`work R --host H [--stage S [--adopt]]`** first checks the run's disposition and ownership, with the same `assertCoordinator` rules as every lifecycle step (#77): another session's run is `blocked`, and a run waiting for the reviewer is `waiting`. It then runs the budget checkpoint, which reads host logs before taking any lock; `decision` means the reviewer must choose. A plain claim takes only **pending** stages other than finish. Finish waits for the reviewer, and a failed stage waits for its blocker, so both are listed in `held` with the reason and begin only when named with `--stage`. Among the claimable stages it prefers one that runs in a subagent, deciding the routing without building every spec, so workers start before inline work. An inline explain comes next, before plan, so its paraphrase is written before the session reads `intent.md` (#86). It builds the chosen stage's spec and evidence ledger before the write lock, because the ledger's validity checks run git. Under the lock it only begins the stage, and that begin checks ownership and readiness again. A concurrent claim that began the stage first sends this one on to the next. A ready stage whose spec can't be built or begun, such as one whose skill is missing, is listed under `unavailable` and the next is tried. The spec carries the ledger in `evidence.current`, with the same full records `evidence list --json` returns. The reply is one line of JSON: `run`, `began`, `attempt`, the `submit` command, the stages still `ready` and `running`, `held`, and the `spec`. When nothing is claimed, `status` is one of: `running` (wait; `held` may list failed stages to report); `held` (nothing runs and every ready stage must be named); `waiting`, `blocked`, `decision`, `done`, `preparing` (`run start` is still setting the run up), `finished`, `abandoned` or `interrupted`, with a `message`. A reply that claims nothing by design (`submit --no-claim`, or a repeated submission) says `available` when a plain `work` would claim a stage.
 - **`submit R S --attempt A`** checks ownership, the stage's state and the attempt first, so a stale worker learns it lost the stage before being asked for an output. It then checks the stage's output file and, for report and finish, the review checks that `stage done` applies, and completes the stage only while A is its current attempt. A failed check changes nothing: the stage stays running under A, and the diagnostic says to fix and submit again or `stage fail … --attempt A`. Unless `--no-claim` is given, it then claims the next stage as a plain `work` does, never finish or a failed stage, recording that this submission made the claim. In headless Phase A it claims nothing after the report. Once the stage is done, a failure in the follow-up claim is reported as `blocked`, never as a crash. Submitting a completed attempt again begins nothing new. It returns `repeated: true`, plus the claim the first submission made (`resent: true`, same attempt) while that stage still runs and the caller still owns the run, so a retry after a lost reply leaves no orphaned stage. A coordinator that has lost the run gets `blocked` and no spec or attempt. A submission that is refused because an earlier submission of the same attempt completed the stage meanwhile is answered as a repeat.
 - **Attempts.** `stage begin` and `work` record an attempt UUID on the stage, and `stage begin` prints it. A failed or interrupted stage keeps its old attempt until it is claimed again, so a stale worker, an earlier session or a recovered owner's predecessor can't complete or fail the new attempt. A stage can be running with no attempt the coordinator knows: one begun before schema 19, or one whose `work` reply was lost. Once its worker has stopped, `work R --stage S --adopt` lets the current coordinator take it over under a new attempt, and the old one can no longer settle it. Adoption runs the checks of beginning the stage: ownership and the headless lease, the finish guard, and the budget checkpoint. An attempt claimed with `work` or adopted is bound: `stage done` and `stage fail` on that stage must name it with `--attempt`, so a stale worker that never knew it can't settle the live claim. An attempt from `stage begin` isn't bound, so the manual lifecycle still works without one. Output hashes are taken before the done step and recorded inside it, so an output that can't be read refuses the step and leaves the stage running. `run resume --recover` interrupts running stages as before.
-- **Measurement.** `reviewkit usage` splits stages at the `"began"` field of a `work` or `submit` reply, and `trace-check` reads the subagent routing from the spec in that reply. The host's own context is outside the CLI: these calls remove mechanical round trips, not tokens the host already holds.
+- **Measurement.** `reviewkit status <run> --verbose` splits stages at the `"began"` field of a `work` or `submit` reply, and `check trace` reads the subagent routing from the spec in that reply. The host's own context is outside the CLI: these calls remove mechanical round trips, not tokens the host already holds.

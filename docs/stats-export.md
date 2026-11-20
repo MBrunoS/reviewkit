@@ -1,15 +1,16 @@
 # Export review stats
 
-> **Audience:** anyone who wants ReviewKit's measurements in a spreadsheet, a notebook or a team dashboard. It covers `reviewkit stats`, its filters, and the JSON and CSV formats, which are a public contract.
+> **Audience:** anyone who wants ReviewKit's measurements in a spreadsheet, a notebook or a team dashboard. It covers `reviewkit status --verbose`, its filters, and the JSON and CSV formats, which are a public contract.
 
-The state database is internal, and its schema changes between versions. Don't query it. `reviewkit stats` reads the finished reviews it holds and writes them in a versioned format that stays stable.
+The state database is internal, and its schema changes between versions. Don't query it. `reviewkit status` reads the finished reviews it holds: `--verbose` summarizes them, and `--json` and `--csv` write them in a versioned format that stays stable. With a PR number instead, `reviewkit status 42` shows that PR's runs and their stages.
 
 ```sh
-reviewkit stats                          # a short summary
-reviewkit stats --json > stats.json      # one versioned document
-reviewkit stats --csv runs > runs.csv    # one flat table: runs, stages or findings
-reviewkit stats --csv findings --since 2026-11-01 --pr 42
-reviewkit stats --json --all-repos
+reviewkit status --verbose               # a short summary
+reviewkit status --json > stats.json      # one versioned document
+reviewkit status --csv runs > runs.csv    # one flat table: runs, stages or findings
+reviewkit status --csv findings --since 2026-11-01 --pr 42
+reviewkit status --json --all-repos
+reviewkit status --open                   # the analytics page (analytics-page.md)
 ```
 
 ## Filters
@@ -24,7 +25,7 @@ Only finished runs count. Filters apply to the finding outcome counts too: with 
 
 ## The summary
 
-`reviewkit stats` prints:
+`reviewkit status --verbose` prints:
 - the number of reviews by level, full and incremental;
 - the median tokens per review for each level, over runs with recorded usage;
 - the stages and models that used the most tokens;
@@ -68,7 +69,7 @@ Each run has:
 | `resolvedFindings` | The findings this run resolved: `findingId`, `track` and `rule`. Null when the run predates finding statuses. Added after version 1 shipped, so older documents may lack it |
 | `withdrawnFindings` | Findings the run raised that its final review left out: the reviewer filed or dismissed them at finish, then removed them from the report. Each has `findingId`, `track`, `rule`, `status`, `decision`, `reason`, `models` and `stages` (always empty: the stages went with the replaced review). `outcomes` and the stage yield count them, under `unattributed`. Null when the run predates finding statuses. Added after version 1 shipped (#86) |
 
-`stats` reads what is stored and does not read host logs. Run `reviewkit usage <run> --record` while the logs exist to save a run's usage.
+`status` reads what is stored and does not read host logs. Run `reviewkit status <run> --verbose --record` while the logs exist to save a run's usage.
 
 ## The CSV tables
 

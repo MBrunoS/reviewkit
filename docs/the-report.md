@@ -4,7 +4,7 @@
 
 **`report.md`** is the Markdown view of a review. While the review runs, a copy lives in `.review/pr-<N>/runs/<seq>/`. The agent prints it in full as its last message.
 
-Use `reviewkit runs` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
+Use `reviewkit status` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
 
 ## The header
 
@@ -73,7 +73,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | `header` | Optional intent, plan, tests and execution summary, plus the pending hand-off line when applicable |
 | `notes` | Optional Markdown sections for Verified, Checked by hand, Check manually and On device |
 | `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), `sourceModels` for the models that raised the claim, `raisedAs: "Blocker"` on a Should fix demoted for want of proof (a Standard review verifies only these), `sourceStages` for the stages whose output raised the finding (`plan`, `audit`, `explain`, `nearby`, `execute` or `report`; a test gap is `plan` and `audit`), and `removedBehaviour`: the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap (Fewer situations or Dropped, not explained) the finding covers |
-| `usage` | Optional last line from `reviewkit usage --line` |
+| `usage` | Optional last line from `reviewkit status <run> --verbose --line` |
 | `confirmedBy`, `models`, `provenance` | Optional structured attribution for the export |
 | `humanResults` | The reviewer's observations as text. Finishing a headless draft requires this field and `confirmedBy`. The coordinator uses the observations when updating the findings and report prose. |
 | `trivial` | For the trivial fast path, the single `Trivial: …` line instead of the regular report prose |
@@ -84,7 +84,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 
 ## How the report is checked
 
-The renderer applies the same checks as `reviewkit check-report <run>`. Fix the prose or findings and rerender if a check fails. The check fails when:
+The renderer applies the same checks as `reviewkit check report <run>`. Fix the prose or findings and rerender if a check fails. The check fails when:
 - the verdict line, "What this PR does" or "How it's built" is missing, or template placeholders are left;
 - a code location isn't a GitHub link pinned to a commit, with the matching `path:line` as its label;
 - a Blocker or Should fix is missing one of its four fields;
@@ -111,7 +111,7 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 
 ## What a review costs
 
-`reviewkit usage <run>` shows what a review run used, per stage, host and model. `reviewkit usage <N>` takes the PR's newest run.
+`reviewkit status <run> --verbose` shows the run's stages, then what it used, per stage, host and model. `reviewkit status <N> --verbose` takes the PR's newest run.
 
 ```
 stage    agent   model             calls  input  uncached  cache write  cache read  output
@@ -122,7 +122,7 @@ explain  claude  claude-sonnet-5-5     3   115k       10k          5k        100
 ```
 
 - **Read from the agent's own logs.** ReviewKit reads Claude Code and Codex session logs. The interactive closeout uses `usage --record` to save the breakdown for the footer. A comparison collects on demand when a usable record is missing. Saved records survive missing or partial live logs.
-- **What counts.** Everything from the prompt that started the latest `reviewkit run start <N>` (`reviewkit context <N>` in logs from before review runs): the main session, its subagents, and a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt. Another chat that only mentions the PR, such as one running `reviewkit usage <N>`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup --trim <run>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
+- **What counts.** Everything from the prompt that started the latest `reviewkit run start <N>` (`reviewkit context <N>` in logs from before review runs): the main session, its subagents, and a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt. Another chat that only mentions the PR, such as one running `reviewkit status <N> --verbose`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup --trim <run>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
 - **Input** is everything the model read, including uncached input, cache writes and cache reads.
 - **Server tools count too.** A Claude server tool's own model call inside a reply, such as the advisor's, is a row of its own (`claude advisor`, with the advisor's model) under the reply's stage. Headless Claude runs turn the advisor off (`CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`), since the user's `advisorModel` setting would otherwise come along with their settings.
 - **Stages are approximate.** A call counts toward the stage whose instructions the agent last opened. Work before the first stage, such as fetching the PR, is `setup`.

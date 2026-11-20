@@ -1,23 +1,23 @@
 # The analytics page
 
-> **Audience:** anyone who wants to see trends across many reviews: what reviews cost against the size of the diff, which stages and models use the tokens, which rules fire and get dismissed, which stages fail or are skipped, and what each stage finds per token. It covers `reviewkit report --html` and what each view counts.
+> **Audience:** anyone who wants to see trends across many reviews: what reviews cost against the size of the diff, which stages and models use the tokens, which rules fire and get dismissed, which stages fail or are skipped, and what each stage finds per token. It covers `reviewkit status --html` and what each view counts.
 
 ```sh
-reviewkit report --open                    # write the page for this repository and open it
-reviewkit report --html                    # write it, print the path
-reviewkit report --html --out review.html  # write it somewhere else
-reviewkit report --open --all-repos        # every repository in the per-user database
-reviewkit report --open --since 2026-11-01 --pr 42
+reviewkit status --open                    # write the page for this repository and open it
+reviewkit status --html                    # write it, print the path
+reviewkit status --html --out review.html  # write it somewhere else
+reviewkit status --open --all-repos        # every repository in the per-user database
+reviewkit status --open --since 2026-11-01 --pr 42
 ```
 
 The page is one HTML file, like `playwright show-report`. There's no server, and nothing loads from the network: no CDN, fonts or images. The data is embedded as JSON and drawn by inline JavaScript and SVG. A `Content-Security-Policy` in the page also blocks every request. You can archive the file or attach it to an issue.
 
 ## The command
 
-`reviewkit report` already renders a run's `report.md` from `reviewkit report <run>`. The analytics page uses the same command with flags and no run:
-- Any of `--html`, `--open`, `--out`, `--all-repos`, `--since` or `--pr` selects the page. `--open` and `--out` imply `--html`.
-- The page takes no run ID, and none of the run flags (`--show`, `--final`, `--verification-input`, `--host`). A mix is a usage error, so `reviewkit report 42-1 --open` never guesses which one you meant.
-- Without those flags, `reviewkit report <run>` works as before.
+The page is part of `reviewkit status`, beside its `--verbose` summary and its JSON and CSV export:
+- `--html`, `--open` or `--out` selects the page. `--open` and `--out` imply `--html`. `--all-repos`, `--since` and `--pr` filter it as they filter the summary.
+- The page can't be combined with `--json` or `--csv`: that's a usage error.
+- The page takes no run or PR number as an argument; use `--pr` to narrow it.
 
 | Flag | Does |
 | --- | --- |
@@ -25,7 +25,7 @@ The page is one HTML file, like `playwright show-report`. There's no server, and
 | `--open` | Also opens it with the platform opener: `open` on macOS, `start` on Windows, `xdg-open` elsewhere. On a machine without a display (`DISPLAY` and `WAYLAND_DISPLAY` unset), or when the opener is missing or fails, it prints the path to open yourself. Either way the command succeeds |
 | `--out <file>` | Writes there instead of the default |
 | `--all-repos` | Every repository in the database, not only the current one. Works outside a checkout |
-| `--since <date>`, `--pr <N>` | Narrow the runs, as for `reviewkit stats` ([stats-export.md](stats-export.md)) |
+| `--since <date>`, `--pr <N>` | Narrow the runs, as for `reviewkit status --verbose` ([stats-export.md](stats-export.md)) |
 
 **Where the file goes.** By default, the per-user data folder: `<data folder>/reports/analytics-<repository>.html`, or `analytics-all-repos.html`. The data folder is `$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`. A new page replaces the last one for the same scope.
 
@@ -35,7 +35,7 @@ The page is one HTML file, like `playwright show-report`. There's no server, and
 
 ## Where the data comes from
 
-The page embeds the versioned document that `reviewkit stats --json` prints ([stats-export.md](stats-export.md)), with the same filters. It reads only what is stored, and it doesn't read host logs. Run `reviewkit usage <run> --record` while the logs exist to save a run's usage.
+The page embeds the versioned document that `reviewkit status --json` prints ([stats-export.md](stats-export.md)), with the same filters. It reads only what is stored, and it doesn't read host logs. Run `reviewkit status <run> --verbose --record` while the logs exist to save a run's usage.
 
 **A missing measurement is never drawn as zero.** A run without a usage record gets a "no usage record" label where its bar would be. A run that predates stored settings has an unknown diff size. A rule with only unknown findings has no dismissal rate, not 0%. Each view lists what's missing under **Missing measurements**.
 
