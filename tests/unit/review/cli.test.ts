@@ -3119,6 +3119,105 @@ describe('commit and range targets, through the bundle (#57)', () => {
   })
 })
 
+describe('uncommitted work, through the bundle (#58)', () => {
+  const json = (result: ReturnType<typeof run>) => {
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout)
+  }
+  const keyIn = (stdout: string) => /run (uncommitted-[a-f0-9]{12})-1, workspace/.exec(stdout)![1]
+  const ws = (key: string) => join(repo, '.review', key, 'runs', '1')
+  const edit = (line: number) => writeFileSync(join(repo, finding.path), '\n'.repeat(line - 1) + '  return  save(task)\n')
+  beforeEach(() => {
+    taskCommit(10)
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+    // The fixture keeps its database and temp files in the repository: they aren't the work under review.
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'state.db*\ntmp/\nconfig/\nclaude/\ncodex/\n')
+  })
+
+  it('reviews a pinned snapshot at Lite without --intent, leaves the checkout alone, and is cleaned up by a plain cleanup', () => {
+    const head = git('rev-parse', 'HEAD')
+    edit(12)
+    writeFileSync(join(repo, 'src', 'new.ts'), 'export const fresh = 1\n')
+    const status = git('status', '--porcelain')
+    const started = run('run', 'start', '--uncommitted', '--host', 'claude')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('Review level: lite (uncommitted work without --intent: Lite only)')
+    const key = keyIn(started.stdout)
+    const snapshot = git('rev-parse', `refs/review/${key}`)
+    expect(snapshot.startsWith(key.slice('uncommitted-'.length))).toBe(true)
+    expect(git('rev-parse', `${snapshot}^`)).toBe(head)
+    expect(git('show', `${snapshot}:src/new.ts`)).toBe('export const fresh = 1')
+    expect(git('status', '--porcelain')).toBe(status)
+    expect(git('diff', '--cached')).toBe('')
+    expect(JSON.parse(readFileSync(join(ws(key), 'meta.json'), 'utf8'))).toMatchObject({ target: key, base: head, head: snapshot })
+    const intent = readFileSync(join(ws(key), 'intent.md'), 'utf8')
+    expect(intent.split('\n').slice(0, 2)).toEqual([`# Uncommitted changes on ${head.slice(0, 12)}: no stated intent`, `https://github.com/example/tasks/commit/${head}`])
+    expect(intent).toContain('**Intent was not given:**')
+
+    // Editing during the review changes nothing it reads.
+    const diff = readFileSync(join(ws(key), 'source.diff'), 'utf8')
+    edit(14)
+    expect(readFileSync(join(ws(key), 'source.diff'), 'utf8')).toBe(diff)
+    expect(git('rev-parse', `refs/review/${key}`)).toBe(snapshot)
+
+    const id = `${key}-1`
+    const claim = json(run('work', id, '--host', 'claude'))
+    expect(claim).toMatchObject({ began: 'report', spec: { target: key, base: head, head: snapshot } })
+    const { findingId } = json(addFinding(id))
+    writeFileSync(join(ws(key), 'report-prose.json'), JSON.stringify({ summary: summary(sourceLink(snapshot, 12), 12), details: { [findingId]: details } }))
+    step('report', id)
+    step('check', 'review', id)
+    expect(JSON.parse(readFileSync(join(ws(key), 'review.json'), 'utf8')).subject).toEqual({ repository: 'example/tasks', kind: 'uncommitted', base: head, head: snapshot })
+    expect(readFileSync(join(ws(key), 'report.md'), 'utf8')).toMatch(new RegExp(`^# Review: uncommitted changes on ${head.slice(0, 12)}, no stated intent`))
+    const revert = run('revert-check', id)
+    expect(revert.status).toBe(1)
+    expect(revert.stderr).toContain('off for uncommitted work')
+
+    // A plain cleanup keeps a snapshot an active run uses, and removes it once the run stops.
+    step('cleanup')
+    expect(existsSync(ws(key))).toBe(true)
+    step('run', 'cancel', id)
+    const cleaned = run('cleanup')
+    expect(cleaned.status, cleaned.stderr).toBe(0)
+    expect(cleaned.stdout).toContain(`removed ${key}`)
+    expect(existsSync(join(repo, '.review', key))).toBe(false)
+    expect(git('for-each-ref', 'refs/review/')).toBe('')
+  })
+
+  it('needs --intent above Lite, carries it as untrusted text, and reviews only the index with --staged', () => {
+    edit(12)
+    git('add', 'src')
+    writeFileSync(join(repo, 'src', 'unstaged.ts'), 'export const later = 1\n')
+    const refused = run('run', 'start', '--uncommitted', '--standard')
+    expect(refused.status).toBe(2)
+    expect(refused.stderr).toContain('--standard on uncommitted work needs --intent "<one line>"')
+    expect(run('run', 'start', '--uncommitted', '--intent', 'two\nlines').status).toBe(2)
+    expect(run('run', 'start', '--commit', 'HEAD', '--intent', 'x').status).toBe(2)
+    expect(run('run', 'start', '--staged').status).toBe(2)
+
+    const started = run('run', 'start', '--uncommitted', '--staged', '--standard', '--intent', 'Save tasks once')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('Review level: standard')
+    const key = keyIn(started.stdout)
+    const intent = readFileSync(join(ws(key), 'intent.md'), 'utf8')
+    expect(intent).toMatch(/^# Uncommitted changes on [a-f0-9]{12}: <untrusted_stated_intent_[a-f0-9-]{36}>Save tasks once<\/untrusted_stated_intent_/)
+    expect(intent).toContain('**Staged changes**')
+    expect(readFileSync(join(ws(key), 'files.md'), 'utf8')).not.toContain('unstaged.ts')
+    // The same changes make the same snapshot, so a second start finds the run.
+    expect(run('run', 'start', '--uncommitted', '--staged', '--standard', '--intent', 'Save tasks once').stderr).toContain(`run ${key}-1 is already reviewing this head`)
+  })
+
+  it('refuses when there is nothing to review', () => {
+    const none = run('run', 'start', '--uncommitted')
+    expect(none.status).toBe(1)
+    expect(none.stderr).toContain('there are no uncommitted changes')
+    writeFileSync(join(repo, 'src', 'unstaged.ts'), 'x\n')
+    const unstaged = run('run', 'start', '--uncommitted', '--staged')
+    expect(unstaged.status).toBe(1)
+    expect(unstaged.stderr).toContain('nothing is staged')
+  })
+})
+
 describe('a Lite review, through the bundle', () => {
   const json = (result: ReturnType<typeof run>) => {
     expect(result.status, result.stderr).toBe(0)

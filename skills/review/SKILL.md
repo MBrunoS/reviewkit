@@ -1,8 +1,8 @@
 ---
 name: review
-description: Review a GitHub PR, a commit or a commit range, initialize project notes, inspect or change ReviewKit settings, show review cost, or clean review workspaces.
+description: Review a GitHub PR, a commit, a commit range or uncommitted work, initialize project notes, inspect or change ReviewKit settings, show review cost, or clean review workspaces.
 disable-model-invocation: true
-argument-hint: <pr-number> | --commit <rev> | --range <base>..<head> [--finish] [--lite|--standard|--deep|--ultra] [--since-last] [--exclude <glob>]… [--post] | init | settings | cost <pr> | cancel <run> | clean
+argument-hint: <pr-number> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>] [--finish] [--lite|--standard|--deep|--ultra] [--since-last] [--exclude <glob>]… [--post] | init | settings | cost <pr> | cancel <run> | clean
 ---
 
 # ReviewKit: $ARGUMENTS
@@ -27,7 +27,7 @@ Determine the host (`claude` or `codex`). Generate a UUID with `node -p 'require
 
 Start with `reviewkit run start N --host <host>`, adding the requested level flag (`--lite`, `--standard`, `--deep` or `--ultra`; `--quick` is a deprecated alias for `--lite`), `--since-last` and each quoted `--exclude <glob>`. Show the printed level, reason, Ultra note, explanation routing and token estimate verbatim. Never ask whether to switch to Ultra: the note only says it exists. If confirmation is required, the run is already waiting. On acceptance, run `reviewkit run resume R` before any stage. If they choose Lite, use `--lite --replace-run R` with the same session, preserving the host, `--since-last` and exclusions. If they explicitly cancel, run `reviewkit run cancel R`. On a lock refusal, show the selected run id and use the resume instructions for an authorized continuation. To replace a different session's run, the reviewer must explicitly cancel that run first and select it by id with `--replace-run R`. If no new commits exist, show the report the CLI names and stop.
 
-For a commit or range, pass `--commit <rev>` or `--range <base>..<head>` in place of N. Below, N then means the target key the CLI prints (`commit-<sha12>`, `range-<sha12>-<sha12>`): `status`, `cost` and `clean` take it. `--since-last` and `--post` need a PR: refuse them for these targets and say why. Intent comes from commit messages only, and the report says so.
+For a commit or range, pass `--commit <rev>` or `--range <base>..<head>` in place of N. For uncommitted work, pass `--uncommitted` (`--staged` for staged changes only) and the reviewer's one-line `--intent "…"` when given: without it only Lite runs, so ask for one if they want a higher level. Never start the revert check for uncommitted work. Below, N then means the target key the CLI prints (`commit-<sha12>`, `range-<sha12>-<sha12>`, `uncommitted-<sha12>`): `status`, `cost` and `clean` take it. `--since-last` and `--post` need a PR: refuse them for these targets and say why. Intent comes from commit messages, or for uncommitted work from `--intent` alone, and the report says so.
 
 For `--finish`, an explicit resume, or a successful `--join`, use `reviewkit status N --json` to identify the selected active run. Report stale runs and require the reviewer to select one explicitly before continuing an older head. Keep the run id R and workspace from the CLI, plus the requested `--post` flag.
 

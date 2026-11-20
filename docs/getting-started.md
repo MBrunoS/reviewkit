@@ -85,9 +85,41 @@ To review work before it has a PR, name a commit or a range instead of a PR numb
 Every level works. The differences from a PR review:
 
 - **Intent** comes from the commit messages only, and the report says so. There is no description, linked issue, expected-paths list or device checklist.
-- **Folders and runs** are named by target: `.review/commit-<sha12>/`, `.review/range-<base12>-<head12>/`, with run IDs such as `commit-0123456789ab-1`. `reviewkit status`, `cleanup` and `--verbose` take that key.
+- **Folders and runs** are named by target: `.review/commit-<sha12>/`, `.review/range-<base12>-<head12>/` (and `.review/uncommitted-<sha12>/` below), with run IDs such as `commit-0123456789ab-1`. `reviewkit status`, `cleanup` and `--verbose` take that key.
 - **Not available:** `--since-last`, `--post`, headless reviews and `watch`, which all need a PR. Cleanup never removes these folders on its own: use `reviewkit cleanup <key>`, `--all` or retention.
 - **Report links** point at the commits on the `origin` repository, so they open once the commits are pushed. A root commit, or a repository with no GitHub `origin`, can't be reviewed this way.
+
+### Review uncommitted work
+
+To review before committing, review the working tree:
+
+| Claude Code | Codex | What it reviews |
+| --- | --- | --- |
+| `/reviewkit:review --uncommitted` | `$review --uncommitted` | Staged and unstaged changes, and new files `git add -A` would take, against `HEAD` |
+| `/reviewkit:review --uncommitted --staged` | `$review --uncommitted --staged` | Only what is staged |
+| `/reviewkit:review --uncommitted --standard --intent "Retry saves once"` | `$review --uncommitted --standard --intent "Retry saves once"` | The same at a higher level, with a one-line stated intent |
+
+- **What gets reviewed is pinned.** `run start` copies the changes into a snapshot commit on top of `HEAD`, pinned at `refs/review/uncommitted-<sha12>`. Your checkout, index and branches aren't touched, and edits made during the review don't change it. The same changes always make the same snapshot.
+- **Intent** is the `--intent` line alone. Without it only Lite runs, and the report says intent wasn't given; asking for a higher level without `--intent` is refused.
+- **No revert check**: the change has no commit of its own to revert.
+- **Cleanup:** a plain `reviewkit cleanup` removes snapshots that no active run uses, with their refs.
+
+A pre-push hook can run an advisory Lite review of what the push sends, then of anything still uncommitted. It never blocks the push. Save it as `.git/hooks/pre-push` and make it executable; with Codex, use `codex exec '$review …'` instead of `claude -p`:
+
+```sh
+#!/bin/sh
+# Advisory: review what this push sends, then any uncommitted work. Never blocks the push.
+upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || exit 0
+if [ -n "$(git rev-list "$upstream..HEAD")" ]; then
+  claude -p "/reviewkit:review --range $upstream..HEAD --lite" || true
+fi
+if [ -n "$(git status --porcelain)" ]; then
+  claude -p "/reviewkit:review --uncommitted" || true
+fi
+exit 0
+```
+
+The hook needs the commits' branch to have an upstream. Reports land in `.review/<target>/runs/<seq>/report.md`.
 
 ### Run an advisory review without an interactive session
 

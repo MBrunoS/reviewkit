@@ -93,10 +93,14 @@ export function main({ positionals, values }: Args): void {
       console.error('reviewkit revert-check: headless Phase A does not execute PR code')
       process.exit(1)
     }
+    if (kindOf(run.target) === 'uncommitted') {
+      console.error('reviewkit revert-check: off for uncommitted work, which has no commit of its own to revert')
+      process.exit(1)
+    }
     outDir = join(run.root, run.workspace)
     const metaPath = join(outDir, 'meta.json')
     if (!existsSync(metaPath)) {
-      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run.target) ? run.pr : kindOf(run.target) === 'commit' ? `--commit ${run.head}` : `--range ${run.base}..${run.head}`}`)
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run.target) ? run.pr : kindOf(run.target) === 'commit' ? `--commit ${run.head}` : kindOf(run.target) === 'range' ? `--range ${run.base}..${run.head}` : '--uncommitted'}`)
       process.exit(2)
     }
     ;({ base, head } = JSON.parse(readFileSync(metaPath, 'utf8')))

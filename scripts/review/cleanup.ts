@@ -5,7 +5,7 @@
  * prune stale revert-check worktrees. Finished runs stay in the database
  * unless retention expires them or you explicitly remove their history.
  *
- *   reviewkit cleanup                 # closed PRs
+ *   reviewkit cleanup                 # closed PRs, and uncommitted snapshots no active run uses
  *   reviewkit cleanup 3355 3368        # these PRs, open or closed
  *   reviewkit cleanup 3355 --history   # include this PR's finished runs
  *   reviewkit cleanup commit-0123456789ab   # a commit, range or uncommitted review
@@ -397,18 +397,20 @@ export async function main({ positionals, values }: Args): Promise<void> {
 
   const local = localPrs(root, history).all
   let open: Set<number> | null = null
-  if (!explicit.length && !all && local.length) {
+  if (!explicit.length && !all && local.some((n) => n > 0)) {
     open = openPrs(root, console.warn)
     if (!open) process.exit(1)
   }
 
   if (!dryRun) pruneRevertWorktrees()
-  const targets = selectPrs(local, { explicit, all, open })
+  // Snapshots of uncommitted work are throwaway: a plain cleanup removes those no active run uses.
+  const snapshots = explicit.length || all ? [] : local.filter((n) => n < 0 && nameOf(root, n).startsWith('uncommitted-'))
+  const targets = [...selectPrs(local, { explicit, all, open }), ...snapshots]
   for (const n of targets) {
     const name = nameOf(root, n)
     const kept = !explicit.includes(n) && workspaceOwner(join(root, '.review', name)).owner === 'foreign'
-    if (dryRun) console.log(!local.includes(n) ? `${name}: nothing to remove` : kept ? `would keep ${name}: its runs are recorded in another state database` : `would remove ${name}${history ? ' including finished reviews' : ''}`)
-    else removePr(root, n, console.log, { history, foreign: explicit.includes(n) })
+    if (dryRun) console.log(!local.includes(n) ? `${name}: nothing to remove` : kept ? `would keep ${name}: its runs are recorded in another state database` : `would remove ${name}${history ? ' including finished reviews' : ''}${snapshots.includes(n) ? ' unless a run of it is active' : ''}`)
+    else removePr(root, n, console.log, { history, foreign: explicit.includes(n), protectActive: snapshots.includes(n) })
   }
   if (!targets.length) console.log(local.length ? 'nothing to remove: every reviewed PR is still open' : 'nothing to remove')
 }

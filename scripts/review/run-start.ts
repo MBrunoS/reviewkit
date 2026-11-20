@@ -6,6 +6,11 @@
  *
  *   reviewkit run start <pr> [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace] [--exclude <glob>]…
  *   reviewkit run start --commit <rev> | --range <base>..<head> [--lite|--standard|--deep|--ultra] [--join|--replace] [--exclude <glob>]…
+ *   reviewkit run start --uncommitted [--staged] [--intent "<one line>"] [--lite|--standard|--deep|--ultra] …
+ *
+ * Uncommitted work (#58) is snapshotted into a commit on HEAD, pinned at
+ * `refs/review/uncommitted-<sha12>`, so editing files during the review
+ * doesn't change what it reviews. Without `--intent`, only Lite runs.
  *
  * Fetches the PR head into `refs/review/pr-<N>`, or pins a local commit at
  * `refs/review/<target>` (your checkout is never touched), records the run
@@ -31,7 +36,8 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
@@ -50,7 +56,7 @@ import {
 } from './paths'
 import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { markWorkspaceOwner, normaliseRemote, workspaceOwner } from './repo'
-import { commitKey, describeTarget, prKey, rangeKey, short } from './target'
+import { commitKey, describeTarget, prKey, rangeKey, short, uncommittedKey } from './target'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { chooseDepth, explanationLayout, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
@@ -75,15 +81,23 @@ const isAncestor = (ancestor: string, head: string) =>
 export function main({ positionals, values }: Args): void {
   const [pr] = positionals
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`
-  const { commit, range } = values
-  const local: LocalRequest | undefined = typeof commit === 'string' ? { commit } : typeof range === 'string' ? { range } : undefined
-  if (commit !== undefined || range !== undefined) {
-    if (!local || positionals.length || (commit !== undefined && range !== undefined)) usageError(usage)
-    if (values['since-last'] === true) usageError('reviewkit run start: --since-last is for PRs; a commit or range review always starts from its base')
-  }
-  const session = coordinatorSession(values.session)
   const override = levelOverride(values)
   if (override.error) usageError(override.error)
+  const { commit, range, intent } = values
+  const uncommitted = values.uncommitted === true
+  const staged = values.staged === true
+  if ((staged && !uncommitted) || (intent !== undefined && !uncommitted)) usageError('reviewkit run start: --staged and --intent go with --uncommitted')
+  if (intent !== undefined && (typeof intent !== 'string' || !intent.trim() || /[\r\n]/.test(intent))) usageError('reviewkit run start: --intent takes one line saying what the change is for')
+  const local: LocalRequest | undefined = typeof commit === 'string' ? { commit } : typeof range === 'string' ? { range }
+    : uncommitted ? { uncommitted: true, staged, ...(typeof intent === 'string' ? { intent: intent.trim() } : {}) } : undefined
+  if (commit !== undefined || range !== undefined || uncommitted) {
+    if (!local || positionals.length || [commit !== undefined, range !== undefined, uncommitted].filter(Boolean).length > 1) usageError(usage)
+    if (values['since-last'] === true) usageError('reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base')
+    if (uncommitted && intent === undefined && override.level && override.level !== 'lite') {
+      usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`)
+    }
+  }
+  const session = coordinatorSession(values.session)
   const sinceLast = values['since-last'] === true
   const joinExisting = values.join === true
   const replace = values.replace === true
@@ -221,15 +235,17 @@ export class HeadChanged extends Error {}
 /** A commit or range that doesn't resolve to something reviewable here. */
 export class TargetUnresolved extends Error {}
 
-/** A local target as typed: `--commit <rev>` or `--range <base>..<head>`. */
-export type LocalRequest = { commit: string } | { range: string }
+/** A local target as typed: `--commit <rev>`, `--range <base>..<head>` or `--uncommitted`. */
+export type LocalRequest = { commit: string } | { range: string } | { uncommitted: true; staged: boolean; intent?: string }
 
 interface LocalTarget {
   key: string
   base: string
   head: string
-  /** The commits under review, oldest first. */
+  /** The commits under review, oldest first. None for uncommitted work. */
   commits: { sha: string; subject: string; body: string }[]
+  /** Uncommitted work only: what `--intent` said, if given, and whether only staged changes count. */
+  uncommitted?: { intent?: string; staged: boolean }
   /** `https://<host>/<owner>/<repo>`, from the origin remote: report links need it. */
   repositoryUrl: string
 }
@@ -251,7 +267,13 @@ function resolveLocal(request: LocalRequest, sh: (cmd: string, args: string[]) =
   let base: string
   let head: string
   let key: string
-  if ('commit' in request) {
+  let uncommitted: LocalTarget['uncommitted']
+  if ('uncommitted' in request) {
+    base = rev('HEAD')
+    head = snapshot(base, request.staged)
+    key = uncommittedKey(head)
+    uncommitted = { staged: request.staged, ...(request.intent ? { intent: request.intent } : {}) }
+  } else if ('commit' in request) {
     head = rev(request.commit)
     const [, parent] = sh('git', ['rev-list', '--parents', '-n', '1', head]).split(' ')
     if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`)
@@ -271,7 +293,7 @@ function resolveLocal(request: LocalRequest, sh: (cmd: string, args: string[]) =
     if (base === head) throw new TargetUnresolved(`${request.range} has no commits: ${ends[2]} is already in ${ends[1]}`)
     key = rangeKey(base, head)
   }
-  const log = sh('git', ['log', '--reverse', '--format=%H%x00%s%x00%b%x1e', `${base}..${head}`])
+  const log = uncommitted ? '' : sh('git', ['log', '--reverse', '--format=%H%x00%s%x00%b%x1e', `${base}..${head}`])
   const commits = log.split('\x1e').map((entry) => entry.replace(/^\n/, '')).filter(Boolean).map((entry) => {
     const [sha, subject, body] = entry.split('\0')
     return { sha, subject, body: (body ?? '').trim() }
@@ -284,7 +306,41 @@ function resolveLocal(request: LocalRequest, sh: (cmd: string, args: string[]) =
   }
   const [host, owner, name] = normaliseRemote(remote).split('/')
   if (host === 'file' || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`)
-  return { key, base, head, commits, repositoryUrl: `https://${host}/${owner}/${name}` }
+  return { key, base, head, commits, repositoryUrl: `https://${host}/${owner}/${name}`, ...(uncommitted ? { uncommitted } : {}) }
+}
+
+/**
+ * Commit the working tree, or with `staged` the index, on top of `parent`,
+ * without touching the checkout, the index or any branch. Everything `git add -A`
+ * would take counts, untracked files included, through a private copy of the
+ * index. The dates are fixed, so the same changes always make the same commit.
+ */
+function snapshot(parent: string, staged: boolean): string {
+  const fixed = 'ReviewKit', at = '@0 +0000'
+  const run = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
+    execFileSync('git', args, { encoding: 'utf8', env, stdio: noInput() }).trim()
+  let tree: string
+  if (staged) tree = run(['write-tree'])
+  else {
+    const dir = mkdtempSync(join(tmpdir(), 'reviewkit-index-'))
+    try {
+      const index = run(['rev-parse', '--path-format=absolute', '--git-path', 'index'])
+      const copy = join(dir, 'index')
+      if (existsSync(index)) copyFileSync(index, copy)
+      const env = { ...process.env, GIT_INDEX_FILE: copy }
+      run(['add', '-A', '--', '.'], env)
+      tree = run(['write-tree'], env)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  if (tree === run(['rev-parse', `${parent}^{tree}`])) {
+    throw new TargetUnresolved(staged ? 'nothing is staged' : 'there are no uncommitted changes')
+  }
+  return run(['commit-tree', tree, '-p', parent, '-m', `ReviewKit snapshot of ${staged ? 'staged' : 'uncommitted'} changes`], {
+    ...process.env, GIT_AUTHOR_NAME: fixed, GIT_AUTHOR_EMAIL: 'reviewkit@localhost', GIT_AUTHOR_DATE: at,
+    GIT_COMMITTER_NAME: fixed, GIT_COMMITTER_EMAIL: 'reviewkit@localhost', GIT_COMMITTER_DATE: at,
+  })
 }
 /** The PR head shares no history with its base branch. */
 export class HeadUnreachable extends Error {}
@@ -310,6 +366,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const key = local ? local.key : prKey(Number(pr))
   const label = describeTarget(key)
   const sinceLast = !local && options.sinceLast
+  // Without a stated intent, uncommitted work gets Lite only (main refuses an explicit higher level).
+  const unstated = local?.uncommitted !== undefined && local.uncommitted.intent === undefined
   ensureReviewDirExcluded(root)
   // A target folder that another state database made holds that database's runs:
   // starting here would mix runs from two databases in one folder.
@@ -462,7 +520,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const risk = riskPathRules(notes)
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
   const patterns = risk.patterns
-  const depth = chooseDepth(places, routedPaths, patterns, options.level)
+  const depth = chooseDepth(places, routedPaths, patterns, unstated ? 'lite' : options.level)
   const limits = limitsFor(settings.budget, depth.level)
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits }
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
@@ -783,7 +841,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       (previous ? `  Previous review: run ${previous.id}, baseline files in ${join(run.workspace, 'baseline')}\n` : '') +
       (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(' and ')} unavailable; using the ${storedReport === undefined ? '' : 'stored '}report as baseline.\n` : '') +
       (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
-      `  Review level: ${depth.level} (${depth.reason})\n` +
+      `  Review level: ${depth.level} (${unstated ? 'uncommitted work without --intent: Lite only' : depth.reason})\n` +
+      (local?.uncommitted ? `  Snapshot of ${local.uncommitted.staged ? 'staged' : 'uncommitted'} changes on ${short(local.base)}: ${local.head}. Later edits don't change this review. No revert check.\n` : '') +
       (depth.risk && !headless ? `  ${ULTRA_HINT}\n` : '') +
       (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
         : `  Explanation: ${explainInline ? `inline (${layout.reason})` : 'in a background explainer'}\n` +
@@ -809,6 +868,18 @@ function localIntent(
   local: LocalTarget, titleTag: string, oneLine: (text: string) => string,
   block: (kind: string, label: string, text: string) => string, mobileLine: string,
 ): string[] {
+  if (local.uncommitted) {
+    const { intent, staged } = local.uncommitted
+    const tag = titleTag.replace(/^untrusted_commit_subject_/, 'untrusted_stated_intent_')
+    return [
+      `# Uncommitted changes on ${short(local.base)}: ${intent ? `<${tag}>${oneLine(intent)}</${tag}>` : 'no stated intent'}`,
+      `${local.repositoryUrl}/commit/${local.base}`,
+      `\n> **${staged ? 'Staged' : 'Uncommitted'} changes**, snapshotted as \`${local.head}\` on top of \`${local.base}\`. ` +
+        (intent ? 'The only stated intent is the one line above, from `--intent`: there is no commit message, PR description or linked issue. Say so in the report.'
+          : '**Intent was not given:** there is no commit message, PR description or `--intent`. Say so in the report.'),
+      mobileLine,
+    ]
+  }
   const newest = local.commits.at(-1)
   const range = local.key.startsWith('range-')
   return [
