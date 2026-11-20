@@ -30,6 +30,14 @@ it('launches headless Claude with user settings but without the advisor tool (#8
   expect(env.REVIEWKIT_HEADLESS_RUN).toBe('42-1')
 })
 
+it('lets headless Claude validate its report, but not run the other checks', () => {
+  const { args } = agentLaunch(run(), 'claude', join(dir, 'state.db'))
+  const allow: string[] = JSON.parse(args[args.indexOf('--settings') + 1]).permissions.allow
+  expect(allow.some((rule) => / check review \*\)$/.test(rule))).toBe(true)
+  expect(allow.some((rule) => / check report \*\)$/.test(rule))).toBe(true)
+  expect(allow.some((rule) => / check (?:\*|trace|config)/.test(rule))).toBe(false)
+})
+
 it('leaves the Codex launch alone', () => {
   const { args, env } = agentLaunch(run(), 'codex', join(dir, 'state.db'))
   expect(args.slice(0, 3)).toEqual(['-a', 'never', 'exec'])

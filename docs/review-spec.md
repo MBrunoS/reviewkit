@@ -26,7 +26,7 @@ Finding IDs stay the same when an incremental run matches the path, rule and whi
 
 ## Validation and versioning
 
-Run `reviewkit check-review ./review.json` for a standalone export. The validator checks the schema and cross-field rules such as ordered ranges, unique IDs and verdict counts. Pass a run ID to also check the recorded artifact pair and current findings in the repository.
+Run `reviewkit check review ./review.json` for a standalone export. The validator checks the schema and cross-field rules such as ordered ranges, unique IDs and verdict counts. Pass a run ID to also check the recorded artifact pair and current findings in the repository.
 
 Backward-compatible additions bump the minor version. Breaking changes bump the major version. Consumers should select the schema for the declared version and tolerate additive fields in versions they support. A draft and final export from the same run share a review ID. Consumers should use the final export when both are available.
 

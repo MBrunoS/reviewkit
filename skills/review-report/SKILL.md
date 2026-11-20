@@ -13,11 +13,11 @@ Read `"<cli>" status R --json` and results only for stages that ran. Include ski
 
 If explanation was skipped for trivial and plan.md is a single Trivial line, copy it to report-prose.json's trivial field and submit (see Submit). Otherwise require explain.md; never ship a report without its explanation.
 
-Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines (at Standard, `budget.output.reportLines`), using enough space to preserve each finding's scenario, consequence and fix. When the spec has `budget.output` (Standard), keep each finding's evidence and fix within its sentence counts; `check-report` warns past `reportLines`. Move overflow to Also noted rather than drop a finding. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere. A Standard explain.md has no Change map: build “How it's built” from its “What the diff does” effects and “Not explained by the intent”, linking each path:line at head.
+Read `<root>/skills/review-pr/categories.md`. Aim around 60 lines (at Standard, `budget.output.reportLines`), using enough space to preserve each finding's scenario, consequence and fix. When the spec has `budget.output` (Standard), keep each finding's evidence and fix within its sentence counts; `check report` warns past `reportLines`. Move overflow to Also noted rather than drop a finding. The required “What this PR does” and “How it's built” explain the change once; do not repeat them elsewhere. A Standard explain.md has no Change map: build “How it's built” from its “What the diff does” effects and “Not explained by the intent”, linking each path:line at head.
 
 ## Consolidate findings
 
-Every explain/audit Blocker or Should fix and nearby Follow-up must survive as a finding, a merged duplicate citing both sources, or an Also noted entry. Never hide one in Check manually or drop it because testing is hard. Every Removed behaviour row with Fewer situations or Dropped, not explained must link to a Blocker or Should fix through `details[ID].removedBehaviour` (1-based data row numbers). A disputed finding still accounts for its linked gap. Preserve the `Removed behaviour: n not fully replaced` header count; check-report enforces row coverage.
+Every explain/audit Blocker or Should fix and nearby Follow-up must survive as a finding, a merged duplicate citing both sources, or an Also noted entry. Never hide one in Check manually or drop it because testing is hard. Every Removed behaviour row with Fewer situations or Dropped, not explained must link to a Blocker or Should fix through `details[ID].removedBehaviour` (1-based data row numbers). A disputed finding still accounts for its linked gap. Preserve the `Removed behaviour: n not fully replaced` header count; check report enforces row coverage.
 
 For execute results, confirmed probes fully covering a case resolve its audit finding, or reduce it to an optional Test improvement; list the case as exercised locally. Defects supply independent findings and merge with matching audit findings. Inconclusive probes leave findings with their blocking reason.
 
@@ -73,9 +73,9 @@ The render refuses, so get these right the first time:
 
 ## Submit
 
-Once the findings and report-prose.json are written, run the claim's `submit` command for report. Do not run `report` or `check-review` first: `submit` renders the draft, runs check-review on it, and only then completes the stage. The CLI owns the verdict, counts, finding sections and links.
+Once the findings and report-prose.json are written, run the claim's `submit` command for report. Do not run `report` or `check review` first: `submit` renders the draft, runs check review on it, and only then completes the stage. The CLI owns the verdict, counts, finding sections and links.
 
 - If it refuses with render or check problems, they are all in that one reply. Fix the inputs it names and submit again.
 - If the spec enables verification and unproven claims need the verifier, `submit` refuses once and returns the verification input, the batch `report R --verification-input` prints. Read `references/verification.md` and follow it from step 2 with that input, then submit again. An unavailable verifier leaves the claims in place, and the renderer notes that verification did not run. Never give the verifier stage outputs, ledger evidence or earlier conclusions.
 
-Without a stage claim to submit, run `"<cli>" report R --verification-input --host <host>` when the spec enables verification, then `"<cli>" report R` and `"<cli>" check-review R`, fixing inputs and rendering again on failure.
+Without a stage claim to submit, run `"<cli>" report R --verification-input --host <host>` when the spec enables verification, then `"<cli>" report R` and `"<cli>" check review R`, fixing inputs and rendering again on failure.

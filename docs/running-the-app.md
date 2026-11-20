@@ -28,7 +28,7 @@ The agent follows it literally, so every step must work from a fresh checkout wi
 
 - **Its own worktree.** The PR head is checked out to `<tmp>/reviewkit-app-<N>`, so your checkout is never touched. Execute and the hand-off share it.
 - **Free ports and a throwaway database,** created the way the notes say.
-- **Tracked processes.** Each process is started as a background job and its PID is recorded in the run's `app.pids`, in `.review/pr-<N>/runs/<seq>/`. The trim at the end of the review, `reviewkit cleanup <N>` and `reviewkit purge` stop them and remove the worktree.
+- **Tracked processes.** Each process is started as a background job and its PID is recorded in the run's `app.pids`, in `.review/pr-<N>/runs/<seq>/`. The trim at the end of the review, `reviewkit cleanup <N>` and `reviewkit cleanup --purge` stop them and remove the worktree.
 
 ## The hand-off
 

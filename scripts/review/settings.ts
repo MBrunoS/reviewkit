@@ -325,7 +325,7 @@ export function setupSettings(
 }
 
 export function setup({ positionals }: Args): void {
-  if (positionals.length) usageError('usage: reviewkit setup')
+  if (positionals.length) usageError('usage: reviewkit settings init')
   try {
     setupSettings()
   } catch (error) {
@@ -380,8 +380,9 @@ function mergeLimits(current: Budget['limits'], patch: Record<string, unknown> |
 
 /** Print effective settings, or merge a validated JSON patch from stdin. */
 export function main({ positionals, values }: Args): void {
+  if (positionals.join(' ') === 'init' && !values.json) return setup({ positionals: [], values })
   if (positionals.length) {
-    if (positionals.join(' ') !== 'set' || !values.json) usageError('usage: reviewkit settings [set --json] (patch on stdin)')
+    if (positionals.join(' ') !== 'set' || !values.json) usageError('usage: reviewkit settings [init | set --json] (patch on stdin)')
     const patch = JSON.parse(readFileSync(0, 'utf8')) as SettingsPatch
     // Validate independently before merging: malformed nested objects must not be hidden by a spread.
     mergeSettings(patch)
@@ -397,7 +398,7 @@ export function main({ positionals, values }: Args): void {
       models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },
     })
     setupSettings(process.env, { settings: next })
-  } else if (values.json) usageError('usage: reviewkit settings [set --json]')
+  } else if (values.json) usageError('usage: reviewkit settings [init | set --json]')
   let root: string | undefined
   try {
     root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()

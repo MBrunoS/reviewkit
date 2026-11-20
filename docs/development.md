@@ -23,7 +23,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/check-config.test.ts` | Config validation and classification warnings |
 | `tests/unit/review/settings.test.ts` | Settings location, merging, and which stages run |
 | `tests/unit/review/cleanup.test.ts` | Cleanup selection, trimming, stopping a local app, and leftover worktrees |
-| `tests/unit/review/cli.test.ts` | The committed bundle, in a temp repository: one command at a time, flags refused the same way, a run moved through its stages, an earlier run's folder left untouched, `cleanup` deleting a PR's records, `purge` keeping finished runs and other repos' records, and `purge` leaving other repos' temp worktrees alone. Each test gets its own `TMPDIR` |
+| `tests/unit/review/cli.test.ts` | The committed bundle, in a temp repository: one command at a time, flags refused the same way, a run moved through its stages, an earlier run's folder left untouched, `cleanup` deleting a PR's records, `cleanup --purge` keeping finished runs and other repos' records, and leaving other repos' temp worktrees alone. Each test gets its own `TMPDIR` |
 | `tests/unit/review/runs.test.ts` | Every allowed and refused stage step, the next stages, run ids, the stages skipped up front |
 | `tests/unit/review/stats.test.ts` | The stats export: an empty history, older runs without usage, settings or statuses, Markdown-only reviews, incremental runs, every CSV kind, the `--pr`, `--since` and all-repositories filters, schema validation, CSV quoting |
 | `tests/unit/review/analytics.test.ts` | The analytics page: an empty database, runs without usage, settings or statuses, Markdown-only reviews, the page's own script run against a stub document, JSON that no quote can break out of, no external references, the tracked-tree guard, and the opener with its fallbacks |
@@ -36,22 +36,22 @@ The sample config in `tests/fixtures/review-config.json` exercises every config 
 
 **Never test against the real home folder, or this checkout's `.git`.** Tests that touch the state database set `REVIEWKIT_STATE_DB` to a temp file, and run in temp repositories. Anything that installs points every target at a temp folder, through the variables in `architecture.md`, "Installer". A test command once pointed the installer at the real folders instead.
 
-**Scripts that need a repository** (`run start`, `revert-check`, `check-config`) are checked by running them on a real repository, and cleaning up afterwards with `reviewkit cleanup <N>`. Use an open PR: in a repository that merges with merge commits, a merged PR's head is already in the base, so its diff is empty.
+**Scripts that need a repository** (`run start`, `revert-check`, `check config`) are checked by running them on a real repository, and cleaning up afterwards with `reviewkit cleanup <N>`. Use an open PR: in a repository that merges with merge commits, a merged PR's head is already in the base, so its diff is empty.
 
 ## Changing a skill
 
-The skills are prose. A review is still the real test, but `reviewkit trace-check <run>` checks afterwards the rules that show in the agents' logs (below, "Checking a review's logs").
+The skills are prose. A review is still the real test, but `reviewkit check trace <run>` checks afterwards the rules that show in the agents' logs (below, "Checking a review's logs").
 - **Compact output.** `skills/review-pr/output-rules.md` is included as `output.rules` in every stage spec, including report. Required explanation and machine-read tables remain; empty optional report sections are omitted.
 - **Conditional references.** Stage specs keep common work in SKILL.md. Open references only when their named condition applies: direct calls, mobile changes, revert environment failures, incremental consolidation, nonempty verification, resume or headless launch.
 - **One source of truth.** A stage's logic lives in its `SKILL.md`. The CLI stage spec points at it; workers are generic. `categories.md` is the single definition of the finding categories.
-- **Mechanical rules beat prose rules.** Agents reliably downgrade findings to softer buckets late in a long session. When a rule matters, make a script check it, as `check-report` does for the removed-behaviour count.
-- **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session. `trace-check` reports a read that breaks it.
+- **Mechanical rules beat prose rules.** Agents reliably downgrade findings to softer buckets late in a long session. When a rule matters, make a script check it, as `check report` does for the removed-behaviour count.
+- **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session. `check trace` reports a read that breaks it.
 - **Project-specific knowledge goes in `.reviewkit/project.md`,** never in a skill. The skills stay generic, with defaults that work when the file is missing.
 - **A new skill folder** must be added to `SKILLS` in `scripts/install/plan.ts`, and, for a public entry point, given an `agents/openai.yaml`.
 
 ## Checking a review's logs
 
-`reviewkit trace-check <run>` reads the run's Claude Code and Codex session logs, the same logs and the same part of them as `reviewkit usage`, and lists each tool call in time order with the paths it read or wrote. Each rule is a small function over that list (`scripts/review/trace-check.ts`):
+`reviewkit check trace <run>` reads the run's Claude Code and Codex session logs, the same logs and the same part of them as `reviewkit status --verbose`, and lists each tool call in time order with the paths it read or wrote. Each rule is a small function over that list (`scripts/review/trace-check.ts`):
 
 | Rule | Fails when |
 | --- | --- |
@@ -110,8 +110,8 @@ These docs follow the same rules throughout:
 - **The installer's prompts** have only been exercised through `--yes` and `--dry-run`, not interactively.
 - **`review init`** has been followed by hand on one repository. It hasn't been run as a skill yet.
 - **Live plugin-host reviews** still need a manual smoke test in Claude Code and Codex; automated checks exercise the committed bundle, both host specs, installer migration, package paths and quiet hook behavior.
-- **`reviewkit trace-check`** has only been run on the logs in `tests/fixtures/traces/`, written by hand in each host's format. It hasn't been run on a real review yet.
-- **`reviewkit usage`** has been checked against a real Claude Code log and against synthetic review logs. Its Codex reader follows Codex's rollout format (cumulative `token_count` events). It counts the guardian session `codex exec` approves commands through (`source.subagent.other = "guardian"`) as role `guardian`, linked to the review by a parent thread id, else by working directory and time. The guardian link and the stage attribution fix of #86 were checked on synthetic logs only, not yet on a real Codex review.
+- **`reviewkit check trace`** has only been run on the logs in `tests/fixtures/traces/`, written by hand in each host's format. It hasn't been run on a real review yet.
+- **`reviewkit status <run> --verbose`** has been checked against a real Claude Code log and against synthetic review logs. Its Codex reader follows Codex's rollout format (cumulative `token_count` events). It counts the guardian session `codex exec` approves commands through (`source.subagent.other = "guardian"`) as role `guardian`, linked to the review by a parent thread id, else by working directory and time. The guardian link and the stage attribution fix of #86 were checked on synthetic logs only, not yet on a real Codex review.
 
 
 ## Plugin releases

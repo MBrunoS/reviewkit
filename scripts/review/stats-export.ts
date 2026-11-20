@@ -5,7 +5,7 @@
  *
  *   statsExport(db, filter)   the document (version 1), for `stats --json` and reports
  *   statsCsv(doc, kind)       one table of it: runs, stages or findings
- *   statsSummary(doc)         the short text `reviewkit stats` prints
+ *   statsSummary(doc)         the short text `reviewkit status --verbose` prints
  *
  * Reads only what is stored. A measurement that was never recorded is null in
  * the document and an empty CSV cell, never zero.
@@ -415,7 +415,7 @@ function median(values: number[]): number | null {
 const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n)
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** The text `reviewkit stats` prints: reviews by level and scope, median tokens, heaviest stages and models, stage failures, finding outcomes. */
+/** The text `reviewkit status --verbose` prints: reviews by level and scope, median tokens, heaviest stages and models, stage failures, finding outcomes. */
 export function statsSummary(doc: StatsExport): string[] {
   const where = !doc.filters.allRepos ? doc.repositories[0]
     : `${doc.repositories.length} ${doc.repositories.length === 1 ? 'repository' : 'repositories'}`
@@ -449,7 +449,7 @@ export function statsSummary(doc: StatsExport): string[] {
   lines.push('')
   if (withUsage) {
     lines.push(`Most tokens, over ${plural(withUsage, 'review')} with recorded usage:`, `  stages: ${top(stageTotals)}`, `  models: ${top(modelTotals)}`)
-  } else lines.push('No usage recorded. reviewkit usage <run> --record saves it while host logs are available.')
+  } else lines.push('No usage recorded. reviewkit status <run> --verbose --record saves it while host logs are available.')
 
   const ran = new Map<string, { ran: number; failed: number }>()
   for (const run of doc.runs) {

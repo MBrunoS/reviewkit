@@ -36,10 +36,10 @@ An incremental run's stage spec lists the PR's open and dismissed findings in `b
 ## Counts per rule and model
 
 ```sh
-reviewkit stats
-reviewkit stats --json
+reviewkit status --verbose
+reviewkit status --json
 ```
 
-For each rule, and each model that raised the finding, `stats` counts this repository's findings by their latest decision (filed or dismissed) and whether they were resolved. A finding counts once per PR, however many runs raised it. Models come from the finding's recorded source models; findings without attribution count under `unknown`. Findings of runs finished before statuses existed are counted separately as unknown, never as new. In `stats --json` these counts are under `findingOutcomes`, and `--pr`, `--since` and `--all-repos` narrow them ([stats-export.md](stats-export.md)). The same outcomes, per level and per stage that raised the finding, give accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)).
+For each rule, and each model that raised the finding, `status --verbose` counts this repository's findings by their latest decision (filed or dismissed) and whether they were resolved. A finding counts once per PR, however many runs raised it. Models come from the finding's recorded source models; findings without attribution count under `unknown`. Findings of runs finished before statuses existed are counted separately as unknown, never as new. In `status --json` these counts are under `findingOutcomes`, and `--pr`, `--since` and `--all-repos` narrow them ([stats-export.md](stats-export.md)). The same outcomes, per level and per stage that raised the finding, give accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)).
 
 These are inputs for judging precision, not a quality score. A resolved finding may have been fixed for another reason, and a finding nobody filed or dismissed tells you nothing.

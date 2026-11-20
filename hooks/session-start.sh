@@ -6,7 +6,7 @@ for tool in node git gh; do
   command -v "$tool" >/dev/null 2>&1 || { printf 'ReviewKit needs %s on PATH.\n' "$tool" >&2; exit 1; }
 done
 root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-node "$root/dist/reviewkit.mjs" setup
+node "$root/dist/reviewkit.mjs" settings init
 
 # Claude Code sources this file in later Bash calls. Codex and first use
 # scope PATH to each reviewkit call from the skill.

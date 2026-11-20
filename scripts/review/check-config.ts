@@ -2,10 +2,10 @@
 /**
  * Validate `.reviewkit/config.json` against the repository it sits in.
  *
- *   reviewkit check-config            # human-readable
- *   reviewkit check-config --json     # for agents (review-init)
- *   reviewkit check-config --config <file>   # check a draft before writing it
- *   reviewkit check-config --notes <file>    # and a draft project.md (default: .reviewkit/project.md)
+ *   reviewkit check config            # human-readable
+ *   reviewkit check config --json     # for agents (review-init)
+ *   reviewkit check config --config <file>   # check a draft before writing it
+ *   reviewkit check config --notes <file>    # and a draft project.md (default: .reviewkit/project.md)
  *
  * Errors (exit 1): invalid JSON, a field of the wrong type, a regex that
  * doesn't compile (double escaping in JSON is the usual cause), including a

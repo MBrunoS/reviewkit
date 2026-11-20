@@ -1,5 +1,5 @@
 /**
- * `reviewkit report --html`: one self-contained HTML page of review analytics.
+ * `reviewkit status --html`: one self-contained HTML page of review analytics.
  *
  *   analyticsHtml(doc)    the page for a stats export document (stats-export.ts)
  *   pageViews(doc)        what each view shows, computed from the document
@@ -26,7 +26,7 @@ import { parseSince } from './stats'
 import { statsExport, type StatsExport } from './stats-export'
 import type { StageYield } from './stage-yield'
 
-export const ANALYTICS_USAGE = 'usage: reviewkit report --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <n>]'
+export const ANALYTICS_USAGE = 'usage: reviewkit status --html [--out <file>] | status --open [--out <file>] [--all-repos] [--since <date>] [--pr <n>]'
 
 /** The flags that select the analytics page instead of a run's report. */
 export const ANALYTICS_FLAGS = ['html', 'open', 'out', 'all-repos', 'since', 'pr'] as const
@@ -337,7 +337,7 @@ export function renderViews(model: PageModel): string {
     `<dt>Generated</dt><dd>${esc(`${time(header.generatedAt)} by ReviewKit ${header.version}`)}</dd></dl>` +
     `<p>Tokens are what the host logs recorded: uncached input, cache writes, cache reads and output. ` +
     `A measurement a run never recorded is shown as missing, not as zero. ` +
-    `<code>reviewkit stats --json</code> prints the same data.</p></section>`)
+    `<code>reviewkit status --json</code> prints the same data.</p></section>`)
 
   // 1. Tokens by category against diff size, per level.
   const categories = ['uncached input', 'cache writes', 'cache reads', 'output']
@@ -345,7 +345,7 @@ export function renderViews(model: PageModel): string {
   parts.push(section('tokens', 'Tokens by category against diff size, per level',
     `Each finished review's saved usage, split into uncached input, cache writes, cache reads and output, with the size of the diff it reviewed. Reviews are grouped by review level and sorted by diff size. Bars share one scale across levels.`,
     [
-      ...(tv.unmeasured ? [`${plural(tv.unmeasured, 'review')} of ${header.runs} ${tv.unmeasured === 1 ? 'has' : 'have'} no usage record. ${tv.unmeasured === 1 ? 'It is' : 'They are'} listed as "no usage record", not drawn as zero. reviewkit usage <run> --record saves usage while host logs exist.`] : []),
+      ...(tv.unmeasured ? [`${plural(tv.unmeasured, 'review')} of ${header.runs} ${tv.unmeasured === 1 ? 'has' : 'have'} no usage record. ${tv.unmeasured === 1 ? 'It is' : 'They are'} listed as "no usage record", not drawn as zero. reviewkit status <run> --verbose --record saves usage while host logs exist.`] : []),
       ...(tv.noDiffSize ? [`${plural(tv.noDiffSize, 'review')} predate${tv.noDiffSize === 1 ? 's' : ''} stored settings, so ${tv.noDiffSize === 1 ? 'its' : 'their'} diff size is unknown; ${tv.noDiffSize === 1 ? 'it is' : 'they are'} listed last.`] : []),
       ...(tv.partial ? [`${plural(tv.partial, 'review')} with usage ${tv.partial === 1 ? 'has' : 'have'} collection gaps, so the totals may be low:`] : []),
       ...tv.gaps.map((gap) => `${gap.text} (${plural(gap.runs, 'review')})`),
@@ -569,7 +569,7 @@ export function analyticsHtml(doc: StatsExport): string {
 </head>
 <body>
 <header><h1>Review analytics</h1><p>${esc(scope)}</p></header>
-<main id="reviewkit-report"><noscript><p>This page draws its views with JavaScript, which is turned off. The data is in this file as JSON, in the element <code>reviewkit-data</code>; <code>reviewkit stats --json</code> prints the same document.</p></noscript></main>
+<main id="reviewkit-report"><noscript><p>This page draws its views with JavaScript, which is turned off. The data is in this file as JSON, in the element <code>reviewkit-data</code>; <code>reviewkit status --json</code> prints the same document.</p></noscript></main>
 <script type="application/json" id="reviewkit-data">${scriptJson(doc)}</script>
 <script>${script}</script>
 </body>
@@ -647,24 +647,22 @@ const tryRepoRoot = () => {
   }
 }
 
-/** `reviewkit report --html`: write the page, and with --open show it. */
+/** `reviewkit status --html`: write the page, and with --open show it. */
 export function analyticsMain({ positionals, values }: Args, deps: { open?: typeof openFile; log?: (line: string) => void } = {}): void {
   const log = deps.log ?? ((line: string) => console.log(line))
-  if (positionals.length || values.final || values.show || values['verification-input'] || values.host !== undefined) {
-    usageError(`reviewkit report: the analytics page takes no run and none of --show, --final, --verification-input, --host\n${ANALYTICS_USAGE}`)
-  }
-  if (values.out !== undefined && (typeof values.out !== 'string' || !values.out)) usageError(`reviewkit report: --out takes a file\n${ANALYTICS_USAGE}`)
+  if (positionals.length) usageError(`reviewkit status: the analytics page takes no arguments, only flags\n${ANALYTICS_USAGE}`)
+  if (values.out !== undefined && (typeof values.out !== 'string' || !values.out)) usageError(`reviewkit status: --out takes a file\n${ANALYTICS_USAGE}`)
   const filter: RunFilter = {}
   if (values.since !== undefined) {
     filter.since = parseSince(String(values.since))
-    if (!filter.since) usageError(`reviewkit report: --since takes a date (2026-11-01) or an ISO time (2026-11-01T09:00Z)\n${ANALYTICS_USAGE}`)
+    if (!filter.since) usageError(`reviewkit status: --since takes a date (2026-11-01) or an ISO time (2026-11-01T09:00Z)\n${ANALYTICS_USAGE}`)
   }
   if (values.pr !== undefined) {
-    if (!/^[1-9]\d*$/.test(String(values.pr))) usageError(`reviewkit report: --pr takes a pull request number\n${ANALYTICS_USAGE}`)
+    if (!/^[1-9]\d*$/.test(String(values.pr))) usageError(`reviewkit status: --pr takes a pull request number\n${ANALYTICS_USAGE}`)
     filter.pr = Number(values.pr)
   }
   const root = tryRepoRoot()
-  if (!values['all-repos'] && !root) usageError(`reviewkit report: run it inside a repository, or pass --all-repos\n${ANALYTICS_USAGE}`)
+  if (!values['all-repos'] && !root) usageError(`reviewkit status: run it inside a repository, or pass --all-repos\n${ANALYTICS_USAGE}`)
   let db: Db
   if (values['all-repos']) db = openDb(dbPath())
   else {
@@ -680,7 +678,7 @@ export function analyticsMain({ positionals, values }: Args, deps: { open?: type
   }
   const out = values.out ? resolve(String(values.out)) : defaultReportPath(values['all-repos'] ? null : doc.repositories[0])
   const problem = trackedTreeProblem(out, root)
-  if (problem) usageError(`reviewkit report: ${problem}`)
+  if (problem) usageError(`reviewkit status: ${problem}`)
   mkdirSync(dirname(out), { recursive: true })
   writeFileSync(out, analyticsHtml(doc))
   log(`Wrote ${out} (${doc.runs.length} finished review${doc.runs.length === 1 ? '' : 's'})`)

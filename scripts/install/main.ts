@@ -13,8 +13,8 @@
  */
 import * as p from '@clack/prompts'
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyPlan, readManifest, uninstall, type Result } from './apply'
 import { envFrom, plan, startingChoices, type Choices } from './plan'
@@ -38,16 +38,49 @@ const detected = { claude: onPath('claude') || existsSync(env.claudeDir), codex:
 
 const tilde = (s: string) => (s.startsWith(env.home + '/') ? '~' + s.slice(env.home.length) : s)
 
+/**
+ * What changed, one line per folder: twelve skill links read as
+ * "created  12 skills in ~/.claude/skills", not twelve lines. Anything
+ * skipped is listed on its own, with why, because it needs a look.
+ */
 function report(results: Result[]) {
-  const by = (o: Result['outcome']) => results.filter((r) => r.outcome === o)
-  for (const r of results.filter((r) => r.outcome !== 'unchanged')) {
-    const line = `${r.outcome.padEnd(8)} ${tilde(r.path)}${r.why ? `  (${r.why})` : ''}`
-    if (r.outcome === 'skipped') p.log.warn(line)
-    else p.log.message(line)
+  const changed = results.filter((r) => r.outcome !== 'unchanged' && r.outcome !== 'skipped')
+  const groups = new Map<string, Result[]>()
+  for (const r of changed) {
+    const key = `${r.outcome}\0${dirname(r.path)}`
+    groups.set(key, [...(groups.get(key) ?? []), r])
   }
-  const n = (o: Result['outcome']) => `${by(o).length} ${o}`
-  p.log.info([n('created'), n('updated'), n('removed'), n('unchanged'), n('skipped')].join(' · ') + (dryRun ? ' (dry run: nothing changed)' : ''))
+  for (const group of groups.values()) {
+    const [{ outcome, path }] = group
+    const folder = dirname(path)
+    const what = group.length === 1 ? tilde(path) : `${group.length} ${basename(folder) === 'skills' ? 'skills' : 'files'} in ${tilde(folder)}`
+    p.log.message(`${outcome.padEnd(8)} ${what}`)
+  }
+  for (const r of results.filter((r) => r.outcome === 'skipped')) p.log.warn(`skipped  ${tilde(r.path)}${r.why ? `  (${r.why})` : ''}`)
+  const count = (o: Result['outcome']) => results.filter((r) => r.outcome === o).length
+  const parts = (['created', 'updated', 'removed', 'skipped'] as const).filter((o) => count(o)).map((o) => `${count(o)} ${o}`)
+  const suffix = dryRun ? ' (dry run: nothing changed)' : ''
+  p.log.info((parts.length ? [parts.join(' · '), count('unchanged') ? `${count('unchanged')} already in place` : ''].filter(Boolean).join(', ') : 'Already up to date: nothing to change') + suffix)
 }
+
+/** A warning when gh can't reach GitHub as someone: reviews read every PR through it. */
+function checkGh() {
+  try {
+    execFileSync('gh', ['auth', 'status'], { stdio: 'ignore', timeout: 15_000 })
+  } catch {
+    p.log.warn('The gh CLI is not logged in, or GitHub could not be reached. Reviews read PRs through gh: run `gh auth login` before your first review.')
+    return false
+  }
+  return true
+}
+
+const version = (() => {
+  try {
+    return (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: string }).version
+  } catch {
+    return undefined
+  }
+})()
 
 /** The answer, or exit when the user pressed Ctrl-C / Esc. */
 function bail<T>(value: T): Exclude<T, symbol> {
@@ -57,6 +90,15 @@ function bail<T>(value: T): Exclude<T, symbol> {
   }
   return value as Exclude<T, symbol>
 }
+
+const STAGE_LABELS: Record<keyof Choices['settings']['stages'], string> = {
+  nearby: 'Nearby bugs',
+  verifyFindings: 'Verify findings',
+  revertCheck: 'Revert check',
+  execute: 'Execute',
+  handoff: 'Hand-off',
+}
+const ROLE_LABELS = { explain: 'explain', explainDeep: 'deep explain', nearby: 'nearby', verify: 'verify' } as const
 
 async function ask(start: Choices): Promise<Choices> {
   const targets = bail(await p.multiselect({
@@ -70,29 +112,40 @@ async function ask(start: Choices): Promise<Choices> {
   }))
 
   const stages = bail(await p.multiselect({
-    message: 'Which optional stages should /review run? Plan, explain, audit and the report always run.',
+    message: 'Which optional stages should reviews run? (plan, explain, audit and the report always run)',
     options: [
-      { value: 'nearby', label: 'Nearby bugs', hint: 'proves pre-existing bugs near the change, drafts issues' },
-      { value: 'verifyFindings', label: 'Verify unproven findings', hint: 'one independent model checks claims before the report' },
-      { value: 'revertCheck', label: 'Revert check', hint: 'reruns the PR’s tests with the change reverted (installs deps in a temp tree, 1–3 min)' },
-      { value: 'execute', label: 'Execute', hint: 'probes untested cases on the PR running locally; projects whose notes say how to run the app' },
-      { value: 'handoff', label: 'Hand-off', hint: 'a running app, data and a checklist for you; projects whose notes say how to run the app' },
+      { value: 'nearby', label: STAGE_LABELS.nearby, hint: 'finds pre-existing bugs near the change and drafts issues' },
+      { value: 'verifyFindings', label: STAGE_LABELS.verifyFindings, hint: 'a second model checks unproven claims' },
+      { value: 'revertCheck', label: STAGE_LABELS.revertCheck, hint: 'do the PR’s tests fail without its change? 1–3 min' },
+      { value: 'execute', label: STAGE_LABELS.execute, hint: 'probes untested cases on the PR running locally*' },
+      { value: 'handoff', label: STAGE_LABELS.handoff, hint: 'leaves the app running with a checklist for you*' },
     ],
     initialValues: Object.entries(start.settings.stages).filter(([, on]) => on).map(([k]) => k),
     required: false,
   }))
+  if (stages.includes('execute') || stages.includes('handoff')) {
+    p.log.message('* Execute and Hand-off run only in repositories whose .reviewkit/project.md says how to run the app.')
+  }
 
   const subagents = bail(await p.confirm({
-    message: 'Use model-specific subagents for explain, nearby and finding verification?',
+    message: 'Run explain, nearby and finding verification in subagents, each on its own model?',
     initialValue: start.settings.subagents,
   }))
 
   const models = structuredClone(start.settings.models)
+  const hosts = targets as ('claude' | 'codex')[]
   if (subagents) {
+    p.note(hosts.map((host) => `${host === 'claude' ? 'Claude Code' : 'Codex'}: ${(['explain', 'explainDeep', 'nearby', 'verify'] as const).map((role) => `${ROLE_LABELS[role]} ${models[host][role]}`).join(', ')}`).join('\n'), 'Models')
+  }
+  const changeModels = subagents && bail(await p.confirm({
+    message: 'Change these models? You can also change them later with /review settings.',
+    initialValue: false,
+  }))
+  if (changeModels) {
     for (const host of targets as ('claude' | 'codex')[]) {
       for (const role of ['explain', 'explainDeep', 'nearby', 'verify'] as const) {
         const model = bail(await p.text({
-          message: `${host} model for ${role}`, initialValue: models[host][role],
+          message: `${host === 'claude' ? 'Claude Code' : 'Codex'} model for ${ROLE_LABELS[role]}`, initialValue: models[host][role],
           validate: (v) => v?.trim() && (role !== 'verify' || knownModel(v))
             ? undefined : role === 'verify' ? 'Enter an independent model name.' : 'Enter a model name, or inherit.',
         }))
@@ -124,7 +177,7 @@ async function ask(start: Choices): Promise<Choices> {
 }
 
 async function main() {
-  p.intro(`reviewkit installer${dryRun ? ' (dry run)' : ''}`)
+  p.intro(`ReviewKit${version ? ` ${version}` : ''} installer${dryRun ? ' (dry run)' : ''}`)
 
   if (argv.includes('--uninstall')) {
     const results = uninstall(env, { dryRun })
@@ -143,8 +196,8 @@ async function main() {
   if (interactive) {
     const summary = [
       `Agents:    ${[choices.claude && 'Claude Code', choices.codex && 'Codex'].filter(Boolean).join(', ')}`,
-      `Commands:  ${[choices.claude && '/review', choices.codex && '$review'].filter(Boolean).join(' ')}`,
-      `Stages:    plan, explain, audit, report${Object.entries(choices.settings.stages).filter(([, on]) => on).map(([k]) => `, ${k}`).join('')}`,
+      `Commands:  ${[choices.claude && '/review (Claude Code)', choices.codex && '$review (Codex)'].filter(Boolean).join(', ')}`,
+      `Stages:    plan, explain, audit, report${(Object.entries(choices.settings.stages) as [keyof typeof STAGE_LABELS, boolean][]).filter(([, on]) => on).map(([k]) => `, ${STAGE_LABELS[k].toLowerCase()}`).join('')}`,
       `Subagents: ${choices.settings.subagents ? 'yes' : 'no, everything in the main session'}`,
       `Command:   ${tilde(join(choices.binDir, 'reviewkit'))}`,
       `Settings:  ${tilde(join(env.configDir, 'settings.json'))}`,
@@ -158,9 +211,27 @@ async function main() {
   }
 
   report(applyPlan(actions, choices, env, { dryRun }))
-  if (!(process.env.PATH ?? '').split(':').includes(choices.binDir))
-    p.log.warn(`${tilde(choices.binDir)} is not on your PATH. Add it to run \`reviewkit\` directly; /review resolves its installed CLI path.`)
-  p.outro(`Done. In a repository: /review <N>${choices.codex ? ' (Codex: $review <N>)' : ''}. To tailor it to the repo first: /review init.`)
+  const ghReady = checkGh()
+  if (!(process.env.PATH ?? '').split(':').includes(choices.binDir)) {
+    const dir = choices.binDir.startsWith(env.home + '/') ? '$HOME' + choices.binDir.slice(env.home.length) : choices.binDir
+    p.log.warn(`${tilde(choices.binDir)} is not on your PATH, so \`reviewkit\` won't run from your terminal yet. /review works either way. Add this to your shell profile:\n  export PATH="${dir}:$PATH"`)
+  }
+  if (dryRun) {
+    p.outro('Run it again without --dry-run to install.')
+    return
+  }
+  const entry = [choices.claude && '/review', choices.codex && '$review'].filter(Boolean) as string[]
+  const pad = (command: string) => command.padEnd(Math.max(...entry.map((e) => e.length)) + 10)
+  p.note([
+    ...(ghReady ? [] : ['gh auth login', '']),
+    'In a JavaScript or TypeScript repository on GitHub, in your agent:',
+    `  ${pad(`${entry[0]} init`)}tailor ReviewKit to the repository (optional, once)`,
+    `  ${pad(`${entry[0]} <N>`)}review pull request N`,
+    ...(entry.length > 1 ? [`  (in Codex, ${entry[1]} in place of ${entry[0]})`] : []),
+    '',
+    `Also: ${entry[0]} settings | cost <N> | clean, and reviewkit help in a terminal.`,
+  ].join('\n'), 'Next')
+  p.outro('ReviewKit is installed. Start a new agent session so it picks up the skills.')
 }
 
 main().catch((e) => {

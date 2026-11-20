@@ -2,10 +2,10 @@
 /**
  * What a review cost, in tokens, read from the agent's own session logs.
  *
- *   reviewkit usage 3355-2        # a table: tokens per stage and model
- *   reviewkit usage 3355-2 --line # one line, for the report's footer
- *   reviewkit usage 3355-2 --json
- *   reviewkit usage 3355          # the PR's newest run
+ *   reviewkit status 3355-2 --verbose         # the run's stages, then a table: tokens per stage and model
+ *   reviewkit status 3355-2 --verbose --line  # one line, for the report's footer
+ *   reviewkit status 3355-2 --verbose --json
+ *   reviewkit status 3355 --verbose           # the PR's newest run
  *   add --record to save the breakdown and known gaps
  *
  * Collection reads host logs and saves aggregate counts without retaining transcripts.
@@ -476,9 +476,9 @@ export function stageMarker(text: string, pr: number): Stage | null {
   if (skill) return skill[1] as Stage
   const n = `${pr}(?!\\d)`
   if (new RegExp(`\\.review/pr-${n}/runs/\\d+/verification-input\\.json`).test(text)) return 'report'
-  if (new RegExp(`check-report\\s+${n}[^"\\n]*--final`).test(text)) return 'finish'
+  if (new RegExp(`check(?:-|\\s+)report\\s+${n}[^"\\n]*--final`).test(text)) return 'finish'
   if (new RegExp(`cleanup\\s+(?:--trim\\s+)?${n}`).test(text)) return 'finish'
-  if (new RegExp(`check-report\\s+${n}(?!\\s+--head)`).test(text)) return 'report'
+  if (new RegExp(`check(?:-|\\s+)report\\s+${n}(?!\\s+--head)`).test(text)) return 'report'
   return null
 }
 
@@ -493,10 +493,10 @@ const otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\
 const finishOf = (pr: number) => ({
   // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
   prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
-  call: new RegExp(`${CLI}\\s+check-report\\s+${pr}(?!\\d)[^"\\n]*--final`),
+  call: new RegExp(`${CLI}\\s+check(?:-|\\s+)report\\s+${pr}(?!\\d)[^"\\n]*--final`),
 })
 const touches = (pr: number) =>
-  new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|--trim))?\\s+${pr}(?!\\d)`)
+  new RegExp(`\\.review/pr-${pr}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|report|review|trace|--trim))?\\s+${pr}(?!\\d)`)
 
 /** The part of one log that belongs to a review. */
 export interface ReviewSlice {
@@ -566,7 +566,7 @@ export function reviewSlices(streams: LogStream[], pr: number, startedBy?: strin
   // Each one joins at that event: what it did earlier, like a cost lookup
   // before a `--finish` in the same chat, isn't part of the review.
   const isFinish = finishOf(pr)
-  const finishRun = new RegExp(`${CLI}\\s+stage\\s+begin\\s+(${pr}-\\d+)\\s+finish\\b|${CLI}\\s+check-report\\s+(${pr}-\\d+)(?!\\d)[^"\\n]*--final`)
+  const finishRun = new RegExp(`${CLI}\\s+stage\\s+begin\\s+(${pr}-\\d+)\\s+finish\\b|${CLI}\\s+check(?:-|\\s+)report\\s+(${pr}-\\d+)(?!\\d)[^"\\n]*--final`)
   const resumeRun = new RegExp(`${CLI}\\s+run\\s+resume\\s+(${pr}-\\d+)(?!\\d)`)
   const isLaunch = (event: LogEvent) => headless ? launchesHeadless(event) : event.ts === start && startsRun(event)
   let newerStart: string | undefined
@@ -1099,7 +1099,7 @@ function readUsage(root: string, pr: number, run?: Run): UsageSummary | null {
 export function main({ positionals, values }: Args): void {
   const target = positionals[0]
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || parseRunId(target))) {
-    usageError('usage: reviewkit usage <run|pr> [--line | --json] [--record]')
+    usageError('usage: reviewkit status <run|pr> --verbose [--line | --json] [--record]')
   }
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
@@ -1107,7 +1107,7 @@ export function main({ positionals, values }: Args): void {
   // A PR number means its newest run. Without a recorded run, the logs alone still answer.
   const run: Run | undefined = parseRunId(target) ? getRun(db, repo, target) : runsOf(db, repo, pr)[0]
   if (parseRunId(target) && !run) {
-    console.error(`reviewkit usage: no run ${target} in this repository`)
+    console.error(`reviewkit status: no run ${target} in this repository`)
     process.exit(1)
   }
   // meta.json is gone after the trim; the recorded sample still has the run's level and size.
@@ -1130,7 +1130,7 @@ export function main({ positionals, values }: Args): void {
     return
   }
   if (!summary?.rows.length) {
-    console.error(`reviewkit usage: usage unavailable for ${run?.id ?? `PR #${pr}`}. ${collection?.gaps.join(' ') ?? 'No attributable host token records were found.'}`)
+    console.error(`reviewkit status: usage unavailable for ${run?.id ?? `PR #${pr}`}. ${collection?.gaps.join(' ') ?? 'No attributable host token records were found.'}`)
     process.exitCode = 1
     db.close()
     return

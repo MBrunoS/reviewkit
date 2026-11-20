@@ -229,7 +229,7 @@ export function validateReviewArtifacts(db: Db, run: Run) {
 }
 
 export function main({ positionals }: Args): void {
-  if (positionals.length !== 1) usageError('usage: reviewkit check-review <run|file>')
+  if (positionals.length !== 1) usageError('usage: reviewkit check review <run|file>')
   const [target] = positionals
   const opened = parseRunId(target) ? openRun(target) : undefined
   try {
@@ -237,7 +237,7 @@ export function main({ positionals }: Args): void {
     if (problems.length) throw new Error(problems.join('\n'))
     console.log('review.json ok')
   } catch (error) {
-    console.error(`reviewkit check-review: ${(error as Error).message}`)
+    console.error(`reviewkit check review: ${(error as Error).message}`)
     process.exitCode = 1
   } finally {
     opened?.db.close()

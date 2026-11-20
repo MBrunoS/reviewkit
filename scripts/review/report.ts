@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
-import { ANALYTICS_FLAGS, ANALYTICS_USAGE, analyticsMain } from './analytics'
 import { usageError, type Args } from './args'
 import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, pullRequestFromIntent, removedBehaviourVerdicts } from './check-report'
 import { hasStructuredReview, reviewProblems, verdictOf, type CodeFinding, type Review } from './check-review'
@@ -271,13 +270,11 @@ function publish(ws: string, report: string, review: Review): void {
 }
 
 export function main({ positionals, values }: Args): void {
-  // Any analytics flag selects the analytics page; without one, this is a run's report as before.
-  if (ANALYTICS_FLAGS.some((flag) => values[flag] !== undefined)) return analyticsMain({ positionals, values })
   const host = values.host
   const validHost = host === 'claude' || host === 'codex'
   if (positionals.length !== 1 || [values.final, values.show, values['verification-input']].filter(Boolean).length > 1 ||
       (values['verification-input'] ? !validHost : host !== undefined)) {
-    usageError(`usage: reviewkit report <run> [--show|--final|--verification-input --host claude|codex]\n${ANALYTICS_USAGE.replace('usage: ', '   or: ')}`)
+    usageError('usage: reviewkit report <run> [--show|--final|--verification-input --host claude|codex]')
   }
   const [id] = positionals
   const { db, repo, run: opened } = openRun(id)

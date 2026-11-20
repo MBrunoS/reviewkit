@@ -1,5 +1,5 @@
 /**
- * `reviewkit stats`: this repository's finished reviews. A short summary by
+ * `reviewkit status --verbose`: this repository's finished reviews. A short summary by
  * default; `--json` writes the versioned export document and `--csv <kind>`
  * one flat table of it (stats-export.ts, docs/stats-export.md). Finding
  * outcome counts are precision inputs for the reader to judge, not a score.
@@ -9,9 +9,10 @@ import { usageError, type Args } from './args'
 import { dbPath } from './repo'
 import { repoRoot } from './run-context'
 import { openDb, openRepoDb, type Db, type RunFilter } from './state'
+import { ANALYTICS_FLAGS, analyticsMain } from './analytics'
 import { CSV_KINDS, statsCsv, statsExport, statsSummary, type CsvKind } from './stats-export'
 
-export const STATS_USAGE = `usage: reviewkit stats [--json | --csv ${CSV_KINDS.join('|')}] [--since <date>] [--pr <n>] [--all-repos]`
+export const STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join('|')} | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]`
 
 /**
  * `--since` as an ISO timestamp to compare with finish times. A bare date
@@ -28,19 +29,23 @@ export function parseSince(value: string): string | undefined {
 }
 
 export function main({ positionals, values }: Args): void {
+  if (values.html || values.open || values.out !== undefined) {
+    if (values.json || values.csv !== undefined) usageError(`reviewkit status: choose one of --json, --csv or the page (--html, --open)\n${STATS_USAGE}`)
+    return analyticsMain({ positionals, values: Object.fromEntries(ANALYTICS_FLAGS.filter((flag) => values[flag] !== undefined).map((flag) => [flag, values[flag]])) })
+  }
   if (positionals.length) usageError(STATS_USAGE)
   const csv = values.csv
   if (csv !== undefined && (typeof csv !== 'string' || !(CSV_KINDS as string[]).includes(csv))) {
-    usageError(`reviewkit stats: --csv takes one of ${CSV_KINDS.join(', ')}\n${STATS_USAGE}`)
+    usageError(`reviewkit status: --csv takes one of ${CSV_KINDS.join(', ')}\n${STATS_USAGE}`)
   }
-  if (csv !== undefined && values.json) usageError(`reviewkit stats: choose --json or --csv\n${STATS_USAGE}`)
+  if (csv !== undefined && values.json) usageError(`reviewkit status: choose --json or --csv\n${STATS_USAGE}`)
   const filter: RunFilter = {}
   if (values.since !== undefined) {
     filter.since = parseSince(String(values.since))
-    if (!filter.since) usageError(`reviewkit stats: --since takes a date (2026-11-01) or an ISO time (2026-11-01T09:00Z)\n${STATS_USAGE}`)
+    if (!filter.since) usageError(`reviewkit status: --since takes a date (2026-11-01) or an ISO time (2026-11-01T09:00Z)\n${STATS_USAGE}`)
   }
   if (values.pr !== undefined) {
-    if (!/^[1-9]\d*$/.test(String(values.pr))) usageError(`reviewkit stats: --pr takes a pull request number\n${STATS_USAGE}`)
+    if (!/^[1-9]\d*$/.test(String(values.pr))) usageError(`reviewkit status: --pr takes a pull request number\n${STATS_USAGE}`)
     filter.pr = Number(values.pr)
   }
   // Across repositories, no checkout is needed: read the whole database.

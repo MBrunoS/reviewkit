@@ -10,9 +10,17 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, type ParseArgsConfig } from 'node:util'
 import type { Args } from './args'
 
+/**
+ * Who a command is for. `user` commands are the ones `reviewkit help` lists;
+ * `agent` commands are the review skills' lifecycle API, listed by
+ * `reviewkit help --all`; `hidden` ones are listed nowhere.
+ */
+type Audience = 'user' | 'agent' | 'hidden'
+
 interface Command {
   usage: string
   summary: string
+  audience?: Audience
   options?: NonNullable<ParseArgsConfig['options']>
   load: () => Promise<{ main: (args: Args) => void | Promise<void> }>
 }
@@ -20,6 +28,7 @@ interface Command {
 interface CommandGroup {
   usage: string
   summary: string
+  audience?: Audience
   subcommands: Record<string, Command>
 }
 
@@ -55,15 +64,42 @@ export const RUN_COMMANDS: Record<string, Command> = {
   },
 }
 
+export const CHECK_COMMANDS: Record<string, Command> = {
+  config: {
+    usage: 'check config [--json] [--config <file>] [--notes <file>]',
+    summary: 'validate .reviewkit/config.json and project.md against this repo',
+    options: { json: flag, config: value, notes: value },
+    load: () => import('./check-config'),
+  },
+  review: {
+    usage: 'check review <run|file>',
+    summary: 'validate review.json against the public review schema',
+    load: () => import('./check-review'),
+  },
+  report: {
+    usage: 'check report <run> [--final|--trivial]',
+    summary: "validate the run's report.md",
+    options: { final: flag, trivial: flag },
+    load: () => import('./check-report'),
+  },
+  trace: {
+    usage: 'check trace <run> [--json]',
+    summary: "check a run's session logs against the review's rules: blind plan, subagents, no polling",
+    options: { json: flag },
+    load: () => import('./trace-check'),
+  },
+}
+
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
     usage: 'run <start|cancel|wait|resume> [options]',
     summary: 'start or manage a review run',
+    audience: 'agent',
     subcommands: RUN_COMMANDS,
   },
   review: {
     usage: 'review <pr> --headless [--host claude|codex] [--lite|--standard|--deep|--ultra] [--head <sha> | --resume <run>] [--json]',
-    summary: 'run Phase A with a local agent and save the advisory review',
+    summary: 'review a PR without an interactive session (scripts, cron, CI) and save an advisory draft',
     options: { headless: flag, host: value, ...levelFlags, head: value, resume: value, json: flag },
     load: () => import('./headless'),
   },
@@ -76,122 +112,88 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
   work: {
     usage: 'work <run> --host claude|codex [--stage <stage> [--adopt]] [--session <uuid>]',
     summary: 'claim a ready stage: begin it and return its spec and evidence, or why none can begin',
+    audience: 'agent',
     options: { host: value, stage: value, adopt: flag, session: value },
     load: () => import('./work'),
   },
   submit: {
     usage: 'submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim) [--session <uuid>]',
     summary: "check a claimed stage's output, complete it, and claim the next",
+    audience: 'agent',
     options: { attempt: value, model: value, 'inline-reason': value, host: value, 'no-claim': flag, session: value },
     load: async () => ({ main: (await import('./work')).submit }),
   },
   next: {
     usage: 'next <run> [--json]',
     summary: 'the stages that can begin now, or "done"',
+    audience: 'agent',
     options: { json: flag },
     load: async () => ({ main: (await import('./stage')).next }),
   },
   stage: {
     usage: 'stage spec <run> <stage> [--json] --host claude|codex | stage begin <run> <stage> | stage fail <run> <stage> [--attempt <id>] | stage done <run> <stage> [--model <id>] [--attempt <id>] | stage skip <run> <stage>… --reason <why>',
     summary: 'move a run through its stages; refuses steps out of order',
+    audience: 'agent',
     options: { reason: value, json: flag, host: value, model: value, session: value, attempt: value },
     load: () => import('./stage'),
   },
-  runs: {
-    usage: 'runs',
-    summary: 'list this repository’s finished reviews',
-    load: async () => ({ main: (await import('./stage')).listRuns }),
-  },
   status: {
-    usage: 'status <pr|run> [--json]',
-    summary: "a PR's runs and their stages: done, stale, failed",
-    options: { json: flag },
+    usage: 'status [<pr|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv runs|stages|findings | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]',
+    summary: "your reviews, or one PR's runs; --verbose adds tokens, timing and outcomes, --open an analytics page",
+    options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, html: flag, open: flag, out: value, since: value, pr: value, 'all-repos': flag },
     load: async () => ({ main: (await import('./stage')).status }),
   },
   finding: {
     usage: 'finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id> | finding file|dismiss <run> <finding-id>… [--reason <text>] | finding status <run> [--json]',
     summary: 'record, revise or remove a finding; record it filed or dismissed; show its status',
+    audience: 'agent',
     options: { json: flag, reason: value },
     load: () => import('./findings'),
   },
   evidence: {
     usage: 'evidence add <run> --json | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id>',
     summary: 'record evidence a stage established, list what a stage may reuse, or resolve unchecked work',
+    audience: 'agent',
     options: { json: flag, stage: value, environment: value, by: value },
     load: () => import('./evidence'),
   },
   budget: {
     usage: 'budget <run> [--json] | budget <run> --continue <tokens> | budget <run> --finish',
     summary: "a run's soft token budget: check it, raise it, or stop optional work",
+    audience: 'agent',
     options: { json: flag, continue: value, finish: flag },
     load: () => import('./budget'),
   },
   'revert-check': {
     usage: 'revert-check <run> | --base <rev> --head <rev> [--keep] [--database-url <url>]',
     summary: "do the PR's tests fail with its source reverted?",
+    audience: 'agent',
     options: { base: value, head: value, keep: flag, 'database-url': value },
     load: () => import('./revert-check'),
   },
   report: {
-    usage: 'report <run> [--show|--final|--verification-input [--host claude|codex]] | report --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <n>]',
-    summary: 'render report.md and review.json from the run findings; --html writes an analytics page of finished reviews',
-    options: {
-      final: flag, show: flag, 'verification-input': flag, host: value,
-      html: flag, open: flag, out: value, 'all-repos': flag, since: value, pr: value,
-    },
+    usage: 'report <run> [--show|--final|--verification-input [--host claude|codex]]',
+    summary: 'render report.md and review.json from the run findings',
+    audience: 'agent',
+    options: { final: flag, show: flag, 'verification-input': flag, host: value },
     load: () => import('./report'),
   },
-  'check-review': {
-    usage: 'check-review <run|file>',
-    summary: 'validate review.json against the public review schema',
-    load: () => import('./check-review'),
-  },
-  'check-report': {
-    usage: 'check-report <run> [--final|--trivial]',
-    summary: "validate the run's report.md",
-    options: { final: flag, trivial: flag },
-    load: () => import('./check-report'),
+  check: {
+    usage: 'check <config|review|report|trace> [options]',
+    summary: "validate a repo's .reviewkit/ files, or a run's review.json, report.md or session logs",
+    subcommands: CHECK_COMMANDS,
   },
   cleanup: {
-    usage: 'cleanup [<pr>… | --all] [--dry-run] | cleanup <pr>… --history [--dry-run] | cleanup --retention [--dry-run] | cleanup --trim <run> [--keep-review|--keep-audit [--keep-execute]] [--dry-run]',
-    summary: 'remove review workspaces',
-    options: { all: flag, history: flag, retention: flag, trim: flag, 'keep-audit': flag, 'keep-execute': flag, 'keep-review': flag, 'dry-run': flag },
+    usage: 'cleanup [<pr>… | --all] [--dry-run] | cleanup <pr>… --history [--dry-run] | cleanup --purge [--history] [--dry-run] | cleanup --retention [--dry-run] | cleanup --trim <run> [--keep-review|--keep-audit [--keep-execute]] [--dry-run]',
+    summary: "remove review workspaces; --purge removes everything reviews left in this repo",
+    options: { purge: flag, all: flag, history: flag, retention: flag, trim: flag, 'keep-audit': flag, 'keep-execute': flag, 'keep-review': flag, 'dry-run': flag },
     load: () => import('./cleanup'),
   },
-  purge: {
-    usage: 'purge [--history] [--dry-run]',
-    summary: "remove this repo's review files and unfinished runs; --history also finished runs",
-    options: { history: flag, 'dry-run': flag },
-    load: () => import('./purge'),
-  },
-  setup: {
-    usage: 'setup',
-    summary: 'initialize shared personal settings',
-    load: async () => ({ main: (await import('./settings')).setup }),
-  },
   settings: {
-    usage: 'settings [set --json]',
+    usage: 'settings [init | set --json]',
     options: { json: flag },
-    summary: 'which optional stages run here (your settings)',
+    summary: 'your settings: models and which optional stages run; init creates them',
     load: () => import('./settings'),
-  },
-  'check-config': {
-    usage: 'check-config [--json] [--config <file>] [--notes <file>]',
-    summary: 'validate .reviewkit/config.json against this repo',
-    options: { json: flag, config: value, notes: value },
-    load: () => import('./check-config'),
-  },
-  usage: {
-    usage: 'usage <run|pr> [--line|--json] [--record]',
-    summary: 'tokens a review used, per stage and model',
-    options: { line: flag, json: flag, record: flag },
-    load: () => import('./usage'),
-  },
-  'trace-check': {
-    usage: 'trace-check <run> [--json]',
-    summary: "check a run's session logs against the review's rules: blind plan, subagents, no polling",
-    options: { json: flag },
-    load: () => import('./trace-check'),
   },
   compare: {
     usage: 'compare <before-run> <after-run> [--rates <file>] [--json]',
@@ -199,15 +201,10 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { rates: value, json: flag },
     load: () => import('./compare'),
   },
-  stats: {
-    usage: 'stats [--json | --csv runs|stages|findings] [--since <date>] [--pr <n>] [--all-repos]',
-    summary: 'finished reviews: usage, timing and finding outcomes; export as JSON or CSV',
-    options: { json: flag, csv: value, since: value, pr: value, 'all-repos': flag },
-    load: () => import('./stats'),
-  },
   root: {
     usage: 'root',
     summary: 'print where the tool is installed',
+    audience: 'hidden',
     load: async () => ({ main: () => console.log(toolRoot()) }),
   },
 }
@@ -220,11 +217,28 @@ export function toolRoot(from = dirname(fileURLToPath(import.meta.url))): string
   }
 }
 
-export function helpText(): string {
-  const rows = Object.values(COMMANDS).map((c) => [c.usage.split(' [')[0].split(' |')[0], c.summary])
-  const width = Math.max(...rows.map(([u]) => u.length)) + 2
-  return ['usage: reviewkit <command> [args]', ...rows.map(([u, s]) => `  ${u.padEnd(width)}${s}`), '', 'reviewkit help <command> shows its options'].join('\n')
+/** The commands you run yourself; with `all`, also the ones the review skills run for you. */
+export function helpText({ all = false } = {}): string {
+  const rows = (audience: Audience) => Object.values(COMMANDS)
+    .filter((c) => (c.audience ?? 'user') === audience)
+    .map((c) => [c.usage.split(' [')[0].split(' |')[0], c.summary])
+  const user = rows('user')
+  const agent = all ? rows('agent') : []
+  const width = Math.max(...[...user, ...agent].map(([u]) => u.length)) + 2
+  const list = (r: string[][]) => r.map(([u, s]) => `  ${u.padEnd(width)}${s}`)
+  return [
+    'usage: reviewkit <command> [args]',
+    '',
+    'To review a PR, run /review <N> in Claude Code or $review <N> in Codex, inside the repository.',
+    'These commands are for everything around a review:',
+    '',
+    ...list(user),
+    ...(all ? ['', 'Run by the review skills for you:', '', ...list(agent)] : []),
+    '',
+    `reviewkit help <command> shows its options${all ? '' : '; reviewkit help --all also lists the commands the review skills run'}`,
+  ].join('\n')
 }
+
 
 /** Parse a command's arguments against its options. Throws on an unknown or malformed flag. */
 export function parseCommand(command: Command, argv: string[]): Args {
@@ -247,9 +261,15 @@ async function run(argv: string[]): Promise<void> {
   }
   const [name, ...rest] = argv
   if (name === undefined || name === 'help' || name === '-h' || name === '--help') {
-    const group = rest[0] !== undefined && Object.hasOwn(COMMANDS, rest[0]) ? COMMANDS[rest[0]] : undefined
-    const about = group && 'subcommands' in group && Object.hasOwn(group.subcommands, rest[1]) ? group.subcommands[rest[1]] : group
-    console.log(about ? commandHelp(about) : helpText())
+    const all = rest.includes('--all')
+    const [topic, sub] = rest.filter((arg) => arg !== '--all')
+    const group = topic !== undefined && Object.hasOwn(COMMANDS, topic) ? COMMANDS[topic] : undefined
+    const about = group && 'subcommands' in group && sub !== undefined && Object.hasOwn(group.subcommands, sub) ? group.subcommands[sub] : group
+    if (topic !== undefined && !about) {
+      console.error(`reviewkit: unknown command '${topic}' (reviewkit help)`)
+      process.exit(2)
+    }
+    console.log(about ? commandHelp(about) : helpText({ all }))
     return
   }
   if (!Object.hasOwn(COMMANDS, name)) {

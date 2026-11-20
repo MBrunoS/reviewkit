@@ -11,7 +11,7 @@ disable-model-invocation: true
 
 R is the supplied run id, N its PR and <ws> its workspace. The coordinator owns the stage lifecycle.
 
-Before checking for a hand-off, identify the draft format. A pre-upgrade draft has `report.md` and neither `report-prose.json` nor `review.json`. Keep that draft in Markdown throughout finish. Apply the edits below directly to `report.md` for a pre-upgrade draft and use `"<cli>" report R --final` to validate it. Run `"<cli>" check-review R` only for a structured draft.
+Before checking for a hand-off, identify the draft format. A pre-upgrade draft has `report.md` and neither `report-prose.json` nor `review.json`. Keep that draft in Markdown throughout finish. Apply the edits below directly to `report.md` for a pre-upgrade draft and use `"<cli>" report R --final` to validate it. Run `"<cli>" check review R` only for a structured draft.
 
 If `report.md` is a single `Trivial: …` line, keep it as a one-line report through closeout. Record usage if available and leave it out of the Markdown.
 
@@ -33,7 +33,7 @@ For an interactive draft with no `**Hand-off:** pending` line, go to step 7.3.
 
 The report still stands alone: never mention `checklist.md`, the seeded ids or the app's URLs, which all go away with the trim. Describe what was checked in words.
 
-Run `"<cli>" report R --final`, then `"<cli>" check-review R` for a structured draft.
+Run `"<cli>" report R --final`, then `"<cli>" check review R` for a structured draft.
 
 **7.3 Close out.** Do these in order. Anything posted to GitHub is visible to the whole team, so it happens only after the reviewer says yes in this session, having seen exactly what will be sent.
 
@@ -44,13 +44,13 @@ Run `"<cli>" report R --final`, then `"<cli>" check-review R` for a structured d
 2. **What the review cost.** Run once:
 
    ```bash
-   "<cli>" usage R --line --record
+   "<cli>" status R --verbose --line --record
    ```
 
    It reads the agent's session logs and prints one `Usage: …` line. For a standard report, put it in the `usage` field of `report-prose.json` or at the end of the legacy Markdown. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
 For a requested same-head benchmark, compare the completed findings against the earlier run's `report.md` only after recording the new usage. Verify with `"<cli>" status N` that the earlier run has the same head, and call out earlier blockers that the new review omitted or downgraded. Keep this comparison separate from the review's findings and usage.
 
-Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check-review R`.
+Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check review R`.
 
 3. **`--post`** (only if passed): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
 
@@ -66,7 +66,7 @@ Rerun `"<cli>" report R --final` after updating the prose. For a structured draf
    "<cli>" cleanup --trim R --keep-review
    ```
 
-   Then run `"<cli>" check-review R` again for a structured draft. Run `"<cli>" check-report R --final` for all drafts. It recognizes a single `Trivial: …` line and checks standard reports for surviving issue drafts and references to deleted files. The coordinator marks the finish stage done after all validation passes.
+   Then run `"<cli>" check review R` again for a structured draft. Run `"<cli>" check report R --final` for all drafts. It recognizes a single `Trivial: …` line and checks standard reports for surviving issue drafts and references to deleted files. The coordinator marks the finish stage done after all validation passes.
 
    The trim keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled drafts: a later `--since-last` run starts from them. It deletes everything else: diffs, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once the coordinator completes `finish`, later reviews can use its stored report and structured findings even if the run folder is gone.
 5. **Final message.** Paste the whole of `report.md`. If the reviewer requested a benchmark, append the comparison separately in chat.
