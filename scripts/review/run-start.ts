@@ -90,6 +90,8 @@ import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, mutationStage, type Host } from './settings'
 import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
+import { discoverWorkspaces, ROOT_UNIT, workspaceFiles, workspaceUnit } from './workspaces'
+import { sharedPathRules, sharedPaths } from './shared-paths'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
@@ -650,8 +652,25 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const risk = riskPathRules(notes)
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
   const patterns = risk.patterns
-  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? 'lite' : options.level, mechanical.groups)
-  const automatic = chooseDepth(places, mechanical.riskPaths, patterns, undefined, mechanical.groups)
+  const nonMechanical = new Set(mechanical.riskPaths)
+  const unitCandidates = visible.filter(({ path, kind }) => kind !== 'docs' && nonMechanical.has(path))
+  const headInventory = unitCandidates.length ? workspaceFiles(root, head) : []
+  const workspaces = discoverWorkspaces(root, headInventory, cfg.paths.units, head)
+  const headPaths = new Set(headInventory)
+  const baseWorkspaces = unitCandidates.some(({ path }) => !headPaths.has(path))
+    ? discoverWorkspaces(root, workspaceFiles(root, base), cfg.paths.units, base)
+    : workspaces
+  const units = [...new Set(unitCandidates.map(({ path }) => workspaceUnit(path, headPaths.has(path) ? workspaces : baseWorkspaces)))].sort()
+  const sharedRules = sharedPathRules(notes)
+  for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
+  const shared = [
+    ...sharedPaths(unitCandidates.filter(({ path }) => headPaths.has(path)).map(({ path }) => path), workspaces, sharedRules),
+    ...(baseWorkspaces === workspaces ? [] : sharedPaths(
+      unitCandidates.filter(({ path }) => !headPaths.has(path)).map(({ path }) => path), baseWorkspaces, sharedRules,
+    )),
+  ].sort((a, b) => a.path.localeCompare(b.path))
+  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? 'lite' : options.level, mechanical.groups, units, shared)
+  const automatic = chooseDepth(places, mechanical.riskPaths, patterns, undefined, mechanical.groups, units, shared)
   const routing: RouteRecord = { source: unstated || options.level ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const shownPaths = [...visible, ...byKind('test')].map((f) => f.path)
@@ -903,6 +922,21 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
         `\n## Docs\n${table(byKind('docs'))}`,
         `\n## Generated (not shown in diffs)\n${table(byKind('generated'))}`,
         `\n## Tests\n${byKind('test').length} file(s) changed — listed in tests.diff, which the planner must not read.`,
+        ...(units.some((unit) => unit !== ROOT_UNIT) ? [
+          '\n## Workspace units touched',
+          untrustedBlock('workspace_units', intentBoundary, [...units.slice(0, 20).map((unit) => `- ${JSON.stringify(unit)}`), ...(units.length > 20 ? [`- ${units.length - 20} more`] : [])].join('\n')),
+        ] : []),
+        ...(depth.level === 'standard' && shared.length ? [
+          '\n## Shared paths touched',
+          untrustedBlock('shared_paths', intentBoundary, [
+            ...shared.slice(0, 20).map(({ path, dependents }) => {
+              const packages = dependents.slice(0, 10).map((unit) => JSON.stringify(unit)).join(', ')
+              const remaining = dependents.length > 10 ? `, and ${dependents.length - 10} more` : ''
+              return `- ${JSON.stringify(path)}${packages ? ` — declared dependency of ${packages}${remaining}` : ''}`
+            }),
+            ...(shared.length > 20 ? [`- ${shared.length - 20} more`] : []),
+          ].join('\n')),
+        ] : []),
         ...(excludedSection ? [excludedSection] : []),
       ].join('\n') + '\n',
     )
@@ -1056,7 +1090,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       (mutation ? `  Mutation check: ${mutation.run ? 'enabled' : mutation.reason}.\n` : '') +
       (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
         : `  Explanation: ${explainInline ? `inline (${layout.reason})` : 'in a background explainer'}\n` +
-          (depth.level === 'standard' ? '  Standard: explanation targets removed behaviour, claims and signals; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n' : '')) +
+          (depth.level === 'standard' ? '  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n' : '')) +
       describeEstimate(estimate).map((line) => `  ${line}\n`).join('') +
       (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
       `  ${TOKEN_NOTE}\n` +

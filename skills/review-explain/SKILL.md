@@ -24,7 +24,7 @@ Keep this section as written: later steps add to `explain.md` and never reword i
 
 ## 2. Read the intent and compare
 
-Now read intent, files, project and optional org-misses. Compare them with the paraphrase:
+Now read intent, files, project and optional org-misses. At Standard, use the shared paths listed in files.md to name the dependent packages a change may affect. Dependency declarations identify candidates, so verify caller behavior separately when the claim needs it. Compare the inputs with the paraphrase:
 
 - An effect the intent doesn't mention goes to the change map (Deep) or to Not explained (Standard). It is a finding only when it is risky.
 - A claim the intent makes that the paraphrase doesn't support is a claims finding, with the same wording and category as the claim checks below: mismatch when the code does something else, unstated when the diff shows nothing either way.
@@ -34,7 +34,7 @@ Now read intent, files, project and optional org-misses. Compare them with the p
 The spec's `explainScope` sets how much to explain. Without a spec, use `full`.
 
 - `full` (Deep and Ultra): every section below.
-- `targeted` (Standard): no Change map. Analyze only removed behaviour, the claims the intent makes, and what signals flags (env vars, removed exports and routes, removed behaviour, project rule hits). Replace the Change map with `## Not explained by the intent`: paraphrase effects the intent doesn't account for, or `none`. Don't walk hunks signals doesn't flag, and don't reason open-endedly past that scope. If you see a risk outside it, or a lead past your limits, put one line under `## Needs Deep` naming it instead of investigating; the report suggests `--deep` for it. Leave the section out when there is none.
+- `targeted` (Standard): no Change map. Analyze only removed behaviour, the claims the intent makes, and what signals flags (env vars, removed exports and routes, removed behaviour, project rule hits), plus the potential impact on packages listed under Shared paths touched. Replace the Change map with `## Not explained by the intent`: paraphrase effects the intent doesn't account for, or `none`. Keep hunk-level reading within those leads, and don't reason open-endedly past that scope. If you see a risk outside it, or a lead past your limits, put one line under `## Needs Deep` naming it instead of investigating; the report suggests `--deep` for it. Leave the section out when there is none.
 
 When `mechanical.md` exists, run start found renames and proved each one: every hunk it lists is exactly its base lines with the names replaced. Describe each rename once, not hunk by hunk. Explain the hunks it lists as not part of a rename in full, whatever the scope: a real change can hide among renamed lines. An old name left at the head may be a missed rename: check each one. A rename that crosses a boundary can break a caller, stored data or another service the diff doesn't show: look for one, and write what you find as a finding.
 
