@@ -24,7 +24,7 @@ import { projectRunsApp } from './config'
 import { LEVELS, type ReviewLevel } from './depth'
 import type { Run } from './state'
 import { kindOf } from './target'
-import { knownModel } from './verification'
+import { independent, knownModel } from './verification'
 
 export type Host = 'claude' | 'codex'
 export type ModelRole = 'explain' | 'explainDeep' | 'nearby' | 'verify'
@@ -101,6 +101,7 @@ export interface UserSettings {
     revertCheck: boolean
     /** Diff-scoped mutation testing for Ultra runs with the revert check enabled. */
     mutation: boolean
+    secondExplain: boolean
     /** Only take effect in projects whose notes say how to run the app. */
     execute: boolean
     handoff: boolean
@@ -129,7 +130,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
     claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
     codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna', verify: 'gpt-6-luna' },
   },
-  stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, execute: true, handoff: true },
+  stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, execute: true, handoff: true },
 }
 
 /** The limits a review at `level` follows: the shared limits with that level's overrides applied. */
@@ -368,6 +369,21 @@ export function mutationStage(run: Pick<Run, 'level' | 'mode' | 'target' | 'conf
   return mutationSetting(run.config?.stages)
 }
 
+/** The extra explanation needs a pinned primary and a distinct alternate model. */
+export function secondExplainStage(run: Pick<Run, 'level' | 'mode' | 'config'>, host = run.config?.host): EffectiveStage {
+  const config = run.config
+  if (run.level !== 'ultra' || !config?.stages.secondExplain) return { run: false }
+  if (!config.subagents) return { run: false, reason: 'subagents are off in settings' }
+  if (run.mode === 'headless' && host === 'codex') return { run: false, reason: 'headless Codex cannot dispatch a distinct explainer model' }
+  if (host) {
+    const { explain, explainDeep } = config.models[host]
+    if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
+      return { run: false, reason: 'the configured explain and explainDeep models must be known and distinct' }
+    }
+  }
+  return { run: true }
+}
+
 /** What a review in this repository runs: the user's choices, limited by what the project supports. */
 export function effectiveStages(settings: UserSettings, projectRunsApp: boolean): Record<keyof UserSettings['stages'], EffectiveStage> & { subagents: boolean } {
   const off = SETTINGS_OFF
@@ -380,6 +396,8 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
       : settings.subagents ? { run: true } : { run: false, reason: 'subagents are off' },
     revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
     mutation: mutationSetting(settings.stages),
+    secondExplain: !settings.stages.secondExplain ? { run: false, reason: off }
+      : settings.subagents ? { run: true } : { run: false, reason: 'subagents are off' },
     execute: appOnly(settings.stages.execute),
     handoff: appOnly(settings.stages.handoff),
   }

@@ -31,10 +31,10 @@ import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { needsDeep, renderRecord, requireHumanConfirmation } from './report'
 import { copiedTextProblem } from './check-report'
-import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, type RunState, type Stage, type StageAction } from './runs'
+import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, STAGES, type RunState, type Stage, type StageAction } from './runs'
 import { checkStep, coordinatorWait, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
-import { knownModel } from './verification'
-import { mutationStage } from './settings'
+import { independent, knownModel, modelName } from './verification'
+import { mutationStage, secondExplainStage } from './settings'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
 
@@ -61,7 +61,7 @@ export function main({ positionals, values }: Args): void {
   if (action !== 'skip' && names.length !== 1) usageError(usage)
   if (action === 'skip' && !reason) usageError('reviewkit stage skip needs --reason: the report\'s "Skipped:" line gives it')
   const bad = names.find((n) => !isStage(n))
-  if (bad !== undefined) usageError(`not a stage: ${bad}. The stages: plan, explain, audit, execute, nearby, report, handoff, finish`)
+  if (bad !== undefined) usageError(`not a stage: ${bad}. The stages: ${STAGES.join(', ')}`)
   const stages = names as Stage[]
   const attempt = typeof values.attempt === 'string' ? values.attempt : undefined
   if (attempt !== undefined && action !== 'done' && action !== 'fail') usageError('--attempt is only for stage done and stage fail')
@@ -124,14 +124,24 @@ export function guardFinish(run: Run, action: StageAction): void {
  */
 export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt, inlineReason }: { model?: string; session?: string; attempt?: string; inlineReason?: string } = {}): Run {
   // Owner, state and attempt first: a stale worker must hear that, not to write the output the live attempt owns.
-  checkStep(db, run.key, 'done', stage, { session, attempt })
+  const { stages } = checkStep(db, run.key, 'done', stage, { session, attempt })
+  if (stage === 'second-explain') {
+    const primary = stages.find((row) => row.stage === 'explain')?.model
+    // A run can resume under a different host: its alternate must still come from the pinned settings.
+    const hosts = ['claude', 'codex'] as const
+    const expected = hosts.some((host) => secondExplainStage(run, host).run
+      && knownModel(model) && modelName(model) === modelName(run.config!.models[host].explain))
+    if (!expected || !knownModel(model) || !knownModel(primary) || !independent(model, { sourceModels: [primary] })) {
+      throw new Refused('second-explain requires --model naming the pinned alternate model, distinct from the recorded primary')
+    }
+  }
   const ws = join(run.root, run.workspace)
   const file = OUTPUT[stage]
   if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
   }
-  if (stage === 'explain' && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
-    throw new Refused(`explain.md has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`)
+  if ((stage === 'explain' || stage === 'second-explain') && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
+    throw new Refused(`${file} has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`)
   }
   // The report's "Deep suggested" line copies these as written, and the report stage can't edit another stage's output.
   const deepFile = NEEDS_DEEP_FILES[stage]

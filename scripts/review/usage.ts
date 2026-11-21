@@ -94,7 +94,7 @@ export interface LogStream {
   events: LogEvent[]
 }
 
-export const STAGES = ['setup', 'plan', 'explain', 'nearby', 'audit', 'execute', 'report', 'handoff', 'finish', 'other'] as const
+export const STAGES = ['setup', 'plan', 'explain', 'second-explain', 'nearby', 'audit', 'execute', 'report', 'handoff', 'finish', 'other'] as const
 export type Stage = (typeof STAGES)[number]
 
 export interface UsageRow {
@@ -449,11 +449,11 @@ export const CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`
  * or a `reviewkit work|submit N-<seq>` call whose output says which stage it claimed (`"began":"<stage>"`).
  */
 function explicitStage(text: string, pr: Stem, result?: string): Stage | undefined {
-  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(plan|explain|audit|execute|nearby|report|handoff|finish)(?=\\s|["'\`;&|)]|$)`).exec(text)?.[1] as Stage | undefined
+  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(${STAGE_NAMES})(?=\\s|["'\`;&|)]|$)`).exec(text)?.[1] as Stage | undefined
   return begun ?? claimedStage(text, pr, result)?.stage
 }
 
-const STAGE_NAMES = 'plan|explain|audit|execute|nearby|report|handoff|finish'
+const STAGE_NAMES = 'plan|explain|second-explain|audit|execute|nearby|report|handoff|finish'
 
 /**
  * A line ReviewKit printed that the matchers read: `work` and `submit`'s JSON
@@ -484,7 +484,7 @@ export function claimedStages(text: string, pr: Stem | undefined, result?: strin
 export function stageMarker(text: string, pr: Stem): Stage | null {
   const explicit = explicitStage(text, pr)
   if (explicit) return explicit
-  const skill = text.match(/skills\/review-(plan|explain|nearby|audit|execute|handoff)\/SKILL\.md/)
+  const skill = text.match(/skills\/review-(plan|explain|second-explain|nearby|audit|execute|handoff)\/SKILL\.md/)
   if (skill) return skill[1] as Stage
   const n = `${pr}(?!\\d)`
   if (new RegExp(`\\.review/${folderOf(pr)}(?!\\d)/runs/\\d+/verification-input\\.json`).test(text)) return 'report'

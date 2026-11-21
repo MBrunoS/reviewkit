@@ -7,7 +7,7 @@
  * skipped both satisfy a later stage's prerequisite; failed does not.
  */
 import { parseRunIdOf, runIdOf } from './target'
-export const STAGES = ['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const
+export const STAGES = ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const
 export type Stage = (typeof STAGES)[number]
 export type StageState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
 export type RunState = 'active' | 'finished' | 'abandoned' | 'interrupted' | 'preparing'
@@ -27,10 +27,11 @@ export interface StageRow {
 export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
   plan: [],
   explain: [],
+  'second-explain': ['explain'],
   audit: ['plan'],
   execute: ['audit'],
   nearby: ['explain', 'audit', 'execute'],
-  report: ['plan', 'explain', 'audit', 'execute', 'nearby'],
+  report: ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby'],
   handoff: ['report'],
   finish: ['report', 'handoff'],
 }
@@ -39,6 +40,7 @@ export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
 export const OUTPUT: Partial<Record<Stage, string>> = {
   plan: 'plan.md',
   explain: 'explain.md',
+  'second-explain': 'second-explain.md',
   audit: 'audit.md',
   execute: 'execute.md',
   nearby: 'nearby.md',
@@ -74,6 +76,7 @@ export function hasParaphrase(text: string): boolean {
 export const REQUIRED: readonly Stage[] = ['plan', 'report', 'finish']
 
 export const isStage = (name: string): name is Stage => (STAGES as readonly string[]).includes(name)
+const defaultState = (stage: Stage): StageState => stage === 'second-explain' ? 'skipped' : 'pending'
 const satisfied = (s: StageState | undefined) => s === 'done' || s === 'skipped'
 
 /**
@@ -85,8 +88,8 @@ export function refusal(run: RunState, stages: StageRow[], action: StageAction, 
   if (run === 'abandoned') return 'this run was abandoned'
   if (run === 'preparing') return 'this run is still preparing its workspace'
   if (run === 'interrupted') return 'this run was interrupted; resume it before continuing'
-  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state
-  const current = state(stage) ?? 'pending'
+  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state ?? defaultState(s)
+  const current = state(stage)
   switch (action) {
     case 'begin': {
       if (current === 'running') return `${stage} is already running`
@@ -109,7 +112,7 @@ export const AFTER: Record<StageAction, StageState> = { begin: 'running', done: 
 
 /** The stages that may begin now, in review order. Empty with `done: true` once every stage is done or skipped. */
 export function nextStages(run: RunState, stages: StageRow[]): { ready: Stage[]; running: Stage[]; done: boolean } {
-  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state ?? 'pending'
+  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state ?? defaultState(s)
   const done = STAGES.every((s) => satisfied(state(s)))
   if (run !== 'active') return { ready: [], running: [], done }
   return {
