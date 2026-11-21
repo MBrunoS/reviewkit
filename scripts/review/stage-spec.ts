@@ -14,6 +14,7 @@ import { baselineFindings, type BaselineFindings } from './lifecycle'
 import { loadConfig } from './config'
 import { testPatterns } from './paths'
 import { getRun, Refused, stagesOf, type Db, type Run } from './state'
+import { COMMENTS_FILE, NON_FINDINGS_FILE, SETTLED_RULE } from './settled'
 
 const SKILLS: Record<Stage, string> = {
   plan: 'review-plan', explain: 'review-explain', audit: 'review-audit', execute: 'review-execute',
@@ -25,14 +26,17 @@ const INPUTS: Record<Stage, string[]> = {
   audit: ['meta.json', 'intent.md', 'plan.md', 'tests.diff', 'source.diff', 'signals.md', 'project.md'],
   execute: ['meta.json', 'plan.md', 'audit.md', 'project.md'],
   nearby: ['meta.json', 'plan.md', 'explain.md', 'execute.md'],
-  report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md'],
+  report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md', COMMENTS_FILE, NON_FINDINGS_FILE],
   handoff: ['meta.json', 'intent.md', 'report.md', 'audit.md', 'execute.md', 'project.md'],
   finish: ['meta.json', 'report.md', 'review.json', 'report-prose.json', 'checklist.md'],
 }
 
-/** A Lite run's single pass runs as its report stage, with its own skill and the scripted context only. */
+/**
+ * A Lite run's single pass runs as its report stage, with its own skill and the scripted context only.
+ * It writes the report, so it reads what's already settled too, last (#74, #71).
+ */
 const LITE_SKILL = 'review-lite'
-const LITE_INPUTS = ['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'project.md', 'org-misses.md']
+const LITE_INPUTS = ['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'project.md', 'org-misses.md', COMMENTS_FILE, NON_FINDINGS_FILE]
 const isLitePass = (run: Run, stage: Stage) => run.level === 'lite' && stage === 'report'
 
 /** Stages that work before reading earlier conclusions: they never see the baseline's findings. */
@@ -192,7 +196,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
         ...effectiveStages(settings, false).verifyFindings,
         models: verificationModels(settings, host),
         ...(host === 'codex' ? { reasoningEffort: 'low' } : {}),
-        independence: 'Give the verifier only the verification input and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier.',
+        independence: 'Give the verifier only the verification input, the settled files it lists in context, and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier.',
       },
     } : {}),
     // The blind stages' closed paths, from the classifier the ledger withholds by (#91).
@@ -233,6 +237,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       ...(run.mode === 'headless' && stage !== 'finish' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : []),
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
       'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.',
+      ...(stage === 'report' ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : []),
       ...(findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : []),
       ...(stage === 'explain' ? [
         `Write explain.md's "What the diff does" section from the code before you read intent.md, and keep it as written.${background || !planStarted ? ' Do not open intent.md until that section has a description under it.' : ' paraphrase.blind is false: plan already began in this session and may have read the intent, so mark the paraphrase as the skill says.'}`,

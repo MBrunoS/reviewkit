@@ -74,7 +74,7 @@ describe('budget settings', () => {
   it('budgets only Lite by default, keeps the limits the skills used to hard-code, and bounds Standard tighter', () => {
     expect(DEFAULT_SETTINGS.budget).toEqual({
       tokens: { lite: 200_000 },
-      limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
+      limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40, commentsChars: 12_000, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
       headless: 'skip-optional',
     })
   })

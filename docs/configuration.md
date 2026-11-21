@@ -81,6 +81,7 @@ Interactive and headless starts apply the limits. Run `reviewkit cleanup --reten
 | `budget.limits.signalsChars` | 16000 | Maximum characters of generated signals |
 | `budget.limits.callersChars` | 8000 | Maximum characters of caller entries; the fixed header and cut notices are retained separately |
 | `budget.limits.callerCandidates` | 40 | Maximum symbol/caller pairs, ranked by changed caller first, then proximity to the defining file |
+| `budget.limits.commentsChars` | 12000 | Maximum characters of a PR's review threads and comments in `comments.md`, open threads first. Whole entries are kept or left out; the header and cut notice are retained separately |
 | `budget.headless` | `skip-optional` | What a headless review does once its token budget is spent: `skip-optional` skips nearby and execute, `continue` keeps going and records the overrun |
 
 Limits can be `0`, which means no optional work or context payload of that kind. Character counts use JavaScript string length; truncation does not split a surrogate pair. Context cut notices are outside the payload allowance. Set a token budget, a level's overrides or one override to `null` in a settings patch to clear it. A cleared default, such as Lite's token budget, stays in your settings as `null`, so it stays cleared. Only Lite has a token budget by default: measure with `reviewkit compare` before picking one for another level. Settings files written before Lite still load: `budget.tokens.quick` and `budget.limits.quick` are read as Lite's, unless the file also sets `lite`.

@@ -21,6 +21,8 @@ Every explain/audit Blocker or Should fix and nearby Follow-up must survive as a
 
 For execute results, confirmed probes fully covering a case resolve its audit finding, or reduce it to an optional Test improvement; list the case as exercised locally. Defects supply independent findings and merge with matching audit findings. Inconclusive probes leave findings with their blocking reason.
 
+Then apply what's already settled: `comments.md` (the PR's review threads, PR targets only) and `non-findings.md` (what the project says isn't a problem here), when the workspace has them. Read `<root>/skills/review-pr/settled.md` and follow it for every finding: a point a thread or entry already covers isn't recorded again without new evidence, and goes in `settled` instead.
+
 Group by category, then H/M risk and blast radius. Dedupe by case/location, retaining the strongest category supported by evidence. Demote unproven Blockers to Should fix (“verify X”), and set `details[ID].raisedAs` to `"Blocker"` on each: at Standard these are the only claims the verifier checks. Evidence is a source-linked failing scenario, result or command; do not invent findings without evidence. Keep Should fix 5, Test improvement 3 and Follow-up 3 in the main sections; Blockers have no cap. Every overflow finding goes individually to Also noted. A disputed claim stays visible there and does not affect the verdict.
 
 The report must stand alone after trim: no stage filenames, diffs, probe paths or plan IDs. Describe cases in words. Unfiled issues/<slug>.md drafts may be named; filed drafts use their issue URLs. Verify all source links at pinned commits as categories.md requires; base links identify removed code. Use What happens, Evidence, category-specific reason and Fix for each Blocker/Should fix, preserving uncertainty. No praise or style comments. Omit empty optional sections.
@@ -53,6 +55,8 @@ Write `<ws>/report-prose.json`: one JSON object with these fields.
   - `sourceModels`: model IDs, as below. `sourceStages`: distinct values from `plan`, `audit`, `explain`, `nearby`, `execute`, `report`.
   - `removedBehaviour`: 1-based data-row numbers of explain.md's "Removed behaviour" table whose verdict is Fewer situations or Dropped, not explained.
   - `raisedAs`: only `"Blocker"`, only on a Should fix demoted for want of proof.
+  - `overrides`: only on a finding raised again over a settled point with new evidence: `{"thread": "<link>"}` or `{"nonFinding": "<heading>"}`, as settled.md says.
+- `settled` (optional): the points not raised again because a review thread or non-findings entry settles them, each `{"what": "…", "thread": "<link>"}` or `{"what": "…", "nonFinding": "<heading>"}`. The renderer lists them under Also noted.
 - `trivial`: only for the trivial fast path, the single `Trivial: …` line, with no other prose and no findings.
 - `usage`: leave it out; finish adds it.
 
@@ -70,6 +74,7 @@ The render refuses, so get these right the first time:
 - A Blocker or Should fix without `what`, `reason` and `fix`, or a quote not found in its range at head.
 - An explain.md "Removed behaviour" Verdict cell that doesn't begin with Replaced, Fewer situations, Dropped on purpose, Dropped, not explained or Mechanical. Fix explain.md's cell, then render again.
 - A Fewer situations or Dropped, not explained row that no Blocker or Should fix lists in `removedBehaviour`.
+- A `settled` entry or `overrides` whose thread link isn't one `comments.md` lists, or whose `nonFinding` isn't an exact `non-findings.md` heading.
 
 ## Submit
 

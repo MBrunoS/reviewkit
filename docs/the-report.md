@@ -59,7 +59,7 @@ The full definitions, examples and caps: `skills/review-pr/categories.md`.
 | Verified | when any | What the PR's tests, the revert check or a probe proved |
 | Checked by hand | after a hand-off | Your results, in words |
 | Check manually, On device | when any | What only a person can observe and nobody checked yet |
-| Also noted | when any | Findings over their cap, one line each |
+| Also noted | when any | Findings over their cap and disputed findings, one line each; then points not raised again because a PR review thread or a non-findings entry already settles them, with the thread's link or the entry's heading ([Already settled](finding-lifecycle.md#already-settled)) |
 
 Code locations in "How it's built" and in findings are GitHub links pinned to the reviewed commit, so they still point at the right line after the PR changes.
 
@@ -72,7 +72,8 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | `summary` | Markdown bullets for What this PR does, followed by the How it's built table and the Focus section |
 | `header` | Optional intent, plan, tests and execution summary, plus the pending hand-off line when applicable |
 | `notes` | Optional Markdown sections for Verified, Checked by hand, Check manually and On device |
-| `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), `sourceModels` for the models that raised the claim, `raisedAs: "Blocker"` on a Should fix demoted for want of proof (a Standard review verifies only these), `sourceStages` for the stages whose output raised the finding (`plan`, `audit`, `explain`, `nearby`, `execute` or `report`; a test gap is `plan` and `audit`), and `removedBehaviour`: the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap (Fewer situations or Dropped, not explained) the finding covers |
+| `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), `sourceModels` for the models that raised the claim, `raisedAs: "Blocker"` on a Should fix demoted for want of proof (a Standard review verifies only these), `overrides` (`{"thread": "<link>"}` or `{"nonFinding": "<heading>"}`) on a finding raised again with new evidence over a settled point, `sourceStages` for the stages whose output raised the finding (`plan`, `audit`, `explain`, `nearby`, `execute` or `report`; a test gap is `plan` and `audit`), and `removedBehaviour`: the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap (Fewer situations or Dropped, not explained) the finding covers |
+| `settled` | Optional list of points not raised again, each `{"what": "…", "thread": "<link>"}` or `{"what": "…", "nonFinding": "<heading>"}`: the renderer lists them under Also noted. A thread must be one `comments.md` lists, and a heading one `non-findings.md` has |
 | `usage` | Optional last line from `reviewkit status <run> --verbose --line` |
 | `confirmedBy`, `models`, `provenance` | Optional structured attribution for the export |
 | `humanResults` | The reviewer's observations as text. Finishing a headless draft requires this field and `confirmedBy`. The coordinator uses the observations when updating the findings and report prose. |
@@ -80,7 +81,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 
 `reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Each structured render saves the review, including verifier decisions, and the inputs needed to reproduce the Markdown. Phase B updates the findings and prose, then reruns the renderer with `--final`. Finish checks that the saved inputs match the final artifacts. Both workspace copies survive trim. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
 
-`reviewkit report <run> --verification-input --host <claude|codex>` (the host is required) selects one independent model and prints its candidates with their cited code and a fingerprint for the exact claim and reviewed commits. Only Should fix findings with claim evidence are eligible. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Settings control whether a new batch is selected. Draft and final rendering apply each saved decision while its matching finding still has claim evidence. Changing the claim the verifier saw (its `what`, rule, evidence, location, category, risk or producers) drops the decision, and the renderer says how many saved decisions it ignored. The decision and reason survive in `review.json`.
+`reviewkit report <run> --verification-input --host <claude|codex>` (the host is required) selects one independent model and prints its candidates with their cited code and a fingerprint for the exact claim and reviewed commits, and in `context` the run's `comments.md` and `non-findings.md` when it has them, for the verifier to weigh each claim against. Only Should fix findings with claim evidence are eligible. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Settings control whether a new batch is selected. Draft and final rendering apply each saved decision while its matching finding still has claim evidence. Changing the claim the verifier saw (its `what`, rule, evidence, location, category, risk or producers) drops the decision, and the renderer says how many saved decisions it ignored. The decision and reason survive in `review.json`.
 
 ## How the report is checked
 
@@ -90,6 +91,7 @@ The renderer applies the same checks as `reviewkit check report <run>`. Fix the 
 - a Blocker or Should fix is missing one of its four fields;
 - the report points at a file the review deletes, or at a plan case ID. The report copies unchecked work and `## Needs Deep` lines from earlier stages as written, so those are checked where they're written: `evidence add` refuses such an unchecked item, and a stage can't be marked done with such a Needs Deep line. If an older run still has one, the refusal names it;
 - the removed-behaviour count disagrees with what the explainer found, or there are gaps but no Blocker or Should fix;
+- a `settled` entry or an `overrides` names a review thread `comments.md` doesn't list, or a heading `non-findings.md` doesn't have (the renderer checks this; `check report` reads only the Markdown);
 - with `--final`, the hand-off is still pending.
 
 A report can't be confused with another head's. It lives in its own run's folder, and a run has one head, so a rerun for new commits writes a new report next to the old one instead of over it.

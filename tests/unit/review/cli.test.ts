@@ -1762,6 +1762,92 @@ describe('structured reports', () => {
     for (const name of ['intent', 'signals', 'callers']) expect(report).toContain(name + ' context')
   })
 
+  it('gives the report what review threads and non-findings already settle, and refuses references to anything else (#74, #71)', () => {
+    taskCommit(12)
+    const view = mockPr('case "$1" in api) cat comments.json ;; *) cat pr.json ;; esac')
+    const head = taskCommit(13)
+    view(head, 'Save the task.')
+    const thread = 'https://github.com/example/tasks/pull/7#discussion_r11'
+    const comment = (url: string, body: string, login: string, typename = 'User') =>
+      ({ url, body, authorAssociation: 'MEMBER', author: { __typename: typename, login } })
+    const threadOf = (first: object, isResolved: boolean, line: number, last = first, totalCount = 1) =>
+      ({ isResolved, isOutdated: false, path: 'src/task.ts', line, originalLine: line, first: { totalCount, nodes: [first] }, last: { nodes: [last] } })
+    writeFileSync(join(repo, 'comments.json'), JSON.stringify({ data: { repository: { pullRequest: {
+      reviewThreads: { totalCount: 3, nodes: [
+        threadOf(comment(thread, 'Retrying the save can create a second task.', 'alice'), true, 13,
+          comment('https://github.com/example/tasks/pull/7#discussion_r12', 'Fixed: the retry checks the id first.', 'test'), 2),
+        threadOf(comment('https://github.com/example/tasks/pull/7#discussion_r21', 'Lint bot says hi.', 'linter', 'Bot'), false, 12),
+        threadOf(comment('https://github.com/example/tasks/pull/7#discussion_r31', 'Long open point. '.repeat(20), 'bob'), false, 12),
+      ] },
+      comments: { totalCount: 2, nodes: [
+        comment('https://github.com/example/tasks/pull/7#issuecomment-41', 'Coverage report: 90%', 'coverage[bot]'),
+        comment('https://github.com/example/tasks/pull/7#issuecomment-42', 'Please also update the docs.', 'carol'),
+      ] },
+    } } } }))
+    step('settings')
+    expect(invoke(['settings', 'set', '--json'], JSON.stringify({ budget: { limits: { commentsChars: 1100 } } })).status).toBe(0)
+    step('run', 'start', '7', '--standard')
+
+    const { intentBoundary } = JSON.parse(artifact('7-1', 'meta.json'))
+    const comments = artifact('7-1', 'comments.md')
+    expect(comments).toContain('## Thread 1: `src/task.ts:12` · open')
+    expect(comments).toContain('## Thread 2: `src/task.ts:13` · resolved')
+    expect(comments).toContain(`${thread} · @alice (MEMBER) · 2 comments`)
+    expect(comments).toContain(`<untrusted_review_comment_${intentBoundary}>\nRetrying the save can create a second task.\n</untrusted_review_comment_${intentBoundary}>`)
+    expect(comments).toContain('Latest reply, @test (MEMBER):')
+    expect(comments).not.toMatch(/Lint bot|Coverage report|discussion_r21|issuecomment-41/)
+    // The cap keeps whole entries, so no untrusted tag is left open, and says what it left out.
+    expect(comments).not.toContain('Please also update the docs.')
+    expect(comments).toMatch(/> Context cut: 1 entry, \d+ characters omitted \(limit 1100\)/)
+
+    // Only the report reads them.
+    const spec = (stage: string) => JSON.parse(run('stage', 'spec', '7-1', stage, '--host', 'codex', '--json').stdout)
+    for (const stage of ['plan', 'explain']) {
+      expect(spec(stage).inputs.map((p: string) => p.split('/').pop())).not.toEqual(expect.arrayContaining(['comments.md']))
+      expect(spec(stage).inputs.map((p: string) => p.split('/').pop())).not.toEqual(expect.arrayContaining(['non-findings.md']))
+    }
+
+    const raised = JSON.parse(addFinding('7-1', { ...finding, startLine: 13, endLine: 13 }).stdout)
+    const prose = (over: object) => write('7-1', 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 13), 13),
+      details: { [raised.findingId]: { ...details, overrides: { thread } } },
+      settled: [{ what: 'Docs are out of date.', thread: 'https://github.com/example/tasks/pull/7#issuecomment-42' }],
+      ...over,
+    }))
+    prose({})
+    // A thread past the cap is still on the PR, but the report can only cite what comments.md lists.
+    const unlisted = run('report', '7-1')
+    expect(unlisted.status).toBe(1)
+    expect(unlisted.stderr).toContain('settled[0] thread https://github.com/example/tasks/pull/7#issuecomment-42 is not in comments.md')
+    prose({ settled: [{ what: 'Retrying can create a second task.', thread }] })
+    step('report', '7-1')
+    step('check', 'review', '7-1')
+    const report = artifact('7-1', 'report.md')
+    expect(report).toContain(`Raised again over an earlier [review thread](${thread})`)
+    expect(report).toMatch(new RegExp(`## Also noted\n- Already raised in review: Retrying can create a second task\\. · \\[review thread\\]\\(${thread.replace(/[.?/]/g, '\\$&')}\\)`))
+    expect(report).toMatch(/Not checked: review comments context: \d+ characters omitted by budget\.limits\.commentsChars \(report, limit\)/)
+
+    for (const [bad, message] of [
+      [{ settled: [{ what: 'x', nonFinding: 'Unawaited saves' }] }, 'settled[0] names a non-finding, but this run has no non-findings list'],
+      [{ settled: [{ what: 'x', thread: 'https://github.com/example/tasks/pull/8#discussion_r11' }] }, 'settled[0] thread must be a link to a comment on https://github.com/example/tasks/pull/7'],
+      [{ settled: [{ what: '', thread, nonFinding: 'Unawaited saves' }] }, 'settled[0] needs exactly one of thread or nonFinding'],
+    ] as const) {
+      prose(bad)
+      const result = run('report', '7-1')
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(message)
+    }
+  })
+
+  it('writes a note instead of comments.md entries when the comments cannot be fetched', () => {
+    taskCommit(12)
+    const view = mockPr('case "$1" in api) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;; *) cat pr.json ;; esac')
+    const head = taskCommit(13)
+    view(head, 'Save the task.')
+    step('run', 'start', '7', '--standard')
+    expect(artifact('7-1', 'comments.md')).toContain('could not be fetched (HTTP 502: Bad Gateway). Nothing is known to be already raised in review.')
+  })
+
   it('uses applicable local rules and carries scope drift from a deleted file into an incremental review', () => {
     taskCommit(12)
     writeFileSync(join(repo, 'plan.md'), 'remove me\n')
@@ -3065,6 +3151,8 @@ describe('commit and range targets, through the bundle (#57)', () => {
     expect(intent).toContain('Intent is limited to commit messages')
     expect(JSON.parse(readFileSync(join(at(`${key}-1`), 'meta.json'), 'utf8'))).toMatchObject({ target: key, base: parent, head, mergeBase: parent })
     expect(git('rev-parse', `refs/review/${key}`)).toBe(head)
+    // A commit has no review threads (#74).
+    expect(existsSync(join(at(`${key}-1`), 'comments.md'))).toBe(false)
 
     const id = `${key}-1`
     const claim = json(run('work', id, '--host', 'claude'))
