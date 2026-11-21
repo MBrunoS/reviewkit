@@ -1,4 +1,6 @@
 import type { RenameGroup } from './mechanical'
+import type { SharedPath } from './shared-paths'
+import { pathRules } from './path-rules'
 
 /** The levels a new review runs at. Each does different work, not only with a different model. */
 export const LEVELS = ['lite', 'standard', 'deep', 'ultra'] as const
@@ -35,41 +37,32 @@ const defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permi
  * every review in the checkout.
  */
 export function riskPathRules(notes: string): { patterns: RegExp[]; errors: string[] } {
-  const patterns: RegExp[] = []
-  const errors: string[] = []
-  let inSection = false
-  notes.split(/\r?\n/).forEach((line, i) => {
-    const heading = /^#{1,2} (.*)$/.exec(line)
-    if (heading) inSection = /^Risk paths\s*$/.test(heading[1])
-    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null
-    if (!bullet) return
-    try {
-      patterns.push(new RegExp(bullet[1]))
-    } catch (e) {
-      errors.push(`line ${i + 1}: Risk paths bullet \`${bullet[1]}\` is not a valid regex (${(e as Error).message})`)
-    }
-  })
-  return { patterns, errors }
+  return pathRules(notes, 'Risk paths')
 }
 
 export const riskPatterns = (notes: string): RegExp[] => riskPathRules(notes).patterns
 
 /**
  * Route a change to a level: a risk path or 16+ locations to Deep, up to 3
- * locations to Lite, everything else to Standard. Ultra is never automatic.
+ * locations in at most one workspace unit and no shared paths to Lite.
+ * Everything else goes to Standard. Ultra is never automatic.
  * `risk` is true when the automatic choice was Deep because of a risk path.
  * A mechanical rename counts as one location, and its reason names it (#76):
  * `places` and `paths` then come from mechanicalChanges.
  */
-export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: ReviewLevel, renames: RenameGroup[] = [], units: string[] = []) {
+export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: ReviewLevel, renames: RenameGroup[] = [], units: string[] = [], shared: SharedPath[] = []) {
   const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)))
-  const level: ReviewLevel = risk || places >= 16 ? 'deep' : places <= 3 && units.length <= 1 ? 'lite' : 'standard'
+  const level: ReviewLevel = risk || places >= 16 ? 'deep' : places <= 3 && units.length <= 1 && !shared.length ? 'lite' : 'standard'
   const locations = renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`
   const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : ''
   const unitReason = units.length > 1
     ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(', ')}${moreUnits})`
     : ''
-  const reason = risk ? `risk path ${risk}` : locations + unitReason
+  const first = shared[0]
+  const dependentCount = first?.dependents.length ?? 0
+  const callers = dependentCount ? ` (declared as a dependency by ${dependentCount} workspace unit${dependentCount === 1 ? '' : 's'})` : ''
+  const sharedReason = first ? `; shared path ${JSON.stringify(first.path)}${callers}${shared.length > 1 ? ` and ${shared.length - 1} more` : ''}` : ''
+  const reason = risk ? `risk path ${risk}` : locations + unitReason + sharedReason
   return override
     ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false }
     : { level, reason, risk: risk !== undefined }

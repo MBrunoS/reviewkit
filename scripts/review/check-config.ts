@@ -9,7 +9,7 @@
  *
  * Errors (exit 1): invalid JSON, a field of the wrong type, a regex that
  * doesn't compile (double escaping in JSON is the usual cause), including a
- * `Risk paths` bullet in project.md, reported with its line, an `exclude`
+ * path rule in project.md, reported with its line, an `exclude`
  * entry that isn't a path glob, or a `.reviewkit/org/non-findings.md` entry
  * with no reason under it or a heading used twice.
  * Warnings (exit 0): a path, exclude pattern or signal rule that matches nothing, a file that
@@ -27,6 +27,7 @@ import { classifyPath, excludeProblem, type PathKind } from './paths'
 import { reviewRules } from './review-rules'
 import { nonFindingEntries } from './settled'
 import { isRunnerName } from './runners'
+import { sharedPathRules, sharedPaths, sharedWorkspacePackages, type SharedPath } from './shared-paths'
 import { matchesPath } from './scope'
 import { noInput } from './spawn'
 import { discoverWorkspaces, workspaceFiles, workspaceUnit } from './workspaces'
@@ -37,6 +38,8 @@ export interface ConfigReport {
   warnings: string[]
   kinds: Record<PathKind, { count: number; samples: string[] }>
   units?: string[]
+  sharedPaths?: { count: number; samples: SharedPath[] }
+  sharedPackages?: { root: string; dependents: string[] }[]
 }
 
 const isStringArray = (x: unknown) => Array.isArray(x) && x.every((v) => typeof v === 'string')
@@ -182,7 +185,6 @@ export function main({ positionals, values }: Args): void {
   const report: ConfigReport = { configFile: existsSync(file) ? file : null, errors: [], warnings: [], kinds: {} as ConfigReport['kinds'] }
 
   let raw: Record<string, any> | null = null
-  let files: string[] = []
   if (report.configFile) {
     try {
       raw = JSON.parse(readFileSync(file, 'utf8'))
@@ -191,26 +193,32 @@ export function main({ positionals, values }: Args): void {
       report.errors = [`not valid JSON: ${(e as Error).message}`]
     }
   }
+  const notes = typeof values.notes === 'string' ? values.notes : join(root, PROJECT_NOTES_PATH)
+  const org = join(root, ORG_RULES_PATH)
+  const projectNotes = existsSync(notes) ? readFileSync(notes, 'utf8') : ''
+  const orgRules = existsSync(org) ? readFileSync(org, 'utf8') : ''
+  const sharedRules = sharedPathRules(projectNotes)
+
   if (!report.errors.length) {
-    files = workspaceFiles(root)
+    const files = workspaceFiles(root)
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG
     Object.assign(report, inspect(files, cfg, raw))
     const workspaces = discoverWorkspaces(root, files, cfg.paths.units)
     report.units = [...new Set(files.map((path) => workspaceUnit(path, workspaces)))].sort()
     for (const pattern of workspaces.unmatchedPatterns)
       report.warnings.push(`paths.units pattern ${JSON.stringify(pattern)} matches no file in the repository`)
-  }
-  // The CLI reads risk path regexes and selectors from the Markdown notes.
-  const notes = typeof values.notes === 'string' ? values.notes : join(root, PROJECT_NOTES_PATH)
-  const org = join(root, ORG_RULES_PATH)
-  const projectNotes = existsSync(notes) ? readFileSync(notes, 'utf8') : ''
-  const orgRules = existsSync(org) ? readFileSync(org, 'utf8') : ''
-  if (!report.errors.length) {
+    const eligible = files.filter((path) => {
+      const kind = classifyPath(path, cfg)
+      return (kind === 'source' || kind === 'config') && !cfg.exclude.some((pattern) => matchesPath(path, pattern))
+    })
+    const shared = sharedPaths(eligible, workspaces, sharedRules)
+    report.sharedPaths = { count: shared.length, samples: shared.slice(0, 8) }
+    report.sharedPackages = [...sharedWorkspacePackages(workspaces)].map(([root, dependents]) => ({ root, dependents }))
     const titles = (raw?.signals as ReviewConfig['signals'] | undefined)?.map(({ title }) => title) ?? []
     report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) =>
       `${error.startsWith('org:') ? org : notes}: ${error}`))
   }
-  report.errors.push(...riskPathRules(projectNotes).errors.map((error) => `${notes} ${error}`))
+  report.errors.push(...[...riskPathRules(projectNotes).errors, ...sharedRules.errors].map((error) => `${notes} ${error}`))
   // A report names the entry a finding overrides by its heading (#71).
   const nonFindings = join(root, ORG_NON_FINDINGS_PATH)
   if (existsSync(nonFindings)) report.errors.push(...nonFindingEntries(readFileSync(nonFindings, 'utf8')).errors.map((error) => `${nonFindings}: ${error}`))
@@ -222,6 +230,9 @@ export function main({ positionals, values }: Args): void {
     if (report.kinds.source) {
       for (const [k, v] of Object.entries(report.kinds)) console.log(`${k.padEnd(9)} ${String(v.count).padStart(6)}  ${v.samples.join(', ')}`)
       if (report.units?.length) console.log(`workspace units: ${report.units.join(', ')}`)
+      if (report.sharedPaths?.count) console.log(`shared paths (${report.sharedPaths.count}): ${report.sharedPaths.samples.map(({ path }) => path).join(', ')}`)
+      for (const { root, dependents } of report.sharedPackages ?? [])
+        console.log(`shared package: ${root} (depended on by ${dependents.join(', ')})`)
       for (const w of report.warnings) console.log(`warning: ${w}`)
       if (!report.warnings.length) console.log('no warnings')
     }

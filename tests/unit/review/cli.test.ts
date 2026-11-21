@@ -1995,6 +1995,45 @@ describe('structured reports', () => {
     ])
   })
 
+  it('check config reports shared workspace dependencies and invalid note regexes (#99)', () => {
+    const files = {
+      'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+      'packages/app/package.json': JSON.stringify({ name: 'app', devDependencies: { platform: 'workspace:*' } }),
+      'packages/platform/package.json': JSON.stringify({ name: 'platform' }),
+      'packages/platform/date.ts': 'export const date = 1\n',
+      'packages/platform/date.test.ts': 'test(date)\n',
+      'lib/private.ts': 'export const secret = 1\n',
+      'source/custom.ts': 'export const custom = 1\n',
+      '.reviewkit/project.md': '## Shared paths\n- `^source/`\n## Not shared\n- `^lib/`\n',
+    }
+    for (const [file, contents] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, file)), { recursive: true })
+      writeFileSync(join(repo, file), contents)
+    }
+    git('add', '--', ...Object.keys(files))
+    const result = run('check', 'config', '--json')
+    expect(result.status, result.stderr || result.stdout).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      sharedPackages: [{ root: 'packages/platform', dependents: ['packages/app'] }],
+      sharedPaths: {
+        count: 3,
+        samples: [
+          { path: 'packages/platform/date.ts', dependents: ['packages/app'] },
+          { path: 'packages/platform/package.json', dependents: ['packages/app'] },
+          { path: 'source/custom.ts', dependents: [] },
+        ],
+      },
+    })
+
+    writeFileSync(join(repo, '.reviewkit/project.md'), '## Shared paths\n- `[`\n## Not shared\n- `(`\n')
+    const bad = run('check', 'config', '--json')
+    expect(bad.status).toBe(1)
+    expect(JSON.parse(bad.stdout).errors).toEqual([
+      expect.stringMatching(/project\.md line 2: Shared paths bullet/),
+      expect.stringMatching(/project\.md line 4: Not shared bullet/),
+    ])
+  })
+
   it('writes a note instead of comments.md entries when the comments cannot be fetched', () => {
     taskCommit(12)
     const view = mockPr('case "$1" in api) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;; *) cat pr.json ;; esac')
@@ -3376,6 +3415,43 @@ describe('commit and range targets, through the bundle (#57)', () => {
     const single = run('run', 'start', '--commit', 'HEAD')
     expect(single.status, single.stderr).toBe(0)
     expect(single.stdout).toContain('Review level: lite (2 separate diff locations)')
+  })
+
+  it('routes shared code to Standard and gives explain the dependent units (#99)', () => {
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }))
+    for (const [unit, manifest] of [
+      ['a', { name: 'a', devDependencies: { b: 'workspace:*' } }],
+      ['b', { name: 'b' }],
+    ] as const) {
+      const folder = join(repo, 'packages', unit)
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, 'package.json'), JSON.stringify(manifest))
+      writeFileSync(join(folder, 'value.ts'), 'const value = 1\n')
+      writeFileSync(join(folder, 'value.test.ts'), 'const expected = 1\n')
+    }
+    git('add', '.')
+    commit('Create workspace')
+    github()
+
+    writeFileSync(join(repo, 'packages/b/value.ts'), 'const value = 2\n')
+    git('add', '.')
+    const head = commit('Edit a shared package')
+    const started = run('run', 'start', '--commit', head)
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('Review level: standard (1 separate diff locations; shared path "packages/b/value.ts"')
+    const ws = at(`commit-${head.slice(0, 12)}-1`)
+    expect(readFileSync(join(ws, 'files.md'), 'utf8')).toContain('- "packages/b/value.ts" — declared dependency of "packages/a"')
+    const claim = json(run('work', `commit-${head.slice(0, 12)}-1`, '--host', 'claude'))
+    expect(claim.spec.inputs).toContain(join(ws, 'files.md'))
+
+    for (const path of ['packages/a/value.ts', 'packages/b/value.test.ts']) {
+      writeFileSync(join(repo, path), 'const changed = 3\n')
+      git('add', path)
+      const testHead = commit(`Edit ${path}`)
+      const lite = run('run', 'start', '--commit', testHead)
+      expect(lite.status, lite.stderr).toBe(0)
+      expect(lite.stdout).toContain('Review level: lite (1 separate diff locations)')
+    }
   })
 
   it('reviews one commit at Lite against its parent, with intent from its message, and cleans it up by key', () => {
