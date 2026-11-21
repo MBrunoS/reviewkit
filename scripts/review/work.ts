@@ -41,7 +41,7 @@ import { openRun } from './run-context'
 import { kindOf, prOf } from './target'
 import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
-import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
+import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, runsInSubagent, secondExplainBlocker, specContext, type SpecContext } from './stage-spec'
 import { adoptStage, assertCoordinator, coordinatorWait, checkAdopt, checkStep, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
 import type { Host } from './settings'
 import { knownModel } from './verification'
@@ -171,6 +171,7 @@ function closed(db: Db, run: Run, session: string | undefined): WorkResult | und
  * write lock. Throws `Refused` when the stage's spec can't be built.
  */
 function prepare(db: Db, repo: number, run: Run, stage: Stage, host: Host, running = false, ctx = specContext(db, run)) {
+  if (stage === 'second-explain') return buildSpec(db, repo, run, stage, host, { ctx, running })
   const ledger = listEvidence(db, repo, run, stage, repoGit(run.root))
   return buildSpec(db, repo, run, stage, host, { ledger: { items: ledger.items, withheld: ledger.withheld }, ctx, running })
 }
@@ -299,7 +300,9 @@ function selectStage(db: Db, repo: number, id: string, { host, session, wanted, 
     if (!ordered.length) continue
     const { stage } = ordered[0]
     // Standard's execute runs on demand: skipped, with its reason, when the audit left nothing for it.
-    const notNeeded = wanted === undefined ? executeOnDemand(run, stage) : null
+    const notNeeded = wanted === undefined
+      ? stage === 'second-explain' ? secondExplainBlocker(run, host, ctx.stages) : executeOnDemand(run, stage)
+      : null
     if (notNeeded) {
       try { stageStep(db, run.key, 'skip', stage, notNeeded, { session }) } catch (error) { skip(stage, error) }
       continue
@@ -483,8 +486,8 @@ export function submit({ positionals, values }: Args): void {
     // A headless stage session claims only its own next stage, if it has one, and then stops: the launcher starts the next session.
     const pinned = pinnedStages(run)
     const completedBy = (a: string) => {
-      const row = stagesOf(db, run.key).find((s) => s.stage === stage)!
-      return row.state === 'done' && row.attempt === a
+      const row = stagesOf(db, run.key).find((s) => s.stage === stage)
+      return row?.state === 'done' && row.attempt === a
     }
     let repeated = completedBy(attempt)
     // Only a stage its spec routed to a subagent can have run inline against it. Without
@@ -509,8 +512,8 @@ export function submit({ positionals, values }: Args): void {
         // An earlier submission of this attempt completed the stage while this one ran: answer as its repeat.
         if (completedBy(attempt)) repeated = true
         else {
-          const now = stagesOf(db, run.key).find((s) => s.stage === stage)!
-          const open = now.state === 'running' && now.attempt === attempt
+          const now = stagesOf(db, run.key).find((s) => s.stage === stage)
+          const open = now?.state === 'running' && now.attempt === attempt
           console.error(`reviewkit submit refused: ${error.message}`)
           if (open) console.error(`${stage} is still running as attempt ${attempt}: fix it and submit again, or record the blocker with stage fail ${run.id} ${stage} --attempt ${attempt} --reason "<observed error>"`)
           process.exitCode = 1

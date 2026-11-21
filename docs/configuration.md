@@ -13,7 +13,7 @@ All three are optional.
 ## Your settings
 
 ```json
-{ "subagents": true, "stages": { "nearby": true, "verifyFindings": true, "revertCheck": true, "mutation": false, "execute": true, "handoff": true } }
+{ "subagents": true, "stages": { "nearby": true, "verifyFindings": true, "revertCheck": true, "mutation": false, "secondExplain": false, "execute": true, "handoff": true } }
 ```
 
 | Field | Off means |
@@ -23,6 +23,7 @@ All three are optional.
 | `stages.verifyFindings` | Skip the independent check of unproven findings before rendering |
 | `stages.revertCheck` | No revert check. The audit maps tests to the plan, and no test counts as verified by revert |
 | `stages.mutation` | Skip diff-scoped mutation on Ultra reviews (the default). Requires the revert check |
+| `stages.secondExplain` | Skip the second Ultra explanation (the default). Requires subagents and distinct `explainDeep` and `explain` models for the selected host |
 | `stages.execute`, `stages.handoff` | No probes on a running app, and no prepared hand-off. These run only in projects whose notes say how to run the app anyway |
 
 Plan, explain, audit and the report always run: the report needs the explanation, and the audit needs the plan.
@@ -36,6 +37,12 @@ For example:
 
 ```bash
 printf '%s' '{"stages":{"verifyFindings":false}}' | reviewkit settings set --json
+```
+
+To compare explanations in Ultra, enable the stage before starting the review. The primary explainer uses `explainDeep` and the second uses `explain`. Headless Codex skips the stage because its coordinator cannot dispatch a worker with a separate model.
+
+```bash
+printf '%s' '{"stages":{"secondExplain":true}}' | reviewkit settings set --json
 ```
 
 - **Rates:** `rates` is the absolute path of a rates file in the `compare --rates` format ([Compare review runs](review-comparison.md)). When it's set, `run start` adds a labelled API-equivalent amount to its estimate. Set it to `null` to remove it. A rates file that doesn't parse is reported and ignored; the review still starts.

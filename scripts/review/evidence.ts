@@ -45,7 +45,7 @@ import { isStage, type Stage } from './runs'
 import { addAll, getRun, Refused, stagesOf, transaction, type Db, type Run } from './state'
 
 /** Stages that work before the PR's tests are read. */
-export const BLIND_STAGES: readonly Stage[] = ['plan', 'explain']
+export const BLIND_STAGES: readonly Stage[] = ['plan', 'explain', 'second-explain']
 export const UNCHECKED_REASONS = ['limit', 'budget', 'blocked', 'headless'] as const
 export type Revision = 'head' | 'base' | 'mergeBase'
 export const REVERT_PASSES = ['head', 'reverted'] as const
