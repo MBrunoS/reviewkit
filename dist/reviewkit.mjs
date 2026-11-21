@@ -10348,10 +10348,14 @@ function interruptRun(db, key, disposition, detail) {
   interruptStages(db, key, detail, at2);
   db.prepare("UPDATE runs SET state = 'interrupted', disposition = ?, disposition_at = ?, disposition_detail = ? WHERE key = ?").run(disposition, at2, detail, key);
 }
+function coordinatorWait(run2) {
+  if (run2.coordinatorSession || run2.level === "ultra" && run2.waitingFor === "confirmation") return run2.waitingFor;
+}
 function assertCoordinator(run2, session) {
   if (run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) throw new Refused("another coordinator owns this run");
   if (leaseExpired(run2)) throw new Refused("the headless claim expired; resume the interrupted run or start a new review");
-  if (run2.waitingFor) throw new Refused(`run ${run2.id} is waiting for ${run2.waitingFor}; resume it first`);
+  const waiting = coordinatorWait(run2);
+  if (waiting) throw new Refused(`run ${run2.id} is waiting for ${waiting}; resume it first`);
 }
 function cancelRun(db, key) {
   return transaction(db, () => {
@@ -17887,9 +17891,10 @@ function next({ positionals, values: values2 }) {
     const details = runDetails(db, run2, stages);
     const { state } = details;
     const owns = !run2.coordinatorSession || run2.coordinatorSession === process.env.REVIEWKIT_SESSION;
-    const budget = state === "active" && owns && !run2.waitingFor ? checkpoint(db, run2) : void 0;
+    const waiting = coordinatorWait(run2);
+    const budget = state === "active" && owns && !waiting ? checkpoint(db, run2) : void 0;
     const next2 = nextStages(state, stagesOf(db, run2.key));
-    const settled = run2.waitingFor || !owns ? { ...next2, ready: [] } : next2;
+    const settled = waiting || !owns ? { ...next2, ready: [] } : next2;
     const result = budget?.decisionRequired ? { ...settled, ready: [] } : settled;
     if (values2.json) {
       console.log(JSON.stringify({ run: run2.id, ...details, ...result, ...budget && budget.state !== "none" ? { budget } : {} }, null, 2));
@@ -17960,7 +17965,7 @@ function runsOfPr({ positionals, values: values2 }) {
     const newest = all.find(({ state }) => state === "active" || state === "finished")?.id === run2.id;
     const details = runDetails(db, run2, stages);
     const next2 = nextStages(details.state, stages);
-    if (run2.waitingFor) next2.ready = [];
+    if (coordinatorWait(run2)) next2.ready = [];
     return {
       run: run2.id,
       ...details,
@@ -18095,7 +18100,8 @@ function closed(db, run2, session) {
     assertCoordinator(run2, session);
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
-    return run2.waitingFor && (run2.coordinatorSession === void 0 || run2.coordinatorSession === session) ? { ...base, status: "waiting", waitingFor: run2.waitingFor, message: error.message } : { ...base, status: "blocked", message: error.message };
+    const waitingFor = coordinatorWait(run2);
+    return waitingFor && (run2.coordinatorSession === void 0 || run2.coordinatorSession === session) ? { ...base, status: "waiting", waitingFor, message: error.message } : { ...base, status: "blocked", message: error.message };
   }
   return void 0;
 }
