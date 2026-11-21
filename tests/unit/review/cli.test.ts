@@ -3297,9 +3297,11 @@ describe('commit and range targets, through the bundle (#57)', () => {
     const paths = [...Array.from({ length: 20 }, (_, i) => `src/file${i}.ts`), 'src/auth/session.ts']
     for (const path of paths) writeFileSync(join(repo, path), `import { helper } from './helper'\n\nconst value = loadThing(helper)\n\n\n\nconst limit = 1\n`)
     writeFileSync(join(repo, 'README.md'), 'Call loadThing to load.\n')
+    writeFileSync(join(repo, 'src/thing.ts'), 'function loadThing(input) {\n  return input\n}\n')
     git('add', '.')
     commit('Base')
     for (const path of paths) writeFileSync(join(repo, path), `import { helper } from './helper'\n\nconst value = fetchThing(helper)\n\n\n\nconst limit = 1\n`)
+    writeFileSync(join(repo, 'src/thing.ts'), 'function fetchThing(input) {\n  return input\n}\n')
     // One logic change hides in the rename.
     writeFileSync(join(repo, 'src/file3.ts'), `import { helper } from './helper'\n\nconst value = fetchThing(helper)\n\n\n\nconst limit = 2\n`)
     git('add', '.')
@@ -3308,10 +3310,10 @@ describe('commit and range targets, through the bundle (#57)', () => {
     const key = `commit-${head.slice(0, 12)}`
     const started = run('run', 'start', '--commit', 'HEAD', '--host', 'claude')
     expect(started.status, started.stderr).toBe(0)
-    expect(started.stdout).toContain('Review level: lite (mechanical rename `loadThing → fetchThing` in 21 places; 1 other location)')
+    expect(started.stdout).toContain('Review level: lite (mechanical rename `loadThing → fetchThing` in 22 places; 1 other location)')
     const ws = at(`${key}-1`)
     const mechanical = readFileSync(join(ws, 'mechanical.md'), 'utf8')
-    expect(mechanical).toContain('- `loadThing` → `fetchThing`: 21 occurrence(s)')
+    expect(mechanical).toContain('- `loadThing` → `fetchThing`: 22 occurrence(s)')
     expect(mechanical).toContain('## Not part of a rename (1 hunk(s))')
     expect(mechanical).toContain('- `src/file3.ts:7`')
     expect(mechanical).toMatch(/- `loadThing`: 1 left\.\n<untrusted_repository_text_[a-f0-9-]{36}>\nREADME\.md:1: Call loadThing to load\.\n<\/untrusted_repository_text_/)
@@ -3326,7 +3328,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     step('check', 'review', id)
     expect(readFileSync(join(ws, 'report.md'), 'utf8')).toContain([
       '## Mechanical changes',
-      '- Rename `loadThing → fetchThing` in 21 places across 21 files.',
+      '- Rename `loadThing → fetchThing` in 22 places across 22 files.',
       '- Not part of the rename: `src/file3.ts:7`.',
       '- Old name `loadThing` still at the head 1 time: `README.md:1`.',
     ].join('\n'))

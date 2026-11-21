@@ -130,7 +130,7 @@ function explained(hunk: Hunk, map: Map<string, string>): Set<string> | null {
   const used = new Set<string>()
   for (let i = 0; i < hunk.removed.length; i++) {
     if (squash(applyMap(hunk.removed[i], map)) !== squash(hunk.added[i])) return null
-    for (const word of identifiersOf(hunk.removed[i])) if (map.has(word)) used.add(word)
+    for (const name of identifiersOf(hunk.removed[i])) if (map.has(name)) used.add(name)
   }
   return used.size ? used : null
 }
@@ -165,7 +165,9 @@ function stringContents(line: string): string[] {
   return out
 }
 
-const hasWord = (text: string, word: string) => new RegExp(`(?<![\\w$])${word.replace(/\$/g, '\\$')}(?![\\w$])`).test(text)
+/** A name escaped for a RegExp: identifiers hold no special character but `$`. */
+const word = (name: string) => name.replace(/\$/g, '\\$')
+const hasWord = (text: string, name: string) => new RegExp(`(?<![\\w$])${word(name)}(?![\\w$])`).test(text)
 
 /**
  * Why renaming `from` in these lines can break what the diff doesn't show: an
@@ -180,9 +182,36 @@ function boundaryOf(name: string, lines: { path: string; line: number; text: str
     if (PROSE_FILE.test(path)) continue
     if (EXPORT_LINE.test(text)) return { name, reason: 'is on an exported or public line', at }
     if (stringContents(text).some((s) => hasWord(s, name))) return { name, reason: 'is in a string or quoted key', at }
-    if (new RegExp(`\\benv\\.${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(text)) return { name, reason: 'is read from the environment', at }
+    if (new RegExp(`\\benv\\.${word(name)}(?![\\w$])`).test(text)) return { name, reason: 'is read from the environment', at }
   }
   return undefined
+}
+
+const DECLARING = 'function\\s*\\*?|def|fn|func|class|struct|interface|type|enum|trait|const|let|var|val|module|record|typedef|namespace|object|protocol|alias|macro'
+const MODIFIERS = '(?:(?:public|private|protected|static|async|override|readonly|get|set)\\s+)*'
+
+/**
+ * Whether a line declares `name`: a declaring keyword before it, a Go method,
+ * a method definition (`name(…) {`), or a key, field or assignment
+ * (`name:`, `name =`, `this.name =`). A rename renames something the
+ * repository declares, so its declaration changes in the same diff.
+ */
+export function declares(line: string, name: string): boolean {
+  const n = `${word(name)}(?![\\w$])`
+  return new RegExp(`(?<![\\w$])(?:${DECLARING})\\s+\\*?\\s*${n}`).test(line)
+    || new RegExp(`(?<![\\w$])func\\s*\\([^)]*\\)\\s*${n}`).test(line)
+    || new RegExp(`^\\s*${MODIFIERS}${n}\\s*(?:<[^>]*>)?\\s*\\(.*\\)[^(){]*\\{`).test(line)
+    || new RegExp(`(?:(?<![\\w$.])|(?<![\\w$])(?:this|self)\\.)${n}\\s*(?::(?!:)|=(?![=>]))`).test(line)
+}
+
+/**
+ * Whether the group's own removed lines prove `name` is renamed, not just
+ * pointed elsewhere (`floor → ceil`): one of them declares it. Names that
+ * only appear in prose files have no declaration and pass.
+ */
+function declared(name: string, lines: { path: string; text: string }[]): boolean {
+  const code = lines.filter(({ path, text }) => !PROSE_FILE.test(path) && hasWord(text, name))
+  return !code.length || code.some(({ text }) => declares(text, name))
 }
 
 /**
@@ -250,7 +279,11 @@ export function mechanicalChanges(diff: string, paths: string[], isNew: (name: s
       byRoot.set(root, group)
     }
     components = [...byRoot.values()].filter((group) => group.hunks.length >= 2)
-    const stale = components.flatMap((group) => [...group.names].filter((name) => !fresh(map.get(name)!)))
+    // A rename's new name is new, and the group's own removed lines declare its old one.
+    const stale = components.flatMap((group) => {
+      const lines = group.hunks.flatMap(({ entry, hunk }) => hunk.removed.map((text) => ({ path: entry.head, text })))
+      return [...group.names].filter((name) => !fresh(map.get(name)!) || !declared(name, lines))
+    })
     if (!stale.length) break
     for (const name of stale) map.delete(name)
   }

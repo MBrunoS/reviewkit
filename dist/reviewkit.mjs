@@ -13644,7 +13644,7 @@ function explained(hunk, map) {
   const used = /* @__PURE__ */ new Set();
   for (let i = 0; i < hunk.removed.length; i++) {
     if (squash(applyMap(hunk.removed[i], map)) !== squash(hunk.added[i])) return null;
-    for (const word of identifiersOf(hunk.removed[i])) if (map.has(word)) used.add(word);
+    for (const name of identifiersOf(hunk.removed[i])) if (map.has(name)) used.add(name);
   }
   return used.size ? used : null;
 }
@@ -13680,9 +13680,17 @@ function boundaryOf(name, lines) {
     if (PROSE_FILE.test(path)) continue;
     if (EXPORT_LINE.test(text2)) return { name, reason: "is on an exported or public line", at: at2 };
     if (stringContents(text2).some((s) => hasWord(s, name))) return { name, reason: "is in a string or quoted key", at: at2 };
-    if (new RegExp(`\\benv\\.${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(text2)) return { name, reason: "is read from the environment", at: at2 };
+    if (new RegExp(`\\benv\\.${word(name)}(?![\\w$])`).test(text2)) return { name, reason: "is read from the environment", at: at2 };
   }
   return void 0;
+}
+function declares(line, name) {
+  const n = `${word(name)}(?![\\w$])`;
+  return new RegExp(`(?<![\\w$])(?:${DECLARING})\\s+\\*?\\s*${n}`).test(line) || new RegExp(`(?<![\\w$])func\\s*\\([^)]*\\)\\s*${n}`).test(line) || new RegExp(`^\\s*${MODIFIERS}${n}\\s*(?:<[^>]*>)?\\s*\\(.*\\)[^(){]*\\{`).test(line) || new RegExp(`(?:(?<![\\w$.])|(?<![\\w$])(?:this|self)\\.)${n}\\s*(?::(?!:)|=(?![=>]))`).test(line);
+}
+function declared(name, lines) {
+  const code = lines.filter(({ path, text: text2 }) => !PROSE_FILE.test(path) && hasWord(text2, name));
+  return !code.length || code.some(({ text: text2 }) => declares(text2, name));
 }
 function mechanicalChanges(diff, paths, isNew = () => true) {
   const entries = filesOf(diff).map((file) => ({
@@ -13737,7 +13745,10 @@ function mechanicalChanges(diff, paths, isNew = () => true) {
       byRoot.set(root, group);
     }
     components = [...byRoot.values()].filter((group) => group.hunks.length >= 2);
-    const stale = components.flatMap((group) => [...group.names].filter((name) => !fresh(map.get(name))));
+    const stale = components.flatMap((group) => {
+      const lines = group.hunks.flatMap(({ entry, hunk }) => hunk.removed.map((text2) => ({ path: entry.head, text: text2 })));
+      return [...group.names].filter((name) => !fresh(map.get(name)) || !declared(name, lines));
+    });
     if (!stale.length) break;
     for (const name of stale) map.delete(name);
   }
@@ -13747,7 +13758,7 @@ function mechanicalChanges(diff, paths, isNew = () => true) {
     const substitutions = [...group.names].map((from) => ({
       from,
       to: map.get(from),
-      count: lines.reduce((n, { text: text2 }) => n + identifiersOf(text2).filter((word) => word === from).length, 0)
+      count: lines.reduce((n, { text: text2 }) => n + identifiersOf(text2).filter((word2) => word2 === from).length, 0)
     })).sort((a, b) => b.count - a.count || a.from.localeCompare(b.from));
     const boundary = substitutions.map(({ from }) => boundaryOf(from, lines)).find(Boolean);
     return {
@@ -13801,7 +13812,7 @@ Files: ${group.files.slice(0, MAX_LISTED).map((path) => `\`${path}\``).join(", "
     leftovers.length ? leftovers.join("\n") : "_none_"
   ].join("\n") + "\n";
 }
-var MECHANICAL_FILE, LEFTOVERS_SHOWN, KEYWORDS, IDENT, TOKEN, renamable, squash, applyMap, identifiersOf, DATA_FILE, PROSE_FILE, EXPORT_LINE, ENV_NAME, hasWord, MAX_LISTED, at, listed;
+var MECHANICAL_FILE, LEFTOVERS_SHOWN, KEYWORDS, IDENT, TOKEN, renamable, squash, applyMap, identifiersOf, DATA_FILE, PROSE_FILE, EXPORT_LINE, ENV_NAME, word, hasWord, DECLARING, MODIFIERS, MAX_LISTED, at, listed;
 var init_mechanical = __esm({
   "scripts/review/mechanical.ts"() {
     "use strict";
@@ -13820,7 +13831,7 @@ var init_mechanical = __esm({
 `.split(/\s+/).filter(Boolean));
     IDENT = /^[A-Za-z_$][\w$]*$/;
     TOKEN = /\d[\w.]*|[A-Za-z_$][\w$]*|\S/g;
-    renamable = (word) => word.length >= 2 && IDENT.test(word) && !KEYWORDS.has(word);
+    renamable = (word2) => word2.length >= 2 && IDENT.test(word2) && !KEYWORDS.has(word2);
     squash = (line) => line.replace(/\s+/g, "");
     applyMap = (line, map) => line.replace(TOKEN, (token) => IDENT.test(token) ? map.get(token) ?? token : token);
     identifiersOf = (line) => (line.match(TOKEN) ?? []).filter((token) => IDENT.test(token));
@@ -13828,7 +13839,10 @@ var init_mechanical = __esm({
     PROSE_FILE = /\.(?:md|mdx|markdown|txt|rst|adoc)$/i;
     EXPORT_LINE = /^\s*export\b|\bmodule\.exports\b|^\s*exports\.|\bpub(?:\([\w ]+\))?\s|\bpublic\s/;
     ENV_NAME = /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/;
-    hasWord = (text2, word) => new RegExp(`(?<![\\w$])${word.replace(/\$/g, "\\$")}(?![\\w$])`).test(text2);
+    word = (name) => name.replace(/\$/g, "\\$");
+    hasWord = (text2, name) => new RegExp(`(?<![\\w$])${word(name)}(?![\\w$])`).test(text2);
+    DECLARING = "function\\s*\\*?|def|fn|func|class|struct|interface|type|enum|trait|const|let|var|val|module|record|typedef|namespace|object|protocol|alias|macro";
+    MODIFIERS = "(?:(?:public|private|protected|static|async|override|readonly|get|set)\\s+)*";
     MAX_LISTED = 20;
     at = ({ path, line }) => `\`${path}:${line}\``;
     listed = (locations2) => {
@@ -15454,17 +15468,17 @@ function shellCommands(line) {
   let words = [];
   let reads = [];
   let writes = [];
-  let word = null;
+  let word2 = null;
   let redirect = null;
   const heredocs = [];
   const endWord = () => {
-    if (word === null) return;
-    if (redirect === "in") reads.push(word);
-    else if (redirect === "out") writes.push(word);
-    else if (redirect === "heredoc") heredocs.push({ delimiter: word, owner: out.length });
-    else if (redirect === null) words.push(word);
+    if (word2 === null) return;
+    if (redirect === "in") reads.push(word2);
+    else if (redirect === "out") writes.push(word2);
+    else if (redirect === "heredoc") heredocs.push({ delimiter: word2, owner: out.length });
+    else if (redirect === null) words.push(word2);
     redirect = null;
-    word = null;
+    word2 = null;
   };
   const endCommand = () => {
     endWord();
@@ -15477,7 +15491,7 @@ function shellCommands(line) {
     const c = line[i];
     if (c === "'") {
       const j = line.indexOf("'", i + 1);
-      word = (word ?? "") + line.slice(i + 1, j < 0 ? void 0 : j);
+      word2 = (word2 ?? "") + line.slice(i + 1, j < 0 ? void 0 : j);
       i = j < 0 ? line.length : j;
     } else if (c === '"') {
       let j = i + 1;
@@ -15488,10 +15502,10 @@ function shellCommands(line) {
           j += 2;
         } else v += line[j++];
       }
-      word = (word ?? "") + v;
+      word2 = (word2 ?? "") + v;
       i = j;
     } else if (c === "\\" && i + 1 < line.length) {
-      if (line[i + 1] !== "\n") word = (word ?? "") + line[i + 1];
+      if (line[i + 1] !== "\n") word2 = (word2 ?? "") + line[i + 1];
       i++;
     } else if (c === "\n") {
       endCommand();
@@ -15512,7 +15526,7 @@ function shellCommands(line) {
     } else if (/\s/.test(c)) endWord();
     else if (";|&()`".includes(c)) endCommand();
     else if (c === ">" || c === "<") {
-      if (word !== null && /^\d+$/.test(word)) word = null;
+      if (word2 !== null && /^\d+$/.test(word2)) word2 = null;
       else endWord();
       if (c === "<" && line[i + 1] === "<") {
         i++;
@@ -15532,7 +15546,7 @@ function shellCommands(line) {
         continue;
       }
       redirect = c === "<" ? "in" : "out";
-    } else word = (word ?? "") + c;
+    } else word2 = (word2 ?? "") + c;
   }
   endCommand();
   return out;
@@ -16686,7 +16700,7 @@ var init_stats_export = __esm({
       f.dismissalKind
     ]);
     tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
-    plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    plural = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
   }
 });
 
@@ -16874,7 +16888,7 @@ function pageViews(doc) {
 }
 function renderViews(model) {
   const esc = (value2) => String(value2).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const plural2 = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+  const plural2 = (n, word2, many = `${word2}s`) => `${n} ${n === 1 ? word2 : many}`;
   const tokens2 = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
   const bytes = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
   const percent = (r) => `${Math.round(r * 100)}%`;
@@ -17403,7 +17417,7 @@ function emptyLeadSection(path, heading, optional = false, explicitNone = false)
     body.push(line);
   }
   const words = body.map((line) => label(line).replace(/^_([^_]+)_$/, "$1"));
-  return words.every((word) => /^(?:none\.?|)$/i.test(word)) && (!explicitNone || words.some((word) => /^none\.?$/i.test(word)));
+  return words.every((word2) => /^(?:none\.?|)$/i.test(word2)) && (!explicitNone || words.some((word2) => /^none\.?$/i.test(word2)));
 }
 function executeOnDemand(run2, stage) {
   if (stage !== "execute" || run2.level !== "standard") return null;

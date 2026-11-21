@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chooseDepth } from '../../../scripts/review/depth'
-import { mechanicalChanges, mechanicalMarkdown, type MechanicalSummary } from '../../../scripts/review/mechanical'
+import { declares, mechanicalChanges, mechanicalMarkdown, type MechanicalSummary } from '../../../scripts/review/mechanical'
 import { mechanicalSection } from '../../../scripts/review/report'
 
 interface Change { path: string; at?: number; removed: string[]; added: string[] }
@@ -24,8 +24,11 @@ const oldPlaces = (diff: string) => diff.split(/^diff --git /m).slice(1)
   .reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0)
 
 const files = (n: number, dir = 'src') => Array.from({ length: n }, (_, i) => `${dir}/file${i}.ts`)
+/** A rename: its declaration in the first file, a call in each of the others. */
 const rename = (paths: string[], from = 'fooBar', to = 'fooBaz'): Change[] =>
-  paths.map((path) => ({ path, at: 3, removed: [`  const x = ${from}(input)`], added: [`  const x = ${to}(input)`] }))
+  paths.map((path, i) => i
+    ? { path, at: 3, removed: [`  const x = ${from}(input)`], added: [`  const x = ${to}(input)`] }
+    : { path, at: 3, removed: [`function ${from}(input) {`], added: [`function ${to}(input) {`] })
 const pathsOf = (diff: string) => [...diff.matchAll(/^diff --git a\/(\S+) /gm)].map((m) => m[1])
 
 describe('mechanical renames (#76)', () => {
@@ -85,21 +88,107 @@ describe('mechanical renames (#76)', () => {
     expect(mechanicalChanges(diff, pathsOf(diff), () => true).places).toBe(1)
   })
 
+  it('needs the old name declared in the rename: pointing calls at another function is not a rename', () => {
+    for (const [from, to] of [['floor', 'ceil'], ['toLowerCase', 'toUpperCase']]) {
+      const diff = diffOf(files(6).map((path) => ({ path, removed: [`  return Math.${from}(v * 1.2)`], added: [`  return Math.${to}(v * 1.2)`] })))
+      const result = mechanicalChanges(diff, pathsOf(diff))
+      expect(result).toMatchObject({ groups: [], places: oldPlaces(diff) })
+      expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups)).toMatchObject({ level: 'standard', reason: '6 separate diff locations' })
+    }
+    // Callers moved to a function the change adds: the old one is still declared, unchanged.
+    const switched = diffOf([...files(5).map((path) => ({ path, removed: ['  const x = oldFn(input)'], added: ['  const x = newFn(input)'] })),
+      { path: 'src/new.ts', at: 20, removed: [], added: ['function newFn(input) {', '  return 1', '}'] }])
+    expect(mechanicalChanges(switched, pathsOf(switched))).toMatchObject({ groups: [], places: 6 })
+  })
+
+  it('collapses a rename whose declaration is in the diff, in each declaration form', () => {
+    const forms: [string, string, string][] = [
+      ['function', 'function fooBar(input) {', '  const x = fooBar(input)'],
+      ['class', 'class FooBar extends Base {', '  const x = new FooBar()'],
+      ['const', 'const fooBar = 1', '  total(fooBar)'],
+      ['object key', '  fooBar: 1,', '  use(config.fooBar)'],
+      ['field', '    this.fooBar = 0', '  use(obj.fooBar)'],
+      ['method', '  async fooBar(input: string): Promise<void> {', '  await svc.fooBar(x)'],
+      ['go method', 'func (s *Service) fooBar(x int) error {', '  err := s.fooBar(1)'],
+      ['python', 'def fooBar(x):', '    y = fooBar(1)'],
+    ]
+    for (const [form, declaration, use] of forms) {
+      const swap = (line: string) => line.replace(/fooBar|FooBar/, (m) => m.replace('Bar', 'Baz'))
+      const diff = diffOf([{ path: 'src/def.ts', removed: [declaration], added: [swap(declaration)] },
+        ...files(3).map((path) => ({ path, removed: [use], added: [swap(use)] }))])
+      expect(mechanicalChanges(diff, pathsOf(diff)).places, form).toBe(1)
+    }
+  })
+
+  it('recognises declarations conservatively', () => {
+    expect(declares('let fooBar = 1', 'fooBar')).toBe(true)
+    expect(declares('function* fooBar() {', 'fooBar')).toBe(true)
+    expect(declares('  public static fooBar<T>(x: T) {', 'fooBar')).toBe(true)
+    expect(declares('  self.fooBar = 2', 'fooBar')).toBe(true)
+    for (const line of ['  return Math.floor(v)', '  if (fooBar == 1) x()', '  obj.fooBar = 1', '  fooBar(x)', '  list.map(fooBar => 1)', '  Foo::fooBar', '  if (fooBar(x)) {', '  const y = fooBarBaz']) {
+      expect(declares(line, line.includes('floor') ? 'floor' : 'fooBar'), line).toBe(false)
+    }
+  })
+
+  it('drops an undeclared name from a group, and keeps the rest only if it still has two hunks', () => {
+    const both = (path: string) => ({ path, at: 5, removed: ['  fooBar(barQux)'], added: ['  fooBaz(barQuy)'] })
+    const declaration = { path: 'src/def.ts', removed: ['function fooBar(input) {'], added: ['function fooBaz(input) {'] }
+    const alone = diffOf([declaration, ...files(3).map(both)])
+    expect(mechanicalChanges(alone, pathsOf(alone))).toMatchObject({ groups: [], places: 4 })
+
+    const more = diffOf([declaration, ...files(3).map(both), ...rename(files(3, 'lib')).slice(1)])
+    const result = mechanicalChanges(more, pathsOf(more))
+    expect(result.groups).toEqual([{ substitutions: [{ from: 'fooBar', to: 'fooBaz', count: 3 }], hunks: 3, files: ['lib/file1.ts', 'lib/file2.ts', 'src/def.ts'] }])
+    expect(result.residual.map(({ path }) => path)).toEqual(files(3))
+    expect(result.places).toBe(4)
+  })
+
+  it('catches floor → ceil in a real repository with run start’s new-name check', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'reviewkit-mechanical-'))
+    try {
+      const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' })
+      git('init', '-q')
+      const paths = files(6, '.').map((path) => path.slice(2))
+      for (const path of paths) writeFileSync(join(repo, path), 'export const scale = (v) =>\n  Math.floor(v * 1.2)\n')
+      git('add', '.')
+      git('commit', '-qm', 'base')
+      for (const path of paths) writeFileSync(join(repo, path), 'export const scale = (v) =>\n  Math.ceil(v * 1.2)\n')
+      git('commit', '-qam', 'head')
+      const isNew = (name: string) => {
+        try {
+          git('grep', '-q', '-w', '-F', '-e', name, 'HEAD~1', '--')
+          return false
+        } catch (error) {
+          return (error as { status?: number }).status === 1
+        }
+      }
+      const diff = git('diff', '--find-renames', '--ignore-all-space', '--unified=0', 'HEAD~1', 'HEAD')
+      const result = mechanicalChanges(diff, paths, isNew)
+      expect(isNew('ceil')).toBe(true)
+      expect(result).toMatchObject({ groups: [], places: 6 })
+      expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups).level).toBe('standard')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
   it('groups renames that share hunks, and needs two hunks for a group', () => {
     const diff = diffOf([
       ...files(4).map((path) => ({ path, removed: ['import { FooBar, fooBar } from "./x"'], added: ['import { FooBaz, fooBaz } from "./x"'] })),
       ...rename(files(4)),
+      { path: 'src/types.ts', removed: ['class FooBar {'], added: ['class FooBaz {'] },
       { path: 'src/one.ts', removed: ['  const y = lonely(1)'], added: ['  const y = single(1)'] },
     ])
     const result = mechanicalChanges(diff, pathsOf(diff))
     expect(result.groups).toHaveLength(1)
-    expect(result.groups[0].substitutions).toEqual([{ from: 'fooBar', to: 'fooBaz', count: 8 }, { from: 'FooBar', to: 'FooBaz', count: 4 }])
+    expect(result.groups[0].substitutions).toEqual([{ from: 'fooBar', to: 'fooBaz', count: 8 }, { from: 'FooBar', to: 'FooBaz', count: 5 }])
     expect(result.residual).toEqual([{ path: 'src/one.ts', line: 1 }])
     expect(result.places).toBe(2)
   })
 
   it('handles swaps, renamed files and files without hunks as before', () => {
-    const swap = diffOf(files(3).map((path) => ({ path, removed: ['  draw(width, height)'], added: ['  draw(height, width)'] })))
+    const swap = diffOf([...files(3).map((path) => ({ path, removed: ['  draw(width, height)'], added: ['  draw(height, width)'] })),
+      { path: 'src/size.ts', removed: ['  width: number; height: number'], added: ['  height: number; width: number'] }])
     expect(mechanicalChanges(swap, pathsOf(swap)).places).toBe(1)
     const moved = 'diff --git a/src/old.ts b/src/new.ts\nsimilarity index 90%\nrename from src/old.ts\nrename to src/new.ts\n--- a/src/old.ts\n+++ b/src/new.ts\n'
     const binary = 'diff --git a/logo.png b/logo.png\nindex 1..2 100644\nBinary files a/logo.png and b/logo.png differ\n'
@@ -114,8 +203,10 @@ describe('mechanical renames (#76)', () => {
     const exported = diffOf([{ path: 'src/x.ts', removed: ['export function fooBar(input) {'], added: ['export function fooBaz(input) {'] }, ...rename(files(20))])
     const strings = diffOf([{ path: 'src/routes.ts', removed: ["  router.get('/fooBar', handler)"], added: ["  router.get('/fooBaz', handler)"] }, ...rename(files(20))])
     const json = diffOf([{ path: 'locales/en.json', removed: ['  "fooBar": "Hello",'], added: ['  "fooBaz": "Hello",'] }, ...rename(files(20))])
-    const sql = diffOf(files(20).map((path, i) => ({ path: i ? path : 'db/query.sql', removed: ['  select fooBar from t'], added: ['  select fooBaz from t'] })))
-    const env = diffOf(files(20).map((path) => ({ path, removed: ['  const v = read(API_TOKEN)'], added: ['  const v = read(API_SECRET)'] })))
+    const sql = diffOf([...files(20).map((path, i) => ({ path: i ? path : 'db/query.sql', removed: ['  select fooBar from t'], added: ['  select fooBaz from t'] })),
+      { path: 'src/def.ts', removed: ['function fooBar() {'], added: ['function fooBaz() {'] }])
+    const env = diffOf([...files(20).map((path) => ({ path, removed: ['  const v = read(API_TOKEN)'], added: ['  const v = read(API_SECRET)'] })),
+      { path: 'src/config.ts', removed: ['const API_TOKEN = 1'], added: ['const API_SECRET = 1'] }])
     const reasons = [
       'is on an exported or public line', 'is in a string or quoted key', 'is in a data or config file', 'is in a data or config file', 'looks like an env var name',
     ]
@@ -220,13 +311,15 @@ describe('mechanical renames (#76)', () => {
       const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' })
       git('init', '-q')
       for (const path of ['a.ts', 'b.ts', 'c.ts']) writeFileSync(join(repo, path), `const x = 1\nconst y = fooBar(x)\n  log(fooBar)\nconst z = 3\n`)
+      writeFileSync(join(repo, 'd.ts'), 'function fooBar(v) {\n  return v\n}\n')
       git('add', '.')
       git('commit', '-qm', 'base')
       for (const path of ['a.ts', 'b.ts', 'c.ts']) writeFileSync(join(repo, path), `const x = 1\nconst y = fooBaz(x)\n    log(fooBaz)\nconst z = 3\n`)
+      writeFileSync(join(repo, 'd.ts'), 'function fooBaz(v) {\n  return v\n}\n')
       git('commit', '-qam', 'head')
       const diff = git('diff', '--find-renames', '--ignore-all-space', '--unified=0', 'HEAD~1', 'HEAD')
-      const result = mechanicalChanges(diff, ['a.ts', 'b.ts', 'c.ts'])
-      expect(result).toMatchObject({ places: 1, residual: [], groups: [{ substitutions: [{ from: 'fooBar', to: 'fooBaz', count: 6 }], hunks: 3 }] })
+      const result = mechanicalChanges(diff, ['a.ts', 'b.ts', 'c.ts', 'd.ts'])
+      expect(result).toMatchObject({ places: 1, residual: [], groups: [{ substitutions: [{ from: 'fooBar', to: 'fooBaz', count: 7 }], hunks: 4 }] })
     } finally {
       rmSync(repo, { recursive: true, force: true })
     }
