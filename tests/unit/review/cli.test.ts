@@ -3072,14 +3072,17 @@ describe('commit and range targets, through the bundle (#57)', () => {
     expect(claim.spec).toMatchObject({ target: key, base: parent, head })
     expect(claim.spec).not.toHaveProperty('pr')
     const { findingId } = json(addFinding(id))
-    // Pushed: origin/main has the commit, so the report links to it on GitHub.
-    git('update-ref', 'refs/remotes/origin/main', head)
+    // Not pushed yet: the report cites the commit as path:line.
+    const local = "- Save a task.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Save | `src/task.ts:12` | Save the task |\n"
     writeFileSync(join(at(id), 'report-prose.json'), JSON.stringify({
-      summary: summary(sourceLink(head, 12), 12), details: { [findingId]: { ...details, sourceStages: ['report'] } },
+      summary: local, details: { [findingId]: { ...details, sourceStages: ['report'] } },
     }))
     step('report', id)
     step('check', 'review', id)
-    expect(readFileSync(join(at(id), 'report.md'), 'utf8')).toContain(`(${sourceLink(head, 12)})`)
+    expect(readFileSync(join(at(id), 'report.md'), 'utf8')).toContain('**Evidence:** `src/task.ts:12`')
+    // Pushing mid-review keeps that report valid through --final, and its citations as they were.
+    git('update-ref', 'refs/remotes/origin/main', head)
+    step('check', 'report', id)
     const review = JSON.parse(readFileSync(join(at(id), 'review.json'), 'utf8'))
     expect(review).toMatchObject({ specVersion: '0.6', reviewId: id, subject: { repository: 'example/tasks', kind: 'commit', base: parent, head } })
     expect(review.subject).not.toHaveProperty('pullRequest')
@@ -3089,6 +3092,9 @@ describe('commit and range targets, through the bundle (#57)', () => {
     step('report', id, '--final')
     step('stage', 'done', id, 'finish')
     expect(json(run('status', key, '--json'))).toMatchObject({ target: key, runs: [{ run: id, state: 'finished' }] })
+    const final = readFileSync(join(at(id), 'report.md'), 'utf8')
+    expect(final).toContain('**Evidence:** `src/task.ts:12`')
+    expect(final).not.toContain(`/blob/${head}`)
 
     // A second start of the same commit is a new run of the same target.
     expect(run('run', 'start', '--commit', head.slice(0, 7), '--host', 'claude').stdout).toContain(`run ${key}-2`)
@@ -3134,7 +3140,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     const report = readFileSync(join(at(id), 'report.md'), 'utf8')
     expect(report).not.toContain(`/blob/${head}`)
     expect(report).toContain('`src/task.ts:12`')
-    expect(report).toContain(`Locations are at ${head.slice(0, 12)}, which was not on GitHub when this report was rendered`)
+    expect(report).toContain(`Locations are at ${head.slice(0, 12)}, which was not on GitHub when this report was first rendered`)
     expect(JSON.parse(readFileSync(join(at(id), 'review.json'), 'utf8'))).toMatchObject({
       reviewId: id, level: 'standard', subject: { kind: 'range', base, head },
     })

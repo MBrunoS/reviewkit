@@ -272,18 +272,18 @@ describe('reportProblems: uncommitted snapshot', () => {
   const atSnapshot = where.replace('a'.repeat(40), snapshot)
 
   it('accepts code-span locations, ranges, and links at other commits', () => {
-    expect(reportProblems(good.replace(where, local), undefined, { localHead: snapshot })).toEqual([])
-    expect(reportProblems(good.replace(where, `${local}, \`src/a b.ts:12-14\`<br>${where}`), undefined, { localHead: snapshot })).toEqual([])
-    expect(reportProblems(good.replace(where, '`` src/`odd`.ts:3 ``'), undefined, { localHead: snapshot })).toEqual([])
+    expect(reportProblems(good.replace(where, local), undefined, { localHead: snapshot, refuseLinks: true })).toEqual([])
+    expect(reportProblems(good.replace(where, `${local}, \`src/a b.ts:12-14\`<br>${where}`), undefined, { localHead: snapshot, refuseLinks: true })).toEqual([])
+    expect(reportProblems(good.replace(where, '`` src/`odd`.ts:3 ``'), undefined, { localHead: snapshot, refuseLinks: true })).toEqual([])
   })
 
   it.each(['`note-store.ts`', '`note-store.ts:0`', '`a.ts:14-12`', `${local} removed`])('rejects a Where cell that is no location: %s', (location) => {
-    expect(reportProblems(good.replace(where, location), undefined, { localHead: snapshot })[0]).toMatch(/row 1: every Where location must be the full path:line in backticks/)
+    expect(reportProblems(good.replace(where, location), undefined, { localHead: snapshot, refuseLinks: true })[0]).toMatch(/row 1: every Where location must be the full path:line in backticks/)
   })
 
   it('rejects GitHub links at the snapshot, which never resolve', () => {
-    expect(reportProblems((good + blocker).replace(where, local), undefined, { localHead: snapshot })).toEqual([])
-    const linked = reportProblems(good.replace(where, atSnapshot) + blocker.replace(where, atSnapshot), undefined, { localHead: snapshot })
+    expect(reportProblems((good + blocker).replace(where, local), undefined, { localHead: snapshot, refuseLinks: true })).toEqual([])
+    const linked = reportProblems(good.replace(where, atSnapshot) + blocker.replace(where, atSnapshot), undefined, { localHead: snapshot, refuseLinks: true })
     expect(linked[0]).toMatch(/row 1: every Where location must be the full path:line in backticks/)
     expect(linked[1]).toMatch(/^links to the reviewed commit cccccccccccc on GitHub/)
   })
@@ -312,5 +312,23 @@ describe('isPublished', () => {
     git('update-ref', 'refs/review/pr-3', two)
     expect(isPublished(repo, two)).toBe(true)
     expect(isPublished(repo, 'f'.repeat(40))).toBe(false)
+  })
+})
+
+describe('reportProblems: a commit pushed after its report was written', () => {
+  const head = 'a'.repeat(40)
+  const local = '`apps/api/src/lib/storage/note-store.ts:998`'
+
+  it('keeps accepting path:line, and accepts links to the head now that GitHub has it', () => {
+    expect(reportProblems(good.replace(where, local), undefined, { localHead: head, refuseLinks: false })).toEqual([])
+    expect(reportProblems(good, undefined, { localHead: head, refuseLinks: false })).toEqual([])
+    expect(reportProblems(good.replace(where, `${local}, ${where}`), undefined, { localHead: head, refuseLinks: false })).toEqual([])
+    expect(reportProblems(good.replace(where, '`note-store.ts`'), undefined, { localHead: head, refuseLinks: false })).toEqual([
+      '"## How it\'s built" row 1: every Where location must be a GitHub commit permalink labelled with the matching full path:line, or the full path:line in backticks',
+    ])
+  })
+
+  it('refuses links to the head while GitHub lacks it', () => {
+    expect(reportProblems(good, undefined, { localHead: head, refuseLinks: true })[0]).toMatch(/is not on GitHub/)
   })
 })

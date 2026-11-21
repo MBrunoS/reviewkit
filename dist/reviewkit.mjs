@@ -8986,13 +8986,13 @@ var check_report_exports = {};
 __export(check_report_exports, {
   GITHUB_ORIGIN: () => GITHUB_ORIGIN,
   REMOVED_VERDICTS: () => REMOVED_VERDICTS,
+  citationsOf: () => citationsOf,
   copiedTextProblem: () => copiedTextProblem,
   gapLinks: () => gapLinks,
   isGap: () => isGap,
   isPublished: () => isPublished,
   isTrivialReport: () => isTrivialReport,
   lengthWarning: () => lengthWarning,
-  localHeadOf: () => localHeadOf,
   main: () => main3,
   markdownProblems: () => markdownProblems,
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
@@ -9021,14 +9021,14 @@ function subjectFromIntent(intent) {
   if (match[2] === void 0 !== (pr === null) || pr && pr[1] !== match[2]) return;
   return { heading, origin: url.origin, repository: match[1], ...match[2] ? { number: Number(match[2]) } : {} };
 }
-function hasGithubLocations(cell, origin, localHead) {
+function hasGithubLocations(cell, origin, localHead, refuseLinks = false) {
   const links = [...cell.matchAll(GITHUB_LINK)];
   const spans = localHead ? [...cell.matchAll(LOCAL_LOCATION)] : [];
   let remainder = cell.replace(GITHUB_LINK, "");
   if (localHead) remainder = remainder.replace(LOCAL_LOCATION, "");
   remainder = remainder.replace(/<br\s*\/?\s*>/gi, "").replace(/[\s,;]/g, "");
   if (!(links.length + spans.length) || remainder) return false;
-  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !atCommit(href, localHead)) && spans.every(([, , label]) => isLocalLocation(label));
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !(refuseLinks && atCommit(href, localHead))) && spans.every(([, , label]) => isLocalLocation(label));
 }
 function isLocalLocation(label) {
   const location2 = /^(\S(?:.*\S)?):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
@@ -9110,8 +9110,8 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
     const rows = how.split("\n").filter((line) => /^\|/.test(line)).slice(2);
     if (!rows.length) problems.push(`"## How it's built" has no table rows`);
     rows.forEach((row, i) => {
-      if (!hasGithubLocations(row.split("|")[2]?.trim() ?? "", opts.origin ?? GITHUB_ORIGIN, opts.localHead)) {
-        problems.push(opts.localHead ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the reviewed commit ${opts.localHead.slice(0, 12)} is not on GitHub; link removed code at the base commit` : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`);
+      if (!hasGithubLocations(row.split("|")[2]?.trim() ?? "", opts.origin ?? GITHUB_ORIGIN, opts.localHead, opts.refuseLinks)) {
+        problems.push(opts.localHead && !opts.refuseLinks ? `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line, or the full path:line in backticks` : opts.localHead ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the reviewed commit ${opts.localHead.slice(0, 12)} is not on GitHub; link removed code at the base commit` : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`);
       }
     });
   }
@@ -9131,7 +9131,7 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, "").replace(/<br\s*\/?\s*>/gi, ""))) {
     problems.push("still contains template placeholders like <finding>");
   }
-  if (opts.localHead) {
+  if (opts.localHead && opts.refuseLinks) {
     const unreachable = [...report.matchAll(GITHUB_LINK)].filter(([, , href]) => atCommit(href, opts.localHead));
     if (unreachable.length) {
       problems.push(`links to the reviewed commit ${opts.localHead.slice(0, 12)} on GitHub, which does not have it: ${unreachable.map(([link]) => link).join(", ")}. Write the location as \`path:line\``);
@@ -9192,10 +9192,10 @@ function isPublished(root, commit) {
     return false;
   }
 }
-function localHeadOf(run2) {
+function citationsOf(run2) {
   const kind = kindOf(run2.target);
   if (kind === "pr") return {};
-  return kind === "uncommitted" || !isPublished(run2.root, run2.head) ? { localHead: run2.head } : {};
+  return { localHead: run2.head, refuseLinks: kind === "uncommitted" || !isPublished(run2.root, run2.head) };
 }
 function lengthWarning(level, report) {
   if (level !== "standard" || isTrivialReport(report)) return null;
@@ -9218,7 +9218,7 @@ function main3({ positionals, values: values2 }) {
   const intentFile = join5(ws, "intent.md");
   const exportFile = join5(ws, "review.json");
   const origin = existsSync5(intentFile) ? subjectFromIntent(readFileSync7(intentFile, "utf8"))?.origin : existsSync5(exportFile) ? JSON.parse(readFileSync7(exportFile, "utf8")).subject?.origin : void 0;
-  const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin, ...localHeadOf(run2) });
+  const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin, ...citationsOf(run2) });
   if (problems.length) {
     console.error(`report.md is incomplete:
 ${problems.map((p) => `- ${p}`).join("\n")}`);
@@ -12586,7 +12586,7 @@ function codeSpan(text2) {
   return text2.includes("`") ? `${fence} ${text2} ${fence}` : `${fence}${text2}${fence}`;
 }
 function localHeadNote(kind, head) {
-  return kind === "uncommitted" ? `Locations are in the uncommitted snapshot ${short(head)}, which is not on GitHub: \`git show ${short(head)}:<path>\` shows a file as reviewed, until \`reviewkit cleanup\` removes the snapshot.` : `Locations are at ${short(head)}, which was not on GitHub when this report was rendered: \`git show ${short(head)}:<path>\` shows a file as reviewed.`;
+  return kind === "uncommitted" ? `Locations are in the uncommitted snapshot ${short(head)}, which is not on GitHub: \`git show ${short(head)}:<path>\` shows a file as reviewed, until \`reviewkit cleanup\` removes the snapshot.` : `Locations are at ${short(head)}, which was not on GitHub when this report was first rendered: \`git show ${short(head)}:<path>\` shows a file as reviewed.`;
 }
 function rankedFindings(review, category) {
   return review.findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk));
@@ -12716,7 +12716,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const reportFile = join12(ws, "report.md");
     if (values2.final && existsSync12(reportFile) && !hasStructuredReview(db, run2)) {
       const report2 = readFileSync15(reportFile, "utf8");
-      const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, ...localHeadOf(run2) });
+      const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, ...citationsOf(run2) });
       if (issues2.length) throw new Error(issues2.join("\n"));
       saveReviewRecord(db, run2.key, { markdown: report2 });
       return "validated legacy report.md";
@@ -12764,10 +12764,10 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     if (values2["verification-input"]) {
       if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] });
       const batch = selectVerificationBatch(verificationModels(loadSettings(), host), candidates);
-      const citations = checkCitations(run2.root, run2.head, batch.candidates);
+      const citations2 = checkCitations(run2.root, run2.head, batch.candidates);
       return JSON.stringify({
         model: batch.model,
-        candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
+        candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations2.get(candidate.findingId) })),
         excluded: verificationExclusions(claims.length, candidates, batch.model)
       });
     }
@@ -12779,7 +12779,9 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const notRun = ran || !claims.length ? void 0 : verifyStage && !verifyStage.run ? verifyStage.reason ?? "off" : "no verifier result was recorded";
     const excluded = ran || notRun && verifyStage?.run ? verificationExclusions(claims.length, candidates, recorded?.model) : void 0;
     const hasExclusions = excluded !== void 0 && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0);
-    const local = localHeadOf(run2);
+    const citations = citationsOf(run2);
+    const saved = reviewRecordOf(db, run2.key);
+    const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run2.head ? { localHead: run2.head } : {};
     const drift = scopeFinding(run2.scope, repository, run2.pr, origin);
     const exportedFindings = findings.map(({ evidence, ...f }) => {
       const details = prose.details?.[f.findingId];
@@ -12866,7 +12868,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {
       final: values2.final === true,
       origin,
-      ...local,
+      ...citations,
       gapLinks: gapLinks(exportedFindings)
     });
     if (issues.length) throw new Error(issues.join("\n"));

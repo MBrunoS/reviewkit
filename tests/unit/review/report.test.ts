@@ -125,7 +125,7 @@ it('cites uncommitted work as local snapshot locations, never GitHub links to th
   expect(rendered).toContain('**Evidence:** `src/task.ts:12` · A retry can save a second task.')
   expect(rendered).toContain('`git show cccccccccccc:<path>`')
   expect(rendered).not.toContain('https://github.com')
-  expect(reportProblems(rendered, undefined, { localHead: 'c'.repeat(40) })).toEqual([])
+  expect(reportProblems(rendered, undefined, { localHead: 'c'.repeat(40), refuseLinks: true })).toEqual([])
 })
 
 it('cites a commit GitHub does not have yet as local locations', () => {
@@ -135,7 +135,7 @@ it('cites a commit GitHub does not have yet as local locations', () => {
     review: { ...review, specVersion: '0.6', subject }, localHead: 'd'.repeat(40), stageNotes: [localHeadNote('commit', 'd'.repeat(40))],
   }))!
   expect(rendered).toContain('**Evidence:** `src/task.ts:12` ·')
-  expect(rendered).toContain('Locations are at dddddddddddd, which was not on GitHub when this report was rendered')
+  expect(rendered).toContain('Locations are at dddddddddddd, which was not on GitHub when this report was first rendered')
   // Once pushed, the same subject links to GitHub.
   expect(renderRecord(record({ review: { ...review, specVersion: '0.6', subject } }))).toContain(`/blob/${'d'.repeat(40)}/src/task.ts#L12`)
 })
