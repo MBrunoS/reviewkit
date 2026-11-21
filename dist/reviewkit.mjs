@@ -12323,6 +12323,159 @@ var init_estimate = __esm({
   }
 });
 
+// scripts/review/lite-misses.ts
+function merge(ranges) {
+  const out = [];
+  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    const last = out.at(-1);
+    if (last && start <= last[1] + 1) last[1] = Math.max(last[1], end);
+    else out.push([start, end]);
+  }
+  return out;
+}
+function filesOf(diff) {
+  const files = [];
+  let file;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      file = { from: null, to: null, hunks: [] };
+      files.push(file);
+      continue;
+    }
+    if (!file) continue;
+    const path = /^(---|\+\+\+) (?:"?[ab]\/(.*?)"?|\/dev\/null)$/.exec(line);
+    if (path && !file.hunks.length) {
+      if (path[1] === "---") file.from = path[2] ?? null;
+      else file.to = path[2] ?? null;
+      continue;
+    }
+    const rename = /^rename (from|to) (.*)$/.exec(line);
+    if (rename && !file.hunks.length) {
+      if (rename[1] === "from") file.from ??= rename[2];
+      else file.to ??= rename[2];
+      continue;
+    }
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunk) {
+      file.hunks.push({
+        oldStart: Number(hunk[1]),
+        oldCount: hunk[2] === void 0 ? 1 : Number(hunk[2]),
+        newStart: Number(hunk[3]),
+        newCount: hunk[4] === void 0 ? 1 : Number(hunk[4])
+      });
+    }
+  }
+  return files;
+}
+function coverageOf(diff) {
+  const out = [];
+  for (const { to, hunks } of filesOf(diff)) {
+    if (to === null || !hunks.length) continue;
+    const lines = hunks.map(({ newStart, newCount }) => newCount ? [newStart, newStart + newCount - 1] : [Math.max(1, newStart), newStart + 1]);
+    out.push({ path: to, lines: merge(lines) });
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+function moveCoverage(coverage, diff) {
+  const changes = new Map(filesOf(diff).filter((f) => f.from !== null).map((f) => [f.from, f]));
+  const out = [];
+  for (const { path, lines } of coverage) {
+    const change = changes.get(path);
+    if (!change) {
+      out.push({ path, lines: lines.map(([a, b]) => [a, b]) });
+      continue;
+    }
+    if (change.to === null) continue;
+    const moved = [];
+    for (const [start, end] of lines) {
+      for (let line = start; line <= end; line++) {
+        let shift = 0;
+        let changed = false;
+        for (const { oldStart, oldCount, newCount } of change.hunks) {
+          if (oldCount && line >= oldStart && line < oldStart + oldCount) changed = true;
+          else if (oldCount ? oldStart + oldCount - 1 < line : oldStart < line) shift += newCount - oldCount;
+        }
+        if (!changed) moved.push([line + shift, line + shift]);
+      }
+    }
+    if (moved.length) out.push({ path: change.to, lines: merge(moved) });
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+function covers(coverage, path, start, end) {
+  if (path === null || start === null) return false;
+  const last = end ?? start;
+  return coverage.some((file) => file.path === path && file.lines.some(([a, b]) => start <= b && last >= a));
+}
+function liteRunToEscalate(finished, run2, isAncestor2) {
+  if (run2.incremental || !deeperThanLite(run2.level)) return void 0;
+  const newest = [...finished].sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0];
+  if (!newest || newest.level !== "lite" || !newest.coverage) return void 0;
+  return newest.head === run2.head || isAncestor2(newest.head, run2.head) ? newest : void 0;
+}
+function liteSuggestion(header) {
+  const text2 = header?.trim();
+  return text2 && /--(?:standard|deep|ultra)\b/.test(text2) ? text2 : null;
+}
+function liteStats(runs) {
+  const routed2 = { total: 0, ...byLevel() };
+  const overridden = { total: 0, ...byLevel() };
+  const liteRuns = { total: 0, suggested: 0 };
+  const escalations = { total: 0, suggested: 0, sameHead: 0, onCovered: byCategory(), misses: 0, items: [] };
+  let recorded = 0;
+  for (const run2 of runs) {
+    if (!run2.routing) continue;
+    recorded++;
+    const counts = run2.routing.source === "automatic" ? routed2 : overridden;
+    counts.total++;
+    if (Object.hasOwn(counts, run2.level) && run2.level !== "total") counts[run2.level]++;
+    if (run2.level === "lite") {
+      liteRuns.total++;
+      if (run2.liteSuggestion) liteRuns.suggested++;
+    }
+    const up = run2.escalates;
+    if (!up) continue;
+    escalations.total++;
+    if (up.liteSuggestion) escalations.suggested++;
+    if (up.sameHead) escalations.sameHead++;
+    for (const category of CATEGORIES) escalations.onCovered[category] += up.onCovered[category];
+    escalations.misses += up.misses;
+    escalations.items.push({
+      repository: run2.repository,
+      lite: up.run,
+      run: run2.id,
+      level: run2.level,
+      sameHead: up.sameHead,
+      suggested: up.liteSuggestion !== null,
+      onCovered: { ...up.onCovered },
+      misses: up.misses
+    });
+  }
+  return { runs: { recorded, unrecorded: runs.length - recorded }, routed: routed2, overridden, liteRuns, escalations };
+}
+function findingsOnCovered(covered, findings) {
+  const onCovered = byCategory();
+  for (const finding of findings) {
+    if (Object.hasOwn(onCovered, finding.category) && covers(covered, finding.path, finding.startLine, finding.endLine)) {
+      onCovered[finding.category]++;
+    }
+  }
+  return { onCovered, misses: MISS_CATEGORIES.reduce((n, c) => n + onCovered[c], 0) };
+}
+var RANK2, deeperThanLite, byLevel, byCategory, MISS_CATEGORIES;
+var init_lite_misses = __esm({
+  "scripts/review/lite-misses.ts"() {
+    "use strict";
+    init_findings();
+    init_depth();
+    RANK2 = { lite: 0, standard: 1, deep: 2, ultra: 3 };
+    deeperThanLite = (level) => (RANK2[level] ?? 0) > 0;
+    byLevel = () => Object.fromEntries(LEVELS.map((level) => [level, 0]));
+    byCategory = () => Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
+    MISS_CATEGORIES = ["Blocker", "Should fix"];
+  }
+});
+
 // scripts/review/evidence.ts
 var evidence_exports = {};
 __export(evidence_exports, {
@@ -13856,6 +14009,21 @@ function startReview(db, repo, root, subject, options) {
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
   const patterns = risk.patterns;
   const depth = chooseDepth(places, routedPaths, patterns, unstated ? "lite" : options.level);
+  const automatic = chooseDepth(places, routedPaths, patterns);
+  const routing2 = { source: unstated || options.level ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
+  const shownPaths = [...visible, ...byKind("test")].map((f) => f.path);
+  const coverage = depth.level === "lite" ? coverageOf(shownPaths.length ? diff(["--find-renames=100%", "--unified=0", base, head, "--", ...shownPaths]) : "") : void 0;
+  const escalates = (() => {
+    const finished = runsOf(db, repo, number).filter((r) => r.state === "finished").map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage }));
+    const lite = liteRunToEscalate(finished, { level: depth.level, incremental, head }, isAncestor);
+    if (!lite) return void 0;
+    try {
+      const covered = lite.head === head ? lite.coverage : moveCoverage(lite.coverage, diff(["--find-renames", "--unified=0", lite.head, head]));
+      return { run: lite.id, head: lite.head, covered };
+    } catch {
+      return void 0;
+    }
+  })();
   const limits = limitsFor(settings.budget, depth.level);
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits };
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff);
@@ -13960,7 +14128,10 @@ ${issue.body || "_(no body)_"}`
       stages: settings.stages,
       models: settings.models,
       budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
-      exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) }
+      exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
+      routing: routing2,
+      ...coverage ? { coverage } : {},
+      ...escalates ? { escalates } : {}
     }
   };
   const startWorkspace = () => {
@@ -14289,6 +14460,7 @@ var init_run_start = __esm({
     init_signals();
     init_depth();
     init_estimate();
+    init_lite_misses();
     init_rates();
     init_report();
     init_runs();
@@ -15736,9 +15908,9 @@ function findingItems(db, run2, review, tracks) {
       stages: finding.rule === SCOPE_RULE ? ["setup"] : "sourceStages" in finding && finding.sourceStages ? [...finding.sourceStages] : []
     };
   });
-  const byCategory = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
-  for (const { category } of items) if (Object.hasOwn(byCategory, category)) byCategory[category]++;
-  return { total: items.length, byCategory, items };
+  const byCategory2 = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
+  for (const { category } of items) if (Object.hasOwn(byCategory2, category)) byCategory2[category]++;
+  return { total: items.length, byCategory: byCategory2, items };
 }
 function describe2(db, run2) {
   const stages = stagesOf(db, run2.key);
@@ -15763,6 +15935,21 @@ function describe2(db, run2) {
     stages: []
   })) : [];
   const all = [...status2.findings, ...withdrawn];
+  const findings = findingItems(db, run2, review, lifecycle.tracks);
+  const headerOf = (key) => {
+    const stored = reviewRecordOf(db, key);
+    return stored && "prose" in stored ? stored.prose.header : void 0;
+  };
+  const up = run2.config?.escalates;
+  const escalates = up ? {
+    run: up.run,
+    sameHead: up.head === run2.head,
+    liteSuggestion: (() => {
+      const lite = getRun(db, run2.repo, up.run);
+      return lite ? liteSuggestion(headerOf(lite.key)) : null;
+    })(),
+    ...findingsOnCovered(up.covered, findings?.items ?? [])
+  } : null;
   const decided = (decision) => all.filter((f) => f.decision === decision).length;
   return {
     repository: run2.repository,
@@ -15800,7 +15987,7 @@ function describe2(db, run2) {
     } : null,
     gaps,
     estimate: estimate ? { madeAt: estimate.madeAt, basis: estimate.basis, inputTokens: estimate.inputTokens, samples: estimate.samples, tokens: estimate.tokens } : null,
-    findings: findingItems(db, run2, review, lifecycle.tracks),
+    findings,
     outcomes: status2.tracked ? {
       new: all.filter((f) => f.status === "new").length,
       stillThere: all.filter((f) => f.status === "still there").length,
@@ -15809,7 +15996,10 @@ function describe2(db, run2) {
       dismissed: decided("dismissed")
     } : null,
     resolvedFindings: status2.tracked ? lifecycle.resolved : null,
-    withdrawnFindings: status2.tracked ? withdrawn : null
+    withdrawnFindings: status2.tracked ? withdrawn : null,
+    routing: run2.config?.routing ?? null,
+    liteSuggestion: run2.level === "lite" ? liteSuggestion(headerOf(run2.key)) : null,
+    escalates
   };
 }
 function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2 } = {}) {
@@ -15825,7 +16015,8 @@ function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2 } = {
     runs,
     findingOutcomes,
     stageYield: stageYield(runs),
-    nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings2 })
+    nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings2 }),
+    lite: liteStats(runs)
   };
 }
 function csvCell(value2) {
@@ -15875,7 +16066,12 @@ function runCells(run2) {
     outcomes?.filed,
     outcomes?.dismissed,
     run2.estimate?.basis,
-    run2.estimate?.inputTokens
+    run2.estimate?.inputTokens,
+    run2.routing?.source,
+    run2.routing?.automatic,
+    run2.level === "lite" && run2.routing ? run2.liteSuggestion !== null : null,
+    run2.escalates?.run,
+    run2.escalates?.misses
   ];
 }
 function usageByStage(run2) {
@@ -15990,6 +16186,21 @@ function statsSummary(doc) {
     lines.push("", `Suggested non-findings: the same point dismissed as contradicted or decided on two or more PRs. If one holds, add it to ${ORG_NON_FINDINGS_PATH}.`);
     for (const { repository, entry } of suggestions) lines.push("", ...doc.filters.allRepos ? [`In ${repository}:`, ""] : [], entry);
   }
+  const lite = doc.lite;
+  if (lite && lite.runs.recorded) {
+    const share = (counts) => LEVELS.map((level) => `${level} ${counts[level]}${counts.total ? ` (${Math.round(100 * counts[level] / counts.total)}%)` : ""}`).join(", ");
+    const { liteRuns, escalations: up } = lite;
+    lines.push(
+      "",
+      `Routing, over ${plural(lite.runs.recorded, "review")} that recorded it` + (lite.runs.unrecorded ? ` (left out: ${lite.runs.unrecorded} older)` : "") + ":",
+      `  routed: ${lite.routed.total ? share(lite.routed) : "none"}`,
+      `  overridden: ${lite.overridden.total ? share(lite.overridden) : "none"}`,
+      `Lite reviews: ${liteRuns.total}, ${liteRuns.suggested} suggesting a deeper level. Followed by a full, deeper review: ${up.total}` + (up.total ? ` (${up.suggested} suggested by Lite, ${up.sameHead} on the same head)` : "") + "."
+    );
+    if (up.total) {
+      lines.push(`  Their findings on lines Lite covered: ${CATEGORIES.map((c) => `${c} ${up.onCovered[c]}`).join(", ")}. Lite misses (Blocker or Should fix): ${up.misses}.`);
+    }
+  }
   const stageYield2 = doc.stageYield;
   if (stageYield2) {
     const { measured, noUsage, noStatuses } = stageYield2.runs;
@@ -16022,6 +16233,8 @@ var init_stats_export = __esm({
     init_config();
     init_findings();
     init_lifecycle();
+    init_depth();
+    init_lite_misses();
     init_scope();
     init_stage_yield();
     init_state();
@@ -16077,7 +16290,12 @@ var init_stats_export = __esm({
         "filed",
         "dismissed",
         "estimate_basis",
-        "estimated_input_tokens"
+        "estimated_input_tokens",
+        "routing",
+        "automatic_level",
+        "lite_suggested",
+        "escalates",
+        "lite_misses"
       ],
       stages: [
         "repository",
@@ -16327,7 +16545,8 @@ function pageViews(doc) {
     timeline,
     rules,
     stages,
-    yield: doc.stageYield ?? null
+    yield: doc.stageYield ?? null,
+    lite: doc.lite ?? null
   };
 }
 function renderViews(model) {
@@ -16367,7 +16586,7 @@ function renderViews(model) {
   const section = (id, title, counts2, missing, body) => `<section aria-labelledby="${id}"><h2 id="${id}">${esc(title)}</h2><p class="counts"><strong>What this counts:</strong> ${esc(counts2)}</p><div class="gaps"><strong>Missing measurements:</strong>${missing.length ? `<ul>${missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : model.header.runs ? " none in these reviews." : " nothing to measure yet."}</div>${body}</section>`;
   const nothing = (what) => `<p class="empty">${esc(what)}</p>`;
   const noRuns = "No finished reviews to show.";
-  const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv, yield: yv } = model;
+  const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv, yield: yv, lite: lv } = model;
   const parts = [];
   const scope = header.allRepos ? `every repository in the database (${plural2(header.repositories.length, "repository", "repositories")})` : header.repositories.join(", ");
   const filters = [header.pr !== null ? `PR #${header.pr}` : "", header.since ? `finished since ${time(header.since)}` : ""].filter(Boolean);
@@ -16548,6 +16767,36 @@ function renderViews(model) {
       ]),
       [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     )).join("") : nothing("No review in this range has both a usage record and finding statuses.")
+  ));
+  const levelNames = ["lite", "standard", "deep", "ultra"];
+  const share = (n, total) => total ? `${n} (${percent(n / total)})` : String(n);
+  const up = lv ? lv.escalations : null;
+  parts.push(section(
+    "lite",
+    "Lite: routed share and misses",
+    "Reviews by level, routed automatically or overridden by a flag (counted apart). A Lite review is escalated when a full review at a deeper level of the same PR follows it, on its head or a head that only adds commits. A Blocker or Should fix that review raised on a line Lite's diff covered is a Lite miss.",
+    lv ? lv.runs.unrecorded ? [`${plural2(lv.runs.unrecorded, "review")} from before routing was recorded ${lv.runs.unrecorded === 1 ? "is" : "are"} left out.`] : [] : ["This document has no routing measurements."],
+    !header.runs ? nothing(noRuns) : lv && lv.runs.recorded && up ? table("Reviews by level, and Lite misses", ["How the level was chosen", "Reviews", ...levelNames, "Lite reviews suggesting deeper", "Escalated", "Escalated as suggested", "Lite misses"], [
+      ["Routed", lv.routed.total, ...levelNames.map((l) => share(lv.routed[l], lv.routed.total)), "", "", "", ""],
+      ["Overridden", lv.overridden.total, ...levelNames.map((l) => share(lv.overridden[l], lv.overridden.total)), "", "", "", ""],
+      ["Lite", lv.liteRuns.total, "", "", "", "", lv.liteRuns.suggested, up.total, up.suggested, up.misses]
+    ], [1, 2, 3, 4, 5, 6, 7, 8, 9]) + (up.items.length ? table(
+      "Escalations: the deeper review's findings on lines Lite covered",
+      ["Lite review", "Deeper review", "Level", "Same head", "Suggested by Lite", "Blocker", "Should fix", "Test improvement", "Follow-up", "Misses"],
+      up.items.map((e) => [
+        `${e.repository} ${e.lite}`,
+        e.run,
+        e.level,
+        e.sameHead ? "yes" : "no",
+        e.suggested ? "yes" : "no",
+        e.onCovered.Blocker,
+        e.onCovered["Should fix"],
+        e.onCovered["Test improvement"],
+        e.onCovered["Follow-up"],
+        e.misses
+      ]),
+      [5, 6, 7, 8, 9]
+    ) : "") : nothing("No review in this range recorded how its level was chosen.")
   ));
   return parts.join("\n");
 }

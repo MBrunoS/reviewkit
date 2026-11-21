@@ -406,6 +406,54 @@ describe('saved review analytics', () => {
     } finally { db.close() }
   })
 
+  it('records routing and Lite’s lines, and links a full deeper review of Lite’s head as an escalation (#97)', () => {
+    taskCommit(12)
+    const setPr = mockPr()
+    const head = taskCommit(14)
+    setPr(head, 'Save the task.')
+    const finishRun = (id: string) => {
+      write(id, 'report.md', 'Report')
+      const { db, repoId } = openState()
+      try { db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(new Date().toISOString(), getRun(db, repoId, id)!.key) }
+      finally { db.close() }
+    }
+    const configOf = (id: string) => {
+      const { db, repoId } = openState()
+      try { return getRun(db, repoId, id)!.config! } finally { db.close() }
+    }
+
+    step('run', 'start', '7')
+    expect(configOf('7-1')).toMatchObject({
+      routing: { source: 'automatic', automatic: 'lite', reason: '1 separate diff locations' },
+      coverage: [{ path: 'src/task.ts', lines: [[12, 13]] }],
+    })
+    expect(configOf('7-1').escalates).toBeUndefined()
+    finishRun('7-1')
+
+    // A Standard review of the same head is one escalation.
+    step('run', 'start', '7', '--standard')
+    expect(configOf('7-2')).toMatchObject({
+      routing: { source: 'override', automatic: 'lite' },
+      escalates: { run: '7-1', head, covered: [{ path: 'src/task.ts', lines: [[12, 13]] }] },
+    })
+    expect(configOf('7-2').coverage).toBeUndefined()
+    step('run', 'cancel', '7-2')
+
+    // A new head: the default review covers only the new commits, so it escalates nothing.
+    writeFileSync(join(repo, 'src', 'other.ts'), 'export const other = 1\n')
+    git('add', 'src')
+    const next = commit('Unrelated change')
+    setPr(next, 'Save the task.')
+    step('run', 'start', '7', '--standard')
+    expect(configOf('7-3')).toMatchObject({ routing: { source: 'override' } })
+    expect(configOf('7-3').escalates).toBeUndefined()
+    step('run', 'cancel', '7-3')
+
+    // A full review of the new head is deeper than Lite and includes Lite's lines.
+    step('run', 'start', '7', '--standard', '--full')
+    expect(configOf('7-4').escalates).toEqual({ run: '7-1', head, covered: [{ path: 'src/task.ts', lines: [[12, 13]] }] })
+  })
+
   it('stores the start-time estimate and shows it against actual usage in usage and compare', () => {
     taskCommit(12)
     const setPr = mockPr()

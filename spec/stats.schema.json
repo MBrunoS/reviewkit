@@ -105,6 +105,53 @@
           }
         }
       }
+    },
+    "lite": {
+      "description": "Routing and what Lite missed: reviews by level, routed and overridden apart; Lite reviews followed by a full, deeper review of the same target; and that review's findings on lines Lite covered, where a Blocker or Should fix is a Lite miss. Runs started before routing was recorded are left out. Added after version 1 shipped.",
+      "type": "object",
+      "required": ["runs", "routed", "overridden", "liteRuns", "escalations"],
+      "properties": {
+        "runs": {
+          "type": "object",
+          "required": ["recorded", "unrecorded"],
+          "properties": { "recorded": { "$ref": "#/$defs/count" }, "unrecorded": { "$ref": "#/$defs/count" } }
+        },
+        "routed": { "$ref": "#/$defs/levelCounts" },
+        "overridden": { "$ref": "#/$defs/levelCounts" },
+        "liteRuns": {
+          "type": "object",
+          "required": ["total", "suggested"],
+          "properties": { "total": { "$ref": "#/$defs/count" }, "suggested": { "$ref": "#/$defs/count" } }
+        },
+        "escalations": {
+          "type": "object",
+          "required": ["total", "suggested", "sameHead", "onCovered", "misses", "items"],
+          "properties": {
+            "total": { "$ref": "#/$defs/count" },
+            "suggested": { "$ref": "#/$defs/count" },
+            "sameHead": { "$ref": "#/$defs/count" },
+            "onCovered": { "$ref": "#/$defs/categoryCounts" },
+            "misses": { "$ref": "#/$defs/count" },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["repository", "lite", "run", "level", "sameHead", "suggested", "onCovered", "misses"],
+                "properties": {
+                  "repository": { "type": "string", "minLength": 1 },
+                  "lite": { "type": "string", "minLength": 1 },
+                  "run": { "type": "string", "minLength": 1 },
+                  "level": { "type": "string" },
+                  "sameHead": { "type": "boolean" },
+                  "suggested": { "type": "boolean" },
+                  "onCovered": { "$ref": "#/$defs/categoryCounts" },
+                  "misses": { "$ref": "#/$defs/count" }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -113,6 +160,49 @@
     "pr": { "type": "integer", "minimum": 1 },
     "ms": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
     "nullableString": { "oneOf": [{ "type": "string" }, { "type": "null" }] },
+    "levelCounts": {
+      "type": "object",
+      "required": ["total", "lite", "standard", "deep", "ultra"],
+      "properties": {
+        "total": { "$ref": "#/$defs/count" },
+        "lite": { "$ref": "#/$defs/count" },
+        "standard": { "$ref": "#/$defs/count" },
+        "deep": { "$ref": "#/$defs/count" },
+        "ultra": { "$ref": "#/$defs/count" }
+      }
+    },
+    "categoryCounts": {
+      "type": "object",
+      "required": ["Blocker", "Should fix", "Test improvement", "Follow-up"],
+      "properties": {
+        "Blocker": { "$ref": "#/$defs/count" },
+        "Should fix": { "$ref": "#/$defs/count" },
+        "Test improvement": { "$ref": "#/$defs/count" },
+        "Follow-up": { "$ref": "#/$defs/count" }
+      }
+    },
+    "routing": {
+      "description": "How a run's level was chosen: automatic routing, or an override (a level flag, or a level the target required). `automatic` is what routing would have picked, and `reason` routing's reason for it.",
+      "type": "object",
+      "required": ["source", "automatic", "reason"],
+      "properties": {
+        "source": { "enum": ["automatic", "override"] },
+        "automatic": { "enum": ["lite", "standard", "deep", "ultra"] },
+        "reason": { "type": "string" }
+      }
+    },
+    "coverage": {
+      "description": "Head lines a diff showed, per path, as inclusive [start, end] ranges.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "lines"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "lines": { "type": "array", "items": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 } }
+        }
+      }
+    },
     "tokens": {
       "type": "object",
       "required": ["input", "cacheWrite", "cacheRead", "output"],
@@ -268,6 +358,18 @@
                     "patterns": { "type": "array", "items": { "type": "string" } },
                     "files": { "type": "array", "items": { "type": "string" } }
                   }
+                },
+                "routing": { "$ref": "#/$defs/routing" },
+                "coverage": { "description": "A Lite run's covered head lines: what its diffs showed. Absent on other levels and on runs started before it was recorded.", "$ref": "#/$defs/coverage" },
+                "escalates": {
+                  "description": "The Lite run this full, deeper run followed: its id and head, and its coverage moved to this run's head. Absent when the run followed none.",
+                  "type": "object",
+                  "required": ["run", "head", "covered"],
+                  "properties": {
+                    "run": { "type": "string", "minLength": 1 },
+                    "head": { "type": "string", "minLength": 1 },
+                    "covered": { "$ref": "#/$defs/coverage" }
+                  }
                 }
               }
             },
@@ -400,6 +502,31 @@
                   "models": { "type": "array", "items": { "type": "string" } },
                   "stages": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
                 }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "routing": {
+          "description": "How the level was chosen. Null for runs started before it was recorded. Added after version 1 shipped.",
+          "oneOf": [{ "$ref": "#/$defs/routing" }, { "type": "null" }]
+        },
+        "liteSuggestion": {
+          "description": "A Lite run's report header when it suggested a deeper level, else null. Added after version 1 shipped.",
+          "$ref": "#/$defs/nullableString"
+        },
+        "escalates": {
+          "description": "The Lite run this full, deeper run followed, and this run's findings on lines that Lite's diff covered. Null when it followed none. Added after version 1 shipped.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["run", "sameHead", "liteSuggestion", "onCovered", "misses"],
+              "properties": {
+                "run": { "type": "string", "minLength": 1 },
+                "sameHead": { "type": "boolean" },
+                "liteSuggestion": { "$ref": "#/$defs/nullableString" },
+                "onCovered": { "$ref": "#/$defs/categoryCounts" },
+                "misses": { "$ref": "#/$defs/count" }
               }
             },
             { "type": "null" }

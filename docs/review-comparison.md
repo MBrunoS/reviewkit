@@ -52,6 +52,30 @@ For each level, and for each stage within it, `status --verbose` reports:
 
 **What counts.** Only finished runs with both a usage record and finding statuses are measured; the output counts the others as left out. A finding's level is the level of the run that first raised it. Its outcome is its latest decision and status across the runs in view, so with `--since` a decision recorded by a later run outside the window does not count. Usage attribution to stages is approximate (see above). A resolved finding may have been fixed for another reason, and an open one may still be acted on. Read the rate next to the counts it rests on: a rate over a handful of findings says little. Dismissals have kinds (contradicted, decided, not-worth-it), counted per rule and model in `findingOutcomes` ([finding-lifecycle.md](finding-lifecycle.md#dismissal-kinds)); the stage yield still counts them as one "dismissed".
 
+## Lite misses
+
+Routing sends a change to Lite when it has 3 or fewer diff locations and no risk path (`chooseDepth` in `scripts/review/depth.ts`). These counts say how often that was enough, so the threshold and the routing changes proposed for it can be compared before and after.
+
+```sh
+reviewkit status --verbose      # "Routing" and "Lite reviews" lines, after the stage yield
+reviewkit status --json          # lite, and each run's routing, liteSuggestion and escalates
+reviewkit status --open         # the "Lite: routed share and misses" view
+```
+
+| Measure | Meaning |
+| --- | --- |
+| Routed, overridden | Reviews by level whose level came from automatic routing, and from a level flag (`--lite`, `--standard` and so on), counted apart. An uncommitted review without `--intent`, which must run at Lite, counts as overridden. Each run records what routing would have picked either way |
+| Lite reviews suggesting deeper | Lite reports whose header suggested a deeper level (`--standard`), read from the stored report |
+| Escalated | Lite reviews that a full review at a deeper level of the same PR or target followed. See below |
+| Findings on lines Lite covered | That deeper review's findings on head lines the Lite review's diffs showed, by category |
+| Lite misses | Blockers and Should fixes among them |
+
+**What counts as an escalation.** A run started at Standard, Deep or Ultra, reviewing the whole change (not incremental), when the target's newest finished run is a Lite run, on that run's head or on a head that only adds commits to it. A run on a new head reviews only the new commits by default, so it escalates nothing; with `--full`, it does. A Lite run counts once, for the first deeper review after it. A rebased head, where Lite's head is no longer an ancestor, is not an escalation.
+
+**Covered lines.** At start, a Lite run records the head lines its source and test diffs showed: each hunk's new lines, and the lines on either side of a hunk that only removes code. When the deeper review is on a later head, the covered lines move with the diff between the two heads; a covered line that changed since is dropped, since the deeper review saw different code there.
+
+**What counts.** Runs started before routing was recorded are left out of every count, and listed as left out. A deeper review's findings are its final review's findings. A miss means the deeper review raised it, not that it was right: read misses next to their outcomes in the findings timeline.
+
 ## Optional API-equivalent estimate
 
 Pass `--rates rates.json` to estimate a monetary amount for recorded tokens using exact model IDs. Supply all four rates per million tokens in one currency. These are illustrative rates:

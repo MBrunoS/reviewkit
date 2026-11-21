@@ -71,6 +71,7 @@ import { commitKey, describeTarget, prKey, rangeKey, short, uncommittedKey } fro
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { chooseDepth, explanationLayout, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
+import { coverageOf, liteRunToEscalate, moveCoverage, type Escalation, type RouteRecord } from './lite-misses'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
 import { plannedSkips } from './runs'
@@ -83,7 +84,7 @@ import { capContext, rankCallers, scrubBoundary as scrub, untrustedBlock } from 
 import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseReviewComments, renderComments, type ReviewComments } from './settled'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, type Host } from './settings'
-import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
+import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
 
 const isAncestor = (ancestor: string, head: string) =>
@@ -636,6 +637,25 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
   const patterns = risk.patterns
   const depth = chooseDepth(places, routedPaths, patterns, unstated ? 'lite' : options.level)
+  const automatic = chooseDepth(places, routedPaths, patterns)
+  const routing: RouteRecord = { source: unstated || options.level ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
+  // What Lite showed, so a deeper run that follows can count findings on it (#97).
+  const shownPaths = [...visible, ...byKind('test')].map((f) => f.path)
+  const coverage = depth.level === 'lite'
+    ? coverageOf(shownPaths.length ? diff(['--find-renames=100%', '--unified=0', base, head, '--', ...shownPaths]) : '')
+    : undefined
+  const escalates = ((): Escalation | undefined => {
+    const finished = runsOf(db, repo, number).filter((r) => r.state === 'finished')
+      .map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage }))
+    const lite = liteRunToEscalate(finished, { level: depth.level, incremental, head }, isAncestor)
+    if (!lite) return undefined
+    try {
+      const covered = lite.head === head ? lite.coverage! : moveCoverage(lite.coverage!, diff(['--find-renames', '--unified=0', lite.head, head]))
+      return { run: lite.id, head: lite.head, covered }
+    } catch {
+      return undefined // Lite's head is gone: the link can't place its lines.
+    }
+  })()
   const limits = limitsFor(settings.budget, depth.level)
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits }
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
@@ -737,6 +757,9 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       subagents: settings.subagents, explainInline, stages: settings.stages, models: settings.models,
       budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
       exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
+      routing,
+      ...(coverage ? { coverage } : {}),
+      ...(escalates ? { escalates } : {}),
     },
   }
   const startWorkspace = () => {
