@@ -70,10 +70,12 @@ export interface ContextLimits {
   signalsChars: number
   callersChars: number
   callerCandidates: number
+  /** comments.md's review threads and comments, for the report and the verifier (#74). */
+  commentsChars: number
 }
 
 export const DEFAULT_CONTEXT_LIMITS: ContextLimits = {
-  intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40,
+  intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40, commentsChars: 12_000,
 }
 
 export const HEADLESS_BUDGET_POLICIES = ['skip-optional', 'continue'] as const
@@ -100,7 +102,7 @@ export interface UserSettings {
 }
 
 /** The limit keys `budget.limits` and each `budget.limits.<level>` accept. */
-const LIMIT_KEYS = ['additionalFiles', 'leads', 'probes', 'checks', 'intentChars', 'signalsChars', 'callersChars', 'callerCandidates'] as const
+const LIMIT_KEYS = ['additionalFiles', 'leads', 'probes', 'checks', 'intentChars', 'signalsChars', 'callersChars', 'callerCandidates', 'commentsChars'] as const
 
 /**
  * Lite is one pass in the host agent, so it gets a token budget and a smaller

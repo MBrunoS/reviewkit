@@ -34,6 +34,10 @@
  *                  excluded ones (the project's `exclude` and `--exclude`)
  *   tests.diff     the PR's test changes — for the auditor only
  *   callers.md     changed symbols and source-only caller candidates
+ *   comments.md    a PR's review threads and top-level comments, without
+ *                  bots — for the report and the verifier only (settled.ts)
+ *   non-findings.md  the project's `.reviewkit/org/non-findings.md`, the
+ *                  same readers
  *   signals.md     facts from the diff (env vars, removed behaviour and
  *                  the project's own `signals`
  *                  rules) that the explainer checks the PR's claims against
@@ -48,7 +52,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
+import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_NON_FINDINGS_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
 import {
   classifyPath,
   excludePatterns,
@@ -75,7 +79,8 @@ import { parseRunId } from './runs'
 import { RUN_COMMANDS } from './cli'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
-import { capContext, rankCallers } from './context-limits'
+import { capContext, rankCallers, scrubBoundary as scrub, untrustedBlock } from './context-limits'
+import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseReviewComments, renderComments, type ReviewComments } from './settled'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, type Host } from './settings'
 import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
@@ -649,7 +654,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   // A commit or range has no PR text: its intent is its commit messages, and nothing is linked.
   const linked = view?.closingIssuesReferences ?? []
   const intentBoundary = randomUUID()
-  const scrubBoundary = (text: string) => text.replace(new RegExp(intentBoundary, 'gi'), '[redacted]')
+  const scrubBoundary = (text: string) => scrub(text, intentBoundary)
   const linkedBodies: string[] = []
   const issues = linked.flatMap(({ url }) => {
     const issue = url && fetchIssue(url)
@@ -669,6 +674,18 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
           text: `${issue.title}\n\n${issue.body || '_(no body)_'}`,
         })
       }
+    }
+  }
+
+  // What the PR's reviewers already raised, for the report and the verifier
+  // (#74). Only a PR has threads. A failed fetch costs the list, not the run.
+  let reviewComments: ReviewComments | string | undefined
+  if (view) {
+    try {
+      // stderr is read for the note, not shown: a missing scope or an outage isn't this run's failure.
+      reviewComments = parseReviewComments(execFileSync('gh', commentsQueryArgs(view.url), { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 60_000, stdio: noInput('pipe') }))
+    } catch (error) {
+      reviewComments = ((error as { stderr?: string }).stderr || (error as Error).message || 'gh failed').trim().split('\n')[0]
     }
   }
 
@@ -734,7 +751,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       catch (error) { console.warn(`reviewkit: could not remove setup directory ${directory}: ${(error as Error).message}`) }
     }
     try {
-      const { meta, files, cuts } = prepareWorkspace(staging)
+      const { meta, files, cuts, reportCuts } = prepareWorkspace(staging)
       const hashes = hashArtifacts(staging, files)
       return startRun(db, start, {
         replace, replaceRun: options.replaceRun,
@@ -746,6 +763,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
           installedDir = outDir
           if (owner.owner === 'unknown') markWorkspaceOwner(prDir)
           for (const cut of cuts) recordUnchecked(db, run.key, 'plan', cut, 'limit')
+          for (const cut of reportCuts) recordUnchecked(db, run.key, 'report', cut, 'limit')
           writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
           recordArtifactHashes(db, run, hashes)
           saveRunEstimate(db, run.key, estimate)
@@ -762,6 +780,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
 
   function prepareWorkspace(outDir: string) {
     const cuts: string[] = []
+    /** Cuts of what only the report reads: its own unchecked work, not the planner's. */
+    const reportCuts: string[] = []
     const writeContext = (name: 'signals' | 'callers', text: string, prefix = '') => {
       const capped = capContext(text, contextLimits[`${name}Chars`])
       if (capped.omitted) cuts.push(`${name} context: ${capped.omitted} characters omitted by budget.limits.${name}Chars`)
@@ -803,8 +823,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       remaining -= kept.length
       omitted += capped.omitted
       if (!kept) return ''
-      const tag = `untrusted_${kind}_${intentBoundary}`
-      return `\n## ${label}\n\n<${tag}>\n${kept}\n</${tag}>`
+      return `\n## ${label}\n\n${untrustedBlock(kind, intentBoundary, kept)}`
     }
     const titleTag = `untrusted_${view ? 'pr_title' : 'commit_subject'}_${intentBoundary}`
     const oneLine = (text: string) => scrubBoundary(text).replace(/[\r\n]/g, ' ')
@@ -859,6 +878,19 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     writeFileSync(join(outDir, 'project.md'), rules.notes)
     const orgMisses = localFile(ORG_MISSES_PATH)
     if (orgMisses.trim()) writeFileSync(join(outDir, 'org-misses.md'), orgMisses)
+    const nonFindings = localFile(ORG_NON_FINDINGS_PATH)
+    if (nonFindings.trim()) {
+      for (const error of nonFindingEntries(nonFindings).errors) console.warn(`warning: ${ORG_NON_FINDINGS_PATH} ${error}. Fix it, then check with \`reviewkit check config\``)
+      writeFileSync(join(outDir, NON_FINDINGS_FILE), nonFindings)
+    }
+    if (view && reviewComments !== undefined) {
+      if (typeof reviewComments === 'string') writeFileSync(join(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments))
+      else {
+        const rendered = renderComments(reviewComments, { pr: view.number, boundary: intentBoundary, limit: contextLimits.commentsChars })
+        if (rendered.omitted) reportCuts.push(`review comments context: ${rendered.omitted} characters omitted by budget.limits.commentsChars`)
+        writeFileSync(join(outDir, COMMENTS_FILE), rendered.text)
+      }
+    }
     const removed = removedBlocks(parsedSource)
     // Callers at the PR head, in source files only: not tests, docs or generated
     // files, and not the defining file. Names under 4 chars would match
@@ -924,7 +956,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     )
 
     const files = ['report-prose.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md',
-      'callers.md', 'signals.md', 'project.md', ...(orgMisses.trim() ? ['org-misses.md'] : [])]
+      'callers.md', 'signals.md', 'project.md', ...(orgMisses.trim() ? ['org-misses.md'] : []),
+      ...(nonFindings.trim() ? [NON_FINDINGS_FILE] : []), ...(view && reviewComments !== undefined ? [COMMENTS_FILE] : [])]
     if (baseline) {
       mkdirSync(join(outDir, 'baseline'))
       for (const [file, contents] of Object.entries(baseline)) {
@@ -938,7 +971,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
       mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== 'none' && noMobileSection } }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
-    return { meta, files, cuts }
+    return { meta, files, cuts, reportCuts }
   }
 
   const started = startWorkspace()

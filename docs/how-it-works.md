@@ -80,13 +80,13 @@ At Standard, nearby doesn't run, and execute runs only when the audit's "Unteste
 
 | Stage | Question it answers | Reads | Writes |
 | --- | --- | --- | --- |
-| Start the run (`reviewkit run start`) | What changed, and what does the PR claim? | the PR, linked issues, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `meta.json` |
+| Start the run (`reviewkit run start`) | What changed, and what does the PR claim? | the PR, linked issues, its review comments, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `comments.md`, `meta.json` |
 | Plan (`review-plan`) | What should be tested? | intent, source diff, signals, non-test source | `plan.md` |
 | Explain (`review-explain`) | What does the diff do, read from the code alone? Then: why, what did the PR remove, and do its claims hold? At Standard only removed behaviour, claims and signals; at Deep every hunk | source diff, signals, callers and source at head and base first; then intent | `explain.md` |
 | Nearby (`review-nearby`) | Which bugs near the change are older than it, and are they filed? | the plan's and explainer's leads, source at the merge base, GitHub issues | `nearby.md`, `issues/*.md` drafts |
 | Audit (`review-audit`) | Do the PR's tests cover the plan, and do they fail without the change? | plan, `tests.diff`, the revert check | `audit.md` |
 | Execute (`review-execute`) | For high-risk cases no test proves: what does the real API answer? | audit | `execute.md`, `probes/` |
-| Report (`review-report`) | Which findings should the reviewer act on? | stage results and cited code | `report.md`, `review.json` |
+| Report (`review-report`) | Which findings should the reviewer act on? | stage results and cited code; what review threads and the project's non-findings already settle | `report.md`, `review.json` |
 | Hand-off (`review-handoff`) | What can only a person check, and how do they check it quickly? | draft report, audit, execute | `checklist.md` |
 
 - **Starting the run** is a script, not an agent. It splits the diff mechanically: the planner gets `source.diff`, and `tests.diff` is kept for the auditor. Generated files (lockfiles, snapshots) are left out of both, and so are files the project or the reviewer excludes (`exclude`, `--exclude`). What counts as a test or generated file: `configuration.md`, "Path kinds".

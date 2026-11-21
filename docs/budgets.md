@@ -34,9 +34,9 @@ The ledger holds excerpts, not transcripts: 80 lines per source item and 4000 ch
 
 Investigation limits are instructions. Nothing can count the files an agent opens.
 
-Context limits are enforced by `run start`: `intentChars`, `signalsChars`, `callersChars` and `callerCandidates` under `budget.limits` have the defaults listed in [Configuration](configuration.md#review-budgets). Description and issue text share the intent allowance. PR identity, run warnings, the caller header and cut notices remain outside payload allowances so a zero limit still produces a usable report. Source/test diffs stay available at their recorded revisions.
+Context limits are enforced by `run start`: `intentChars`, `signalsChars`, `callersChars`, `callerCandidates` and `commentsChars` under `budget.limits` have the defaults listed in [Configuration](configuration.md#review-budgets). Description and issue text share the intent allowance. PR identity, run warnings, the caller header and cut notices remain outside payload allowances so a zero limit still produces a usable report. Source/test diffs stay available at their recorded revisions.
 
-Caller candidates are symbol/path pairs, ranked by whether the caller changed, then whether it shares the defining file's directory, with lexical tie breaks. The candidate cap applies before the character cap. Every cut has a visible notice and an unchecked ledger item with reason `limit`, attributed to plan because context is prepared before stages begin. Reports render these in Not checked. A cut disables the trivial fast path; incomplete context cannot confirm a trivial claim.
+Caller candidates are symbol/path pairs, ranked by whether the caller changed, then whether it shares the defining file's directory, with lexical tie breaks. The candidate cap applies before the character cap. Every cut has a visible notice and an unchecked ledger item with reason `limit`, attributed to plan because context is prepared before stages begin; a cut of `comments.md`, which only the report reads, is attributed to report. Reports render these in Not checked. A cut disables the trivial fast path; incomplete context cannot confirm a trivial claim.
 
 ## The token budget
 
