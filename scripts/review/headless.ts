@@ -20,6 +20,8 @@ interface Options {
   host: Host
   /** The level asked for. Unset: route automatically. */
   level?: ReviewLevel
+  /** Review the whole PR even when a person finished a review of an earlier head. */
+  full?: boolean
 }
 
 const isHead = (head: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
@@ -40,7 +42,7 @@ function optionsOf(values: Args['values']): Options {
   const override = levelOverride(values)
   if (override.error) usageError(override.error)
   const selected = host ?? (installed('claude') ? 'claude' : 'codex')
-  return { host: selected, level: override.level }
+  return { host: selected, level: override.level, full: values.full === true }
 }
 
 /**
@@ -305,6 +307,9 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
   if (selection.resume) requireHost(options.host)
   const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID()) } : startReview(db, repo, root, pr, {
     ...options, headless: true, expectedHead: selection.expectedHead,
+    // Like run start: a head after a finished review gets the new commits only. A headless
+    // draft isn't finished until a person confirms it, so it is never a baseline.
+    sinceLast: !options.full,
     beforeNewRun: selection.watch ? undefined : () => requireHost(options.host),
   })
   if ('skipped' in result) return { status: 'reviewed', head: result.head }

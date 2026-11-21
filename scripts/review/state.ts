@@ -182,6 +182,8 @@ export interface RenderableReview {
   scopeUnknown: boolean
   /** "N files excluded from the diffs (…)": absent when the run excluded nothing, or predates exclusions. */
   exclusions?: string
+  /** The reviewed head when GitHub doesn't have it, so findings cite it as `path:line`. Absent: link to GitHub. */
+  localHead?: string
 }
 
 export type ReviewRecord = RenderableReview | {

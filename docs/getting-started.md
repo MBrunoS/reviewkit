@@ -69,6 +69,10 @@ From inside the repository the PR belongs to:
 | `/reviewkit:review <N> --finish` | `$review <N> --finish` | After the hand-off: merges your results into the final report, from any session |
 | `/reviewkit:review <N> --post` | `$review <N> --post` | Same, and at the end offers to post the report as a PR comment |
 
+You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch", "I fixed it, check again" or "here's what I found in the manual checks", and it runs the matching command. With no PR number, it reviews the branch's open PR, or else your uncommitted changes, or else the branch's commits since the default branch, and says which it picked.
+
+**Reviewing again.** Once a PR has a finished review, reviewing it again covers only the commits pushed since then, and rechecks the earlier review's open findings. Add `--full` (or ask for a full review) to review the whole PR again. If you haven't pushed your fixes yet, nothing starts, and it says how to review them: push them, or review local commits with `--range` or uncommitted changes with `--uncommitted`.
+
 A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent prints it in full at the end. The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
 
 What happens during a review: `how-it-works.md`. How to read the result: `the-report.md`.
@@ -86,7 +90,7 @@ Every level works. The differences from a PR review:
 
 - **Intent** comes from the commit messages only, and the report says so. There is no description, linked issue, expected-paths list or device checklist.
 - **Folders and runs** are named by target: `.review/commit-<sha12>/`, `.review/range-<base12>-<head12>/` (and `.review/uncommitted-<sha12>/` below), with run IDs such as `commit-0123456789ab-1`. `reviewkit status`, `cleanup` and `--verbose` take that key.
-- **Not available:** `--since-last`, `--post`, headless reviews and `watch`, which all need a PR. Cleanup never removes these folders on its own: use `reviewkit cleanup <key>`, `--all` or retention.
+- **Not available:** incremental reviews and `--full`, `--post`, headless reviews and `watch`, which all need a PR. Cleanup never removes these folders on its own: use `reviewkit cleanup <key>`, `--all` or retention.
 - **Report links** point at the commits on the `origin` repository, so they open once the commits are pushed. A root commit, or a repository with no GitHub `origin`, can't be reviewed this way.
 
 ### Review uncommitted work
@@ -137,6 +141,8 @@ Use `--host claude` for Claude Code. With no host specified, ReviewKit picks Cla
 Headless Phase A reads the diff and tests, then saves `report.md` and a validated `review.json` with `phase: draft` and `mode: headless`. It skips test execution, the local app and the hand-off. These artifacts are advisory AI evidence only. They can inform a gate but never count as a human review. To record a person's results, resume from the same repository with `$review 123 --finish` or `/reviewkit:review 123 --finish`. The confirmed export carries `phase: final`, `mode: interactive` and `confirmedBy`.
 
 Both headless commands reuse the repository’s record of a reviewed PR head. A direct `review --headless` returns the existing draft or final review when its artifacts are available. With `--json`, `status` is `created` or `reviewed`. After cleanup, a completion receipt still gives `status: reviewed` and the head SHA.
+
+A new head of a PR that a person has finished reviewing gets an incremental review, as in a session: only the commits since that review, with its open findings rechecked. A headless draft is never the baseline, since no one has confirmed it. Pass `--full` to `review --headless` or `watch` to review the whole PR every time.
 
 `watch` makes one pass, so it can run from cron or another local scheduler. It selects open PRs whose label **or** author matches and records their heads in the repository's shared SQLite database. A head counts as reviewed after both artifacts pass validation. Later passes skip it, including after a PR is reopened. A failed attempt can be retried on the next pass. If the launcher is hard-stopped, the next pass can retry after its claim expires, within two minutes of its last heartbeat. A PR that advances before it starts will be picked up on a later pass at the new head.
 

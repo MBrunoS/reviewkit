@@ -12,10 +12,12 @@
  * The report is in the run's own folder, so it belongs to the run's head by
  * construction: no check of which head it was drafted for is needed.
  */
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
 import { openRun } from './run-context'
+import { kindOf } from './target'
 import { STANDARD_OUTPUT } from './depth'
 
 // Files the review stages write and the end-of-review trim deletes: the report
@@ -68,12 +70,35 @@ export const titleOf = (heading: string) => heading.replace(/^# [^:]*: /, '')
 // A Where cell contains only links, separated by commas, semicolons or <br>.
 // Compare the visible location with the URL so a clickable but misleading
 // path/line doesn't pass. Commit SHAs keep links useful after the PR moves.
-function hasGithubLocations(cell: string, origin: string): boolean {
+// A head GitHub doesn't have (an uncommitted snapshot, or a commit not yet
+// pushed) can't be linked, so its locations are code spans (`path:line`)
+// instead, read with `git show <head>:<path>`; links at other commits
+// (removed code at the base) still pass.
+function hasGithubLocations(cell: string, origin: string, localHead?: string, refuseLinks = false): boolean {
   const links = [...cell.matchAll(GITHUB_LINK)]
-  const remainder = cell.replace(GITHUB_LINK, '').replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
-  if (!links.length || remainder) return false
-  return links.every(([, label, href]) => isGithubLocation(label, href, origin))
+  const spans = localHead ? [...cell.matchAll(LOCAL_LOCATION)] : []
+  let remainder = cell.replace(GITHUB_LINK, '')
+  if (localHead) remainder = remainder.replace(LOCAL_LOCATION, '')
+  remainder = remainder.replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
+  if (!(links.length + spans.length) || remainder) return false
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !(refuseLinks && atCommit(href, localHead)))
+    && spans.every(([, , label]) => isLocalLocation(label))
 }
+
+/**
+ * A local location: a code span holding `path:line` or `path:start-end`.
+ * Group 2 is the span's text, whatever its backtick fence.
+ */
+const LOCAL_LOCATION = /(?<!`)(`+)(?!`)[ ]?([^\r\n]+?)[ ]?(?<!`)\1(?!`)/g
+
+function isLocalLocation(label: string): boolean {
+  const location = /^(\S(?:.*\S)?):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
+  return location !== null && (!location[3] || Number(location[3]) >= Number(location[2]))
+}
+
+/** Whether a link points into a commit that exists only in the reviewer's clone. */
+const atCommit = (href: string, commit: string | undefined) =>
+  commit !== undefined && new RegExp(`/(?:blob|tree|commit)/${commit}(?:[/#?]|$)`).test(href)
 
 function isGithubLocation(label: string, href: string, origin: string): boolean {
   const location = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
@@ -124,7 +149,7 @@ export const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, 
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks } = {},
+  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks } & Citations = {},
 ): string[] {
   const problems: string[] = []
   // Removed behaviour the explainer found not fully replaced must reach the
@@ -192,8 +217,11 @@ export function reportProblems(
     const rows = how.split('\n').filter((line) => /^\|/.test(line)).slice(2)
     if (!rows.length) problems.push(`"## How it's built" has no table rows`)
     rows.forEach((row, i) => {
-      if (!hasGithubLocations(row.split('|')[2]?.trim() ?? '', opts.origin ?? GITHUB_ORIGIN)) {
-        problems.push(`"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`)
+      if (!hasGithubLocations(row.split('|')[2]?.trim() ?? '', opts.origin ?? GITHUB_ORIGIN, opts.localHead, opts.refuseLinks)) {
+        problems.push(opts.localHead && !opts.refuseLinks
+          ? `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line, or the full path:line in backticks`
+          : opts.localHead ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the reviewed commit ${opts.localHead.slice(0, 12)} is not on GitHub; link removed code at the base commit`
+          : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`)
       }
     })
   }
@@ -213,8 +241,15 @@ export function reportProblems(
   if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, '').replace(/<br\s*\/?\s*>/gi, ''))) {
     problems.push('still contains template placeholders like <finding>')
   }
+  if (opts.localHead && opts.refuseLinks) {
+    const unreachable = [...report.matchAll(GITHUB_LINK)].filter(([, , href]) => atCommit(href, opts.localHead))
+    if (unreachable.length) {
+      problems.push(`links to the reviewed commit ${opts.localHead.slice(0, 12)} on GitHub, which does not have it: ${unreachable.map(([link]) => link).join(', ')}. Write the location as \`path:line\``)
+    }
+  }
   const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) =>
     isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? '' : link)
+    .replace(opts.localHead ? LOCAL_LOCATION : /(?!)/g, (span, _fence, label: string) => isLocalLocation(label) ? '' : span)
   const deleted = [...new Set([
     ...(withoutCitations.match(DELETED_FILES) ?? []),
     ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename]) => basename),
@@ -268,7 +303,7 @@ function recordedLinks(ws: string): GapLinks | undefined {
 }
 
 /** `gapLinks` defaults to the links recorded in review.json, never to text in the report. */
-export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks }): string[] {
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks } & Citations): string[] {
   if (opts.final && isTrivialReport(report)) return []
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
@@ -284,6 +319,37 @@ export function markdownProblems(ws: string, report: string, opts: { final?: boo
  * alone never fails a report, since caps and Also noted keep every finding.
  * Counts non-blank lines. Null when within the target or at another level.
  */
+/**
+ * Whether GitHub can be expected to have a commit: a remote-tracking ref (or a
+ * PR head fetched from GitHub) contains it. Pushing updates the
+ * remote-tracking ref, so a pushed commit counts without a fetch.
+ */
+export function isPublished(root: string, commit: string): boolean {
+  try {
+    return execFileSync('git', ['for-each-ref', '--count=1', '--contains', commit, '--format=%(refname)', 'refs/remotes/', 'refs/review/pr-*'], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim() !== ''
+  } catch {
+    return false
+  }
+}
+
+/**
+ * How a report may cite the reviewed head. `localHead`: the head may be cited
+ * as `path:line` (any target with no PR, whose head may exist only in this
+ * clone). `refuseLinks`: GitHub doesn't have the head now, so links to it are
+ * refused. An uncommitted snapshot is never pushed; a commit or range head
+ * counts as pushed once a remote-tracking ref contains it. A report written
+ * before the push keeps its `path:line` locations valid after it.
+ */
+export interface Citations { localHead?: string; refuseLinks?: boolean }
+
+export function citationsOf(run: { target: string; head: string; root: string }): Citations {
+  const kind = kindOf(run.target)
+  if (kind === 'pr') return {}
+  return { localHead: run.head, refuseLinks: kind === 'uncommitted' || !isPublished(run.root, run.head) }
+}
+
 export function lengthWarning(level: string, report: string): string | null {
   if (level !== 'standard' || isTrivialReport(report)) return null
   const lines = report.split(/\r?\n/).filter((line) => line.trim()).length
@@ -313,7 +379,7 @@ export function main({ positionals, values }: Args): void {
     : existsSync(exportFile) ? JSON.parse(readFileSync(exportFile, 'utf8')).subject?.origin : undefined
   const problems = values.trivial
     ? report.trim() ? [] : ['report.md is empty']
-    : markdownProblems(ws, report, { final: values.final === true, origin })
+    : markdownProblems(ws, report, { final: values.final === true, origin, ...citationsOf(run) })
   if (problems.length) {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
     process.exit(1)

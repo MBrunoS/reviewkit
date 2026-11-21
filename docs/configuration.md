@@ -51,7 +51,7 @@ Both settings are optional nonnegative integers. With both unset, ReviewKit keep
 
 - `retention.perPr` keeps the newest N finished reviews per PR.
 - `retention.days` expires finished reviews older than X days, based on their finish time.
-- A review can expire under either limit. Retention protects the newest finished review of an open PR and the baseline of each active run. When starting with `--since-last`, it also protects the current PR's newest finished review, even if the PR is closed. Set a limit to `null` in a settings patch to clear it.
+- A review can expire under either limit. Retention protects the newest finished review of an open PR and the baseline of each active run. When starting an incremental review, it also protects the current PR's newest finished review, even if the PR is closed. Set a limit to `null` in a settings patch to clear it.
 
 ```bash
 printf '%s' '{"retention":{"perPr":5,"days":90}}' | reviewkit settings set --json
@@ -187,7 +187,7 @@ To skip paths for one review only, pass `--exclude` to `run start`. It's repeata
 reviewkit run start 42 --exclude 'vendor/**' --exclude 'docs/generated/'
 ```
 
-Quote each glob so the shell doesn't expand it. A later run, including a `--since-last` run, doesn't reuse the flags: pass them again.
+Quote each glob so the shell doesn't expand it. A later run, including an incremental one, doesn't reuse the flags: pass them again.
 
 `reviewkit check config` refuses an entry that isn't a valid glob, and warns about one that matches no tracked file.
 

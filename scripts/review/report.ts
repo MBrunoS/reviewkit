@@ -4,9 +4,9 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, subjectFromIntent, titleOf } from './check-report'
+import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, citationsOf, subjectFromIntent, titleOf } from './check-report'
 import { hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
-import { isPrTarget, kindOf } from './target'
+import { isPrTarget, kindOf, short } from './target'
 import { CATEGORIES, FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
@@ -165,11 +165,31 @@ export function checkCitations(root: string, head: string, findings: Finding[]):
   return citations
 }
 
-function location(review: Review, { path, startLine, endLine }: CodeFinding): string {
+/**
+ * Where a finding is. A GitHub permalink at the reviewed commit, unless
+ * GitHub doesn't have that commit (an uncommitted snapshot, or a commit not
+ * pushed yet): then `path:line` in a code span, read with
+ * `git show <head>:<path>` (the report says how).
+ */
+function location(review: Review, { path, startLine, endLine }: CodeFinding, local: boolean): string {
   const range = startLine === endLine ? '' : `-${endLine}`
+  if (local) return codeSpan(`${path}:${startLine}${range}`)
   const urlRange = range ? `-L${endLine}` : ''
   const encoded = path.split('/').map((part) => encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`
+}
+
+/** Text as a Markdown code span, fenced with more backticks than it holds. */
+function codeSpan(text: string): string {
+  const fence = '`'.repeat(Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length)) + 1)
+  return text.includes('`') ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
+}
+
+/** How to read the locations of a review whose head GitHub doesn't have. */
+export function localHeadNote(kind: Review['subject']['kind'], head: string): string {
+  return kind === 'uncommitted'
+    ? `Locations are in the uncommitted snapshot ${short(head)}, which is not on GitHub: \`git show ${short(head)}:<path>\` shows a file as reviewed, until \`reviewkit cleanup\` removes the snapshot.`
+    : `Locations are at ${short(head)}, which was not on GitHub when this report was first rendered: \`git show ${short(head)}:<path>\` shows a file as reviewed.`
 }
 
 function rankedFindings(review: Review, category: Review['findings'][number]['category']) {
@@ -198,12 +218,13 @@ export function exclusionNote(exclude: RunExclusions | undefined): string | unde
   return `${count} ${count === 1 ? 'file' : 'files'} excluded from the diffs (${plain(exclude.patterns.join(', '))}).`
 }
 
-function render({ review, title, prose, stageNotes, scopeUnknown, exclusions }: RenderableReview): string {
+function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead }: RenderableReview): string {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
       (exclusions ? ` ${exclusions}` : '') +
       (review.mode === 'headless' ? ` ${HEADLESS_NOTE}.` : '') + '\n'
   }
+  const local = localHead !== undefined || review.subject.kind === 'uncommitted'
   const { counts, blocking } = review.verdict
   const asks = counts['Should fix']
   const verdict = blocking ? 'recommend requesting changes' : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
@@ -227,7 +248,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions }: 
       const label = plain(details?.title ?? f.rule)
       // A repository path can have the same name as a transient review artifact or plan case.
       const evidence = code
-        ? `${location(review, f)} · ${plain(f.evidence.text)}`
+        ? `${location(review, f, local)} · ${plain(f.evidence.text)}`
         : plain(f.evidence.text).replaceAll('.', '\\.').replace(/\bP(?=\d{1,2}\b)/g, '&#80;')
       if (code && f.verification?.outcome === 'disputed') {
         overflow.push(`- ${category} [${f.risk}]: **Disputed** · ${label} · ${evidence} · ${plain(f.verification.reason ?? '')}`)
@@ -315,7 +336,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const reportFile = join(ws, 'report.md')
     if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
       const report = readFileSync(reportFile, 'utf8')
-      const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin })
+      const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, ...citationsOf(run) })
       if (issues.length) throw new Error(issues.join('\n'))
       saveReviewRecord(db, run.key, { markdown: report })
       return 'validated legacy report.md'
@@ -388,6 +409,11 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       : verifyStage && !verifyStage.run ? verifyStage.reason ?? 'off' : 'no verifier result was recorded'
     const excluded = ran || (notRun && verifyStage?.run) ? verificationExclusions(claims.length, candidates, recorded?.model) : undefined
     const hasExclusions = excluded !== undefined && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0)
+    const citations = citationsOf(run)
+    // Render findings as `path:line` while GitHub lacks the head, and keep doing so once a
+    // render has: pushing between the draft and --final mustn't change the report's citations.
+    const saved = reviewRecordOf(db, run.key)
+    const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
     const drift = scopeFinding(run.scope, repository, run.pr, origin)
     const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
       const details = prose.details?.[f.findingId]
@@ -439,6 +465,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     checkCitations(run.root, run.head, findings)
     const skipped = skippedStages
     const stageNotes = [
+      local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run.target)], run.head) : '',
       run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
       run.level === 'lite' ? LITE_NOTE
@@ -459,11 +486,11 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       ].join(', ')}` : '',
     ]
     const exclusions = exclusionNote(run.config?.exclude)
-    const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, ...(exclusions ? { exclusions } : {}) }
+    const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, ...(exclusions ? { exclusions } : {}), ...local }
     validateRenderInputs(record)
     const report = render(record)
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {
-      final: values.final === true, origin,
+      final: values.final === true, origin, ...citations,
       gapLinks: gapLinks(exportedFindings),
     })
     if (issues.length) throw new Error(issues.join('\n'))

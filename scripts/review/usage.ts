@@ -504,6 +504,13 @@ const contextCall = (pr: Stem) => typeof pr === 'string'
   ? new RegExp(LOCAL_START)
   : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)
 const otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`)
+/** `run start` with no target picks one itself: only its printed run id tells which. */
+const ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`)
+const startedIn = (e?: LogEvent) =>
+  e?.kind === 'call' ? new RegExp(`→ run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? '')?.[1] : undefined
+/** A start this review's target came from: named in the command, or picked by a bare `run start` and printed. */
+const startsTarget = (contextOf: RegExp, pr: Stem, text: string, e?: LogEvent) =>
+  contextOf.test(text) || (ANY_START.test(text) && !otherContext.test(text) && startedIn(e) === String(pr))
 /** A Phase B session: asked for with `--finish`, or running the finish's final check. */
 const finishOf = (pr: Stem) => ({
   // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
@@ -546,7 +553,7 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
   const contextOf = contextCall(pr)
   // Only a run that built the workspace starts a review.
   const builtNothing = (e?: LogEvent) => e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')
-  const isContext = { test: (text: string, e?: LogEvent) => contextOf.test(text) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === 'call' && NOT_STARTED.test(e.result ?? '')) }
+  const isContext = { test: (text: string, e?: LogEvent) => startsTarget(contextOf, pr, text, e) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === 'call' && NOT_STARTED.test(e.result ?? '')) }
   // A join or resume adds a session to an existing review.
   const joinsRun = (e: LogEvent) => e.kind === 'call' && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
   const touchesPr = touches(pr)
@@ -666,9 +673,9 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
       if (launched && run && launched !== run.id) return true
       if (e.kind !== 'call' || NOTHING_NEW.test(e.result ?? '')) return false
       const m = e.text.match(otherContext)
-      if (m === null) return false
+      if (m === null && !(ANY_START.test(e.text) && startedIn(e))) return false
       // Another target's review, or a newer run of this one (only possible when measuring an older run).
-      const started = new RegExp(`→ run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? '')?.[1] ?? m[1] ?? m[2]
+      const started = startedIn(e) ?? m?.[1] ?? m?.[2]
       return started !== String(pr) || (isContext.test(e.text, e) && e.ts > start)
     })
     if (other >= 0) {

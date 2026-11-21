@@ -4,9 +4,16 @@
  * workspace: `.review/<target>/runs/<seq>/`, where the target is `pr-<N>`,
  * `commit-<sha12>` or `range-<base12>-<head12>` (target.ts).
  *
- *   reviewkit run start <pr> [--lite|--standard|--deep|--ultra] [--since-last] [--join|--replace] [--exclude <glob>]…
+ *   reviewkit run start [<pr>] [--lite|--standard|--deep|--ultra] [--full] [--join|--replace] [--exclude <glob>]…
  *   reviewkit run start --commit <rev> | --range <base>..<head> [--lite|--standard|--deep|--ultra] [--join|--replace] [--exclude <glob>]…
  *   reviewkit run start --uncommitted [--staged] [--intent "<one line>"] [--lite|--standard|--deep|--ultra] …
+ *
+ * With no target, run start picks one: the current branch's open PR, else
+ * uncommitted work, else the branch's commits since the default branch.
+ *
+ * A PR with a finished review gets an incremental review of the commits since
+ * that review's head, when the history allows it. `--full` reviews the whole PR
+ * again; `--since-last` is the old spelling of the default and changes nothing.
  *
  * Uncommitted work (#58) is snapshotted into a commit on HEAD, pinned at
  * `refs/review/uncommitted-<sha12>`, so editing files during the review
@@ -78,13 +85,17 @@ const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
 
 /** The command, run by cli.ts with its arguments already parsed. */
-export function main({ positionals, values }: Args): void {
+export function main(args: Args): void {
+  const { positionals, values } = withInferredTarget(args)
   const [pr] = positionals
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`
   const override = levelOverride(values)
   if (override.error) usageError(override.error)
   const { commit, range, intent } = values
   const uncommitted = values.uncommitted === true
+  const full = values.full === true
+  const explicitSinceLast = values['since-last'] === true
+  if (full && explicitSinceLast) usageError('reviewkit run start: --full and --since-last ask for opposite things; pass one')
   const staged = values.staged === true
   if ((staged && !uncommitted) || (intent !== undefined && !uncommitted)) usageError('reviewkit run start: --staged and --intent go with --uncommitted')
   if (intent !== undefined && (typeof intent !== 'string' || !intent.trim() || /[\r\n]/.test(intent))) usageError('reviewkit run start: --intent takes one line saying what the change is for')
@@ -92,13 +103,15 @@ export function main({ positionals, values }: Args): void {
     : uncommitted ? { uncommitted: true, staged, ...(typeof intent === 'string' ? { intent: intent.trim() } : {}) } : undefined
   if (commit !== undefined || range !== undefined || uncommitted) {
     if (!local || positionals.length || [commit !== undefined, range !== undefined, uncommitted].filter(Boolean).length > 1) usageError(usage)
-    if (values['since-last'] === true) usageError('reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base')
+    if (explicitSinceLast) usageError('reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base')
+    if (full) usageError('reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it')
     if (uncommitted && intent === undefined && override.level && override.level !== 'lite') {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`)
     }
   }
   const session = coordinatorSession(values.session)
-  const sinceLast = values['since-last'] === true
+  // Incremental is the default: a follow-up review covers the commits since the last finished one.
+  const sinceLast = !full
   const joinExisting = values.join === true
   const replace = values.replace === true
   const replaceRun = values['replace-run']
@@ -115,7 +128,7 @@ export function main({ positionals, values }: Args): void {
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, replace, replaceRun, session, host, exclude })
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude })
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)
@@ -145,6 +158,70 @@ export function main({ positionals, values }: Args): void {
     console.error(`reviewkit run start: ${error.message}`)
     process.exitCode = 1
   } finally { db.close() }
+}
+
+/**
+ * `run start` with no target reviews what the person is most likely working on,
+ * so neither they nor their agent has to name it: the current branch's open PR,
+ * else the uncommitted work, else the branch's commits since the default branch.
+ * It prints what it picked and what else there is. `--staged` or `--intent`
+ * alone mean uncommitted work.
+ */
+function withInferredTarget(args: Args): Args {
+  const { positionals, values } = args
+  if (positionals.length || values.commit !== undefined || values.range !== undefined || values.uncommitted === true) return args
+  const git = (...cmd: string[]) => execFileSync('git', cmd, { encoding: 'utf8', stdio: noInput() }).trim()
+  const picked = (note: string, target: Args): Args => {
+    console.log(`No target given: ${note}`)
+    return target
+  }
+  if (values.staged === true || values.intent !== undefined) {
+    return picked('reviewing uncommitted work.', { positionals: [], values: { ...values, uncommitted: true } })
+  }
+  let dirty: boolean
+  try {
+    dirty = git('status', '--porcelain', '--untracked-files=normal') !== ''
+  } catch {
+    usageError('reviewkit run start: run it inside the repository to review, or name a target')
+  }
+
+  // stderr is read, not shown: "no pull requests found" is an answer here, not an error.
+  const lookup = spawnSync('gh', ['pr', 'view', '--json', 'number,state,headRefOid,headRefName'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  if (lookup.status === 0) {
+    const found = JSON.parse(lookup.stdout) as { number: number; state: string; headRefOid: string; headRefName: string }
+    if (found.state === 'OPEN') {
+      const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`]
+      let unpushed = 0
+      try {
+        unpushed = Number(git('rev-list', '--count', `${found.headRefOid}..HEAD`))
+      } catch { /* the PR head isn't in this clone: nothing to compare */ }
+      if (unpushed) notes.push(`This branch has ${unpushed} commit${unpushed === 1 ? '' : 's'} the PR doesn't: push to include ${unpushed === 1 ? 'it' : 'them'}.`)
+      if (dirty) notes.push('You also have uncommitted changes: --uncommitted reviews those.')
+      return picked(notes.join(' '), { positionals: [String(found.number)], values })
+    }
+  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr ?? '')) {
+    const why = (lookup.stderr || lookup.error?.message || 'gh failed').trim().split('\n')[0]
+    console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`)
+  }
+
+  if (dirty) {
+    return picked('no open PR for this branch, so reviewing uncommitted work. Without --intent "<one line>" it runs at Lite.',
+      { positionals: [], values: { ...values, uncommitted: true } })
+  }
+  let upstream: string
+  try {
+    upstream = git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD')
+  } catch {
+    usageError('reviewkit run start: no open PR for this branch, no uncommitted changes, and origin has no default branch set ' +
+      '(`git remote set-head origin --auto`). Name a target: <pr>, --commit, --range or --uncommitted')
+  }
+  let ahead = 0
+  try {
+    ahead = Number(git('rev-list', '--count', `${upstream}..HEAD`))
+  } catch { /* unrelated histories: nothing to review this way */ }
+  if (!ahead) usageError(`reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond ${upstream}`)
+  return picked(`no open PR for this branch and no uncommitted changes, so reviewing its ${ahead} commit${ahead === 1 ? '' : 's'} since ${upstream}.`,
+    { positionals: [], values: { ...values, range: `${upstream}..HEAD` } })
 }
 
 const isSessionId = (id: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
@@ -222,6 +299,8 @@ interface StartOptions {
   /** The level the reviewer asked for. Unset: route automatically. */
   level?: ReviewLevel
   sinceLast?: boolean
+  /** `--since-last` was typed: say so when there's no review to build on. */
+  explicitSinceLast?: boolean
   replace?: boolean
   headless?: boolean
   host?: Host
@@ -471,9 +550,13 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const storedReport = record && renderRecord(record)
   const baselineReport = storedReport ?? readPrevious('report.md')
   const filesGone = last !== undefined && baselineReport === undefined
-  const previous = last && !filesGone && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : undefined
+  const compatible = last && !filesGone && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : undefined
+  // A level asked for at a head that was already reviewed is a new look at it, so it reviews it all.
+  const relevel = compatible !== undefined && compatible.head === head && options.level !== undefined && !headless
+  const previous = relevel ? undefined : compatible
   const incremental = previous !== undefined
-  if (sinceLast && !incremental) {
+  if (relevel) log(`${label} was already reviewed at this head (run ${compatible.id}): --${options.level} reviews it again in full.`)
+  if (sinceLast && !incremental && !relevel && (last !== undefined || options.explicitSinceLast)) {
     console.warn(filesGone
       ? `The last completed review (run ${last!.id}) has no saved report. Reviewing from the PR merge base.`
       : 'No compatible completed review was found. Reviewing from the PR merge base.')
@@ -481,8 +564,24 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   if (previous && previous.head === head) {
     const report = storedReport !== undefined
       ? `reviewkit report ${previous.id} --show` : join(previous.root, previous.workspace, 'report.md')
-    log(`${label} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}`)
+    log(`${label} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}` +
+      (headless ? '' : `\n  Next: ${nothingNew(head)} To review the whole PR again, pass --full or a level.`))
     return { unchanged: previous }
+  }
+  /** Where the fixes someone means by "re-review" are, when the PR has none: committed here, uncommitted, or neither. */
+  function nothingNew(prHead: string): string {
+    let ahead = 0
+    try {
+      if (isAncestor(prHead, 'HEAD')) ahead = Number(sh('git', ['rev-list', '--count', `${prHead}..HEAD`]))
+    } catch { /* no HEAD to compare */ }
+    let dirty = false
+    try {
+      dirty = sh('git', ['status', '--porcelain', '--untracked-files=normal']) !== ''
+    } catch { /* not a work tree */ }
+    const parts = []
+    if (ahead) parts.push(`this branch has ${ahead} commit${ahead === 1 ? '' : 's'} the PR doesn't: push and run this again, or review ${ahead === 1 ? 'it' : 'them'} now with --range ${short(prHead)}..HEAD.`)
+    if (dirty) parts.push(`${ahead ? 'There are also' : 'there are'} uncommitted changes: --uncommitted reviews them.`)
+    return parts.length ? parts.join(' ') : 'if you fixed something, push it and run this again.'
   }
   const baseline = previous ? {
     'report.md': baselineReport,
@@ -849,7 +948,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const lines = (k: PathKind) => changedLines(byKind(k))
   log(
     `${label} → run ${run.id}, workspace ${run.workspace}\n` +
-      (previous ? `  Previous review: run ${previous.id}, baseline files in ${join(run.workspace, 'baseline')}\n` : '') +
+      (previous ? `  Previous review: run ${previous.id}, baseline files in ${join(run.workspace, 'baseline')}\n` +
+        `  Incremental: reviews the commits since ${short(previous.head)} and rechecks that review's open findings.${headless ? '' : ' Pass --full to review the whole PR again.'}\n` : '') +
       (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(' and ')} unavailable; using the ${storedReport === undefined ? '' : 'stored '}report as baseline.\n` : '') +
       (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
       `  Review level: ${depth.level} (${unstated ? 'uncommitted work without --intent: Lite only' : depth.reason})\n` +

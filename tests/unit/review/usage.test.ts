@@ -405,6 +405,22 @@ describe('summarize', () => {
     expect(inputByStage(summary!.rows)).toEqual({ setup: 10, plan: 20 })
   })
 
+  it('measures a run that run start picked itself, and stops at the next one it picks', () => {
+    const start = reply('reviewkit run start --host claude', { in: 10 })
+    const logs = parseClaudeLog(jsonl([
+      start,
+      reply('reviewkit work 7-1 --host claude', { in: 20 }),
+      prompt('now review my uncommitted changes'),
+      reply('reviewkit run start --host claude', { in: 40 }),
+    ]), 'main.jsonl')
+    const results = ['No target given: reviewing PR #7, the open PR for branch task.\nPR #7 → run 7-1, workspace .review/pr-7/runs/1',
+      '{"run":"7-1","began":"plan","status":"claimed"}',
+      'No target given: no open PR for this branch, so reviewing uncommitted work.\nuncommitted work → run uncommitted-0123456789ab-1, workspace .review/uncommitted-0123456789ab/runs/1']
+    logs[0].events.filter((event) => event.kind === 'call').forEach((call, i) => { if (call.kind === 'call') call.result = results[i] })
+    const summary = summarize(logs, 7, start.timestamp, { id: '7-1', mode: 'interactive', config: {} as RunConfig })
+    expect(inputByStage(summary!.rows)).toEqual({ setup: 10, plan: 20 })
+  })
+
   it('attributes each call to its stage, from the prompt that started the review', () => {
     const s = summarize([...mainSession(), ...explainer()], 7)!
     expect(inputByStage(s.rows)).toEqual({
