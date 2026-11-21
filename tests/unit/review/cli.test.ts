@@ -9,10 +9,11 @@ import reviewSchema from '../../../spec/review.schema.json'
 import { defaultReportPath } from '../../../scripts/review/analytics'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
 import { FINDING_STAGES, findingsOf } from '../../../scripts/review/findings'
+import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
-import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
+import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stageStep, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -1142,6 +1143,63 @@ describe('a run, through the CLI', () => {
     expect(filed.status).toBe(2)
     expect(filed.stderr).toContain('--kind is only for finding dismiss')
     expect(run('finding', 'remove', r.id, findingId, '--kind', 'decided').status).toBe(2)
+  })
+
+  it('suggests a non-findings entry when a point is dismissed on a second PR, until the project has it', () => {
+    /** Walk a seeded run to its finish stage, or finish it, recording the lifecycle. */
+    const walk = (key: number, done: boolean) => {
+      const { db } = openState()
+      try {
+        if (done) stageStep(db, key, 'done', 'finish', undefined, { beforeDone: (current) => recordLifecycle(db, current) })
+        else {
+          for (const stage of ['plan', 'explain', 'audit'] as const) {
+            stageStep(db, key, 'begin', stage)
+            stageStep(db, key, 'done', stage)
+          }
+          for (const stage of ['execute', 'nearby'] as const) stageStep(db, key, 'skip', stage, 'off')
+          stageStep(db, key, 'begin', 'report')
+          stageStep(db, key, 'done', 'report')
+          stageStep(db, key, 'skip', 'handoff', 'off')
+          stageStep(db, key, 'begin', 'finish')
+        }
+      } finally { db.close() }
+    }
+    const first = seed()
+    const earlier = JSON.parse(addFinding(first.id).stdout)
+    walk(first.key, false)
+    const opened = openState()
+    try {
+      recordDecision(opened.db, getRun(opened.db, opened.repoId, first.id)!, [earlier.findingId], 'dismissed', 'Retried in src/queue.ts:12.', 'contradicted')
+    } finally { opened.db.close() }
+    walk(first.key, true)
+
+    const second = seed({ pr: 8 })
+    const saved = JSON.parse(addFinding(second.id, { ...finding, path: 'src/other.ts' }).stdout)
+    const other = JSON.parse(addFinding(second.id, { ...finding, quote: 'let x' }).stdout)
+    walk(second.key, false)
+    const entry = '## Retry safety: `return save(task)`\nDismissed as not a problem on PRs #7 and #8 (src/other.ts, src/task.ts):\n' +
+      '- #7 (contradicted): Retried in src/queue.ts:12.\n- #8 (decided): https://example.com/adr/7'
+    const dismissed = run('finding', 'dismiss', second.id, saved.findingId, '--kind', 'decided', '--reason', 'https://example.com/adr/7')
+    expect(dismissed.status, dismissed.stderr).toBe(0)
+    expect(dismissed.stdout).toBe(`run ${second.id}: 1 finding dismissed (decided)\n\n` +
+      'Dismissed on two or more PRs now. Suggested entry for .reviewkit/org/non-findings.md; if it holds, add it (reviewkit status --verbose lists every suggestion):\n\n' +
+      `${entry}\n`)
+    expect(run('finding', 'dismiss', second.id, other.findingId, '--kind', 'not-worth-it').stdout).toBe(`run ${second.id}: 1 finding dismissed (not-worth-it)\n`)
+    walk(second.key, true)
+
+    const verbose = run('status', '--verbose')
+    expect(verbose.status, verbose.stderr).toBe(0)
+    expect(verbose.stdout).toContain(`If one holds, add it to .reviewkit/org/non-findings.md.\n\n${entry}\n`)
+    const exported = JSON.parse(run('status', '--json').stdout)
+    expect(statsProblems(exported)).toEqual([])
+    expect(exported.nonFindingSuggestions).toMatchObject([{ rule: finding.rule, entry, dismissals: [{ pr: 7 }, { pr: 8, findingId: saved.findingId }] }])
+
+    mkdirSync(join(repo, '.reviewkit', 'org'), { recursive: true })
+    writeFileSync(join(repo, '.reviewkit', 'org', 'non-findings.md'), `# Non-findings\n\n${entry}\n`)
+    expect(run('status', '--verbose').stdout).not.toContain('Suggested non-findings')
+    expect(JSON.parse(run('status', '--json').stdout).nonFindingSuggestions).toEqual([])
+    expect(run('finding', 'dismiss', second.id, saved.findingId, '--kind', 'decided', '--reason', 'https://example.com/adr/7').stdout)
+      .toBe(`run ${second.id}: 1 finding dismissed (decided)\n`)
   })
 
   it('refuses to claim an unowned run through wait while its stage is running', () => {

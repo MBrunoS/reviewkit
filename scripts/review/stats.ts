@@ -8,6 +8,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { usageError, type Args } from './args'
 import { dbPath } from './repo'
 import { repoRoot } from './run-context'
+import { nonFindingHeadings } from './settled'
 import { openDb, openRepoDb, type Db, type RunFilter } from './state'
 import { ANALYTICS_FLAGS, analyticsMain } from './analytics'
 import { CSV_KINDS, statsCsv, statsExport, statsSummary, type CsvKind } from './stats-export'
@@ -50,14 +51,18 @@ export function main({ positionals, values }: Args): void {
   }
   // Across repositories, no checkout is needed: read the whole database.
   let db: Db
+  // A repository's own non-findings file says which suggestions it already has.
+  let headings: string[] | undefined
   if (values['all-repos']) db = openDb(dbPath())
   else {
-    const opened = openRepoDb(repoRoot())
+    const root = repoRoot()
+    const opened = openRepoDb(root)
     db = opened.db
     filter.repo = opened.repo
+    headings = nonFindingHeadings(root)
   }
   try {
-    const doc = statsExport(db, filter)
+    const doc = statsExport(db, filter, { nonFindingHeadings: headings })
     if (values.json) console.log(JSON.stringify(doc, null, 2))
     else if (csv) process.stdout.write(statsCsv(doc, csv as CsvKind))
     else console.log(stripVTControlCharacters(statsSummary(doc).join('\n')))

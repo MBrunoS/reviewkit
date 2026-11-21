@@ -52,7 +52,7 @@ In `.reviewkit/project.md`, use level-three headings for rule IDs under `## Revi
 The tests rolled back an empty database. A seeded-row rollback case would have shown the data loss.
 ```
 
-`.reviewkit/org/non-findings.md` has the same format: one level-two heading per entry. The heading names what isn't a problem here, and the body says why, with a link to the decision or discussion when there is one. Headings must be unique, since a report refers to an entry by its exact heading. `reviewkit check config` reports an entry with no body or a repeated heading. Only the report and the verifier read the file: a finding matching an entry isn't raised again without new evidence ([Already settled](finding-lifecycle.md#already-settled)).
+`.reviewkit/org/non-findings.md` has the same format: one level-two heading per entry. The heading names what isn't a problem here, and the body says why, with a link to the decision or discussion when there is one. Headings must be unique, since a report refers to an entry by its exact heading. `reviewkit check config` reports an entry with no body or a repeated heading. Only the report and the verifier read the file: a finding matching an entry isn't raised again without new evidence ([Already settled](finding-lifecycle.md#already-settled)). ReviewKit suggests entries from points dismissed on two or more PRs, and leaves adding them to you ([Suggested non-findings](finding-lifecycle.md#suggested-non-findings)).
 
 ```markdown
 # Non-findings

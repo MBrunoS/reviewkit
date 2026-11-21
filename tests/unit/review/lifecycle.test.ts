@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
-import { baselineFindings, citesLocation, findingStats, recordDecision, recordLifecycle, runStatus, withdrawnFindings } from '../../../scripts/review/lifecycle'
+import { baselineFindings, citesLocation, findingStats, nonFindingSuggestions, recordDecision, recordLifecycle, runStatus, withdrawnFindings } from '../../../scripts/review/lifecycle'
+import { nonFindingEntries } from '../../../scripts/review/settled'
 import { ensureRepo, getRun, openDb, Refused, stageStep, startRun, type Db, type Run, type StartRun } from '../../../scripts/review/state'
 
 let dir: string
@@ -227,6 +228,114 @@ describe('typed dismissals', () => {
     const next = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
     expect(baselineFindings(db, next).dismissed).toEqual([expect.objectContaining({ findingId: saved.findingId, status: 'dismissed', dismissalKind: 'unknown' })])
     expect(() => db.prepare("UPDATE finding_status SET dismissal_kind = 'bogus'").run()).toThrow(/CHECK/)
+  })
+})
+
+describe('suggested non-findings', () => {
+  /** A finished run of `pr` whose one finding was dismissed (or filed, without a kind). */
+  const decide = (pr: number, kind: string | undefined, reason?: string, over: Partial<FindingInput> = {}, run: Partial<StartRun> = {}) => {
+    const r = start({ pr, ...run })
+    const saved = addFinding(db, repo, r.id, input(over))
+    reportDone(r)
+    recordDecision(db, r, [saved.findingId], kind ? 'dismissed' : 'filed', reason, kind)
+    finish(r)
+    return { run: getRun(db, repo, r.id)!, findingId: saved.findingId }
+  }
+
+  it('suggests an entry for a point dismissed as contradicted on two PRs, ready to paste', () => {
+    const a = decide(42, 'contradicted', 'Retried in  src/retry.ts:40.')
+    const b = decide(43, 'contradicted', 'Retried in src/retry.ts:40.', { path: 'src/other.ts', startLine: 9, endLine: 9 })
+    const [suggestion, ...rest] = nonFindingSuggestions(db, repo)
+    expect(rest).toEqual([])
+    expect(suggestion).toEqual({
+      repository: 'example.com/o/r', rule: 'retry', quote: 'task.save()', evidence: null, paths: ['src/other.ts', 'src/task.ts'],
+      heading: 'retry: `task.save()`',
+      entry: '## retry: `task.save()`\nDismissed as not a problem on PRs #42 and #43 (src/other.ts, src/task.ts):\n- #42 (contradicted): Retried in src/retry.ts:40.\n- #43 (contradicted): Retried in src/retry.ts:40.',
+      dismissals: [
+        { pr: 42, run: a.run.id, findingId: a.findingId, path: 'src/task.ts', kind: 'contradicted', reason: 'Retried in src/retry.ts:40.' },
+        { pr: 43, run: b.run.id, findingId: b.findingId, path: 'src/other.ts', kind: 'contradicted', reason: 'Retried in src/retry.ts:40.' },
+      ],
+    })
+    expect(nonFindingEntries(suggestion.entry)).toEqual({ entries: [{ heading: suggestion.heading, body: expect.stringContaining('#42') }], errors: [] })
+    // The project's file already has it.
+    expect(nonFindingSuggestions(db, repo, { headings: [' retry:  `task.save()`'] })).toEqual([])
+    expect(nonFindingSuggestions(db, { repo, pr: 42 })).toEqual([])
+  })
+
+  it('groups a quote with whitespace changes, and mixes contradicted and decided', () => {
+    decide(42, 'decided', 'https://example.com/adr/7', { quote: 'task.save(\n  x)' })
+    decide(43, 'contradicted', 'See src/a.ts:3', { quote: 'task.save( x)' })
+    expect(nonFindingSuggestions(db, repo)).toMatchObject([{
+      quote: 'task.save( x)', dismissals: [{ pr: 42, kind: 'decided' }, { pr: 43, kind: 'contradicted' }],
+    }])
+  })
+
+  it('counts several runs of one PR once, and never not-worth-it or untyped dismissals', () => {
+    decide(42, 'contradicted', 'See src/a.ts:3')
+    decide(42, 'contradicted', 'See src/a.ts:3', {}, { head: 'h2' })
+    expect(nonFindingSuggestions(db, repo)).toEqual([])
+    decide(43, 'not-worth-it')
+    expect(nonFindingSuggestions(db, repo)).toEqual([])
+    const old = decide(44, 'decided', 'Team call.')
+    db.prepare('UPDATE finding_status SET dismissal_kind = NULL WHERE run = ?').run(old.run.key)
+    expect(nonFindingSuggestions(db, repo)).toEqual([])
+    decide(45, 'decided', 'Team call.')
+    expect(nonFindingSuggestions(db, repo)).toMatchObject([{ dismissals: [{ pr: 42 }, { pr: 45 }] }])
+  })
+
+  it('drops a dismissal a later decision in the same PR replaced', () => {
+    const a = decide(42, 'contradicted', 'See src/a.ts:3')
+    decide(43, 'decided', 'Team call.')
+    expect(nonFindingSuggestions(db, repo)).toHaveLength(1)
+    recordDecision(db, a.run, [a.findingId], 'filed', 'https://example.com/issues/1')
+    expect(nonFindingSuggestions(db, repo)).toEqual([])
+    // A later run of the PR that files it again, under the same track.
+    recordDecision(db, a.run, [a.findingId], 'dismissed', 'See src/a.ts:3', 'contradicted')
+    expect(nonFindingSuggestions(db, repo)).toHaveLength(1)
+    const next = start({ pr: 42, head: 'h2', base: 'h1', incremental: true, previous: a.run.id })
+    const again = addFinding(db, repo, next.id, input())
+    reportDone(next)
+    recordDecision(db, next, [again.findingId], 'filed')
+    finish(next)
+    expect(nonFindingSuggestions(db, repo)).toEqual([])
+  })
+
+  it('leaves out the scope finding, and counts a run not yet finished only when asked', () => {
+    for (const pr of [42, 43]) {
+      const r = decide(pr, 'decided', 'Planned.')
+      db.prepare("UPDATE finding_status SET rule = 'scope:expected-paths', path = NULL, quote = NULL, evidence = 'Changed outside: a.ts' WHERE run = ?").run(r.run.key)
+    }
+    expect(nonFindingSuggestions(db, repo)).toEqual([])
+    decide(42, 'decided', 'Planned.', { rule: 'naming', quote: 'let x' })
+    const pending = start({ pr: 44 })
+    const saved = addFinding(db, repo, pending.id, input({ rule: 'naming', quote: 'let x' }))
+    reportDone(pending)
+    recordDecision(db, pending, [saved.findingId], 'dismissed', 'Planned.', 'decided')
+    expect(nonFindingSuggestions(db, repo)).toEqual([])
+    expect(nonFindingSuggestions(db, repo, { pending })).toMatchObject([{ rule: 'naming', dismissals: [{ pr: 42 }, { pr: 44, findingId: saved.findingId }] }])
+  })
+
+  it('makes a one-line heading from a long or awkward quote that still parses', () => {
+    for (const pr of [42, 43]) {
+      decide(pr, 'decided', 'Team call.', { quote: `a${'b'.repeat(80)}` })
+      decide(pr, 'decided', 'Team call.', { rule: 'naming', quote: 'let `x` = 1 #' })
+    }
+    const suggestions = nonFindingSuggestions(db, repo)
+    expect(suggestions.map(({ heading }) => heading)).toEqual(['naming: let `x` = 1', `retry: \`a${'b'.repeat(58)}…\``])
+    for (const { heading, entry } of suggestions) {
+      expect(nonFindingEntries(entry)).toEqual({ entries: [{ heading, body: expect.any(String) }], errors: [] })
+    }
+  })
+
+  it('numbers suggestions whose cut quotes would share a heading', () => {
+    for (const pr of [42, 43]) {
+      decide(pr, 'decided', 'Team call.', { quote: `${'a'.repeat(70)}1` })
+      decide(pr, 'decided', 'Team call.', { quote: `${'a'.repeat(70)}2` })
+    }
+    const headings = nonFindingSuggestions(db, repo).map(({ heading }) => heading)
+    const base = `retry: \`${'a'.repeat(59)}…\``
+    expect(headings).toEqual([base, `${base} (2)`])
+    expect(nonFindingEntries(nonFindingSuggestions(db, repo).map(({ entry }) => entry).join('\n\n')).errors).toEqual([])
   })
 })
 

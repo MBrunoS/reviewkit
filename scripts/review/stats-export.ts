@@ -15,8 +15,12 @@ import versionInfo from '../../package.json'
 import schema from '../../spec/stats.schema.json'
 import type { Review } from './check-review'
 import { predatesFinish, reviewTiming } from './compare'
+import { ORG_NON_FINDINGS_PATH } from './config'
 import { CATEGORIES, findingsOf, type Finding } from './findings'
-import { findingStats, runStatus, runTracks, withdrawnFindings, type Decision, type Lifecycle, type ReadDismissalKind, type Status } from './lifecycle'
+import {
+  findingStats, nonFindingSuggestions, runStatus, runTracks, withdrawnFindings,
+  type Decision, type Lifecycle, type NonFindingSuggestion, type ReadDismissalKind, type Status,
+} from './lifecycle'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
 import { finishedRunsWhere, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
@@ -185,6 +189,12 @@ export interface StatsExport {
    * Added after version 1 shipped, so older documents may lack it.
    */
   stageYield?: StageYield
+  /**
+   * Entries to suggest for the project's non-findings list: the same point
+   * dismissed as contradicted or decided on two or more PRs (finding-lifecycle.md).
+   * Added after version 1 shipped, so older documents may lack it.
+   */
+  nonFindingSuggestions?: NonFindingSuggestion[]
 }
 
 type ReviewFinding = Review['findings'][number]
@@ -290,8 +300,10 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
 /**
  * The export document for the finished runs `filter` selects, oldest first.
  * `filter.repo` absent means every repository in the database.
+ * `nonFindingHeadings` are the entries the project's non-findings file already
+ * has, so they aren't suggested again.
  */
-export function statsExport(db: Db, filter: RunFilter): StatsExport {
+export function statsExport(db: Db, filter: RunFilter, { nonFindingHeadings }: { nonFindingHeadings?: string[] } = {}): StatsExport {
   const runs = finishedRunsWhere(db, filter).map((run) => describe(db, run))
   const { schema: _schema, ...findingOutcomes } = findingStats(db, filter)
   const repositories = filter.repo === undefined
@@ -306,6 +318,7 @@ export function statsExport(db: Db, filter: RunFilter): StatsExport {
     runs,
     findingOutcomes,
     stageYield: stageYield(runs),
+    nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings }),
   }
 }
 
@@ -501,6 +514,11 @@ export function statsSummary(doc: StatsExport): string[] {
     lines.push('', ...table('RULE', byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))))
     lines.push('', ...table('MODEL', byModel.map(({ model, ...counts }) => ({ name: model, counts }))))
     lines.push('', 'CONTRADICTED, DECIDED and NOT WORTH IT split DISMISSED by kind; UNTYPED counts dismissals recorded before kinds.')
+  }
+  const suggestions = doc.nonFindingSuggestions ?? []
+  if (suggestions.length) {
+    lines.push('', `Suggested non-findings: the same point dismissed as contradicted or decided on two or more PRs. If one holds, add it to ${ORG_NON_FINDINGS_PATH}.`)
+    for (const { repository, entry } of suggestions) lines.push('', ...(doc.filters.allRepos ? [`In ${repository}:`, ''] : []), entry)
   }
 
   const stageYield = doc.stageYield

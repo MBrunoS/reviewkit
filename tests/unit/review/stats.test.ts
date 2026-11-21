@@ -419,6 +419,29 @@ describe('stats export', () => {
     expect(statsProblems({ ...doc, runs: [{ ...doc.runs[0], findings: { ...doc.runs[0].findings, items: [{ ...doc.runs[0].findings!.items[0], dismissalKind: 'bogus' }] } }] })).not.toEqual([])
   })
 
+  it('suggests non-findings entries for a point dismissed on two PRs, after the outcome counts', () => {
+    for (const pr of [42, 43]) {
+      const run = start({ pr, config })
+      const saved = addFinding(db, repo, run.id, input())
+      finish(run)
+      recordDecision(db, run, [saved.findingId], 'dismissed', `Retried in src/retry.ts:${pr}.`, 'contradicted')
+    }
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    expect(doc.nonFindingSuggestions).toMatchObject([{ rule: 'retry', heading: 'retry: `task.save()`', dismissals: [{ pr: 42 }, { pr: 43 }] }])
+    const summary = statsSummary(doc)
+    const at = summary.indexOf('Suggested non-findings: the same point dismissed as contradicted or decided on two or more PRs. If one holds, add it to .reviewkit/org/non-findings.md.')
+    expect(at).toBeGreaterThan(summary.findIndex((line) => line.startsWith('CONTRADICTED, DECIDED')))
+    expect(summary[at + 2]).toBe(doc.nonFindingSuggestions![0].entry)
+    expect(statsSummary(statsExport(db, { repo, pr: 42 })).join('\n')).not.toContain('Suggested non-findings')
+    expect(statsExport(db, { repo }, { nonFindingHeadings: ['retry: `task.save()`'] }).nonFindingSuggestions).toEqual([])
+    expect(statsSummary(statsExport(db, {})).join('\n')).toContain('In example.com/o/r:\n\n## retry: `task.save()`')
+    // An export written before suggestions still validates.
+    const { nonFindingSuggestions: _suggestions, ...older } = doc
+    expect(statsProblems(older)).toEqual([])
+    expect(statsProblems({ ...doc, nonFindingSuggestions: [{ ...doc.nonFindingSuggestions![0], dismissals: [] }] })).not.toEqual([])
+  })
+
   it('leaves out runs that have not finished', () => {
     start()
     expect(statsExport(db, { repo }).runs).toEqual([])
