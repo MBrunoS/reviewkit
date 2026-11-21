@@ -72,6 +72,7 @@ import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { markWorkspaceOwner, normaliseRemote, workspaceOwner } from './repo'
 import { commitKey, describeTarget, prKey, rangeKey, short, uncommittedKey } from './target'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
+import { addedLines, fastApprovalInput } from './fast-approval'
 import { chooseDepth, explanationLayout, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
 import { coverageOf, liteRunsToEscalate, moveCoverage, unionCoverage, type Escalation, type RouteRecord } from './lite-misses'
@@ -683,9 +684,21 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     const lites = liteRunsToEscalate(finished, { level: depth.level, incremental, head, override: routing.source === 'override' }, isAncestor)
     if (!lites.length) return undefined
     try {
-      const covered = unionCoverage(lites.map((lite) =>
-        lite.head === head ? lite.coverage! : moveCoverage(lite.coverage!, diff(['--find-renames', '--unified=0', lite.head, head]))))
-      return { run: lites[0].id, head: lites[0].head, covered }
+      const coverageByRun = lites.map((lite) => {
+        const covered = lite.head === head
+          ? lite.coverage!
+          : moveCoverage(lite.coverage!, diff(['--find-renames', '--unified=0', lite.head, head]))
+        const saved = getRun(db, repo, lite.id)
+        const ready = saved && fastApprovalInput(saved)
+          && reviewRecordOf(db, saved.key)?.review?.verdict.fastApproval?.outcome === 'ready'
+        return { covered, ready }
+      })
+      const covered = unionCoverage(coverageByRun.map((item) => item.covered))
+      const ready = coverageByRun.filter((item) => item.ready)
+      return {
+        run: lites[0].id, head: lites[0].head, covered,
+        ...(ready.length ? { readyCovered: unionCoverage(ready.map((item) => item.covered)) } : {}),
+      }
     } catch {
       return undefined // A Lite head is gone: the link can't place its lines.
     }
@@ -716,6 +729,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     linkedBodies.push(issue.body ?? '')
     return [{ label: `Linked issue #${issue.number}`, text: `${issue.title}\n${url}\n\n${issue.body || '_(no body)_'}` }]
   })
+  let missingIssueContext = issues.length < linked.length
   // Partial-work PRs point at their issue from the title or branch ("#1234,
   // section 4") without closing it. Bring that issue in too, labelled as such:
   // the PR covers only part of it.
@@ -727,6 +741,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
           label: `Referenced issue #${issue.number} (may be partially addressed)`,
           text: `${issue.title}\n\n${issue.body || '_(no body)_'}`,
         })
+      } else {
+        missingIssueContext = true
       }
     }
   }
@@ -780,21 +796,22 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const liteEstimate = depth.level === 'lite' ? estimate
     : estimateFor('lite', { ...plannedSkips('lite', effectiveStages(settings, projectRunsApp(root))), ...skip })
 
+  const runConfig: NonNullable<StartRun['config']> = {
+    schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
+    subagents: settings.subagents, explainInline, stages: settings.stages, models: settings.models,
+    budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
+    exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
+    routing,
+    ...(coverage ? { coverage } : {}),
+    ...(escalates ? { escalates } : {}),
+  }
   const start: StartRun = {
     repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
     coordinatorSession: headless ? randomUUID() : options.session,
     waitingFor: !headless && estimate.confirm && (options.session || depth.level === 'ultra') ? 'confirmation' : undefined,
     previous: previous?.id ?? null, scope: scope ?? null, skip,
-    config: {
-      schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
-      subagents: settings.subagents, explainInline, stages: settings.stages, models: settings.models,
-      budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
-      exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
-      routing,
-      ...(coverage ? { coverage } : {}),
-      ...(escalates ? { escalates } : {}),
-    },
+    config: runConfig,
   }
   const startWorkspace = () => {
     // Prepare and hash the large files before taking the lease. Each contender
@@ -808,7 +825,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       catch (error) { console.warn(`reviewkit: could not remove setup directory ${directory}: ${(error as Error).message}`) }
     }
     try {
-      const { meta, files, cuts, reportCuts } = prepareWorkspace(staging)
+      const { meta, files, cuts, reportCuts, fastApproval } = prepareWorkspace(staging)
+      if (fastApproval) runConfig.fastApproval = fastApproval
       const hashes = hashArtifacts(staging, files)
       return startRun(db, start, {
         replace, replaceRun: options.replaceRun,
@@ -964,6 +982,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       }
     }
     const removed = removedBlocks(parsedSource)
+    const removedExports = removedSurfaces(parsedSource)
     // Callers at the PR head, in source files only: not tests, docs or generated
     // files, and not the defining file. Names under 4 chars would match
     // everywhere, so they're skipped.
@@ -1009,7 +1028,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
             `\n## ${r.title}\n${r.hits.length ? bullets(r.hits.map((h) => `\`${h}\``)) : '_none_'}` +
             (r.warning ? `\n\n> ${r.warning}` : ''),
         ),
-        `\n## Removed export and route candidates\n${bullets(removedSurfaces(parsedSource))}`,
+        `\n## Removed export and route candidates\n${bullets(removedExports)}`,
         `\n## Removed behaviour (${removed.length} block(s), line numbers at the base)\n` +
           'Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one ' +
           '(what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.\n' +
@@ -1052,6 +1071,30 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       writeFileSync(join(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text) => untrustedBlock(kind, intentBoundary, text)))
     }
 
+    const fastApproval = settings.liteFastApproval && view && depth.level === 'lite' && routing.source === 'automatic' ? {
+      sourceLines: addedLines(diffOfKind('source')),
+      testLines: addedLines(diffOfKind('test')),
+      removedBehaviour: removed.length > 0 || removedExports.length > 0 ||
+        byKind('source').some(({ add, del }) => Number(add) === 0 && Number(del) > 0),
+      riskySignal: (scope?.outsidePaths.length ?? 0) > 0 || signals.envVarsAdded.length > 0 || signals.envVarsRemoved.length > 0 ||
+        signals.rules.some(({ hits }) => hits.length > 0) || chooseDepth(0, routedPaths, patterns).risk ||
+        byKind('config').length > 0 || mechanicalSummary?.leftovers.some(({ total, failed }) => total > 0 || failed) === true ||
+        missing.length > 0,
+      claimsIncomplete: omitted > 0 || missingIssueContext,
+      incomplete: incremental || view.isDraft || cuts.some((cut) => cut.startsWith('signals context:')) || reportCuts.length > 0 ||
+        excludedFiles.length > 0 || byKind('generated').length > 0 ||
+        numstat.some(({ add, del }) => add === '-' || (Number(add) === 0 && Number(del) === 0)) ||
+        risk.errors.length > 0 || sharedRules.errors.length > 0 || rules.errors.length > 0 ||
+        parsedSource.length !== visible.length,
+    } : undefined
+    function diffOfKind(kind: 'source' | 'test'): string {
+      const paths = byKind(kind).map(({ path }) => path)
+      return paths.length ? diff([
+        '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative',
+        '--src-prefix=a/', '--dst-prefix=b/', '--unified=0', base, head, '--', ...paths,
+      ]) : ''
+    }
+
     const files = ['report-prose.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md',
       'callers.md', 'signals.md', 'project.md', ...(mechanicalSummary ? [MECHANICAL_FILE] : []), ...(orgMisses.trim() ? ['org-misses.md'] : []),
       ...(nonFindings.trim() ? [NON_FINDINGS_FILE] : []), ...(view && reviewComments !== undefined ? [COMMENTS_FILE] : [])]
@@ -1069,7 +1112,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== 'none' && noMobileSection },
       ...(mechanicalSummary ? { mechanical: mechanicalSummary } : {}) }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
-    return { meta, files, cuts, reportCuts }
+    return { meta, files, cuts, reportCuts, fastApproval }
   }
 
   const started = startWorkspace()

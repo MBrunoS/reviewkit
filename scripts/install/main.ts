@@ -167,6 +167,7 @@ async function ask(start: Choices): Promise<Choices> {
       budget: start.settings.budget,
       models,
       subagents,
+      liteFastApproval: start.settings.liteFastApproval,
       stages: {
         nearby: stages.includes('nearby'),
         verifyFindings: stages.includes('verifyFindings'),

@@ -88,6 +88,8 @@ export interface UserSettings {
   models: Models
   /** Allow model-specific subagents for explain, nearby and finding verification. */
   subagents: boolean
+  /** Show the opt-in verdict on automatically routed Lite PRs. */
+  liteFastApproval: boolean
   /**
    * Absolute path of a rates file (the `compare --rates` format). Set, `run start`
    * adds a labelled API-equivalent amount to its estimate. Unset: tokens only.
@@ -122,6 +124,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
     headless: 'skip-optional',
   },
   subagents: true,
+  liteFastApproval: false,
   models: {
     claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
     codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna', verify: 'gpt-6-luna' },
@@ -153,7 +156,7 @@ export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(confi
 export type SettingsPatch = {
   retention?: { [Key in keyof Retention]: number | null }
   budget?: { tokens?: Partial<Record<BudgetLevel | 'quick', number | null>>; limits?: Partial<Budget['limits']> & { quick?: LevelLimits }; headless?: Budget['headless'] }
-  subagents?: boolean; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
+  subagents?: boolean; liteFastApproval?: boolean; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -164,6 +167,9 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
   const settings = structuredClone(DEFAULT_SETTINGS)
   if (typeof partial.subagents === 'boolean') settings.subagents = partial.subagents
   else if (strict && partial.subagents !== undefined) throw new Error('subagents must be a boolean')
+
+  if (typeof partial.liteFastApproval === 'boolean') settings.liteFastApproval = partial.liteFastApproval
+  else if (strict && partial.liteFastApproval !== undefined) throw new Error('liteFastApproval must be a boolean')
 
   if (typeof partial.rates === 'string' && isAbsolute(partial.rates)) settings.rates = partial.rates
   else if (strict && partial.rates !== undefined && partial.rates !== null) throw new Error('rates must be an absolute path to a rates file, or null')

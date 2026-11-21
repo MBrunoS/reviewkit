@@ -4,7 +4,7 @@
 
 | Layer | File | Decides | Written by |
 | --- | --- | --- | --- |
-| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagent use, models per host, review budgets, and review retention | Plugin setup or Manual installation creates it. You can edit it. |
+| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagent use, models per host, review budgets, retention, and the Lite fast-approval verdict | Plugin setup or Manual installation creates it. You can edit it. |
 | Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `review init`, then whoever maintains it |
 | Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `review init`, then whoever maintains it |
 

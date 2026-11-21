@@ -123,6 +123,17 @@
           "required": ["total", "suggested"],
           "properties": { "total": { "$ref": "#/$defs/count" }, "suggested": { "$ref": "#/$defs/count" } }
         },
+        "fastApproval": {
+          "description": "Recorded fast-approval outcomes and misses on lines covered by ready Lite runs. Absent without recorded outcomes or ready escalations.",
+          "type": "object",
+          "required": ["ready", "closerLook", "readyEscalations", "readyMisses"],
+          "properties": {
+            "ready": { "$ref": "#/$defs/count" },
+            "closerLook": { "$ref": "#/$defs/count" },
+            "readyEscalations": { "$ref": "#/$defs/count" },
+            "readyMisses": { "$ref": "#/$defs/count" }
+          }
+        },
         "escalations": {
           "type": "object",
           "required": ["total", "suggested", "sameHead", "onCovered", "misses", "items"],
@@ -368,7 +379,8 @@
                   "properties": {
                     "run": { "type": "string", "minLength": 1 },
                     "head": { "type": "string", "minLength": 1 },
-                    "covered": { "$ref": "#/$defs/coverage" }
+                    "covered": { "$ref": "#/$defs/coverage" },
+                    "readyCovered": { "$ref": "#/$defs/coverage" }
                   }
                 }
               }
@@ -512,8 +524,12 @@
           "oneOf": [{ "$ref": "#/$defs/routing" }, { "type": "null" }]
         },
         "liteSuggestion": {
-          "description": "A Lite run's report header when it suggested a deeper level, else null. Added after version 1 shipped.",
+          "description": "A Lite run's report line when it suggested a deeper level, else null. Added after version 1 shipped.",
           "$ref": "#/$defs/nullableString"
+        },
+        "fastApproval": {
+          "description": "A Lite run's recorded fast-approval outcome, else null. Added after version 1 shipped.",
+          "enum": ["ready", "closer-look", null]
         },
         "escalates": {
           "description": "The Lite run this full, deeper run followed, and this run's findings on lines that Lite's diff covered. Null when it followed none. Added after version 1 shipped.",
@@ -526,7 +542,8 @@
                 "sameHead": { "type": "boolean" },
                 "liteSuggestion": { "$ref": "#/$defs/nullableString" },
                 "onCovered": { "$ref": "#/$defs/categoryCounts" },
-                "misses": { "$ref": "#/$defs/count" }
+                "misses": { "$ref": "#/$defs/count" },
+                "readyMisses": { "$ref": "#/$defs/count" }
               }
             },
             { "type": "null" }

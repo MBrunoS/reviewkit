@@ -16,6 +16,7 @@ import { testPatterns } from './paths'
 import { getRun, Refused, stagesOf, type Db, type Run } from './state'
 import { COMMENTS_FILE, NON_FINDINGS_FILE, SETTLED_RULE } from './settled'
 import { MECHANICAL_FILE } from './mechanical'
+import { fastApprovalInput } from './fast-approval'
 
 const SKILLS: Record<Stage, string> = {
   plan: 'review-plan', explain: 'review-explain', audit: 'review-audit', execute: 'review-execute',
@@ -193,6 +194,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       revertCheck: { run: false, reason: UNCOMMITTED_REVERT },
     } : {}),
     ...(stage === 'audit' && run.level === 'ultra' ? { mutationCheck: mutationStage(run) } : {}),
+    ...(lite && fastApprovalInput(run) ? { liteFastApproval: true } : {}),
     ...(stage === 'report' && !lite ? {
       verification: {
         ...effectiveStages(settings, false).verifyFindings,
