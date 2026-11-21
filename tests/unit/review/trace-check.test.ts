@@ -216,6 +216,20 @@ describe('rules', () => {
 })
 
 describe('rules for work and submit', () => {
+  it('tracks the second explainer separately and checks its paraphrase order', () => {
+    const spec = call({ command: 'reviewkit stage spec 7-1 second-explain --host claude --json', result: '{"execution":{"mode":"subagent"}}' })
+    const worker = call({ ts: 'b', worker: true, log: 'w', reads: ['/t/skills/review-second-explain/SKILL.md'] })
+    const intent = call({ ts: 'd', worker: true, log: 'w', reads: ['intent.md'] })
+    const paraphrase = call({ ts: 'c', worker: true, log: 'w', input: '## What the diff does\nRetries the request once.', writes: ['second-explain.md'] })
+    expect(subagentPlan(trace([spec]))).toEqual(['second-explain'])
+    expect(checkTrace(trace([spec, worker, paraphrase, intent]))).toEqual([])
+    expect(checkTrace(trace([spec, worker, intent]))).toEqual([expect.objectContaining({ rule: 'blind-paraphrase' })])
+    const skipped = call({ ts: 'b', command: 'reviewkit stage skip 7-1 second-explain --reason unavailable', result: 'PR #7: second-explain skipped (run 7-1; next: report)' })
+    expect(checkTrace(trace([spec, skipped]))).toEqual([])
+    expect(workerLifecycle(trace([call({ ...worker, command: 'reviewkit submit 7-1 second-explain --attempt a' })])))
+      .toEqual([expect.objectContaining({ detail: 'a subagent ran submit second-explain' })])
+  })
+
   it('reads the subagent stage from what work claimed, and a submitted plan as written', () => {
     const claimed = call({ command: 'reviewkit work 7-1 --host claude', result: '{"run":"7-1","began":"explain","status":"claimed","spec":{"execution":{"mode":"subagent"}}}' })
     expect(subagentPlan(trace([claimed]))).toEqual(['explain'])

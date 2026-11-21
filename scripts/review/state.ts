@@ -152,7 +152,7 @@ export interface RunConfig {
   subagents: boolean
   /** Whether explain ran inline by the level's layout. Absent for runs started before #86's layouts. */
   explainInline?: boolean
-  stages: Omit<UserSettings['stages'], 'mutation'> & { mutation?: boolean }
+  stages: Omit<UserSettings['stages'], 'mutation' | 'secondExplain'> & { mutation?: boolean; secondExplain?: boolean }
   models: UserSettings['models']
   /** Absent for runs started before budgets. */
   budget?: RunBudget
@@ -617,7 +617,7 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
     attempt_bound: number | null
     inline_reason: string | null
   }[]
-  return STAGES.map((stage) => {
+  return STAGES.filter((stage) => stage !== 'second-explain' || rows.some((row) => row.stage === stage)).map((stage) => {
     const r = rows.find((row) => row.stage === stage)
     return {
       stage, state: r?.state ?? 'pending', reason: r?.reason ?? null,
@@ -845,6 +845,9 @@ export function startRun(
     ).get(repo, id, start.pr, start.target ?? null, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, createdAt,
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
       start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null, process.pid, localPidScope()) as { key: number }
+    if (start.level === 'ultra' && start.config?.stages.secondExplain && !start.skip['second-explain']) {
+      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key)
+    }
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now())
     }
@@ -1000,7 +1003,8 @@ export function checkStep(db: Db, key: number, action: StageAction, stage: Stage
   const stages = stagesOf(db, key)
   const why = refusal(run.state, stages, action, stage)
   if (why) throw new Refused(why)
-  const current = stages.find((s) => s.stage === stage)!
+  const current = stages.find((s) => s.stage === stage)
+  if (!current) throw new Refused(`${stage} is not configured for this run`)
   if (attempt === undefined && (action === 'done' || action === 'fail') && current.attemptBound) {
     throw new Refused(`${stage} was claimed with work as attempt ${current.attempt}; pass --attempt to ${action === 'done' ? 'submit' : 'fail'} it, so a stale worker can't settle a later attempt`)
   }

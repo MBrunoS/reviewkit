@@ -4,7 +4,7 @@ import { STAGES } from '../../../scripts/review/runs'
 import { CATEGORIES, FINDING_FIELDS, FINDING_STAGES, RISKS } from '../../../scripts/review/findings'
 import { FINDING_PROSE_FIELDS, PROSE_FIELDS } from '../../../scripts/review/report'
 import { REMOVED_VERDICTS } from '../../../scripts/review/check-report'
-import { mergeSettings } from '../../../scripts/review/settings'
+import { mergeSettings, secondExplainStage } from '../../../scripts/review/settings'
 import { mergeConfig } from '../../../scripts/review/config'
 import { classifyPath, testPatterns } from '../../../scripts/review/paths'
 import { STANDARD_FREE_SEARCHES, stageSpec } from '../../../scripts/review/stage-spec'
@@ -75,6 +75,20 @@ it('only gives the mutation check to audits of eligible Ultra runs', () => {
     expect(audit({ ...ultra, level: 'deep' })).not.toHaveProperty('mutationCheck')
     expect(stageSpec(ultra, 'plan', host, settings, root, 1000)).not.toHaveProperty('mutationCheck')
   }
+})
+
+it('enables the second explainer only for Ultra with subagents and distinct models', () => {
+  const settings = mergeSettings({ stages: { secondExplain: true } })
+  const config = { schema: 1 as const, version: '0.2.0', host: 'claude' as const, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
+  const ultra = { ...run, level: 'ultra', config }
+  expect(secondExplainStage({ ...ultra, config: undefined })).toEqual({ run: false })
+  expect(secondExplainStage({ ...ultra, level: 'deep' })).toEqual({ run: false })
+  expect(secondExplainStage({ ...ultra, config: { ...config, subagents: false } })).toMatchObject({ run: false })
+  expect(secondExplainStage(ultra)).toEqual({ run: true })
+  expect(secondExplainStage({ ...ultra, mode: 'headless' })).toEqual({ run: true })
+  expect(secondExplainStage({ ...ultra, mode: 'headless' }, 'codex')).toMatchObject({ run: false, reason: expect.stringContaining('headless Codex') })
+  const overlapping = mergeSettings({ models: { claude: { explain: 'claude-opus-4-5' } } }).models
+  expect(secondExplainStage({ ...ultra, config: { ...config, models: overlapping } })).toMatchObject({ run: false, reason: expect.stringContaining('distinct') })
 })
 
 it('routes by level: Standard inline, Deep and Ultra in subagents at any size, with the reason for each inline stage', () => {
@@ -276,8 +290,8 @@ it('gives the stages that record findings and prose their exact shapes, so none 
   expect(skill('review-audit')).toContain('the report stage records them with `finding add`')
 })
 
-it('tells every stage to record its evidence in one batched call (#86)', () => {
-  for (const stage of STAGES) {
+it('tells stages using the ledger to record their evidence in one batched call (#86)', () => {
+  for (const stage of STAGES.filter((stage) => stage !== 'second-explain')) {
     const text = stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' ')
     expect(text, stage).toContain(`pipe a JSON array of evidence objects, each with "stage": "${stage}"`)
     expect(text, stage).toContain('A refused item rejects the whole batch')

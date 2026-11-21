@@ -83,6 +83,7 @@ export interface ReviewEstimate {
 }
 
 export interface EstimateInput {
+  secondExplain?: boolean
   level: StoredLevel
   incremental: boolean
   diffBytes: number
@@ -109,9 +110,9 @@ const runStage = (stage: Stage) => (RUN_STAGES as readonly string[]).includes(st
 const routed = (stage: Stage) => stage === 'explain' || stage === 'nearby'
 
 /** The stages a run with these skips will spend tokens in, in usage order. */
-export function stagesToEstimate(skip: EstimateInput['skip']): Stage[] {
+export function stagesToEstimate(skip: EstimateInput['skip'], secondExplain = false): Stage[] {
   const skipped = new Set(Array.isArray(skip) ? skip : Object.keys(skip))
-  return STAGES.filter((stage) => !skipped.has(stage))
+  return STAGES.filter((stage) => !skipped.has(stage) && (stage !== 'second-explain' || secondExplain))
 }
 
 export function estimateReview(input: EstimateInput): ReviewEstimate {
@@ -119,7 +120,7 @@ export function estimateReview(input: EstimateInput): ReviewEstimate {
   const skipped = (Array.isArray(input.skip) ? input.skip : Object.keys(input.skip)).filter((stage) => runStage(stage as Stage))
   // Full and incremental reviews cost differently: never mix their samples.
   const comparable = stageHistory.filter((sample) => sample.level === level && sample.incremental === incremental)
-  const stages = stagesToEstimate(skipped).map((stage): StageEstimate => {
+  const stages = stagesToEstimate(skipped, input.secondExplain).map((stage): StageEstimate => {
     const candidates = comparable
       .filter((sample) => !runStage(stage) || (sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)))
       .filter((sample) => !routed(stage) || sample.explainInline === explainInline)

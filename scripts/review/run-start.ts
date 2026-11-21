@@ -88,7 +88,7 @@ import { LEFTOVERS_SHOWN, MECHANICAL_FILE, mechanicalChanges, mechanicalMarkdown
 import { capContext, rankCallers, scrubBoundary as scrub, untrustedBlock } from './context-limits'
 import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseReviewComments, renderComments, type ReviewComments } from './settled'
 import { recordUnchecked } from './evidence'
-import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, mutationStage, type Host } from './settings'
+import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, mutationStage, secondExplainStage, type Host } from './settings'
 import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
 import { discoverWorkspaces, ROOT_UNIT, workspaceFiles, workspaceUnit } from './workspaces'
@@ -788,14 +788,6 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     }
   }
   const stageSamples = stageHistory(db, repo)
-  const estimateFor = (level: typeof depth.level, skips: Partial<Record<string, string>>) => estimateReview({
-    level, incremental, diffBytes, skip: skips, history, stageHistory: stageSamples, rates,
-    explainInline: layoutFor(level).inline,
-  })
-  const estimate = estimateFor(depth.level, skip)
-  const liteEstimate = depth.level === 'lite' ? estimate
-    : estimateFor('lite', { ...plannedSkips('lite', effectiveStages(settings, projectRunsApp(root))), ...skip })
-
   const runConfig: NonNullable<StartRun['config']> = {
     schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
     subagents: settings.subagents, explainInline, stages: settings.stages, models: settings.models,
@@ -805,6 +797,16 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     ...(coverage ? { coverage } : {}),
     ...(escalates ? { escalates } : {}),
   }
+  const second = secondExplainStage({ level: depth.level, mode: headless ? 'headless' : 'interactive', config: runConfig })
+  if (second.reason) skip['second-explain'] = second.reason
+  const estimateFor = (level: typeof depth.level, skips: Partial<Record<string, string>>) => estimateReview({
+    level, incremental, diffBytes, skip: skips, history, stageHistory: stageSamples, rates,
+    explainInline: layoutFor(level).inline, secondExplain: level === 'ultra' && second.run,
+  })
+  const estimate = estimateFor(depth.level, skip)
+  const liteEstimate = depth.level === 'lite' ? estimate
+    : estimateFor('lite', { ...plannedSkips('lite', effectiveStages(settings, projectRunsApp(root))), ...skip })
+
   const start: StartRun = {
     repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
@@ -1131,6 +1133,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       (local?.uncommitted ? `  Snapshot of ${local.uncommitted.staged ? 'staged' : 'uncommitted'} changes on ${short(local.base)}: ${local.head}. Later edits don't change this review. No revert check.\n` : '') +
       (depth.risk && !headless ? `  ${ULTRA_HINT}\n` : '') +
       (mutation ? `  Mutation check: ${mutation.run ? 'enabled' : mutation.reason}.\n` : '') +
+      (second.run ? '  Second explainer: enabled with a distinct model.\n' : '') +
       (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
         : `  Explanation: ${explainInline ? `inline (${layout.reason})` : 'in a background explainer'}\n` +
           (depth.level === 'standard' ? '  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n' : '')) +
