@@ -32,7 +32,8 @@ Only finished runs count. Filters apply to the finding outcome counts too: with 
 - stages left failed. Stage retries replace the earlier attempt, so a failed stage that was retried is not counted;
 - filed, dismissed and resolved counts per rule and per model, with dismissals split by kind ([finding-lifecycle.md](finding-lifecycle.md));
 - suggested non-findings entries, when any ([finding-lifecycle.md](finding-lifecycle.md#suggested-non-findings));
-- per level and stage: input tokens, findings, accepted, dismissed and open findings, and accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)).
+- per level and stage: input tokens, findings, accepted, dismissed and open findings, and accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage));
+- reviews by level, routed and overridden apart, Lite reviews followed by a deeper review, and that review's findings on lines Lite covered ([review-comparison.md](review-comparison.md#lite-misses)).
 
 Tokens here are uncached input, cache writes, cache reads and output added together.
 
@@ -50,6 +51,7 @@ Tokens here are uncached input, cache writes, cache reads and output added toget
 | `findingOutcomes` | `runs.tracked` and `runs.untracked` (runs with and without finding statuses), and `byRule` and `byModel` counts of `findings`, `filed`, `dismissed`, `resolved` and `unknown`. Each row's `dismissedByKind` splits `dismissed` into `contradicted`, `decided`, `not-worth-it` and `unknown` (dismissed before kinds existed); added after version 1 shipped, so older documents may lack it |
 | `stageYield` | Findings per input token by level and stage. `runs` counts the `measured` runs (usage and statuses both recorded) and those left out: `noUsage` and `noStatuses`. `levels` has one entry per level with a `total` and `stages` rows, each with `runs`, `findings`, `filed`, `resolved`, `accepted`, `dismissed`, `open`, `confirmed`, `disputed`, `inputTokens` and `acceptedPer1kInputTokens`. See [review-comparison.md](review-comparison.md#findings-per-token-by-stage). Added after version 1 shipped, so older documents may lack it |
 | `nonFindingSuggestions` | Entries to suggest for `.reviewkit/org/non-findings.md`: the same point dismissed as contradicted or decided on two or more PRs ([finding-lifecycle.md](finding-lifecycle.md#suggested-non-findings)). Each has `repository`, `rule`, `quote` (normalized; null for a finding without a path), `evidence` (for one without a path, else null), `paths`, `heading`, `entry` (the Markdown to paste) and `dismissals`: `pr`, `run`, `findingId`, `path`, `kind` and `reason`, the latest decision on that finding in that PR. Headings the repository's file already has are left out, except with `--all-repos`. Added after version 1 shipped, so older documents may lack it |
+| `lite` | Routing and Lite misses ([review-comparison.md](review-comparison.md#lite-misses)). `runs`: `recorded` and `unrecorded` (started before routing was recorded, left out). `routed` and `overridden`: `total` and a count per level. `liteRuns`: `total` and `suggested` (the report's header suggested a deeper level). `escalations`: `total`, `suggested`, `sameHead`, `onCovered` (findings on lines Lite covered, by category), `misses` (Blockers and Should fixes among them) and `items`, one per escalation with `repository`, `lite`, `run`, `level`, `sameHead`, `suggested`, `onCovered` and `misses`. Added after version 1 shipped, so older documents may lack it |
 
 Each run has:
 
@@ -59,7 +61,7 @@ Each run has:
 | `base`, `mergeBase`, `head` | The revisions reviewed |
 | `level`, `mode`, `incremental`, `previous` | Review level, interactive or headless, and for an incremental run the baseline run |
 | `scope` | Expected paths and changed paths outside them, or null when none were stated or the run predates scope checks |
-| `version`, `settings` | The ReviewKit version and the settings captured at start: host, diff size, subagents, optional stages, configured models, budget and exclusions (`exclude`: patterns and matched files). Null for runs that predate them |
+| `version`, `settings` | The ReviewKit version and the settings captured at start: host, diff size, subagents, optional stages, configured models, budget and exclusions (`exclude`: patterns and matched files). Runs started since #97 also have `routing`, a Lite run's `coverage` (covered head lines per path, as `[start, end]` ranges) and, for an escalation, `escalates` (the Lite run, its head, and its coverage moved to this head). Null for runs that predate them |
 | `startedAt`, `finishedAt` | ISO times |
 | `timing` | `automatedMs`, `concurrentMs`, `handoffMs`, `beforeFinishMs`, `finishMs` and the stages with `missing` timing, as in [review-comparison.md](review-comparison.md) |
 | `stages` | Each run stage: `state`, `reason`, recorded `model`, `startedAt`, `endedAt`, `elapsedMs` |
@@ -70,6 +72,9 @@ Each run has:
 | `outcomes` | What the run recorded: `new`, `stillThere`, `resolved`, `filed`, `dismissed`. Null when the run predates finding statuses |
 | `resolvedFindings` | The findings this run resolved: `findingId`, `track` and `rule`. Null when the run predates finding statuses. Added after version 1 shipped, so older documents may lack it |
 | `withdrawnFindings` | Findings the run raised that its final review left out: the reviewer filed or dismissed them at finish, then removed them from the report. Each has `findingId`, `track`, `rule`, `status`, `decision`, `reason`, `dismissalKind` (added later, as in `findings`), `models` and `stages` (always empty: the stages went with the replaced review). `outcomes` and the stage yield count them, under `unattributed`. Null when the run predates finding statuses. Added after version 1 shipped (#86) |
+| `routing` | How the level was chosen: `source` (`automatic` or `override`), `automatic` (what routing would have picked) and `reason`. Null for runs started before it was recorded. Added after version 1 shipped |
+| `liteSuggestion` | A Lite run's report header, when it suggested a deeper level; else null. Added after version 1 shipped |
+| `escalates` | For a full, deeper review that followed a Lite run: the Lite `run`, `sameHead`, the Lite report's `liteSuggestion`, `onCovered` (this run's findings on lines Lite covered, by category) and `misses`. Null otherwise. Added after version 1 shipped |
 
 `status` reads what is stored and does not read host logs. Run `reviewkit status <run> --verbose --record` while the logs exist to save a run's usage.
 
@@ -83,11 +88,11 @@ Text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a 
 
 | Kind | One row per | Columns |
 | --- | --- | --- |
-| `runs` | finished run | `repository`, `run`, `pr`, `base`, `merge_base`, `head`, `level`, `mode`, `incremental`, `previous`, `version`, `host`, `subagents`, `diff_bytes`, `budget_tokens`, `expected_paths`, `outside_paths`, `started_at`, `finished_at`, `automated_ms`, `concurrent_ms`, `handoff_ms`, `before_finish_ms`, `finish_ms`, `usage_collected_at`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_gaps`, `findings`, `blocker`, `should_fix`, `test_improvement`, `follow_up`, `new`, `still_there`, `resolved`, `filed`, `dismissed`, `estimate_basis`, `estimated_input_tokens` |
+| `runs` | finished run | `repository`, `run`, `pr`, `base`, `merge_base`, `head`, `level`, `mode`, `incremental`, `previous`, `version`, `host`, `subagents`, `diff_bytes`, `budget_tokens`, `expected_paths`, `outside_paths`, `started_at`, `finished_at`, `automated_ms`, `concurrent_ms`, `handoff_ms`, `before_finish_ms`, `finish_ms`, `usage_collected_at`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_gaps`, `findings`, `blocker`, `should_fix`, `test_improvement`, `follow_up`, `new`, `still_there`, `resolved`, `filed`, `dismissed`, `estimate_basis`, `estimated_input_tokens`, `routing`, `automatic_level`, `lite_suggested`, `escalates`, `lite_misses` |
 | `stages` | run stage, then usage outside the run's stages (`setup`, `other`) | `repository`, `run`, `pr`, `level`, `incremental`, `stage`, `state`, `reason`, `model`, `started_at`, `ended_at`, `elapsed_ms`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_models` |
 | `findings` | finding of a run | `repository`, `run`, `pr`, `head`, `level`, `incremental`, `finding_id`, `category`, `risk`, `rule`, `path`, `start_line`, `end_line`, `quote`, `verification`, `models`, `status`, `decision`, `reason`, `stages`, `dismissal_kind` |
 
-`expected_paths` and `outside_paths` are counts. `usage_gaps` joins the run's gaps with ` | `. A stage's tokens are summed over hosts and models; `usage_models` lists them as `host/model`. A finding raised again by a later run has a row for each run.
+`expected_paths` and `outside_paths` are counts. `routing` is `automatic` or `override`, and `automatic_level` what routing would have picked; both are empty for runs started before routing was recorded. `lite_suggested` is filled for a Lite run with routing recorded. `escalates` names the Lite run a deeper review followed, and `lite_misses` counts its Blockers and Should fixes on lines Lite covered. `usage_gaps` joins the run's gaps with ` | `. A stage's tokens are summed over hosts and models; `usage_models` lists them as `host/model`. A finding raised again by a later run has a row for each run.
 
 ## Versioning
 

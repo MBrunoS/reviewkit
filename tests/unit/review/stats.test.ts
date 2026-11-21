@@ -442,6 +442,59 @@ describe('stats export', () => {
     expect(statsProblems({ ...doc, nonFindingSuggestions: [{ ...doc.nonFindingSuggestions![0], dismissals: [] }] })).not.toEqual([])
   })
 
+  it('counts a deeper review after Lite as an escalation, and its Blockers and Should fixes on Lite’s lines as misses', () => {
+    const routed = { source: 'automatic', automatic: 'lite', reason: '2 separate diff locations' } as const
+    const covered: [number, number][] = [[3, 4]]
+    const lite = start({ level: 'lite', config: { ...config, routing: routed, coverage: [{ path: 'src/task.ts', lines: covered }] } })
+    finish(lite)
+    saveReviewRecord(db, lite.key, {
+      review: { verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } }, findings: [] } as unknown as Review,
+      title: 'Save task', prose: { header: 'The retry path changed shape; rerun with --standard.' }, stageNotes: [], scopeUnknown: false,
+    })
+    const deeper = start({
+      level: 'standard',
+      config: { ...config, routing: { ...routed, source: 'override' }, escalates: { run: lite.id, head: 'h1', covered: [{ path: 'src/task.ts', lines: covered }] } },
+    })
+    addFinding(db, repo, deeper.id, input({ category: 'Should fix', startLine: 4, endLine: 4 }))
+    addFinding(db, repo, deeper.id, input({ category: 'Test improvement', rule: 'test', quote: 'task', startLine: 3, endLine: 3 }))
+    addFinding(db, repo, deeper.id, input({ category: 'Blocker', rule: 'elsewhere', path: 'src/other.ts', startLine: 3, endLine: 3 }))
+    finish(deeper)
+    // An older run, from before routing was recorded, loads and is left out.
+    finish(start({ pr: 8, head: 'h9', config }))
+
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    expect(doc.runs.map((r) => [r.id, r.routing?.source ?? null, r.liteSuggestion, r.escalates?.misses ?? null])).toEqual([
+      [lite.id, 'automatic', 'The retry path changed shape; rerun with --standard.', null],
+      [deeper.id, 'override', null, 1],
+      ['8-1', null, null, null],
+    ])
+    expect(doc.lite).toMatchObject({
+      runs: { recorded: 2, unrecorded: 1 },
+      routed: { total: 1, lite: 1, standard: 0 },
+      overridden: { total: 1, lite: 0, standard: 1 },
+      liteRuns: { total: 1, suggested: 1 },
+      escalations: {
+        total: 1, suggested: 1, sameHead: 1, misses: 1,
+        onCovered: { Blocker: 0, 'Should fix': 1, 'Test improvement': 1, 'Follow-up': 0 },
+        items: [{ lite: lite.id, run: deeper.id, level: 'standard', sameHead: true, suggested: true, misses: 1 }],
+      },
+    })
+    expect(table(statsCsv(doc, 'runs')).map((row) => [row.routing, row.automatic_level, row.lite_suggested, row.escalates, row.lite_misses])).toEqual([
+      ['automatic', 'lite', 'true', '', ''],
+      ['override', 'lite', '', lite.id, '1'],
+      ['', '', '', '', ''],
+    ])
+    const summary = statsSummary(doc).join('\n')
+    expect(summary).toContain('Routing, over 2 reviews that recorded it (left out: 1 older):')
+    expect(summary).toContain('  routed: lite 1 (100%), standard 0 (0%), deep 0 (0%), ultra 0 (0%)')
+    expect(summary).toContain('Lite reviews: 1, 1 suggesting a deeper level. Followed by a full, deeper review: 1 (1 suggested by Lite, 1 on the same head).')
+    expect(summary).toContain('Lite misses (Blocker or Should fix): 1.')
+    // Documents from before the lite block still validate.
+    const { lite: _lite, ...older } = doc
+    expect(statsProblems({ ...older, runs: older.runs.map(({ routing: _r, liteSuggestion: _s, escalates: _e, ...run }) => run) })).toEqual([])
+  })
+
   it('leaves out runs that have not finished', () => {
     start()
     expect(statsExport(db, { repo }).runs).toEqual([])
