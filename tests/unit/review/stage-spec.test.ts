@@ -44,7 +44,7 @@ it('runs a Lite review as one inline report pass with its own skill, inputs and 
   expect(spec.skillPath).toBe(join(root, 'skills/review-lite/SKILL.md'))
   expect(spec.execution).toEqual({ mode: 'inline', model: 'inherit' })
   expect(spec).not.toHaveProperty('verification')
-  expect(spec.inputs.map((p) => p.split('/').pop())).toEqual(['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'project.md', 'org-misses.md', 'comments.md', 'non-findings.md'])
+  expect(spec.inputs.map((p) => p.split('/').pop())).toEqual(['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'mechanical.md', 'project.md', 'org-misses.md', 'comments.md', 'non-findings.md'])
   expect(spec.budget.limits).toEqual({ additionalFiles: 2 })
   expect(spec.instructions.join(' ')).toContain('This is a Lite review')
   // The other stages keep their own skills, and a Standard report keeps its verifier.

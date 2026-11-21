@@ -192,6 +192,8 @@ export interface RenderableReview {
   exclusions?: string
   /** The reviewed head when GitHub doesn't have it, so findings cite it as `path:line`. Absent: link to GitHub. */
   localHead?: string
+  /** "## Mechanical changes", rendered from meta.json: absent when run start found no rename (#76). */
+  mechanical?: string
 }
 
 export type ReviewRecord = RenderableReview | {

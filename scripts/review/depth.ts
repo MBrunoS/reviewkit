@@ -1,3 +1,5 @@
+import type { RenameGroup } from './mechanical'
+
 /** The levels a new review runs at. Each does different work, not only with a different model. */
 export const LEVELS = ['lite', 'standard', 'deep', 'ultra'] as const
 export type ReviewLevel = (typeof LEVELS)[number]
@@ -56,14 +58,36 @@ export const riskPatterns = (notes: string): RegExp[] => riskPathRules(notes).pa
  * Route a change to a level: a risk path or 16+ locations to Deep, up to 3
  * locations to Lite, everything else to Standard. Ultra is never automatic.
  * `risk` is true when the automatic choice was Deep because of a risk path.
+ * A mechanical rename counts as one location, and its reason names it (#76):
+ * `places` and `paths` then come from mechanicalChanges.
  */
-export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: ReviewLevel) {
+export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: ReviewLevel, renames: RenameGroup[] = []) {
   const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)))
   const level: ReviewLevel = risk || places >= 16 ? 'deep' : places <= 3 ? 'lite' : 'standard'
-  const reason = risk ? `risk path ${risk}` : `${places} separate diff locations`
+  const reason = risk ? `risk path ${risk}`
+    : renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`
   return override
     ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false }
     : { level, reason, risk: risk !== undefined }
+}
+
+/** `foo → bar` for a group: its first two substitutions, then how many more. */
+export function renameLabel(group: RenameGroup): string {
+  const shown = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} → ${to}\``).join(', ')
+  const more = group.substitutions.length - 2
+  return more > 0 ? `${shown} and ${more} more` : shown
+}
+
+/**
+ * Routing's reason when renames collapsed: "mechanical rename `foo → bar` in
+ * 186 places; 2 other locations". Several renames list the first two.
+ */
+export function renameReason(places: number, renames: RenameGroup[]): string {
+  const collapsed = renames.filter((group) => !group.boundary)
+  const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(', ')
+  const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : ''
+  const other = places - collapsed.length
+  return `mechanical rename${collapsed.length > 1 ? 's' : ''} ${shown}${more}; ${other ? `${other} other location${other === 1 ? '' : 's'}` : 'no other locations'}`
 }
 
 /** Deep and Ultra share their workflow until #62 adds Ultra's own stages. */

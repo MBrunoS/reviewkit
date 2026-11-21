@@ -51,11 +51,14 @@ function merge(ranges: [number, number][]): [number, number][] {
   return out
 }
 
-interface Hunk {
+export interface Hunk {
   oldStart: number
   oldCount: number
   newStart: number
   newCount: number
+  /** The hunk's removed and added lines, without their `-` and `+`. */
+  removed: string[]
+  added: string[]
 }
 
 /**
@@ -86,7 +89,7 @@ export function diffPath(text: string): string {
 }
 
 /** Each file of a `--unified=0` diff: its old and new path (null when added or deleted) and its hunks. */
-function filesOf(diff: string): { from: string | null; to: string | null; hunks: Hunk[] }[] {
+export function filesOf(diff: string): { from: string | null; to: string | null; hunks: Hunk[] }[] {
   const files: { from: string | null; to: string | null; hunks: Hunk[] }[] = []
   let file: (typeof files)[number] | undefined
   for (const line of diff.split('\n')) {
@@ -116,8 +119,13 @@ function filesOf(diff: string): { from: string | null; to: string | null; hunks:
       file.hunks.push({
         oldStart: Number(hunk[1]), oldCount: hunk[2] === undefined ? 1 : Number(hunk[2]),
         newStart: Number(hunk[3]), newCount: hunk[4] === undefined ? 1 : Number(hunk[4]),
+        removed: [], added: [],
       })
+      continue
     }
+    const last = file.hunks.at(-1)
+    if (last && line.startsWith('-')) last.removed.push(line.slice(1))
+    else if (last && line.startsWith('+')) last.added.push(line.slice(1))
   }
   return files
 }

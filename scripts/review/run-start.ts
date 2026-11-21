@@ -41,6 +41,9 @@
  *   signals.md     facts from the diff (env vars, removed behaviour and
  *                  the project's own `signals`
  *                  rules) that the explainer checks the PR's claims against
+ *   mechanical.md  renames that routing counted once, the hunks outside
+ *                  them and old names left at the head; only when the
+ *                  diff has a rename (mechanical.ts)
  *
  * Splitting tests out mechanically (instead of just telling the planner not
  * to look) is what keeps the plan from anchoring on the author's tests.
@@ -80,6 +83,7 @@ import { parseRunId } from './runs'
 import { RUN_COMMANDS } from './cli'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
+import { LEFTOVERS_SHOWN, MECHANICAL_FILE, mechanicalChanges, mechanicalMarkdown, type Leftover, type MechanicalSummary } from './mechanical'
 import { capContext, rankCallers, scrubBoundary as scrub, untrustedBlock } from './context-limits'
 import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseReviewComments, renderComments, type ReviewComments } from './settled'
 import { recordUnchecked } from './evidence'
@@ -626,8 +630,18 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const routingDiff = routedPaths.length
     ? diff(['--find-renames', '--ignore-all-space', '--unified=0', base, head, '--', ...routedPaths])
     : ''
-  const places = routingDiff.split(/^diff --git /m).slice(1)
-    .reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0)
+  // A mechanical rename counts once, and risk paths skip the files only it touches (#76).
+  // A rename's new name must be absent at the base: `git grep` exits 1 on no match.
+  const newName = (name: string) => {
+    try {
+      sh('git', ['grep', '-q', '-w', '-F', '-e', name, base, '--'])
+      return false
+    } catch (error) {
+      return (error as { status?: number }).status === 1 // any other failure keeps the rename out
+    }
+  }
+  const mechanical = mechanicalChanges(routingDiff, routedPaths, newName)
+  const { places } = mechanical
   const localFile = (file: string) => {
     const path = join(root, file)
     return existsSync(path) ? readFileSync(path, 'utf8') : ''
@@ -636,8 +650,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const risk = riskPathRules(notes)
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
   const patterns = risk.patterns
-  const depth = chooseDepth(places, routedPaths, patterns, unstated ? 'lite' : options.level)
-  const automatic = chooseDepth(places, routedPaths, patterns)
+  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? 'lite' : options.level, mechanical.groups)
+  const automatic = chooseDepth(places, mechanical.riskPaths, patterns, undefined, mechanical.groups)
   const routing: RouteRecord = { source: unstated || options.level ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const shownPaths = [...visible, ...byKind('test')].map((f) => f.path)
@@ -979,8 +993,33 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       ].join('\n') + '\n',
     )
 
+    // ── mechanical renames (#76) ──────────────────────────────────────────────
+    const leftoverOf = (name: string): Leftover => {
+      let found: string[]
+      try {
+        found = sh('git', ['grep', '-n', '--null', '-I', '-w', '-F', '-e', name, head, '--']).split('\n')
+      } catch (error) {
+        if ((error as { status?: number }).status !== 1) return { name, total: 0, at: [], failed: true }
+        found = [] // git grep exits 1 on no match
+      }
+      const at = found.flatMap((row) => {
+        const [where, line, ...text] = row.split('\0')
+        const path = where.slice(head.length + 1)
+        return path && classifyPath(path, cfg) !== 'generated' && !isExcluded(path, excluded, cfg)
+          ? [{ path, line: Number(line), text: text.join('\0') }] : []
+      })
+      return { name, total: at.length, at: at.slice(0, LEFTOVERS_SHOWN) }
+    }
+    const mechanicalSummary: MechanicalSummary | undefined = mechanical.groups.length ? {
+      groups: mechanical.groups, residual: mechanical.residual,
+      leftovers: mechanical.groups.flatMap((group) => group.substitutions.map(({ from }) => leftoverOf(from))),
+    } : undefined
+    if (mechanicalSummary) {
+      writeFileSync(join(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text) => untrustedBlock(kind, intentBoundary, text)))
+    }
+
     const files = ['report-prose.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md',
-      'callers.md', 'signals.md', 'project.md', ...(orgMisses.trim() ? ['org-misses.md'] : []),
+      'callers.md', 'signals.md', 'project.md', ...(mechanicalSummary ? [MECHANICAL_FILE] : []), ...(orgMisses.trim() ? ['org-misses.md'] : []),
       ...(nonFindings.trim() ? [NON_FINDINGS_FILE] : []), ...(view && reviewComments !== undefined ? [COMMENTS_FILE] : [])]
     if (baseline) {
       mkdirSync(join(outDir, 'baseline'))
@@ -993,7 +1032,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     }
     const meta = { baseline: baseline ? 'baseline' : undefined, target: key, ...(local ? {} : { pr: Number(pr) }), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, intentBoundary, trivialTicked: trivialTicked && !trivialConflicts.length && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
-      mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== 'none' && noMobileSection } }
+      mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== 'none' && noMobileSection },
+      ...(mechanicalSummary ? { mechanical: mechanicalSummary } : {}) }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
     return { meta, files, cuts, reportCuts }
   }
