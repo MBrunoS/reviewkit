@@ -2619,6 +2619,55 @@ esac`)
     expect(broken.stderr).toContain('The report copies these as written, so they can cause it: plan.md\'s "## Needs Deep" line "Retry timing behind P3"')
   })
 
+  it('verifies all independently attributable Ultra finding categories on the stronger pinned model', () => {
+    const head = taskCommit(12)
+    const { id } = seed({
+      base: head, head, level: 'ultra',
+      config: {
+        schema: 1, version: '0.2.0', host: 'codex', diffBytes: 1, subagents: true,
+        stages: { ...DEFAULT_SETTINGS.stages, strongVerifier: true }, models: DEFAULT_SETTINGS.models,
+      },
+    })
+    intent(id)
+    const categories = ['Blocker', 'Test improvement', 'Follow-up', 'Should fix']
+    const saved = categories.map((category, index) =>
+      JSON.parse(addFinding(id, { ...finding, category, rule: `Ultra verification marker ${index}` }).stdout))
+    const prose = (allOverlap = false) => JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: Object.fromEntries(saved.map((f, index) => [
+        f.findingId, { ...details, sourceModels: allOverlap || index === 3 ? ['gpt-6.2-sol'] : ['gpt-6.1-sol'] },
+      ])),
+    })
+    write(id, 'report-prose.json', prose())
+    expect(invoke(['settings', 'set', '--json'], '{"subagents":false,"stages":{"strongVerifier":false}}').status).toBe(0)
+    const input = run('report', id, '--verification-input', '--host', 'codex')
+    expect(input.status, input.stderr).toBe(0)
+    const batch = JSON.parse(input.stdout)
+    expect(batch).toMatchObject({
+      model: 'gpt-6.2-sol', scope: 'all', excluded: { unknownAttribution: 0, modelOverlap: 1 },
+    })
+    expect(batch.candidates.map((candidate: { category: string }) => candidate.category)).toEqual(categories.slice(0, 3))
+    expect(batch.candidates[0]).toMatchObject({ evidenceKind: 'proof', code: '  return  save(task)' })
+    const decisions = batch.candidates.map(({ findingId, fingerprint }: { findingId: string; fingerprint: string }) =>
+      ({ findingId, fingerprint, outcome: 'confirmed', reason: 'The pinned source supports the finding.' }))
+    write(id, 'verification.json', JSON.stringify({ model: 'gpt-6-luna', decisions }))
+    expect(run('report', id).stderr).toContain('pinned stronger verifier model')
+    write(id, 'verification.json', JSON.stringify({ model: batch.model, decisions }))
+    step('report', id)
+    step('check', 'review', id)
+    const review = JSON.parse(artifact(id, 'review.json'))
+    expect(review.verification).toMatchObject({ checked: 3, model: batch.model, scope: 'all' })
+    expect(review.verdict.counts.Blocker).toBe(1)
+    expect(artifact(id, 'report.md')).toContain('Stronger verification: 3/4 findings checked on gpt-6.2-sol')
+    rmSync(join(repo, '.review', 'pr-7', 'runs', id.split('-')[1], 'verification.json'))
+    write(id, 'report-prose.json', prose(true))
+    step('report', id)
+    expect(JSON.parse(artifact(id, 'review.json')).verification).toMatchObject({
+      model: null, checked: 0, excluded: { unknownAttribution: 0, modelOverlap: 4 },
+    })
+    expect(artifact(id, 'report.md')).toContain('Stronger verification: skipped (no finding had an independent stronger model)')
+  })
+
   it('verifies one batch against pinned code and retains disputes outside the verdict', () => {
     const head = taskCommit(12)
     const { id } = seed({ base: head, head, level: 'deep' })
@@ -4118,6 +4167,41 @@ describe('work and submit, through the bundle', () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('reviewkit submit refused: second-explain is skipped')
     expect(result.stderr).not.toContain('TypeError')
+  })
+
+  it('runs only the pinned Ultra lenses and reports them once completed', () => {
+    const head = taskCommit(1)
+    const r = seed({
+      head, base: head, level: 'ultra', skip: { explain: 'fixture', audit: 'fixture', execute: 'fixture', nearby: 'fixture', handoff: 'fixture' },
+      config: {
+        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
+        stages: { ...DEFAULT_SETTINGS.stages, securityLens: true, migrationsLens: true }, models: DEFAULT_SETTINGS.models,
+      },
+    })
+    meta(r)
+    intent(r.id)
+    expect(invoke(['settings', 'set', '--json'], JSON.stringify({
+      stages: { securityLens: false, dataLens: true, migrationsLens: false },
+    })).status).toBe(0)
+    expect(work(r.id, '--stage', 'report').stderr).toContain('needs plan, lenses done or skipped first')
+    const plan = json(work(r.id))
+    expect(plan.began).toBe('plan')
+    write(r.id, 'plan.md', 'Plan')
+    const lenses = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
+    expect(lenses).toMatchObject({ began: 'lenses', spec: { lenses: ['Security', 'Migrations'], output: { files: ['lenses.md'] } } })
+
+    write(r.id, 'lenses.md', '## Data\nOut of scope.\n')
+    expect(submit(r.id, 'lenses', lenses.attempt, '--no-claim').stderr).toContain('Security, Migrations')
+    write(r.id, 'lenses.md', '## Security\nNo concern.\n\n## Migrations\n\n')
+    expect(submit(r.id, 'lenses', lenses.attempt, '--no-claim').stderr).toContain('scope note under "## Migrations"')
+    expect(stageOf(r.id, 'lenses').state).toBe('running')
+    write(r.id, 'lenses.md', '## Security\nNo changed access boundary.\n\n## Migrations\nNo migration change.\n')
+    const report = json(submit(r.id, 'lenses', lenses.attempt, '--model', 'opus', '--host', 'claude'))
+    expect(report.began).toBe('report')
+    expect(report.spec.inputs.some((file: string) => file.endsWith('/lenses.md'))).toBe(true)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 1), 1) }))
+    step('report', r.id)
+    expect(artifact(r.id, 'report.md')).toContain('Ultra lenses: Security, Migrations')
   })
 
   it('runs an independent second explainer on Ultra and renders its questions outside the verdict', () => {

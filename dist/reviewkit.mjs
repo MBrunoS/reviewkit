@@ -535,12 +535,12 @@ function pinnedStages(run2) {
   const stages = list.split(",").map((s) => s.trim());
   return stages.every(isStage) ? stages : void 0;
 }
-var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, defaultState, satisfied, AFTER, runId, parseRunId, workspaceOf, LITE_SKIPS, STANDARD_NEARBY;
+var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isStage, isOptInStage, defaultState, satisfied, AFTER, runId, parseRunId, workspaceOf, LITE_SKIPS, STANDARD_NEARBY;
 var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
     init_target();
-    STAGES = ["plan", "explain", "second-explain", "audit", "execute", "nearby", "report", "handoff", "finish"];
+    STAGES = ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses", "report", "handoff", "finish"];
     PREREQUISITES = {
       plan: [],
       explain: [],
@@ -548,7 +548,8 @@ var init_runs = __esm({
       audit: ["plan"],
       execute: ["audit"],
       nearby: ["explain", "audit", "execute"],
-      report: ["plan", "explain", "second-explain", "audit", "execute", "nearby"],
+      lenses: ["explain", "audit"],
+      report: ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses"],
       handoff: ["report"],
       finish: ["report", "handoff"]
     };
@@ -559,11 +560,13 @@ var init_runs = __esm({
       audit: "audit.md",
       execute: "execute.md",
       nearby: "nearby.md",
+      lenses: "lenses.md",
       report: "report.md"
     };
     REQUIRED = ["plan", "report", "finish"];
     isStage = (name) => STAGES.includes(name);
-    defaultState = (stage) => stage === "second-explain" ? "skipped" : "pending";
+    isOptInStage = (stage) => stage === "second-explain" || stage === "lenses";
+    defaultState = (stage) => isOptInStage(stage) ? "skipped" : "pending";
     satisfied = (s) => s === "done" || s === "skipped";
     AFTER = { begin: "running", done: "done", fail: "failed", skip: "skipped" };
     runId = runIdOf;
@@ -716,11 +719,12 @@ function modelName(model) {
 function knownSourceModels(models) {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel);
 }
-function verificationCandidate(run2, finding, details) {
-  const { sourceModels, what } = details ?? {};
-  if (finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
-  const fingerprint2 = createHash2("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels])).digest("hex");
-  return { ...finding, what, sourceModels, fingerprint: fingerprint2 };
+function verificationCandidate(run2, finding, details, allFindings = false) {
+  const { sourceModels, what, evidenceKind } = details ?? {};
+  if (!allFindings && finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
+  const kind = evidenceKind ?? (finding.category === "Blocker" ? "proof" : "claim");
+  const fingerprint2 = createHash2("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
+  return { ...finding, what, sourceModels, fingerprint: fingerprint2, ...allFindings ? { evidenceKind: kind } : {} };
 }
 function independent(model, candidate) {
   return candidate.sourceModels.every((source) => modelName(source) !== modelName(model));
@@ -742,7 +746,7 @@ function verificationExclusions(claims, candidates, model) {
     }
   };
 }
-function readVerification(ws, candidates) {
+function readVerification(ws, candidates, expectedModels) {
   const file = join3(ws, "verification.json");
   const decisions = /* @__PURE__ */ new Map();
   let stale = 0;
@@ -758,6 +762,9 @@ function readVerification(ws, candidates) {
     throw new Error("verification.json needs a model name and a decisions array, or a null model with no decisions");
   }
   const model = input.model.trim();
+  if (expectedModels && !expectedModels.some((expected) => modelName(expected) === modelName(model))) {
+    throw new Error("verification.json needs the pinned stronger verifier model");
+  }
   const pending = new Map(candidates.map((finding) => [finding.findingId, finding]));
   const seen = /* @__PURE__ */ new Set();
   for (const decision of input.decisions) {
@@ -807,6 +814,7 @@ __export(settings_exports, {
   settingsPath: () => settingsPath,
   setup: () => setup,
   setupSettings: () => setupSettings,
+  ultraVerification: () => ultraVerification,
   verificationModels: () => verificationModels
 });
 import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync4, realpathSync as realpathSync2, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
@@ -814,9 +822,12 @@ import { homedir as homedir2 } from "node:os";
 import { dirname, isAbsolute as isAbsolute2, join as join4 } from "node:path";
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
-function limitsFor(budget, level) {
+function limitsFor(budget, level, higherLimits = false) {
   const resolved = {};
   for (const key of LIMIT_KEYS) if (typeof budget.limits[key] === "number") resolved[key] = budget.limits[key];
+  if (level === "ultra" && higherLimits) {
+    for (const key of ["additionalFiles", "leads", "probes"]) resolved[key] = Math.max(resolved[key], DEFAULT_SETTINGS.budget.limits[key] * 2);
+  }
   const own = LEVELS.includes(level) ? budget.limits[level] : void 0;
   for (const [key, value2] of Object.entries(own ?? {})) if (typeof value2 === "number") resolved[key] = value2;
   return resolved;
@@ -866,7 +877,7 @@ function mergeSettings(partial, strict = true) {
         continue;
       }
       for (const [role, model] of Object.entries(roles)) {
-        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" || knownModel(model))) {
+        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" && role !== "verifyUltra" || knownModel(model))) {
           settings.models[host][role] = model;
         } else if (strict) throw new Error(`invalid model: ${host}.${role}`);
       }
@@ -999,6 +1010,12 @@ function secondExplainStage(run2, host = run2.config?.host) {
   }
   return { run: true };
 }
+function ultraVerification(run2, host) {
+  const config = run2.config;
+  if (run2.level !== "ultra" || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run2.mode === "headless" && host === "codex") return void 0;
+  const model = config.models[host]?.verifyUltra;
+  return knownModel(model) ? { model } : void 0;
+}
 function effectiveStages(settings, projectRunsApp2) {
   const off = SETTINGS_OFF;
   const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
@@ -1009,6 +1026,13 @@ function effectiveStages(settings, projectRunsApp2) {
     revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
     mutation: mutationSetting(settings.stages),
     secondExplain: !settings.stages.secondExplain ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
+    higherLimits: settings.stages.higherLimits ? { run: true } : { run: false, reason: off },
+    fullCallChains: settings.stages.fullCallChains ? { run: true } : { run: false, reason: off },
+    mediumRiskVariants: settings.stages.mediumRiskVariants ? { run: true } : { run: false, reason: off },
+    strongVerifier: settings.stages.strongVerifier ? { run: true } : { run: false, reason: off },
+    securityLens: settings.stages.securityLens ? { run: true } : { run: false, reason: off },
+    dataLens: settings.stages.dataLens ? { run: true } : { run: false, reason: off },
+    migrationsLens: settings.stages.migrationsLens ? { run: true } : { run: false, reason: off },
     execute: appOnly(settings.stages.execute),
     handoff: appOnly(settings.stages.handoff)
   };
@@ -1087,10 +1111,10 @@ var init_settings = __esm({
       subagents: true,
       liteFastApproval: false,
       models: {
-        claude: { explain: "sonnet", explainDeep: "opus", nearby: "haiku", verify: "haiku" },
-        codex: { explain: "gpt-6-luna", explainDeep: "gpt-6.1-sol", nearby: "gpt-6-luna", verify: "gpt-6-luna" }
+        claude: { explain: "sonnet", explainDeep: "opus", nearby: "haiku", verify: "haiku", verifyUltra: "sonnet" },
+        codex: { explain: "gpt-6-luna", explainDeep: "gpt-6.1-sol", nearby: "gpt-6-luna", verify: "gpt-6-luna", verifyUltra: "gpt-6.2-sol" }
       },
-      stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, execute: true, handoff: true }
+      stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true }
     };
     settingsPath = (env = process.env) => join4(configDir(env), "settings.json");
     isObject = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
@@ -8278,6 +8302,7 @@ var init_review_schema = __esm({
           properties: {
             checked: { type: "integer", minimum: 0 },
             refuted: { type: "integer", minimum: 0 },
+            scope: { const: "all" },
             model: { type: ["string", "null"], minLength: 1 },
             notRun: { type: "string", minLength: 1 },
             excluded: {
@@ -8498,7 +8523,7 @@ var init_review_schema = __esm({
               type: "array",
               minItems: 1,
               uniqueItems: true,
-              items: { enum: ["plan", "audit", "explain", "nearby", "execute", "report"] }
+              items: { enum: ["plan", "audit", "explain", "nearby", "execute", "lenses", "report"] }
             },
             removedBehaviour: {
               type: "array",
@@ -9425,7 +9450,7 @@ var init_findings = __esm({
     init_json();
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
     RISKS = ["H", "M", "L"];
-    FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "report"];
+    FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "lenses", "report"];
     FINDING_FIELDS = ["category", "risk", "path", "startLine", "endLine", "quote", "rule", "evidence"];
     sameCode = (a, b) => a.path === b.path && a.rule === b.rule && a.quote === b.quote;
     sameRange2 = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
@@ -10383,7 +10408,7 @@ var init_check_report = __esm({
     init_findings();
     init_state();
     init_fast_approval();
-    DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|checklist|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
+    DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|checklist|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
     VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
     PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
     GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
@@ -10462,6 +10487,8 @@ function reviewProblems(input) {
   }
   if (currentSpec(input.specVersion) && input.verification) {
     const { model, notRun, excluded } = input.verification;
+    const allFindings = input.verification.scope === "all";
+    if (allFindings && input.level !== "ultra") problems.push("verification scope all requires Ultra");
     const checked = findings.filter((f) => "path" in f && f.verification);
     const refuted = checked.filter((f) => "path" in f && f.verification?.outcome === "disputed");
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
@@ -10474,7 +10501,7 @@ function reviewProblems(input) {
       problems.push("finding verifications must come from the recorded verifier model");
     }
     if (excluded) {
-      const claims = findings.filter((f) => "path" in f && isVerificationClaim(f.category, f.evidence.kind));
+      const claims = findings.filter((f) => "path" in f && (allFindings || isVerificationClaim(f.category, f.evidence.kind)));
       const known = claims.filter((f) => knownSourceModels(f.sourceModels));
       const overlap = model === void 0 ? void 0 : model === null ? known.length : known.filter((f) => !independent(model, f)).length;
       const scoped = input.level === "standard";
@@ -10501,8 +10528,10 @@ function reviewProblems(input) {
     if (f.category === "Blocker" && f.evidence.kind === "claim") problems.push(`${f.findingId}: a Blocker needs proof`);
     const verification = f.verification;
     if (currentSpec(input.specVersion) && verification) {
-      if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
-      if (f.evidence.kind !== "claim") problems.push(`${f.findingId}: only claim evidence can have verification`);
+      if (input.level !== "ultra" || input.verification?.scope !== "all") {
+        if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
+        if (f.evidence.kind !== "claim") problems.push(`${f.findingId}: only claim evidence can have verification`);
+      }
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`);
       else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
         problems.push(`${f.findingId}: the verifier model must differ from the source models`);
@@ -10619,6 +10648,37 @@ var init_check_review = __esm({
     init_verification();
     SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", uncommitted: "uncommitted" };
     currentSpec = (version) => version === "0.3" || version === "0.4" || version === "0.5" || version === "0.6";
+  }
+});
+
+// scripts/review/ultra-lenses.ts
+function enabledLenses(level, settings) {
+  return level === "ultra" ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
+}
+function lensOutputProblem(text2, enabled) {
+  const lines = text2.split(/\r?\n/);
+  const headings = lines.flatMap((line, index) => {
+    const match = /^## (.+?)\s*$/.exec(line);
+    return match ? [{ name: match[1], index }] : [];
+  });
+  if (headings.length !== enabled.length || headings.some(({ name }, i) => name !== enabled[i])) {
+    return `lenses.md needs one level-two section for each enabled lens, in order: ${enabled.join(", ")}`;
+  }
+  for (const [i, { name, index }] of headings.entries()) {
+    if (!lines.slice(index + 1, headings[i + 1]?.index).some((line) => line.trim() && !/^\s*#/.test(line))) {
+      return `lenses.md needs a result or scope note under "## ${name}"`;
+    }
+  }
+}
+var ULTRA_LENSES;
+var init_ultra_lenses = __esm({
+  "scripts/review/ultra-lenses.ts"() {
+    "use strict";
+    ULTRA_LENSES = [
+      { key: "securityLens", name: "Security" },
+      { key: "dataLens", name: "Data" },
+      { key: "migrationsLens", name: "Migrations" }
+    ];
   }
 });
 
@@ -10878,7 +10938,7 @@ function runsOf(db, repo, pr) {
 }
 function stagesOf(db, run2) {
   const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?").all(run2);
-  return STAGES.filter((stage) => stage !== "second-explain" || rows.some((row) => row.stage === stage)).map((stage) => {
+  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
     const r = rows.find((row) => row.stage === stage);
     return {
       stage,
@@ -11070,6 +11130,9 @@ function startRun(db, start, opts = {}) {
     );
     if (start.level === "ultra" && start.config?.stages.secondExplain && !start.skip["second-explain"]) {
       db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key);
+    }
+    if (enabledLenses(start.level, start.config?.stages).length && !start.skip.lenses) {
+      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'lenses', 'pending')").run(key);
     }
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now());
@@ -11437,6 +11500,7 @@ var init_state = __esm({
     init_check_review();
     init_depth();
     init_repo();
+    init_ultra_lenses();
     init_target();
     init_runs();
     SCHEMA = `
@@ -12455,7 +12519,7 @@ function claimedStages(text2, pr, result) {
 function stageMarker(text2, pr) {
   const explicit = explicitStage(text2, pr);
   if (explicit) return explicit;
-  const skill = text2.match(/skills\/review-(plan|explain|second-explain|nearby|audit|execute|handoff)\/SKILL\.md/);
+  const skill = text2.match(/skills\/review-(plan|explain|second-explain|nearby|audit|execute|lenses|handoff)\/SKILL\.md/);
   if (skill) return skill[1];
   const n = `${pr}(?!\\d)`;
   if (new RegExp(`\\.review/${folderOf(pr)}(?!\\d)/runs/\\d+/verification-input\\.json`).test(text2)) return "report";
@@ -12989,7 +13053,7 @@ var init_usage = __esm({
     init_depth();
     init_rates();
     init_verification();
-    STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "report", "handoff", "finish", "other"];
+    STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
     zero2 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
     add = (a, b) => {
       a.input += b.input;
@@ -13006,7 +13070,7 @@ var init_usage = __esm({
     RUN_STEM = String.raw`(?:\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})`;
     RUN_ID = String.raw`${RUN_STEM}-\d+`;
     CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
-    STAGE_NAMES = "plan|explain|second-explain|audit|execute|nearby|report|handoff|finish";
+    STAGE_NAMES = "plan|explain|second-explain|audit|execute|nearby|lenses|report|handoff|finish";
     REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
@@ -13031,15 +13095,15 @@ var init_usage = __esm({
 });
 
 // scripts/review/estimate.ts
-function stagesToEstimate(skip, secondExplain = false) {
+function stagesToEstimate(skip, secondExplain = false, lenses = false) {
   const skipped = new Set(Array.isArray(skip) ? skip : Object.keys(skip));
-  return STAGES2.filter((stage) => !skipped.has(stage) && (stage !== "second-explain" || secondExplain));
+  return STAGES2.filter((stage) => !skipped.has(stage) && (stage !== "second-explain" || secondExplain) && (stage !== "lenses" || lenses));
 }
 function estimateReview(input) {
   const { level, incremental, diffBytes, explainInline, history, stageHistory: stageHistory2, rates } = input;
   const skipped = (Array.isArray(input.skip) ? input.skip : Object.keys(input.skip)).filter((stage) => runStage(stage));
   const comparable = stageHistory2.filter((sample) => sample.level === level && sample.incremental === incremental);
-  const stages = stagesToEstimate(skipped, input.secondExplain).map((stage) => {
+  const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage) => {
     const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
       const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
       const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens3 }) => ({ agent, model, tokens: scaled(tokens3, by) }));
@@ -13282,7 +13346,7 @@ var init_budget = __esm({
     init_evidence();
     init_state();
     init_usage();
-    OPTIONAL_WORK = ["nearby", "execute", "second-explain"];
+    OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
     tokensOf = (db, run2) => {
       const row = budgetRowOf(db, run2.key);
@@ -13295,6 +13359,7 @@ var init_budget = __esm({
     skipReason = (status2, chosen) => `${chosen ? "reviewer finished at the review budget" : "review budget spent"}${status2.used !== null && status2.tokens !== null ? ` (~${formatTokens(status2.used)} of ${formatTokens(status2.tokens)} input tokens)` : ""}`;
     STAGE_WORK = {
       "second-explain": "no independent second explanation was compared",
+      lenses: "the focused Ultra lenses were skipped",
       nearby: "nearby leads were not investigated",
       execute: "no high-risk case was probed on the running app"
     };
@@ -13637,29 +13702,37 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     }
     const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run2.target, subject));
     if (settledIssues.length) throw new Error(settledIssues.join("\n"));
-    const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run2.level, prose.details?.[finding.findingId]));
-    const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId]) ?? []);
-    const verifyStage = prose.trivial ? void 0 : run2.level === "lite" ? { run: false, reason: "Lite" } : effectiveStages(loadSettings(), false).verifyFindings;
+    const settings = loadSettings();
+    const selectedHost = run2.config?.host ?? host;
+    const hosts = selectedHost ? [selectedHost] : ["claude", "codex"];
+    const strongModels = hosts.flatMap((selectedHost2) => ultraVerification(run2, selectedHost2)?.model ?? []);
+    const allFindings = strongModels.length > 0;
+    const claims = allFindings ? findings : findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run2.level, prose.details?.[finding.findingId]));
+    const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId], allFindings) ?? []);
+    const verifyStage = prose.trivial ? void 0 : run2.level === "lite" ? { run: false, reason: "Lite" } : allFindings ? { run: true } : effectiveStages(settings, false).verifyFindings;
     if (values2["verification-input"]) {
-      if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] });
-      const batch = selectVerificationBatch(verificationModels(loadSettings(), host), candidates);
+      if (!verifyStage?.run || allFindings && selectedHost !== host) return JSON.stringify({ model: null, candidates: [] });
+      const batch = selectVerificationBatch(allFindings ? strongModels : verificationModels(settings, host), candidates);
       const citations2 = checkCitations(run2.root, run2.head, batch.candidates);
       const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join13(ws, file)).filter((file) => existsSync13(file));
       return JSON.stringify({
         model: batch.model,
+        ...allFindings ? { scope: "all" } : {},
         candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations2.get(candidate.findingId) })),
         excluded: verificationExclusions(claims.length, candidates, batch.model),
         // What's already settled, for the verifier to weigh against each claim (#74, #71).
         ...context.length ? { context } : {}
       });
     }
-    const recorded = prose.trivial ? void 0 : readVerification(ws, candidates);
+    const recorded = prose.trivial ? void 0 : readVerification(ws, candidates, allFindings ? strongModels : void 0);
     const decisions = recorded?.decisions;
     const checked = decisions?.size ?? 0;
     const refuted = [...decisions?.values() ?? []].filter((decision) => decision.outcome === "disputed").length;
-    const ran = recorded !== void 0 && recorded.model !== void 0;
-    const notRun = ran || !claims.length ? void 0 : verifyStage && !verifyStage.run ? verifyStage.reason ?? "off" : "no verifier result was recorded";
-    const excluded = ran || notRun && verifyStage?.run ? verificationExclusions(claims.length, candidates, recorded?.model) : void 0;
+    const noStrongBatch = allFindings && !prose.trivial && claims.length > 0 && selectVerificationBatch(strongModels, candidates).model === null;
+    const verifierModel = recorded?.model === void 0 && noStrongBatch ? null : recorded?.model;
+    const hasModelResult = verifierModel !== void 0;
+    const notRun = hasModelResult || !claims.length ? void 0 : verifyStage && !verifyStage.run ? verifyStage.reason ?? "off" : "no verifier result was recorded";
+    const excluded = hasModelResult || notRun && verifyStage?.run ? verificationExclusions(claims.length, candidates, verifierModel) : void 0;
     const hasExclusions = excluded !== void 0 && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0);
     const citations = citationsOf(run2);
     const saved = reviewRecordOf(db, run2.key);
@@ -13710,8 +13783,9 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       verification: {
         checked,
         refuted,
-        ...ran ? { model: recorded.model } : {},
+        ...hasModelResult ? { model: verifierModel } : {},
         ...notRun ? { notRun } : {},
+        ...allFindings && !prose.trivial ? { scope: "all" } : {},
         ...hasExclusions ? { excluded } : {}
       },
       provenance: prose.provenance ?? {},
@@ -13732,7 +13806,11 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run2.target)], run2.head) : "",
       run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
       mutationNote(run2, ws),
+      run2.level === "ultra" && run2.config?.stages.higherLimits && stages.some((row) => row.stage === "plan" && row.state === "done") ? "Ultra: higher investigation limits enabled" : "",
+      run2.level === "ultra" && run2.config?.stages.fullCallChains && stages.some((row) => row.stage === "explain" && row.state === "done") ? "Ultra: full call-chain analysis" : "",
+      run2.level === "ultra" && run2.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === "audit" && row.state === "done") ? "Ultra: medium-risk condition variants considered" : "",
       secondExplain ? `Second explainer: ran on ${plain(secondExplain.model ?? "unknown model")}` : "",
+      stages.some(({ stage, state }) => stage === "lenses" && state === "done") ? `Ultra lenses: ${enabledLenses(run2.level, run2.config?.stages).join(", ")}` : "",
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
       run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? "")})`).join(", ")}` : "",
       run2.level === "standard" && !prose.trivial ? STANDARD_NOTE : "",
@@ -13745,7 +13823,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       budgetNote(db, run2),
       unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join("; ")})` : "",
       unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
-      ran ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `Independent verification: not run (${plain(notRun)})` : "",
+      allFindings && verifierModel === null ? "Stronger verification: skipped (no finding had an independent stronger model)" : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain(verifierModel)}, ${refuted} refuted` : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `${allFindings ? "Stronger" : "Independent"} verification: not run (${plain(notRun)})` : "",
       hasExclusions ? `Excluded from verification: ${[
         `${excluded.unknownAttribution} with unknown producer attribution`,
         ...excluded.modelOverlap === void 0 ? [] : [`${excluded.modelOverlap} with model overlap`]
@@ -13785,6 +13863,7 @@ var init_report = __esm({
     init_settings();
     init_budget();
     init_evidence();
+    init_ultra_lenses();
     init_depth();
     init_fast_approval();
     init_state();
@@ -14821,7 +14900,7 @@ function startReview(db, repo, root, subject, options) {
       return void 0;
     }
   })();
-  const limits = limitsFor(settings.budget, depth.level);
+  const limits = limitsFor(settings.budget, depth.level, settings.stages.higherLimits);
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits };
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff);
   const history = usageHistory(db, repo);
@@ -14906,6 +14985,7 @@ ${issue.body || "_(no body)_"}`
     ...escalates ? { escalates } : {}
   };
   const second = secondExplainStage({ level: depth.level, mode: headless ? "headless" : "interactive", config: runConfig });
+  const lenses = enabledLenses(depth.level, runConfig.stages);
   if (second.reason) skip["second-explain"] = second.reason;
   const estimateFor = (level, skips) => estimateReview({
     level,
@@ -14916,7 +14996,8 @@ ${issue.body || "_(no body)_"}`
     stageHistory: stageSamples,
     rates,
     explainInline: layoutFor(level).inline,
-    secondExplain: level === "ultra" && second.run
+    secondExplain: level === "ultra" && second.run,
+    lenses: level === "ultra" && lenses.length > 0
   });
   const estimate = estimateFor(depth.level, skip);
   const liteEstimate = depth.level === "lite" ? estimate : estimateFor("lite", { ...plannedSkips("lite", effectiveStages(settings, projectRunsApp(root))), ...skip });
@@ -15283,7 +15364,8 @@ ${shown}${more}`;
 ` + (local?.uncommitted ? `  Snapshot of ${local.uncommitted.staged ? "staged" : "uncommitted"} changes on ${short(local.base)}: ${local.head}. Later edits don't change this review. No revert check.
 ` : "") + (depth.risk && !headless ? `  ${ULTRA_HINT}
 ` : "") + (mutation ? `  Mutation check: ${mutation.run ? "enabled" : mutation.reason}.
-` : "") + (second.run ? "  Second explainer: enabled with a distinct model.\n" : "") + (depth.level === "lite" ? "  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n" : `  Explanation: ${explainInline ? `inline (${layout.reason})` : "in a background explainer"}
+` : "") + (second.run ? "  Second explainer: enabled with a distinct model.\n" : "") + (lenses.length ? `  Ultra lenses: ${lenses.join(", ")}.
+` : "") + (depth.level === "lite" ? "  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n" : `  Explanation: ${explainInline ? `inline (${layout.reason})` : "in a background explainer"}
 ` + (depth.level === "standard" ? "  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n" : "")) + describeEstimate(estimate).map((line) => `  ${line}
 `).join("") + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
 ` : "") + `  ${TOKEN_NOTE}
@@ -15351,6 +15433,7 @@ var init_run_start = __esm({
     init_settings();
     init_state();
     init_spawn();
+    init_ultra_lenses();
     init_workspaces();
     init_shared_paths();
     isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
@@ -18030,12 +18113,17 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const lite = isLitePass(run2, stage);
   const workspace = join19(run2.root, run2.workspace);
   const second = stage === "second-explain";
+  const lenses = enabledLenses(run2.level, run2.config?.stages);
+  const ultra = run2.level === "ultra" ? run2.config?.stages : void 0;
+  const fullCallChains = stage === "explain" && ultra?.fullCallChains;
+  const mediumRiskVariants = ["plan", "audit", "execute"].includes(stage) && ultra?.mediumRiskVariants;
+  const strong = ultraVerification(run2, host);
   const route = routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads);
   const background = route.background;
   const standard = run2.level === "standard" && !lite;
   const role = stage === "nearby" ? "nearby" : deepWorkflow(run2.level) ? "explainDeep" : "explain";
   const pinnedModels = second || stage === "explain" && secondExplainStage(run2, host).run ? run2.config?.models[host] : void 0;
-  const allLimits = run2.config?.budget?.limits ?? limitsFor(settings.budget, run2.level);
+  const allLimits = run2.config?.budget?.limits ?? limitsFor(settings.budget, run2.level, ultra?.higherLimits);
   const limitKeys = lite ? ["additionalFiles"] : [.../* @__PURE__ */ new Set([...STAGE_LIMITS[stage] ?? [], ...standard ? STANDARD_LIMITS[stage] ?? [] : []])];
   const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]]));
   const tokens2 = run2.config?.budget ? run2.config.budget.tokens : settings.budget.tokens[run2.level] ?? null;
@@ -18060,6 +18148,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...route.reason ? { reason: route.reason } : {}
     },
     ...second ? { paraphrase: { blind: true } } : {},
+    ...stage === "lenses" ? { lenses } : {},
     ...stage === "explain" ? {
       explainScope: explainScope(run2.level),
       // A subagent explainer gets only this spec. Inline, explain is claimed before plan, so the session hasn't read
@@ -18070,13 +18159,15 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     ...stage === "audit" && kindOf(run2.target) === "uncommitted" ? {
       revertCheck: { run: false, reason: UNCOMMITTED_REVERT }
     } : {},
+    ...fullCallChains || mediumRiskVariants ? { ultra: { ...fullCallChains ? { fullCallChains: true } : {}, ...mediumRiskVariants ? { mediumRiskVariants: true } : {} } } : {},
     ...stage === "audit" && run2.level === "ultra" ? { mutationCheck: mutationStage(run2) } : {},
     ...lite && fastApprovalInput(run2) ? { liteFastApproval: true } : {},
     ...stage === "report" && !lite ? {
       verification: {
-        ...effectiveStages(settings, false).verifyFindings,
-        models: verificationModels(settings, host),
-        ...host === "codex" ? { reasoningEffort: "low" } : {},
+        ...strong ? { run: true } : effectiveStages(settings, false).verifyFindings,
+        models: strong ? [strong.model] : verificationModels(settings, host),
+        ...strong ? { allFindings: true } : {},
+        ...host === "codex" ? { reasoningEffort: strong ? "high" : "low" } : {},
         independence: "Give the verifier only the verification input, the settled files it lists in context, and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier."
       }
     } : {},
@@ -18108,6 +18199,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...run2.mode === "headless" && stage !== "finish" && host === "claude" && /[*?]/.test(root) ? ["For headless Phase A, use reviewkit on PATH as <cli>: the installation path contains shell glob characters."] : [],
       "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key)}`).join("; ")}. These replace any number in the skill. Rank by risk and stop at the limit.${second ? " Note relevant areas you could not inspect in your explanation." : ' Record what remains with evidence add as kind "unchecked", reason "limit".'}`] : [],
+      ...fullCallChains ? ["The additional-file limit applies to unrelated investigation. Reads needed to trace removed call chains or check callers of changed signatures follow the full call-chain instructions."] : [],
       ...standard && standardScope(stage) ? [standardScope(stage)] : [],
       ...standard && stage === "plan" ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : [],
       ...standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage])] : [],
@@ -18116,7 +18208,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...blind ? [`${second ? "Work independently of test evidence even if another stage started reading tests." : `${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them.`} Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...run2.mode === "headless" && stage !== "finish" && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : [],
-      ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => s !== "second-explain" && !REQUIRED.includes(s)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
+      ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s) && (!isOptInStage(s) || s === "lenses" && lenses.length > 0)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       ...!second ? ["For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only."] : [],
       ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join19(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
       ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason. Each dismissed finding has a dismissalKind saying why: contradicted (its reason cites the code that handles it; recheck that code), decided (settled outside the code), not-worth-it (valid but not worth acting on), unknown (recorded before kinds).'] : [],
@@ -18191,6 +18283,9 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
   if (name === "report" && ctx.stages.some(({ stage, state }) => stage === "second-explain" && state === "done")) {
     result.inputs.push(join19(result.workspace, OUTPUT["second-explain"]));
   }
+  if (name === "report" && ctx.stages.some(({ stage, state }) => stage === "lenses" && state === "done")) {
+    result.inputs.push(join19(result.workspace, OUTPUT.lenses));
+  }
   if (!existsSync17(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
   return result;
 }
@@ -18236,6 +18331,7 @@ var init_stage_spec = __esm({
     init_mechanical();
     init_fast_approval();
     init_verification();
+    init_ultra_lenses();
     SKILLS = {
       plan: "review-plan",
       explain: "review-explain",
@@ -18243,6 +18339,7 @@ var init_stage_spec = __esm({
       audit: "review-audit",
       execute: "review-execute",
       nearby: "review-nearby",
+      lenses: "review-lenses",
       report: "review-report",
       handoff: "review-handoff",
       finish: "review-finish"
@@ -18254,6 +18351,7 @@ var init_stage_spec = __esm({
       audit: ["meta.json", "intent.md", "plan.md", "tests.diff", "source.diff", "signals.md", MECHANICAL_FILE, "project.md"],
       execute: ["meta.json", "plan.md", "audit.md", "project.md"],
       nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
+      lenses: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md"],
       report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
       handoff: ["meta.json", "intent.md", "report.md", "audit.md", "execute.md", "project.md"],
       finish: ["meta.json", "report.md", "review.json", "report-prose.json", "checklist.md"]
@@ -18267,6 +18365,7 @@ var init_stage_spec = __esm({
       explain: ["additionalFiles"],
       "second-explain": ["additionalFiles"],
       nearby: ["leads"],
+      lenses: ["additionalFiles"],
       execute: ["probes"],
       handoff: ["checks"]
     };
@@ -18395,6 +18494,10 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
   const file = OUTPUT[stage];
   if (file && (!existsSync18(join20(ws, file)) || statSync6(join20(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
+  }
+  if (stage === "lenses") {
+    const problem = lensOutputProblem(readFileSync21(join20(ws, OUTPUT.lenses), "utf8"), enabledLenses(run2.level, run2.config?.stages));
+    if (problem) throw new Refused(problem);
   }
   if ((stage === "explain" || stage === "second-explain") && !hasParaphrase(readFileSync21(join20(ws, file), "utf8"))) {
     throw new Refused(`${file} has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`);
@@ -18612,6 +18715,7 @@ var init_stage = __esm({
     init_state();
     init_verification();
     init_settings();
+    init_ultra_lenses();
     ACTIONS = ["begin", "done", "fail", "skip"];
     AFTER_WORD = { begin: "begun", done: "done", fail: "failed", skip: "skipped" };
     ALL_REVIEWS_FLAGS = ["verbose", "csv", "html", "open", "out", "since", "pr", "all-repos"];
@@ -18833,7 +18937,8 @@ The report copies these as written, so they can cause it: ${copied.join("; ")}. 
   if (["verification.json", "verification-input.json"].some((file) => existsSync19(join21(ws, file)))) return void 0;
   const batch = JSON.parse(renderReport(db, repo, run2.id, { verificationInput: host }));
   if (!batch.model || !batch.candidates.length) return void 0;
-  return `${batch.candidates.length} unproven claim(s) need the independent verifier before the report is done. Follow the report skill's verification steps with this verification input, then submit again:
+  const subject = batch.scope === "all" ? "finding(s)" : "unproven claim(s)";
+  return `${batch.candidates.length} ${subject} need the independent verifier before the report is done. Follow the report skill's verification steps with this verification input, then submit again:
 ${JSON.stringify(batch)}`;
 }
 function copiedProblems(db, run2) {

@@ -10,7 +10,7 @@ export interface FindingVerification {
   reason: string
 }
 
-type Attribution = { what?: string; sourceModels?: string[] }
+type Attribution = { what?: string; sourceModels?: string[]; evidenceKind?: string }
 /**
  * The model family used to decide independence. Claude IDs come in many
  * spellings (`sonnet`, `claude-sonnet-4-5`, `claude-3-5-sonnet-20241022`,
@@ -46,14 +46,15 @@ export function knownSourceModels(models: unknown): models is string[] {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel)
 }
 
-export function verificationCandidate(run: Run, finding: Finding, details?: Attribution) {
-  const { sourceModels, what } = details ?? {}
-  if (finding.category !== 'Should fix' || !knownSourceModels(sourceModels)) return
+export function verificationCandidate(run: Run, finding: Finding, details?: Attribution, allFindings = false) {
+  const { sourceModels, what, evidenceKind } = details ?? {}
+  if ((!allFindings && finding.category !== 'Should fix') || !knownSourceModels(sourceModels)) return
+  const kind = evidenceKind ?? (finding.category === 'Blocker' ? 'proof' : 'claim')
   // The verifier judges the scenario in `what` as well as the recorded
   // finding, so a decision only holds for the exact text it was given.
   const fingerprint = createHash('sha256')
-    .update(JSON.stringify([run.id, run.base, run.head, finding, what, sourceModels])).digest('hex')
-  return { ...finding, what, sourceModels, fingerprint }
+    .update(JSON.stringify([run.id, run.base, run.head, finding, what, sourceModels, ...(allFindings ? [kind] : [])])).digest('hex')
+  return { ...finding, what, sourceModels, fingerprint, ...(allFindings ? { evidenceKind: kind } : {}) }
 }
 
 type Candidate = NonNullable<ReturnType<typeof verificationCandidate>>
@@ -82,7 +83,7 @@ export function verificationExclusions(claims: number, candidates: { sourceModel
   }
 }
 
-export function readVerification(ws: string, candidates: Candidate[]) {
+export function readVerification(ws: string, candidates: Candidate[], expectedModels?: string[]) {
   const file = join(ws, 'verification.json')
   const decisions = new Map<string, FindingVerification>()
   let stale = 0
@@ -98,6 +99,9 @@ export function readVerification(ws: string, candidates: Candidate[]) {
     throw new Error('verification.json needs a model name and a decisions array, or a null model with no decisions')
   }
   const model: string = input.model.trim()
+  if (expectedModels && !expectedModels.some((expected) => modelName(expected) === modelName(model))) {
+    throw new Error('verification.json needs the pinned stronger verifier model')
+  }
   const pending = new Map(candidates.map((finding) => [finding.findingId, finding]))
   const seen = new Set<string>()
   for (const decision of input.decisions) {

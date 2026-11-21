@@ -382,9 +382,10 @@ function renderForSubmit(db: Db, repo: number, run: Run, host: Host, session: st
   }
   const ws = join(run.root, run.workspace)
   if (['verification.json', 'verification-input.json'].some((file) => existsSync(join(ws, file)))) return undefined
-  const batch = JSON.parse(renderReport(db, repo, run.id, { verificationInput: host })) as { model: string | null; candidates: unknown[] }
+  const batch = JSON.parse(renderReport(db, repo, run.id, { verificationInput: host })) as { model: string | null; candidates: unknown[]; scope?: 'all' }
   if (!batch.model || !batch.candidates.length) return undefined
-  return `${batch.candidates.length} unproven claim(s) need the independent verifier before the report is done. Follow the report skill's verification steps with this verification input, then submit again:\n${JSON.stringify(batch)}`
+  const subject = batch.scope === 'all' ? 'finding(s)' : 'unproven claim(s)'
+  return `${batch.candidates.length} ${subject} need the independent verifier before the report is done. Follow the report skill's verification steps with this verification input, then submit again:\n${JSON.stringify(batch)}`
 }
 
 /**

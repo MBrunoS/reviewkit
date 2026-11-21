@@ -49,6 +49,8 @@ export interface Review {
   verification?: {
     checked: number
     refuted: number
+    /** Ultra optionally verifies every code finding. The default scope is claims. */
+    scope?: 'all'
     /** The selected verifier, or null when no configured model was independent. Absent when verification didn't run. */
     model?: string | null
     notRun?: string
@@ -135,6 +137,8 @@ export function reviewProblems(input: unknown): string[] {
   }
   if (currentSpec(input.specVersion) && input.verification) {
     const { model, notRun, excluded } = input.verification
+    const allFindings = input.verification.scope === 'all'
+    if (allFindings && input.level !== 'ultra') problems.push('verification scope all requires Ultra')
     const checked = findings.filter((f) => 'path' in f && f.verification)
     const refuted = checked.filter((f) => 'path' in f && f.verification?.outcome === 'disputed')
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
@@ -148,7 +152,7 @@ export function reviewProblems(input: unknown): string[] {
       problems.push('finding verifications must come from the recorded verifier model')
     }
     if (excluded) {
-      const claims = findings.filter((f): f is CodeFinding => 'path' in f && isVerificationClaim(f.category, f.evidence.kind))
+      const claims = findings.filter((f): f is CodeFinding => 'path' in f && (allFindings || isVerificationClaim(f.category, f.evidence.kind)))
       const known = claims.filter((f) => knownSourceModels(f.sourceModels)) as (CodeFinding & { sourceModels: string[] })[]
       const overlap = model === undefined ? undefined
         : model === null ? known.length : known.filter((f) => !independent(model, f)).length
@@ -180,8 +184,10 @@ export function reviewProblems(input: unknown): string[] {
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     const verification = f.verification
     if (currentSpec(input.specVersion) && verification) {
-      if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
-      if (f.evidence.kind !== 'claim') problems.push(`${f.findingId}: only claim evidence can have verification`)
+      if (input.level !== 'ultra' || input.verification?.scope !== 'all') {
+        if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
+        if (f.evidence.kind !== 'claim') problems.push(`${f.findingId}: only claim evidence can have verification`)
+      }
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`)
       else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
         problems.push(`${f.findingId}: the verifier model must differ from the source models`)
