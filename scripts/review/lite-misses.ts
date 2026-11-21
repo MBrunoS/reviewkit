@@ -34,6 +34,8 @@ export interface Escalation {
   head: string
   /** The Lite run's coverage, moved to this run's head. Lines that changed since are dropped. */
   covered: Coverage
+  /** The subset covered by Lite runs with a ready fast-approval verdict. */
+  readyCovered?: Coverage
 }
 
 const RANK: Record<string, number> = { lite: 0, standard: 1, deep: 2, ultra: 3 }
@@ -233,12 +235,11 @@ export function liteRunsToEscalate(
 }
 
 /**
- * The deeper level a Lite report's header suggested, with the header as the
- * reason, or null when it suggested none. The Lite skill's header suggests
- * rerunning with `--standard` when the signals look risky for Lite.
+ * The deeper level a Lite report suggested, with the report line as the
+ * reason, or null when it suggested none.
  */
-export function liteSuggestion(header: string | undefined | null): string | null {
-  const text = header?.trim()
+export function liteSuggestion(line: string | undefined | null): string | null {
+  const text = line?.trim()
   return text && /--(?:standard|deep|ultra)\b/.test(text) ? text : null
 }
 
@@ -260,12 +261,14 @@ export interface LiteRunInput {
   level: string
   routing?: RouteRecord | null
   liteSuggestion?: string | null
+  fastApproval?: 'ready' | 'closer-look' | null
   escalates?: {
     run: string
     sameHead: boolean
     liteSuggestion: string | null
     onCovered: ByCategory
     misses: number
+    readyMisses?: number
   } | null
 }
 
@@ -278,6 +281,8 @@ export interface LiteStats {
   overridden: { total: number } & ByLevel
   /** Finished Lite runs with routing recorded, and how many of their headers suggested a deeper level. */
   liteRuns: { total: number; suggested: number }
+  /** Fast-approval outcomes and observed misses after a ready verdict. */
+  fastApproval?: { ready: number; closerLook: number; readyEscalations: number; readyMisses: number }
   escalations: {
     /** Deeper runs that followed a Lite run. */
     total: number
@@ -298,6 +303,7 @@ export function liteStats(runs: LiteRunInput[]): LiteStats {
   const overridden = { total: 0, ...byLevel() }
   const liteRuns = { total: 0, suggested: 0 }
   const escalations: LiteStats['escalations'] = { total: 0, suggested: 0, sameHead: 0, onCovered: byCategory(), misses: 0, items: [] }
+  const fastApproval = { ready: 0, closerLook: 0, readyEscalations: 0, readyMisses: 0 }
   let recorded = 0
   for (const run of runs) {
     if (!run.routing) continue
@@ -308,6 +314,10 @@ export function liteStats(runs: LiteRunInput[]): LiteStats {
     if (run.level === 'lite') {
       liteRuns.total++
       if (run.liteSuggestion) liteRuns.suggested++
+      if (run.routing.source === 'automatic') {
+        if (run.fastApproval === 'ready') fastApproval.ready++
+        if (run.fastApproval === 'closer-look') fastApproval.closerLook++
+      }
     }
     const up = run.escalates
     if (!up) continue
@@ -316,12 +326,19 @@ export function liteStats(runs: LiteRunInput[]): LiteStats {
     if (up.sameHead) escalations.sameHead++
     for (const category of CATEGORIES) escalations.onCovered[category] += up.onCovered[category]
     escalations.misses += up.misses
+    if (up.readyMisses !== undefined) {
+      fastApproval.readyEscalations++
+      fastApproval.readyMisses += up.readyMisses
+    }
     escalations.items.push({
       repository: run.repository, lite: up.run, run: run.id, level: run.level, sameHead: up.sameHead,
       suggested: up.liteSuggestion !== null, onCovered: { ...up.onCovered }, misses: up.misses,
     })
   }
-  return { runs: { recorded, unrecorded: runs.length - recorded }, routed, overridden, liteRuns, escalations }
+  return {
+    runs: { recorded, unrecorded: runs.length - recorded }, routed, overridden, liteRuns, escalations,
+    ...(fastApproval.ready || fastApproval.closerLook || fastApproval.readyEscalations ? { fastApproval } : {}),
+  }
 }
 
 /** A deeper run's findings on lines its Lite run covered, by category, and the misses among them. */

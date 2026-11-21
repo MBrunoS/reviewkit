@@ -14,6 +14,7 @@ import { effectiveStages, loadSettings, mutationStage, verificationModels, type 
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { isStoredLevel } from './depth'
+import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
 import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type Run, type ReviewRecord, type RunExclusions } from './state'
 import { COMMENTS_FILE, NON_FINDINGS_FILE, settledProblems, type SettledNote, type SettledRef, type SettledSources } from './settled'
@@ -40,6 +41,8 @@ interface FindingProse {
 export interface Prose {
   summary?: string
   header?: string
+  /** Structured observations from the opt-in Lite pass. */
+  liteChecks?: unknown
   notes?: string
   usage?: string
   confirmedBy?: string
@@ -153,7 +156,7 @@ function readProse(ws: string): Prose {
     const text = prose[field]
     if (text === undefined) continue
     if (typeof text !== 'string' || !text.trim()) throw new Error(`report-prose.json: ${field} must be non-empty text`)
-    if (generatedHeading.test(text)) throw new Error(`report-prose.json: ${field} contains a generated report heading or verdict`)
+    if (generatedHeading.test(text) || text.split(/\r?\n/).some((line) => FAST_APPROVAL_HEADING.test(line.trim()))) throw new Error(`report-prose.json: ${field} contains a generated report heading or verdict`)
   }
   if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error('the trivial report must be one Trivial: line')
   return prose
@@ -268,8 +271,9 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const sections = [
     `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`,
+    review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined,
     review.mode === 'headless' ? HEADLESS_NOTE : undefined,
-    prose.header, ...stageNotes, exclusions, `## What this PR does\n${prose.summary?.trim() ?? ''}`,
+    review.verdict.fastApproval ? undefined : prose.header, ...stageNotes, exclusions, `## What this PR does\n${prose.summary?.trim() ?? ''}`,
   ]
   const overflow: string[] = []
   for (const [i, category] of CATEGORIES.entries()) {
@@ -422,6 +426,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const subject = existsSync(intentFile) ? subjectFromIntent(readFileSync(intentFile, 'utf8')) : undefined
     const reportFile = join(ws, 'report.md')
     if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
+      if (fastApprovalInput(run)) throw new Error('an opt-in Lite verdict requires a structured report')
       const report = readFileSync(reportFile, 'utf8')
       const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, ...citationsOf(run) })
       if (issues.length) throw new Error(issues.join('\n'))
@@ -434,6 +439,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const { heading, origin, repository } = subject
     const title = titleOf(heading)
     const prose = readProse(ws)
+    if (prose.trivial && fastApprovalInput(run)) throw new Error('an opt-in Lite verdict requires the regular Lite report')
     if (run.mode === 'headless' && values.final) {
       if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
           !stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
@@ -522,6 +528,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     })
     if (drift) exportedFindings.unshift(drift)
     const unchecked = uncheckedOf(db, run.key)
+    const fastApproval = fastApprovalForRun(run, prose, exportedFindings, unchecked.length > 0)
     const skippedStages = stagesOf(db, run.key).filter((row) => row.state === 'skipped')
     const budgetRow = budgetRowOf(db, run.key)
     const budgetTokens = tokensOf(db, run)
@@ -536,7 +543,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
         repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
         ...(origin === GITHUB_ORIGIN ? {} : { origin }),
       },
-      verdict: { ...verdictOf(exportedFindings), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
+      verdict: { ...verdictOf(exportedFindings), ...(fastApproval ? { fastApproval } : {}), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
       findings: exportedFindings,
       verification: {
         checked, refuted, ...(ran ? { model: recorded.model } : {}), ...(notRun ? { notRun } : {}),
@@ -585,7 +592,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const report = render(record)
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {
       final: values.final === true, origin, ...citations,
-      gapLinks: gapLinks(exportedFindings),
+      gapLinks: gapLinks(exportedFindings), fastApproval: fastApproval ?? null,
     })
     if (issues.length) throw new Error(issues.join('\n'))
     publish(ws, report, review)

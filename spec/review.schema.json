@@ -175,6 +175,21 @@
             "L"
           ]
         },
+        "fastApproval": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["outcome", "reasons"],
+          "properties": {
+            "outcome": { "enum": ["ready", "closer-look"] },
+            "reasons": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": ["blocker", "should-fix", "unchecked-claim", "removed-behaviour", "risky-signal", "incomplete-review", "uncovered-change"]
+              }
+            }
+          }
+        },
         "producedBy": {
           "type": "object",
           "required": [

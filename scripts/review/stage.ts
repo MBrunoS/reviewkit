@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { NEEDS_DEEP_FILES, spec } from './stage-spec'
 import { checkpoint, describeBudget } from './budget'
+import { fastApprovalInput } from './fast-approval'
 import { checkRunReview, hasStructuredReview } from './check-review'
 import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
@@ -160,6 +161,7 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
       if (stage !== 'report' && stage !== 'finish') return
       // Runs begun before structured rendering can still finish their Markdown report.
       if (!hasStructuredReview(db, current)) {
+        if (fastApprovalInput(current)) throw new Refused('an opt-in Lite verdict requires a structured report')
         recordArtifacts(db, current, ['report.md'])
         if (stage === 'finish') {
           saveReviewRecord(db, current.key, { markdown: readFileSync(join(ws, 'report.md'), 'utf8') })

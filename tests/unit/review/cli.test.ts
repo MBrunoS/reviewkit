@@ -7,7 +7,9 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import reviewSchema from '../../../spec/review.schema.json'
 import { defaultReportPath } from '../../../scripts/review/analytics'
+import { verdictOf } from '../../../scripts/review/check-review'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
+import type { FastApproval } from '../../../scripts/review/fast-approval'
 import { FINDING_STAGES, findingsOf } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { repoKey } from '../../../scripts/review/repo'
@@ -452,6 +454,53 @@ describe('saved review analytics', () => {
     // A full review of the new head is deeper than Lite and includes Lite's lines.
     step('run', 'start', '7', '--standard', '--full')
     expect(configOf('7-4').escalates).toEqual({ run: '7-1', head, covered: [{ path: 'src/task.ts', lines: [[12, 13]] }] })
+  })
+
+  it('tracks ready Lite coverage independently when a deeper run follows a mixed Lite chain', () => {
+    taskCommit(12)
+    const setPr = mockPr()
+    const readyHead = taskCommit(14)
+    setPr(readyHead, 'Save the task.')
+    const saveLiteReport = (id: string, fastApproval: FastApproval, finishedAt: string) => {
+      const { db, repoId } = openState()
+      try {
+        const { key, base, head } = getRun(db, repoId, id)!
+        saveReviewRecord(db, key, {
+          review: {
+            specVersion: '0.6', reviewId: id, phase: 'final', mode: 'interactive', level: 'lite',
+            subject: { repository: 'example/tasks', kind: 'pullRequest', pullRequest: 7, base, head },
+            verdict: { ...verdictOf([]), producedBy: { tool: 'reviewkit', version: '0.2.0' }, fastApproval },
+            findings: [], provenance: {},
+          },
+          title: 'Save task', prose: {}, stageNotes: [], scopeUnknown: false,
+        })
+        db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?").run(finishedAt, key)
+      } finally { db.close() }
+    }
+
+    expect(invoke(['settings', 'set', '--json'], '{"liteFastApproval":true}').status).toBe(0)
+    step('run', 'start', '7')
+    saveLiteReport('7-1', { outcome: 'ready', reasons: [] }, '2026-11-20T10:00:00.000Z')
+
+    writeFileSync(join(repo, 'src', 'other.ts'), 'export const other = 1\n')
+    git('add', 'src')
+    const closerLookHead = commit('Add another file')
+    setPr(closerLookHead, 'Save the task.')
+    step('run', 'start', '7')
+    saveLiteReport('7-2', { outcome: 'closer-look', reasons: ['unchecked-claim'] }, '2026-11-20T11:00:00.000Z')
+
+    step('run', 'start', '7', '--standard', '--full')
+    const { db, repoId } = openState()
+    try {
+      expect(getRun(db, repoId, '7-3')?.config?.escalates).toEqual({
+        run: '7-2', head: closerLookHead,
+        covered: [
+          { path: 'src/other.ts', lines: [[1, 1]] },
+          { path: 'src/task.ts', lines: [[12, 13]] },
+        ],
+        readyCovered: [{ path: 'src/task.ts', lines: [[12, 13]] }],
+      })
+    } finally { db.close() }
   })
 
   it('stores the start-time estimate and shows it against actual usage in usage and compare', () => {
@@ -3834,12 +3883,66 @@ describe('a Lite review, through the bundle', () => {
     const report = artifact('7-1', 'report.md')
     expect(report).toContain('Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.')
     expect(report).not.toContain('Skipped:')
+    expect(review.verdict).not.toHaveProperty('fastApproval')
     expect(json(run('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report' })
 
     step('stage', 'begin', '7-1', 'finish')
     step('report', '7-1', '--final')
     step('stage', 'done', '7-1', 'finish')
     expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0].state).toBe('finished')
+  })
+
+  it('renders fast approval from pinned source and test lines only for an opted-in automatic Lite PR', () => {
+    mkdirSync(join(repo, 'src'))
+    const source = join(repo, 'src', 'task.ts')
+    const baseSource = 'export const taskKind = "task"\n'
+    writeFileSync(source, baseSource)
+    git('add', 'src')
+    commit('Add a task title')
+    const setPr = mockPr()
+    writeFileSync(source, baseSource + 'export function title() {\n  return "Saved task"\n}\n')
+    writeFileSync(join(repo, 'src', 'task.test.ts'), [
+      'import { expect, it } from "vitest"',
+      'import { title } from "./task"',
+      'it("names a saved task", () => expect(title()).toBe("Saved task"))',
+      '',
+    ].join('\n'))
+    git('add', 'src')
+    const head = commit('Name a saved task')
+    setPr(head, 'Display the title Saved task.')
+
+    expect(invoke(['settings', 'set', '--json'], '{"liteFastApproval":true}').status).toBe(0)
+    step('run', 'start', '7', '--host', 'claude')
+    const claim = json(run('work', '7-1', '--host', 'claude'))
+    expect(claim.spec.skillPath).toBe(join(clone, 'skills', 'review-lite', 'SKILL.md'))
+    expect(claim.spec.liteFastApproval).toBe(true)
+    const prose = {
+      summary: summary(sourceLink(head, 2), 2),
+      liteChecks: {
+        claims: 'checked', risk: 'clear', removedBehaviour: 'clear',
+        testCoverage: [{ path: 'src/task.ts', startLine: 2, endLine: 4, testPath: 'src/task.test.ts', testLine: 3 }],
+      },
+    }
+    write('7-1', 'report-prose.json', JSON.stringify(prose))
+    step('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim')
+    expect(JSON.parse(artifact('7-1', 'review.json')).verdict.fastApproval).toEqual({ outcome: 'ready', reasons: [] })
+    const report = artifact('7-1', 'report.md')
+    expect(report).toContain('**Looks ready for a quick approval**')
+    write('7-1', 'report.md', report.replace('Looks ready for a quick approval', 'Needs a closer look'))
+    expect(run('check', 'report', '7-1').status).not.toBe(0)
+    write('7-1', 'report.md', report)
+    step('check', 'report', '7-1')
+    step('stage', 'begin', '7-1', 'finish')
+    step('report', '7-1', '--final')
+    step('stage', 'done', '7-1', 'finish')
+
+    step('run', 'start', '7', '--lite', '--host', 'claude')
+    const override = json(run('work', '7-2', '--host', 'claude'))
+    expect(override.spec).not.toHaveProperty('liteFastApproval')
+    write('7-2', 'report-prose.json', JSON.stringify({ summary: prose.summary }))
+    step('submit', '7-2', 'report', '--attempt', override.attempt, '--no-claim')
+    expect(JSON.parse(artifact('7-2', 'review.json')).verdict).not.toHaveProperty('fastApproval')
+    expect(artifact('7-2', 'report.md')).not.toMatch(/Looks ready for a quick approval|Needs a closer look/)
   })
 
   it('reviews only the new commits by default, says what to do when there are none, and reviews it all with --full', () => {
