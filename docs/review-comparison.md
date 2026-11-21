@@ -65,10 +65,11 @@ reviewkit status --open         # the "Lite: routed share and misses" view
 | Measure | Meaning |
 | --- | --- |
 | Routed, overridden | Reviews (not PRs: each full or incremental review counts) by level whose level came from automatic routing, and from a level flag (`--lite`, `--standard` and so on), counted apart. An uncommitted review without `--intent`, which must run at Lite, counts as overridden. Each run records what routing would have picked either way |
-| Lite reviews suggesting deeper | Lite reports whose header suggested a deeper level (`--standard`), read from the stored report |
+| Lite reviews suggesting deeper | Lite reports that suggested a deeper level (`--standard`), read from the stored report |
 | Escalated | Lite reviews that a full review at a deeper level of the same PR or target followed. See below |
 | Findings on lines Lite covered | That deeper review's findings on head lines the Lite review's diffs showed, by category |
 | Lite misses | Blockers and Should fixes among them |
+| Fast approval | Counts of recorded fast-approval verdicts and the observed misses on lines covered by ready Lite runs |
 
 **What counts as an escalation.** A run started at Standard, Deep or Ultra, reviewing the whole change (not incremental), when the target's newest finished run is a Lite run: on that run's head, or, when a level flag asked for the deeper review, on a head that only adds commits to it. Routing that picks a deeper level on its own because the change grew is not an escalation. A run on a new head reviews only the new commits by default, so it escalates nothing; with `--full` and a level flag, it does. A Lite run counts once, for the first deeper review after it. A rebased head, where Lite's head is no longer an ancestor, is not an escalation. When the newest Lite run was incremental, the Lite runs just before it count as covered too, so the lines an earlier full Lite review saw are not lost.
 

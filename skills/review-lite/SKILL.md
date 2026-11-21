@@ -58,7 +58,20 @@ Write `<ws>/report-prose.json`, one JSON object (you don't need ReviewKit's docs
 - `summary`: at most five product-level bullets for "What this PR does", then a `## How it's built` table (Change | Where | Why) linking each logical change to its lines at the pinned head, then a `## Focus` section of one or two sentences on where the risk is.
 - `details`, keyed by each returned `findingId`: `title`, and `what`, `reason` and `fix` (required) for every Blocker and Should fix; `evidenceKind` `proof` only for a proven Blocker; `sourceStages: ["report"]`; `sourceModels` with this session's model when you know it.
 - `settled` (optional): points not raised again, each `{"what": "…", "thread": "<link>"}` or `{"what": "…", "nonFinding": "<heading>"}`; and on a finding raised again over one, `details[ID].overrides` with the same `thread` or `nonFinding`. settled.md has the details.
-- `header` (optional): only when the signals look risky for a Lite review, for example removed behaviour, an auth, permission or schema change the routing didn't catch, or a claim you could not check. Say why in one line and suggest rerunning with `--standard`.
+- `header` (optional, only without `liteFastApproval: true`): only when the signals look risky for a Lite review, for example removed behaviour, an auth, permission or schema change the routing didn't catch, or a claim you could not check. Say why in one line and suggest rerunning with `--standard`.
+
+When the stage spec says `liteFastApproval: true`, record these observations in `liteChecks` instead of writing a verdict or escalation line:
+
+```json
+{"claims":"checked","risk":"clear","removedBehaviour":"clear","testCoverage":[{"path":"src/task.ts","startLine":12,"endLine":14,"testPath":"src/task.test.ts","testLine":26}]}
+```
+
+- `claims` is `checked` only after comparing every PR and linked issue claim with the diff or cited code, including confirming when there are no claims to check. Use `unchecked` if any claim is unsupported or uncertain.
+- `risk` is `found` if any risky signal shows up, including one routing missed. Otherwise use `clear`.
+- `removedBehaviour` is `found` if the change drops or narrows any behaviour seen at the base, even in a rewritten line. Otherwise use `clear`.
+- For each changed source range the PR's changed tests exercise, cite the changed test line that asserts that behaviour. Use repository-relative paths and pinned head line numbers. Split ranges at unchanged lines. Leave a range out when you can't trace it to an assertion in the PR's test diff. Record an empty array when you find no coverage. Don't run the tests.
+
+The CLI combines these checks with the pinned diff signals and recorded findings, validates the cited ranges, and writes the verdict line.
 
 Leave out `notes`, `usage` and `trivial` unless they apply. The render refuses: a `## What this PR does` or finding-section heading inside the prose (the renderer adds them); a Where cell holding anything but `[path:line](https://github.com/<owner>/<repo>/blob/<40-character commit>/path#Lline)` links, with the label's path and lines matching the URL (put words like "removed" in the Change cell; when GitHub doesn't have the head, as for uncommitted work or an unpushed commit, `` `path:line` `` in backticks instead); `<word>` text outside backticks; workspace file names such as source.diff; and a Blocker or Should fix without `what`, `reason` and `fix`.
 

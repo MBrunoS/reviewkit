@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Review } from '../../../scripts/review/check-review'
+import type { FastApproval } from '../../../scripts/review/fast-approval'
 import { addFinding, type Finding, type FindingInput, type FindingStage } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
@@ -493,6 +494,55 @@ describe('stats export', () => {
     // Documents from before the lite block still validate.
     const { lite: _lite, ...older } = doc
     expect(statsProblems({ ...older, runs: older.runs.map(({ routing: _r, liteSuggestion: _s, escalates: _e, ...run }) => run) })).toEqual([])
+  })
+
+  it('exports fast-approval outcomes and only counts misses on ready Lite coverage', () => {
+    const routing = { source: 'automatic', automatic: 'lite', reason: '1 separate diff location' } as const
+    const fastApproval = { sourceLines: [], testLines: [], removedBehaviour: false, riskySignal: false, incomplete: false }
+    const readyCovered = [{ path: 'src/task.ts', lines: [[3, 3] as [number, number]] }]
+    const covered = [{ path: 'src/task.ts', lines: [[3, 4] as [number, number]] }]
+    const older = '2026-11-20T10:00:00.000Z'
+    const lite = (outcome: FastApproval, started: Partial<StartRun> = {}) => {
+      const run = start({ level: 'lite', config: { ...config, fastApproval, routing }, ...started })
+      saveReviewRecord(db, run.key, {
+        review: { verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' }, fastApproval: outcome }, findings: [] } as unknown as Review,
+        title: 'Save task', prose: {}, stageNotes: [], scopeUnknown: false,
+      })
+      return run
+    }
+    const ready = lite({ outcome: 'ready', reasons: [] })
+    finish(ready, { finishedAt: older })
+    const closerLook = lite({ outcome: 'closer-look', reasons: ['unchecked-claim'] }, { head: 'h2' })
+    finish(closerLook, { finishedAt: older })
+    const override = lite({ outcome: 'ready', reasons: [] }, {
+      pr: 43, config: { ...config, fastApproval, routing: { ...routing, source: 'override' } },
+    })
+    finish(override, { finishedAt: older })
+
+    const deeper = start({
+      head: 'h2', level: 'standard',
+      config: {
+        ...config, routing: { ...routing, source: 'override' },
+        escalates: { run: closerLook.id, head: 'h2', covered, readyCovered },
+      },
+    })
+    addFinding(db, repo, deeper.id, input({ startLine: 3, endLine: 3 }))
+    addFinding(db, repo, deeper.id, input({ category: 'Blocker', rule: 'other', startLine: 4, endLine: 4 }))
+    finish(deeper)
+
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    expect(doc.runs.find(({ id }) => id === closerLook.id)?.liteSuggestion).toContain('`--standard`')
+    expect(doc.runs.find(({ id }) => id === override.id)?.fastApproval).toBeNull()
+    expect(doc.runs.find(({ id }) => id === deeper.id)?.escalates).toMatchObject({ misses: 2, readyMisses: 1 })
+    expect(doc.lite?.fastApproval).toEqual({ ready: 1, closerLook: 1, readyEscalations: 1, readyMisses: 1 })
+    expect(statsSummary(doc).join('\n')).toContain('Lite misses after a ready verdict: 1 across 1 deeper review.')
+    expect(table(statsCsv(doc, 'runs')).map(({ fast_approval, fast_approval_ready_misses }) =>
+      [fast_approval, fast_approval_ready_misses])).toEqual([['ready', ''], ['closer-look', ''], ['', ''], ['', '1']])
+
+    const recent = statsExport(db, { repo, since: '2026-11-20T11:00:00.000Z' })
+    expect(recent.runs).toHaveLength(1)
+    expect(recent.lite?.fastApproval).toEqual({ ready: 0, closerLook: 0, readyEscalations: 1, readyMisses: 1 })
   })
 
   it('leaves out runs that have not finished', () => {

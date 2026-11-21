@@ -18,6 +18,7 @@ Independent verification: 2 checked, 1 refuted
 ```
 
 - **The verdict line** answers "can this merge?" at a glance. With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
+- **Looks ready for a quick approval** or **Needs a closer look** can appear immediately after the verdict on automatically routed Lite PR reviews. Enable the experiment with `"liteFastApproval": true` in your [user settings](configuration.md). The setting defaults to off and is captured at run start. Ready requires checked claims, no Blocker or Should fix, no removed behaviour or risk signal, and changed source lines linked to changed test assertions. Lite inspects the tests without running them. When a check fails or evidence is incomplete, the line gives the first reason and suggests `--standard` when deeper review can help. The line replaces Lite's optional escalation header while enabled. It remains advisory.
 - **Intent** is how clear the PR's description and linked issue were. A vague intent gives a vague plan, and the report says so.
 - **Plan, Tests, Executed and Not run here** count what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
 - **Removed behaviour** counts removed behaviour that nothing fully replaces. Each one is also a finding.
@@ -72,6 +73,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | --- | --- |
 | `summary` | Markdown bullets for What this PR does, followed by the How it's built table and the Focus section |
 | `header` | Optional intent, plan, tests and execution summary, plus the pending hand-off line when applicable |
+| `liteChecks` | On an enabled automatic Lite PR run, the stage records claims, risk and removed-behaviour checks and links changed source ranges to changed test lines. The CLI uses this evidence and the pinned diff signals to set `verdict.fastApproval` in `review.json` and render the verdict line. |
 | `notes` | Optional Markdown sections for Verified, Checked by hand, Check manually and On device |
 | `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), `sourceModels` for the models that raised the claim, `raisedAs: "Blocker"` on a Should fix demoted for want of proof (a Standard review verifies only these), `overrides` (`{"thread": "<link>"}` or `{"nonFinding": "<heading>"}`) on a finding raised again with new evidence over a settled point, `sourceStages` for the stages whose output raised the finding (`plan`, `audit`, `explain`, `nearby`, `execute` or `report`; a test gap is `plan` and `audit`), and `removedBehaviour`: the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap (Fewer situations or Dropped, not explained) the finding covers |
 | `settled` | Optional list of points not raised again, each `{"what": "…", "thread": "<link>"}` or `{"what": "…", "nonFinding": "<heading>"}`: the renderer lists them under Also noted. A thread must be one `comments.md` lists, and a heading one `non-findings.md` has |
@@ -87,6 +89,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 ## How the report is checked
 
 The renderer applies the same checks as `reviewkit check report <run>`. Fix the prose or findings and rerender if a check fails. The check fails when:
+- the Lite fast-approval line disagrees with the stored signals, findings or checks;
 - the verdict line, "What this PR does" or "How it's built" is missing, or template placeholders are left;
 - a code location isn't a GitHub link pinned to a commit, with the matching `path:line` as its label;
 - a Blocker or Should fix is missing one of its four fields;
