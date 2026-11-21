@@ -1118,11 +1118,30 @@ describe('a run, through the CLI', () => {
     const { db } = openState()
     db.prepare("UPDATE runs SET state = 'interrupted' WHERE key = ?").run(r.key)
     db.close()
-    for (const action of ['file', 'dismiss']) {
-      const result = run('finding', action, r.id, findingId)
+    for (const action of [['file'], ['dismiss', '--kind', 'not-worth-it']]) {
+      const result = run('finding', action[0], r.id, findingId, ...action.slice(1))
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('is interrupted')
     }
+  })
+
+  it('refuses a dismissal without a valid --kind, and a contradicted one that cites no path:line', () => {
+    const r = seed()
+    const { findingId } = JSON.parse(addFinding(r.id).stdout)
+    const missing = run('finding', 'dismiss', r.id, findingId, '--reason', 'Intended.')
+    expect(missing.status).toBe(2)
+    expect(missing.stderr).toContain('finding dismiss needs --kind: one of contradicted, decided, not-worth-it')
+    const invalid = run('finding', 'dismiss', r.id, findingId, '--kind', 'wrong')
+    expect(invalid.status).toBe(2)
+    expect(invalid.stderr).toContain('unknown --kind wrong: use one of contradicted, decided, not-worth-it')
+    const uncited = run('finding', 'dismiss', r.id, findingId, '--kind', 'contradicted', '--reason', 'The caller checks it.')
+    expect(uncited.status).toBe(2)
+    expect(uncited.stderr).toContain('--kind contradicted needs a --reason that cites the code that handles it as path:line')
+    expect(run('finding', 'dismiss', r.id, findingId, '--kind', 'decided').stderr).toContain('--kind decided needs a --reason')
+    const filed = run('finding', 'file', r.id, findingId, '--kind', 'decided')
+    expect(filed.status).toBe(2)
+    expect(filed.stderr).toContain('--kind is only for finding dismiss')
+    expect(run('finding', 'remove', r.id, findingId, '--kind', 'decided').status).toBe(2)
   })
 
   it('refuses to claim an unowned run through wait while its stage is running', () => {
@@ -1398,18 +1417,28 @@ require('node:module').syncBuiltinESMExports()
     const status = run('finding', 'status', first.id, '--json')
     expect(status.status, status.stderr).toBe(0)
     expect(JSON.parse(status.stdout)).toMatchObject({ tracked: true, findings: [{ findingId: saved.findingId, status: 'new', decision: null }] })
-    step('finding', 'dismiss', first.id, saved.findingId, '--reason', 'Covered by the queue.')
+    const uncited = run('finding', 'dismiss', first.id, saved.findingId, '--kind', 'contradicted', '--reason', 'Covered by the queue.')
+    expect(uncited.status).toBe(2)
+    step('finding', 'dismiss', first.id, saved.findingId, '--kind', 'contradicted', '--reason', 'Covered by the queue in src/queue.ts:12.')
+    expect(run('finding', 'status', first.id).stdout).toContain(`${saved.findingId}  new, dismissed (contradicted)`)
     const stats = run('status', '--verbose')
     expect(stats.status, stats.stderr).toBe(0)
     expect(stats.stdout).toContain(`${finding.rule}\t1\t0\t1\t0\t0`)
     const exported = JSON.parse(run('status', '--json').stdout)
     expect(statsProblems(exported)).toEqual([])
-    expect(exported.findingOutcomes.byRule).toContainEqual({ rule: finding.rule, findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 })
-    expect(exported.runs).toMatchObject([{ id: first.id, findings: { total: 1, items: [{ findingId: saved.findingId, decision: 'dismissed', reason: 'Covered by the queue.' }] } }])
+    expect(stats.stdout).toContain(`${finding.rule}\t1\t0\t1\t0\t0\t1\t0\t0\t0`)
+    expect(exported.findingOutcomes.byRule).toContainEqual({
+      rule: finding.rule, findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0,
+      dismissedByKind: { contradicted: 1, decided: 0, 'not-worth-it': 0, unknown: 0 },
+    })
+    expect(exported.runs).toMatchObject([{ id: first.id, findings: { total: 1, items: [{
+      findingId: saved.findingId, decision: 'dismissed', reason: 'Covered by the queue in src/queue.ts:12.', dismissalKind: 'contradicted',
+    }] } }])
     const findingsCsv = run('status', '--csv', 'findings')
     expect(findingsCsv.status, findingsCsv.stderr).toBe(0)
     expect(findingsCsv.stdout.split('\n')[0]).toBe(CSV_COLUMNS.findings.join(','))
-    expect(findingsCsv.stdout).toContain(`${saved.findingId},Should fix,M,${finding.rule},src/task.ts,12,12,return save(task),,,new,dismissed,Covered by the queue.`)
+    expect(findingsCsv.stdout).toContain(`${saved.findingId},Should fix,M,${finding.rule},src/task.ts,12,12,return save(task),,,new,dismissed,Covered by the queue in src/queue.ts:12.,`)
+    expect(findingsCsv.stdout.split('\n')[1]).toMatch(/,contradicted$/)
     expect(run('status', '--csv', 'runs').stdout.split('\n').filter(Boolean)).toHaveLength(2)
     expect(run('status', '--csv', 'stages').stdout.split('\n')[0]).toBe(CSV_COLUMNS.stages.join(','))
     expect(run('status', '--csv', 'nope').status).toBe(2)

@@ -1,9 +1,9 @@
-import { dropOwnershipColumns } from '../../fixtures/state-schema'
+import { dropDismissalKinds, dropOwnershipColumns } from '../../fixtures/state-schema'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
-import { baselineFindings, findingStats, recordDecision, recordLifecycle, runStatus, withdrawnFindings } from '../../../scripts/review/lifecycle'
+import { baselineFindings, citesLocation, findingStats, recordDecision, recordLifecycle, runStatus, withdrawnFindings } from '../../../scripts/review/lifecycle'
 import { ensureRepo, getRun, openDb, Refused, stageStep, startRun, type Db, type Run, type StartRun } from '../../../scripts/review/state'
 
 let dir: string
@@ -46,6 +46,10 @@ function reportDone(run: Run) {
 const finish = (run: Run, track = true) =>
   stageStep(db, run.key, 'done', 'finish', undefined, { beforeDone: (current) => track && recordLifecycle(db, current) })
 
+/** Dismissal counts by kind, zero unless given. */
+const kinds = (over: Partial<Record<'contradicted' | 'decided' | 'not-worth-it' | 'unknown', number>> = {}) =>
+  ({ contradicted: 0, decided: 0, 'not-worth-it': 0, unknown: 0, ...over })
+
 const input = (over: Partial<FindingInput> = {}): FindingInput => ({
   category: 'Should fix', risk: 'M', path: 'src/task.ts', startLine: 3, endLine: 4, quote: 'task.save()',
   rule: 'retry', evidence: 'Verify that retries do not create extra tasks.', ...over,
@@ -62,13 +66,13 @@ describe('finding lifecycle', () => {
     expect(() => recordDecision(db, first, ['nope'], 'filed')).toThrow(Refused)
     recordDecision(db, first, [filed.findingId], 'filed', 'https://example.com/issues/1')
     recordDecision(db, first, [dismissed.findingId], 'filed')
-    recordDecision(db, first, [dismissed.findingId], 'dismissed', 'Intentional short name.')
+    recordDecision(db, first, [dismissed.findingId], 'dismissed', 'Intentional short name.', 'not-worth-it')
     finish(first)
     expect(runStatus(db, getRun(db, repo, first.id)!)).toMatchObject({
       tracked: true,
       findings: [
         { findingId: filed.findingId, status: 'new', decision: 'filed', reason: 'https://example.com/issues/1' },
-        { findingId: dismissed.findingId, status: 'new', decision: 'dismissed', reason: 'Intentional short name.' },
+        { findingId: dismissed.findingId, status: 'new', decision: 'dismissed', reason: 'Intentional short name.', dismissalKind: 'not-worth-it' },
         { findingId: fixed.findingId, status: 'new', decision: null },
       ],
       resolved: [],
@@ -80,7 +84,7 @@ describe('finding lifecycle', () => {
         expect.objectContaining({ findingId: filed.findingId, status: 'filed', run: first.id, quote: 'task.save()' }),
         expect.objectContaining({ findingId: fixed.findingId, status: 'new' }),
       ],
-      dismissed: [expect.objectContaining({ findingId: dismissed.findingId, status: 'dismissed', reason: 'Intentional short name.' })],
+      dismissed: [expect.objectContaining({ findingId: dismissed.findingId, status: 'dismissed', reason: 'Intentional short name.', dismissalKind: 'not-worth-it' })],
     })
     const moved = addFinding(db, repo, second.id, input({ startLine: 30, endLine: 31 }))
     expect(moved.findingId).toBe(filed.findingId)
@@ -101,12 +105,12 @@ describe('finding lifecycle', () => {
       schema: 1,
       runs: { tracked: 2, untracked: 0 },
       byRule: [
-        { rule: 'logging', findings: 1, filed: 0, dismissed: 0, resolved: 0, unknown: 0 },
-        { rule: 'naming', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 },
-        { rule: 'retry', findings: 1, filed: 1, dismissed: 0, resolved: 0, unknown: 0 },
-        { rule: 'tests', findings: 1, filed: 0, dismissed: 0, resolved: 1, unknown: 0 },
+        { rule: 'logging', findings: 1, filed: 0, dismissed: 0, resolved: 0, unknown: 0, dismissedByKind: kinds() },
+        { rule: 'naming', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0, dismissedByKind: kinds({ 'not-worth-it': 1 }) },
+        { rule: 'retry', findings: 1, filed: 1, dismissed: 0, resolved: 0, unknown: 0, dismissedByKind: kinds() },
+        { rule: 'tests', findings: 1, filed: 0, dismissed: 0, resolved: 1, unknown: 0, dismissedByKind: kinds() },
       ],
-      byModel: [{ model: 'unknown', findings: 4, filed: 1, dismissed: 1, resolved: 1, unknown: 0 }],
+      byModel: [{ model: 'unknown', findings: 4, filed: 1, dismissed: 1, resolved: 1, unknown: 0, dismissedByKind: kinds({ 'not-worth-it': 1 }) }],
     })
   })
 
@@ -129,13 +133,13 @@ describe('finding lifecycle', () => {
     const kept = addFinding(db, repo, first.id, input())
     const noise = addFinding(db, repo, first.id, input({ rule: 'noise', quote: 'let x' }))
     reportDone(first)
-    recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended.')
+    recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended.', 'decided')
     db.prepare('DELETE FROM findings WHERE run = ? AND finding_id = ?').run(first.key, noise.findingId)
     finish(first)
     const done = getRun(db, repo, first.id)!
     expect(runStatus(db, done).findings.map(({ findingId }) => findingId)).toEqual([kept.findingId])
     expect(withdrawnFindings(db, done)).toEqual([expect.objectContaining({
-      findingId: noise.findingId, track: noise.findingId, rule: 'noise', status: 'new', decision: 'dismissed', reason: 'Intended.',
+      findingId: noise.findingId, track: noise.findingId, rule: 'noise', status: 'new', decision: 'dismissed', reason: 'Intended.', dismissalKind: 'decided',
     })])
   })
 
@@ -144,8 +148,85 @@ describe('finding lifecycle', () => {
     const saved = addFinding(db, repo, first.id, input())
     reportDone(first)
     finish(first)
-    recordDecision(db, getRun(db, repo, first.id)!, [saved.findingId], 'dismissed')
-    expect(findingStats(db, repo).byRule).toEqual([{ rule: 'retry', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 }])
+    recordDecision(db, getRun(db, repo, first.id)!, [saved.findingId], 'dismissed', undefined, 'not-worth-it')
+    expect(findingStats(db, repo).byRule).toEqual([{ rule: 'retry', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0, dismissedByKind: kinds({ 'not-worth-it': 1 }) }])
+  })
+})
+
+describe('typed dismissals', () => {
+  it('needs a kind, and a path:line in a contradicted reason', () => {
+    const run = start()
+    const saved = addFinding(db, repo, run.id, input())
+    reportDone(run)
+    expect(() => recordDecision(db, run, [saved.findingId], 'dismissed', 'Intended.')).toThrow('finding dismiss needs --kind: one of contradicted, decided, not-worth-it')
+    expect(() => recordDecision(db, run, [saved.findingId], 'dismissed', 'Intended.', 'wontfix')).toThrow('unknown --kind wontfix: use one of contradicted, decided, not-worth-it')
+    expect(() => recordDecision(db, run, [saved.findingId], 'dismissed', 'The caller retries once.', 'contradicted')).toThrow(/cites the code that handles it as path:line/)
+    expect(() => recordDecision(db, run, [saved.findingId], 'dismissed', undefined, 'decided')).toThrow(/where it was decided/)
+    expect(() => recordDecision(db, run, [saved.findingId], 'filed', undefined, 'decided')).toThrow('--kind is only for finding dismiss')
+    expect(db.prepare("SELECT COUNT(*) AS n FROM finding_status WHERE kind = 'decision'").get()).toEqual({ n: 0 })
+    recordDecision(db, run, [saved.findingId], 'dismissed', 'Retried once in src/a.ts:12.', 'contradicted')
+    expect(runStatus(db, run).findings).toMatchObject([{ decision: 'dismissed', dismissalKind: 'contradicted', reason: 'Retried once in src/a.ts:12.' }])
+  })
+
+  it.each([
+    ['src/a.ts:12', true], ['see `lib/x.py:3-9`', true], ['(a.ts:1)', true], ['./Makefile:4', true],
+    ['Makefile:4', false], ['at 10:30', false], ['https://example.com:8080/a', false], ['src/a.ts', false], ['src/a.ts:0', false],
+  ])('reads %j as citing a location: %s', (reason, cited) => {
+    expect(citesLocation(reason)).toBe(cited)
+  })
+
+  it('counts dismissals by kind per rule and model, by the latest decision', () => {
+    const run = start()
+    const a = addFinding(db, repo, run.id, input())
+    const b = addFinding(db, repo, run.id, input({ quote: 'task.load()' }))
+    const c = addFinding(db, repo, run.id, input({ rule: 'naming', quote: 'let x' }))
+    reportDone(run)
+    recordDecision(db, run, [a.findingId], 'dismissed', 'Handled in src/retry.ts:40.', 'contradicted')
+    recordDecision(db, run, [b.findingId], 'dismissed', undefined, 'not-worth-it')
+    recordDecision(db, run, [c.findingId], 'dismissed', 'Retried in src/a.ts:1', 'contradicted')
+    // A newer decision replaces the earlier one, kind included.
+    recordDecision(db, run, [c.findingId], 'dismissed', 'https://example.com/adr/7', 'decided')
+    finish(run)
+    const stats = findingStats(db, repo)
+    expect(stats.byRule).toEqual([
+      { rule: 'naming', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0, dismissedByKind: kinds({ decided: 1 }) },
+      { rule: 'retry', findings: 2, filed: 0, dismissed: 2, resolved: 0, unknown: 0, dismissedByKind: kinds({ contradicted: 1, 'not-worth-it': 1 }) },
+    ])
+    expect(stats.byModel).toEqual([
+      { model: 'unknown', findings: 3, filed: 0, dismissed: 3, resolved: 0, unknown: 0, dismissedByKind: kinds({ contradicted: 1, decided: 1, 'not-worth-it': 1 }) },
+    ])
+    const next = start({ head: 'h2', base: 'h1', incremental: true, previous: run.id })
+    expect(baselineFindings(db, next).dismissed.map(({ findingId, dismissalKind, reason }) => [findingId, dismissalKind, reason])).toEqual([
+      [a.findingId, 'contradicted', 'Handled in src/retry.ts:40.'],
+      [b.findingId, 'not-worth-it', undefined],
+      [c.findingId, 'decided', 'https://example.com/adr/7'],
+    ])
+    // A later filing clears the kind.
+    recordDecision(db, getRun(db, repo, run.id)!, [b.findingId], 'filed', 'https://example.com/issues/3')
+    expect(findingStats(db, repo).byRule[1]).toMatchObject({ filed: 1, dismissed: 1, dismissedByKind: kinds({ contradicted: 1 }) })
+  })
+
+  it('reads a dismissal recorded before kinds as unknown, after the upgrade', () => {
+    const first = start()
+    const saved = addFinding(db, repo, first.id, input())
+    reportDone(first)
+    recordDecision(db, first, [saved.findingId], 'dismissed', 'Intended.', 'decided')
+    finish(first)
+    // Schema 21 had no dismissal_kind column.
+    dropDismissalKinds(db)
+    db.exec('PRAGMA user_version = 21;')
+    db.close()
+    db = openDb(path)
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 22 })
+    expect(db.prepare('SELECT dismissal_kind FROM finding_status WHERE kind = ?').get('decision')).toEqual({ dismissal_kind: null })
+    const old = getRun(db, repo, first.id)!
+    expect(runStatus(db, old).findings).toMatchObject([{ decision: 'dismissed', reason: 'Intended.', dismissalKind: 'unknown' }])
+    expect(findingStats(db, repo).byRule).toEqual([
+      { rule: 'retry', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0, dismissedByKind: kinds({ unknown: 1 }) },
+    ])
+    const next = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
+    expect(baselineFindings(db, next).dismissed).toEqual([expect.objectContaining({ findingId: saved.findingId, status: 'dismissed', dismissalKind: 'unknown' })])
+    expect(() => db.prepare("UPDATE finding_status SET dismissal_kind = 'bogus'").run()).toThrow(/CHECK/)
   })
 })
 

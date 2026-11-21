@@ -144,10 +144,10 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     load: async () => ({ main: (await import('./stage')).status }),
   },
   finding: {
-    usage: 'finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id> | finding file|dismiss <run> <finding-id>… [--reason <text>] | finding status <run> [--json]',
-    summary: 'record, revise or remove a finding; record it filed or dismissed; show its status',
+    usage: 'finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id> | finding file <run> <finding-id>… [--reason <text>] | finding dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>] | finding status <run> [--json]',
+    summary: 'record, revise or remove a finding; record it filed or dismissed, and why; show its status',
     audience: 'agent',
-    options: { json: flag, reason: value },
+    options: { json: flag, reason: value, kind: value },
     load: () => import('./findings'),
   },
   evidence: {

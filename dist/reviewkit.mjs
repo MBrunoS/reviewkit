@@ -8558,8 +8558,12 @@ var init_json = __esm({
 var lifecycle_exports = {};
 __export(lifecycle_exports, {
   DECISIONS: () => DECISIONS,
+  DISMISSAL_KINDS: () => DISMISSAL_KINDS,
   LIFECYCLE: () => LIFECYCLE,
+  READ_DISMISSAL_KINDS: () => READ_DISMISSAL_KINDS,
   baselineFindings: () => baselineFindings,
+  citesLocation: () => citesLocation,
+  dismissalProblem: () => dismissalProblem,
   findingStats: () => findingStats,
   ledger: () => ledger,
   recordDecision: () => recordDecision,
@@ -8569,6 +8573,22 @@ __export(lifecycle_exports, {
   runTracks: () => runTracks,
   withdrawnFindings: () => withdrawnFindings
 });
+function citesLocation(reason) {
+  for (const [, path, line] of reason.matchAll(CITATION)) {
+    if (/[./]/.test(path) && /[a-z]/i.test(path) && !path.includes("//") && Number(line) > 0) return true;
+  }
+  return false;
+}
+function dismissalProblem(kind, reason) {
+  const kinds = DISMISSAL_KINDS.join(", ");
+  if (kind === void 0) return `finding dismiss needs --kind: one of ${kinds}`;
+  if (!DISMISSAL_KINDS.includes(kind)) return `unknown --kind ${kind}: use one of ${kinds}`;
+  if (kind === "contradicted" && !(reason && citesLocation(reason))) {
+    return "--kind contradicted needs a --reason that cites the code that handles it as path:line, such as src/a.ts:12";
+  }
+  if (kind === "decided" && !reason) return "--kind decided needs a --reason saying where it was decided: a link or a short note";
+  return void 0;
+}
 function snapshot(finding) {
   const evidence = typeof finding.evidence === "string" ? finding.evidence : finding.evidence.text;
   const models = "sourceModels" in finding && Array.isArray(finding.sourceModels) ? [...finding.sourceModels] : [];
@@ -8613,6 +8633,7 @@ function ledger(db, run2) {
       fingerprint: row.fingerprint,
       status: row.status,
       ...row.reason ? { reason: row.reason } : {},
+      ...kindOf2(row) ? { dismissalKind: kindOf2(row) } : {},
       run: row.run_id,
       head: heads.get(row.run_id)
     });
@@ -8627,7 +8648,7 @@ function baselineFindings(db, run2) {
     dismissed: entries.filter(({ status: status2 }) => status2 === "dismissed").map(strip)
   };
 }
-function save(db, run2, kind, status2, finding, track, reason) {
+function save(db, run2, kind, status2, finding, track, reason, dismissalKind) {
   insert(db).run(
     run2.key,
     finding.findingId,
@@ -8643,6 +8664,7 @@ function save(db, run2, kind, status2, finding, track, reason) {
     finding.path ? null : finding.evidence ?? null,
     JSON.stringify(finding.models),
     reason ?? null,
+    dismissalKind ?? null,
     (/* @__PURE__ */ new Date()).toISOString()
   );
 }
@@ -8674,12 +8696,25 @@ function recordLifecycle(db, run2) {
     const current = new Map(final.map((f) => [f.findingId, f]));
     for (const row of decided) {
       db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?").run(run2.key, "decision", row.finding_id);
-      save(db, run2, "decision", row.status, current.get(row.finding_id) ?? fromRow(row), tracks.get(row.finding_id) ?? row.finding_id, row.reason ?? void 0);
+      save(
+        db,
+        run2,
+        "decision",
+        row.status,
+        current.get(row.finding_id) ?? fromRow(row),
+        tracks.get(row.finding_id) ?? row.finding_id,
+        row.reason ?? void 0,
+        row.dismissal_kind
+      );
     }
     db.prepare("UPDATE runs SET findings_tracked_at = ? WHERE key = ?").run((/* @__PURE__ */ new Date()).toISOString(), run2.key);
   });
 }
-function recordDecision(db, run2, findingIds, status2, reason) {
+function recordDecision(db, run2, findingIds, status2, reason, kind) {
+  if (status2 === "filed" && kind !== void 0) throw new Refused("--kind is only for finding dismiss");
+  const problem = status2 === "dismissed" ? dismissalProblem(kind, reason) : void 0;
+  if (problem) throw new Refused(problem);
+  const dismissalKind = status2 === "dismissed" ? kind : null;
   transaction(db, () => {
     const current = db.prepare("SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?").get(run2.key);
     if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run2.id} is ${current?.state ?? "missing"}`);
@@ -8694,7 +8729,7 @@ function recordDecision(db, run2, findingIds, status2, reason) {
     for (const id of new Set(findingIds)) {
       db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run2.key, id);
       const track = current.findings_tracked_at ? lifecycleTrack.get(run2.key, id)?.track ?? id : null;
-      save(db, run2, "decision", status2, known.get(id), track, reason);
+      save(db, run2, "decision", status2, known.get(id), track, reason, dismissalKind);
     }
   });
 }
@@ -8707,7 +8742,8 @@ function runStatus(db, run2) {
     ...f,
     status: tracked ? lifecycle.get(f.findingId) ?? "unknown" : "unknown",
     decision: decision.get(f.findingId)?.status ?? null,
-    ...decision.get(f.findingId)?.reason ? { reason: decision.get(f.findingId).reason } : {}
+    ...decision.get(f.findingId)?.reason ? { reason: decision.get(f.findingId).reason } : {},
+    ...decision.has(f.findingId) && kindOf2(decision.get(f.findingId)) ? { dismissalKind: kindOf2(decision.get(f.findingId)) } : {}
   }));
   const resolved = rows.filter((r) => r.kind === "lifecycle" && r.status === "resolved").map(fromRow);
   return { run: run2.id, tracked, findings, resolved };
@@ -8723,7 +8759,8 @@ function withdrawnFindings(db, run2) {
       track: r.track,
       status: r.status,
       decision: decision?.status ?? null,
-      ...decision?.reason ? { reason: decision.reason } : {}
+      ...decision?.reason ? { reason: decision.reason } : {},
+      ...decision && kindOf2(decision) ? { dismissalKind: kindOf2(decision) } : {}
     };
   });
 }
@@ -8745,8 +8782,10 @@ function findingStats(db, filter) {
     const track = tracks.get(key) ?? { rule: row.rule, models: [], resolved: false };
     track.rule = row.rule;
     track.models = JSON.parse(row.models);
-    if (row.kind === "decision") track.decision = row.status;
-    else track.resolved = row.status === "resolved";
+    if (row.kind === "decision") {
+      track.decision = row.status;
+      track.dismissalKind = kindOf2(row);
+    } else track.resolved = row.status === "resolved";
     tracks.set(key, track);
   }
   const unknown = /* @__PURE__ */ new Map();
@@ -8770,10 +8809,11 @@ function findingStats(db, filter) {
       }
     }
   };
-  for (const { rule, models, decision, resolved } of tracks.values()) {
+  for (const { rule, models, decision, dismissalKind, resolved } of tracks.values()) {
     count(rule, models, (c) => {
       c.findings++;
       if (decision) c[decision]++;
+      if (dismissalKind) c.dismissedByKind[dismissalKind]++;
       if (resolved) c.resolved++;
     });
   }
@@ -8791,7 +8831,7 @@ function findingStats(db, filter) {
     byModel: rows(byModel, "model")
   };
 }
-var LIFECYCLE, DECISIONS, fromRow, OPEN, insert, zero;
+var LIFECYCLE, DECISIONS, DISMISSAL_KINDS, READ_DISMISSAL_KINDS, CITATION, kindOf2, fromRow, OPEN, insert, zero;
 var init_lifecycle = __esm({
   "scripts/review/lifecycle.ts"() {
     "use strict";
@@ -8800,6 +8840,10 @@ var init_lifecycle = __esm({
     init_state();
     LIFECYCLE = ["new", "still there", "resolved"];
     DECISIONS = ["filed", "dismissed"];
+    DISMISSAL_KINDS = ["contradicted", "decided", "not-worth-it"];
+    READ_DISMISSAL_KINDS = [...DISMISSAL_KINDS, "unknown"];
+    CITATION = /(?:^|[\s(\[`'"])([^\s:()[\]`'"<>,;]+):(\d+)(?:-\d+)?(?=$|[\s)\]`'",.;])/g;
+    kindOf2 = (row) => row.status === "dismissed" ? row.dismissal_kind ?? "unknown" : void 0;
     fromRow = (row) => ({
       findingId: row.finding_id,
       rule: row.rule,
@@ -8808,10 +8852,17 @@ var init_lifecycle = __esm({
     });
     OPEN = ["new", "still there", "filed", "unknown"];
     insert = (db) => db.prepare(`
-  INSERT INTO finding_status (run, finding_id, kind, status, track, fingerprint, rule, path, start_line, end_line, quote, evidence, models, reason, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO finding_status (run, finding_id, kind, status, track, fingerprint, rule, path, start_line, end_line, quote, evidence, models, reason, dismissal_kind, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
-    zero = () => ({ findings: 0, filed: 0, dismissed: 0, resolved: 0, unknown: 0 });
+    zero = () => ({
+      findings: 0,
+      filed: 0,
+      dismissed: 0,
+      resolved: 0,
+      unknown: 0,
+      dismissedByKind: Object.fromEntries(READ_DISMISSAL_KINDS.map((k) => [k, 0]))
+    });
   }
 });
 
@@ -8895,15 +8946,22 @@ function reviseFinding(db, repo, run2, id, input) {
 }
 async function lifecycleCommand({ positionals, values: values2 }) {
   const [action, run2, ...ids] = positionals;
-  const usage = "usage: reviewkit finding file|dismiss <run> <finding-id>\u2026 [--reason <text>] | finding status <run> [--json]";
+  const usage = `usage: ${DECISION_USAGE} | finding status <run> [--json]`;
   if (action === "status" ? ids.length || values2.reason !== void 0 : !ids.length || values2.json) usageError(usage);
+  if (action !== "dismiss" && values2.kind !== void 0) usageError("--kind is only for finding dismiss");
   const reason = typeof values2.reason === "string" ? values2.reason.trim() || void 0 : void 0;
-  const { recordDecision: recordDecision2, runStatus: runStatus2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+  const kind = typeof values2.kind === "string" ? values2.kind.trim() : void 0;
+  const { dismissalProblem: dismissalProblem2, recordDecision: recordDecision2, runStatus: runStatus2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+  if (action === "dismiss") {
+    const problem = dismissalProblem2(kind, reason);
+    if (problem) usageError(`reviewkit finding dismiss: ${problem}`);
+  }
   const { db, run: current } = openRun(run2);
   try {
     if (action !== "status") {
-      recordDecision2(db, current, ids, DECIDE[action], reason);
-      console.log(`run ${current.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${DECIDE[action]}`);
+      const decision = DECIDE[action];
+      recordDecision2(db, current, ids, decision, reason, kind);
+      console.log(`run ${current.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`);
       return;
     }
     const status2 = runStatus2(db, current);
@@ -8914,7 +8972,8 @@ async function lifecycleCommand({ positionals, values: values2 }) {
     if (!status2.tracked) console.log(`run ${current.id} has not recorded finding statuses${current.state === "finished" ? " (it predates them)" : " yet; finish records them"}`);
     for (const f of status2.findings) {
       const where = f.path ? `${f.path}:${f.startLine}` : "(no path)";
-      console.log(`${f.findingId}  ${f.status}${f.decision ? `, ${f.decision}` : ""}  ${f.rule}  ${where}${f.reason ? `  (${f.reason})` : ""}`);
+      const decision = f.decision ? `, ${f.decision}${f.dismissalKind ? ` (${f.dismissalKind})` : ""}` : "";
+      console.log(`${f.findingId}  ${f.status}${decision}  ${f.rule}  ${where}${f.reason ? `  (${f.reason})` : ""}`);
     }
     for (const f of status2.resolved) console.log(`${f.findingId}  resolved  ${f.rule}  ${f.path ? `${f.path}:${f.startLine}` : "(no path)"}`);
   } catch (error) {
@@ -8929,12 +8988,13 @@ function main2(args) {
   const { positionals, values: values2 } = args;
   if (positionals[0] === "file" || positionals[0] === "dismiss" || positionals[0] === "status") return lifecycleCommand(args);
   if (values2.reason !== void 0) usageError("--reason is only for finding file and finding dismiss");
+  if (values2.kind !== void 0) usageError("--kind is only for finding dismiss");
   const [action, run2, id] = positionals;
   const add2 = action === "add" && positionals.length === 2 && values2.json;
   const update = action === "update" && positionals.length === 3 && values2.json;
   const remove = action === "remove" && positionals.length === 3 && !values2.json;
   if (!add2 && !update && !remove) {
-    usageError("usage: reviewkit finding add <run> --json (one object or an array) | update <run> <finding-id> --json | remove <run> <finding-id> | file|dismiss <run> <finding-id>\u2026 [--reason <text>] | status <run> [--json]");
+    usageError("usage: reviewkit finding add <run> --json (one object or an array) | update <run> <finding-id> --json | remove <run> <finding-id> | file <run> <finding-id>\u2026 [--reason <text>] | dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>] | status <run> [--json]");
   }
   let input;
   if (!remove) {
@@ -8963,7 +9023,7 @@ function main2(args) {
     db.close();
   }
 }
-var CATEGORIES, RISKS, FINDING_STAGES, FINDING_FIELDS, sameCode, sameRange2, DECIDE;
+var CATEGORIES, RISKS, FINDING_STAGES, FINDING_FIELDS, sameCode, sameRange2, DECIDE, DECISION_USAGE;
 var init_findings = __esm({
   "scripts/review/findings.ts"() {
     "use strict";
@@ -8980,6 +9040,7 @@ var init_findings = __esm({
     sameCode = (a, b) => a.path === b.path && a.rule === b.rule && a.quote === b.quote;
     sameRange2 = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
     DECIDE = { file: "filed", dismiss: "dismissed" };
+    DECISION_USAGE = "reviewkit finding file <run> <finding-id>\u2026 [--reason <text>] | finding dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>]";
   }
 });
 
@@ -9606,6 +9667,9 @@ function openDb(path) {
             UNIQUE (repo, key)
           );
         `);
+        if (version < DISMISSAL_KINDS_SCHEMA_VERSION) {
+          db.exec("ALTER TABLE finding_status ADD COLUMN dismissal_kind TEXT CHECK (dismissal_kind IN ('contradicted', 'decided', 'not-worth-it'))");
+        }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -10251,7 +10315,7 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -10352,7 +10416,8 @@ CREATE TABLE run_sequences (
     STAGE_ATTEMPTS_SCHEMA_VERSION = 19;
     INLINE_REASON_SCHEMA_VERSION = 20;
     TARGETS_SCHEMA_VERSION = 21;
-    SCHEMA_VERSION = TARGETS_SCHEMA_VERSION;
+    DISMISSAL_KINDS_SCHEMA_VERSION = 22;
+    SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION;
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
@@ -15560,6 +15625,7 @@ function findingItems(db, run2, review, tracks) {
       status: known?.status ?? "unknown",
       decision: known?.decision ?? null,
       reason: known?.reason ?? null,
+      dismissalKind: known?.dismissalKind ?? null,
       track: tracks.get(finding.findingId) ?? null,
       stages: finding.rule === SCOPE_RULE ? ["setup"] : "sourceStages" in finding && finding.sourceStages ? [...finding.sourceStages] : []
     };
@@ -15579,13 +15645,14 @@ function describe2(db, run2) {
   const status2 = runStatus(db, run2);
   const estimate = runEstimateOf(db, run2.key);
   const lifecycle = runTracks(db, run2);
-  const withdrawn = status2.tracked ? withdrawnFindings(db, run2).map(({ findingId, track, rule, status: lifecycleStatus, decision, reason, models }) => ({
+  const withdrawn = status2.tracked ? withdrawnFindings(db, run2).map(({ findingId, track, rule, status: lifecycleStatus, decision, reason, dismissalKind, models }) => ({
     findingId,
     track,
     rule,
     status: lifecycleStatus,
     decision,
     reason: reason ?? null,
+    dismissalKind: dismissalKind ?? null,
     models,
     stages: []
   })) : [];
@@ -15802,12 +15869,14 @@ function statsSummary(doc) {
   if (!byRule.length) lines.push("No findings recorded.");
   else {
     const columns = ["findings", "filed", "dismissed", "resolved", "unknown"];
+    const kinds = [["contradicted", "CONTRADICTED"], ["decided", "DECIDED"], ["not-worth-it", "NOT WORTH IT"], ["unknown", "UNTYPED"]];
     const table = (title, rows) => [
-      [title, ...columns.map((c) => c.toUpperCase())].join("	"),
-      ...rows.map(({ name, counts }) => [name, ...columns.map((c) => counts[c])].join("	"))
+      [title, ...columns.map((c) => c.toUpperCase()), ...kinds.map(([, label]) => label)].join("	"),
+      ...rows.map(({ name, counts }) => [name, ...columns.map((c) => counts[c]), ...kinds.map(([kind]) => counts.dismissedByKind[kind])].join("	"))
     ];
     lines.push("", ...table("RULE", byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))));
     lines.push("", ...table("MODEL", byModel.map(({ model, ...counts }) => ({ name: model, counts }))));
+    lines.push("", "CONTRADICTED, DECIDED and NOT WORTH IT split DISMISSED by kind; UNTYPED counts dismissals recorded before kinds.");
   }
   const stageYield2 = doc.stageYield;
   if (stageYield2) {
@@ -15933,7 +16002,8 @@ var init_stats_export = __esm({
         "status",
         "decision",
         "reason",
-        "stages"
+        "stages",
+        "dismissal_kind"
       ]
     };
     CSV_KINDS = Object.keys(CSV_COLUMNS);
@@ -15958,7 +16028,8 @@ var init_stats_export = __esm({
       f.status,
       f.decision,
       f.reason,
-      join15(f.stages ?? [])
+      join15(f.stages ?? []),
+      f.dismissalKind
     ]);
     tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
     plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -16050,7 +16121,7 @@ function pageViews(doc) {
           const entry = row(item.track ?? `${run2.id}/${item.findingId}`, item.rule, item.category, where);
           entry.category = item.category;
           entry.where = where;
-          entry.cells[column] = { status: item.status, decision: item.decision, reason: item.reason };
+          entry.cells[column] = { status: item.status, decision: item.decision, reason: item.reason, dismissalKind: item.dismissalKind ?? null };
         }
         for (const gone of run2.resolvedFindings ?? []) {
           row(gone.track, gone.rule, null, "(raised before this window)").cells[column] = { status: "resolved", decision: null, reason: null };
@@ -16075,7 +16146,7 @@ function pageViews(doc) {
   const withFindings = runs.filter((run2) => run2.findings !== null);
   const rate2 = (dismissed, findings) => findings ? dismissed / findings : null;
   const rules = {
-    byRule: doc.findingOutcomes.byRule.map(({ rule, findings, filed, dismissed, resolved, unknown }) => ({
+    byRule: doc.findingOutcomes.byRule.map(({ rule, findings, filed, dismissed, resolved, unknown, dismissedByKind }) => ({
       name: rule,
       findings,
       filed,
@@ -16083,16 +16154,18 @@ function pageViews(doc) {
       resolved,
       unknown,
       rate: rate2(dismissed, findings),
+      byKind: dismissedByKind ?? null,
       raisedIn: withFindings.filter((run2) => run2.findings.items.some((item) => item.rule === rule)).length
     })),
-    byModel: doc.findingOutcomes.byModel.map(({ model, findings, filed, dismissed, resolved, unknown }) => ({
+    byModel: doc.findingOutcomes.byModel.map(({ model, findings, filed, dismissed, resolved, unknown, dismissedByKind }) => ({
       name: model,
       findings,
       filed,
       dismissed,
       resolved,
       unknown,
-      rate: rate2(dismissed, findings)
+      rate: rate2(dismissed, findings),
+      byKind: dismissedByKind ?? null
     })),
     runsWithFindings: withFindings.length,
     runsWithoutFindings: runs.length - withFindings.length,
@@ -16264,14 +16337,14 @@ function renderViews(model) {
   ));
   const cell = (c) => {
     if (!c) return '<td class="none">not raised</td>';
-    const text2 = [c.status, c.decision].filter(Boolean).join(" \xB7 ");
+    const text2 = [c.status, c.decision && c.dismissalKind ? `${c.decision} (${c.dismissalKind})` : c.decision].filter(Boolean).join(" \xB7 ");
     const title = c.reason ? ` title="${esc(c.reason)}"` : "";
     return `<td class="status st-${esc(c.decision ?? c.status).replace(/ /g, "-")}"${title}>${esc(text2)}${c.reason ? `<span class="reason">${esc(c.reason)}</span>` : ""}</td>`;
   };
   parts.push(section(
     "timeline",
     "Findings timeline per PR",
-    `Each finding a review raised, one row per finding and one column per finished review of the PR, oldest first. A cell shows the finding's lifecycle status in that review (new, still there, resolved) and the reviewer's decision (filed or dismissed) with its reason. A finding keeps its row across reviews through its lifecycle track.`,
+    `Each finding a review raised, one row per finding and one column per finished review of the PR, oldest first. A cell shows the finding's lifecycle status in that review (new, still there, resolved) and the reviewer's decision (filed, or dismissed and why: contradicted, decided, not-worth-it, or unknown when recorded before kinds) with its reason. A finding keeps its row across reviews through its lifecycle track.`,
     [
       ...fv.untracked ? [`${plural2(fv.untracked, "review")} finished before ReviewKit recorded statuses: ${fv.untracked === 1 ? "its" : "their"} findings show "unknown" and cannot be linked across reviews, so each gets its own row.`] : [],
       ...fv.markdownOnly ? [`${plural2(fv.markdownOnly, "review")} ${fv.markdownOnly === 1 ? "is" : "are"} kept only as Markdown, with no structured findings; ${fv.markdownOnly === 1 ? "its column says" : "their columns say"} "not recorded".`] : []
@@ -16279,11 +16352,16 @@ function renderViews(model) {
     fv.prs.length ? fv.prs.map((pr) => `<h3>${esc(pr.title)}</h3>` + (pr.rows.length || pr.runs.some((r) => !r.recorded) ? `<div class="scroll"><table class="timeline"><caption>${esc(`Findings of ${pr.title} by review`)}</caption><thead><tr><th scope="col">Finding</th>` + pr.runs.map((run2) => `<th scope="col">${esc(`run ${run2.id}`)}<span class="sub">${esc(`${run2.head}${run2.incremental ? ", incremental" : ""}${run2.recorded ? "" : ", not recorded"}`)}</span></th>`).join("") + `</tr></thead><tbody>${pr.rows.map((row) => `<tr><th scope="row">${esc(row.rule)}<span class="sub">${esc(`${row.category ? `${row.category} \xB7 ` : ""}${row.where}`)}</span></th>` + row.cells.map((c, i) => pr.runs[i].recorded ? cell(c) : '<td class="none">not recorded</td>').join("") + "</tr>").join("")}</tbody></table></div>` : nothing("No findings raised."))).join("") : nothing(noRuns)
   ));
   const rateLabel = (r) => r.rate === null ? "" : `${percent(r.rate)} (${r.dismissed} of ${r.findings})`;
-  const counts = (r) => [r.name, r.findings, r.filed, r.dismissed, r.resolved, r.unknown, r.rate === null ? "no tracked findings" : percent(r.rate)];
+  const kindLabel = (r) => {
+    if (!r.byKind) return "not recorded";
+    const parts2 = Object.entries(r.byKind).filter(([, n]) => n).map(([kind, n]) => `${kind === "unknown" ? "untyped" : kind} ${n}`);
+    return parts2.length ? parts2.join(", ") : "";
+  };
+  const counts = (r) => [r.name, r.findings, r.filed, r.dismissed, kindLabel(r), r.resolved, r.unknown, r.rate === null ? "no tracked findings" : percent(r.rate)];
   parts.push(section(
     "rules",
     "Rule hit and dismissal rates",
-    `Per rule: how many reviews raised it, and each PR finding counted once by its latest decision and lifecycle status. The dismissal rate is dismissed findings divided by tracked findings of that rule. These are inputs for judging a rule, not a quality score.`,
+    `Per rule: how many reviews raised it, and each PR finding counted once by its latest decision and lifecycle status. The dismissal rate is dismissed findings divided by tracked findings of that rule. Dismissals are split by kind: contradicted (the code handles it), decided (settled outside the code), not-worth-it, and untyped (recorded before kinds). These are inputs for judging a rule, not a quality score.`,
     [
       ...rv.untracked ? [`${plural2(rv.untracked, "review")} finished before statuses existed. ${rv.untracked === 1 ? "Its" : "Their"} findings count as "unknown" and are left out of the rate. A rule with only unknown findings has no rate, not 0%.`] : [],
       ...rv.runsWithoutFindings ? [`${plural2(rv.runsWithoutFindings, "review")} ${rv.runsWithoutFindings === 1 ? "has" : "have"} no structured findings (Markdown only) and ${rv.runsWithoutFindings === 1 ? "is" : "are"} left out of "raised in".`] : [],
@@ -16298,17 +16376,17 @@ function renderViews(model) {
       percent
     ) + table(
       `Hits and outcomes per rule (over ${plural2(rv.runsWithFindings, "review")} with structured findings)`,
-      ["Rule", "Raised in reviews", "PR findings", "Filed", "Dismissed", "Resolved", "Unknown", "Dismissal rate"],
+      ["Rule", "Raised in reviews", "PR findings", "Filed", "Dismissed", "Dismissed by kind", "Resolved", "Unknown", "Dismissal rate"],
       rv.byRule.map((r) => {
         const [name, ...rest] = counts(r);
         return [name, `${r.raisedIn} of ${rv.runsWithFindings}`, ...rest];
       }),
-      [1, 2, 3, 4, 5, 6, 7]
+      [1, 2, 3, 4, 6, 7, 8]
     ) + details("Table: outcomes per model", table(
       "Outcomes per source model",
-      ["Model", "PR findings", "Filed", "Dismissed", "Resolved", "Unknown", "Dismissal rate"],
+      ["Model", "PR findings", "Filed", "Dismissed", "Dismissed by kind", "Resolved", "Unknown", "Dismissal rate"],
       rv.byModel.map(counts),
-      [1, 2, 3, 4, 5, 6]
+      [1, 2, 3, 5, 6, 7]
     )) : nothing(header.runs ? "No findings recorded in these reviews." : noRuns)
   ));
   parts.push(section(
@@ -16750,7 +16828,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       "For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.",
       ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join17(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
-      ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason.'] : [],
+      ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason. Each dismissed finding has a dismissalKind saying why: contradicted (its reason cites the code that handles it; recheck that code), decided (settled outside the code), not-worth-it (valid but not worth acting on), unknown (recorded before kinds).'] : [],
       ...stage === "explain" ? [
         `Write explain.md's "What the diff does" section from the code before you read intent.md, and keep it as written.${background || !planStarted ? " Do not open intent.md until that section has a description under it." : " paraphrase.blind is false: plan already began in this session and may have read the intent, so mark the paraphrase as the skill says."}`,
         ...explainScope(run2.level) === "targeted" ? ["explainScope is targeted (Standard): explain only removed behaviour, the intent's claims and what signals.md flags, with no Change map. Deep explains every hunk."] : []
@@ -18608,10 +18686,10 @@ var init_cli = __esm({
         load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).status })
       },
       finding: {
-        usage: "finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id> | finding file|dismiss <run> <finding-id>\u2026 [--reason <text>] | finding status <run> [--json]",
-        summary: "record, revise or remove a finding; record it filed or dismissed; show its status",
+        usage: "finding add <run> --json | finding update <run> <finding-id> --json | finding remove <run> <finding-id> | finding file <run> <finding-id>\u2026 [--reason <text>] | finding dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>] | finding status <run> [--json]",
+        summary: "record, revise or remove a finding; record it filed or dismissed, and why; show its status",
         audience: "agent",
-        options: { json: flag, reason: value },
+        options: { json: flag, reason: value, kind: value },
         load: () => Promise.resolve().then(() => (init_findings(), findings_exports))
       },
       evidence: {

@@ -45,7 +45,13 @@ export interface TokenRun {
   gaps: string[]
 }
 
-export interface Cell { status: string; decision: string | null; reason: string | null }
+export interface Cell { status: string; decision: string | null; reason: string | null; dismissalKind?: string | null }
+
+/** Outcomes of one rule or model. `byKind` splits `dismissed` by dismissal kind, when the export has it. */
+interface RuleCounts {
+  name: string; findings: number; filed: number; dismissed: number; resolved: number; unknown: number; rate: number | null
+  byKind: Record<string, number> | null
+}
 
 export interface PageModel {
   header: {
@@ -86,8 +92,8 @@ export interface PageModel {
     untracked: number
   }
   rules: {
-    byRule: { name: string; findings: number; filed: number; dismissed: number; resolved: number; unknown: number; rate: number | null; raisedIn: number }[]
-    byModel: { name: string; findings: number; filed: number; dismissed: number; resolved: number; unknown: number; rate: number | null }[]
+    byRule: (RuleCounts & { raisedIn: number })[]
+    byModel: RuleCounts[]
     runsWithFindings: number
     runsWithoutFindings: number
     tracked: number
@@ -194,7 +200,7 @@ export function pageViews(doc: StatsExport): PageModel {
           const entry = row(item.track ?? `${run.id}/${item.findingId}`, item.rule, item.category, where)
           entry.category = item.category
           entry.where = where
-          entry.cells[column] = { status: item.status, decision: item.decision, reason: item.reason }
+          entry.cells[column] = { status: item.status, decision: item.decision, reason: item.reason, dismissalKind: item.dismissalKind ?? null }
         }
         for (const gone of run.resolvedFindings ?? []) {
           row(gone.track, gone.rule, null, '(raised before this window)').cells[column] = { status: 'resolved', decision: null, reason: null }
@@ -217,12 +223,12 @@ export function pageViews(doc: StatsExport): PageModel {
   const withFindings = runs.filter((run) => run.findings !== null)
   const rate = (dismissed: number, findings: number) => findings ? dismissed / findings : null
   const rules = {
-    byRule: doc.findingOutcomes.byRule.map(({ rule, findings, filed, dismissed, resolved, unknown }) => ({
-      name: rule, findings, filed, dismissed, resolved, unknown, rate: rate(dismissed, findings),
+    byRule: doc.findingOutcomes.byRule.map(({ rule, findings, filed, dismissed, resolved, unknown, dismissedByKind }) => ({
+      name: rule, findings, filed, dismissed, resolved, unknown, rate: rate(dismissed, findings), byKind: dismissedByKind ?? null,
       raisedIn: withFindings.filter((run) => run.findings!.items.some((item) => item.rule === rule)).length,
     })),
-    byModel: doc.findingOutcomes.byModel.map(({ model, findings, filed, dismissed, resolved, unknown }) => ({
-      name: model, findings, filed, dismissed, resolved, unknown, rate: rate(dismissed, findings),
+    byModel: doc.findingOutcomes.byModel.map(({ model, findings, filed, dismissed, resolved, unknown, dismissedByKind }) => ({
+      name: model, findings, filed, dismissed, resolved, unknown, rate: rate(dismissed, findings), byKind: dismissedByKind ?? null,
     })),
     runsWithFindings: withFindings.length,
     runsWithoutFindings: runs.length - withFindings.length,
@@ -406,12 +412,12 @@ export function renderViews(model: PageModel): string {
   // 3. Findings timeline per PR.
   const cell = (c: Cell | null) => {
     if (!c) return '<td class="none">not raised</td>'
-    const text = [c.status, c.decision].filter(Boolean).join(' · ')
+    const text = [c.status, c.decision && c.dismissalKind ? `${c.decision} (${c.dismissalKind})` : c.decision].filter(Boolean).join(' · ')
     const title = c.reason ? ` title="${esc(c.reason)}"` : ''
     return `<td class="status st-${esc(c.decision ?? c.status).replace(/ /g, '-')}"${title}>${esc(text)}${c.reason ? `<span class="reason">${esc(c.reason)}</span>` : ''}</td>`
   }
   parts.push(section('timeline', 'Findings timeline per PR',
-    `Each finding a review raised, one row per finding and one column per finished review of the PR, oldest first. A cell shows the finding's lifecycle status in that review (new, still there, resolved) and the reviewer's decision (filed or dismissed) with its reason. A finding keeps its row across reviews through its lifecycle track.`,
+    `Each finding a review raised, one row per finding and one column per finished review of the PR, oldest first. A cell shows the finding's lifecycle status in that review (new, still there, resolved) and the reviewer's decision (filed, or dismissed and why: contradicted, decided, not-worth-it, or unknown when recorded before kinds) with its reason. A finding keeps its row across reviews through its lifecycle track.`,
     [
       ...(fv.untracked ? [`${plural(fv.untracked, 'review')} finished before ReviewKit recorded statuses: ${fv.untracked === 1 ? 'its' : 'their'} findings show "unknown" and cannot be linked across reviews, so each gets its own row.`] : []),
       ...(fv.markdownOnly ? [`${plural(fv.markdownOnly, 'review')} ${fv.markdownOnly === 1 ? 'is' : 'are'} kept only as Markdown, with no structured findings; ${fv.markdownOnly === 1 ? 'its column says' : 'their columns say'} "not recorded".`] : []),
@@ -425,10 +431,15 @@ export function renderViews(model: PageModel): string {
 
   // 4. Rule hit and dismissal rates.
   const rateLabel = (r: { rate: number | null; dismissed: number; findings: number }) => r.rate === null ? '' : `${percent(r.rate)} (${r.dismissed} of ${r.findings})`
-  const counts = (r: { name: string; findings: number; filed: number; dismissed: number; resolved: number; unknown: number; rate: number | null }) =>
-    [r.name, r.findings, r.filed, r.dismissed, r.resolved, r.unknown, r.rate === null ? 'no tracked findings' : percent(r.rate)]
+  const kindLabel = (r: RuleCounts) => {
+    if (!r.byKind) return 'not recorded'
+    const parts = Object.entries(r.byKind).filter(([, n]) => n).map(([kind, n]) => `${kind === 'unknown' ? 'untyped' : kind} ${n}`)
+    return parts.length ? parts.join(', ') : ''
+  }
+  const counts = (r: RuleCounts) =>
+    [r.name, r.findings, r.filed, r.dismissed, kindLabel(r), r.resolved, r.unknown, r.rate === null ? 'no tracked findings' : percent(r.rate)]
   parts.push(section('rules', 'Rule hit and dismissal rates',
-    `Per rule: how many reviews raised it, and each PR finding counted once by its latest decision and lifecycle status. The dismissal rate is dismissed findings divided by tracked findings of that rule. These are inputs for judging a rule, not a quality score.`,
+    `Per rule: how many reviews raised it, and each PR finding counted once by its latest decision and lifecycle status. The dismissal rate is dismissed findings divided by tracked findings of that rule. Dismissals are split by kind: contradicted (the code handles it), decided (settled outside the code), not-worth-it, and untyped (recorded before kinds). These are inputs for judging a rule, not a quality score.`,
     [
       ...(rv.untracked ? [`${plural(rv.untracked, 'review')} finished before statuses existed. ${rv.untracked === 1 ? 'Its' : 'Their'} findings count as "unknown" and are left out of the rate. A rule with only unknown findings has no rate, not 0%.`] : []),
       ...(rv.runsWithoutFindings ? [`${plural(rv.runsWithoutFindings, 'review')} ${rv.runsWithoutFindings === 1 ? 'has' : 'have'} no structured findings (Markdown only) and ${rv.runsWithoutFindings === 1 ? 'is' : 'are'} left out of "raised in".`] : []),
@@ -438,10 +449,10 @@ export function renderViews(model: PageModel): string {
       ? bars('Dismissal rate per rule', 'One bar per rule: dismissed findings as a share of tracked findings. Rules with no tracked findings are labelled instead of drawn.',
           ['dismissed'], rv.byRule.map((r) => ({ label: r.name, segments: r.rate === null ? null : [r.rate], value: rateLabel(r), missing: 'no tracked findings' })), 1, percent) +
         table(`Hits and outcomes per rule (over ${plural(rv.runsWithFindings, 'review')} with structured findings)`,
-          ['Rule', 'Raised in reviews', 'PR findings', 'Filed', 'Dismissed', 'Resolved', 'Unknown', 'Dismissal rate'],
-          rv.byRule.map((r) => { const [name, ...rest] = counts(r); return [name, `${r.raisedIn} of ${rv.runsWithFindings}`, ...rest] }), [1, 2, 3, 4, 5, 6, 7]) +
+          ['Rule', 'Raised in reviews', 'PR findings', 'Filed', 'Dismissed', 'Dismissed by kind', 'Resolved', 'Unknown', 'Dismissal rate'],
+          rv.byRule.map((r) => { const [name, ...rest] = counts(r); return [name, `${r.raisedIn} of ${rv.runsWithFindings}`, ...rest] }), [1, 2, 3, 4, 6, 7, 8]) +
         details('Table: outcomes per model', table('Outcomes per source model',
-          ['Model', 'PR findings', 'Filed', 'Dismissed', 'Resolved', 'Unknown', 'Dismissal rate'], rv.byModel.map(counts), [1, 2, 3, 4, 5, 6]))
+          ['Model', 'PR findings', 'Filed', 'Dismissed', 'Dismissed by kind', 'Resolved', 'Unknown', 'Dismissal rate'], rv.byModel.map(counts), [1, 2, 3, 5, 6, 7]))
       : nothing(header.runs ? 'No findings recorded in these reviews.' : noRuns)))
 
   // 5. Stage failures and skips.

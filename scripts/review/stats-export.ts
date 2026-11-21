@@ -16,7 +16,7 @@ import schema from '../../spec/stats.schema.json'
 import type { Review } from './check-review'
 import { predatesFinish, reviewTiming } from './compare'
 import { CATEGORIES, findingsOf, type Finding } from './findings'
-import { findingStats, runStatus, runTracks, withdrawnFindings, type Decision, type Lifecycle, type Status } from './lifecycle'
+import { findingStats, runStatus, runTracks, withdrawnFindings, type Decision, type Lifecycle, type ReadDismissalKind, type Status } from './lifecycle'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
 import { finishedRunsWhere, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
@@ -62,6 +62,12 @@ export interface StatsFinding {
   status: Status
   decision: Decision | null
   reason: string | null
+  /**
+   * Why it was dismissed: contradicted, decided, not-worth-it, or unknown for
+   * a dismissal recorded before kinds. Null unless the decision is dismissed.
+   * Added after version 1 shipped, so older documents may lack it.
+   */
+  dismissalKind?: ReadDismissalKind | null
   /**
    * The lifecycle track: the ID the finding had in the first run of the PR
    * that raised it, the same in every run that raises it again. Null when the
@@ -153,6 +159,8 @@ export interface WithdrawnFinding {
   status: Lifecycle
   decision: Decision | null
   reason: string | null
+  /** As in StatsFinding. Added after version 1 shipped, so older documents may lack it. */
+  dismissalKind?: ReadDismissalKind | null
   models: string[]
   stages: string[]
 }
@@ -166,7 +174,11 @@ export interface StatsExport {
   filters: StatsFilters
   repositories: string[]
   runs: StatsRun[]
-  /** Filed, dismissed and resolved per rule and per model (finding-lifecycle.md). */
+  /**
+   * Filed, dismissed and resolved per rule and per model (finding-lifecycle.md).
+   * Each row's `dismissedByKind` splits `dismissed` by kind; added after
+   * version 1 shipped, so older documents may lack it.
+   */
   findingOutcomes: Omit<Outcomes, 'schema'>
   /**
    * Findings, outcomes and input tokens per level and stage (stage-yield.ts).
@@ -200,6 +212,7 @@ function findingItems(db: Db, run: Parameters<typeof runStatus>[1], review: Revi
       status: known?.status ?? 'unknown',
       decision: (known?.decision as Decision | null | undefined) ?? null,
       reason: known?.reason ?? null,
+      dismissalKind: known?.dismissalKind ?? null,
       track: tracks.get(finding.findingId) ?? null,
       stages: finding.rule === SCOPE_RULE ? ['setup'] : 'sourceStages' in finding && finding.sourceStages ? [...finding.sourceStages] : [],
     }
@@ -233,8 +246,8 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
   const estimate = runEstimateOf(db, run.key)
   const lifecycle = runTracks(db, run)
   const withdrawn: WithdrawnFinding[] = status.tracked
-    ? withdrawnFindings(db, run).map(({ findingId, track, rule, status: lifecycleStatus, decision, reason, models }) => ({
-        findingId, track, rule, status: lifecycleStatus, decision, reason: reason ?? null, models, stages: [],
+    ? withdrawnFindings(db, run).map(({ findingId, track, rule, status: lifecycleStatus, decision, reason, dismissalKind, models }) => ({
+        findingId, track, rule, status: lifecycleStatus, decision, reason: reason ?? null, dismissalKind: dismissalKind ?? null, models, stages: [],
       }))
     : []
   const all = [...status.findings, ...withdrawn]
@@ -331,6 +344,7 @@ export const CSV_COLUMNS = {
   findings: [
     'repository', 'run', 'pr', 'head', 'level', 'incremental', 'finding_id', 'category', 'risk', 'rule',
     'path', 'start_line', 'end_line', 'quote', 'verification', 'models', 'status', 'decision', 'reason', 'stages',
+    'dismissal_kind',
   ],
 } as const
 export type CsvKind = keyof typeof CSV_COLUMNS
@@ -396,6 +410,7 @@ function stageCells(run: StatsRun): Cell[][] {
 const findingCells = (run: StatsRun): Cell[][] => (run.findings?.items ?? []).map((f) => [
   run.repository, run.id, run.pr, run.head, run.level, run.incremental, f.findingId, f.category, f.risk, f.rule,
   f.path, f.startLine, f.endLine, f.quote, f.verification, join(f.models), f.status, f.decision, f.reason, join(f.stages ?? []),
+  f.dismissalKind,
 ])
 
 /** One CSV table of the export: a header row, then a row per run, per run stage, or per finding. */
@@ -476,12 +491,16 @@ export function statsSummary(doc: StatsExport): string[] {
   if (!byRule.length) lines.push('No findings recorded.')
   else {
     const columns = ['findings', 'filed', 'dismissed', 'resolved', 'unknown'] as const
-    const table = (title: string, rows: { name: string; counts: Record<(typeof columns)[number], number> }[]) => [
-      [title, ...columns.map((c) => c.toUpperCase())].join('\t'),
-      ...rows.map(({ name, counts }) => [name, ...columns.map((c) => counts[c])].join('\t')),
+    type Row = Record<(typeof columns)[number], number> & { dismissedByKind: Record<ReadDismissalKind, number> }
+    // Dismissals by kind follow the existing columns; "untyped" is a dismissal recorded before kinds.
+    const kinds = [['contradicted', 'CONTRADICTED'], ['decided', 'DECIDED'], ['not-worth-it', 'NOT WORTH IT'], ['unknown', 'UNTYPED']] as const
+    const table = (title: string, rows: { name: string; counts: Row }[]) => [
+      [title, ...columns.map((c) => c.toUpperCase()), ...kinds.map(([, label]) => label)].join('\t'),
+      ...rows.map(({ name, counts }) => [name, ...columns.map((c) => counts[c]), ...kinds.map(([kind]) => counts.dismissedByKind[kind])].join('\t')),
     ]
     lines.push('', ...table('RULE', byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))))
     lines.push('', ...table('MODEL', byModel.map(({ model, ...counts }) => ({ name: model, counts }))))
+    lines.push('', 'CONTRADICTED, DECIDED and NOT WORTH IT split DISMISSED by kind; UNTYPED counts dismissals recorded before kinds.')
   }
 
   const stageYield = doc.stageYield

@@ -161,8 +161,8 @@ describe('stats export', () => {
       findings: { items: [{ findingId: kept.findingId, status: 'still there', startLine: 9 }] },
     })
     expect(doc.findingOutcomes.byRule).toEqual([
-      { rule: 'retry', findings: 1, filed: 1, dismissed: 0, resolved: 0, unknown: 0 },
-      { rule: 'tests', findings: 1, filed: 0, dismissed: 0, resolved: 1, unknown: 0 },
+      { rule: 'retry', findings: 1, filed: 1, dismissed: 0, resolved: 0, unknown: 0, dismissedByKind: { contradicted: 0, decided: 0, 'not-worth-it': 0, unknown: 0 } },
+      { rule: 'tests', findings: 1, filed: 0, dismissed: 0, resolved: 1, unknown: 0, dismissedByKind: { contradicted: 0, decided: 0, 'not-worth-it': 0, unknown: 0 } },
     ])
     expect(fixed.findingId).not.toBe(kept.findingId)
     // Tracks link a finding across runs; the run that stopped raising one lists it as resolved.
@@ -278,7 +278,7 @@ describe('stats export', () => {
     ]))
     finish(first)
     recordDecision(db, first, [gap.findingId], 'filed')
-    recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended.')
+    recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended.', 'decided')
 
     // A later run without usage stops raising one finding (resolved) and raises a new one; it is not measured.
     const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id, config })
@@ -346,7 +346,7 @@ describe('stats export', () => {
     stageStep(db, run.key, 'skip', 'handoff', 'off')
     stageStep(db, run.key, 'begin', 'finish')
     // At finish the reviewer dismisses one, and the final review leaves it out.
-    recordDecision(db, run, [noise.findingId], 'dismissed', 'Intended.')
+    recordDecision(db, run, [noise.findingId], 'dismissed', 'Intended.', 'decided')
     db.prepare('DELETE FROM findings WHERE run = ? AND finding_id = ?').run(run.key, noise.findingId)
     review([kept])
     stageStep(db, run.key, 'done', 'finish', undefined, { beforeDone: (current) => recordLifecycle(db, current) })
@@ -355,15 +355,15 @@ describe('stats export', () => {
     expect(statsProblems(doc)).toEqual([])
     // The lifecycle has it as new and dismissed.
     expect(doc.findingOutcomes.byRule).toEqual([
-      { rule: 'noise', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0 },
-      { rule: 'retry', findings: 1, filed: 0, dismissed: 0, resolved: 0, unknown: 0 },
+      { rule: 'noise', findings: 1, filed: 0, dismissed: 1, resolved: 0, unknown: 0, dismissedByKind: { contradicted: 0, decided: 1, 'not-worth-it': 0, unknown: 0 } },
+      { rule: 'retry', findings: 1, filed: 0, dismissed: 0, resolved: 0, unknown: 0, dismissedByKind: { contradicted: 0, decided: 0, 'not-worth-it': 0, unknown: 0 } },
     ])
     const [one] = doc.runs
     // The final review's findings stay as the review has them.
     expect(one.findings).toMatchObject({ total: 1, items: [{ findingId: kept.findingId }] })
     expect(one.outcomes).toEqual({ new: 2, stillThere: 0, resolved: 0, filed: 0, dismissed: 1 })
     expect(one.withdrawnFindings).toEqual([{
-      findingId: noise.findingId, track: noise.findingId, rule: 'noise', status: 'new', decision: 'dismissed', reason: 'Intended.', models: [], stages: [],
+      findingId: noise.findingId, track: noise.findingId, rule: 'noise', status: 'new', decision: 'dismissed', reason: 'Intended.', dismissalKind: 'decided', models: [], stages: [],
     }])
     const [{ total, stages }] = doc.stageYield!.levels
     expect(total).toMatchObject({ findings: 2, dismissed: 1, open: 1, accepted: 0 })
@@ -371,6 +371,52 @@ describe('stats export', () => {
     expect(stages.find((r) => r.stage === 'unattributed')).toMatchObject({ findings: 1, dismissed: 1, inputTokens: null })
     expect(stages.find((r) => r.stage === 'audit')).toMatchObject({ findings: 1, open: 1 })
     expect(table(statsCsv(doc, 'runs'))[0]).toMatchObject({ new: '2', dismissed: '1', findings: '1' })
+  })
+
+  it('counts dismissals by kind per rule and per model, and exports each finding\'s kind', () => {
+    const run = start({ config })
+    const a = addFinding(db, repo, run.id, input())
+    const b = addFinding(db, repo, run.id, input({ rule: 'naming', quote: 'let x' }))
+    const c = addFinding(db, repo, run.id, input({ rule: 'naming', quote: 'let y' }))
+    const models: Record<string, string[]> = { [a.findingId]: ['claude/opus', 'codex/gpt'], [b.findingId]: ['claude/opus'], [c.findingId]: [] }
+    saveReviewRecord(db, run.key, {
+      review: {
+        verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
+        findings: [a, b, c].map(({ evidence, ...f }) => ({ ...f, evidence: { kind: 'claim', text: evidence }, sourceModels: models[f.findingId] })),
+      } as unknown as Review,
+    })
+    finish(run)
+    recordDecision(db, run, [a.findingId], 'dismissed', 'Retried in src/retry.ts:40.', 'contradicted')
+    recordDecision(db, run, [b.findingId], 'dismissed', 'https://example.com/adr/7', 'decided')
+    recordDecision(db, run, [c.findingId], 'dismissed', undefined, 'not-worth-it')
+    // A dismissal recorded before kinds reads as unknown.
+    db.prepare('UPDATE finding_status SET dismissal_kind = NULL WHERE finding_id = ?').run(c.findingId)
+
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    const byKind = (over: Record<string, number>) => ({ contradicted: 0, decided: 0, 'not-worth-it': 0, unknown: 0, ...over })
+    expect(doc.findingOutcomes.byRule.map(({ rule, dismissed, dismissedByKind }) => [rule, dismissed, dismissedByKind])).toEqual([
+      ['naming', 2, byKind({ decided: 1, unknown: 1 })],
+      ['retry', 1, byKind({ contradicted: 1 })],
+    ])
+    expect(doc.findingOutcomes.byModel.map(({ model, dismissed, dismissedByKind }) => [model, dismissed, dismissedByKind])).toEqual([
+      ['claude/opus', 2, byKind({ contradicted: 1, decided: 1 })],
+      ['codex/gpt', 1, byKind({ contradicted: 1 })],
+      ['unknown', 1, byKind({ unknown: 1 })],
+    ])
+    expect(doc.runs[0].findings!.items.map(({ dismissalKind }) => dismissalKind)).toEqual(['contradicted', 'decided', 'unknown'])
+    expect(table(statsCsv(doc, 'findings')).map(({ dismissal_kind }) => dismissal_kind)).toEqual(['contradicted', 'decided', 'unknown'])
+    expect(CSV_COLUMNS.findings.at(-1)).toBe('dismissal_kind')
+    const summary = statsSummary(doc)
+    expect(summary).toContain('RULE\tFINDINGS\tFILED\tDISMISSED\tRESOLVED\tUNKNOWN\tCONTRADICTED\tDECIDED\tNOT WORTH IT\tUNTYPED')
+    expect(summary).toContain('naming\t2\t0\t2\t0\t0\t0\t1\t0\t1')
+    expect(summary).toContain('claude/opus\t2\t0\t2\t0\t0\t1\t1\t0\t0')
+    // An export written before kinds still validates.
+    const older = structuredClone(doc) as unknown as { findingOutcomes: { byRule: Record<string, unknown>[] }; runs: { findings: { items: Record<string, unknown>[] } }[] }
+    for (const row of older.findingOutcomes.byRule) delete row.dismissedByKind
+    for (const item of older.runs[0].findings.items) delete item.dismissalKind
+    expect(statsProblems(older)).toEqual([])
+    expect(statsProblems({ ...doc, runs: [{ ...doc.runs[0], findings: { ...doc.runs[0].findings, items: [{ ...doc.runs[0].findings!.items[0], dismissalKind: 'bogus' }] } }] })).not.toEqual([])
   })
 
   it('leaves out runs that have not finished', () => {

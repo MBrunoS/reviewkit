@@ -18,20 +18,34 @@ ID reuse in incremental reviews, `reviewkit compare` and the lifecycle use the s
 | **still there** | A finishing run raises a finding an earlier run raised |
 | **resolved** | A finishing run at a new head no longer raises an earlier open finding. A rerun at the same head resolves nothing |
 | **filed** | The reviewer filed it as an issue or posted it as a PR comment |
-| **dismissed** | The reviewer rejected it, with an optional reason. A dismissed finding that isn't raised again stays dismissed instead of becoming resolved |
+| **dismissed** | The reviewer rejected it, with a kind saying why ([below](#dismissal-kinds)). A dismissed finding that isn't raised again stays dismissed instead of becoming resolved |
 | **unknown** | The run finished before ReviewKit recorded statuses |
 
 New, still there and resolved are derived when the finish stage completes, against the PR's earlier finished runs. The finish workflow records filed and dismissed:
 
 ```sh
-reviewkit finding dismiss 42-2 <finding-id> --reason "Intended: the cache is per request."
+reviewkit finding dismiss 42-2 <finding-id> --kind contradicted --reason "Retried once in src/queue.ts:88."
+reviewkit finding dismiss 42-2 <finding-id> --kind decided --reason https://github.com/acme/app/issues/12
+reviewkit finding dismiss 42-2 <finding-id> --kind not-worth-it --reason "Admin-only page."
 reviewkit finding file 42-2 <finding-id> --reason https://github.com/acme/app/issues/12
 reviewkit finding status 42-2
 ```
 
-Decisions are accepted once the run's report is done, and also after the run finished. A newer decision on the same finding of the same run replaces the earlier one.
+Decisions are accepted once the run's report is done, and also after the run finished. A newer decision on the same finding of the same run replaces the earlier one, kind included.
 
-An incremental run's stage spec lists the PR's open and dismissed findings in `baselineFindings`, from execute onwards. Plan, explain and audit never see it. Report revalidates the open findings and does not raise a dismissed one again without new evidence.
+### Dismissal kinds
+
+`finding dismiss` needs a `--kind`. Without one, or with one not listed here, it's refused with the list of kinds.
+
+| Kind | Means | `--reason` |
+| --- | --- | --- |
+| `contradicted` | The code shows it's handled | Required, and must cite that code as `path:line` or `path:start-end`, such as `src/a.ts:12`. The path needs a `/` or a `.` (`./Makefile:4`, not `Makefile:4`), so a time or a URL's port doesn't count |
+| `decided` | Decided outside the code: a design doc, an issue, a team call | Required: where it was decided, as a link or a short note |
+| `not-worth-it` | Valid, but not worth acting on | Optional |
+
+Dismissals recorded before kinds existed (state schema 21 and earlier) read as `unknown`. The kind shows in `finding status`, the stats export and the analytics page. Later, dismissals of each kind may suggest entries for the non-findings list; for now they're only counted.
+
+An incremental run's stage spec lists the PR's open and dismissed findings in `baselineFindings`, from execute onwards. Plan, explain and audit never see it. Each dismissed one carries its `reason` and `dismissalKind`. Report revalidates the open findings and does not raise a dismissed one again without new evidence: for a `contradicted` one, that's the cited code changing or no longer handling it.
 
 ## Already settled
 
@@ -51,6 +65,6 @@ reviewkit status --verbose
 reviewkit status --json
 ```
 
-For each rule, and each model that raised the finding, `status --verbose` counts this repository's findings by their latest decision (filed or dismissed) and whether they were resolved. A finding counts once per PR, however many runs raised it. Models come from the finding's recorded source models; findings without attribution count under `unknown`. Findings of runs finished before statuses existed are counted separately as unknown, never as new. In `status --json` these counts are under `findingOutcomes`, and `--pr`, `--since` and `--all-repos` narrow them ([stats-export.md](stats-export.md)). The same outcomes, per level and per stage that raised the finding, give accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)).
+For each rule, and each model that raised the finding, `status --verbose` counts this repository's findings by their latest decision (filed or dismissed) and whether they were resolved, then splits the dismissed ones by kind (CONTRADICTED, DECIDED, NOT WORTH IT, and UNTYPED for `unknown`). A finding counts once per PR, however many runs raised it. Models come from the finding's recorded source models; findings without attribution count under `unknown`. Findings of runs finished before statuses existed are counted separately as unknown, never as new. In `status --json` these counts are under `findingOutcomes`, with the split in each row's `dismissedByKind`, and `--pr`, `--since` and `--all-repos` narrow them ([stats-export.md](stats-export.md)). The same outcomes, per level and per stage that raised the finding, give accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)).
 
 These are inputs for judging precision, not a quality score. A resolved finding may have been fixed for another reason, and a finding nobody filed or dismissed tells you nothing.

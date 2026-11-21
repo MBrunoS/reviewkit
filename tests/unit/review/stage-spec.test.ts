@@ -117,6 +117,7 @@ it("lists the baseline's open and dismissed findings for an incremental run once
   for (const stage of ['execute', 'nearby', 'report', 'handoff', 'finish'] as const) {
     expect(spec(stage).baselineFindings).toEqual(earlier)
     expect(spec(stage).instructions.join(' ')).toMatch(/Do not raise a dismissed finding again unless you have new evidence/)
+    expect(spec(stage).instructions.join(' ')).toMatch(/dismissalKind saying why: contradicted/)
   }
   for (const stage of ['plan', 'explain', 'audit'] as const) expect(spec(stage)).not.toHaveProperty('baselineFindings')
   expect(spec('report', run)).not.toHaveProperty('baselineFindings')

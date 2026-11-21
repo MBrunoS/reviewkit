@@ -139,7 +139,8 @@ const SETUP_SCOPE_SCHEMA_VERSION = 18
 const STAGE_ATTEMPTS_SCHEMA_VERSION = 19
 const INLINE_REASON_SCHEMA_VERSION = 20
 const TARGETS_SCHEMA_VERSION = 21
-export const SCHEMA_VERSION = TARGETS_SCHEMA_VERSION
+const DISMISSAL_KINDS_SCHEMA_VERSION = 22
+export const SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION
 
 export interface RunConfig {
   schema: 1
@@ -354,6 +355,10 @@ export function openDb(path: string): Db {
             UNIQUE (repo, key)
           );
         `)
+        // Why a finding was dismissed (#71). Dismissals recorded before kinds keep a null kind and read as unknown.
+        if (version < DISMISSAL_KINDS_SCHEMA_VERSION) {
+          db.exec("ALTER TABLE finding_status ADD COLUMN dismissal_kind TEXT CHECK (dismissal_kind IN ('contradicted', 'decided', 'not-worth-it'))")
+        }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
