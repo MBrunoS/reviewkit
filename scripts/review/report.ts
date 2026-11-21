@@ -4,9 +4,9 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, subjectFromIntent, titleOf } from './check-report'
+import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, snapshotOf, subjectFromIntent, titleOf } from './check-report'
 import { hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
-import { isPrTarget, kindOf } from './target'
+import { isPrTarget, kindOf, short } from './target'
 import { CATEGORIES, FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
@@ -165,11 +165,29 @@ export function checkCitations(root: string, head: string, findings: Finding[]):
   return citations
 }
 
+/**
+ * Where a finding is. A GitHub permalink at the reviewed commit, except for
+ * uncommitted work: its head is a snapshot commit that only this clone has,
+ * so the location is `path:line` in a code span, read with
+ * `git show <snapshot>:<path>` (the report says how).
+ */
 function location(review: Review, { path, startLine, endLine }: CodeFinding): string {
   const range = startLine === endLine ? '' : `-${endLine}`
+  if (review.subject.kind === 'uncommitted') return codeSpan(`${path}:${startLine}${range}`)
   const urlRange = range ? `-L${endLine}` : ''
   const encoded = path.split('/').map((part) => encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`
+}
+
+/** Text as a Markdown code span, fenced with more backticks than it holds. */
+function codeSpan(text: string): string {
+  const fence = '`'.repeat(Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length)) + 1)
+  return text.includes('`') ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
+}
+
+/** How to read an uncommitted review's locations, which GitHub never has. */
+export function snapshotNote(head: string): string {
+  return `Locations are in the uncommitted snapshot ${short(head)}, which is not on GitHub: \`git show ${short(head)}:<path>\` shows a file as reviewed, until \`reviewkit cleanup\` removes the snapshot.`
 }
 
 function rankedFindings(review: Review, category: Review['findings'][number]['category']) {
@@ -315,7 +333,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const reportFile = join(ws, 'report.md')
     if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
       const report = readFileSync(reportFile, 'utf8')
-      const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin })
+      const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, ...snapshotOf(run) })
       if (issues.length) throw new Error(issues.join('\n'))
       saveReviewRecord(db, run.key, { markdown: report })
       return 'validated legacy report.md'
@@ -439,6 +457,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     checkCitations(run.root, run.head, findings)
     const skipped = skippedStages
     const stageNotes = [
+      kindOf(run.target) === 'uncommitted' ? snapshotNote(run.head) : '',
       run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
       run.level === 'lite' ? LITE_NOTE
@@ -463,7 +482,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     validateRenderInputs(record)
     const report = render(record)
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {
-      final: values.final === true, origin,
+      final: values.final === true, origin, ...snapshotOf(run),
       gapLinks: gapLinks(exportedFindings),
     })
     if (issues.length) throw new Error(issues.join('\n'))

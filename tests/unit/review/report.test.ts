@@ -1,5 +1,6 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
-import { deepReasons, deepSuggestion, exclusionNote, inlineNote, isNoneNote, renderRecord } from '../../../scripts/review/report'
+import { deepReasons, deepSuggestion, exclusionNote, inlineNote, isNoneNote, renderRecord, snapshotNote } from '../../../scripts/review/report'
+import { reportProblems } from '../../../scripts/review/check-report'
 import type { RenderableReview } from '../../../scripts/review/state'
 
 const findings: Review['findings'] = [{
@@ -112,4 +113,17 @@ describe('inlineNote', () => {
       .toBe('Ran inline instead of in a subagent: explain (codex exec cannot spawn agents)')
     expect(inlineNote([{ stage: 'explain' }])).toBe('')
   })
+})
+
+it('cites uncommitted work as local snapshot locations, never GitHub links to the snapshot', () => {
+  const { review } = record()
+  const rendered = renderRecord(record({
+    review: { ...review, specVersion: '0.6', subject: { repository: 'example/tasks', kind: 'uncommitted', base: 'b'.repeat(40), head: 'c'.repeat(40) } },
+    stageNotes: [snapshotNote('c'.repeat(40))],
+    prose: { ...record().prose, summary: "- Save tasks on submission.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Save | `src/task.ts:12` | Intent |" },
+  }))!
+  expect(rendered).toContain('**Evidence:** `src/task.ts:12` · A retry can save a second task.')
+  expect(rendered).toContain('`git show cccccccccccc:<path>`')
+  expect(rendered).not.toContain('https://github.com')
+  expect(reportProblems(rendered, undefined, { snapshot: 'c'.repeat(40) })).toEqual([])
 })

@@ -8995,6 +8995,7 @@ __export(check_report_exports, {
   markdownProblems: () => markdownProblems,
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems,
+  snapshotOf: () => snapshotOf,
   subjectFromIntent: () => subjectFromIntent,
   titleOf: () => titleOf
 });
@@ -9018,11 +9019,18 @@ function subjectFromIntent(intent) {
   if (match[2] === void 0 !== (pr === null) || pr && pr[1] !== match[2]) return;
   return { heading, origin: url.origin, repository: match[1], ...match[2] ? { number: Number(match[2]) } : {} };
 }
-function hasGithubLocations(cell, origin) {
+function hasGithubLocations(cell, origin, snapshot3) {
   const links = [...cell.matchAll(GITHUB_LINK)];
-  const remainder = cell.replace(GITHUB_LINK, "").replace(/<br\s*\/?\s*>/gi, "").replace(/[\s,;]/g, "");
-  if (!links.length || remainder) return false;
-  return links.every(([, label, href]) => isGithubLocation(label, href, origin));
+  const spans = snapshot3 ? [...cell.matchAll(SNAPSHOT_LOCATION)] : [];
+  let remainder = cell.replace(GITHUB_LINK, "");
+  if (snapshot3) remainder = remainder.replace(SNAPSHOT_LOCATION, "");
+  remainder = remainder.replace(/<br\s*\/?\s*>/gi, "").replace(/[\s,;]/g, "");
+  if (!(links.length + spans.length) || remainder) return false;
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !atSnapshot(href, snapshot3)) && spans.every(([, , label]) => isSnapshotLocation(label));
+}
+function isSnapshotLocation(label) {
+  const location2 = /^(\S(?:.*\S)?):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
+  return location2 !== null && (!location2[3] || Number(location2[3]) >= Number(location2[2]));
 }
 function isGithubLocation(label, href, origin) {
   const location2 = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
@@ -9100,8 +9108,8 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
     const rows = how.split("\n").filter((line) => /^\|/.test(line)).slice(2);
     if (!rows.length) problems.push(`"## How it's built" has no table rows`);
     rows.forEach((row, i) => {
-      if (!hasGithubLocations(row.split("|")[2]?.trim() ?? "", opts.origin ?? GITHUB_ORIGIN)) {
-        problems.push(`"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`);
+      if (!hasGithubLocations(row.split("|")[2]?.trim() ?? "", opts.origin ?? GITHUB_ORIGIN, opts.snapshot)) {
+        problems.push(opts.snapshot ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the uncommitted snapshot is not on GitHub; link removed code at the base commit` : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`);
       }
     });
   }
@@ -9121,7 +9129,13 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, "").replace(/<br\s*\/?\s*>/gi, ""))) {
     problems.push("still contains template placeholders like <finding>");
   }
-  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link);
+  if (opts.snapshot) {
+    const unreachable = [...report.matchAll(GITHUB_LINK)].filter(([, , href]) => atSnapshot(href, opts.snapshot));
+    if (unreachable.length) {
+      problems.push(`links to the uncommitted snapshot ${opts.snapshot.slice(0, 12)} on GitHub, where it never exists: ${unreachable.map(([link]) => link).join(", ")}. Write the location as \`path:line\``);
+    }
+  }
+  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link).replace(opts.snapshot ? SNAPSHOT_LOCATION : /(?!)/g, (span, _fence, label) => isSnapshotLocation(label) ? "" : span);
   const deleted = [.../* @__PURE__ */ new Set([
     ...withoutCitations.match(DELETED_FILES) ?? [],
     ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename4]) => basename4)
@@ -9165,6 +9179,9 @@ function markdownProblems(ws, report, opts) {
     explain: existsSync5(explainFile) ? readFileSync7(explainFile, "utf8") : void 0
   });
 }
+function snapshotOf(run2) {
+  return kindOf(run2.target) === "uncommitted" ? { snapshot: run2.head } : {};
+}
 function lengthWarning(level, report) {
   if (level !== "standard" || isTrivialReport(report)) return null;
   const lines = report.split(/\r?\n/).filter((line) => line.trim()).length;
@@ -9186,7 +9203,7 @@ function main3({ positionals, values: values2 }) {
   const intentFile = join5(ws, "intent.md");
   const exportFile = join5(ws, "review.json");
   const origin = existsSync5(intentFile) ? subjectFromIntent(readFileSync7(intentFile, "utf8"))?.origin : existsSync5(exportFile) ? JSON.parse(readFileSync7(exportFile, "utf8")).subject?.origin : void 0;
-  const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin });
+  const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin, ...snapshotOf(run2) });
   if (problems.length) {
     console.error(`report.md is incomplete:
 ${problems.map((p) => `- ${p}`).join("\n")}`);
@@ -9196,11 +9213,12 @@ ${problems.map((p) => `- ${p}`).join("\n")}`);
   if (long) console.error(`warning: ${long}`);
   console.log("report.md ok");
 }
-var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, titleOf, REMOVED_VERDICTS, isGap, isTrivialReport;
+var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, titleOf, SNAPSHOT_LOCATION, atSnapshot, REMOVED_VERDICTS, isGap, isTrivialReport;
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
     init_run_context();
+    init_target();
     init_depth();
     DELETED_FILES = /\b(?:plan|explain|nearby|audit|execute|checklist|signals|callers|intent|files)\.md\b|\brevert-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
     VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
@@ -9208,6 +9226,8 @@ var init_check_report = __esm({
     GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
     GITHUB_ORIGIN = "https://github.com";
     titleOf = (heading) => heading.replace(/^# [^:]*: /, "");
+    SNAPSHOT_LOCATION = /(?<!`)(`+)(?!`)[ ]?([^\r\n]+?)[ ]?(?<!`)\1(?!`)/g;
+    atSnapshot = (href, snapshot3) => snapshot3 !== void 0 && new RegExp(`/(?:blob|tree|commit)/${snapshot3}(?:[/#?]|$)`).test(href);
     REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
     isGap = (v) => v === "Fewer situations" || v === "Dropped, not explained";
     isTrivialReport = (report) => /^Trivial: [^\r\n]+$/.test(report.trim());
@@ -12468,7 +12488,8 @@ __export(report_exports, {
   needsDeep: () => needsDeep,
   renderRecord: () => renderRecord,
   renderReport: () => renderReport,
-  requireHumanConfirmation: () => requireHumanConfirmation
+  requireHumanConfirmation: () => requireHumanConfirmation,
+  snapshotNote: () => snapshotNote
 });
 import { execFileSync as execFileSync8 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
@@ -12540,9 +12561,17 @@ function checkCitations(root, head, findings) {
 }
 function location(review, { path, startLine, endLine }) {
   const range = startLine === endLine ? "" : `-${endLine}`;
+  if (review.subject.kind === "uncommitted") return codeSpan(`${path}:${startLine}${range}`);
   const urlRange = range ? `-L${endLine}` : "";
   const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`;
+}
+function codeSpan(text2) {
+  const fence = "`".repeat(Math.max(0, ...Array.from(text2.matchAll(/`+/g), ([run2]) => run2.length)) + 1);
+  return text2.includes("`") ? `${fence} ${text2} ${fence}` : `${fence}${text2}${fence}`;
+}
+function snapshotNote(head) {
+  return `Locations are in the uncommitted snapshot ${short(head)}, which is not on GitHub: \`git show ${short(head)}:<path>\` shows a file as reviewed, until \`reviewkit cleanup\` removes the snapshot.`;
 }
 function rankedFindings(review, category) {
   return review.findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk));
@@ -12671,7 +12700,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const reportFile = join12(ws, "report.md");
     if (values2.final && existsSync12(reportFile) && !hasStructuredReview(db, run2)) {
       const report2 = readFileSync15(reportFile, "utf8");
-      const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin });
+      const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, ...snapshotOf(run2) });
       if (issues2.length) throw new Error(issues2.join("\n"));
       saveReviewRecord(db, run2.key, { markdown: report2 });
       return "validated legacy report.md";
@@ -12793,6 +12822,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     checkCitations(run2.root, run2.head, findings);
     const skipped = skippedStages;
     const stageNotes = [
+      kindOf(run2.target) === "uncommitted" ? snapshotNote(run2.head) : "",
       run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
       run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? "")})`).join(", ")}` : "",
@@ -12819,6 +12849,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {
       final: values2.final === true,
       origin,
+      ...snapshotOf(run2),
       gapLinks: gapLinks(exportedFindings)
     });
     if (issues.length) throw new Error(issues.join("\n"));

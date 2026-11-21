@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
 import { openRun } from './run-context'
+import { kindOf } from './target'
 import { STANDARD_OUTPUT } from './depth'
 
 // Files the review stages write and the end-of-review trim deletes: the report
@@ -68,12 +69,35 @@ export const titleOf = (heading: string) => heading.replace(/^# [^:]*: /, '')
 // A Where cell contains only links, separated by commas, semicolons or <br>.
 // Compare the visible location with the URL so a clickable but misleading
 // path/line doesn't pass. Commit SHAs keep links useful after the PR moves.
-function hasGithubLocations(cell: string, origin: string): boolean {
+// An uncommitted review's head is a local snapshot commit that is never
+// pushed, so its locations are code spans (`path:line`) instead, read with
+// `git show <snapshot>:<path>`; links at other commits (removed code at the
+// base) still pass.
+function hasGithubLocations(cell: string, origin: string, snapshot?: string): boolean {
   const links = [...cell.matchAll(GITHUB_LINK)]
-  const remainder = cell.replace(GITHUB_LINK, '').replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
-  if (!links.length || remainder) return false
-  return links.every(([, label, href]) => isGithubLocation(label, href, origin))
+  const spans = snapshot ? [...cell.matchAll(SNAPSHOT_LOCATION)] : []
+  let remainder = cell.replace(GITHUB_LINK, '')
+  if (snapshot) remainder = remainder.replace(SNAPSHOT_LOCATION, '')
+  remainder = remainder.replace(/<br\s*\/?\s*>/gi, '').replace(/[\s,;]/g, '')
+  if (!(links.length + spans.length) || remainder) return false
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !atSnapshot(href, snapshot))
+    && spans.every(([, , label]) => isSnapshotLocation(label))
 }
+
+/**
+ * A snapshot location: a code span holding `path:line` or `path:start-end`.
+ * Group 2 is the span's text, whatever its backtick fence.
+ */
+const SNAPSHOT_LOCATION = /(?<!`)(`+)(?!`)[ ]?([^\r\n]+?)[ ]?(?<!`)\1(?!`)/g
+
+function isSnapshotLocation(label: string): boolean {
+  const location = /^(\S(?:.*\S)?):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
+  return location !== null && (!location[3] || Number(location[3]) >= Number(location[2]))
+}
+
+/** Whether a link points into a commit that exists only in the reviewer's clone. */
+const atSnapshot = (href: string, snapshot: string | undefined) =>
+  snapshot !== undefined && new RegExp(`/(?:blob|tree|commit)/${snapshot}(?:[/#?]|$)`).test(href)
 
 function isGithubLocation(label: string, href: string, origin: string): boolean {
   const location = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label)
@@ -124,7 +148,7 @@ export const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, 
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks } = {},
+  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks; snapshot?: string } = {},
 ): string[] {
   const problems: string[] = []
   // Removed behaviour the explainer found not fully replaced must reach the
@@ -192,8 +216,10 @@ export function reportProblems(
     const rows = how.split('\n').filter((line) => /^\|/.test(line)).slice(2)
     if (!rows.length) problems.push(`"## How it's built" has no table rows`)
     rows.forEach((row, i) => {
-      if (!hasGithubLocations(row.split('|')[2]?.trim() ?? '', opts.origin ?? GITHUB_ORIGIN)) {
-        problems.push(`"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`)
+      if (!hasGithubLocations(row.split('|')[2]?.trim() ?? '', opts.origin ?? GITHUB_ORIGIN, opts.snapshot)) {
+        problems.push(opts.snapshot
+          ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the uncommitted snapshot is not on GitHub; link removed code at the base commit`
+          : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`)
       }
     })
   }
@@ -213,8 +239,15 @@ export function reportProblems(
   if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, '').replace(/<br\s*\/?\s*>/gi, ''))) {
     problems.push('still contains template placeholders like <finding>')
   }
+  if (opts.snapshot) {
+    const unreachable = [...report.matchAll(GITHUB_LINK)].filter(([, , href]) => atSnapshot(href, opts.snapshot))
+    if (unreachable.length) {
+      problems.push(`links to the uncommitted snapshot ${opts.snapshot.slice(0, 12)} on GitHub, where it never exists: ${unreachable.map(([link]) => link).join(', ')}. Write the location as \`path:line\``)
+    }
+  }
   const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) =>
     isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? '' : link)
+    .replace(opts.snapshot ? SNAPSHOT_LOCATION : /(?!)/g, (span, _fence, label: string) => isSnapshotLocation(label) ? '' : span)
   const deleted = [...new Set([
     ...(withoutCitations.match(DELETED_FILES) ?? []),
     ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename]) => basename),
@@ -268,7 +301,7 @@ function recordedLinks(ws: string): GapLinks | undefined {
 }
 
 /** `gapLinks` defaults to the links recorded in review.json, never to text in the report. */
-export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks }): string[] {
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks; snapshot?: string }): string[] {
   if (opts.final && isTrivialReport(report)) return []
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
@@ -284,6 +317,11 @@ export function markdownProblems(ws: string, report: string, opts: { final?: boo
  * alone never fails a report, since caps and Also noted keep every finding.
  * Counts non-blank lines. Null when within the target or at another level.
  */
+/** The snapshot commit an uncommitted run reviews, which never leaves this clone. */
+export function snapshotOf(run: { target: string; head: string }): { snapshot?: string } {
+  return kindOf(run.target) === 'uncommitted' ? { snapshot: run.head } : {}
+}
+
 export function lengthWarning(level: string, report: string): string | null {
   if (level !== 'standard' || isTrivialReport(report)) return null
   const lines = report.split(/\r?\n/).filter((line) => line.trim()).length
@@ -313,7 +351,7 @@ export function main({ positionals, values }: Args): void {
     : existsSync(exportFile) ? JSON.parse(readFileSync(exportFile, 'utf8')).subject?.origin : undefined
   const problems = values.trivial
     ? report.trim() ? [] : ['report.md is empty']
-    : markdownProblems(ws, report, { final: values.final === true, origin })
+    : markdownProblems(ws, report, { final: values.final === true, origin, ...snapshotOf(run) })
   if (problems.length) {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
     process.exit(1)
