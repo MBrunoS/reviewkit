@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureRepo, openDb, startRun, type Db, type Run } from '../../../scripts/review/state'
 import { claim } from '../../../scripts/review/work'
-import { hasParaphrase, nextStages, parseRunId, runId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { hasParaphrase, isOptInStage, nextStages, parseRunId, runId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
 
 const run = (states: Partial<Record<Stage, StageState>>): StageRow[] =>
-  STAGES.filter((stage) => stage !== 'second-explain' || stage in states)
+  STAGES.filter((stage) => !isOptInStage(stage) || stage in states)
     .map((stage) => ({ stage, state: states[stage] ?? 'pending' }))
 
 const allDone = Object.fromEntries(STAGES.map((s) => [s, 'done'])) as Record<Stage, StageState>
@@ -28,6 +28,8 @@ describe('stage transitions', () => {
     ['the report waits for a running stage', { plan: 'done', explain: 'running', audit: 'done', execute: 'skipped', nearby: 'skipped' }, 'begin', 'report', /needs explain/],
     ['the second explanation waits for the primary', { explain: 'running', 'second-explain': 'pending' }, 'begin', 'second-explain', /needs explain/],
     ['the report waits for an enabled second explanation', { plan: 'done', explain: 'done', 'second-explain': 'pending', audit: 'done', execute: 'done', nearby: 'done' }, 'begin', 'report', /needs second-explain/],
+    ['lenses wait for the audit', { explain: 'done', lenses: 'pending' }, 'begin', 'lenses', /needs audit/],
+    ['the report waits for configured lenses', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done', lenses: 'pending' }, 'begin', 'report', /needs lenses/],
     ['the report begins once every earlier stage is settled', { plan: 'done', explain: 'done', audit: 'done', execute: 'skipped', nearby: 'done' }, 'begin', 'report', null],
     ['handoff waits for the report', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done' }, 'begin', 'handoff', /needs report/],
     ['finish waits for the hand-off', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done', report: 'done' }, 'begin', 'finish', /needs handoff/],

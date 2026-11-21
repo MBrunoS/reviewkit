@@ -35,6 +35,7 @@ import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, S
 import { checkStep, coordinatorWait, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
 import { independent, knownModel, modelName } from './verification'
 import { mutationStage, secondExplainStage } from './settings'
+import { enabledLenses, lensOutputProblem } from './ultra-lenses'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
 
@@ -139,6 +140,10 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   const file = OUTPUT[stage]
   if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
+  }
+  if (stage === 'lenses') {
+    const problem = lensOutputProblem(readFileSync(join(ws, OUTPUT.lenses!), 'utf8'), enabledLenses(run.level, run.config?.stages))
+    if (problem) throw new Refused(problem)
   }
   if ((stage === 'explain' || stage === 'second-explain') && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
     throw new Refused(`${file} has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`)

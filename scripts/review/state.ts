@@ -28,9 +28,11 @@ import type { Scope } from './scope'
 import type { Host, UserSettings } from './settings'
 import type { FastApprovalInput } from './fast-approval'
 import type { UsageCollection } from './usage'
+import { enabledLenses } from './ultra-lenses'
 import { describeTarget, prKey, prOf } from './target'
 import {
   AFTER,
+  isOptInStage,
   refusal,
   runId,
   STAGES,
@@ -152,8 +154,8 @@ export interface RunConfig {
   subagents: boolean
   /** Whether explain ran inline by the level's layout. Absent for runs started before #86's layouts. */
   explainInline?: boolean
-  stages: Omit<UserSettings['stages'], 'mutation' | 'secondExplain'> & { mutation?: boolean; secondExplain?: boolean }
-  models: UserSettings['models']
+  stages: Pick<UserSettings['stages'], 'nearby' | 'execute' | 'handoff' | 'revertCheck' | 'verifyFindings'> & Partial<UserSettings['stages']>
+  models: Record<Host, Omit<UserSettings['models'][Host], 'verifyUltra'> & { verifyUltra?: string }>
   /** Absent for runs started before budgets. */
   budget?: RunBudget
   /**
@@ -617,7 +619,7 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
     attempt_bound: number | null
     inline_reason: string | null
   }[]
-  return STAGES.filter((stage) => stage !== 'second-explain' || rows.some((row) => row.stage === stage)).map((stage) => {
+  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
     const r = rows.find((row) => row.stage === stage)
     return {
       stage, state: r?.state ?? 'pending', reason: r?.reason ?? null,
@@ -847,6 +849,9 @@ export function startRun(
       start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null, process.pid, localPidScope()) as { key: number }
     if (start.level === 'ultra' && start.config?.stages.secondExplain && !start.skip['second-explain']) {
       db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key)
+    }
+    if (enabledLenses(start.level, start.config?.stages).length && !start.skip.lenses) {
+      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'lenses', 'pending')").run(key)
     }
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now())
