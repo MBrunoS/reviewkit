@@ -9,7 +9,7 @@ import { openRun } from './run-context'
 import { isStage, OUTPUT, pinnedStages, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
 import { BLIND_STAGES, type listEvidence } from './evidence'
-import { effectiveStages, limitsFor, loadSettings, verificationModels, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
+import { effectiveStages, limitsFor, loadSettings, mutationStage, verificationModels, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
 import { loadConfig } from './config'
 import { testPatterns } from './paths'
@@ -192,6 +192,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     ...(stage === 'audit' && kindOf(run.target) === 'uncommitted' ? {
       revertCheck: { run: false, reason: UNCOMMITTED_REVERT },
     } : {}),
+    ...(stage === 'audit' && run.level === 'ultra' ? { mutationCheck: mutationStage(run) } : {}),
     ...(stage === 'report' && !lite ? {
       verification: {
         ...effectiveStages(settings, false).verifyFindings,

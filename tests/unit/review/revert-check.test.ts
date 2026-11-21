@@ -14,7 +14,7 @@ afterEach(() => {
   for (const r of repos.splice(0)) rmSync(r, { recursive: true, force: true })
 })
 
-type Files = Record<string, string>
+type Files = Record<string, string | null>
 /** A repository with a base and a head commit; returns the path and both SHAs. */
 function repoWith(base: Files, head: Files) {
   const repo = mkdtempSync(join(tmpdir(), 'reviewkit-revert-e2e-'))
@@ -23,8 +23,12 @@ function repoWith(base: Files, head: Files) {
   git('init', '--quiet')
   const commit = (files: Files, message: string) => {
     for (const [path, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(repo, path)), { recursive: true })
-      writeFileSync(join(repo, path), text)
+      const absolute = join(repo, path)
+      if (text === null) rmSync(absolute)
+      else {
+        mkdirSync(dirname(absolute), { recursive: true })
+        writeFileSync(absolute, text)
+      }
     }
     git('add', '-A')
     git('commit', '-qm', message)
@@ -34,10 +38,10 @@ function repoWith(base: Files, head: Files) {
 }
 
 /** Run the revert check and return its JSON report. */
-function revertCheck({ repo, base, head }: ReturnType<typeof repoWith>) {
+function revertCheck({ repo, base, head }: ReturnType<typeof repoWith>, ...flags: string[]) {
   const tmp = join(repo, '.tmp')
   mkdirSync(tmp, { recursive: true })
-  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'revert-check', '--base', base, '--head', head], {
+  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'revert-check', '--base', base, '--head', head, ...flags], {
     cwd: repo, encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(tmp, 'state.db') },
   })
   expect(r.status, r.stderr + r.stdout).toBe(0)
@@ -87,6 +91,43 @@ describe('revert-check, end to end', () => {
     expect(md).toContain('- `test/price.test.mjs`: node:test, because it imports node:test')
     expect(md).toContain('## Not revert-checked: no adapter runs them\n- `tests/test_price.py`: not JS/TS: no adapter runs it')
   }, 120_000)
+
+  it('finds a surviving boundary mutant using only revert-detecting changed tests and source lines', () => {
+    const suite = (file: string, title: string, assertion: string) =>
+      `import { it } from 'node:test'\nimport assert from 'node:assert/strict'\n` +
+      `import { queue } from '../src/${file}.mjs'\nit(${JSON.stringify(title)}, () => assert.equal(${assertion}))\n`
+    const renamed = 'export const moved = n => n >= 5\n'
+    const r = repoWith({
+      'src/queue.mjs': "export function queue(attempts, limit) {\n  if (attempts < 0) return 'invalid'\n  return 'keep'\n}\n",
+      'src/old.mjs': renamed,
+    }, {
+      'src/queue.mjs': "export function queue(attempts, limit) {\n  if (attempts < 0) return 'invalid'\n  if (attempts >= limit) return 'evict'\n  return 'keep'\n}\n",
+      'src/old.mjs': null,
+      'src/moved.mjs': renamed,
+      'test/evicts.test.mjs': suite('queue', 'evicts far above limit', "queue(10, 3), 'evict'"),
+      'test/keeps.test.mjs': suite('queue', 'keeps below limit', "queue(0, 3), 'keep'"),
+    })
+
+    const { json } = revertCheck(r, '--mutation')
+    expect(verdicts(json)).toEqual([
+      ['evicts far above limit', 'detects-change', true],
+      ['keeps below limit', 'still-passes', true],
+    ])
+    const folder = join(r.repo, '.review', `local-${r.head.slice(0, 10)}`)
+    const report = JSON.parse(readFileSync(join(folder, 'mutation-check.json'), 'utf8'))
+    expect(report).toMatchObject({
+      base: r.base, head: r.head, applicable: true, testFiles: ['test/evicts.test.mjs'],
+      generated: 2, skippedByCap: 0, skippedByTime: 0, ran: 2,
+      verdicts: [
+        { file: 'src/queue.mjs', line: 3, original: '>=', replacement: '>', verdict: 'survived' },
+        { file: 'src/queue.mjs', line: 3, original: 'attempts >= limit', replacement: '!(attempts >= limit)', verdict: 'killed' },
+      ],
+    })
+    const md = readFileSync(join(folder, 'mutation-check.md'), 'utf8')
+    expect(md).toContain('"src/queue.mjs":3 — no selected test distinguished ">=" from ">".')
+    expect(readFileSync(join(r.repo, 'src/queue.mjs'), 'utf8')).toContain("if (attempts >= limit) return 'evict'")
+    expect(execFileSync('git', ['-C', r.repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })).not.toContain('/.tmp/reviewkit-revert-')
+  }, 60_000)
 
   it('says "not applicable" when no adapter can run the changed tests', () => {
     const r = repoWith(

@@ -31,8 +31,9 @@ import { openRun, repoRoot } from './run-context'
 import { needsDeep, renderRecord, requireHumanConfirmation } from './report'
 import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, type RunState, type Stage, type StageAction } from './runs'
-import { checkStep, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
+import { checkStep, coordinatorWait, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
 import { knownModel } from './verification'
+import { mutationStage } from './settings'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
 
@@ -196,9 +197,10 @@ export function next({ positionals, values }: Args): void {
     const details = runDetails(db, run, stages)
     const { state } = details
     const owns = !run.coordinatorSession || run.coordinatorSession === process.env.REVIEWKIT_SESSION
-    const budget = state === 'active' && owns && (!run.waitingFor || !run.coordinatorSession) ? checkpoint(db, run) : undefined
+    const waiting = coordinatorWait(run)
+    const budget = state === 'active' && owns && !waiting ? checkpoint(db, run) : undefined
     const next = nextStages(state, stagesOf(db, run.key))
-    const settled = (run.waitingFor && run.coordinatorSession) || !owns ? { ...next, ready: [] } : next
+    const settled = waiting || !owns ? { ...next, ready: [] } : next
     const result = budget?.decisionRequired ? { ...settled, ready: [] } : settled
     if (values.json) {
       console.log(JSON.stringify({ run: run.id, ...details, ...result, ...(budget && budget.state !== 'none' ? { budget } : {}) }, null, 2))
@@ -282,7 +284,7 @@ function runsOfPr({ positionals, values }: Args): void {
     const newest = all.find(({ state }) => state === 'active' || state === 'finished')?.id === run.id
     const details = runDetails(db, run, stages)
     const next = nextStages(details.state, stages)
-    if (run.waitingFor && run.coordinatorSession) next.ready = []
+    if (coordinatorWait(run)) next.ready = []
     return {
       run: run.id,
       ...details,
@@ -291,6 +293,7 @@ function runsOfPr({ positionals, values }: Args): void {
       base: run.base,
       level: run.level,
       mode: run.mode,
+      ...(run.level === 'ultra' ? { mutationCheck: mutationStage(run) } : {}),
       incremental: run.incremental,
       previous: run.previous,
       workspace: workspaceFrom(run, root),

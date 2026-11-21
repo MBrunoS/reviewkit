@@ -95,6 +95,7 @@ const STAGE_LABELS: Record<keyof Choices['settings']['stages'], string> = {
   nearby: 'Nearby bugs',
   verifyFindings: 'Verify findings',
   revertCheck: 'Revert check',
+  mutation: 'Mutation check',
   execute: 'Execute',
   handoff: 'Hand-off',
 }
@@ -117,6 +118,7 @@ async function ask(start: Choices): Promise<Choices> {
       { value: 'nearby', label: STAGE_LABELS.nearby, hint: 'finds pre-existing bugs near the change and drafts issues' },
       { value: 'verifyFindings', label: STAGE_LABELS.verifyFindings, hint: 'a second model checks unproven claims' },
       { value: 'revertCheck', label: STAGE_LABELS.revertCheck, hint: 'do the PR’s tests fail without its change? 1–3 min' },
+      { value: 'mutation', label: STAGE_LABELS.mutation, hint: 'tests small changes to added code in Ultra, after the revert check' },
       { value: 'execute', label: STAGE_LABELS.execute, hint: 'probes untested cases on the PR running locally*' },
       { value: 'handoff', label: STAGE_LABELS.handoff, hint: 'leaves the app running with a checklist for you*' },
     ],
@@ -169,6 +171,7 @@ async function ask(start: Choices): Promise<Choices> {
         nearby: stages.includes('nearby'),
         verifyFindings: stages.includes('verifyFindings'),
         revertCheck: stages.includes('revertCheck'),
+        mutation: stages.includes('mutation'),
         execute: stages.includes('execute'),
         handoff: stages.includes('handoff'),
       },

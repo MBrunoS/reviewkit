@@ -42,7 +42,7 @@ import { kindOf, prOf } from './target'
 import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
 import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, runsInSubagent, specContext, type SpecContext } from './stage-spec'
-import { adoptStage, assertCoordinator, checkAdopt, checkStep, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
+import { adoptStage, assertCoordinator, coordinatorWait, checkAdopt, checkStep, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
 import type { Host } from './settings'
 import { knownModel } from './verification'
 
@@ -157,8 +157,9 @@ function closed(db: Db, run: Run, session: string | undefined): WorkResult | und
     assertCoordinator(run, session)
   } catch (error) {
     if (!(error instanceof Refused)) throw error
-    return run.waitingFor && run.coordinatorSession && run.coordinatorSession === session
-      ? { ...base, status: 'waiting', waitingFor: run.waitingFor, message: error.message }
+    const waitingFor = coordinatorWait(run)
+    return waitingFor && (run.coordinatorSession === undefined || run.coordinatorSession === session)
+      ? { ...base, status: 'waiting', waitingFor, message: error.message }
       : { ...base, status: 'blocked', message: error.message }
   }
   return undefined

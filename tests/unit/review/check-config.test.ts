@@ -34,6 +34,14 @@ describe('validateShape', () => {
     expect(validateShape({ paths: { tests: [] } })).toEqual(['paths.tests: unknown kind (test, generated, docs, config)'])
   })
 
+  it('validates mutation runner overrides with the revert runner schema', () => {
+    const mutation = { runners: [{ match: 'test', runner: 'node' as const }] }
+    expect(validateShape({ mutation })).toEqual([])
+    expect(mergeConfig({ mutation }).mutation).toEqual(mutation)
+    expect(validateShape({ mutation: { runners: [{ match: '.', runner: 'unknown' }] } }))
+      .toEqual(['mutation.runners[0].runner must be one of vitest, jest, node, mocha, bun'])
+  })
+
   it('checks each revert.runners entry, and names the old vitestConfigs field', () => {
     expect(validateShape({ revert: { runners: [{ match: '.', runner: 'vitest', config: 'vitest.config.ts' }, { match: '^api/', command: 'mocha {files} -O mochaFile={report}', format: 'junit' }] } })).toEqual([])
     expect(validateShape({ revert: { vitestConfigs: [] } })).toEqual([expect.stringMatching(/^revert\.vitestConfigs was replaced by revert\.runners/)])

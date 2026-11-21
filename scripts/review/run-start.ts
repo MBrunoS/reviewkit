@@ -87,7 +87,7 @@ import { LEFTOVERS_SHOWN, MECHANICAL_FILE, mechanicalChanges, mechanicalMarkdown
 import { capContext, rankCallers, scrubBoundary as scrub, untrustedBlock } from './context-limits'
 import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseReviewComments, renderComments, type ReviewComments } from './settled'
 import { recordUnchecked } from './evidence'
-import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, type Host } from './settings'
+import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, mutationStage, type Host } from './settings'
 import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
 
@@ -765,7 +765,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
     coordinatorSession: headless ? randomUUID() : options.session,
-    waitingFor: !headless && options.session && estimate.confirm ? 'confirmation' : undefined,
+    waitingFor: !headless && estimate.confirm && (options.session || depth.level === 'ultra') ? 'confirmation' : undefined,
     previous: previous?.id ?? null, scope: scope ?? null, skip,
     config: {
       schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
@@ -1041,6 +1041,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const started = startWorkspace()
   if (!('started' in started)) return started
   const run = started.started
+  const mutation = depth.level === 'ultra' ? mutationStage(run) : undefined
   const skipped = stagesOf(db, run.key).filter((st) => st.state === 'skipped')
   const lines = (k: PathKind) => changedLines(byKind(k))
   log(
@@ -1052,6 +1053,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       `  Review level: ${depth.level} (${unstated ? 'uncommitted work without --intent: Lite only' : depth.reason})\n` +
       (local?.uncommitted ? `  Snapshot of ${local.uncommitted.staged ? 'staged' : 'uncommitted'} changes on ${short(local.base)}: ${local.head}. Later edits don't change this review. No revert check.\n` : '') +
       (depth.risk && !headless ? `  ${ULTRA_HINT}\n` : '') +
+      (mutation ? `  Mutation check: ${mutation.run ? 'enabled' : mutation.reason}.\n` : '') +
       (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
         : `  Explanation: ${explainInline ? `inline (${layout.reason})` : 'in a background explainer'}\n` +
           (depth.level === 'standard' ? '  Standard: explanation targets removed behaviour, claims and signals; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n' : '')) +
@@ -1059,6 +1061,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
       `  ${TOKEN_NOTE}\n` +
       (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. ${levelName('lite')} estimate: ~${liteEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
+      (run.waitingFor === 'confirmation' && depth.level === 'ultra' && !options.session
+        ? `  To accept, set REVIEWKIT_SESSION to a UUID in your shell, then run reviewkit run resume ${run.id}.\n` : '') +
       `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
       `  tests: ${byKind('test').length} files, ${lines('test')} lines\n` +
       `  generated (hidden): ${byKind('generated').length} files, ${lines('generated')} lines` +

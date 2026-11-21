@@ -3851,10 +3851,32 @@ describe('a Lite review, through the bundle', () => {
     expect(deep.status, deep.stderr).toBe(0)
     expect(deep.stdout).toContain('Review level: deep (risk path src/auth/session.ts)')
     expect(deep.stdout).toContain('Ultra is available with --ultra')
+    const settings = (mutation: boolean) => invoke(['settings', 'set', '--json'], JSON.stringify({ stages: { mutation } }))
+    expect(settings(true).status).toBe(0)
     const ultra = run('run', 'start', '7', '--ultra', '--replace')
     expect(ultra.status, ultra.stderr).toBe(0)
     expect(ultra.stdout).toContain('Review level: ultra (--ultra override (automatic: deep, risk path src/auth/session.ts))')
     expect(ultra.stdout).not.toContain('Ultra is available')
+    expect(ultra.stdout).toMatch(/Confirmation required: Ultra always requires confirmation\. Lite estimate: ~/)
+    expect(ultra.stdout).toContain('Mutation check: enabled.')
+    expect(settings(false).status).toBe(0)
+
+    const id = '7-3'
+    expect(JSON.parse(run('status', id, '--json').stdout).runs[0]).toMatchObject({
+      activity: 'waiting', waitingFor: 'confirmation', next: { ready: [] }, mutationCheck: { run: true },
+    })
+    expect(JSON.parse(run('next', id, '--json').stdout)).toMatchObject({ waitingFor: 'confirmation', ready: [] })
+    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'waiting', waitingFor: 'confirmation', ready: [] })
+    const premature = run('stage', 'begin', id, 'explain')
+    expect(premature.status).toBe(1)
+    expect(premature.stderr).toContain('waiting for confirmation')
+    const prematureCheck = run('revert-check', id)
+    expect(prematureCheck.status).toBe(1)
+    expect(prematureCheck.stderr).toContain('awaiting Ultra confirmation')
+
+    env.REVIEWKIT_SESSION = '37bfc437-c05d-4f2c-9441-91b897c25f24'
+    step('run', 'resume', id)
+    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'claimed', spec: { run: id } })
   })
 })
 
@@ -4405,4 +4427,28 @@ describe('work and submit: races, stale workers and setup', () => {
     db.close()
     expect(hashed).toEqual({ sha256: createHash('sha256').update('the plan').digest('hex') })
   })
+})
+
+it('summarizes only a pinned mutation result in the Ultra report header', () => {
+  const head = taskCommit(1)
+  const base = 'b'.repeat(40)
+  const { id } = seed({
+    head, base, level: 'ultra',
+    config: {
+      schema: 1, version: '0.2.0', host: 'codex', diffBytes: 1, subagents: true,
+      stages: { ...DEFAULT_SETTINGS.stages, mutation: true }, models: DEFAULT_SETTINGS.models,
+    },
+  })
+  intent(id)
+  write(id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 1), 1) }))
+  const result = {
+    base, head, applicable: true, ran: 2, skippedByCap: 3, skippedByTime: 1,
+    verdicts: [{ verdict: 'survived' }, { verdict: 'timed-out' }],
+  }
+  write(id, 'mutation-check.json', JSON.stringify(result))
+  step('report', id)
+  expect(artifact(id, 'report.md')).toContain('Mutation check: 2 ran, 1 survived, 3 skipped by count limit, 1 skipped by time limit')
+  write(id, 'mutation-check.json', JSON.stringify({ ...result, head: base }))
+  step('report', id)
+  expect(artifact(id, 'report.md')).toContain('Mutation check: results unavailable')
 })

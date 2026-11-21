@@ -5,6 +5,7 @@
  *   reviewkit revert-check <run>            # after `reviewkit run start`, into the run's folder
  *   reviewkit revert-check --base <rev> --head <rev>
  *   options: --keep            leave the temp worktree for inspection
+ *            --mutation        run the mutation check in standalone mode
  *            --database-url U  run DB-gated tests (describe.skipIf(!hasDb)) against
  *                              U. Use a local throwaway DB, never your dev/staging copy.
  *
@@ -46,19 +47,21 @@
  */
 import { isPrTarget, kindOf, UNCOMMITTED_REVERT } from './target'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { REVERT_WORKTREE_PREFIX } from './cleanup'
 import type { Args } from './args'
 import { loadConfig } from './config'
 import { parseRunId } from './runs'
 import { openRun } from './run-context'
-import { classifyPath } from './paths'
+import { classifyPath, isExcluded } from './paths'
+import { mutationStage } from './settings'
+import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
 import { noInput } from './spawn'
 import {
   detectRunner, groupKey, invocation, isRunnableTest, parseReport, RUNNER_LABEL,
-  type Assignment, type CaseResult, type CaseStatus, type FileResult, type Group,
+  type Assignment, type CaseStatus, type FileResult, type Group,
 } from './runners'
 
 /** The command, run by cli.ts with its arguments already parsed. */
@@ -73,22 +76,29 @@ export function main({ positionals, values }: Args): void {
   const databaseUrl = flag('database-url')
   const useDb = Boolean(databaseUrl)
 
-  const git = (args: string[], cwd?: string) =>
-    execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).trim()
+  const gitRaw = (args: string[], cwd?: string) =>
+    execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
+  const git = (args: string[], cwd?: string) => gitRaw(args, cwd).trim()
   const root = git(['rev-parse', '--show-toplevel'])
   const cfg = loadConfig(root)
 
   let base: string
   let head: string
   let outDir: string
+  let mutation = values.mutation === true
+  let excludedFiles = new Set<string>()
   const id = positionals[0]
   if (positionals.length > 1 || (id !== undefined && !parseRunId(id))) {
     console.error('usage: reviewkit revert-check <run> | --base <rev> --head <rev>')
     process.exit(2)
   }
   if (id) {
+    if (mutation) throw new Error('--mutation is only for standalone checks; Ultra uses stages.mutation')
     const { db, run } = openRun(id)
     db.close()
+    mutation = mutationStage(run).run
+    if (run.level === 'ultra' && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
+    excludedFiles = new Set(run.config?.exclude?.files)
     if (run.mode === 'headless') {
       console.error('reviewkit revert-check: headless Phase A does not execute PR code')
       process.exit(1)
@@ -111,15 +121,22 @@ export function main({ positionals, values }: Args): void {
     outDir = join(root, '.review', `local-${head.slice(0, 10)}`)
   }
   mkdirSync(outDir, { recursive: true })
+  if (mutation) {
+    for (const name of ['mutation-check.json', 'mutation-check.md']) rmSync(join(outDir, name), { force: true })
+  }
+  const noMutation = (reason: string, failed?: true) => writeMutationReport(outDir, {
+    base, head, applicable: false, reason, failed, testFiles: [],
+    generated: 0, skippedByCap: 0, skippedByTime: 0, ran: 0, verdicts: [],
+  })
 
   // ── what changed ────────────────────────────────────────────────────────────
-  const changed = git(['diff', '--no-renames', '--name-only', base, head]).split('\n').filter(Boolean)
+  const changed = gitRaw(['diff', '--no-renames', '--name-only', '-z', base, head]).split('\0').filter(Boolean)
   const sourcePaths = changed.filter((p) => classifyPath(p, cfg) === 'source')
   // Each changed test file goes to the runner that owns it (runners.ts,
   // detectRunner): a `revert.runners` entry, the nearest runner config, the
   // package's test script or dependencies. A file no adapter can run is listed
   // with the reason instead of crashing another runner.
-  const headFiles = git(['ls-tree', '-r', '--name-only', head]).split('\n').filter(Boolean)
+  const headFiles = gitRaw(['ls-tree', '-r', '--name-only', '-z', head]).split('\0').filter(Boolean)
   const headText = new Map<string, string | undefined>()
   const readAtHead = (p: string) => {
     if (!headText.has(p)) {
@@ -192,6 +209,7 @@ export function main({ positionals, values }: Args): void {
     const report = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] }
     writeFileSync(join(outDir, 'revert-check.json'), JSON.stringify(report, null, 2) + '\n')
     writeFileSync(join(outDir, 'revert-check.md'), `# Revert check\n\nNot applicable: ${why}.\n` + notRunSection())
+    if (mutation) noMutation(why)
     console.log(`revert check not applicable: ${why}`)
     process.exit(0)
   }
@@ -200,10 +218,12 @@ export function main({ positionals, values }: Args): void {
   // A case is the PR's if its file is new, or any line in its span (its `it(`
   // line up to the next case) was added/edited. Edits to a shared beforeEach
   // alone don't mark cases — the auditor reads tests.diff for those.
-  function addedLines(path: string): Set<number> | 'all' {
-    if (!existsAt(base, path)) return 'all'
+  function addedLines(path: string, renamedFrom?: string): Set<number> | 'all' {
+    if (!renamedFrom && !existsAt(base, path)) return 'all'
     const lines = new Set<number>()
-    const diff = git(['diff', '-U0', '--no-renames', base, head, '--', path])
+    const paths = renamedFrom ? [renamedFrom, path] : [path]
+    const diff = git(['--literal-pathspecs', 'diff', '-U0', renamedFrom ? '--find-renames' : '--no-renames',
+      '--no-ext-diff', '--no-textconv', base, head, '--', ...paths])
     for (const m of diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
       const start = Number(m[1])
       const count = m[2] === undefined ? 1 : Number(m[2])
@@ -213,12 +233,6 @@ export function main({ positionals, values }: Args): void {
   }
 
   // ── worktree + runs ─────────────────────────────────────────────────────────
-
-  const wt = join(tmpdir(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}`)
-  if (existsSync(wt)) {
-    spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
-    rmSync(wt, { recursive: true, force: true })
-  }
 
   const env = { ...process.env }
   delete env.DATABASE_URL
@@ -242,8 +256,14 @@ export function main({ positionals, values }: Args): void {
     }
   }
 
+  const wt = mkdtempSync(join(tmpdir(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`))
+  const wtRoot = realpathSync(wt)
+  function removeWorktree() {
+    const removed = spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
+    if (removed.status !== 0) rmSync(wt, { recursive: true, force: true })
+  }
   const interrupt = () => {
-    if (!keep) spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
+    if (!keep) removeWorktree()
     process.exit(130)
   }
   process.on('SIGINT', interrupt)
@@ -298,16 +318,21 @@ export function main({ positionals, values }: Args): void {
   const passInputs = [...new Set([...runnable, ...sourcePaths])].sort()
 
   // Files that run together: same runner, config, directory and command.
-  const groups = new Map<string, Group>()
-  for (const [file, a] of assigned) {
-    const { why: _why, ...g } = a
-    const key = groupKey(g)
-    groups.set(key, { ...g, files: [...(groups.get(key)?.files ?? []), file] })
+  function groupFiles(assignments: Iterable<[string, Assignment]>): Group[] {
+    const grouped = new Map<string, Group>()
+    for (const [file, a] of assignments) {
+      const { why: _why, ...g } = a
+      const key = groupKey(g)
+      grouped.set(key, { ...g, files: [...(grouped.get(key)?.files ?? []), file] })
+    }
+    return [...grouped.values()]
   }
+  const groups = groupFiles(assigned)
   const runnersUsed = [...new Set([...groups.values()].map((g) => RUNNER_LABEL[g.runner]))]
 
   let passExit = 0
   let runs = 0
+  let timedOut = false
   /** Run every group once for a pass. */
   function runTests(label: 'head' | 'reverted'): FileResult[] {
     passExit = 0
@@ -319,14 +344,24 @@ export function main({ positionals, values }: Args): void {
    * does when one file fails to load, gets each file on its own, so one
    * broken file doesn't hide the others.
    */
-  function runGroup(g: Group, label: string): FileResult[] {
+  function runGroup(g: Group, label: string, deadline?: number): FileResult[] {
+    if (deadline !== undefined && performance.now() >= deadline) {
+      timedOut = true
+      return []
+    }
     const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` })
     for (const [path, text] of Object.entries(inv.setup)) writeFileSync(path, text)
     rmSync(inv.report, { force: true })
     const what = g.config ?? (g.runner === 'command' ? g.command : `${RUNNER_LABEL[g.runner]} defaults`)
     console.log(`→ ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`)
     const runEnv = inv.nodeOptions ? { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, ...inv.nodeOptions].filter(Boolean).join(' ') } : env
-    const ran = spawnSync(inv.cmd, inv.args, { cwd: inv.cwd, env: runEnv, shell: inv.shell, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    const ran = deadline === undefined
+      ? spawnSync(inv.cmd, inv.args, { cwd: inv.cwd, env: runEnv, shell: inv.shell, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+      : runTimedTest(inv.cmd, inv.args, inv.shell, Math.max(1, Math.floor(deadline - performance.now())), inv.cwd, runEnv)
+    if (deadline !== undefined && (ran.status === 124 || (ran.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')) {
+      timedOut = true
+      return []
+    }
     if (ran.status !== 0 && passExit === 0) passExit = ran.status ?? 1
     const output = `${ran.stderr ?? ''}\n${ran.stdout ?? ''}`.trim() || String(ran.error ?? '')
     let results: FileResult[] | undefined
@@ -340,7 +375,7 @@ export function main({ positionals, values }: Args): void {
       }
     }
     if (!results) {
-      if (g.files.length > 1) return g.files.flatMap((f) => runGroup({ ...g, files: [f] }, label))
+      if (g.files.length > 1 && deadline === undefined) return g.files.flatMap((f) => runGroup({ ...g, files: [f] }, label))
       const tail = output.split('\n').filter((l) => l.trim()).slice(-8).join('\n')
       return [{ file: g.files[0], cases: [], loadError: `${RUNNER_LABEL[g.runner]} wrote no report (exit ${ran.status ?? 'signal'}): ${tail}`.slice(0, 600) }]
     }
@@ -362,6 +397,164 @@ export function main({ positionals, values }: Args): void {
       msg.split('\n')[0],
     )
 
+  // ── verdicts ────────────────────────────────────────────────────────────────
+  const runnerOf = (file: string) => RUNNER_LABEL[assigned.get(file)?.runner ?? 'command']
+  type Verdict = 'detects-change' | 'crashed' | 'still-passes' | 'broken-at-head' | 'not-run'
+  interface Row { file: string; runner: string; name: string; isNew: boolean; verdict: Verdict; evidence?: string }
+  const rows: Row[] = []
+  const headLoadErrors: { file: string; error: string }[] = []
+
+  function collectVerdicts(): void {
+    for (const hf of headRun) {
+      if (hf.loadError) {
+        headLoadErrors.push({ file: hf.file, error: hf.loadError })
+        continue
+      }
+      const added = addedLines(hf.file)
+      const baseSource = added === 'all' ? '' : git(['show', `${base}:${hf.file}`])
+      const sorted = [...hf.cases].sort((a, b) => (a.line ?? 0) - (b.line ?? 0))
+      const rf = revertedRun.find((r) => r.file === hf.file)
+
+      sorted.forEach((c, i) => {
+        const start = c.line ?? 0
+        const end = (sorted.slice(i + 1).find((n) => (n.line ?? 0) > start)?.line ?? Infinity) - 1
+        const ours = added === 'all' || [...added].some((l) => l >= start && l <= end)
+        if (!ours) return
+        // New = its title isn't in the base file (it.each titles are formatted,
+        // so a renamed parameterised case reads as new — acceptable).
+        const push = (verdict: Verdict, evidence?: string) =>
+          rows.push({ file: c.file, runner: runnerOf(c.file), name: c.name, isNew: added === 'all' || !baseSource.includes(c.title), verdict, evidence })
+
+        if (c.status === 'failed') return push('broken-at-head', c.failure)
+        if (c.status !== 'passed') return push('not-run')
+        if (rf?.loadError) return push('crashed', rf.loadError)
+
+        const r = rf?.cases.find((x) => x.name === c.name)
+        if (!r) return push('crashed', 'case missing from reverted run')
+        if (r.status === 'passed') return push('still-passes')
+        if (r.status !== 'failed') return push('not-run')
+        push(isCrash(r.failure) ? 'crashed' : 'detects-change', r.failure)
+      })
+    }
+  }
+
+  /** Run bounded groups on one source snapshot. */
+  function mutationPass(selected: Group[], label: string, deadline: number) {
+    passExit = 0
+    timedOut = false
+    const results: FileResult[] = []
+    for (const group of selected) {
+      results.push(...runGroup(group, label, deadline))
+      if (timedOut) break
+    }
+    return { results, timedOut, exit: passExit }
+  }
+
+  /** A pure rename changes the file's path without adding any source lines. */
+  function renamedSourcePaths(): Map<string, string> {
+    const records = gitRaw(['diff', '--find-renames', '--name-status', '-z', base, head]).split('\0')
+    const renames = new Map<string, string>()
+    for (let i = 0; i < records.length - 1;) {
+      const status = records[i++]
+      const original = records[i++]
+      if (status.startsWith('R')) renames.set(records[i++], original)
+      else if (status.startsWith('C')) i++
+    }
+    return renames
+  }
+
+  function runMutation(): void {
+    const end = performance.now() + MUTATION_LIMITS.totalMs
+    const eligible = rows.filter((row) => row.verdict === 'detects-change' && !excludedFiles.has(row.file) && !isExcluded(row.file, cfg.exclude, cfg))
+    const testFiles = [...new Set(eligible.map((r) => r.file))]
+    if (testFiles.length === 0) return noMutation('no changed test file detected the revert')
+    const overrides = cfg.mutation?.runners ?? []
+    const mutationConfig = { ...cfg, revert: { ...cfg.revert, runners: [...overrides, ...cfg.revert.runners] } }
+    const selectedGroups = groupFiles(testFiles.flatMap((file): [string, Assignment][] => {
+      const assignment = detectRunner(file, repo, mutationConfig)
+      return assignment.runner === null ? [] : [[file, assignment]]
+    }))
+    if (selectedGroups.length === 0) return noMutation('no mutation runner can run the selected tests')
+
+    if (!lstatSync(wt).isDirectory() || realpathSync(wt) !== wtRoot) throw new Error('the isolated worktree was replaced')
+    git(['reset', '--hard', head], wt)
+    const renames = renamedSourcePaths()
+    const contents = new Map<string, { source: string; mode: number }>()
+    const regularFile = (p: string) => {
+      try {
+        const stat = lstatSync(p)
+        if (stat.isFile() && realpathSync(p) === p) return stat
+      } catch {}
+    }
+    const candidates = sourcePaths.flatMap((file) => {
+      if (performance.now() >= end) return []
+      if (excludedFiles.has(file) || isExcluded(file, cfg.exclude, cfg) || !/\.[cm]?[jt]sx?$/.test(file)) return []
+      const path = join(wtRoot, file)
+      const stat = regularFile(path)
+      if (!stat) return []
+      const source = readFileSync(path, 'utf8')
+      const found = mutationsOf(file, source, addedLines(file, renames.get(file)))
+      if (found.length > 0) contents.set(file, { source, mode: stat.mode & 0o777 })
+      return found
+    })
+    if (performance.now() >= end) return noMutation('the time budget expired while collecting mutation candidates', true)
+    if (candidates.length === 0) return noMutation('no supported mutation on a changed source line')
+
+    // The selected subset (and any runner override) can behave differently
+    // from the full revert check. Compare to a clean pass with these same groups.
+    const clean = mutationPass(selectedGroups, 'mutation baseline', Math.min(end, performance.now() + MUTATION_LIMITS.perMutantMs))
+    const baseline = clean.results
+    const baselineValid = !clean.timedOut && eligible.every((row) =>
+      baseline.some((file) => file.file === row.file && !file.loadError
+        && file.cases.some((c) => c.name === row.name && c.status === 'passed')))
+    const selected = selectMutations(candidates, MUTATION_LIMITS.mutants)
+    let ran = 0
+    let skippedByTime = 0
+
+    const verdicts = selected.map(({ file, line, original, replacement, start, end: offsetEnd }) => {
+      const row = { file, line, original, replacement }
+      const path = join(wtRoot, file)
+      const { source, mode } = contents.get(file)!
+      if (performance.now() >= end) {
+        skippedByTime++
+        return { ...row, verdict: 'not-run' as const, reason: 'time cap reached' }
+      }
+      if (!baselineValid) return { ...row, verdict: 'not-run' as const, reason: 'the mutation baseline did not run the revert-detecting cases' }
+      if (!regularFile(path) || readFileSync(path, 'utf8') !== source) {
+        return { ...row, verdict: 'not-run' as const, reason: 'the worktree file changed since the mutation baseline' }
+      }
+
+      // Replace atomically without following a hard-linked destination. Restore
+      // only within the checked worktree, even if a test rewrites this file.
+      const parent = dirname(path)
+      const writeSource = (text: string) => {
+        if (realpathSync(parent) !== parent) throw new Error('a mutation path no longer belongs to the isolated worktree')
+        const temp = mkdtempSync(join(parent, '.reviewkit-mutation-'))
+        try {
+          const pending = join(temp, 'source')
+          writeFileSync(pending, text, { mode })
+          renameSync(pending, path)
+        } finally {
+          rmSync(temp, { recursive: true, force: true })
+        }
+      }
+      let outcome: MutationOutcome
+      try {
+        writeSource(source.slice(0, start) + replacement + source.slice(offsetEnd))
+        ran++
+        const pass = mutationPass(selectedGroups, `mutant ${ran}`, Math.min(end, performance.now() + MUTATION_LIMITS.perMutantMs))
+        outcome = mutationVerdict(baseline, pass, isCrash)
+      } finally {
+        writeSource(source)
+      }
+      return { ...row, ...outcome }
+    })
+    writeMutationReport(outDir, {
+      base, head, applicable: true, testFiles, generated: candidates.length,
+      skippedByCap: candidates.length - selected.length, skippedByTime, ran, verdicts,
+    })
+  }
+
   let headRun: FileResult[] = []
   let revertedRun: FileResult[] = []
   const captured: { pass: 'head' | 'reverted'; ranAt: string; inputs: Record<string, string | null>; exitCode: number }[] = []
@@ -378,56 +571,24 @@ export function main({ positionals, values }: Args): void {
     captured.push({ pass: 'head', ranAt: headAt, inputs: headInputs, exitCode: passExit })
 
     for (const p of sourcePaths) {
-      if (existsAt(base, p)) git(['checkout', base, '--', p], wt)
+      if (existsAt(base, p)) git(['--literal-pathspecs', 'checkout', base, '--', p], wt)
       else rmSync(join(wt, p), { force: true })
     }
     const revertedInputs = captureInputs(passInputs)
     const revertedAt = new Date().toISOString()
     revertedRun = runTests('reverted')
     captured.push({ pass: 'reverted', ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit })
+    collectVerdicts()
+    if (mutation) {
+      try {
+        runMutation()
+      } catch (error) {
+        console.warn(`reviewkit mutation check: ${(error as Error).message}`)
+        noMutation('the mutation probe could not finish', true)
+      }
+    }
   } finally {
-    if (!keep) {
-      spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
-    }
-  }
-
-  // ── verdicts ────────────────────────────────────────────────────────────────
-  const runnerOf = (file: string) => RUNNER_LABEL[assigned.get(file)?.runner ?? 'command']
-  type Verdict = 'detects-change' | 'crashed' | 'still-passes' | 'broken-at-head' | 'not-run'
-  interface Row { file: string; runner: string; name: string; isNew: boolean; verdict: Verdict; evidence?: string }
-  const rows: Row[] = []
-  const headLoadErrors: { file: string; error: string }[] = []
-
-  for (const hf of headRun) {
-    if (hf.loadError) {
-      headLoadErrors.push({ file: hf.file, error: hf.loadError })
-      continue
-    }
-    const added = addedLines(hf.file)
-    const baseSource = added === 'all' ? '' : git(['show', `${base}:${hf.file}`])
-    const sorted = [...hf.cases].sort((a, b) => (a.line ?? 0) - (b.line ?? 0))
-    const rf = revertedRun.find((r) => r.file === hf.file)
-
-    sorted.forEach((c, i) => {
-      const start = c.line ?? 0
-      const end = (sorted.slice(i + 1).find((n) => (n.line ?? 0) > start)?.line ?? Infinity) - 1
-      const ours = added === 'all' || [...added].some((l) => l >= start && l <= end)
-      if (!ours) return
-      // New = its title isn't in the base file (it.each titles are formatted,
-      // so a renamed parameterised case reads as new — acceptable).
-      const push = (verdict: Verdict, evidence?: string) =>
-        rows.push({ file: c.file, runner: runnerOf(c.file), name: c.name, isNew: added === 'all' || !baseSource.includes(c.title), verdict, evidence })
-
-      if (c.status === 'failed') return push('broken-at-head', c.failure)
-      if (c.status !== 'passed') return push('not-run')
-      if (rf?.loadError) return push('crashed', rf.loadError)
-
-      const r = rf?.cases.find((x) => x.name === c.name)
-      if (!r) return push('crashed', 'case missing from reverted run')
-      if (r.status === 'passed') return push('still-passes')
-      if (r.status !== 'failed') return push('not-run')
-      push(isCrash(r.failure) ? 'crashed' : 'detects-change', r.failure)
-    })
+    if (!keep) removeWorktree()
   }
 
   // ── report ──────────────────────────────────────────────────────────────────

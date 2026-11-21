@@ -52,7 +52,7 @@ export function validateShape(raw: unknown): string[] {
       errors.push(`${where} is not a valid regex: ${(e as Error).message}`)
     }
   }
-  const known = new Set(['$schema', 'paths', 'exclude', 'neverTrivial', 'trivialCheckbox', 'signals', 'mobileRoot', 'revert'])
+  const known = new Set(['$schema', 'paths', 'exclude', 'neverTrivial', 'trivialCheckbox', 'signals', 'mobileRoot', 'revert', 'mutation'])
   for (const k of Object.keys(c)) if (!known.has(k)) errors.push(`unknown field "${k}"`)
   if (c.paths !== undefined) {
     if (typeof c.paths !== 'object' || c.paths === null) errors.push('paths must be an object')
@@ -87,24 +87,25 @@ export function validateShape(raw: unknown): string[] {
       })
   }
   if (c.mobileRoot !== undefined && typeof c.mobileRoot !== 'string') errors.push('mobileRoot must be a string')
-  if (c.revert !== undefined) {
-    const r = c.revert
-    if (typeof r !== 'object' || r === null || Array.isArray(r)) errors.push('revert must be an object')
-    else {
-      for (const k of Object.keys(r)) {
-        if (k === 'vitestConfigs') errors.push('revert.vitestConfigs was replaced by revert.runners: write each entry as { "match", "runner": "vitest", "config" }')
-        else if (k !== 'runners') errors.push(`revert.${k}: unknown field`)
-      }
-      if (r.runners !== undefined) {
-        if (!Array.isArray(r.runners)) errors.push('revert.runners must be an array')
-        else r.runners.forEach((v: any, i: number) => errors.push(...runnerEntryErrors(v, `revert.runners[${i}]`, regex)))
-      }
+  for (const kind of ['revert', 'mutation'] as const) {
+    const section = c[kind]
+    if (section === undefined) continue
+    if (typeof section !== 'object' || section === null || Array.isArray(section)) {
+      errors.push(`${kind} must be an object`)
+      continue
     }
+    for (const key of Object.keys(section)) {
+      if (kind === 'revert' && key === 'vitestConfigs') errors.push('revert.vitestConfigs was replaced by revert.runners: write each entry as { "match", "runner": "vitest", "config" }')
+      else if (key !== 'runners') errors.push(`${kind}.${key}: unknown field`)
+    }
+    if (section.runners === undefined) continue
+    if (!Array.isArray(section.runners)) errors.push(`${kind}.runners must be an array`)
+    else section.runners.forEach((entry: unknown, i: number) => errors.push(...runnerEntryErrors(entry, `${kind}.runners[${i}]`, regex)))
   }
   return errors
 }
 
-/** One `revert.runners` entry: a built-in runner (and its config), or a JUnit command. */
+/** One runner override: a built-in runner (and its config), or a JUnit command. */
 // `regex` reports a bad `match` itself, into validateShape's list.
 function runnerEntryErrors(v: any, where: string, regex: (where: string, value: unknown) => unknown): string[] {
   const errors: string[] = []
@@ -159,9 +160,11 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
     for (const s of raw.signals ?? [])
       if (s.unlessFiles && !files.some((f) => new RegExp(s.unlessFiles).test(f))) warnings.push(`signal "${s.title}": unlessFiles ${JSON.stringify(s.unlessFiles)} matches no file, so its note always shows`)
     if (raw.mobileRoot && !files.some((f) => f.startsWith(raw.mobileRoot))) warnings.push(`mobileRoot "${raw.mobileRoot}" has no files`)
-    for (const v of raw.revert?.runners ?? []) {
-      if (v.config && !files.includes(v.config)) warnings.push(`revert.runners: ${v.config} does not exist`)
-      if (!files.some((f) => new RegExp(v.match).test(f))) warnings.push(`revert.runners pattern ${JSON.stringify(v.match)} matches no file`)
+    for (const kind of ['revert', 'mutation'] as const) {
+      for (const v of raw[kind]?.runners ?? []) {
+        if (v.config && !files.includes(v.config)) warnings.push(`${kind}.runners: ${v.config} does not exist`)
+        if (!files.some((f) => new RegExp(v.match).test(f))) warnings.push(`${kind}.runners pattern ${JSON.stringify(v.match)} matches no file`)
+      }
     }
   }
   return { kinds, warnings }
