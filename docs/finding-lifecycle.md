@@ -38,7 +38,7 @@ An incremental run's stage spec lists the PR's open and dismissed findings in `b
 Two more inputs record points that are already settled, and the report applies one rule to both (`skills/review-pr/settled.md`):
 
 - **`comments.md`**, for a PR: `run start` fetches its review threads and top-level comments with `gh api graphql`, leaving out bots (a `Bot` author, or a login ending in `[bot]`). Each entry has the path and line, whether the thread is open, resolved or outdated, its author's association with the repository, a link, and the opening comment and latest reply, shortened, in nonce-bound untrusted tags like `intent.md`. It's capped by `budget.limits.commentsChars`, with a visible cut notice and a Not checked line. A commit, range or uncommitted review has no threads, so no `comments.md`. If the fetch fails, the file says so and the review goes on.
-- **`non-findings.md`**: the project's list of what isn't a problem here, one `##` heading per entry.
+- **`non-findings.md`**: a copy of the project's `.reviewkit/org/non-findings.md` ([format](review-spec.md#local-review-inputs)).
 
 Only the report stage reads them (and a Lite review's single pass, which writes the report), and the verifier, through the verification input's `context`. Plan, explain, audit, nearby and execute never do, so they still look at the change fresh.
 

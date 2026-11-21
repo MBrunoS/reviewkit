@@ -229,7 +229,7 @@ reviewkit check config --config draft.json   # a draft
 reviewkit check config --json                # for agents
 ```
 
-- **Errors** (exit 1): invalid JSON, an unknown field, a field of the wrong type, a regex that doesn't compile, an `exclude` entry that isn't a valid glob.
+- **Errors** (exit 1): invalid JSON, an unknown field, a field of the wrong type, a regex that doesn't compile, an `exclude` entry that isn't a valid glob, a broken review rule, or a `.reviewkit/org/non-findings.md` entry with no reason under its heading or a heading used twice.
 - **The classification:** how every tracked file is classified, with a count and samples per kind. With no config, this shows what the defaults make of the repository.
 - **Warnings:**
   - patterns that match no file;
@@ -241,7 +241,7 @@ reviewkit check config --json                # for agents
 
 Write a review rule when you want the agent to check a specific convention. The CLI selects the applicable rules before the review stages run. The agent checks the evidence and records the triggering rule ID if it finds a problem.
 
-ReviewKit reads optional organization files from the local checkout. A tool such as the Yardmaster CLI can populate `.reviewkit/org/rules.md` and `.reviewkit/org/misses.md`. Their [Markdown format](review-spec.md#local-review-inputs) works with files maintained by hand as well.
+ReviewKit reads optional organization files from the local checkout. A tool such as the Yardmaster CLI can populate `.reviewkit/org/rules.md`, `.reviewkit/org/misses.md` and `.reviewkit/org/non-findings.md`. Their [Markdown format](review-spec.md#local-review-inputs) works with files maintained by hand as well. `reviewkit check config` validates the rules and the non-findings.
 
 Rule IDs determine precedence, from least to most specific.
 
@@ -250,6 +250,8 @@ Rule IDs determine precedence, from least to most specific.
 3. Matching rules under `## Rules by change type` in `.reviewkit/project.md`.
 
 An applicable rule replaces the lower layer's rule with the same ID. An unmatched change-type rule leaves the lower layer in effect. The CLI places the resulting rules in the run's `signals.md` and snapshots the other project notes separately. The planner and explainer also receive the optional organization miss history. They use it for examples of review gaps.
+
+`.reviewkit/org/non-findings.md` lists what isn't a problem in this project, and why: a pattern reviews keep flagging that the project has decided is fine. Only the report and the verifier read it, never the planner, explainer or audit. A finding that matches an entry isn't raised again without new evidence; it's listed under **Also noted** with the entry's heading. If the report does raise it, with new evidence, the finding names the entry it overrides. A PR's existing review threads work the same way ([Already settled](finding-lifecycle.md#already-settled)).
 
 A change-type rule can match by path or by the exact title of a `config.json` signal that has hits in this review. Either selector can activate the rule. The CLI matches path selectors against changed, non-generated paths from Git. It computes signal hits using the configured regular expressions on file paths and, when specified, added lines. For incremental reviews the selectors use the changes since the previous review.
 

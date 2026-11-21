@@ -36,6 +36,8 @@
  *   callers.md     changed symbols and source-only caller candidates
  *   comments.md    a PR's review threads and top-level comments, without
  *                  bots — for the report and the verifier only (settled.ts)
+ *   non-findings.md  the project's `.reviewkit/org/non-findings.md`, the
+ *                  same readers
  *   signals.md     facts from the diff (env vars, removed behaviour and
  *                  the project's own `signals`
  *                  rules) that the explainer checks the PR's claims against
@@ -50,7 +52,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
+import { ensureReviewDirExcluded, loadConfig, ORG_MISSES_PATH, ORG_NON_FINDINGS_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, projectRunsApp } from './config'
 import {
   classifyPath,
   excludePatterns,
@@ -78,7 +80,7 @@ import { RUN_COMMANDS } from './cli'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { capContext, rankCallers, scrubBoundary as scrub, untrustedBlock } from './context-limits'
-import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, parseReviewComments, renderComments, type ReviewComments } from './settled'
+import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseReviewComments, renderComments, type ReviewComments } from './settled'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, type Host } from './settings'
 import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
@@ -876,6 +878,11 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     writeFileSync(join(outDir, 'project.md'), rules.notes)
     const orgMisses = localFile(ORG_MISSES_PATH)
     if (orgMisses.trim()) writeFileSync(join(outDir, 'org-misses.md'), orgMisses)
+    const nonFindings = localFile(ORG_NON_FINDINGS_PATH)
+    if (nonFindings.trim()) {
+      for (const error of nonFindingEntries(nonFindings).errors) console.warn(`warning: ${ORG_NON_FINDINGS_PATH} ${error}. Fix it, then check with \`reviewkit check config\``)
+      writeFileSync(join(outDir, NON_FINDINGS_FILE), nonFindings)
+    }
     if (view && reviewComments !== undefined) {
       if (typeof reviewComments === 'string') writeFileSync(join(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments))
       else {
@@ -950,7 +957,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
 
     const files = ['report-prose.json', 'intent.md', 'source.diff', 'tests.diff', 'files.md',
       'callers.md', 'signals.md', 'project.md', ...(orgMisses.trim() ? ['org-misses.md'] : []),
-      ...(view && reviewComments !== undefined ? [COMMENTS_FILE] : [])]
+      ...(nonFindings.trim() ? [NON_FINDINGS_FILE] : []), ...(view && reviewComments !== undefined ? [COMMENTS_FILE] : [])]
     if (baseline) {
       mkdirSync(join(outDir, 'baseline'))
       for (const [file, contents] of Object.entries(baseline)) {

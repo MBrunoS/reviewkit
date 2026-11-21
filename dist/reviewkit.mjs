@@ -134,7 +134,7 @@ function ensureReviewDirExcluded(root) {
   mkdirSync(join(excludeFile, ".."), { recursive: true });
   appendFileSync(excludeFile, "\n# PR review workspaces (reviewkit)\n.review/\n");
 }
-var RUNNER_NAMES, DEFAULT_CONFIG, CONFIG_PATH, PROJECT_NOTES_PATH, ORG_RULES_PATH, ORG_MISSES_PATH;
+var RUNNER_NAMES, DEFAULT_CONFIG, CONFIG_PATH, PROJECT_NOTES_PATH, ORG_RULES_PATH, ORG_MISSES_PATH, ORG_NON_FINDINGS_PATH;
 var init_config = __esm({
   "scripts/review/config.ts"() {
     "use strict";
@@ -152,6 +152,7 @@ var init_config = __esm({
     PROJECT_NOTES_PATH = join(".reviewkit", "project.md");
     ORG_RULES_PATH = join(".reviewkit", "org", "rules.md");
     ORG_MISSES_PATH = join(".reviewkit", "org", "misses.md");
+    ORG_NON_FINDINGS_PATH = join(".reviewkit", "org", "non-findings.md");
   }
 });
 
@@ -13928,6 +13929,11 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
     writeFileSync4(join13(outDir, "project.md"), rules.notes);
     const orgMisses = localFile(ORG_MISSES_PATH);
     if (orgMisses.trim()) writeFileSync4(join13(outDir, "org-misses.md"), orgMisses);
+    const nonFindings = localFile(ORG_NON_FINDINGS_PATH);
+    if (nonFindings.trim()) {
+      for (const error of nonFindingEntries(nonFindings).errors) console.warn(`warning: ${ORG_NON_FINDINGS_PATH} ${error}. Fix it, then check with \`reviewkit check config\``);
+      writeFileSync4(join13(outDir, NON_FINDINGS_FILE), nonFindings);
+    }
     if (view && reviewComments !== void 0) {
       if (typeof reviewComments === "string") writeFileSync4(join13(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments));
       else {
@@ -14013,6 +14019,7 @@ ${shown}${more}`;
       "signals.md",
       "project.md",
       ...orgMisses.trim() ? ["org-misses.md"] : [],
+      ...nonFindings.trim() ? [NON_FINDINGS_FILE] : [],
       ...view && reviewComments !== void 0 ? [COMMENTS_FILE] : []
     ];
     if (baseline) {
@@ -14719,6 +14726,8 @@ function main12({ positionals, values: values2 }) {
     report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) => `${error.startsWith("org:") ? org : notes}: ${error}`));
   }
   report.errors.push(...riskPathRules(projectNotes).errors.map((error) => `${notes} ${error}`));
+  const nonFindings = join14(root, ORG_NON_FINDINGS_PATH);
+  if (existsSync14(nonFindings)) report.errors.push(...nonFindingEntries(readFileSync17(nonFindings, "utf8")).errors.map((error) => `${nonFindings}: ${error}`));
   if (asJson) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(report.configFile ? `config: ${report.configFile}` : `no ${CONFIG_PATH}: showing what the defaults make of this repository`);
@@ -14739,6 +14748,7 @@ var init_check_config = __esm({
     init_depth();
     init_paths();
     init_review_rules();
+    init_settled();
     init_runners();
     init_scope();
     init_spawn();
