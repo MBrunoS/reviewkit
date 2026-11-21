@@ -29,6 +29,8 @@ import {
   stageHistory,
   stagesOf,
   stageStep,
+  targetKeyOf,
+  targetNumber,
   SCHEMA_VERSION,
   saveReviewRecord,
   startRun,
@@ -468,7 +470,7 @@ describe('schema', () => {
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(20)
+    expect(SCHEMA_VERSION).toBe(21)
     expect(getRun(db, repo, run.id)?.key).toBe(run.key)
     expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
     expect(db.prepare('SELECT COUNT(*) AS n FROM finding_status').get()).toEqual({ n: 0 })
@@ -477,6 +479,24 @@ describe('schema', () => {
     expect(runEstimateOf(db, run.key)).toMatchObject({ inputTokens: 1 })
   })
 
+
+  it('upgrades a schema 20 database, keeping PR run ids and workspaces, and numbers other targets below zero', () => {
+    const pr = started(startRun(db, start()))
+    db.exec('DROP TABLE targets; ALTER TABLE runs DROP COLUMN target; PRAGMA user_version = 20;')
+    db.close()
+    db = openDb(path)
+    expect(getRun(db, repo, pr.id)).toMatchObject({ id: pr.id, target: `pr-${pr.pr}`, workspace: pr.workspace })
+    expect(pr.workspace).toBe(`.review/pr-${pr.pr}/runs/${pr.seq}`)
+    const key = 'commit-0123456789ab'
+    expect(targetNumber(db, repo, key)).toBeUndefined()
+    const n = targetNumber(db, repo, key, true)!
+    expect(n).toBeLessThan(0)
+    expect(targetNumber(db, repo, key, true)).toBe(n)
+    expect(targetKeyOf(db, repo, n)).toBe(key)
+    const commit = started(startRun(db, start({ pr: n, target: key })))
+    expect(commit).toMatchObject({ id: `${key}-1`, target: key, workspace: `.review/${key}/runs/1` })
+    expect(runsOf(db, repo, n).map((run) => run.id)).toEqual([`${key}-1`])
+  })
 
   it('refuses databases from before the supported per-user schema', () => {
     db.exec('PRAGMA user_version = 7')

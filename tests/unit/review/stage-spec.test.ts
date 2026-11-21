@@ -11,7 +11,7 @@ import { STANDARD_FREE_SEARCHES, stageSpec } from '../../../scripts/review/stage
 import type { Run } from '../../../scripts/review/state'
 
 const root = resolve(__dirname, '../../..')
-const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, seq: 1, root: '/repo with spaces', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null }
+const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo with spaces', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null }
 
 it('all stage contracts resolve to shipped skills and share the same pinned workspace and CLI', () => {
   for (const host of ['claude', 'codex'] as const) {
@@ -286,4 +286,15 @@ it('counts searches and listings toward the leads budget at Standard only (#86)'
   for (const stage of ['report', 'nearby', 'execute'] as const) {
     expect(stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000).instructions.join(' '), stage).not.toContain('Searches count at Standard')
   }
+})
+
+it('tells the audit of uncommitted work that the revert check is off, and names a non-PR target without a PR number (#58)', () => {
+  const key = 'uncommitted-0123456789ab'
+  const uncommitted: Run = { ...run, id: `${key}-1`, pr: -1, target: key, workspace: `.review/${key}/runs/1` }
+  const audit = stageSpec(uncommitted, 'audit', 'claude', mergeSettings({}), root, 100_000)
+  expect(audit).toMatchObject({ target: key, revertCheck: { run: false, reason: 'uncommitted work has no commit of its own to revert' } })
+  expect(audit).not.toHaveProperty('pr')
+  expect(stageSpec(uncommitted, 'plan', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('revertCheck')
+  expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000)).toMatchObject({ pr: 42, target: 'pr-42' })
+  expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('revertCheck')
 })

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureRepo, openDb, startRun, type Db, type Run } from '../../../scripts/review/state'
 import { claim } from '../../../scripts/review/work'
-import { hasParaphrase, nextStages, parseRunId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { hasParaphrase, nextStages, parseRunId, runId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
 
 const run = (states: Partial<Record<Stage, StageState>>): StageRow[] =>
   STAGES.map((stage) => ({ stage, state: states[stage] ?? 'pending' }))
@@ -75,9 +75,18 @@ describe('the next stage', () => {
 
 describe('run ids', () => {
   it('carry the PR, and name the workspace', () => {
-    expect(parseRunId('42-3')).toEqual({ pr: 42, seq: 3 })
-    expect(workspaceOf(42, 3)).toBe('.review/pr-42/runs/3')
-    for (const bad of ['42', '42-0', '0-1', '42-3-1', 'pr-42', '']) expect(parseRunId(bad)).toBeNull()
+    expect(parseRunId('42-3')).toEqual({ target: 'pr-42', pr: 42, seq: 3 })
+    expect(runId('pr-42', 3)).toBe('42-3')
+    expect(workspaceOf('pr-42', 3)).toBe('.review/pr-42/runs/3')
+    for (const bad of ['42', '42-0', '0-1', '42-3-1', 'pr-42', 'pr-42-1', 'commit-0123456789ab', 'commit-0123-1', '']) expect(parseRunId(bad)).toBeNull()
+  })
+
+  it('carry the target key of a commit, range or uncommitted review', () => {
+    for (const key of ['commit-0123456789ab', 'range-0123456789ab-fedcba987654', 'uncommitted-0123456789ab']) {
+      expect(runId(key, 2)).toBe(`${key}-2`)
+      expect(parseRunId(`${key}-2`)).toEqual({ target: key, seq: 2 })
+      expect(workspaceOf(key, 2)).toBe(`.review/${key}/runs/2`)
+    }
   })
 })
 

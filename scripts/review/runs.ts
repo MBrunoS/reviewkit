@@ -6,6 +6,7 @@
  * A stage is `pending`, `running`, `done`, `failed` or `skipped`. Done and
  * skipped both satisfy a later stage's prerequisite; failed does not.
  */
+import { parseRunIdOf, runIdOf } from './target'
 export const STAGES = ['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const
 export type Stage = (typeof STAGES)[number]
 export type StageState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
@@ -118,14 +119,14 @@ export function nextStages(run: RunState, stages: StageRow[]): { ready: Stage[];
   }
 }
 
-/** A run's id is `<pr>-<seq>`: the PR stays readable in logs, which `reviewkit usage` matches on. */
-export const runId = (pr: number, seq: number) => `${pr}-${seq}`
-export function parseRunId(id: string): { pr: number; seq: number } | null {
-  const m = /^([1-9]\d*)-([1-9]\d*)$/.exec(id)
-  return m ? { pr: Number(m[1]), seq: Number(m[2]) } : null
-}
+/**
+ * A PR run's id is `<pr>-<seq>`, and another target's is `<key>-<seq>` (target.ts):
+ * the target stays readable in logs, which `reviewkit usage` matches on.
+ */
+export const runId = runIdOf
+export const parseRunId = parseRunIdOf
 /** Where a run's files live, relative to the repository root. Derived from the id, so any session can find it. */
-export const workspaceOf = (pr: number, seq: number) => `.review/pr-${pr}/runs/${seq}`
+export const workspaceOf = (target: string, seq: number) => `.review/${target}/runs/${seq}`
 
 /** The stages a Lite review never runs: its one pass is the report stage. */
 export const LITE_SKIPS: readonly Stage[] = ['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff']

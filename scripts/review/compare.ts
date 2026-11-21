@@ -1,4 +1,5 @@
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util'
+import { describeTarget } from './target'
 import { usageError, type Args } from './args'
 import type { Review } from './check-review'
 import type { ReviewEstimate } from './estimate'
@@ -98,7 +99,7 @@ function describeRun({ run, review, stages, usage: stored, estimate }: RunSnapsh
     ? { ...stored, gaps: [...stored.gaps, 'Saved usage was collected before closeout.'] }
     : stored ?? null
   return {
-    id: run.id, pr: run.pr, base: run.base, mergeBase: run.mergeBase, head: run.head, level: run.level,
+    id: run.id, pr: run.pr > 0 ? run.pr : null, target: run.target, base: run.base, mergeBase: run.mergeBase, head: run.head, level: run.level,
     scope: run.scope ?? null, incremental: run.incremental, previous: run.previous, mode: run.mode,
     phase: review?.phase ?? (run.state === 'finished' ? 'final' : 'draft'),
     version: run.config?.version ?? review?.verdict.producedBy.version ?? null, config: run.config ?? null,
@@ -183,7 +184,7 @@ export function main({ positionals, values }: Args): void {
       lines.push(`Rates per million tokens: ${JSON.stringify(rates.models)}`)
     }
     for (const run of [before, after]) {
-      lines.push('', `${run.id} · PR #${run.pr} · ${run.level} ${run.incremental ? `incremental from ${run.previous ?? 'unknown'}` : 'full'} · ${run.mode} ${run.phase} · ReviewKit ${run.version ?? 'unknown'}`)
+      lines.push('', `${run.id} · ${run.pr === null ? describeTarget(run.target) : `PR #${run.pr}`} · ${run.level} ${run.incremental ? `incremental from ${run.previous ?? 'unknown'}` : 'full'} · ${run.mode} ${run.phase} · ReviewKit ${run.version ?? 'unknown'}`)
       lines.push(`  base ${run.base} · merge base ${run.mergeBase} · head ${run.head}`)
       lines.push(`  Run settings: ${run.config ? JSON.stringify(run.config) : 'unavailable'}`)
       lines.push(`  Expected scope: ${run.scope ? JSON.stringify(run.scope.expectedPaths) : 'unavailable'}`)

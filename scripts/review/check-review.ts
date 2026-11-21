@@ -7,6 +7,7 @@ import { usageError, type Args } from './args'
 import { CATEGORIES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import type { StoredLevel } from './depth'
 import { parseRunId } from './runs'
+import { kindOf, short, type TargetKind } from './target'
 import { openRun } from './run-context'
 import { GITHUB_ORIGIN } from './check-report'
 import { matchesPath, pathPattern, scopeFinding, type Scope } from './scope'
@@ -29,13 +30,14 @@ export type CodeFinding = Omit<Finding, 'evidence'> & {
 type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>>
 
 export interface Review {
-  specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5'
+  specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5' | '0.6'
   reviewId: string
   supersedes?: string
   phase: 'draft' | 'final'
   mode: 'interactive' | 'headless'
   confirmedBy?: string
-  subject: { repository: string; origin?: string; pullRequest: number; base: string; head: string }
+  /** v0.6 adds `kind`; `pullRequest` is present exactly when the subject is a pull request. */
+  subject: { repository: string; origin?: string; kind?: SubjectKind; pullRequest?: number; base: string; head: string }
   verdict: ReturnType<typeof verdictOf> & {
     producedBy: { tool: string; version: string; models?: Record<string, string> }
   }
@@ -64,8 +66,22 @@ export interface Coverage {
   budget?: { tokens: number; used: number | null; decision: 'continue' | 'finish' | null }
 }
 
+/** What a review looked at (v0.6). Earlier versions review pull requests only. */
+export type SubjectKind = 'pullRequest' | 'commit' | 'range' | 'uncommitted'
+export const SUBJECT_KINDS: Record<TargetKind, SubjectKind> = { pr: 'pullRequest', commit: 'commit', range: 'range', uncommitted: 'uncommitted' }
+
+/** How a report's heading names its subject: "PR #42", "commit 0123456789ab", … */
+export function subjectLabel({ kind, pullRequest, base, head }: Review['subject']): string {
+  switch (kind ?? 'pullRequest') {
+    case 'pullRequest': return `PR #${pullRequest}`
+    case 'commit': return `commit ${short(head)}`
+    case 'range': return `range ${short(base)}..${short(head)}`
+    case 'uncommitted': return `uncommitted changes on ${short(base)}`
+  }
+}
+
 /** v0.3 and later exclude disputed findings from the verdict and carry verification. */
-const currentSpec = (version: Review['specVersion']) => version === '0.3' || version === '0.4' || version === '0.5'
+const currentSpec = (version: Review['specVersion']) => version === '0.3' || version === '0.4' || version === '0.5' || version === '0.6'
 
 export function verdictOf(
   findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[],
@@ -95,7 +111,7 @@ export function reviewProblems(input: unknown): string[] {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
   if (input.coverage) {
-    if (input.specVersion !== '0.4' && input.specVersion !== '0.5') problems.push('coverage requires specVersion 0.4 or later')
+    if (!['0.4', '0.5', '0.6'].includes(input.specVersion)) problems.push('coverage requires specVersion 0.4 or later')
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push('coverage.complete must be false exactly when required work went unchecked')
     }
@@ -165,7 +181,9 @@ export function reviewProblems(input: unknown): string[] {
 
 function runReviewProblems(db: Db, run: Run, review: Review, final = false): string[] {
   const problems: string[] = []
-  if (review.reviewId !== run.id || review.subject.pullRequest !== run.pr ||
+  const kind = review.subject.kind ?? 'pullRequest'
+  if (review.reviewId !== run.id || kind !== SUBJECT_KINDS[kindOf(run.target)] ||
+      (kind === 'pullRequest' && review.subject.pullRequest !== run.pr) ||
       review.subject.head !== run.head || review.subject.base !== run.base) {
     problems.push('review.json belongs to a different run')
   }

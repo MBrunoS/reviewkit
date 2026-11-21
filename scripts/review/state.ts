@@ -26,6 +26,7 @@ import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
 import type { Host, UserSettings } from './settings'
 import type { UsageCollection } from './usage'
+import { describeTarget, prKey, prOf } from './target'
 import {
   AFTER,
   refusal,
@@ -137,7 +138,8 @@ const RUN_SETUP_SCHEMA_VERSION = 17
 const SETUP_SCOPE_SCHEMA_VERSION = 18
 const STAGE_ATTEMPTS_SCHEMA_VERSION = 19
 const INLINE_REASON_SCHEMA_VERSION = 20
-export const SCHEMA_VERSION = INLINE_REASON_SCHEMA_VERSION
+const TARGETS_SCHEMA_VERSION = 21
+export const SCHEMA_VERSION = TARGETS_SCHEMA_VERSION
 
 export interface RunConfig {
   schema: 1
@@ -180,6 +182,8 @@ export interface RenderableReview {
   scopeUnknown: boolean
   /** "N files excluded from the diffs (…)": absent when the run excluded nothing, or predates exclusions. */
   exclusions?: string
+  /** The reviewed head when GitHub doesn't have it, so findings cite it as `path:line`. Absent: link to GitHub. */
+  localHead?: string
 }
 
 export type ReviewRecord = RenderableReview | {
@@ -220,7 +224,7 @@ function readLegacyReview(run: Run): { review?: Review; markdown?: string } {
   let markdown: string | undefined
   try {
     const parsed = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8')) as Review
-    if (!reviewProblems(parsed).length && parsed.subject.pullRequest === run.pr &&
+    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? 'pullRequest') === 'pullRequest' && parsed.subject.pullRequest === run.pr &&
         parsed.subject.head === run.head && parsed.subject.base === run.base) review = parsed
   } catch (error) {
     if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -339,6 +343,17 @@ export function openDb(path: string): Db {
         `)
         // Why a stage its spec routed to a subagent ran inline, as the coordinator reported it (#86).
         if (version < INLINE_REASON_SCHEMA_VERSION) db.exec('ALTER TABLE stages ADD COLUMN inline_reason TEXT')
+        // Commit, range and uncommitted targets (#57, #58). Their runs keep the per-PR keying
+        // with a negative number from `targets`, and `runs.target` names them. PR runs leave it null.
+        if (version < TARGETS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN target TEXT;
+          CREATE TABLE targets (
+            id INTEGER PRIMARY KEY,
+            repo INTEGER NOT NULL REFERENCES repos (id),
+            key TEXT NOT NULL,
+            UNIQUE (repo, key)
+          );
+        `)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
@@ -356,6 +371,28 @@ export function ensureRepo(db: Db, key: string): number {
   if (found !== undefined) return found
   db.prepare('INSERT INTO repos (key, created_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING').run(key, now())
   return find()!
+}
+
+/**
+ * The number a target's runs are keyed by: the PR number for a PR, else a
+ * negative per-repo number, created on first use when `create` is set.
+ */
+export function targetNumber(db: Db, repo: number, key: string, create = false): number | undefined {
+  const pr = prOf(key)
+  if (pr !== undefined) return pr
+  const find = () => (db.prepare('SELECT id FROM targets WHERE repo = ? AND key = ?').get(repo, key) as { id: number } | undefined)?.id
+  let id = find()
+  if (id === undefined && create) {
+    db.prepare('INSERT INTO targets (repo, key) VALUES (?, ?) ON CONFLICT (repo, key) DO NOTHING').run(repo, key)
+    id = find()
+  }
+  return id === undefined ? undefined : -id
+}
+
+/** The key of the target a run number belongs to. */
+export function targetKeyOf(db: Db, repo: number, pr: number): string | undefined {
+  if (pr > 0) return prKey(pr)
+  return (db.prepare('SELECT key FROM targets WHERE repo = ? AND id = ?').get(repo, -pr) as { key: string } | undefined)?.key
 }
 
 /** Open the user's database for the repository at `root`, with its repo row. Every command opens it this way. */
@@ -439,9 +476,12 @@ export interface Run {
   /** Internal: what stages, files, findings and usage reference. */
   key: number
   repo: number
-  /** `<pr>-<seq>`: what people type, unique within its repo. */
+  /** `<pr>-<seq>`, or `<target>-<seq>` for a target other than a PR: what people type, unique within its repo. */
   id: string
+  /** The PR number. Negative for a target other than a PR: a per-repo number from `targets`, never a GitHub PR. */
   pr: number
+  /** The target key (target.ts): `pr-<N>`, `commit-<sha12>`, `range-<sha12>-<sha12>` or `uncommitted-<sha12>`. */
+  target: string
   seq: number
   /** The worktree the run was started in: its workspace is under it. */
   root: string
@@ -475,6 +515,7 @@ interface RunRow {
   repo: number
   id: string
   pr: number
+  target?: string | null
   seq: number
   root: string
   base: string
@@ -505,6 +546,7 @@ const toRun = (r: RunRow): Run => ({
   repo: r.repo,
   id: r.id,
   pr: r.pr,
+  target: r.target ?? prKey(r.pr),
   seq: r.seq,
   root: r.root,
   base: r.base,
@@ -526,7 +568,7 @@ const toRun = (r: RunRow): Run => ({
   state: r.state,
   createdAt: r.created_at,
   finishedAt: r.finished_at,
-  workspace: workspaceOf(r.pr, r.seq),
+  workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq),
 })
 
 /** A run by the id people type, in this repo. */
@@ -578,6 +620,8 @@ export interface StartRun {
   waitingFor?: WaitingFor
   repo: number
   pr: number
+  /** The target key when it isn't a PR; `pr` is then its number from `targetNumber`. */
+  target?: string
   root: string
   base: string
   mergeBase: string
@@ -737,8 +781,9 @@ export function startRun(
   db: Db, start: StartRun, opts: { replace?: boolean; replaceRun?: string; install?: (run: Run) => void } = {},
 ): StartResult {
   const { repo, pr } = start
+  const target = start.target ?? prKey(pr)
   const reservation = transaction(db, () => {
-    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`PR #${pr} is being cleaned up; retry run start`)
+    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`${describeTarget(target)} is being cleaned up; retry run start`)
     const preparing = preparingRun(db, repo, pr, start)
     if (preparing) return { active: preparing }
     const expired = db.prepare(
@@ -760,7 +805,7 @@ export function startRun(
     const selected = opts.replaceRun === undefined ? undefined : getRun(db, repo, opts.replaceRun)
     if (opts.replaceRun !== undefined && (!selected || selected.pr !== start.pr ||
         selected.replacedBy || (selected.state !== 'active' && selected.disposition !== 'cancelled'))) {
-      throw new Refused(`run ${opts.replaceRun} is not an active or cancelled replacement target for PR #${start.pr}`)
+      throw new Refused(`run ${opts.replaceRun} is not an active or cancelled replacement target for ${describeTarget(target)}`)
     }
     if (active && (selected ? active.key !== selected.key : !opts.replace)) return { active: toRun(active) }
     const replacement = selected ?? (active && toRun(active))
@@ -775,12 +820,12 @@ export function startRun(
     const { seq } = db.prepare(
       'INSERT INTO run_sequences (repo, pr, seq) VALUES (?, ?, 1) ON CONFLICT (repo, pr) DO UPDATE SET seq = seq + 1 RETURNING seq',
     ).get(repo, start.pr) as { seq: number }
-    const id = runId(start.pr, seq)
+    const id = runId(target, seq)
     // Reserve the run id without taking the active slot until installation succeeds.
     const createdAt = new Date(Date.now()).toISOString()
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key",
-    ).get(repo, id, start.pr, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, createdAt,
+      "INSERT INTO runs (repo, id, pr, target, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key",
+    ).get(repo, id, start.pr, start.target ?? null, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, createdAt,
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
       start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null, process.pid, localPidScope()) as { key: number }
     for (const [stage, reason] of Object.entries(start.skip)) {
@@ -1178,7 +1223,8 @@ export function retentionCandidates(
     ORDER BY r.pr, rank
   `).all(repo) as unknown as (RunRow & { rank: number; newest_seq: number; baseline: number })[]
   return rows.filter((row) => {
-    if (row.baseline || (row.rank === 1 && open.has(row.pr)) || (row.pr === except && row.seq === row.newest_seq)) return false
+    // A target other than a PR never closes: its newest run stays, as an open PR's does.
+    if (row.baseline || (row.rank === 1 && (open.has(row.pr) || row.pr < 0)) || (row.pr === except && row.seq === row.newest_seq)) return false
     return (policy.perPr !== undefined && row.rank > policy.perPr) ||
       (policy.days !== undefined && row.finished_at !== null &&
         Date.parse(row.finished_at) < at - policy.days * 86_400_000)

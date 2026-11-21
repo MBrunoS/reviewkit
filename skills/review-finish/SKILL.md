@@ -27,7 +27,7 @@ For an interactive draft with no `**Hand-off:** pending` line, go to step 7.3.
 - **Fail:** a finding, with the reviewer's steps and what they saw as its **Evidence**. If the failing behaviour is the PR's own (an AC not met, or a regression on a path the diff changed), it meets the Blocker bar: the steps are the failing scenario. Otherwise it's a Should fix, phrased "verify X", or a Follow-up when it's older than the PR (the base-proof rules in `review-nearby` apply before drafting an issue).
 - **Not done or skipped:** stays in "Check manually" / "On device", marked "not checked in this review".
 - **Staging only:** stays in "Check manually", headed "On staging after deploy".
-- **Dismissed:** when the reviewer rejects a finding (wrong, intended, not worth fixing), record it with `"<cli>" finding dismiss R ID --reason "<their reason>"` before removing or keeping it in the report. A later `--since-last` run sees the dismissal and won't raise it again without new evidence. Don't dismiss a finding the reviewer only answered with a passing check: that one is resolved.
+- **Dismissed:** when the reviewer rejects a finding (wrong, intended, not worth fixing), record it with `"<cli>" finding dismiss R ID --reason "<their reason>"` before removing or keeping it in the report. A later incremental review sees the dismissal and won't raise it again without new evidence. Don't dismiss a finding the reviewer only answered with a passing check: that one is resolved.
 - For a structured draft, use `"<cli>" finding remove R ID` for a resolved finding and `"<cli>" finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. When the reviewer supplies results and is identified, set `confirmedBy` in the structured prose.
 - Remove the pending line from the prose header or legacy Markdown. If you edited legacy findings, update the Markdown verdict and counts.
 
@@ -52,7 +52,7 @@ For a requested same-head benchmark, compare the completed findings against the 
 
 Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check review R`.
 
-3. **`--post`** (only if passed): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
+3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
 
    ```bash
    grep -v '^Usage: ' "<ws>/report.md" | gh pr comment N --body-file -
@@ -68,7 +68,7 @@ Rerun `"<cli>" report R --final` after updating the prose. For a structured draf
 
    Then run `"<cli>" check review R` again for a structured draft. Run `"<cli>" check report R --final` for all drafts. It recognizes a single `Trivial: …` line and checks standard reports for surviving issue drafts and references to deleted files. The coordinator marks the finish stage done after all validation passes.
 
-   The trim keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled drafts: a later `--since-last` run starts from them. It deletes everything else: diffs, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once the coordinator completes `finish`, later reviews can use its stored report and structured findings even if the run folder is gone.
+   The trim keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled drafts: a later incremental review starts from them. It deletes everything else: diffs, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once the coordinator completes `finish`, later reviews can use its stored report and structured findings even if the run folder is gone.
 5. **Final message.** Paste the whole of `report.md`. If the reviewer requested a benchmark, append the comparison separately in chat.
 - Don't shorten it to the verdict.
 - Don't replace it with a path.

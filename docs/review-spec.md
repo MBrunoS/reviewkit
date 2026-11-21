@@ -1,12 +1,12 @@
-# ReviewKit review spec v0.1–v0.5
+# ReviewKit review spec v0.1–v0.6
 
-A review describes one GitHub pull request at one reviewed commit. The machine-readable contract is [review.schema.json](../spec/review.schema.json). See the [example review](../tests/fixtures/review.json).
+A review describes one GitHub pull request, commit, commit range or uncommitted change at one reviewed commit. The machine-readable contract is [review.schema.json](../spec/review.schema.json). See the [example review](../tests/fixtures/review.json).
 
 | Field | Meaning |
 | --- | --- |
 | `specVersion` | Version of this interchange format |
-| `reviewId` | Run ID scoped to the repository and pull request |
-| `subject` | Repository in `owner/name` form, PR number, base SHA and head SHA. The optional HTTPS `origin` defaults to `https://github.com`. An incremental run uses the earlier reviewed head as its base |
+| `reviewId` | Run ID scoped to the repository and target: `42-2` for a pull request, `commit-<sha12>-1` or `range-<base12>-<head12>-1` otherwise |
+| `subject` | Repository in `owner/name` form, base SHA and head SHA. From v0.6, `kind` says what was reviewed: `pullRequest`, `commit`, `range` or `uncommitted`, and `pullRequest` (the PR number) is present exactly when `kind` is `pullRequest`. Earlier versions review pull requests only and always carry `pullRequest`. A commit's base is its first parent; a range's base is the merge base of its two ends. The optional HTTPS `origin` defaults to `https://github.com`. An incremental run uses the earlier reviewed head as its base |
 | `phase` | `draft` after Phase A or `final` after Phase B |
 | `mode`, `confirmedBy` | Interactive or headless, and the person who confirmed manual results when known |
 | `level` | v0.5. The review level the run used: `lite`, `standard`, `deep` or `ultra`. `quick` appears only on runs from before Lite |
@@ -65,4 +65,4 @@ Add an `Expected paths` heading to the PR description or a linked closing issue,
 
 The PR description takes precedence. Without a PR section, linked closing issues that supply a list must agree. The CLI compares the list with the full diff from the PR merge base to the reviewed head, including removals and both sides of a rename. If no unambiguous list is available, the report says scope could not be checked and the export omits `scope`.
 
-Earlier releases wrote v0.1 for unscoped reviews, v0.2 for scoped reviews and v0.3 with verification. v0.4 added `coverage`. New exports use v0.5, which adds `level` and `coverage.skipped` and otherwise follows v0.4, with `scope` present when measured. A scope mismatch produces one medium-risk **Should fix** with `rule: "scope:expected-paths"`. Its proof is the path-list comparison in `scope`. The finding has no source line or quote because a changed path may have been deleted or may be binary. It counts in the verdict and has a stable ID for the PR.
+Earlier releases wrote v0.1 for unscoped reviews, v0.2 for scoped reviews and v0.3 with verification. v0.4 added `coverage`. v0.5 added `level` and `coverage.skipped`. New exports use v0.6, which adds `subject.kind` and makes `subject.pullRequest` PR-only, and otherwise follows v0.5, with `scope` present when measured. A scope mismatch produces one medium-risk **Should fix** with `rule: "scope:expected-paths"`. Its proof is the path-list comparison in `scope`. The finding has no source line or quote because a changed path may have been deleted or may be binary. It counts in the verdict and has a stable ID for the PR.

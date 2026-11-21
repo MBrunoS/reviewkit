@@ -31,7 +31,7 @@ import { loadConfig, type ReviewConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { hasParaphrase, OUTPUT } from './runs'
-import { claimedStage, claimedStages, CLI, readStreams, reviewSlices, type LogEvent, type LogStream, type ReviewSlice } from './usage'
+import { claimedStage, claimedStages, CLI, readStreams, reviewSlices, stemOf, type Stem, type LogEvent, type LogStream, type ReviewSlice } from './usage'
 import { stagesOf, type Run } from './state'
 
 export interface ToolCall {
@@ -389,7 +389,7 @@ export function traceOf(slices: ReviewSlice[], root?: string): Trace {
 }
 
 /** A run's trace: the logs `reviewkit usage` attributes to it. `null` when none did. */
-export function readTrace(streams: LogStream[], pr: number, root?: string, run?: Pick<Run, 'id' | 'mode' | 'config' | 'createdAt'>): Trace | null {
+export function readTrace(streams: LogStream[], pr: Stem, root?: string, run?: Pick<Run, 'id' | 'mode' | 'config' | 'createdAt'>): Trace | null {
   const review = reviewSlices(streams, pr, run?.createdAt, run)
   return review ? traceOf(review.slices, root) : null
 }
@@ -671,7 +671,7 @@ export function main({ positionals, values }: Args): void {
   const { db, run, root } = openRun(positionals[0])
   let planRan: boolean
   try { planRan = stagesOf(db, run.key).find((row) => row.stage === 'plan')?.state !== 'skipped' } finally { db.close() }
-  const trace = readTrace(readStreams(root, run), run.pr, root, run)
+  const trace = readTrace(readStreams(root, run), stemOf(run), root, run)
   if (!trace) throw new Error(`no session logs found for run ${run.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`)
   const violations = checkTrace(trace, testPath(loadConfig(root)), { planRan })
   const workers = trace.logs.filter((l) => l.worker).length

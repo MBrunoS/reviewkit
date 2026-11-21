@@ -53,7 +53,7 @@ Each run has:
 
 | Field | Meaning |
 | --- | --- |
-| `repository`, `id`, `pr` | Where the run belongs, and its run ID (`42-2`) |
+| `repository`, `id`, `pr`, `target` | Where the run belongs, and its run ID (`42-2`, or `commit-<sha12>-1` for a commit). `pr` is null for a commit, range or uncommitted review, and `target` is the target key (`pr-42`, `commit-<sha12>`, …). Exports from before targets have no `target` |
 | `base`, `mergeBase`, `head` | The revisions reviewed |
 | `level`, `mode`, `incremental`, `previous` | Review level, interactive or headless, and for an incremental run the baseline run |
 | `scope` | Expected paths and changed paths outside them, or null when none were stated or the run predates scope checks |
