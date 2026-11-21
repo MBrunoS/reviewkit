@@ -7,6 +7,7 @@ import {
 } from '../../../scripts/review/analytics'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
+import { liteStats } from '../../../scripts/review/lite-misses'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, saveReviewRecord, saveUsageCollection, stageStep, startRun, type Db, type Run, type RunConfig, type StartRun } from '../../../scripts/review/state'
 import { statsExport, statsProblems, type StatsExport } from '../../../scripts/review/stats-export'
@@ -130,8 +131,8 @@ describe('analytics page', () => {
     expect(externalReferences(html)).toEqual([])
     const page = runPage(html)
     expect(page).toBe(renderViews(pageViews(doc)))
-    expect(page.match(/<h2 /g)).toHaveLength(7)
-    expect(page.match(/No finished reviews to show\./g)).toHaveLength(6)
+    expect(page.match(/<h2 /g)).toHaveLength(8)
+    expect(page.match(/No finished reviews to show\./g)).toHaveLength(7)
     expect(page).not.toMatch(/NaN|undefined|Infinity/)
   })
 
@@ -214,8 +215,10 @@ describe('analytics page', () => {
     ])
 
     const page = renderViews(model)
-    expect(page.match(/<h2 /g)).toHaveLength(7)
-    expect(page.match(/<strong>What this counts:<\/strong>/g)).toHaveLength(6)
+    expect(page.match(/<h2 /g)).toHaveLength(8)
+    expect(page.match(/<strong>What this counts:<\/strong>/g)).toHaveLength(7)
+    expect(page).toContain('4 reviews from before routing was recorded are left out.')
+    expect(page).toContain('No review in this range recorded how its level was chosen.')
     expect(page).toContain('Accepted findings per 1k input tokens, by level and stage')
     expect(page).toContain('count under &#34;unattributed&#34;, which has no tokens')
     expect(page).toContain('1 review without a usage record is left out.')
@@ -232,6 +235,23 @@ describe('analytics page', () => {
     for (const svg of charts) expect(svg).toMatch(/role="img" aria-labelledby="chart-\d+-t chart-\d+-d"/)
     expect(page).not.toMatch(/NaN|undefined|Infinity/)
     expect(runPage(analyticsHtml(doc))).toBe(page)
+  })
+
+  it('shows Lite’s routed share and the misses of each escalation', () => {
+    history()
+    const doc = statsExport(db, { repo })
+    const onCovered = { Blocker: 1, 'Should fix': 0, 'Test improvement': 2, 'Follow-up': 0 }
+    const lite = liteStats([
+      { repository: 'example.com/o/r', id: '9-1', level: 'lite', routing: { source: 'automatic', automatic: 'lite', reason: '1 separate diff locations' }, liteSuggestion: null },
+      { repository: 'example.com/o/r', id: '9-2', level: 'deep', routing: { source: 'override', automatic: 'lite', reason: '1 separate diff locations' },
+        escalates: { run: '9-1', sameHead: false, liteSuggestion: null, onCovered, misses: 1 } },
+    ])
+    const page = renderViews(pageViews({ ...doc, lite }))
+    expect(page).toContain('Lite: routed share and misses')
+    expect(page).toContain('<th scope="row">Routed</th><td class="num">1</td><td class="num">1 (100%)</td>')
+    expect(page).toContain('<th scope="row">Lite</th><td class="num">1</td>')
+    expect(page).toContain('<th scope="row">example.com/o/r 9-1</th><td>9-2</td><td>deep</td><td>no</td><td>no</td><td class="num">1</td>')
+    expect(page).not.toMatch(/NaN|undefined|Infinity/)
   })
 
   it('names the repository on each run when the page covers several', () => {

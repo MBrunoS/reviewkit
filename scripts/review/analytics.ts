@@ -25,6 +25,7 @@ import { repoRoot } from './run-context'
 import { openDb, openRepoDb, type Db, type RunFilter } from './state'
 import { parseSince } from './stats'
 import { statsExport, type StatsExport } from './stats-export'
+import type { LiteStats } from './lite-misses'
 import type { StageYield } from './stage-yield'
 
 export const ANALYTICS_USAGE = 'usage: reviewkit status --html [--out <file>] | status --open [--out <file>] [--all-repos] [--since <date>] [--pr <n>]'
@@ -107,6 +108,8 @@ export interface PageModel {
   }
   /** Accepted findings per 1k input tokens by level and stage; null for a document without it. */
   yield: StageYield | null
+  /** Routing shares and Lite misses; null for a document without them. */
+  lite: LiteStats | null
 }
 
 /**
@@ -271,6 +274,7 @@ export function pageViews(doc: StatsExport): PageModel {
     },
     tokens, breakdown, timeline, rules, stages,
     yield: doc.stageYield ?? null,
+    lite: doc.lite ?? null,
   }
 }
 
@@ -331,7 +335,7 @@ export function renderViews(model: PageModel): string {
   const nothing = (what: string) => `<p class="empty">${esc(what)}</p>`
   const noRuns = 'No finished reviews to show.'
 
-  const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv, yield: yv } = model
+  const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv, yield: yv, lite: lv } = model
   const parts: string[] = []
 
   const scope = header.allRepos
@@ -488,6 +492,25 @@ export function renderViews(model: PageModel): string {
             r.findings, r.accepted, r.filed, r.resolved, r.dismissed, r.open, r.confirmed, r.disputed, per1k(r.acceptedPer1kInputTokens)]),
           [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).join('')
         : nothing('No review in this range has both a usage record and finding statuses.')))
+
+  // 7. Lite's share of routed reviews, and what it missed.
+  const levelNames = ['lite', 'standard', 'deep', 'ultra'] as const
+  const share = (n: number, total: number) => total ? `${n} (${percent(n / total)})` : String(n)
+  const up = lv ? lv.escalations : null
+  parts.push(section('lite', 'Lite: routed share and misses',
+    'Reviews by level, routed automatically or overridden by a flag (counted apart). A Lite review is escalated when a full review at a deeper level of the same PR follows it, on its head or a head that only adds commits. A Blocker or Should fix that review raised on a line Lite\'s diff covered is a Lite miss.',
+    lv ? (lv.runs.unrecorded ? [`${plural(lv.runs.unrecorded, 'review')} from before routing was recorded ${lv.runs.unrecorded === 1 ? 'is' : 'are'} left out.`] : [])
+      : ['This document has no routing measurements.'],
+    !header.runs ? nothing(noRuns)
+      : lv && lv.runs.recorded && up ? table('Reviews by level, and Lite misses', ['How the level was chosen', 'Reviews', ...levelNames, 'Lite reviews suggesting deeper', 'Escalated', 'Escalated as suggested', 'Lite misses'], [
+        ['Routed', lv.routed.total, ...levelNames.map((l) => share(lv.routed[l], lv.routed.total)), '', '', '', ''],
+        ['Overridden', lv.overridden.total, ...levelNames.map((l) => share(lv.overridden[l], lv.overridden.total)), '', '', '', ''],
+        ['Lite', lv.liteRuns.total, '', '', '', '', lv.liteRuns.suggested, up.total, up.suggested, up.misses],
+      ], [1, 2, 3, 4, 5, 6, 7, 8, 9]) +
+        (up.items.length ? table('Escalations: the deeper review\'s findings on lines Lite covered', ['Lite review', 'Deeper review', 'Level', 'Same head', 'Suggested by Lite', 'Blocker', 'Should fix', 'Test improvement', 'Follow-up', 'Misses'],
+          up.items.map((e) => [`${e.repository} ${e.lite}`, e.run, e.level, e.sameHead ? 'yes' : 'no', e.suggested ? 'yes' : 'no',
+            e.onCovered.Blocker, e.onCovered['Should fix'], e.onCovered['Test improvement'], e.onCovered['Follow-up'], e.misses]), [5, 6, 7, 8, 9]) : '')
+        : nothing('No review in this range recorded how its level was chosen.')))
 
   return parts.join('\n')
 }

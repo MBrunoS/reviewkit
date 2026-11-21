@@ -21,9 +21,11 @@ import {
   findingStats, nonFindingSuggestions, runStatus, runTracks, withdrawnFindings,
   type Decision, type Lifecycle, type NonFindingSuggestion, type ReadDismissalKind, type Status,
 } from './lifecycle'
+import { LEVELS } from './depth'
+import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
-import { finishedRunsWhere, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
+import { finishedRunsWhere, getRun, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
 import { inputOf, type Tokens, type UsageRow } from './usage'
 
 export const STATS_VERSION = 1
@@ -154,6 +156,36 @@ export interface StatsRun {
    * shipped, so older documents may lack it.
    */
   withdrawnFindings?: WithdrawnFinding[] | null
+  /**
+   * How the level was chosen: automatic routing or an override, with what
+   * routing would have picked. Null for runs started before it was recorded.
+   * Added after version 1 shipped, so older documents may lack it.
+   */
+  routing?: RouteRecord | null
+  /**
+   * A Lite run's header line when it suggested a deeper level, else null.
+   * Added after version 1 shipped, so older documents may lack it.
+   */
+  liteSuggestion?: string | null
+  /**
+   * The Lite run this full, deeper run followed, and this run's findings on
+   * lines that Lite's diff covered. Null when it followed none. Added after
+   * version 1 shipped, so older documents may lack it.
+   */
+  escalates?: StatsEscalation | null
+}
+
+export interface StatsEscalation {
+  /** The Lite run's id. */
+  run: string
+  /** Whether this run reviewed the Lite run's head, rather than a head that adds commits to it. */
+  sameHead: boolean
+  /** The Lite report's header when it suggested a deeper level, else null. */
+  liteSuggestion: string | null
+  /** This run's findings on lines Lite covered, by category. */
+  onCovered: Record<(typeof CATEGORIES)[number], number>
+  /** Blockers and Should fixes among them: what Lite missed. */
+  misses: number
 }
 
 export interface WithdrawnFinding {
@@ -195,6 +227,13 @@ export interface StatsExport {
    * Added after version 1 shipped, so older documents may lack it.
    */
   nonFindingSuggestions?: NonFindingSuggestion[]
+  /**
+   * Routing and what Lite missed (lite-misses.ts): runs by level, routed and
+   * overridden apart, Lite runs followed by a deeper run, and that run's
+   * findings on lines Lite covered. Added after version 1 shipped, so older
+   * documents may lack it.
+   */
+  lite?: LiteStats
 }
 
 type ReviewFinding = Review['findings'][number]
@@ -261,6 +300,22 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
       }))
     : []
   const all = [...status.findings, ...withdrawn]
+  const findings = findingItems(db, run, review, lifecycle.tracks)
+  const headerOf = (key: number) => {
+    const stored = reviewRecordOf(db, key)
+    return stored && 'prose' in stored ? stored.prose.header : undefined
+  }
+  const up = run.config?.escalates
+  const escalates: StatsEscalation | null = up
+    ? {
+        run: up.run, sameHead: up.head === run.head,
+        liteSuggestion: (() => {
+          const lite = getRun(db, run.repo, up.run)
+          return lite ? liteSuggestion(headerOf(lite.key)) : null
+        })(),
+        ...findingsOnCovered(up.covered, findings?.items ?? []),
+      }
+    : null
   const decided = (decision: Decision) => all.filter((f) => f.decision === decision).length
   return {
     repository: run.repository,
@@ -282,7 +337,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
       : null,
     gaps,
     estimate: estimate ? { madeAt: estimate.madeAt, basis: estimate.basis, inputTokens: estimate.inputTokens, samples: estimate.samples, tokens: estimate.tokens } : null,
-    findings: findingItems(db, run, review, lifecycle.tracks),
+    findings,
     outcomes: status.tracked
       ? {
           new: all.filter((f) => f.status === 'new').length,
@@ -294,6 +349,9 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
       : null,
     resolvedFindings: status.tracked ? lifecycle.resolved : null,
     withdrawnFindings: status.tracked ? withdrawn : null,
+    routing: run.config?.routing ?? null,
+    liteSuggestion: run.level === 'lite' ? liteSuggestion(headerOf(run.key)) : null,
+    escalates,
   }
 }
 
@@ -319,6 +377,7 @@ export function statsExport(db: Db, filter: RunFilter, { nonFindingHeadings }: {
     findingOutcomes,
     stageYield: stageYield(runs),
     nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings }),
+    lite: liteStats(runs),
   }
 }
 
@@ -349,6 +408,7 @@ export const CSV_COLUMNS = {
     'findings', 'blocker', 'should_fix', 'test_improvement', 'follow_up',
     'new', 'still_there', 'resolved', 'filed', 'dismissed',
     'estimate_basis', 'estimated_input_tokens',
+    'routing', 'automatic_level', 'lite_suggested', 'escalates', 'lite_misses',
   ],
   stages: [
     'repository', 'run', 'pr', 'level', 'incremental', 'stage', 'state', 'reason', 'model',
@@ -389,6 +449,8 @@ function runCells(run: StatsRun): Cell[] {
     findings?.byCategory['Test improvement'], findings?.byCategory['Follow-up'],
     outcomes?.new, outcomes?.stillThere, outcomes?.resolved, outcomes?.filed, outcomes?.dismissed,
     run.estimate?.basis, run.estimate?.inputTokens,
+    run.routing?.source, run.routing?.automatic, run.level === 'lite' && run.routing ? run.liteSuggestion !== null : null,
+    run.escalates?.run, run.escalates?.misses,
   ]
 }
 
@@ -519,6 +581,22 @@ export function statsSummary(doc: StatsExport): string[] {
   if (suggestions.length) {
     lines.push('', `Suggested non-findings: the same point dismissed as contradicted or decided on two or more PRs. If one holds, add it to ${ORG_NON_FINDINGS_PATH}.`)
     for (const { repository, entry } of suggestions) lines.push('', ...(doc.filters.allRepos ? [`In ${repository}:`, ''] : []), entry)
+  }
+
+  const lite = doc.lite
+  if (lite && lite.runs.recorded) {
+    const share = (counts: LiteStats['routed']) => LEVELS.map((level) =>
+      `${level} ${counts[level]}${counts.total ? ` (${Math.round(100 * counts[level] / counts.total)}%)` : ''}`).join(', ')
+    const { liteRuns, escalations: up } = lite
+    lines.push('', `Routing, over ${plural(lite.runs.recorded, 'review')} that recorded it` +
+      (lite.runs.unrecorded ? ` (left out: ${lite.runs.unrecorded} older)` : '') + ':',
+    `  routed: ${lite.routed.total ? share(lite.routed) : 'none'}`,
+    `  overridden: ${lite.overridden.total ? share(lite.overridden) : 'none'}`,
+    `Lite reviews: ${liteRuns.total}, ${liteRuns.suggested} suggesting a deeper level. Followed by a full, deeper review: ${up.total}` +
+      (up.total ? ` (${up.suggested} suggested by Lite, ${up.sameHead} on the same head)` : '') + '.')
+    if (up.total) {
+      lines.push(`  Their findings on lines Lite covered: ${CATEGORIES.map((c) => `${c} ${up.onCovered[c]}`).join(', ')}. Lite misses (Blocker or Should fix): ${up.misses}.`)
+    }
   }
 
   const stageYield = doc.stageYield

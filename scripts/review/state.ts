@@ -22,6 +22,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { reviewProblems, type Review } from './check-review'
 import { inlineExplanationBefore86, isStoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
+import type { Coverage, Escalation, RouteRecord } from './lite-misses'
 import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
 import type { Host, UserSettings } from './settings'
@@ -160,6 +161,12 @@ export interface RunConfig {
    * started before exclusions.
    */
   exclude?: RunExclusions
+  /** How the level was chosen (#97). Absent for runs started before routing was recorded. */
+  routing?: RouteRecord
+  /** A Lite run's covered head lines (#97). Absent on other levels and older Lite runs. */
+  coverage?: Coverage
+  /** The Lite run this full, deeper run followed (#97). Absent when it followed none. */
+  escalates?: Escalation
 }
 
 export interface RunExclusions {
