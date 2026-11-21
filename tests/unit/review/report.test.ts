@@ -1,5 +1,5 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
-import { deepReasons, deepSuggestion, exclusionNote, inlineNote, isNoneNote, renderRecord, snapshotNote } from '../../../scripts/review/report'
+import { deepReasons, deepSuggestion, exclusionNote, inlineNote, isNoneNote, localHeadNote, renderRecord } from '../../../scripts/review/report'
 import { reportProblems } from '../../../scripts/review/check-report'
 import type { RenderableReview } from '../../../scripts/review/state'
 
@@ -119,11 +119,23 @@ it('cites uncommitted work as local snapshot locations, never GitHub links to th
   const { review } = record()
   const rendered = renderRecord(record({
     review: { ...review, specVersion: '0.6', subject: { repository: 'example/tasks', kind: 'uncommitted', base: 'b'.repeat(40), head: 'c'.repeat(40) } },
-    stageNotes: [snapshotNote('c'.repeat(40))],
+    stageNotes: [localHeadNote('uncommitted', 'c'.repeat(40))],
     prose: { ...record().prose, summary: "- Save tasks on submission.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Save | `src/task.ts:12` | Intent |" },
   }))!
   expect(rendered).toContain('**Evidence:** `src/task.ts:12` · A retry can save a second task.')
   expect(rendered).toContain('`git show cccccccccccc:<path>`')
   expect(rendered).not.toContain('https://github.com')
-  expect(reportProblems(rendered, undefined, { snapshot: 'c'.repeat(40) })).toEqual([])
+  expect(reportProblems(rendered, undefined, { localHead: 'c'.repeat(40) })).toEqual([])
+})
+
+it('cites a commit GitHub does not have yet as local locations', () => {
+  const { review } = record()
+  const subject = { repository: 'example/tasks', kind: 'commit' as const, base: 'b'.repeat(40), head: 'd'.repeat(40) }
+  const rendered = renderRecord(record({
+    review: { ...review, specVersion: '0.6', subject }, localHead: 'd'.repeat(40), stageNotes: [localHeadNote('commit', 'd'.repeat(40))],
+  }))!
+  expect(rendered).toContain('**Evidence:** `src/task.ts:12` ·')
+  expect(rendered).toContain('Locations are at dddddddddddd, which was not on GitHub when this report was rendered')
+  // Once pushed, the same subject links to GitHub.
+  expect(renderRecord(record({ review: { ...review, specVersion: '0.6', subject } }))).toContain(`/blob/${'d'.repeat(40)}/src/task.ts#L12`)
 })

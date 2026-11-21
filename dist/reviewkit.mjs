@@ -8989,16 +8989,18 @@ __export(check_report_exports, {
   copiedTextProblem: () => copiedTextProblem,
   gapLinks: () => gapLinks,
   isGap: () => isGap,
+  isPublished: () => isPublished,
   isTrivialReport: () => isTrivialReport,
   lengthWarning: () => lengthWarning,
+  localHeadOf: () => localHeadOf,
   main: () => main3,
   markdownProblems: () => markdownProblems,
   removedBehaviourVerdicts: () => removedBehaviourVerdicts,
   reportProblems: () => reportProblems,
-  snapshotOf: () => snapshotOf,
   subjectFromIntent: () => subjectFromIntent,
   titleOf: () => titleOf
 });
+import { execFileSync as execFileSync5 } from "node:child_process";
 import { existsSync as existsSync5, readFileSync as readFileSync7 } from "node:fs";
 import { join as join5 } from "node:path";
 function copiedTextProblem(text2) {
@@ -9019,16 +9021,16 @@ function subjectFromIntent(intent) {
   if (match[2] === void 0 !== (pr === null) || pr && pr[1] !== match[2]) return;
   return { heading, origin: url.origin, repository: match[1], ...match[2] ? { number: Number(match[2]) } : {} };
 }
-function hasGithubLocations(cell, origin, snapshot3) {
+function hasGithubLocations(cell, origin, localHead) {
   const links = [...cell.matchAll(GITHUB_LINK)];
-  const spans = snapshot3 ? [...cell.matchAll(SNAPSHOT_LOCATION)] : [];
+  const spans = localHead ? [...cell.matchAll(LOCAL_LOCATION)] : [];
   let remainder = cell.replace(GITHUB_LINK, "");
-  if (snapshot3) remainder = remainder.replace(SNAPSHOT_LOCATION, "");
+  if (localHead) remainder = remainder.replace(LOCAL_LOCATION, "");
   remainder = remainder.replace(/<br\s*\/?\s*>/gi, "").replace(/[\s,;]/g, "");
   if (!(links.length + spans.length) || remainder) return false;
-  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !atSnapshot(href, snapshot3)) && spans.every(([, , label]) => isSnapshotLocation(label));
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !atCommit(href, localHead)) && spans.every(([, , label]) => isLocalLocation(label));
 }
-function isSnapshotLocation(label) {
+function isLocalLocation(label) {
   const location2 = /^(\S(?:.*\S)?):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
   return location2 !== null && (!location2[3] || Number(location2[3]) >= Number(location2[2]));
 }
@@ -9108,8 +9110,8 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
     const rows = how.split("\n").filter((line) => /^\|/.test(line)).slice(2);
     if (!rows.length) problems.push(`"## How it's built" has no table rows`);
     rows.forEach((row, i) => {
-      if (!hasGithubLocations(row.split("|")[2]?.trim() ?? "", opts.origin ?? GITHUB_ORIGIN, opts.snapshot)) {
-        problems.push(opts.snapshot ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the uncommitted snapshot is not on GitHub; link removed code at the base commit` : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`);
+      if (!hasGithubLocations(row.split("|")[2]?.trim() ?? "", opts.origin ?? GITHUB_ORIGIN, opts.localHead)) {
+        problems.push(opts.localHead ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the reviewed commit ${opts.localHead.slice(0, 12)} is not on GitHub; link removed code at the base commit` : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`);
       }
     });
   }
@@ -9129,13 +9131,13 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, "").replace(/<br\s*\/?\s*>/gi, ""))) {
     problems.push("still contains template placeholders like <finding>");
   }
-  if (opts.snapshot) {
-    const unreachable = [...report.matchAll(GITHUB_LINK)].filter(([, , href]) => atSnapshot(href, opts.snapshot));
+  if (opts.localHead) {
+    const unreachable = [...report.matchAll(GITHUB_LINK)].filter(([, , href]) => atCommit(href, opts.localHead));
     if (unreachable.length) {
-      problems.push(`links to the uncommitted snapshot ${opts.snapshot.slice(0, 12)} on GitHub, where it never exists: ${unreachable.map(([link]) => link).join(", ")}. Write the location as \`path:line\``);
+      problems.push(`links to the reviewed commit ${opts.localHead.slice(0, 12)} on GitHub, which does not have it: ${unreachable.map(([link]) => link).join(", ")}. Write the location as \`path:line\``);
     }
   }
-  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link).replace(opts.snapshot ? SNAPSHOT_LOCATION : /(?!)/g, (span, _fence, label) => isSnapshotLocation(label) ? "" : span);
+  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link).replace(opts.localHead ? LOCAL_LOCATION : /(?!)/g, (span, _fence, label) => isLocalLocation(label) ? "" : span);
   const deleted = [.../* @__PURE__ */ new Set([
     ...withoutCitations.match(DELETED_FILES) ?? [],
     ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename4]) => basename4)
@@ -9179,8 +9181,21 @@ function markdownProblems(ws, report, opts) {
     explain: existsSync5(explainFile) ? readFileSync7(explainFile, "utf8") : void 0
   });
 }
-function snapshotOf(run2) {
-  return kindOf(run2.target) === "uncommitted" ? { snapshot: run2.head } : {};
+function isPublished(root, commit) {
+  try {
+    return execFileSync5("git", ["for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)", "refs/remotes/", "refs/review/pr-*"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    }).trim() !== "";
+  } catch {
+    return false;
+  }
+}
+function localHeadOf(run2) {
+  const kind = kindOf(run2.target);
+  if (kind === "pr") return {};
+  return kind === "uncommitted" || !isPublished(run2.root, run2.head) ? { localHead: run2.head } : {};
 }
 function lengthWarning(level, report) {
   if (level !== "standard" || isTrivialReport(report)) return null;
@@ -9203,7 +9218,7 @@ function main3({ positionals, values: values2 }) {
   const intentFile = join5(ws, "intent.md");
   const exportFile = join5(ws, "review.json");
   const origin = existsSync5(intentFile) ? subjectFromIntent(readFileSync7(intentFile, "utf8"))?.origin : existsSync5(exportFile) ? JSON.parse(readFileSync7(exportFile, "utf8")).subject?.origin : void 0;
-  const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin, ...snapshotOf(run2) });
+  const problems = values2.trivial ? report.trim() ? [] : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin, ...localHeadOf(run2) });
   if (problems.length) {
     console.error(`report.md is incomplete:
 ${problems.map((p) => `- ${p}`).join("\n")}`);
@@ -9213,7 +9228,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`);
   if (long) console.error(`warning: ${long}`);
   console.log("report.md ok");
 }
-var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, titleOf, SNAPSHOT_LOCATION, atSnapshot, REMOVED_VERDICTS, isGap, isTrivialReport;
+var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, titleOf, LOCAL_LOCATION, atCommit, REMOVED_VERDICTS, isGap, isTrivialReport;
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
@@ -9226,8 +9241,8 @@ var init_check_report = __esm({
     GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
     GITHUB_ORIGIN = "https://github.com";
     titleOf = (heading) => heading.replace(/^# [^:]*: /, "");
-    SNAPSHOT_LOCATION = /(?<!`)(`+)(?!`)[ ]?([^\r\n]+?)[ ]?(?<!`)\1(?!`)/g;
-    atSnapshot = (href, snapshot3) => snapshot3 !== void 0 && new RegExp(`/(?:blob|tree|commit)/${snapshot3}(?:[/#?]|$)`).test(href);
+    LOCAL_LOCATION = /(?<!`)(`+)(?!`)[ ]?([^\r\n]+?)[ ]?(?<!`)\1(?!`)/g;
+    atCommit = (href, commit) => commit !== void 0 && new RegExp(`/(?:blob|tree|commit)/${commit}(?:[/#?]|$)`).test(href);
     REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
     isGap = (v) => v === "Fewer situations" || v === "Dropped, not explained";
     isTrivialReport = (report) => /^Trivial: [^\r\n]+$/.test(report.trim());
@@ -10384,14 +10399,14 @@ var purge_exports = {};
 __export(purge_exports, {
   main: () => main5
 });
-import { execFileSync as execFileSync5, spawnSync } from "node:child_process";
+import { execFileSync as execFileSync6, spawnSync } from "node:child_process";
 import { existsSync as existsSync8, readdirSync, readFileSync as readFileSync10, realpathSync as realpathSync3, rmSync as rmSync2 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join8 } from "node:path";
 function main5({ values: values2 }) {
   const dryRun = values2["dry-run"] === true;
   const history = values2.history === true;
-  const git2 = (args, cwd) => execFileSync5("git", args, { cwd, encoding: "utf8", stdio: noInput() }).trim();
+  const git2 = (args, cwd) => execFileSync6("git", args, { cwd, encoding: "utf8", stdio: noInput() }).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
   const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
@@ -10495,7 +10510,7 @@ __export(cleanup_exports, {
   unfiledDrafts: () => unfiledDrafts,
   worktreeOwner: () => worktreeOwner
 });
-import { execFileSync as execFileSync6, spawnSync as spawnSync2 } from "node:child_process";
+import { execFileSync as execFileSync7, spawnSync as spawnSync2 } from "node:child_process";
 import { existsSync as existsSync9, readdirSync as readdirSync2, readFileSync as readFileSync11, realpathSync as realpathSync4, rmSync as rmSync3, statSync as statSync2 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { basename, dirname as dirname3, join as join9, resolve as resolve2 } from "node:path";
@@ -10806,7 +10821,7 @@ var init_cleanup = __esm({
     init_spawn();
     REVERT_WORKTREE_PREFIX = "reviewkit-revert-";
     APP_WORKTREE_PREFIX = "reviewkit-app-";
-    git = (args, root) => execFileSync6("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
+    git = (args, root) => execFileSync7("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
     deleteRef = (root, name) => git(["update-ref", "-d", `refs/review/${name}`], root);
     hasRetention = ({ days, perPr }) => days !== void 0 || perPr !== void 0;
   }
@@ -11956,7 +11971,7 @@ __export(evidence_exports, {
   uncheckedOf: () => uncheckedOf,
   visibleTo: () => visibleTo
 });
-import { execFileSync as execFileSync7 } from "node:child_process";
+import { execFileSync as execFileSync8 } from "node:child_process";
 import { createHash as createHash5 } from "node:crypto";
 import { existsSync as existsSync11, readFileSync as readFileSync14, statSync as statSync4 } from "node:fs";
 import { isAbsolute as isAbsolute3, join as join11 } from "node:path";
@@ -12036,7 +12051,7 @@ function parseEvidence(input) {
   }
 }
 function repoGit(root) {
-  const git2 = (args) => execFileSync7("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+  const git2 = (args) => execFileSync8("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
   return {
     blob(rev, path) {
       try {
@@ -12484,14 +12499,14 @@ __export(report_exports, {
   exclusionNote: () => exclusionNote,
   inlineNote: () => inlineNote,
   isNoneNote: () => isNoneNote,
+  localHeadNote: () => localHeadNote,
   main: () => main10,
   needsDeep: () => needsDeep,
   renderRecord: () => renderRecord,
   renderReport: () => renderReport,
-  requireHumanConfirmation: () => requireHumanConfirmation,
-  snapshotNote: () => snapshotNote
+  requireHumanConfirmation: () => requireHumanConfirmation
 });
-import { execFileSync as execFileSync8 } from "node:child_process";
+import { execFileSync as execFileSync9 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { existsSync as existsSync12, readFileSync as readFileSync15, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join12 } from "node:path";
@@ -12544,7 +12559,7 @@ function checkCitations(root, head, findings) {
     const location2 = `${path}:${startLine}-${endLine}`;
     if (!files.has(path)) {
       try {
-        const blob = execFileSync8("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+        const blob = execFileSync9("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
         files.set(path, blob.replace(/\n$/, "").split("\n"));
       } catch {
         throw new Error(`${location2}: cannot read the file at ${head}`);
@@ -12559,9 +12574,9 @@ function checkCitations(root, head, findings) {
   }
   return citations;
 }
-function location(review, { path, startLine, endLine }) {
+function location(review, { path, startLine, endLine }, local) {
   const range = startLine === endLine ? "" : `-${endLine}`;
-  if (review.subject.kind === "uncommitted") return codeSpan(`${path}:${startLine}${range}`);
+  if (local) return codeSpan(`${path}:${startLine}${range}`);
   const urlRange = range ? `-L${endLine}` : "";
   const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`;
@@ -12570,8 +12585,8 @@ function codeSpan(text2) {
   const fence = "`".repeat(Math.max(0, ...Array.from(text2.matchAll(/`+/g), ([run2]) => run2.length)) + 1);
   return text2.includes("`") ? `${fence} ${text2} ${fence}` : `${fence}${text2}${fence}`;
 }
-function snapshotNote(head) {
-  return `Locations are in the uncommitted snapshot ${short(head)}, which is not on GitHub: \`git show ${short(head)}:<path>\` shows a file as reviewed, until \`reviewkit cleanup\` removes the snapshot.`;
+function localHeadNote(kind, head) {
+  return kind === "uncommitted" ? `Locations are in the uncommitted snapshot ${short(head)}, which is not on GitHub: \`git show ${short(head)}:<path>\` shows a file as reviewed, until \`reviewkit cleanup\` removes the snapshot.` : `Locations are at ${short(head)}, which was not on GitHub when this report was rendered: \`git show ${short(head)}:<path>\` shows a file as reviewed.`;
 }
 function rankedFindings(review, category) {
   return review.findings.filter((f) => f.category === category).sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk));
@@ -12594,10 +12609,11 @@ function exclusionNote(exclude) {
   const count = exclude.files.length;
   return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain(exclude.patterns.join(", "))}).`;
 }
-function render({ review, title, prose, stageNotes, scopeUnknown, exclusions }) {
+function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead }) {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
   }
+  const local = localHead !== void 0 || review.subject.kind === "uncommitted";
   const { counts, blocking } = review.verdict;
   const asks = counts["Should fix"];
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
@@ -12624,7 +12640,7 @@ ${prose.summary?.trim() ?? ""}`
         fix: "Move the extra changes into a separate pull request or update the expected paths and explain the expanded scope."
       };
       const label = plain(details?.title ?? f.rule);
-      const evidence = code ? `${location(review, f)} \xB7 ${plain(f.evidence.text)}` : plain(f.evidence.text).replaceAll(".", "\\.").replace(/\bP(?=\d{1,2}\b)/g, "&#80;");
+      const evidence = code ? `${location(review, f, local)} \xB7 ${plain(f.evidence.text)}` : plain(f.evidence.text).replaceAll(".", "\\.").replace(/\bP(?=\d{1,2}\b)/g, "&#80;");
       if (code && f.verification?.outcome === "disputed") {
         overflow.push(`- ${category} [${f.risk}]: **Disputed** \xB7 ${label} \xB7 ${evidence} \xB7 ${plain(f.verification.reason ?? "")}`);
       } else if (entries.length >= CAPS[i]) {
@@ -12700,7 +12716,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const reportFile = join12(ws, "report.md");
     if (values2.final && existsSync12(reportFile) && !hasStructuredReview(db, run2)) {
       const report2 = readFileSync15(reportFile, "utf8");
-      const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, ...snapshotOf(run2) });
+      const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, ...localHeadOf(run2) });
       if (issues2.length) throw new Error(issues2.join("\n"));
       saveReviewRecord(db, run2.key, { markdown: report2 });
       return "validated legacy report.md";
@@ -12763,6 +12779,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const notRun = ran || !claims.length ? void 0 : verifyStage && !verifyStage.run ? verifyStage.reason ?? "off" : "no verifier result was recorded";
     const excluded = ran || notRun && verifyStage?.run ? verificationExclusions(claims.length, candidates, recorded?.model) : void 0;
     const hasExclusions = excluded !== void 0 && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0);
+    const local = localHeadOf(run2);
     const drift = scopeFinding(run2.scope, repository, run2.pr, origin);
     const exportedFindings = findings.map(({ evidence, ...f }) => {
       const details = prose.details?.[f.findingId];
@@ -12822,7 +12839,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     checkCitations(run2.root, run2.head, findings);
     const skipped = skippedStages;
     const stageNotes = [
-      kindOf(run2.target) === "uncommitted" ? snapshotNote(run2.head) : "",
+      local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run2.target)], run2.head) : "",
       run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
       run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? "")})`).join(", ")}` : "",
@@ -12843,13 +12860,13 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       ].join(", ")}` : ""
     ];
     const exclusions = exclusionNote(run2.config?.exclude);
-    const record = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, ...exclusions ? { exclusions } : {} };
+    const record = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, ...exclusions ? { exclusions } : {}, ...local };
     validateRenderInputs(record);
     const report = render(record);
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {
       final: values2.final === true,
       origin,
-      ...snapshotOf(run2),
+      ...local,
       gapLinks: gapLinks(exportedFindings)
     });
     if (issues.length) throw new Error(issues.join("\n"));
@@ -13018,7 +13035,7 @@ __export(run_start_exports, {
   startReview: () => startReview,
   wait: () => wait
 });
-import { execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
+import { execFileSync as execFileSync10, spawnSync as spawnSync3 } from "node:child_process";
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { copyFileSync, existsSync as existsSync13, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync16, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync4 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
@@ -13095,7 +13112,7 @@ function main11(args) {
 function withInferredTarget(args) {
   const { positionals, values: values2 } = args;
   if (positionals.length || values2.commit !== void 0 || values2.range !== void 0 || values2.uncommitted === true) return args;
-  const git2 = (...cmd) => execFileSync9("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
+  const git2 = (...cmd) => execFileSync10("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
   const picked = (note, target) => {
     console.log(`No target given: ${note}`);
     return target;
@@ -13254,7 +13271,7 @@ function resolveLocal(request, sh, pinned) {
 }
 function snapshot2(parent, staged) {
   const fixed = "ReviewKit", at = "@0 +0000";
-  const run2 = (args, env = process.env) => execFileSync9("git", args, { encoding: "utf8", env, stdio: noInput() }).trim();
+  const run2 = (args, env = process.env) => execFileSync10("git", args, { encoding: "utf8", env, stdio: noInput() }).trim();
   let tree;
   if (staged) tree = run2(["write-tree"]);
   else {
@@ -13292,7 +13309,7 @@ function startReview(db, repo, root, subject, options) {
   const log = headless ? console.error : console.log;
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } : process.env;
   const sh = (cmd, args, trim = true) => {
-    const output = execFileSync9(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+    const output = execFileSync10(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
     return trim ? output.trim() : output;
   };
   const cfg = loadConfig(root);
@@ -14333,7 +14350,7 @@ __export(check_config_exports, {
   main: () => main12,
   validateShape: () => validateShape
 });
-import { execFileSync as execFileSync10 } from "node:child_process";
+import { execFileSync as execFileSync11 } from "node:child_process";
 import { existsSync as existsSync14, readFileSync as readFileSync17 } from "node:fs";
 import { join as join14 } from "node:path";
 function validateShape(raw) {
@@ -14455,7 +14472,7 @@ function inspect(files, cfg, raw) {
 }
 function main12({ positionals, values: values2 }) {
   const asJson = values2.json === true;
-  const root = execFileSync10("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
+  const root = execFileSync11("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
   ensureReviewDirExcluded(root);
   const file = typeof values2.config === "string" ? values2.config : join14(root, CONFIG_PATH);
   const report = { configFile: existsSync14(file) ? file : null, errors: [], warnings: [], kinds: {} };
@@ -14469,7 +14486,7 @@ function main12({ positionals, values: values2 }) {
     }
   }
   if (!report.errors.length) {
-    const files = execFileSync10("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).split("\n").filter(Boolean);
+    const files = execFileSync11("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).split("\n").filter(Boolean);
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG;
     Object.assign(report, inspect(files, cfg, raw));
   }
@@ -17363,7 +17380,7 @@ __export(headless_exports, {
   watch: () => watch
 });
 import { randomUUID as randomUUID7 } from "node:crypto";
-import { execFileSync as execFileSync11, spawn } from "node:child_process";
+import { execFileSync as execFileSync12, spawn } from "node:child_process";
 import { accessSync, constants, readFileSync as readFileSync21, realpathSync as realpathSync6 } from "node:fs";
 import { delimiter, dirname as dirname7, join as join20, resolve as resolve4 } from "node:path";
 function installed(host) {
@@ -17701,7 +17718,7 @@ async function watch({ positionals, values: values2 }) {
   const options = optionsOf(values2);
   requireHost(options.host);
   await inRepository(async (db, repo, root, database, signal) => {
-    const pages = JSON.parse(execFileSync11("gh", [
+    const pages = JSON.parse(execFileSync12("gh", [
       "api",
       "--paginate",
       "--slurp",
@@ -17755,7 +17772,7 @@ var revert_check_exports = {};
 __export(revert_check_exports, {
   main: () => main19
 });
-import { execFileSync as execFileSync12, spawnSync as spawnSync5 } from "node:child_process";
+import { execFileSync as execFileSync13, spawnSync as spawnSync5 } from "node:child_process";
 import { existsSync as existsSync19, lstatSync as lstatSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync22, readlinkSync as readlinkSync2, realpathSync as realpathSync7, rmSync as rmSync6, writeFileSync as writeFileSync6 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
 import { join as join21 } from "node:path";
@@ -17768,7 +17785,7 @@ function main19({ positionals, values: values2 }) {
   const keep = values2.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
-  const git2 = (args, cwd) => execFileSync12("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).trim();
+  const git2 = (args, cwd) => execFileSync13("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   const cfg = loadConfig(root);
   let base;
@@ -17920,7 +17937,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
   function captureInputs(paths) {
     const ids = {};
     const files = [];
-    const hashObject = (args, input) => execFileSync12("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    const hashObject = (args, input) => execFileSync13("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
     for (const p of paths) {
       const full = join21(wt, p);
       let stat;

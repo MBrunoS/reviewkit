@@ -3072,11 +3072,14 @@ describe('commit and range targets, through the bundle (#57)', () => {
     expect(claim.spec).toMatchObject({ target: key, base: parent, head })
     expect(claim.spec).not.toHaveProperty('pr')
     const { findingId } = json(addFinding(id))
+    // Pushed: origin/main has the commit, so the report links to it on GitHub.
+    git('update-ref', 'refs/remotes/origin/main', head)
     writeFileSync(join(at(id), 'report-prose.json'), JSON.stringify({
       summary: summary(sourceLink(head, 12), 12), details: { [findingId]: { ...details, sourceStages: ['report'] } },
     }))
     step('report', id)
     step('check', 'review', id)
+    expect(readFileSync(join(at(id), 'report.md'), 'utf8')).toContain(`(${sourceLink(head, 12)})`)
     const review = JSON.parse(readFileSync(join(at(id), 'review.json'), 'utf8'))
     expect(review).toMatchObject({ specVersion: '0.6', reviewId: id, subject: { repository: 'example/tasks', kind: 'commit', base: parent, head } })
     expect(review.subject).not.toHaveProperty('pullRequest')
@@ -3118,9 +3121,20 @@ describe('commit and range targets, through the bundle (#57)', () => {
     step('stage', 'done', id, 'plan')
     step('stage', 'begin', id, 'report')
     const { findingId } = json(addFinding(id))
+    // Not pushed: no remote-tracking ref has the head, so a GitHub link to it can't resolve.
     writeFileSync(join(at(id), 'report-prose.json'), JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [findingId]: details } }))
+    const linked = run('report', id)
+    expect(linked.status).toBe(1)
+    expect(linked.stderr).toContain(`links to the reviewed commit ${head.slice(0, 12)} on GitHub`)
+    const local = "- Save a task.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Save | `src/task.ts:12` | Save the task |\n"
+    writeFileSync(join(at(id), 'report-prose.json'), JSON.stringify({ summary: local, details: { [findingId]: details } }))
     step('report', id)
+    step('check', 'report', id)
     step('check', 'review', id)
+    const report = readFileSync(join(at(id), 'report.md'), 'utf8')
+    expect(report).not.toContain(`/blob/${head}`)
+    expect(report).toContain('`src/task.ts:12`')
+    expect(report).toContain(`Locations are at ${head.slice(0, 12)}, which was not on GitHub when this report was rendered`)
     expect(JSON.parse(readFileSync(join(at(id), 'review.json'), 'utf8'))).toMatchObject({
       reviewId: id, level: 'standard', subject: { kind: 'range', base, head },
     })
@@ -3202,7 +3216,7 @@ describe('uncommitted work, through the bundle (#58)', () => {
     writeFileSync(join(ws(key), 'report-prose.json'), JSON.stringify({ summary: summary(sourceLink(snapshot, 12), 12), details: { [findingId]: details } }))
     const linked = run('report', id)
     expect(linked.status).toBe(1)
-    expect(linked.stderr).toContain(`links to the uncommitted snapshot ${snapshot.slice(0, 12)} on GitHub`)
+    expect(linked.stderr).toContain(`links to the reviewed commit ${snapshot.slice(0, 12)} on GitHub`)
     const local = "- Save a task.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Save | `src/task.ts:12` | Save the task |\n"
     writeFileSync(join(ws(key), 'report-prose.json'), JSON.stringify({ summary: local, details: { [findingId]: details } }))
     step('report', id)
