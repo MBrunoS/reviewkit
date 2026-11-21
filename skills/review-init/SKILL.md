@@ -29,7 +29,7 @@ With `--update`, or when the files already exist, read them first and propose ch
 "<cli>" check config --json
 ```
 
-With no config, this shows how the built-in rules classify every tracked file: counts and samples per kind (source, test, generated, docs, config), plus warnings. The config only needs to fix what the defaults get wrong. An empty config is a fine outcome.
+With no config, this shows how the built-in rules classify every tracked file: counts and samples per kind (source, test, generated, docs, config), detected shared paths and workspace packages that depend on them, plus warnings. The config only needs to fix what the defaults get wrong. An empty config is a fine outcome.
 
 ## 2. Read the repository
 
@@ -84,6 +84,8 @@ Every stage reads this on every review, so **keep it under about 80 lines**, and
 
 Use these sections, and leave out any that would be empty. Under Risk paths, use one backticked regex per bullet for paths that warrant Deep review (for example `^src/outbound/`).
 
+Use workspace manifests and the dependency graph from `check config --json` to draft Shared paths. Add a backticked regex per bullet for shared code that the defaults miss, such as a package used through source aliases that its consumers do not declare as a dependency. The review already detects workspace packages with declared consumers and the root-level directories `shared`, `common`, `lib`, `utils` and `util` in the repository or a package. Use Not shared only for those built-in directory matches that are actually private to a single app or package.
+
 ```markdown
 # <Project>: review notes
 
@@ -92,6 +94,12 @@ Use these sections, and leave out any that would be empty. Under Risk paths, use
 - First-party code that's imported like a library: `<path>`.
 
 ## Risk paths
+- `^<repo-relative-path-regex>`
+
+## Shared paths
+- `^<repo-relative-path-regex>`
+
+## Not shared
 - `^<repo-relative-path-regex>`
 
 ## Risk checklist (adds to the planner's table)
@@ -136,7 +144,7 @@ Rules:
 - **Link docs** (`docs/sales-tax.md`) rather than summarising them.
 - **Running the app only when you're sure.** Execute and the hand-off follow it literally, so write it only if the repository shows every step. Otherwise leave the section out and say under Open questions what's missing. It must never point at a developer's own `.env`, a shared database, or staging.
 
-Write it to `.review/init/project.md`, and validate its Risk paths and rule selectors:
+Write it to `.review/init/project.md`, and validate its path rules and rule selectors:
 
 ```bash
 "<cli>" check config --config .review/init/config.json --notes .review/init/project.md

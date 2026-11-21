@@ -99,6 +99,8 @@ Prose that every stage reads on every review, so it's kept short: about 80 lines
 | --- | --- | --- |
 | Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema, first-party code that's imported like a library |
 | Risk paths | context | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. A bullet that doesn't compile is skipped with a warning, and `reviewkit check config` reports it with its line. |
+| Shared paths | context | One backticked regular expression per bullet, such as `^src/platform/`. A matching changed path needs at least Standard when routing automatically. |
+| Not shared | context | The same format. Each pattern removes the built-in directory match for those paths. Packages with declared workspace dependents and explicit Shared paths still count. |
 | Risk checklist | plan | Rows for the planner's table, in this project's terms, naming the helper or rule: "a query" becomes "a query not scoped with `organizationId`" |
 | Test levels | plan, audit | The names the project uses for its kinds of test, and which ones CI runs |
 | Claim checks | explain | Claims to verify that are specific to this project |
@@ -108,6 +110,8 @@ Prose that every stage reads on every review, so it's kept short: about 80 lines
 | Open questions | the maintainer | What `review init` couldn't tell from the code |
 
 Every rule cites the file or doc it comes from.
+
+`reviewkit check config` lists the detected shared workspace packages, their dependents, and a sample of shared files. It reports an invalid Shared paths or Not shared regex with the line where it appears. Reviews skip the invalid regex and warn.
 
 ## Project config (`config.json`)
 
