@@ -25,6 +25,8 @@ Then apply what's already settled: `comments.md` (the PR's review threads, PR ta
 
 Group by category, then H/M risk and blast radius. Dedupe by case/location, retaining the strongest category supported by evidence. Demote unproven Blockers to Should fix (“verify X”), and set `details[ID].raisedAs` to `"Blocker"` on each: at Standard these are the only claims the verifier checks. Evidence is a source-linked failing scenario, result or command; do not invent findings without evidence. Keep Should fix 5, Test improvement 3 and Follow-up 3 in the main sections; Blockers have no cap. Every overflow finding goes individually to Also noted. A disputed claim stays visible there and does not affect the verdict.
 
+When `mechanical.md` exists, the renderer adds a "Mechanical changes" section from it: the renames, the hunks outside them, old names left at the head and renames that cross a boundary. Don't write that section in the prose. Make sure a finding covers each problem it points to: an old name left at the head that the rename missed, and each boundary-crossing rename nobody verified (a Should fix worded "verify X").
+
 The report must stand alone after trim: no stage filenames, diffs, probe paths or plan IDs. Describe cases in words. Unfiled issues/<slug>.md drafts may be named; filed drafts use their issue URLs. Verify all source links at pinned commits as categories.md requires; base links identify removed code. Use What happens, Evidence, category-specific reason and Fix for each Blocker/Should fix, preserving uncertainty. No praise or style comments. Omit empty optional sections.
 
 ## Record and render
