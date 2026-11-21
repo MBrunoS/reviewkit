@@ -3292,6 +3292,54 @@ describe('commit and range targets, through the bundle (#57)', () => {
   }
   const github = () => git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
 
+  it('routes a mass rename as one change, writes mechanical.md and reports it (#76)', () => {
+    mkdirSync(join(repo, 'src', 'auth'), { recursive: true })
+    const paths = [...Array.from({ length: 20 }, (_, i) => `src/file${i}.ts`), 'src/auth/session.ts']
+    for (const path of paths) writeFileSync(join(repo, path), `import { helper } from './helper'\n\nconst value = loadThing(helper)\n\n\n\nconst limit = 1\n`)
+    writeFileSync(join(repo, 'README.md'), 'Call loadThing to load.\n')
+    git('add', '.')
+    commit('Base')
+    for (const path of paths) writeFileSync(join(repo, path), `import { helper } from './helper'\n\nconst value = fetchThing(helper)\n\n\n\nconst limit = 1\n`)
+    // One logic change hides in the rename.
+    writeFileSync(join(repo, 'src/file3.ts'), `import { helper } from './helper'\n\nconst value = fetchThing(helper)\n\n\n\nconst limit = 2\n`)
+    git('add', '.')
+    const head = commit('Rename loadThing to fetchThing')
+    github()
+    const key = `commit-${head.slice(0, 12)}`
+    const started = run('run', 'start', '--commit', 'HEAD', '--host', 'claude')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('Review level: lite (mechanical rename `loadThing → fetchThing` in 21 places; 1 other location)')
+    const ws = at(`${key}-1`)
+    const mechanical = readFileSync(join(ws, 'mechanical.md'), 'utf8')
+    expect(mechanical).toContain('- `loadThing` → `fetchThing`: 21 occurrence(s)')
+    expect(mechanical).toContain('## Not part of a rename (1 hunk(s))')
+    expect(mechanical).toContain('- `src/file3.ts:7`')
+    expect(mechanical).toMatch(/- `loadThing`: 1 left\.\n<untrusted_repository_text_[a-f0-9-]{36}>\nREADME\.md:1: Call loadThing to load\.\n<\/untrusted_repository_text_/)
+    expect(JSON.parse(readFileSync(join(ws, 'meta.json'), 'utf8')).mechanical).toMatchObject({ residual: [{ path: 'src/file3.ts', line: 7 }] })
+
+    const id = `${key}-1`
+    const claim = json(run('work', id, '--host', 'claude'))
+    expect(claim.spec.inputs).toContain(join(ws, 'mechanical.md'))
+    const summary = "- Rename a loader.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Rename | `src/file1.ts:3` | New name |\n"
+    writeFileSync(join(ws, 'report-prose.json'), JSON.stringify({ summary }))
+    step('report', id)
+    step('check', 'review', id)
+    expect(readFileSync(join(ws, 'report.md'), 'utf8')).toContain([
+      '## Mechanical changes',
+      '- Rename `loadThing → fetchThing` in 21 places across 21 files.',
+      '- Not part of the rename: `src/file3.ts:7`.',
+      '- Old name `loadThing` still at the head 1 time: `README.md:1`.',
+    ].join('\n'))
+
+    // A logic change on a risk path still routes to Deep.
+    writeFileSync(join(repo, 'src/auth/session.ts'), `import { helper } from './helper'\n\nconst value = fetchThing(helper)\n\n\n\nconst limit = 3\n`)
+    git('add', '.')
+    commit('Change the session limit')
+    const risky = run('run', 'start', '--range', 'HEAD~2..HEAD')
+    expect(risky.status, risky.stderr).toBe(0)
+    expect(risky.stdout).toContain('Review level: deep (risk path src/auth/session.ts)')
+  })
+
   it('reviews one commit at Lite against its parent, with intent from its message, and cleans it up by key', () => {
     const parent = taskCommit(10)
     const head = taskCommit(12)
