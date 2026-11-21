@@ -20,8 +20,10 @@ describe('configDir', () => {
 })
 
 describe('loadSettings', () => {
-  it('defaults to everything on when there is no file', () => {
-    expect(loadSettings({ REVIEWKIT_CONFIG_DIR: tmp() })).toEqual(DEFAULT_SETTINGS)
+  it('loads defaults with mutation disabled when there is no file', () => {
+    const settings = loadSettings({ REVIEWKIT_CONFIG_DIR: tmp() })
+    expect(settings).toEqual(DEFAULT_SETTINGS)
+    expect(settings.stages.mutation).toBe(false)
   })
 
   it('merges a partial file over the defaults', () => {
@@ -61,6 +63,12 @@ describe('effectiveStages', () => {
     expect(e.execute.reason).toMatch(/Running the app/)
     expect(e.nearby).toEqual({ run: true })
     expect(effectiveStages(DEFAULT_SETTINGS, true).handoff).toEqual({ run: true })
+  })
+
+  it('requires the revert check when mutation is enabled', () => {
+    const settings = mergeSettings({ stages: { mutation: true, revertCheck: false } })
+    expect(effectiveStages(settings, true).mutation).toEqual({ run: false, reason: 'requires the revert check' })
+    expect(effectiveStages(mergeSettings({ stages: { mutation: true } }), false).mutation).toEqual({ run: true })
   })
 
   it('reports the reviewer turning a stage off', () => {

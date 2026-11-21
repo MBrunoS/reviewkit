@@ -69,6 +69,25 @@ Each changed test file goes to one runner, through an adapter in `scripts/review
 
 Tests that skip themselves without a database come back `not-run`. **`--database-url <url>`** runs them against a local database you name. It refuses a non-local host and the URL in the repository's `.env`, so it never touches a dev or staging copy. Both sides run on that one database, so when the PR changes the schema, the report marks the database results inconclusive.
 
+## Diff-scoped mutation check
+
+The revert check asks whether the changed tests depend on the source change as a whole. The mutation check asks whether those tests distinguish a small change in the new behavior. For example, a test can detect the revert of `attempts >= limit` yet still pass when the check becomes `attempts > limit`. The surviving mutant points to the missing equality case.
+
+Set `stages.mutation` to `true` in your user settings and start an interactive review with `--ultra`. Ultra shows a cost estimate and waits for confirmation. Mutation also requires `stages.revertCheck` and a pinned PR, commit or range. It uses the same isolated worktree and dependency install as the revert check. Headless Phase A and uncommitted reviews skip execution.
+
+After the revert check, ReviewKit restores the source to the head. It tries one mutation at a time on added or changed JavaScript and TypeScript source lines, using only changed test files with a `detects-change` case. Project configuration can override the runner for the mutation pass with `mutation.runners`, using the same entry shape as `revert.runners`.
+
+The check tries up to 12 mutations, favoring relational boundaries and sampling across the diff when there are more candidates. It allows 15 seconds per mutation and two minutes for the mutation pass. For a standalone check, use `reviewkit revert-check --base <rev> --head <rev> --mutation`.
+
+The header in `report.md` summarizes the check. See `mutation-check.md` and `mutation-check.json` in the active workspace for the applied mutations, verdicts and limits. The auditor investigates survivors as potential test gaps, accounting for equivalent mutations and intentionally untested behavior.
+
+| Verdict | Meaning |
+| --- | --- |
+| `killed` | The mutation caused a test failure |
+| `survived` | The tests ran and still passed |
+| `timed-out` | The test run exceeded its time budget |
+| `not-run` | The check could not draw a conclusion, for example because the runner did not collect a required test |
+
 ## Tests
 
 `tests/unit/review/runners.test.ts` covers runner detection, the commands, and each result parser on reporter output recorded from vitest 2, jest 30, node 22, mocha 11 (xunit and mocha-junit-reporter) and bun 1.4 (`tests/fixtures/runners/`). `tests/unit/review/revert-check.test.ts` runs the whole check through the bundle on throwaway repositories with the same change in each runner's syntax: node:test always, bun test where bun is installed, and jest, vitest, mocha and a JUnit command when `REVIEWKIT_E2E_INSTALL=1`, because those install from the npm registry (all passed on 2026-11-17).

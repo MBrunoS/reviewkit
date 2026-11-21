@@ -50,6 +50,8 @@ export interface ReviewConfig {
      */
     runners: RunnerEntry[]
   }
+  /** Optional runner overrides for mutation; absent entries use the revert runner. */
+  mutation?: { runners?: RunnerEntry[] }
 }
 
 /** The test runners the revert check has a built-in adapter for. `node` is node:test. */
@@ -57,7 +59,7 @@ export const RUNNER_NAMES = ['vitest', 'jest', 'node', 'mocha', 'bun'] as const
 export type RunnerName = (typeof RUNNER_NAMES)[number]
 
 /**
- * A `revert.runners` entry. Either a built-in `runner`, with an optional
+ * A `revert.runners` or `mutation.runners` entry. Either a built-in `runner`, with an optional
  * `config` file for vitest, jest or mocha, or a `command` that writes JUnit XML:
  * `{files}` becomes the test files, `{report}` the report path.
  */

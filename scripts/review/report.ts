@@ -10,12 +10,12 @@ import { isPrTarget, kindOf, short } from './target'
 import { CATEGORIES, FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
-import { effectiveStages, loadSettings, verificationModels, type Host } from './settings'
+import { effectiveStages, loadSettings, mutationStage, verificationModels, type Host } from './settings'
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { isStoredLevel } from './depth'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
-import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type ReviewRecord, type RunExclusions } from './state'
+import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type Run, type ReviewRecord, type RunExclusions } from './state'
 import { COMMENTS_FILE, NON_FINDINGS_FILE, settledProblems, type SettledNote, type SettledRef, type SettledSources } from './settled'
 import { inVerificationScope, isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
@@ -118,6 +118,28 @@ export function inlineNote(stages: { stage: string; inlineReason?: string | null
 const SECTIONS = ['Blockers', 'Should fix', 'Test improvements', 'Follow-ups']
 const CAPS = [Infinity, 5, 3, 3]
 const HEADLESS_NOTE = 'Headless Phase A · Advisory AI review'
+/** Summarize the pinned mutation result without copying runner output into the report. */
+function mutationNote(run: Run, ws: string): string {
+  if (run.level !== 'ultra') return ''
+  const stage = mutationStage(run)
+  if (!stage.run) return `Mutation check: skipped (${stage.reason ?? 'disabled'})`
+  try {
+    const result = JSON.parse(readFileSync(join(ws, 'mutation-check.json'), 'utf8'))
+    if (result.base === run.base && result.head === run.head && !result.failed) {
+      if (result.applicable === false) return 'Mutation check: no eligible test or mutation ran'
+      const { ran, skippedByCap, skippedByTime, verdicts } = result
+      const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+      if ([ran, skippedByCap, skippedByTime].every(isCount) && Array.isArray(verdicts)) {
+        const survived = verdicts.filter((item) => item?.verdict === 'survived').length
+        return `Mutation check: ${ran} ran, ${survived} survived, ${skippedByCap} skipped by count limit, ${skippedByTime} skipped by time limit`
+      }
+    }
+  } catch {
+    // A check that failed before publishing results does not block the review.
+  }
+  return 'Mutation check: results unavailable'
+}
+
 /** A Lite report's header says in one line what it left out, in place of the list of skipped stages. */
 export const LITE_NOTE = 'Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.'
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
@@ -537,6 +559,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const stageNotes = [
       local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run.target)], run.head) : '',
       run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
+      mutationNote(run, ws),
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
       run.level === 'lite' ? LITE_NOTE
         : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',

@@ -165,10 +165,10 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     load: () => import('./budget'),
   },
   'revert-check': {
-    usage: 'revert-check <run> | --base <rev> --head <rev> [--keep] [--database-url <url>]',
+    usage: 'revert-check <run> | [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]',
     summary: "do the PR's tests fail with its source reverted?",
     audience: 'agent',
-    options: { base: value, head: value, keep: flag, 'database-url': value },
+    options: { base: value, head: value, mutation: flag, keep: flag, 'database-url': value },
     load: () => import('./revert-check'),
   },
   report: {

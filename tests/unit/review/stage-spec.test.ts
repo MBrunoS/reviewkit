@@ -62,6 +62,21 @@ it('gives Ultra the Deep explainer and effort', () => {
   expect(spec.execution).toMatchObject({ mode: 'subagent', model: mergeSettings({}).models.codex.explainDeep, reasoningEffort: 'medium' })
 })
 
+it('only gives the mutation check to audits of eligible Ultra runs', () => {
+  const settings = mergeSettings({ stages: { mutation: true } })
+  const config = { schema: 1 as const, version: '0.2.0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
+  const ultra = { ...run, level: 'ultra', config }
+  for (const host of ['claude', 'codex'] as const) {
+    const audit = (candidate: Run) => stageSpec(candidate, 'audit', host, mergeSettings({}), root, 1000)
+    expect(audit(ultra).mutationCheck).toEqual({ run: true })
+    expect(audit({ ...ultra, config: undefined }).mutationCheck).toMatchObject({ run: false })
+    expect(audit({ ...ultra, mode: 'headless' }).mutationCheck).toMatchObject({ run: false, reason: expect.stringContaining('headless') })
+    expect(audit({ ...ultra, target: 'uncommitted-0123456789ab' }).mutationCheck).toMatchObject({ run: false, reason: expect.stringContaining('uncommitted') })
+    expect(audit({ ...ultra, level: 'deep' })).not.toHaveProperty('mutationCheck')
+    expect(stageSpec(ultra, 'plan', host, settings, root, 1000)).not.toHaveProperty('mutationCheck')
+  }
+})
+
 it('routes by level: Standard inline, Deep and Ultra in subagents at any size, with the reason for each inline stage', () => {
   for (const stage of ['explain', 'nearby'] as const) {
     for (const host of ['claude', 'codex'] as const) {

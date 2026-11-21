@@ -22,6 +22,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
 import { LEVELS, type ReviewLevel } from './depth'
+import type { Run } from './state'
+import { kindOf } from './target'
 import { knownModel } from './verification'
 
 export type Host = 'claude' | 'codex'
@@ -95,6 +97,8 @@ export interface UserSettings {
     nearby: boolean
     verifyFindings: boolean
     revertCheck: boolean
+    /** Diff-scoped mutation testing for Ultra runs with the revert check enabled. */
+    mutation: boolean
     /** Only take effect in projects whose notes say how to run the app. */
     execute: boolean
     handoff: boolean
@@ -122,7 +126,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
     claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
     codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna', verify: 'gpt-6-luna' },
   },
-  stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true },
+  stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, execute: true, handoff: true },
 }
 
 /** The limits a review at `level` follows: the shared limits with that level's overrides applied. */
@@ -342,9 +346,25 @@ export interface EffectiveStage {
   reason?: string
 }
 
+const SETTINGS_OFF = 'turned off in your reviewkit settings'
+
+function mutationSetting(stages: { mutation?: boolean; revertCheck?: boolean } | undefined): EffectiveStage {
+  if (!stages?.mutation) return { run: false, reason: SETTINGS_OFF }
+  if (!stages.revertCheck) return { run: false, reason: 'requires the revert check' }
+  return { run: true }
+}
+
+/** Mutation runs only on an eligible Ultra run, using the settings saved at its start. */
+export function mutationStage(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>): EffectiveStage {
+  if (run.level !== 'ultra') return { run: false, reason: 'only Ultra runs mutation checks' }
+  if (run.mode === 'headless') return { run: false, reason: 'headless review does not run PR code' }
+  if (kindOf(run.target) === 'uncommitted') return { run: false, reason: 'uncommitted work has no commit of its own to revert' }
+  return mutationSetting(run.config?.stages)
+}
+
 /** What a review in this repository runs: the user's choices, limited by what the project supports. */
 export function effectiveStages(settings: UserSettings, projectRunsApp: boolean): Record<keyof UserSettings['stages'], EffectiveStage> & { subagents: boolean } {
-  const off = 'turned off in your reviewkit settings'
+  const off = SETTINGS_OFF
   const appOnly = (on: boolean): EffectiveStage =>
     !projectRunsApp ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off }
   return {
@@ -353,6 +373,7 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
     verifyFindings: !settings.stages.verifyFindings ? { run: false, reason: off }
       : settings.subagents ? { run: true } : { run: false, reason: 'subagents are off' },
     revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
+    mutation: mutationSetting(settings.stages),
     execute: appOnly(settings.stages.execute),
     handoff: appOnly(settings.stages.handoff),
   }

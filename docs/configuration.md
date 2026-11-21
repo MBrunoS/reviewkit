@@ -13,7 +13,7 @@ All three are optional.
 ## Your settings
 
 ```json
-{ "subagents": true, "stages": { "nearby": true, "verifyFindings": true, "revertCheck": true, "execute": true, "handoff": true } }
+{ "subagents": true, "stages": { "nearby": true, "verifyFindings": true, "revertCheck": true, "mutation": false, "execute": true, "handoff": true } }
 ```
 
 | Field | Off means |
@@ -22,6 +22,7 @@ All three are optional.
 | `stages.nearby` | No search for pre-existing bugs. The planner's and explainer's leads go to "Also noted", unproven |
 | `stages.verifyFindings` | Skip the independent check of unproven findings before rendering |
 | `stages.revertCheck` | No revert check. The audit maps tests to the plan, and no test counts as verified by revert |
+| `stages.mutation` | Skip diff-scoped mutation on Ultra reviews (the default). Requires the revert check |
 | `stages.execute`, `stages.handoff` | No probes on a running app, and no prepared hand-off. These run only in projects whose notes say how to run the app anyway |
 
 Plan, explain, audit and the report always run: the report needs the explanation, and the audit needs the plan.
@@ -121,6 +122,7 @@ Every field is optional, and regexes are JSON strings: a backslash is written tw
 | `trivialCheckbox` | Regex for the [PR template](pr-template.md)'s "trivial change" box. `""` turns the trivial fast path off |
 | `mobileRoot` | The mobile app's folder (`"apps/mobile/"`). Turns on device-platform requirements: which of iOS and Android a change must be run on |
 | `revert.runners` | Which runner the revert check runs matching test files with, instead of detecting it. See "Revert check runners" |
+| `mutation.runners` | Optional runner overrides for the mutation pass. Uses the same entry format as `revert.runners` |
 
 ### Revert check runners
 

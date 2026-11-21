@@ -151,7 +151,7 @@ export interface RunConfig {
   subagents: boolean
   /** Whether explain ran inline by the level's layout. Absent for runs started before #86's layouts. */
   explainInline?: boolean
-  stages: UserSettings['stages']
+  stages: Omit<UserSettings['stages'], 'mutation'> & { mutation?: boolean }
   models: UserSettings['models']
   /** Absent for runs started before budgets. */
   budget?: RunBudget
@@ -907,10 +907,16 @@ export class Refused extends Error {}
 
 export const leaseExpired = (run: Run) => run.headlessLeaseUntil !== undefined && run.headlessLeaseUntil <= Date.now()
 
+/** Published headless drafts can show finish as ready after the coordinator is released. */
+export function coordinatorWait(run: Run): Run['waitingFor'] {
+  if (run.coordinatorSession || (run.level === 'ultra' && run.waitingFor === 'confirmation')) return run.waitingFor
+}
+
 export function assertCoordinator(run: Run, session?: string): void {
   if (run.coordinatorSession !== undefined && run.coordinatorSession !== session) throw new Refused('another coordinator owns this run')
   if (leaseExpired(run)) throw new Refused('the headless claim expired; resume the interrupted run or start a new review')
-  if (run.waitingFor && run.coordinatorSession) throw new Refused(`run ${run.id} is waiting for ${run.waitingFor}; resume it first`)
+  const waiting = coordinatorWait(run)
+  if (waiting) throw new Refused(`run ${run.id} is waiting for ${waiting}; resume it first`)
 }
 
 export function cancelRun(db: Db, key: number): Run {

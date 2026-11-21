@@ -25,7 +25,7 @@ export function levelOverride(values: Record<string, unknown>, warn: (message: s
 }
 
 /** Said when routing picks Deep for a risk path. #62 owns what Ultra adds; keep this line in step with it. */
-export const ULTRA_HINT = 'Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow and records the run as Ultra, with its own budget. It costs at least as much as Deep.'
+export const ULTRA_HINT = 'Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.'
 
 const defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i
 
@@ -199,12 +199,13 @@ export function scaleFactor(level: StoredLevel, sampleInput: number, sampleDiffB
 }
 
 /**
- * Ask only when this review is unusual: twice the usual at its level, or,
- * with nothing to compare, a big diff. A normal review starts without a question.
+ * Ultra always asks. Other levels ask for a review twice the usual cost or,
+ * with nothing to compare, a big diff.
  */
 export function confirmation(inputTokens: number, level: StoredLevel, diffBytes: number, history: UsageSample[]) {
   const usual = compareToUsual(inputTokens, level, history)
   const size = sizeNote(diffBytes, history)
+  if (level === 'ultra') return { usual: usual?.text ?? null, size, confirm: true, why: 'Ultra always requires confirmation' }
   const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES
   const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ''}` : `${size}, with no past ${levelName(level)} review here to compare`
   return { usual: usual?.text ?? null, size, confirm, why }
