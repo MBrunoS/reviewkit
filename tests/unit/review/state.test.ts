@@ -1,4 +1,4 @@
-import { dropOwnershipColumns } from '../../fixtures/state-schema'
+import { dropDismissalKinds, dropOwnershipColumns } from '../../fixtures/state-schema'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -470,7 +470,7 @@ describe('schema', () => {
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(21)
+    expect(SCHEMA_VERSION).toBe(22)
     expect(getRun(db, repo, run.id)?.key).toBe(run.key)
     expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
     expect(db.prepare('SELECT COUNT(*) AS n FROM finding_status').get()).toEqual({ n: 0 })
@@ -482,6 +482,7 @@ describe('schema', () => {
 
   it('upgrades a schema 20 database, keeping PR run ids and workspaces, and numbers other targets below zero', () => {
     const pr = started(startRun(db, start()))
+    dropDismissalKinds(db)
     db.exec('DROP TABLE targets; ALTER TABLE runs DROP COLUMN target; PRAGMA user_version = 20;')
     db.close()
     db = openDb(path)

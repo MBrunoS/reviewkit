@@ -27,7 +27,12 @@ For an interactive draft with no `**Hand-off:** pending` line, go to step 7.3.
 - **Fail:** a finding, with the reviewer's steps and what they saw as its **Evidence**. If the failing behaviour is the PR's own (an AC not met, or a regression on a path the diff changed), it meets the Blocker bar: the steps are the failing scenario. Otherwise it's a Should fix, phrased "verify X", or a Follow-up when it's older than the PR (the base-proof rules in `review-nearby` apply before drafting an issue).
 - **Not done or skipped:** stays in "Check manually" / "On device", marked "not checked in this review".
 - **Staging only:** stays in "Check manually", headed "On staging after deploy".
-- **Dismissed:** when the reviewer rejects a finding (wrong, intended, not worth fixing), record it with `"<cli>" finding dismiss R ID --reason "<their reason>"` before removing or keeping it in the report. A later incremental review sees the dismissal and won't raise it again without new evidence. Don't dismiss a finding the reviewer only answered with a passing check: that one is resolved.
+- **Dismissed:** when the reviewer rejects a finding, record it with `"<cli>" finding dismiss R ID --kind <kind> --reason "<their reason>"` before removing or keeping it in the report. Always give a `--kind`, from what the reviewer said:
+  - `contradicted`: the code shows it's handled. The reason must cite that code as `path:line`, such as `src/queue.ts:12`; the CLI refuses it otherwise. If the reviewer didn't say where, find the line, or ask.
+  - `decided`: settled outside the code (a design doc, an issue, a team decision). The reason says where: a link or a short note.
+  - `not-worth-it`: valid, but not worth acting on. The reason is optional.
+
+  If you can't tell which, ask the reviewer rather than guess. A later incremental review sees the dismissal and its kind, and won't raise it again without new evidence. Don't dismiss a finding the reviewer only answered with a passing check: that one is resolved.
 - For a structured draft, use `"<cli>" finding remove R ID` for a resolved finding and `"<cli>" finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. When the reviewer supplies results and is identified, set `confirmedBy` in the structured prose.
 - Remove the pending line from the prose header or legacy Markdown. If you edited legacy findings, update the Markdown verdict and counts.
 

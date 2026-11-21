@@ -6,6 +6,9 @@
  *   new / still there / resolved   derived when a run finishes, against the PR's earlier finished runs
  *   filed / dismissed              the reviewer's decision, recorded at finish or later
  *
+ * A dismissal has a kind (DISMISSAL_KINDS): why the finding was rejected.
+ * Dismissals recorded before kinds existed read as `unknown`.
+ *
  * A *track* is one finding followed across runs: the ID of the finding that
  * first raised it. Later runs join a track when their finding matches it by
  * fingerprint (fingerprint.ts), the same match `--since-last` and `compare` use.
@@ -22,6 +25,40 @@ export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
 export const DECISIONS = ['filed', 'dismissed'] as const
 export type Lifecycle = (typeof LIFECYCLE)[number]
 export type Decision = (typeof DECISIONS)[number]
+/**
+ * Why the reviewer dismissed a finding:
+ *   contradicted   the code shows it's handled; the reason cites a path:line
+ *   decided        decided outside the code; the reason says where
+ *   not-worth-it   valid, but not worth acting on
+ */
+export const DISMISSAL_KINDS = ['contradicted', 'decided', 'not-worth-it'] as const
+export type DismissalKind = (typeof DISMISSAL_KINDS)[number]
+/** A dismissal's kind as read back: `unknown` for one recorded before kinds existed. */
+export type ReadDismissalKind = DismissalKind | 'unknown'
+export const READ_DISMISSAL_KINDS = [...DISMISSAL_KINDS, 'unknown'] as const
+
+/** A `path:line` or `path:start-end` citation, such as `src/a.ts:12`, standing on its own or in quotes, backticks or brackets. */
+const CITATION = /(?:^|[\s(\[`'"])([^\s:()[\]`'"<>,;]+):(\d+)(?:-\d+)?(?=$|[\s)\]`'",.;])/g
+
+/** Whether `reason` cites a location as `path:line`. The path needs a `/` or a `.`, so a time (`10:30`) or a URL's port doesn't count. */
+export function citesLocation(reason: string): boolean {
+  for (const [, path, line] of reason.matchAll(CITATION)) {
+    if (/[./]/.test(path) && /[a-z]/i.test(path) && !path.includes('//') && Number(line) > 0) return true
+  }
+  return false
+}
+
+/** Why a dismissal of `kind` with `reason` is refused, or undefined when it's accepted. */
+export function dismissalProblem(kind: string | undefined, reason: string | undefined): string | undefined {
+  const kinds = DISMISSAL_KINDS.join(', ')
+  if (kind === undefined) return `finding dismiss needs --kind: one of ${kinds}`
+  if (!(DISMISSAL_KINDS as readonly string[]).includes(kind)) return `unknown --kind ${kind}: use one of ${kinds}`
+  if (kind === 'contradicted' && !(reason && citesLocation(reason))) {
+    return '--kind contradicted needs a --reason that cites the code that handles it as path:line, such as src/a.ts:12'
+  }
+  if (kind === 'decided' && !reason) return '--kind decided needs a --reason saying where it was decided: a link or a short note'
+  return undefined
+}
 /** `unknown`: raised by a run that finished before statuses were recorded. */
 export type Status = Lifecycle | Decision | 'unknown'
 
@@ -44,6 +81,8 @@ export interface TrackedFinding extends Snapshot {
   fingerprint: string
   status: Status
   reason?: string
+  /** Why it was dismissed, when its status is dismissed. */
+  dismissalKind?: ReadDismissalKind
   /** The run that set this status. */
   run: string
 }
@@ -78,10 +117,15 @@ interface StatusRow {
   evidence: string | null
   models: string
   reason: string | null
+  dismissal_kind: DismissalKind | null
   run_id: string
   pr: number
   repo: number
 }
+
+/** The kind of a dismissal row: unknown when it was recorded before kinds. Undefined for any other row. */
+const kindOf = (row: Pick<StatusRow, 'status' | 'dismissal_kind'>): ReadDismissalKind | undefined =>
+  row.status === 'dismissed' ? row.dismissal_kind ?? 'unknown' : undefined
 
 const fromRow = (row: StatusRow): Snapshot => ({
   findingId: row.finding_id, rule: row.rule,
@@ -126,7 +170,8 @@ export function ledger(db: Db, run: Run): (TrackedFinding & { head: string })[] 
   for (const row of statusRows(db, 'r.repo = ? AND r.pr = ? AND r.seq < ?', run.repo, run.pr, run.seq)) {
     tracks.set(row.track!, {
       ...fromRow(row), track: row.track!, fingerprint: row.fingerprint, status: row.status,
-      ...(row.reason ? { reason: row.reason } : {}), run: row.run_id, head: heads.get(row.run_id)!,
+      ...(row.reason ? { reason: row.reason } : {}), ...(kindOf(row) ? { dismissalKind: kindOf(row) } : {}),
+      run: row.run_id, head: heads.get(row.run_id)!,
     })
   }
   return [...tracks.values()]
@@ -134,7 +179,11 @@ export function ledger(db: Db, run: Run): (TrackedFinding & { head: string })[] 
 
 const OPEN: readonly Status[] = ['new', 'still there', 'filed', 'unknown']
 
-/** The baseline findings an incremental run should know about: open ones to revalidate, dismissed ones not to raise again without new evidence. */
+/**
+ * The baseline findings an incremental run should know about: open ones to
+ * revalidate, dismissed ones not to raise again without new evidence. A
+ * dismissed one carries its `dismissalKind`, so the report knows why.
+ */
 export function baselineFindings(db: Db, run: Run) {
   const strip = ({ head: _head, track: _track, fingerprint: _print, ...finding }: TrackedFinding & { head: string }) => finding
   const entries = ledger(db, run)
@@ -146,14 +195,17 @@ export function baselineFindings(db: Db, run: Run) {
 export type BaselineFindings = ReturnType<typeof baselineFindings>
 
 const insert = (db: Db) => db.prepare(`
-  INSERT INTO finding_status (run, finding_id, kind, status, track, fingerprint, rule, path, start_line, end_line, quote, evidence, models, reason, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO finding_status (run, finding_id, kind, status, track, fingerprint, rule, path, start_line, end_line, quote, evidence, models, reason, dismissal_kind, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `)
 
-function save(db: Db, run: Run, kind: 'lifecycle' | 'decision', status: Lifecycle | Decision, finding: Snapshot, track: string | null, reason?: string): void {
+function save(
+  db: Db, run: Run, kind: 'lifecycle' | 'decision', status: Lifecycle | Decision, finding: Snapshot, track: string | null,
+  reason?: string, dismissalKind?: DismissalKind | null,
+): void {
   insert(db).run(run.key, finding.findingId, kind, status, track, fingerprint(finding), finding.rule, finding.path ?? null,
     finding.startLine ?? null, finding.endLine ?? null, finding.path ? finding.quote ?? null : null, finding.path ? null : finding.evidence ?? null,
-    JSON.stringify(finding.models), reason ?? null, new Date().toISOString())
+    JSON.stringify(finding.models), reason ?? null, dismissalKind ?? null, new Date().toISOString())
 }
 
 function decisionsOf(db: Db, run: Run): StatusRow[] {
@@ -193,7 +245,8 @@ export function recordLifecycle(db: Db, run: Run): void {
     const current = new Map(final.map((f) => [f.findingId, f]))
     for (const row of decided) {
       db.prepare('DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?').run(run.key, 'decision', row.finding_id)
-      save(db, run, 'decision', row.status, current.get(row.finding_id) ?? fromRow(row), tracks.get(row.finding_id) ?? row.finding_id, row.reason ?? undefined)
+      save(db, run, 'decision', row.status, current.get(row.finding_id) ?? fromRow(row), tracks.get(row.finding_id) ?? row.finding_id,
+        row.reason ?? undefined, row.dismissal_kind)
     }
     db.prepare('UPDATE runs SET findings_tracked_at = ? WHERE key = ?').run(new Date().toISOString(), run.key)
   })
@@ -202,9 +255,14 @@ export function recordLifecycle(db: Db, run: Run): void {
 /**
  * Record that the reviewer filed or dismissed findings of a run. Allowed once
  * the run's report is done, and after it finished. A later decision on the
- * same finding of the same run replaces the earlier one.
+ * same finding of the same run replaces the earlier one. A dismissal needs a
+ * `kind` (dismissalProblem); filing takes none.
  */
-export function recordDecision(db: Db, run: Run, findingIds: string[], status: Decision, reason?: string): void {
+export function recordDecision(db: Db, run: Run, findingIds: string[], status: Decision, reason?: string, kind?: string): void {
+  if (status === 'filed' && kind !== undefined) throw new Refused('--kind is only for finding dismiss')
+  const problem = status === 'dismissed' ? dismissalProblem(kind, reason) : undefined
+  if (problem) throw new Refused(problem)
+  const dismissalKind = status === 'dismissed' ? kind as DismissalKind : null
   transaction(db, () => {
     const current = db.prepare('SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?').get(run.key) as
       { state: Run['state']; headless_lease_until: number | null; findings_tracked_at: string | null } | undefined
@@ -221,7 +279,7 @@ export function recordDecision(db: Db, run: Run, findingIds: string[], status: D
       db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run.key, id)
       // Before finish the track is unknown; recordLifecycle attaches it.
       const track = current.findings_tracked_at ? (lifecycleTrack.get(run.key, id) as { track: string } | undefined)?.track ?? id : null
-      save(db, run, 'decision', status, known.get(id)!, track, reason)
+      save(db, run, 'decision', status, known.get(id)!, track, reason, dismissalKind)
     }
   })
 }
@@ -237,6 +295,7 @@ export function runStatus(db: Db, run: Run) {
     status: (tracked ? lifecycle.get(f.findingId) ?? 'unknown' : 'unknown') as Status,
     decision: decision.get(f.findingId)?.status ?? null,
     ...(decision.get(f.findingId)?.reason ? { reason: decision.get(f.findingId)!.reason! } : {}),
+    ...(decision.has(f.findingId) && kindOf(decision.get(f.findingId)!) ? { dismissalKind: kindOf(decision.get(f.findingId)!)! } : {}),
   }))
   const resolved = rows.filter((r) => r.kind === 'lifecycle' && r.status === 'resolved').map(fromRow)
   return { run: run.id, tracked, findings, resolved }
@@ -250,7 +309,9 @@ export function runStatus(db: Db, run: Run) {
  * that predates statuses. Their source stages went with the review that was
  * replaced, so callers must not guess them.
  */
-export function withdrawnFindings(db: Db, run: Run): (Snapshot & { track: string; status: Lifecycle; decision: Decision | null; reason?: string })[] {
+export function withdrawnFindings(db: Db, run: Run): (Snapshot & {
+  track: string; status: Lifecycle; decision: Decision | null; reason?: string; dismissalKind?: ReadDismissalKind
+})[] {
   const final = new Set(runFindings(db, run.key).map(({ findingId }) => findingId))
   const rows = db.prepare('SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id').all(run.key) as unknown as StatusRow[]
   const decisions = new Map(rows.filter((r) => r.kind === 'decision').map((r) => [r.finding_id, r]))
@@ -261,6 +322,7 @@ export function withdrawnFindings(db: Db, run: Run): (Snapshot & { track: string
       return {
         ...fromRow(r), track: r.track!, status: r.status as Lifecycle, decision: (decision?.status as Decision | undefined) ?? null,
         ...(decision?.reason ? { reason: decision.reason } : {}),
+        ...(decision && kindOf(decision) ? { dismissalKind: kindOf(decision)! } : {}),
       }
     })
 }
@@ -283,13 +345,20 @@ export function runTracks(db: Db, run: Run): { tracks: Map<string, string>; reso
   return { tracks, resolved }
 }
 
-type Counts = { findings: number; filed: number; dismissed: number; resolved: number; unknown: number }
-const zero = (): Counts => ({ findings: 0, filed: 0, dismissed: 0, resolved: 0, unknown: 0 })
+type Counts = {
+  findings: number; filed: number; dismissed: number; resolved: number; unknown: number
+  /** `dismissed`, split by why: `unknown` for dismissals recorded before kinds. */
+  dismissedByKind: Record<ReadDismissalKind, number>
+}
+const zero = (): Counts => ({
+  findings: 0, filed: 0, dismissed: 0, resolved: 0, unknown: 0,
+  dismissedByKind: Object.fromEntries(READ_DISMISSAL_KINDS.map((k) => [k, 0])) as Record<ReadDismissalKind, number>,
+})
 
 /**
  * Precision inputs: per rule and per model, how many tracked findings were
- * filed, dismissed or resolved. A finding counts once per PR, by its latest
- * decision and latest lifecycle status. Findings of runs that predate statuses
+ * filed, dismissed (by kind) or resolved. A finding counts once per PR, by its
+ * latest decision and latest lifecycle status. Findings of runs that predate statuses
  * count as unknown. Counts, not a quality score.
  *
  * `filter` is a repository, or which finished runs to read (state.ts). With a
@@ -297,15 +366,17 @@ const zero = (): Counts => ({ findings: 0, filed: 0, dismissed: 0, resolved: 0, 
  */
 export function findingStats(db: Db, filter: number | RunFilter) {
   const { where, params } = runFilterSql(typeof filter === 'number' ? { repo: filter } : filter)
-  type Track = { rule: string; models: string[]; decision?: Decision; resolved: boolean }
+  type Track = { rule: string; models: string[]; decision?: Decision; dismissalKind?: ReadDismissalKind; resolved: boolean }
   const tracks = new Map<string, Track>()
   for (const row of statusRows(db, where, ...params)) {
     const key = JSON.stringify([row.repo, row.pr, row.track])
     const track = tracks.get(key) ?? { rule: row.rule, models: [], resolved: false }
     track.rule = row.rule
     track.models = JSON.parse(row.models) as string[]
-    if (row.kind === 'decision') track.decision = row.status as Decision
-    else track.resolved = row.status === 'resolved'
+    if (row.kind === 'decision') {
+      track.decision = row.status as Decision
+      track.dismissalKind = kindOf(row)
+    } else track.resolved = row.status === 'resolved'
     tracks.set(key, track)
   }
   const unknown = new Map<string, { rule: string; models: string[] }>()
@@ -329,10 +400,11 @@ export function findingStats(db: Db, filter: number | RunFilter) {
       }
     }
   }
-  for (const { rule, models, decision, resolved } of tracks.values()) {
+  for (const { rule, models, decision, dismissalKind, resolved } of tracks.values()) {
     count(rule, models, (c) => {
       c.findings++
       if (decision) c[decision]++
+      if (dismissalKind) c.dismissedByKind[dismissalKind]++
       if (resolved) c.resolved++
     })
   }
