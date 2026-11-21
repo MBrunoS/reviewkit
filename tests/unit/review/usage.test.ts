@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
+import type { RunConfig } from '../../../scripts/review/state'
 import { describe, expect, it } from 'vitest'
 import {
   claudeLogCwd,
@@ -379,6 +380,45 @@ describe('summarize', () => {
     expect(claimedStage('"$cli" submit 7-1 plan --attempt a', 7, results[1])).toEqual({ run: '7-1', stage: 'audit' })
     expect(claimedStage('reviewkit work 70-1 --host claude', 7, results[0])).toBeUndefined()
     expect(claimedStage('reviewkit work 7-1 --host claude', undefined, results[2])).toBeUndefined()
+  })
+
+  it.each([
+    ['commit-0123456789ab', 'reviewkit run start --commit HEAD --host claude'],
+    ['range-0123456789ab-ba9876543210', 'reviewkit run start --host claude --range main..HEAD'],
+    ['uncommitted-0123456789ab', 'reviewkit run start --uncommitted --intent "Retry once"'],
+  ])('measures a %s run from its start and claims, and stops at another target\'s start (#57, #58)', (key, command) => {
+    const start = reply(command, { in: 10 })
+    const logs = parseClaudeLog(jsonl([
+      start,
+      reply(`reviewkit work ${key}-1 --host claude`, { in: 20 }),
+      prompt('now review the commit before it'),
+      reply('reviewkit run start --commit HEAD~1', { in: 40 }),
+    ]), 'main.jsonl')
+    const calls = logs[0].events.filter((event) => event.kind === 'call')
+    const results = [`${key.split('-')[0]} → run ${key}-1, workspace .review/${key}/runs/1`, `{"run":"${key}-1","began":"plan","status":"claimed"}`,
+      'commit fedcba987654 → run commit-fedcba987654-1, workspace .review/commit-fedcba987654/runs/1']
+    calls.forEach((call, i) => { if (call.kind === 'call') call.result = results[i] })
+    const run = { id: `${key}-1`, mode: 'interactive' as const, config: {} as RunConfig }
+    const summary = summarize(logs, key, start.timestamp, run)
+    expect(summary?.pr).toBe(key)
+    // The later start of another commit ends this review: its 40 tokens aren't counted.
+    expect(inputByStage(summary!.rows)).toEqual({ setup: 10, plan: 20 })
+  })
+
+  it('measures a run that run start picked itself, and stops at the next one it picks', () => {
+    const start = reply('reviewkit run start --host claude', { in: 10 })
+    const logs = parseClaudeLog(jsonl([
+      start,
+      reply('reviewkit work 7-1 --host claude', { in: 20 }),
+      prompt('now review my uncommitted changes'),
+      reply('reviewkit run start --host claude', { in: 40 }),
+    ]), 'main.jsonl')
+    const results = ['No target given: reviewing PR #7, the open PR for branch task.\nPR #7 → run 7-1, workspace .review/pr-7/runs/1',
+      '{"run":"7-1","began":"plan","status":"claimed"}',
+      'No target given: no open PR for this branch, so reviewing uncommitted work.\nuncommitted work → run uncommitted-0123456789ab-1, workspace .review/uncommitted-0123456789ab/runs/1']
+    logs[0].events.filter((event) => event.kind === 'call').forEach((call, i) => { if (call.kind === 'call') call.result = results[i] })
+    const summary = summarize(logs, 7, start.timestamp, { id: '7-1', mode: 'interactive', config: {} as RunConfig })
+    expect(inputByStage(summary!.rows)).toEqual({ setup: 10, plan: 20 })
   })
 
   it('attributes each call to its stage, from the prompt that started the review', () => {

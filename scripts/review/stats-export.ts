@@ -80,7 +80,10 @@ export interface StatsFinding {
 export interface StatsRun {
   repository: string
   id: string
-  pr: number
+  /** Null for a commit, range or uncommitted review. */
+  pr: number | null
+  /** The target key (target.ts). Absent from exports made before targets. */
+  target?: string
   base: string
   mergeBase: string
   head: string
@@ -238,7 +241,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
   const decided = (decision: Decision) => all.filter((f) => f.decision === decision).length
   return {
     repository: run.repository,
-    id: run.id, pr: run.pr, base: run.base, mergeBase: run.mergeBase, head: run.head,
+    id: run.id, pr: run.pr > 0 ? run.pr : null, target: run.target, base: run.base, mergeBase: run.mergeBase, head: run.head,
     level: run.level, mode: run.mode, incremental: run.incremental, previous: run.previous,
     scope: run.scope ?? null,
     version: run.config?.version ?? review?.verdict.producedBy.version ?? null,

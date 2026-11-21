@@ -171,8 +171,13 @@
       ],
       "properties": {
         "repository": { "type": "string", "minLength": 1 },
-        "id": { "type": "string", "pattern": "^[1-9]\\d*-[1-9]\\d*$" },
-        "pr": { "$ref": "#/$defs/pr" },
+        "id": { "type": "string", "pattern": "^(?:[1-9]\\d*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9]\\d*$" },
+        "pr": { "description": "Null for a commit, range or uncommitted review.", "oneOf": [{ "$ref": "#/$defs/pr" }, { "type": "null" }] },
+        "target": {
+          "description": "What the run reviewed: pr-<N>, commit-<sha12>, range-<sha12>-<sha12> or uncommitted-<sha12>. Absent from exports before targets.",
+          "type": "string",
+          "pattern": "^(?:pr-[1-9]\\d*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})$"
+        },
         "base": { "type": "string" },
         "mergeBase": { "type": "string" },
         "head": { "type": "string" },

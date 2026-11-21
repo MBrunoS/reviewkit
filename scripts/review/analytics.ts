@@ -15,6 +15,7 @@
  * Nothing loads from the network: no CDN, no fonts, no images. A
  * Content-Security-Policy meta tag also blocks every request.
  */
+import { describeTarget } from './target'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -173,7 +174,7 @@ export function pageViews(doc: StatsExport): PageModel {
   // Findings timeline per PR: one row per finding, linked across runs by its lifecycle track.
   const prs = new Map<string, StatsExport['runs']>()
   for (const run of runs) {
-    const key = `${run.repository}#${run.pr}`
+    const key = `${run.repository}#${run.target ?? run.pr}`
     prs.set(key, [...(prs.get(key) ?? []), run])
   }
   const timeline = {
@@ -201,7 +202,7 @@ export function pageViews(doc: StatsExport): PageModel {
       })
       const first = prRuns[0]
       return {
-        title: `${several ? `${first.repository} ` : ''}PR #${first.pr}`,
+        title: `${several ? `${first.repository} ` : ''}${first.pr === null ? describeTarget(first.target ?? '') : `PR #${first.pr}`}`,
         runs: prRuns.map((run) => ({
           id: run.id, head: run.head.slice(0, 7), incremental: run.incremental, tracked: run.outcomes !== null, recorded: run.findings !== null,
         })),

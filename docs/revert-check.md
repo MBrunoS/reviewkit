@@ -14,7 +14,7 @@ It never runs the full suite (CI does that), and never touches your checkout, it
 
 ## How it works
 
-1. `reviewkit run start <N>` records the base and head commits in the run's `meta.json`, in `.review/pr-<N>/runs/<seq>/`.
+1. `reviewkit run start <N>` records the base and head commits in the run's `meta.json`, in `.review/pr-<N>/runs/<seq>/`. A commit or range review works the same from `.review/<target>/runs/<seq>/`. Uncommitted work has no revert check: it has no commit of its own to revert.
 2. `reviewkit revert-check <N>` creates a worktree at the head in the system temp folder. It installs dependencies with the repository's own package manager, picked from its lockfile: pnpm, npm, yarn or bun. A repository with no `package.json` at its root installs nothing.
 3. It runs each changed test file with the runner that owns it and a machine-readable reporter, then reverts the source and runs them again.
 4. It writes `revert-check.md` and `revert-check.json` to the workspace, and removes the worktree.

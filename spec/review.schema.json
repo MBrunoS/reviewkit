@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReviewKit review v0.1–v0.5",
+  "title": "ReviewKit review v0.1–v0.6",
   "type": "object",
   "required": [
     "specVersion",
@@ -18,12 +18,17 @@
       "then": { "required": ["scope"] }
     },
     {
-      "if": { "properties": { "specVersion": { "enum": ["0.3", "0.4", "0.5"] } } },
+      "if": { "properties": { "specVersion": { "enum": ["0.3", "0.4", "0.5", "0.6"] } } },
       "then": { "required": ["verification"] }
     },
     {
-      "if": { "properties": { "specVersion": { "const": "0.5" } } },
+      "if": { "properties": { "specVersion": { "enum": ["0.5", "0.6"] } } },
       "then": { "required": ["level", "coverage"], "properties": { "coverage": { "type": "object", "required": ["skipped"] } } }
+    },
+    {
+      "if": { "properties": { "specVersion": { "const": "0.6" } } },
+      "then": { "properties": { "subject": { "type": "object", "required": ["kind"] } } },
+      "else": { "properties": { "subject": { "type": "object", "required": ["pullRequest"], "not": { "required": ["kind"] } } } }
     },
     {
       "if": {
@@ -44,7 +49,8 @@
         "0.2",
         "0.3",
         "0.4",
-        "0.5"
+        "0.5",
+        "0.6"
       ]
     },
     "level": {
@@ -54,12 +60,12 @@
     "reviewId": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^[1-9][0-9]*-[1-9][0-9]*$"
+      "pattern": "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
     },
     "supersedes": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^[1-9][0-9]*-[1-9][0-9]*$"
+      "pattern": "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
     },
     "phase": {
       "enum": [
@@ -81,11 +87,17 @@
       "type": "object",
       "required": [
         "repository",
-        "pullRequest",
         "base",
         "head"
       ],
+      "if": { "properties": { "kind": { "const": "pullRequest" } } },
+      "then": { "required": ["pullRequest"] },
+      "else": { "not": { "required": ["pullRequest"] } },
       "properties": {
+        "kind": {
+          "description": "v0.6. What the review looked at: a pull request, one commit, a commit range, or uncommitted work. Earlier versions review pull requests only.",
+          "enum": ["pullRequest", "commit", "range", "uncommitted"]
+        },
         "repository": {
           "type": "string",
           "minLength": 1,

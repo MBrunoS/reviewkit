@@ -8,7 +8,7 @@ ReviewKit follows each finding across the finished runs of a pull request and re
 
 A code finding's fingerprint is its rule, repository-relative path and whitespace-normalized quote. A finding without a path, such as the scope finding, uses its rule and normalized evidence text. Line numbers are not part of it, so a finding keeps its identity when lines move. They only separate findings that share a fingerprint, such as the same excerpt repeated in a file. When two such findings both move, the match is ambiguous and each is treated as a different finding.
 
-`--since-last` ID reuse, `reviewkit compare` and the lifecycle use the same matcher, so they agree on which findings are the same. Editing a quote's wording, the path or the rule makes a different finding. Rewording the evidence of a code finding does not.
+ID reuse in incremental reviews, `reviewkit compare` and the lifecycle use the same matcher, so they agree on which findings are the same. Editing a quote's wording, the path or the rule makes a different finding. Rewording the evidence of a code finding does not.
 
 ## Statuses
 

@@ -18,7 +18,7 @@ Choose at most budget.limits.probes cases (six without a spec), H first: missing
 
 Never drive a browser, change reviewed code, call an external service, load checkout .env, use live keys, or send requests to an existing development/staging/production server. Use only the app you start and its throwaway database. If notes cannot provide this isolation, stop and record the blocker (an interactive run may ask the reviewer).
 
-Create a detached worktree at meta.json's pinned head, never refs/review/pr-N:
+Create a detached worktree at meta.json's pinned head, never the run's `refs/review/` ref. `<N>` is the spec's `pr`, or its `target` key when it has no `pr`:
 
 ```bash
 app="${TMPDIR:-/tmp}/reviewkit-app-<N>"

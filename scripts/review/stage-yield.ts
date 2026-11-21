@@ -76,7 +76,7 @@ const raisedBy = (run: StatsRun) => [...run.findings?.items ?? [], ...run.withdr
 export function stageYield(runs: StatsRun[]): StageYield {
   // Each track's latest decision and resolution, over every run in view, oldest first.
   const tracks = new Map<string, Track>()
-  const key = (run: StatsRun, track: string) => JSON.stringify([run.repository, run.pr, track])
+  const key = (run: StatsRun, track: string) => JSON.stringify([run.repository, run.target ?? run.pr, track])
   for (const run of runs) {
     for (const item of raisedBy(run)) {
       if (!item.track) continue

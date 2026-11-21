@@ -44,6 +44,7 @@
  *
  * Your checkout, its .env and the shared git stash are never touched.
  */
+import { isPrTarget, kindOf, UNCOMMITTED_REVERT } from './target'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -92,10 +93,14 @@ export function main({ positionals, values }: Args): void {
       console.error('reviewkit revert-check: headless Phase A does not execute PR code')
       process.exit(1)
     }
+    if (kindOf(run.target) === 'uncommitted') {
+      console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`)
+      process.exit(1)
+    }
     outDir = join(run.root, run.workspace)
     const metaPath = join(outDir, 'meta.json')
     if (!existsSync(metaPath)) {
-      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${run.pr}`)
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run.target) ? run.pr : kindOf(run.target) === 'commit' ? `--commit ${run.head}` : kindOf(run.target) === 'range' ? `--range ${run.base}..${run.head}` : '--uncommitted'}`)
       process.exit(2)
     }
     ;({ base, head } = JSON.parse(readFileSync(metaPath, 'utf8')))
