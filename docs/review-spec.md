@@ -52,6 +52,17 @@ In `.reviewkit/project.md`, use level-three headings for rule IDs under `## Revi
 The tests rolled back an empty database. A seeded-row rollback case would have shown the data loss.
 ```
 
+`.reviewkit/org/non-findings.md` has the same format: one level-two heading per entry. The heading names what isn't a problem here, and the body says why, with a link to the decision or discussion when there is one. Headings must be unique, since a report refers to an entry by its exact heading. `reviewkit check config` reports an entry with no body or a repeated heading. Only the report and the verifier read the file: a finding matching an entry isn't raised again without new evidence ([Already settled](finding-lifecycle.md#already-settled)).
+
+```markdown
+# Non-findings
+
+## Unawaited saves in one-off scripts
+Scripts under `scripts/` exit right after the save, so nothing reads its result. https://github.com/acme/app/issues/88
+```
+
+Neither a non-finding nor a review thread the report didn't raise again is a finding, so `review.json` doesn't carry them; they appear only under **Also noted** in the Markdown.
+
 ## Expected scope
 
 Add an `Expected paths` heading to the PR description or a linked closing issue, followed by a bullet list. Use the same repository-relative path syntax as rule selectors.

@@ -15,6 +15,7 @@ import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { isStoredLevel } from './depth'
 import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type ReviewRecord, type RunExclusions } from './state'
+import { COMMENTS_FILE, NON_FINDINGS_FILE, settledProblems, type SettledNote, type SettledRef, type SettledSources } from './settled'
 import { inVerificationScope, isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
 interface FindingProse {
@@ -31,6 +32,8 @@ interface FindingProse {
   removedBehaviour?: number[]
   /** "Blocker" for a Should fix demoted under the proof rule. Standard verifies only these. */
   raisedAs?: 'Blocker'
+  /** The review thread or non-findings entry this finding is raised again over, with new evidence (#74, #71). */
+  overrides?: SettledRef
 }
 
 export interface Prose {
@@ -43,6 +46,8 @@ export interface Prose {
   models?: Record<string, string>
   provenance?: Review['provenance']
   details?: Record<string, FindingProse>
+  /** Points not raised again because a review thread or non-findings entry settles them: listed under Also noted. */
+  settled?: SettledNote[]
   trivial?: string
 }
 
@@ -51,8 +56,8 @@ export interface Prose {
  * `details` entry. The report and Lite skills spell them out, so a stage never
  * reads this file or the docs to learn the shape (#86).
  */
-export const PROSE_FIELDS = ['summary', 'header', 'notes', 'details', 'usage', 'trivial'] as const
-export const FINDING_PROSE_FIELDS = ['title', 'what', 'reason', 'fix', 'draft', 'evidenceKind', 'sourceModels', 'sourceStages', 'removedBehaviour', 'raisedAs'] as const
+export const PROSE_FIELDS = ['summary', 'header', 'notes', 'details', 'settled', 'usage', 'trivial'] as const
+export const FINDING_PROSE_FIELDS = ['title', 'what', 'reason', 'fix', 'draft', 'evidenceKind', 'sourceModels', 'sourceStages', 'removedBehaviour', 'raisedAs', 'overrides'] as const
 
 /** What a Standard review leaves to Deep beyond its skipped stages (#61). The `Skipped:` line still lists those. */
 export const STANDARD_NOTE = 'Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.'
@@ -211,6 +216,15 @@ function validateRenderInputs({ review, prose }: RenderableReview): void {
   }
 }
 
+/** The run's review threads and non-findings, which report-prose.json may refer to. */
+function settledSources(ws: string, target: string, subject: { origin: string; repository: string; number?: number }): SettledSources {
+  return {
+    ...(isPrTarget(target) && subject.number !== undefined ? { prUrl: `${subject.origin}/${subject.repository}/pull/${subject.number}` } : {}),
+    ...(readIfThere(join(ws, COMMENTS_FILE)) !== undefined ? { comments: readIfThere(join(ws, COMMENTS_FILE)) } : {}),
+    ...(readIfThere(join(ws, NON_FINDINGS_FILE)) !== undefined ? { nonFindings: readIfThere(join(ws, NON_FINDINGS_FILE)) } : {}),
+  }
+}
+
 /** "3 files excluded from the diffs (`vendor/**`)." for a run that left files out, else undefined. */
 export function exclusionNote(exclude: RunExclusions | undefined): string | undefined {
   if (!exclude?.files.length) return undefined
@@ -246,9 +260,10 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
         fix: 'Move the extra changes into a separate pull request or update the expected paths and explain the expanded scope.',
       }
       const label = plain(details?.title ?? f.rule)
+      const overrides = code && prose.details?.[f.findingId]?.overrides
       // A repository path can have the same name as a transient review artifact or plan case.
       const evidence = code
-        ? `${location(review, f, local)} · ${plain(f.evidence.text)}`
+        ? `${location(review, f, local)} · ${plain(f.evidence.text)}${overrides ? ` · ${overridesNote(overrides)}` : ''}`
         : plain(f.evidence.text).replaceAll('.', '\\.').replace(/\bP(?=\d{1,2}\b)/g, '&#80;')
       if (code && f.verification?.outcome === 'disputed') {
         overflow.push(`- ${category} [${f.risk}]: **Disputed** · ${label} · ${evidence} · ${plain(f.verification.reason ?? '')}`)
@@ -270,8 +285,20 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
     }
     if (entries.length) sections.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
   }
+  overflow.push(...(prose.settled ?? []).map(settledNote))
   sections.push(prose.notes, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage)
   return sections.filter(Boolean).join('\n\n') + '\n'
+}
+
+/** A finding raised again over a settled point says which (#74, #71). */
+function overridesNote({ thread, nonFinding }: SettledRef): string {
+  return thread ? `Raised again over an earlier [review thread](${thread})` : `Overrides non-finding: ${plain(nonFinding ?? '')}`
+}
+
+/** An Also noted line for a point the report did not raise again. */
+function settledNote({ what, thread, nonFinding }: SettledNote): string {
+  return thread ? `- Already raised in review: ${plain(what)} · [review thread](${thread})`
+    : `- Not a problem here, per non-findings entry “${plain(nonFinding ?? '')}”: ${plain(what)}`
 }
 
 export function renderRecord(record: ReviewRecord): string | undefined {
@@ -382,6 +409,8 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
         throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`)
       }
     }
+    const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run.target, subject))
+    if (settledIssues.length) throw new Error(settledIssues.join('\n'))
     // Claims this level leaves out of verification on purpose aren't counted as unverified.
     const claims = findings.filter((finding) =>
       isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run.level, prose.details?.[finding.findingId]))
@@ -392,10 +421,13 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] })
       const batch = selectVerificationBatch(verificationModels(loadSettings(), host as Host), candidates)
       const citations = checkCitations(run.root, run.head, batch.candidates)
+      const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join(ws, file)).filter((file) => existsSync(file))
       return JSON.stringify({
         model: batch.model,
         candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
         excluded: verificationExclusions(claims.length, candidates, batch.model),
+        // What's already settled, for the verifier to weigh against each claim (#74, #71).
+        ...(context.length ? { context } : {}),
       })
     }
     const recorded = prose.trivial ? undefined : readVerification(ws, candidates)

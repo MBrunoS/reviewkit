@@ -9,8 +9,9 @@
  *
  * Errors (exit 1): invalid JSON, a field of the wrong type, a regex that
  * doesn't compile (double escaping in JSON is the usual cause), including a
- * `Risk paths` bullet in project.md, reported with its line, or an `exclude`
- * entry that isn't a path glob.
+ * `Risk paths` bullet in project.md, reported with its line, an `exclude`
+ * entry that isn't a path glob, or a `.reviewkit/org/non-findings.md` entry
+ * with no reason under it or a heading used twice.
  * Warnings (exit 0): a path, exclude pattern or signal rule that matches nothing, a file that
  * looks like a test but is classed as source, or that looks hand-written but
  * is classed as generated. With no config file, it reports what the defaults
@@ -19,11 +20,12 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_RULES_PATH, PROJECT_NOTES_PATH, RUNNER_NAMES, type ReviewConfig } from './config'
+import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_NON_FINDINGS_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, RUNNER_NAMES, type ReviewConfig } from './config'
 import type { Args } from './args'
 import { riskPathRules } from './depth'
 import { classifyPath, excludeProblem, type PathKind } from './paths'
 import { reviewRules } from './review-rules'
+import { nonFindingEntries } from './settled'
 import { isRunnerName } from './runners'
 import { matchesPath } from './scope'
 import { noInput } from './spawn'
@@ -199,6 +201,9 @@ export function main({ positionals, values }: Args): void {
       `${error.startsWith('org:') ? org : notes}: ${error}`))
   }
   report.errors.push(...riskPathRules(projectNotes).errors.map((error) => `${notes} ${error}`))
+  // A report names the entry a finding overrides by its heading (#71).
+  const nonFindings = join(root, ORG_NON_FINDINGS_PATH)
+  if (existsSync(nonFindings)) report.errors.push(...nonFindingEntries(readFileSync(nonFindings, 'utf8')).errors.map((error) => `${nonFindings}: ${error}`))
 
   if (asJson) console.log(JSON.stringify(report, null, 2))
   else {

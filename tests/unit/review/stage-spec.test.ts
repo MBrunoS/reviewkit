@@ -44,7 +44,7 @@ it('runs a Lite review as one inline report pass with its own skill, inputs and 
   expect(spec.skillPath).toBe(join(root, 'skills/review-lite/SKILL.md'))
   expect(spec.execution).toEqual({ mode: 'inline', model: 'inherit' })
   expect(spec).not.toHaveProperty('verification')
-  expect(spec.inputs.map((p) => p.split('/').pop())).toEqual(['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'project.md', 'org-misses.md'])
+  expect(spec.inputs.map((p) => p.split('/').pop())).toEqual(['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'project.md', 'org-misses.md', 'comments.md', 'non-findings.md'])
   expect(spec.budget.limits).toEqual({ additionalFiles: 2 })
   expect(spec.instructions.join(' ')).toContain('This is a Lite review')
   // The other stages keep their own skills, and a Standard report keeps its verifier.
@@ -297,4 +297,30 @@ it('tells the audit of uncommitted work that the revert check is off, and names 
   expect(stageSpec(uncommitted, 'plan', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('revertCheck')
   expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000)).toMatchObject({ pr: 42, target: 'pr-42' })
   expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('revertCheck')
+})
+
+it('gives only the report, Lite\'s pass included, what review threads and non-findings settle (#74, #71)', () => {
+  const settled = ['comments.md', 'non-findings.md']
+  const names = (spec: ReturnType<typeof stageSpec>) => spec.inputs.map((p) => p.split('/').pop())
+  for (const level of ['standard', 'deep', 'lite']) {
+    for (const stage of STAGES) {
+      const spec = stageSpec({ ...run, level }, stage, 'claude', mergeSettings({}), root, 1000)
+      const text = spec.instructions.join(' ')
+      if (stage === 'report') {
+        expect(names(spec), `${level} ${stage}`).toEqual(expect.arrayContaining(settled))
+        expect(text).toContain(join(root, 'skills/review-pr/settled.md'))
+        expect(text).toContain('a match is not raised again without new evidence')
+      } else {
+        for (const file of settled) expect(names(spec), `${level} ${stage}`).not.toContain(file)
+        expect(text).not.toContain('settled.md')
+      }
+    }
+  }
+  // The verifier gets them through the verification input's context, and the rule says so.
+  expect(stageSpec(run, 'report', 'claude', mergeSettings({}), root, 1000).verification?.independence).toContain('the settled files it lists in context')
+  const rule = readFileSync(join(root, 'skills/review-pr/settled.md'), 'utf8')
+  for (const word of ['`settled`', 'details[ID].overrides', '"thread"', '"nonFinding"', '`context`']) expect(rule).toContain(word)
+  for (const skill of ['review-report/SKILL.md', 'review-lite/SKILL.md', 'review-report/references/verification.md']) {
+    expect(readFileSync(join(root, 'skills', skill), 'utf8'), skill).toContain('skills/review-pr/settled.md')
+  }
 })

@@ -160,6 +160,8 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 | `source.diff` | run start | plan, explain: everything except tests, generated and excluded files |
 | `tests.diff` | run start | audit only |
 | `signals.md`, `callers.md` | run start | plan, explain |
+| `comments.md` | run start, PR targets only | report and the verifier only: the PR's review threads and top-level comments without bots, nonce-bound, capped by `commentsChars` |
+| `non-findings.md` | run start, from `.reviewkit/org/non-findings.md` | report and the verifier only |
 | `plan.md` | plan | audit, nearby, report; the next incremental run |
 | `explain.md` | explain | nearby, report, `check report`; the next incremental run |
 | `nearby.md`, `issues/*.md` | nearby | report; drafts are offered for filing |

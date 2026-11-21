@@ -33,6 +33,17 @@ Decisions are accepted once the run's report is done, and also after the run fin
 
 An incremental run's stage spec lists the PR's open and dismissed findings in `baselineFindings`, from execute onwards. Plan, explain and audit never see it. Report revalidates the open findings and does not raise a dismissed one again without new evidence.
 
+## Already settled
+
+Two more inputs record points that are already settled, and the report applies one rule to both (`skills/review-pr/settled.md`):
+
+- **`comments.md`**, for a PR: `run start` fetches its review threads and top-level comments with `gh api graphql`, leaving out bots (a `Bot` author, or a login ending in `[bot]`). Each entry has the path and line, whether the thread is open, resolved or outdated, its author's association with the repository, a link, and the opening comment and latest reply, shortened, in nonce-bound untrusted tags like `intent.md`. It's capped by `budget.limits.commentsChars`, with a visible cut notice and a Not checked line. A commit, range or uncommitted review has no threads, so no `comments.md`. If the fetch fails, the file says so and the review goes on.
+- **`non-findings.md`**: a copy of the project's `.reviewkit/org/non-findings.md` ([format](review-spec.md#local-review-inputs)).
+
+Only the report stage reads them (and a Lite review's single pass, which writes the report), and the verifier, through the verification input's `context`. Plan, explain, audit, nearby and execute never do, so they still look at the change fresh.
+
+The rule: a finding that an open or resolved thread already raises at the same location, or that a non-findings entry describes, isn't raised again without new evidence. The report lists it under **Also noted**, as "Already raised in review" with the thread's link, or "Not a problem here, per non-findings entry" with its heading (report-prose.json `settled`). With new evidence, such as a resolved thread whose fix doesn't hold at this head, the report raises it, says what's new, and names the thread or entry it overrides next to the evidence (`details[ID].overrides`). The renderer refuses a thread link `comments.md` doesn't list, and a heading `non-findings.md` doesn't have.
+
 ## Counts per rule and model
 
 ```sh

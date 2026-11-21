@@ -20,6 +20,7 @@ Read, in this order, only what the spec's inputs list:
 3. `signals.md`: facts pulled from the diff (env vars, removed behaviour, project signals and review rules, scope drift). Check each claim the PR makes against it.
 4. `tests.diff`: the PR's own tests. Read it after the source, so the tests don't decide what you look for.
 5. `project.md` and `org-misses.md` when present.
+6. Last, once your findings are drafted: `comments.md` (the PR's review threads) and `non-findings.md` (what the project says isn't a problem here) when present. Follow `<root>/skills/review-pr/settled.md`: a point already settled isn't recorded again without new evidence.
 
 For an incremental run (`previousRun` is set), the diffs cover only the commits since the earlier review. After your own pass, read `<root>/skills/review-report/references/incremental.md` and follow it: read the earlier report and review.json from `previousWorkspace`, revalidate the `baselineFindings` the new commits touch, and record every open earlier finding they don't touch again, with its evidence, rule and path. A finding you leave out is recorded as resolved, so drop one only when the new code fixes it.
 
@@ -55,6 +56,7 @@ Write `<ws>/report-prose.json`, one JSON object (you don't need ReviewKit's docs
 
 - `summary`: at most five product-level bullets for "What this PR does", then a `## How it's built` table (Change | Where | Why) linking each logical change to its lines at the pinned head, then a `## Focus` section of one or two sentences on where the risk is.
 - `details`, keyed by each returned `findingId`: `title`, and `what`, `reason` and `fix` (required) for every Blocker and Should fix; `evidenceKind` `proof` only for a proven Blocker; `sourceStages: ["report"]`; `sourceModels` with this session's model when you know it.
+- `settled` (optional): points not raised again, each `{"what": "…", "thread": "<link>"}` or `{"what": "…", "nonFinding": "<heading>"}`; and on a finding raised again over one, `details[ID].overrides` with the same `thread` or `nonFinding`. settled.md has the details.
 - `header` (optional): only when the signals look risky for a Lite review, for example removed behaviour, an auth, permission or schema change the routing didn't catch, or a claim you could not check. Say why in one line and suggest rerunning with `--standard`.
 
 Leave out `notes`, `usage` and `trivial` unless they apply. The render refuses: a `## What this PR does` or finding-section heading inside the prose (the renderer adds them); a Where cell holding anything but `[path:line](https://github.com/<owner>/<repo>/blob/<40-character commit>/path#Lline)` links, with the label's path and lines matching the URL (put words like "removed" in the Change cell; when GitHub doesn't have the head, as for uncommitted work or an unpushed commit, `` `path:line` `` in backticks instead); `<word>` text outside backticks; workspace file names such as source.diff; and a Blocker or Should fix without `what`, `reason` and `fix`.
