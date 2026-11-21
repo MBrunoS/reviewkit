@@ -27,8 +27,15 @@ export interface SignalRule {
 }
 
 export interface ReviewConfig {
-  /** Regexes (strings) added to the defaults, per path kind. */
-  paths: { test: string[]; generated: string[]; docs: string[]; config: string[] }
+  paths: {
+    /** Regexes (strings) added to the defaults, per path kind. */
+    test: string[]
+    generated: string[]
+    docs: string[]
+    config: string[]
+    /** One regex per custom workspace unit. The first matching unit wins. */
+    units?: string[]
+  }
   /**
    * Globs (not regexes) for changed files to leave out of `source.diff` and
    * `tests.diff`, to save tokens. Separate from the path kind: an excluded
@@ -97,7 +104,7 @@ export function projectRunsApp(root: string): boolean {
   return existsSync(file) && /^##\s+Running the app\s*$/m.test(readFileSync(file, 'utf8'))
 }
 
-export function mergeConfig(partial: Partial<ReviewConfig> & { paths?: Partial<ReviewConfig['paths']>; revert?: Partial<ReviewConfig['revert']> }): ReviewConfig {
+export function mergeConfig(partial: Partial<Omit<ReviewConfig, 'paths' | 'revert'>> & { paths?: Partial<ReviewConfig['paths']>; revert?: Partial<ReviewConfig['revert']> }): ReviewConfig {
   return {
     ...DEFAULT_CONFIG,
     ...partial,

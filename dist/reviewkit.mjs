@@ -596,10 +596,13 @@ function riskPathRules(notes) {
   });
   return { patterns, errors };
 }
-function chooseDepth(places, paths, patterns, override, renames = []) {
+function chooseDepth(places, paths, patterns, override, renames = [], units = []) {
   const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
-  const level = risk || places >= 16 ? "deep" : places <= 3 ? "lite" : "standard";
-  const reason = risk ? `risk path ${risk}` : renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`;
+  const level = risk || places >= 16 ? "deep" : places <= 3 && units.length <= 1 ? "lite" : "standard";
+  const locations2 = renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`;
+  const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : "";
+  const unitReason = units.length > 1 ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(", ")}${moreUnits})` : "";
+  const reason = risk ? `risk path ${risk}` : locations2 + unitReason;
   return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
 }
 function renameLabel(group) {
@@ -1062,9 +1065,9 @@ var init_settings = __esm({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/code.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/code.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/code.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.regexpCode = exports.getEsmExportName = exports.getProperty = exports.safeStringify = exports.stringify = exports.strConcat = exports.addCodeArg = exports.str = exports._ = exports.nil = exports._Code = exports.Name = exports.IDENTIFIER = exports._CodeOrName = void 0;
@@ -1216,9 +1219,9 @@ var require_code = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/scope.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/scope.js
 var require_scope = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/scope.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/scope.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.ValueScope = exports.ValueScopeName = exports.Scope = exports.varKinds = exports.UsedValueState = void 0;
@@ -1361,9 +1364,9 @@ var require_scope = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/index.js
 var require_codegen = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.or = exports.and = exports.not = exports.CodeGen = exports.operators = exports.varKinds = exports.ValueScopeName = exports.ValueScope = exports.Scope = exports.Name = exports.regexpCode = exports.stringify = exports.getProperty = exports.nil = exports.strConcat = exports.str = exports._ = void 0;
@@ -2081,9 +2084,9 @@ var require_codegen = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/util.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/util.js
 var require_util = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/util.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/util.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.checkStrictMode = exports.getErrorPath = exports.Type = exports.useFunc = exports.setEvaluated = exports.evaluatedPropsToName = exports.mergeEvaluated = exports.eachItem = exports.unescapeJsonPointer = exports.escapeJsonPointer = exports.escapeFragment = exports.unescapeFragment = exports.schemaRefOrVal = exports.schemaHasRulesButRef = exports.schemaHasRules = exports.checkUnknownRules = exports.alwaysValidSchema = exports.toHash = void 0;
@@ -2248,9 +2251,9 @@ var require_util = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/names.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/names.js
 var require_names = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/names.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/names.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -2287,9 +2290,9 @@ var require_names = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/errors.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/errors.js
 var require_errors = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/errors.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/errors.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.extendErrors = exports.resetErrorsCount = exports.reportExtraError = exports.reportError = exports.keyword$DataError = exports.keywordError = void 0;
@@ -2409,9 +2412,9 @@ var require_errors = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/boolSchema.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/boolSchema.js
 var require_boolSchema = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/boolSchema.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/boolSchema.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.boolOrEmptySchema = exports.topBoolOrEmptySchema = void 0;
@@ -2460,9 +2463,9 @@ var require_boolSchema = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/rules.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/rules.js
 var require_rules = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/rules.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/rules.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getRules = exports.isJSONType = void 0;
@@ -2491,9 +2494,9 @@ var require_rules = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/applicability.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/applicability.js
 var require_applicability = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/applicability.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/applicability.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.shouldUseRule = exports.shouldUseGroup = exports.schemaHasRulesForType = void 0;
@@ -2514,9 +2517,9 @@ var require_applicability = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/dataType.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/dataType.js
 var require_dataType = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/dataType.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/dataType.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.reportTypeError = exports.checkDataTypes = exports.checkDataType = exports.coerceAndCheckDataType = exports.getJSONTypes = exports.getSchemaTypes = exports.DataType = void 0;
@@ -2698,9 +2701,9 @@ var require_dataType = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/defaults.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/defaults.js
 var require_defaults = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/defaults.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/defaults.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.assignDefaults = void 0;
@@ -2735,9 +2738,9 @@ var require_defaults = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/code.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/code.js
 var require_code2 = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/code.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/code.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateUnion = exports.validateArray = exports.usePattern = exports.callValidateCode = exports.schemaProperties = exports.allSchemaProperties = exports.noPropertyInData = exports.propertyInData = exports.isOwnProperty = exports.hasPropFunc = exports.reportMissingProp = exports.checkMissingProp = exports.checkReportMissingProp = void 0;
@@ -2868,9 +2871,9 @@ var require_code2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/keyword.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/keyword.js
 var require_keyword = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/keyword.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/keyword.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateKeywordUsage = exports.validSchemaType = exports.funcKeywordCode = exports.macroKeywordCode = void 0;
@@ -2986,9 +2989,9 @@ var require_keyword = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/subschema.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/subschema.js
 var require_subschema = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/subschema.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/subschema.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.extendSubschemaMode = exports.extendSubschemaData = exports.getSubschema = void 0;
@@ -3069,9 +3072,9 @@ var require_subschema = __commonJS({
   }
 });
 
-// node_modules/.pnpm/fast-deep-equal@3.1.3/node_modules/fast-deep-equal/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/fast-deep-equal@3.1.3/node_modules/fast-deep-equal/index.js
 var require_fast_deep_equal = __commonJS({
-  "node_modules/.pnpm/fast-deep-equal@3.1.3/node_modules/fast-deep-equal/index.js"(exports, module) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/fast-deep-equal@3.1.3/node_modules/fast-deep-equal/index.js"(exports, module) {
     "use strict";
     module.exports = function equal(a, b) {
       if (a === b) return true;
@@ -3104,9 +3107,9 @@ var require_fast_deep_equal = __commonJS({
   }
 });
 
-// node_modules/.pnpm/json-schema-traverse@1.0.0/node_modules/json-schema-traverse/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/json-schema-traverse@1.0.0/node_modules/json-schema-traverse/index.js
 var require_json_schema_traverse = __commonJS({
-  "node_modules/.pnpm/json-schema-traverse@1.0.0/node_modules/json-schema-traverse/index.js"(exports, module) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/json-schema-traverse@1.0.0/node_modules/json-schema-traverse/index.js"(exports, module) {
     "use strict";
     var traverse = module.exports = function(schema, opts, cb) {
       if (typeof opts == "function") {
@@ -3192,9 +3195,9 @@ var require_json_schema_traverse = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/resolve.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/resolve.js
 var require_resolve = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/resolve.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/resolve.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getSchemaRefs = exports.resolveUrl = exports.normalizeId = exports._getFullPath = exports.getFullPath = exports.inlineRef = void 0;
@@ -3348,9 +3351,9 @@ var require_resolve = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/index.js
 var require_validate = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/validate/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getData = exports.KeywordCxt = exports.validateFunctionCode = void 0;
@@ -3856,9 +3859,9 @@ var require_validate = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/validation_error.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/validation_error.js
 var require_validation_error = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/validation_error.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/validation_error.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var ValidationError = class extends Error {
@@ -3872,9 +3875,9 @@ var require_validation_error = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/ref_error.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/ref_error.js
 var require_ref_error = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/ref_error.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/ref_error.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var resolve_1 = require_resolve();
@@ -3889,9 +3892,9 @@ var require_ref_error = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/index.js
 var require_compile = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.resolveSchema = exports.getCompilingSchema = exports.resolveRef = exports.compileSchema = exports.SchemaEnv = void 0;
@@ -4113,9 +4116,9 @@ var require_compile = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/refs/data.json
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/refs/data.json
 var require_data = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/refs/data.json"(exports, module) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/refs/data.json"(exports, module) {
     module.exports = {
       $id: "https://raw.githubusercontent.com/ajv-validator/ajv/master/lib/refs/data.json#",
       description: "Meta-schema for $data reference (JSON AnySchema extension proposal)",
@@ -4132,9 +4135,9 @@ var require_data = __commonJS({
   }
 });
 
-// node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/lib/utils.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/lib/utils.js
 var require_utils = __commonJS({
-  "node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/lib/utils.js"(exports, module) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/lib/utils.js"(exports, module) {
     "use strict";
     var isUUID = RegExp.prototype.test.bind(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu);
     var isIPv4 = RegExp.prototype.test.bind(/^(?:(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|\d)$/u);
@@ -4666,9 +4669,9 @@ var require_utils = __commonJS({
   }
 });
 
-// node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/lib/schemes.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/lib/schemes.js
 var require_schemes = __commonJS({
-  "node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/lib/schemes.js"(exports, module) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/lib/schemes.js"(exports, module) {
     "use strict";
     var { isUUID } = require_utils();
     var URN_REG = /^([\da-z][\d\-a-z]{0,31}):((?:[\w!$'()*+,\-./:;=@]|%[\da-f]{2})+)$/iu;
@@ -4877,9 +4880,9 @@ var require_schemes = __commonJS({
   }
 });
 
-// node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/index.js
 var require_fast_uri = __commonJS({
-  "node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/index.js"(exports, module) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/fast-uri@3.1.9/node_modules/fast-uri/index.js"(exports, module) {
     "use strict";
     var { normalizeIPv6, removeDotSegments, removeDotSegmentsRelative, recomposeAuthority, normalizePercentEncoding, normalizePathEncoding, serializePathEncoding, normalizeQueryFragmentEncoding, encodeQuery, encodeFragment, reescapeHostDelimiters, isIPv4, nonSimpleDomain } = require_utils();
     var { SCHEMES, getSchemeHandler } = require_schemes();
@@ -5307,9 +5310,9 @@ var require_fast_uri = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/uri.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/uri.js
 var require_uri = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/uri.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/uri.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var uri = require_fast_uri();
@@ -5318,9 +5321,9 @@ var require_uri = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/core.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/core.js
 var require_core = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/core.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/core.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.CodeGen = exports.Name = exports.nil = exports.stringify = exports.str = exports._ = exports.KeywordCxt = void 0;
@@ -5929,9 +5932,9 @@ var require_core = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/id.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/id.js
 var require_id = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/id.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/id.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var def = {
@@ -5944,9 +5947,9 @@ var require_id = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/ref.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/ref.js
 var require_ref = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/ref.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/ref.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.callRef = exports.getValidate = void 0;
@@ -6066,9 +6069,9 @@ var require_ref = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/index.js
 var require_core2 = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/core/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var id_1 = require_id();
@@ -6087,9 +6090,9 @@ var require_core2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitNumber.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitNumber.js
 var require_limitNumber = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitNumber.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitNumber.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6119,9 +6122,9 @@ var require_limitNumber = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/multipleOf.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/multipleOf.js
 var require_multipleOf = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/multipleOf.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/multipleOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6147,9 +6150,9 @@ var require_multipleOf = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/ucs2length.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/ucs2length.js
 var require_ucs2length = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     function ucs2length(str) {
@@ -6173,9 +6176,9 @@ var require_ucs2length = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitLength.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitLength.js
 var require_limitLength = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitLength.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitLength.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6205,9 +6208,9 @@ var require_limitLength = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/pattern.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/pattern.js
 var require_pattern = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/pattern.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/pattern.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -6242,9 +6245,9 @@ var require_pattern = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitProperties.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitProperties.js
 var require_limitProperties = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitProperties.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6271,9 +6274,9 @@ var require_limitProperties = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/required.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/required.js
 var require_required = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/required.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/required.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -6353,9 +6356,9 @@ var require_required = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitItems.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitItems.js
 var require_limitItems = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitItems.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/limitItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6382,9 +6385,9 @@ var require_limitItems = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/equal.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/equal.js
 var require_equal = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/equal.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/equal.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var equal = require_fast_deep_equal();
@@ -6393,9 +6396,9 @@ var require_equal = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/uniqueItems.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/uniqueItems.js
 var require_uniqueItems = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/uniqueItems.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/uniqueItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var dataType_1 = require_dataType();
@@ -6460,9 +6463,9 @@ var require_uniqueItems = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/const.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/const.js
 var require_const = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/const.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/const.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6489,9 +6492,9 @@ var require_const = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/enum.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/enum.js
 var require_enum = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/enum.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/enum.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6538,9 +6541,9 @@ var require_enum = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/index.js
 var require_validation = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/validation/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var limitNumber_1 = require_limitNumber();
@@ -6576,9 +6579,9 @@ var require_validation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/additionalItems.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/additionalItems.js
 var require_additionalItems = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/additionalItems.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/additionalItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateAdditionalItems = void 0;
@@ -6629,9 +6632,9 @@ var require_additionalItems = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/items.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/items.js
 var require_items = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/items.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/items.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateTuple = void 0;
@@ -6686,9 +6689,9 @@ var require_items = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/prefixItems.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/prefixItems.js
 var require_prefixItems = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/prefixItems.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/prefixItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var items_1 = require_items();
@@ -6703,9 +6706,9 @@ var require_prefixItems = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/items2020.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/items2020.js
 var require_items2020 = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/items2020.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/items2020.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6738,9 +6741,9 @@ var require_items2020 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/contains.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/contains.js
 var require_contains = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/contains.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/contains.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6832,9 +6835,9 @@ var require_contains = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/dependencies.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/dependencies.js
 var require_dependencies = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/dependencies.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/dependencies.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateSchemaDeps = exports.validatePropertyDeps = exports.error = void 0;
@@ -6926,9 +6929,9 @@ var require_dependencies = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/propertyNames.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/propertyNames.js
 var require_propertyNames = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/propertyNames.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/propertyNames.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6969,9 +6972,9 @@ var require_propertyNames = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js
 var require_additionalProperties = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -7075,9 +7078,9 @@ var require_additionalProperties = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/properties.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/properties.js
 var require_properties = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/properties.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/properties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var validate_1 = require_validate();
@@ -7133,9 +7136,9 @@ var require_properties = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/patternProperties.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/patternProperties.js
 var require_patternProperties = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/patternProperties.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/patternProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -7207,9 +7210,9 @@ var require_patternProperties = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/not.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/not.js
 var require_not = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/not.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/not.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var util_1 = require_util();
@@ -7238,9 +7241,9 @@ var require_not = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/anyOf.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/anyOf.js
 var require_anyOf = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/anyOf.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/anyOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -7255,9 +7258,9 @@ var require_anyOf = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/oneOf.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/oneOf.js
 var require_oneOf = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/oneOf.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/oneOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -7313,9 +7316,9 @@ var require_oneOf = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/allOf.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/allOf.js
 var require_allOf = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/allOf.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/allOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var util_1 = require_util();
@@ -7340,9 +7343,9 @@ var require_allOf = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/if.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/if.js
 var require_if = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/if.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/if.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -7409,9 +7412,9 @@ var require_if = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/thenElse.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/thenElse.js
 var require_thenElse = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/thenElse.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/thenElse.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var util_1 = require_util();
@@ -7427,9 +7430,9 @@ var require_thenElse = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/index.js
 var require_applicator = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/applicator/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var additionalItems_1 = require_additionalItems();
@@ -7475,9 +7478,9 @@ var require_applicator = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/format/format.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/format/format.js
 var require_format = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/format/format.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/format/format.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -7565,9 +7568,9 @@ var require_format = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/format/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/format/index.js
 var require_format2 = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/format/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/format/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var format_1 = require_format();
@@ -7576,9 +7579,9 @@ var require_format2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/metadata.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/metadata.js
 var require_metadata = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/metadata.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/metadata.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.contentVocabulary = exports.metadataVocabulary = void 0;
@@ -7599,9 +7602,9 @@ var require_metadata = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/draft7.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/draft7.js
 var require_draft7 = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/draft7.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/draft7.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var core_1 = require_core2();
@@ -7621,9 +7624,9 @@ var require_draft7 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/discriminator/types.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/discriminator/types.js
 var require_types = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/discriminator/types.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/discriminator/types.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.DiscrError = void 0;
@@ -7635,9 +7638,9 @@ var require_types = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/discriminator/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/discriminator/index.js
 var require_discriminator = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/discriminator/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/vocabularies/discriminator/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -7740,9 +7743,9 @@ var require_discriminator = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/refs/json-schema-draft-07.json
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/refs/json-schema-draft-07.json
 var require_json_schema_draft_07 = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/refs/json-schema-draft-07.json"(exports, module) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/refs/json-schema-draft-07.json"(exports, module) {
     module.exports = {
       $schema: "http://json-schema.org/draft-07/schema#",
       $id: "http://json-schema.org/draft-07/schema#",
@@ -7897,9 +7900,9 @@ var require_json_schema_draft_07 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/ajv.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/ajv.js
 var require_ajv = __commonJS({
-  "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/ajv.js"(exports, module) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/ajv.js"(exports, module) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.MissingRefError = exports.ValidationError = exports.CodeGen = exports.Name = exports.nil = exports.stringify = exports.str = exports._ = exports.KeywordCxt = exports.Ajv = void 0;
@@ -9860,8 +9863,8 @@ function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
   return row && JSON.parse(row.record);
 }
-function saveReviewRecord(db, key, record) {
-  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record));
+function saveReviewRecord(db, key, record2) {
+  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record2));
 }
 function reviewRecords(db) {
   db.exec(`
@@ -9873,8 +9876,8 @@ function reviewRecords(db) {
   `);
   for (const row of db.prepare("SELECT * FROM runs WHERE state = 'finished'").iterate()) {
     const run2 = toRun(row);
-    const record = readLegacyReview(run2);
-    if (record.review || record.markdown !== void 0) saveReviewRecord(db, run2.key, record);
+    const record2 = readLegacyReview(run2);
+    if (record2.review || record2.markdown !== void 0) saveReviewRecord(db, run2.key, record2);
   }
 }
 function readLegacyReview(run2) {
@@ -10495,11 +10498,11 @@ function lastFinished(db, repo, pr) {
 }
 function usageCollectionOf(db, run2) {
   const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run2);
-  const record = row && JSON.parse(row.record);
-  return record?.schema === 1 ? record : void 0;
+  const record2 = row && JSON.parse(row.record);
+  return record2?.schema === 1 ? record2 : void 0;
 }
-function saveUsageCollection(db, run2, record) {
-  db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(record));
+function saveUsageCollection(db, run2, record2) {
+  db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(record2));
 }
 function recordUsage(db, run2, sample) {
   db.prepare(
@@ -10527,10 +10530,10 @@ function stageHistory(db, repo) {
   const samples = [];
   const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'");
   for (const row of rows) {
-    const record = JSON.parse(row.record);
+    const record2 = JSON.parse(row.record);
     const config = JSON.parse(row.config_json);
     const kind = `${row.pr}:${row.incremental}`;
-    if (seen.has(kind) || record.schema !== 1 || !record.summary?.rows.length || record.phase === "draft" || !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue;
+    if (seen.has(kind) || record2.schema !== 1 || !record2.summary?.rows.length || record2.phase === "draft" || !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue;
     seen.add(kind);
     const level = row.level;
     samples.push({
@@ -10540,15 +10543,15 @@ function stageHistory(db, repo) {
       diffBytes: config.diffBytes,
       explainInline: config.explainInline ?? (!config.subagents || inlineExplanationBefore86(level, config.diffBytes)),
       done: done.all(row.key).map(({ stage }) => stage),
-      rows: record.summary.rows
+      rows: record2.summary.rows
     });
   }
   return samples;
 }
 function runEstimateOf(db, run2) {
   const row = db.prepare("SELECT record FROM run_estimates WHERE run = ?").get(run2);
-  const record = row && JSON.parse(row.record);
-  return record?.schema === 1 ? record : void 0;
+  const record2 = row && JSON.parse(row.record);
+  return record2?.schema === 1 ? record2 : void 0;
 }
 function saveRunEstimate(db, run2, estimate) {
   db.prepare("INSERT INTO run_estimates (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(estimate));
@@ -11470,7 +11473,7 @@ function parseClaudeLog(text2, id) {
         output: num(u.output_tokens)
       };
       const key = m.id ?? d.requestId ?? d.uuid;
-      const record = (id2, ev) => {
+      const record2 = (id2, ev) => {
         const seen = id2 ? usageById.get(id2) : void 0;
         if (seen) seen.tokens = ev.tokens;
         else {
@@ -11478,12 +11481,12 @@ function parseClaudeLog(text2, id) {
           stream(d).events.push(ev);
         }
       };
-      record(key, { kind: "usage", ts, model: String(m.model ?? "unknown"), tokens: tokens2, msg: key });
+      record2(key, { kind: "usage", ts, model: String(m.model ?? "unknown"), tokens: tokens2, msg: key });
       const iterations = Array.isArray(u.iterations) ? u.iterations : [];
       iterations.forEach((it, i) => {
         const iteration = it;
         if (!iteration || typeof iteration.type !== "string" || iteration.type === "message") return;
-        record(key === void 0 ? void 0 : `${key}\0${i}`, {
+        record2(key === void 0 ? void 0 : `${key}\0${i}`, {
           kind: "usage",
           ts,
           model: String(iteration.model ?? m.model ?? "unknown"),
@@ -11736,15 +11739,15 @@ function reviewSlices(streams, pr, startedBy, run2) {
     }
   }
   const joinsLegacy = (e) => e.kind === "prompt" ? isFinish.prompt.test(e.text) : e.kind === "call" && (joinsRun(e) || isFinish.call.test(e.text));
-  const joinsRecordedRun = (record, e, allowLegacy) => {
+  const joinsRecordedRun = (record2, e, allowLegacy) => {
     if (e.kind === "call") {
-      if (joinsRun(e)) return !!e.result?.includes(`joined run ${record.id},`);
+      if (joinsRun(e)) return !!e.result?.includes(`joined run ${record2.id},`);
       const resumed = resumeRun2.exec(e.text);
-      if (resumed) return resumed[1] === record.id && !!e.result?.includes(`run ${record.id}: resumed`);
+      if (resumed) return resumed[1] === record2.id && !!e.result?.includes(`run ${record2.id}: resumed`);
       const explicit = finishRun.exec(e.text);
-      if (explicit) return (explicit[1] ?? explicit[2]) === record.id && !e.result?.includes("reviewkit stage refused:");
+      if (explicit) return (explicit[1] ?? explicit[2]) === record2.id && !e.result?.includes("reviewkit stage refused:");
       const claimed2 = claimedStage(e.text, pr, e.result);
-      if (claimed2?.stage === "finish") return claimed2.run === record.id;
+      if (claimed2?.stage === "finish") return claimed2.run === record2.id;
     }
     return allowLegacy && (!newerStart || e.ts < newerStart) && joinsLegacy(e);
   };
@@ -12748,13 +12751,13 @@ function addEvidence(db, repo, id, input, git2, isTest, readRevertCheck) {
     if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; evidence requires an active run`);
     const stage = stagesOf(db, run2.key).find((row) => row.stage === input.stage);
     if (stage?.state !== "running") throw new Refused(`${input.stage} is ${stage?.state ?? "pending"}, not running; only a running stage records evidence`);
-    const { record, test } = recordOf(run2, input, git2, isTest, readRevertCheck);
+    const { record: record2, test } = recordOf(run2, input, git2, isTest, readRevertCheck);
     const existing = evidenceOf(db, run2.key);
-    const same = [...existing].reverse().find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record));
-    const executed = record.kind === "command" && record.pinned !== void 0;
+    const same = [...existing].reverse().find((item) => item.stage === input.stage && JSON.stringify(item.record) === JSON.stringify(record2));
+    const executed = record2.kind === "command" && record2.pinned !== void 0;
     if (same && (executed || !existing.some((item) => item.record.kind === "unchecked" && sequence(item.evidenceId) > sequence(same.evidenceId)))) return same;
-    const evidenceId = insert2(db, run2.key, input.stage, record, test, existing);
-    return { evidenceId, run: run2.id, stage: input.stage, test, record };
+    const evidenceId = insert2(db, run2.key, input.stage, record2, test, existing);
+    return { evidenceId, run: run2.id, stage: input.stage, test, record: record2 };
   });
 }
 function visibleTo(stage, run2, item) {
@@ -12763,33 +12766,33 @@ function visibleTo(stage, run2, item) {
   return !item.test && BLIND_STAGES.includes(item.stage);
 }
 function statusOf(run2, item, git2, environment) {
-  const { record } = item;
-  if (record.kind === "unchecked") {
-    return record.resolved ? { status: "resolved", reason: `resolved by ${record.resolved.by} in ${record.resolved.stage}` } : { status: "open" };
+  const { record: record2 } = item;
+  if (record2.kind === "unchecked") {
+    return record2.resolved ? { status: "resolved", reason: `resolved by ${record2.resolved.by} in ${record2.resolved.stage}` } : { status: "open" };
   }
-  if (record.kind === "source") {
-    const rev = revisionOf(run2, record.at);
-    if (rev === record.rev) return { status: "valid" };
-    const blob = git2.blob(rev, record.path);
-    return blob === record.blob ? { status: "valid" } : { status: "stale", reason: `${record.path} ${blob ? "changed" : "is gone"} at this run's ${record.at}; read it again` };
+  if (record2.kind === "source") {
+    const rev = revisionOf(run2, record2.at);
+    if (rev === record2.rev) return { status: "valid" };
+    const blob = git2.blob(rev, record2.path);
+    return blob === record2.blob ? { status: "valid" } : { status: "stale", reason: `${record2.path} ${blob ? "changed" : "is gone"} at this run's ${record2.at}; read it again` };
   }
   if (item.run !== run2.id) return { status: "stale", reason: "execution results are not reused across runs; run it again" };
-  if (record.pinned) {
-    const { pass, base, reverted } = record.pinned;
-    const differs = Object.entries(record.inputs).filter(([path, blob]) => git2.blob(pass === "reverted" && reverted.includes(path) ? base : record.head, path) !== blob).map(([path]) => path);
+  if (record2.pinned) {
+    const { pass, base, reverted } = record2.pinned;
+    const differs = Object.entries(record2.inputs).filter(([path, blob]) => git2.blob(pass === "reverted" && reverted.includes(path) ? base : record2.head, path) !== blob).map(([path]) => path);
     if (differs.length) return { status: "stale", reason: `the revert check's ${pass} pass ran on files that differ from its pinned revisions: ${differs.join(", ")}` };
-  } else if (record.cwd === null) {
+  } else if (record2.cwd === null) {
     return { status: "unconfirmed", reason: "no execution directory was recorded, so its inputs cannot be checked; run it again before citing it as proof" };
-  } else if (!existsSync12(record.cwd)) {
-    return { status: "unconfirmed", reason: `its execution directory ${record.cwd} is gone, so its inputs cannot be checked; run it again before citing it as proof` };
+  } else if (!existsSync12(record2.cwd)) {
+    return { status: "unconfirmed", reason: `its execution directory ${record2.cwd} is gone, so its inputs cannot be checked; run it again before citing it as proof` };
   } else {
-    const changed = Object.entries(record.inputs).filter(([path, hash]) => git2.hashFile(join12(record.cwd, path)) !== hash).map(([path]) => path);
-    if (changed.length) return { status: "stale", reason: `inputs changed in ${record.cwd}: ${changed.join(", ")}` };
+    const changed = Object.entries(record2.inputs).filter(([path, hash]) => git2.hashFile(join12(record2.cwd, path)) !== hash).map(([path]) => path);
+    if (changed.length) return { status: "stale", reason: `inputs changed in ${record2.cwd}: ${changed.join(", ")}` };
   }
   if (environment === void 0) {
     return { status: "unconfirmed", reason: "same run and inputs; confirm the environment matches (--environment) or run it again before citing it as proof" };
   }
-  return environment === record.environment ? { status: "valid" } : { status: "stale", reason: `recorded in a different environment: ${record.environment}` };
+  return environment === record2.environment ? { status: "valid" } : { status: "stale", reason: `recorded in a different environment: ${record2.environment}` };
 }
 function listEvidence(db, repo, run2, stage, git2, environment) {
   const previous = run2.incremental && run2.previous ? getRun(db, repo, run2.previous) : void 0;
@@ -12798,9 +12801,9 @@ function listEvidence(db, repo, run2, stage, git2, environment) {
   const withheld = all.filter((item) => !visibleTo(stage, run2, item) && !(item.record.kind === "unchecked" && item.run !== run2.id)).length;
   return { items: visible.map((item) => ({ ...item, ...statusOf(run2, item, git2, environment) })), withheld };
 }
-function insert2(db, run2, stage, record, test, existing = evidenceOf(db, run2)) {
+function insert2(db, run2, stage, record2, test, existing = evidenceOf(db, run2)) {
   const evidenceId = `E${existing.length + 1}`;
-  db.prepare("INSERT INTO evidence (run, evidence_id, stage, kind, test, record, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(run2, evidenceId, stage, record.kind, test ? 1 : 0, JSON.stringify(record), (/* @__PURE__ */ new Date()).toISOString());
+  db.prepare("INSERT INTO evidence (run, evidence_id, stage, kind, test, record, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(run2, evidenceId, stage, record2.kind, test ? 1 : 0, JSON.stringify(record2), (/* @__PURE__ */ new Date()).toISOString());
   return evidenceId;
 }
 function recordUnchecked(db, run2, stage, what, reason, required = false) {
@@ -12831,17 +12834,17 @@ function resolveUnchecked(db, repo, id, target, stage, by, git2, environment) {
     if (!visibleTo(stage, run2, item) || !visibleTo(stage, run2, proof)) throw new Refused(`${stage} works before the PR's tests are read; it can't resolve with test or execution evidence`);
     const checked = statusOf(run2, proof, git2, environment);
     if (checked.status !== "valid") throw new Refused(`${by} is ${checked.status}${checked.reason ? ` (${checked.reason})` : ""}; only valid evidence resolves unchecked work`);
-    const record = { ...item.record, resolved: { stage, by, at: (/* @__PURE__ */ new Date()).toISOString() } };
-    db.prepare("UPDATE evidence SET record = ? WHERE run = ? AND evidence_id = ?").run(JSON.stringify(record), run2.key, target);
-    return { ...item, record };
+    const record2 = { ...item.record, resolved: { stage, by, at: (/* @__PURE__ */ new Date()).toISOString() } };
+    db.prepare("UPDATE evidence SET record = ? WHERE run = ? AND evidence_id = ?").run(JSON.stringify(record2), run2.key, target);
+    return { ...item, record: record2 };
   });
 }
 function uncheckedOf(db, run2) {
-  return evidenceOf(db, run2).flatMap(({ stage, record }) => record.kind === "unchecked" && !record.resolved ? [{ stage, what: record.what, reason: record.reason, required: record.required }] : []);
+  return evidenceOf(db, run2).flatMap(({ stage, record: record2 }) => record2.kind === "unchecked" && !record2.resolved ? [{ stage, what: record2.what, reason: record2.reason, required: record2.required }] : []);
 }
 function describe(item) {
-  const { record } = item;
-  const where = record.kind === "source" ? `${record.path}:${record.startLine}-${record.endLine} at ${record.at}` : record.kind === "command" ? `\`${record.command}\` \u2192 exit ${record.exitCode}${record.cwd ? ` in ${record.cwd}` : ""}` : `not checked: ${record.what} (${record.reason})`;
+  const { record: record2 } = item;
+  const where = record2.kind === "source" ? `${record2.path}:${record2.startLine}-${record2.endLine} at ${record2.at}` : record2.kind === "command" ? `\`${record2.command}\` \u2192 exit ${record2.exitCode}${record2.cwd ? ` in ${record2.cwd}` : ""}` : `not checked: ${record2.what} (${record2.reason})`;
   return `${item.evidenceId} ${item.run} ${item.stage} ${item.status}  ${where}${item.reason ? `  \u2014 ${item.reason}` : ""}`;
 }
 function main8({ positionals, values: values2 }) {
@@ -13319,8 +13322,8 @@ function overridesNote({ thread, nonFinding }) {
 function settledNote({ what, thread, nonFinding }) {
   return thread ? `- Already raised in review: ${plain(what)} \xB7 [review thread](${thread})` : `- Not a problem here, per non-findings entry \u201C${plain(nonFinding ?? "")}\u201D: ${plain(what)}`;
 }
-function renderRecord(record) {
-  return "prose" in record ? render(record) : record.markdown;
+function renderRecord(record2) {
+  return "prose" in record2 ? render(record2) : record2.markdown;
 }
 function publish(ws, report, review) {
   const files = [["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
@@ -13342,8 +13345,8 @@ function main10({ positionals, values: values2 }) {
   const { db, repo, run: opened } = openRun(id);
   try {
     if (values2.show) {
-      const record = opened.state === "finished" ? reviewRecordOf(db, opened.key) : void 0;
-      const markdown = record && renderRecord(record);
+      const record2 = opened.state === "finished" ? reviewRecordOf(db, opened.key) : void 0;
+      const markdown = record2 && renderRecord(record2);
       if (markdown === void 0) throw new Error(`no finished report stored for run ${id}`);
       process.stdout.write(markdown);
       return;
@@ -13522,9 +13525,9 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     ];
     const exclusions = exclusionNote(run2.config?.exclude);
     const mechanical = mechanicalSection(readMeta(ws)?.mechanical);
-    const record = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
-    validateRenderInputs(record);
-    const report = render(record);
+    const record2 = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
+    validateRenderInputs(record2);
+    const report = render(record2);
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {
       final: values2.final === true,
       origin,
@@ -13534,7 +13537,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     if (issues.length) throw new Error(issues.join("\n"));
     publish(ws, report, review);
     recordArtifacts(db, run2, ["report.md", "review.json"]);
-    saveReviewRecord(db, run2.key, record);
+    saveReviewRecord(db, run2.key, record2);
     return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
   });
 }
@@ -13894,6 +13897,147 @@ var init_mechanical = __esm({
   }
 });
 
+// scripts/review/workspaces.ts
+import { execFileSync as execFileSync10 } from "node:child_process";
+import { lstatSync as lstatSync2, readFileSync as readFileSync17 } from "node:fs";
+import { join as join14, posix as posix2 } from "node:path";
+function workspaceFiles(root, revision) {
+  const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
+  return execFileSync10("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: noInput()
+  }).split("\0").filter(Boolean);
+}
+function readManifest(root, file, revision) {
+  try {
+    if (revision) return execFileSync10("git", ["show", `${revision}:${file}`], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+      stdio: noInput()
+    });
+    const path = join14(root, file);
+    if (lstatSync2(path).isFile()) return readFileSync17(path, "utf8");
+  } catch {
+  }
+}
+function record(value2) {
+  return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
+}
+function readPackage(root, file, revision) {
+  const text2 = readManifest(root, file, revision);
+  if (text2 === void 0) return void 0;
+  try {
+    const value2 = JSON.parse(text2);
+    if (record(value2)) return value2;
+  } catch {
+  }
+}
+function packageUnit(root, manifest) {
+  const names = (value2) => record(value2) ? Object.keys(value2) : [];
+  return {
+    root,
+    name: typeof manifest?.name === "string" ? manifest.name : void 0,
+    dependencies: [.../* @__PURE__ */ new Set([...names(manifest?.dependencies), ...names(manifest?.devDependencies)])].sort()
+  };
+}
+function npmPatterns(workspaces) {
+  const value2 = record(workspaces) ? workspaces.packages : workspaces;
+  return Array.isArray(value2) ? value2.filter((entry) => typeof entry === "string") : [];
+}
+function pnpmPatterns(text2) {
+  const lines = text2.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const key = /^ *(?:packages|"packages"|'packages')\s*:\s*/;
+  const start = lines.findIndex((line) => key.test(line));
+  if (start < 0) return [];
+  const scalar = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,[\]\r\n]+/y;
+  const string = (text3) => {
+    if (text3.startsWith("'")) return text3.slice(1, -1).replace(/''/g, "'");
+    if (text3.startsWith('"')) {
+      try {
+        return JSON.parse(text3);
+      } catch {
+        return "";
+      }
+    }
+    return text3.replace(/\s+#.*$/, "").trim();
+  };
+  const tail = lines[start].replace(key, "");
+  if (tail.startsWith("[")) {
+    const body = [tail.slice(1), ...lines.slice(start + 1)].join("\n");
+    const patterns2 = [];
+    let offset = 0;
+    while (offset < body.length) {
+      const trivia = /^(?:\s|,|#[^\n]*)*/.exec(body.slice(offset))?.[0] ?? "";
+      offset += trivia.length;
+      if (body[offset] === "]") return patterns2;
+      scalar.lastIndex = offset;
+      const item = scalar.exec(body);
+      if (!item) break;
+      const pattern = string(item[0]);
+      if (pattern) patterns2.push(pattern);
+      offset = scalar.lastIndex;
+    }
+    return [];
+  }
+  if (tail && !tail.startsWith("#")) return [];
+  const patterns = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*(?:#|$)/.test(line)) continue;
+    const entry = /^\s*-\s+(.+)/.exec(line);
+    if (!entry) break;
+    scalar.lastIndex = 0;
+    const value2 = entry[1].trim();
+    const item = value2.startsWith('"') || value2.startsWith("'") ? scalar.exec(value2)?.[0] ?? "" : value2;
+    const pattern = string(item);
+    if (pattern) patterns.push(pattern);
+  }
+  return patterns;
+}
+function discoverWorkspaces(root, paths, unitPatterns = [], revision) {
+  const rootManifest = paths.includes(MANIFEST) ? readPackage(root, MANIFEST, revision) : void 0;
+  const pnpm = paths.includes(PNPM_WORKSPACE) ? readManifest(root, PNPM_WORKSPACE, revision) : void 0;
+  const patterns = pnpm === void 0 ? npmPatterns(rootManifest?.workspaces) : pnpmPatterns(pnpm);
+  const includes = patterns.filter((pattern) => !pattern.startsWith("!"));
+  const excludes = patterns.filter((pattern) => pattern.startsWith("!")).map((pattern) => pattern.slice(1));
+  const matches = (path, globs) => globs.some((glob) => matchesPath(path, glob.replace(/^\.\//, "").replace(/\/$/, "")));
+  const units = [];
+  if (includes.length) for (const file of new Set(paths)) {
+    const path = posix2.dirname(file);
+    if (posix2.basename(file) !== MANIFEST || path === ROOT_UNIT) continue;
+    if (path.split("/").includes("node_modules") || !matches(path, includes) || matches(path, excludes)) continue;
+    units.push(packageUnit(path, readPackage(root, file, revision)));
+  }
+  units.sort((a, b) => b.root.length - a.root.length || a.root.localeCompare(b.root));
+  const overrides = unitPatterns.map((pattern) => new RegExp(pattern));
+  return {
+    units,
+    rootPackage: rootManifest ? packageUnit(ROOT_UNIT, rootManifest) : void 0,
+    overrides,
+    unmatchedPatterns: unitPatterns.filter((_, i) => !paths.some((file) => overrides[i].test(file)))
+  };
+}
+function workspacePackage(path, map) {
+  return map.units.find(({ root }) => path.startsWith(`${root}/`));
+}
+function workspaceUnit(path, map) {
+  const override = map.overrides.find((pattern) => pattern.test(path));
+  return override ? `/${override.source}/` : workspacePackage(path, map)?.root ?? ROOT_UNIT;
+}
+var ROOT_UNIT, MANIFEST, PNPM_WORKSPACE;
+var init_workspaces = __esm({
+  "scripts/review/workspaces.ts"() {
+    "use strict";
+    init_scope();
+    init_spawn();
+    ROOT_UNIT = ".";
+    MANIFEST = "package.json";
+    PNPM_WORKSPACE = "pnpm-workspace.yaml";
+  }
+});
+
 // scripts/review/run-start.ts
 var run_start_exports = {};
 __export(run_start_exports, {
@@ -13906,11 +14050,11 @@ __export(run_start_exports, {
   startReview: () => startReview,
   wait: () => wait
 });
-import { execFileSync as execFileSync10, spawnSync as spawnSync3 } from "node:child_process";
+import { execFileSync as execFileSync11, spawnSync as spawnSync3 } from "node:child_process";
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { copyFileSync, existsSync as existsSync14, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync17, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync4 } from "node:fs";
+import { copyFileSync, existsSync as existsSync14, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync18, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync4 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { dirname as dirname5, join as join14 } from "node:path";
+import { dirname as dirname5, join as join15 } from "node:path";
 function main11(args) {
   const { positionals, values: values2 } = withInferredTarget(args);
   const [pr] = positionals;
@@ -13983,7 +14127,7 @@ function main11(args) {
 function withInferredTarget(args) {
   const { positionals, values: values2 } = args;
   if (positionals.length || values2.commit !== void 0 || values2.range !== void 0 || values2.uncommitted === true) return args;
-  const git2 = (...cmd) => execFileSync10("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
+  const git2 = (...cmd) => execFileSync11("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
   const picked = (note, target) => {
     console.log(`No target given: ${note}`);
     return target;
@@ -14142,14 +14286,14 @@ function resolveLocal(request, sh, pinned) {
 }
 function snapshot2(parent, staged) {
   const fixed = "ReviewKit", at2 = "@0 +0000";
-  const run2 = (args, env = process.env) => execFileSync10("git", args, { encoding: "utf8", env, stdio: noInput() }).trim();
+  const run2 = (args, env = process.env) => execFileSync11("git", args, { encoding: "utf8", env, stdio: noInput() }).trim();
   let tree;
   if (staged) tree = run2(["write-tree"]);
   else {
-    const dir = mkdtempSync2(join14(tmpdir3(), "reviewkit-index-"));
+    const dir = mkdtempSync2(join15(tmpdir3(), "reviewkit-index-"));
     try {
       const index = run2(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      const copy = join14(dir, "index");
+      const copy = join15(dir, "index");
       if (existsSync14(index)) {
         const stat = statSync5(index);
         copyFileSync(index, copy);
@@ -14180,7 +14324,7 @@ function startReview(db, repo, root, subject, options) {
   const log = headless ? console.error : console.log;
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } : process.env;
   const sh = (cmd, args, trim = true) => {
-    const output = execFileSync10(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+    const output = execFileSync11(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
     return trim ? output.trim() : output;
   };
   const cfg = loadConfig(root);
@@ -14200,7 +14344,7 @@ function startReview(db, repo, root, subject, options) {
   const sinceLast = !local && options.sinceLast;
   const unstated = local?.uncommitted !== void 0 && local.uncommitted.intent === void 0;
   ensureReviewDirExcluded(root);
-  const prDir = join14(root, ".review", key);
+  const prDir = join15(root, ".review", key);
   const owner = workspaceOwner(prDir);
   if (owner.owner === "foreign") {
     throw new Error(`${prDir} holds runs recorded in another state database (${owner.path}). Set REVIEWKIT_STATE_DB to that database, or review from another checkout`);
@@ -14272,17 +14416,17 @@ function startReview(db, repo, root, subject, options) {
     return { head: head2, mergeBase: mergeBase2, baseBranch: baseBranch2 };
   }
   const last = sinceLast ? lastFinished(db, repo, Number(pr)) : void 0;
-  const previousDir = last && join14(last.root, last.workspace);
-  const record = last && reviewRecordOf(db, last.key);
+  const previousDir = last && join15(last.root, last.workspace);
+  const record2 = last && reviewRecordOf(db, last.key);
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync17(join14(previousDir, file), "utf8");
+      return readFileSync18(join15(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
   };
-  const storedReport = record && renderRecord(record);
+  const storedReport = record2 && renderRecord(record2);
   const baselineReport = storedReport ?? readPrevious("report.md");
   const filesGone = last !== void 0 && baselineReport === void 0;
   const compatible = last && !filesGone && last.mergeBase === mergeBase && isAncestor(last.head, head) ? last : void 0;
@@ -14294,7 +14438,7 @@ function startReview(db, repo, root, subject, options) {
     console.warn(filesGone ? `The last completed review (run ${last.id}) has no saved report. Reviewing from the PR merge base.` : "No compatible completed review was found. Reviewing from the PR merge base.");
   }
   if (previous && previous.head === head) {
-    const report = storedReport !== void 0 ? `reviewkit report ${previous.id} --show` : join14(previous.root, previous.workspace, "report.md");
+    const report = storedReport !== void 0 ? `reviewkit report ${previous.id} --show` : join15(previous.root, previous.workspace, "report.md");
     log(`${label} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}` + (headless ? "" : `
   Next: ${nothingNew(head)} To review the whole PR again, pass --full or a level.`));
     return { unchanged: previous };
@@ -14317,7 +14461,7 @@ function startReview(db, repo, root, subject, options) {
   }
   const baseline = previous ? {
     "report.md": baselineReport,
-    "review.json": record?.review ? JSON.stringify(record.review, null, 2) + "\n" : readPrevious("review.json"),
+    "review.json": record2?.review ? JSON.stringify(record2.review, null, 2) + "\n" : readPrevious("review.json"),
     "plan.md": readPrevious("plan.md"),
     "explain.md": readPrevious("explain.md")
   } : void 0;
@@ -14353,15 +14497,22 @@ function startReview(db, repo, root, subject, options) {
   const mechanical = mechanicalChanges(routingDiff, routedPaths, newName);
   const { places } = mechanical;
   const localFile = (file) => {
-    const path = join14(root, file);
-    return existsSync14(path) ? readFileSync17(path, "utf8") : "";
+    const path = join15(root, file);
+    return existsSync14(path) ? readFileSync18(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
   const patterns = risk.patterns;
-  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? "lite" : options.level, mechanical.groups);
-  const automatic = chooseDepth(places, mechanical.riskPaths, patterns, void 0, mechanical.groups);
+  const nonMechanical = new Set(mechanical.riskPaths);
+  const unitCandidates = visible.filter(({ path, kind }) => kind !== "docs" && nonMechanical.has(path));
+  const headInventory = unitCandidates.length ? workspaceFiles(root, head) : [];
+  const workspaces = discoverWorkspaces(root, headInventory, cfg.paths.units, head);
+  const headPaths = new Set(headInventory);
+  const baseWorkspaces = unitCandidates.some(({ path }) => !headPaths.has(path)) ? discoverWorkspaces(root, workspaceFiles(root, base), cfg.paths.units, base) : workspaces;
+  const units = [...new Set(unitCandidates.map(({ path }) => workspaceUnit(path, headPaths.has(path) ? workspaces : baseWorkspaces)))].sort();
+  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? "lite" : options.level, mechanical.groups, units);
+  const automatic = chooseDepth(places, mechanical.riskPaths, patterns, void 0, mechanical.groups, units);
   const routing2 = { source: unstated || options.level ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
   const shownPaths = [...visible, ...byKind("test")].map((f) => f.path);
   const coverage = depth.level === "lite" ? coverageOf(shownPaths.length ? diff(["--find-renames=100%", "--unified=0", base, head, "--", ...shownPaths]) : "") : void 0;
@@ -14419,7 +14570,7 @@ ${issue.body || "_(no body)_"}`
   let reviewComments;
   if (view) {
     try {
-      reviewComments = parseReviewComments(execFileSync10("gh", commentsQueryArgs(view.url), { env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 6e4, stdio: noInput("pipe") }));
+      reviewComments = parseReviewComments(execFileSync11("gh", commentsQueryArgs(view.url), { env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 6e4, stdio: noInput("pipe") }));
     } catch (error) {
       reviewComments = (error.stderr || error.message || "gh failed").trim().split("\n")[0];
     }
@@ -14487,9 +14638,9 @@ ${issue.body || "_(no body)_"}`
     }
   };
   const startWorkspace = () => {
-    const reviewDir = join14(root, ".review");
+    const reviewDir = join15(root, ".review");
     mkdirSync4(reviewDir, { recursive: true });
-    const staging = mkdtempSync2(join14(reviewDir, "prepare-"));
+    const staging = mkdtempSync2(join15(reviewDir, "prepare-"));
     let installedDir;
     const discard = (directory) => {
       try {
@@ -14506,14 +14657,14 @@ ${issue.body || "_(no body)_"}`
         replaceRun: options.replaceRun,
         install(run3) {
           sh("git", ["update-ref", headRef, head]);
-          const outDir = join14(root, run3.workspace);
+          const outDir = join15(root, run3.workspace);
           mkdirSync4(dirname5(outDir), { recursive: true });
           renameSync3(staging, outDir);
           installedDir = outDir;
           if (owner.owner === "unknown") markWorkspaceOwner(prDir);
           for (const cut of cuts) recordUnchecked(db, run3.key, "plan", cut, "limit");
           for (const cut of reportCuts) recordUnchecked(db, run3.key, "report", cut, "limit");
-          writeFileSync4(join14(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
+          writeFileSync4(join15(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
           recordArtifactHashes(db, run3, hashes);
           saveRunEstimate(db, run3.key, estimate);
           recordArtifacts(db, run3, ["meta.json"]);
@@ -14532,10 +14683,10 @@ ${issue.body || "_(no body)_"}`
     const writeContext = (name, text2, prefix = "") => {
       const capped = capContext(text2, contextLimits[`${name}Chars`]);
       if (capped.omitted) cuts.push(`${name} context: ${capped.omitted} characters omitted by budget.limits.${name}Chars`);
-      writeFileSync4(join14(outDir, `${name}.md`), prefix + capped.text);
+      writeFileSync4(join15(outDir, `${name}.md`), prefix + capped.text);
     };
-    writeFileSync4(join14(outDir, "source.diff"), sourceDiff + "\n");
-    writeFileSync4(join14(outDir, "tests.diff"), testsDiff + "\n");
+    writeFileSync4(join15(outDir, "source.diff"), sourceDiff + "\n");
+    writeFileSync4(join15(outDir, "tests.diff"), testsDiff + "\n");
     const trivialTicked = !scope?.outsidePaths.length && !incremental && depth.level === "standard" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
     const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
@@ -14577,7 +14728,7 @@ ${untrustedBlock(kind, intentBoundary, kept)}`;
       intent.push(`
 > Context cut: ${omitted} characters omitted (limit ${contextLimits.intentChars}). Inspect the pinned source for omitted context.`);
     }
-    writeFileSync4(join14(outDir, "intent.md"), intent.join("\n") + "\n");
+    writeFileSync4(join15(outDir, "intent.md"), intent.join("\n") + "\n");
     const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
     const excludedTests = excludedFiles.filter((f) => f.kind === "test");
     const excludedOthers = excludedFiles.filter((f) => f.kind !== "test");
@@ -14589,7 +14740,7 @@ Left out of source.diff and tests.diff by ${excluded.map((glob) => `\`${glob}\``
       ...excludedTests.length ? [`- ${excludedTests.length} test file(s) (${changedLines(excludedTests)} lines), not listed: the planner must not read tests.`] : []
     ].join("\n") : "";
     writeFileSync4(
-      join14(outDir, "files.md"),
+      join15(outDir, "files.md"),
       [
         `# Changed files \u2014 ${label}`,
         `
@@ -14607,6 +14758,10 @@ ${table(byKind("generated"))}`,
         `
 ## Tests
 ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the planner must not read.`,
+        ...units.some((unit) => unit !== ROOT_UNIT) ? [
+          "\n## Workspace units touched",
+          untrustedBlock("workspace_units", intentBoundary, [...units.slice(0, 20).map((unit) => `- ${JSON.stringify(unit)}`), ...units.length > 20 ? [`- ${units.length - 20} more`] : []].join("\n"))
+        ] : [],
         ...excludedSection ? [excludedSection] : []
       ].join("\n") + "\n"
     );
@@ -14620,20 +14775,20 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
       cfg.signals.map((rule) => rule.title)
     );
     for (const error of rules.errors) console.warn(`warning: review rule ${error}`);
-    writeFileSync4(join14(outDir, "project.md"), rules.notes);
+    writeFileSync4(join15(outDir, "project.md"), rules.notes);
     const orgMisses = localFile(ORG_MISSES_PATH);
-    if (orgMisses.trim()) writeFileSync4(join14(outDir, "org-misses.md"), orgMisses);
+    if (orgMisses.trim()) writeFileSync4(join15(outDir, "org-misses.md"), orgMisses);
     const nonFindings = localFile(ORG_NON_FINDINGS_PATH);
     if (nonFindings.trim()) {
       for (const error of nonFindingEntries(nonFindings).errors) console.warn(`warning: ${ORG_NON_FINDINGS_PATH} ${error}. Fix it, then check with \`reviewkit check config\``);
-      writeFileSync4(join14(outDir, NON_FINDINGS_FILE), nonFindings);
+      writeFileSync4(join15(outDir, NON_FINDINGS_FILE), nonFindings);
     }
     if (view && reviewComments !== void 0) {
-      if (typeof reviewComments === "string") writeFileSync4(join14(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments));
+      if (typeof reviewComments === "string") writeFileSync4(join15(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments));
       else {
         const rendered = renderComments(reviewComments, { pr: view.number, boundary: intentBoundary, limit: contextLimits.commentsChars });
         if (rendered.omitted) reportCuts.push(`review comments context: ${rendered.omitted} characters omitted by budget.limits.commentsChars`);
-        writeFileSync4(join14(outDir, COMMENTS_FILE), rendered.text);
+        writeFileSync4(join15(outDir, COMMENTS_FILE), rendered.text);
       }
     }
     const removed = removedBlocks(parsedSource);
@@ -14724,7 +14879,7 @@ ${shown}${more}`;
       leftovers: mechanical.groups.flatMap((group) => group.substitutions.map(({ from }) => leftoverOf(from)))
     } : void 0;
     if (mechanicalSummary) {
-      writeFileSync4(join14(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text2) => untrustedBlock(kind, intentBoundary, text2)));
+      writeFileSync4(join15(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text2) => untrustedBlock(kind, intentBoundary, text2)));
     }
     const files = [
       "report-prose.json",
@@ -14741,11 +14896,11 @@ ${shown}${more}`;
       ...view && reviewComments !== void 0 ? [COMMENTS_FILE] : []
     ];
     if (baseline) {
-      mkdirSync4(join14(outDir, "baseline"));
+      mkdirSync4(join15(outDir, "baseline"));
       for (const [file, contents] of Object.entries(baseline)) {
         if (contents === void 0) continue;
-        const path = join14("baseline", file);
-        writeFileSync4(join14(outDir, path), contents);
+        const path = join15("baseline", file);
+        writeFileSync4(join15(outDir, path), contents);
         files.push(path);
       }
     }
@@ -14770,7 +14925,7 @@ ${shown}${more}`;
       mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== "none" && noMobileSection },
       ...mechanicalSummary ? { mechanical: mechanicalSummary } : {}
     };
-    writeFileSync4(join14(outDir, "report-prose.json"), "{}\n");
+    writeFileSync4(join15(outDir, "report-prose.json"), "{}\n");
     return { meta, files, cuts, reportCuts };
   }
   const started = startWorkspace();
@@ -14781,7 +14936,7 @@ ${shown}${more}`;
   const lines = (k) => changedLines(byKind(k));
   log(
     `${label} \u2192 run ${run2.id}, workspace ${run2.workspace}
-` + (previous ? `  Previous review: run ${previous.id}, baseline files in ${join14(run2.workspace, "baseline")}
+` + (previous ? `  Previous review: run ${previous.id}, baseline files in ${join15(run2.workspace, "baseline")}
   Incremental: reviews the commits since ${short(previous.head)} and rechecks that review's open findings.${headless ? "" : " Pass --full to review the whole PR again."}
 ` : "") + (missingBaselineInputs?.length ? `  Previous ${missingBaselineInputs.join(" and ")} unavailable; using the ${storedReport === void 0 ? "" : "stored "}report as baseline.
 ` : "") + (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(", ")}
@@ -14856,6 +15011,7 @@ var init_run_start = __esm({
     init_settings();
     init_state();
     init_spawn();
+    init_workspaces();
     isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
     isSessionId = (id) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
     HeadChanged = class extends Error {
@@ -14868,7 +15024,7 @@ var init_run_start = __esm({
 });
 
 // scripts/review/runners.ts
-import { posix as posix2 } from "node:path";
+import { posix as posix3 } from "node:path";
 function isRunnableTest(path, runner, text2 = "") {
   if (E2E.test(path) || !JS_FILE.test(path)) return false;
   if (SPEC_NAME.test(path)) return true;
@@ -14934,9 +15090,9 @@ function detectRunner(path, repo, cfg = DEFAULT_CONFIG) {
 }
 function detect(path, repo, cfg) {
   const dirs = ancestors(path);
-  const exists = (p) => (byDir(repo).get(posix2.dirname(p) === "." ? "" : posix2.dirname(p)) ?? []).includes(posix2.basename(p));
+  const exists = (p) => (byDir(repo).get(posix3.dirname(p) === "." ? "" : posix3.dirname(p)) ?? []).includes(posix3.basename(p));
   const nearestPackage = (from = path) => ancestors(from).find((d) => exists(inDir(d, "package.json"))) ?? "";
-  const configDir2 = (config) => posix2.dirname(config) === "." ? "" : posix2.dirname(config);
+  const configDir2 = (config) => posix3.dirname(config) === "." ? "" : posix3.dirname(config);
   const entry = cfg.revert.runners.find((r) => new RegExp(r.match).test(path));
   if (entry) {
     const why = `revert.runners entry ${JSON.stringify(entry.match)}`;
@@ -15011,7 +15167,7 @@ function groupKey(a) {
   return JSON.stringify([a.runner, a.config ?? "", a.cwd, a.command ?? "", a.nodeFlags ?? [], a.nodeOptions ?? []]);
 }
 function invocation(g, ctx) {
-  const abs = (p) => posix2.join(ctx.wt, p);
+  const abs = (p) => posix3.join(ctx.wt, p);
   const cwd = abs(g.cwd);
   const files = g.files.map(abs);
   const out = (ext) => abs(`.review-${ctx.slug}.${ext}`);
@@ -15021,12 +15177,12 @@ function invocation(g, ctx) {
   };
   switch (g.runner) {
     case "vitest": {
-      const dir = g.config ? abs(posix2.dirname(g.config)) : cwd;
-      const wrapper = posix2.join(dir, `.review-wrapper-${ctx.slug}.mts`);
+      const dir = g.config ? abs(posix3.dirname(g.config)) : cwd;
+      const wrapper = posix3.join(dir, `.review-wrapper-${ctx.slug}.mts`);
       const report = out("json");
       const setup2 = {
         [wrapper]: g.config ? `import { mergeConfig } from 'vitest/config'
-import base from './${posix2.basename(g.config)}'
+import base from './${posix3.basename(g.config)}'
 export default mergeConfig(base, { test: { includeTaskLocation: true } })
 ` : `import { defineConfig } from 'vitest/config'
 export default defineConfig({ test: { includeTaskLocation: true } })
@@ -15075,7 +15231,7 @@ export default defineConfig({ test: { includeTaskLocation: true } })
   }
 }
 function relPath(p, ctx) {
-  const full = posix2.isAbsolute(p) ? p : posix2.join(ctx.cwd, p);
+  const full = posix3.isAbsolute(p) ? p : posix3.join(ctx.cwd, p);
   for (const root of ctx.roots) if (full.startsWith(`${root}/`)) return full.slice(root.length + 1);
   return p;
 }
@@ -15301,9 +15457,9 @@ __export(check_config_exports, {
   main: () => main12,
   validateShape: () => validateShape
 });
-import { execFileSync as execFileSync11 } from "node:child_process";
-import { existsSync as existsSync15, readFileSync as readFileSync18 } from "node:fs";
-import { join as join15 } from "node:path";
+import { execFileSync as execFileSync12 } from "node:child_process";
+import { existsSync as existsSync15, readFileSync as readFileSync19 } from "node:fs";
+import { join as join16 } from "node:path";
 function validateShape(raw) {
   const errors = [];
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return ["the config must be a JSON object"];
@@ -15322,7 +15478,7 @@ function validateShape(raw) {
     if (typeof c.paths !== "object" || c.paths === null) errors.push("paths must be an object");
     else
       for (const [k, v] of Object.entries(c.paths)) {
-        if (!["test", "generated", "docs", "config"].includes(k)) errors.push(`paths.${k}: unknown kind (test, generated, docs, config)`);
+        if (!["test", "generated", "docs", "config", "units"].includes(k)) errors.push(`paths.${k}: unknown kind (test, generated, docs, config, units)`);
         else if (!isStringArray(v)) errors.push(`paths.${k} must be an array of regex strings`);
         else v.forEach((r, i) => regex(`paths.${k}[${i}]`, r));
       }
@@ -15426,41 +15582,47 @@ function inspect(files, cfg, raw) {
 }
 function main12({ positionals, values: values2 }) {
   const asJson = values2.json === true;
-  const root = execFileSync11("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
+  const root = execFileSync12("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
   ensureReviewDirExcluded(root);
-  const file = typeof values2.config === "string" ? values2.config : join15(root, CONFIG_PATH);
+  const file = typeof values2.config === "string" ? values2.config : join16(root, CONFIG_PATH);
   const report = { configFile: existsSync15(file) ? file : null, errors: [], warnings: [], kinds: {} };
   let raw = null;
+  let files = [];
   if (report.configFile) {
     try {
-      raw = JSON.parse(readFileSync18(file, "utf8"));
+      raw = JSON.parse(readFileSync19(file, "utf8"));
       report.errors = validateShape(raw);
     } catch (e) {
       report.errors = [`not valid JSON: ${e.message}`];
     }
   }
   if (!report.errors.length) {
-    const files = execFileSync11("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).split("\n").filter(Boolean);
+    files = workspaceFiles(root);
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG;
     Object.assign(report, inspect(files, cfg, raw));
+    const workspaces = discoverWorkspaces(root, files, cfg.paths.units);
+    report.units = [...new Set(files.map((path) => workspaceUnit(path, workspaces)))].sort();
+    for (const pattern of workspaces.unmatchedPatterns)
+      report.warnings.push(`paths.units pattern ${JSON.stringify(pattern)} matches no file in the repository`);
   }
-  const notes = typeof values2.notes === "string" ? values2.notes : join15(root, PROJECT_NOTES_PATH);
-  const org = join15(root, ORG_RULES_PATH);
-  const projectNotes = existsSync15(notes) ? readFileSync18(notes, "utf8") : "";
-  const orgRules = existsSync15(org) ? readFileSync18(org, "utf8") : "";
+  const notes = typeof values2.notes === "string" ? values2.notes : join16(root, PROJECT_NOTES_PATH);
+  const org = join16(root, ORG_RULES_PATH);
+  const projectNotes = existsSync15(notes) ? readFileSync19(notes, "utf8") : "";
+  const orgRules = existsSync15(org) ? readFileSync19(org, "utf8") : "";
   if (!report.errors.length) {
     const titles = raw?.signals?.map(({ title }) => title) ?? [];
     report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) => `${error.startsWith("org:") ? org : notes}: ${error}`));
   }
   report.errors.push(...riskPathRules(projectNotes).errors.map((error) => `${notes} ${error}`));
-  const nonFindings = join15(root, ORG_NON_FINDINGS_PATH);
-  if (existsSync15(nonFindings)) report.errors.push(...nonFindingEntries(readFileSync18(nonFindings, "utf8")).errors.map((error) => `${nonFindings}: ${error}`));
+  const nonFindings = join16(root, ORG_NON_FINDINGS_PATH);
+  if (existsSync15(nonFindings)) report.errors.push(...nonFindingEntries(readFileSync19(nonFindings, "utf8")).errors.map((error) => `${nonFindings}: ${error}`));
   if (asJson) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(report.configFile ? `config: ${report.configFile}` : `no ${CONFIG_PATH}: showing what the defaults make of this repository`);
     for (const e of report.errors) console.log(`error: ${e}`);
     if (report.kinds.source) {
       for (const [k, v] of Object.entries(report.kinds)) console.log(`${k.padEnd(9)} ${String(v.count).padStart(6)}  ${v.samples.join(", ")}`);
+      if (report.units?.length) console.log(`workspace units: ${report.units.join(", ")}`);
       for (const w of report.warnings) console.log(`warning: ${w}`);
       if (!report.warnings.length) console.log("no warnings");
     }
@@ -15479,6 +15641,7 @@ var init_check_config = __esm({
     init_runners();
     init_scope();
     init_spawn();
+    init_workspaces();
     isStringArray = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
     LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i;
     LOOKS_GENERATED_BY_DEFAULT = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|go\.sum|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock)$|\.snap$|__snapshots__\/|\.(gen|generated)\.[cm]?[jt]sx?$/;
@@ -16267,8 +16430,8 @@ var init_stage_yield = __esm({
 // scripts/review/stats-export.ts
 function findingItems(db, run2, review, tracks) {
   const recorded = review?.findings ?? findingsOf(db, run2.key);
-  const record = reviewRecordOf(db, run2.key);
-  if (!review && !recorded.length && record && "markdown" in record && record.markdown !== void 0) return null;
+  const record2 = reviewRecordOf(db, run2.key);
+  if (!review && !recorded.length && record2 && "markdown" in record2 && record2.markdown !== void 0) return null;
   const status2 = new Map(runStatus(db, run2).findings.map((f) => [f.findingId, f]));
   const items = recorded.map((finding) => {
     const known = status2.get(finding.findingId);
@@ -16487,7 +16650,7 @@ function stageCells(run2) {
       recorded?.endedAt,
       recorded?.elapsedMs,
       ...tokenCells(used ?? null),
-      join16(used ? [...used.models].sort() : [])
+      join17(used ? [...used.models].sort() : [])
     ];
   };
   const known = new Set(run2.stages.map(({ stage: name }) => name));
@@ -16608,7 +16771,7 @@ function statsSummary(doc) {
   }
   return lines;
 }
-var STATS_VERSION, addTokens, noTokens, allTokens, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join16, findingCells, tokens, plural;
+var STATS_VERSION, addTokens, noTokens, allTokens, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join17, findingCells, tokens, plural;
 var init_stats_export = __esm({
   "scripts/review/stats-export.ts"() {
     "use strict";
@@ -16722,7 +16885,7 @@ var init_stats_export = __esm({
       ]
     };
     CSV_KINDS = Object.keys(CSV_COLUMNS);
-    join16 = (values2) => values2.length ? values2.join(";") : null;
+    join17 = (values2) => values2.length ? values2.join(";") : null;
     findingCells = (run2) => (run2.findings?.items ?? []).map((f) => [
       run2.repository,
       run2.id,
@@ -16739,11 +16902,11 @@ var init_stats_export = __esm({
       f.endLine,
       f.quote,
       f.verification,
-      join16(f.models),
+      join17(f.models),
       f.status,
       f.decision,
       f.reason,
-      join16(f.stages ?? []),
+      join17(f.stages ?? []),
       f.dismissalKind
     ]);
     tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
@@ -16754,7 +16917,7 @@ var init_stats_export = __esm({
 // scripts/review/analytics.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync16, mkdirSync as mkdirSync5, realpathSync as realpathSync5, writeFileSync as writeFileSync5 } from "node:fs";
-import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute5, join as join17, relative, resolve as resolve3 } from "node:path";
+import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute5, join as join18, relative, resolve as resolve3 } from "node:path";
 function pageViews(doc) {
   const runs = doc.runs;
   const sum2 = (t) => t.input + t.cacheWrite + t.cacheRead + t.output;
@@ -17219,7 +17382,7 @@ function analyticsHtml(doc) {
 }
 function defaultReportPath(repository, env = process.env) {
   const name = repository === null ? "all-repos" : repository.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "repository";
-  return join17(dataDir(env), "reports", `analytics-${name}.html`);
+  return join18(dataDir(env), "reports", `analytics-${name}.html`);
 }
 function realTarget(path) {
   let dir = dirname6(path);
@@ -17228,7 +17391,7 @@ function realTarget(path) {
     rest.unshift(basename3(dir));
     dir = dirname6(dir);
   }
-  return join17(realpathSync5(dir), ...rest);
+  return join18(realpathSync5(dir), ...rest);
 }
 function trackedTreeProblem(path, root) {
   if (!root) return void 0;
@@ -17442,14 +17605,14 @@ var init_stats = __esm({
 });
 
 // scripts/review/stage-spec.ts
-import { existsSync as existsSync17, readFileSync as readFileSync19 } from "node:fs";
-import { join as join18 } from "node:path";
+import { existsSync as existsSync17, readFileSync as readFileSync20 } from "node:fs";
+import { join as join19 } from "node:path";
 function limitWords(stage, key) {
   return key === "leads" && stage !== "nearby" ? "follow-up leads to trace past the changed code and its listed callers (a removed helper's own callees, a caller's callers)" : LIMIT_WORDS[key];
 }
 function emptyLeadSection(path, heading, optional = false, explicitNone = false) {
   if (!existsSync17(path)) return false;
-  const lines = readFileSync19(path, "utf8").split(/\r?\n/);
+  const lines = readFileSync20(path, "utf8").split(/\r?\n/);
   const label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
   const matches = lines.flatMap((line, index2) => {
     const value2 = label(line);
@@ -17468,7 +17631,7 @@ function emptyLeadSection(path, heading, optional = false, explicitNone = false)
 }
 function executeOnDemand(run2, stage) {
   if (stage !== "execute" || run2.level !== "standard") return null;
-  return emptyLeadSection(join18(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
+  return emptyLeadSection(join19(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
 }
 function routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads) {
   if (stage !== "explain" && stage !== "nearby" || !isStoredLevel(run2.level)) return { background: false };
@@ -17492,7 +17655,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!isStoredLevel(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
   const lite = isLitePass(run2, stage);
-  const workspace = join18(run2.root, run2.workspace);
+  const workspace = join19(run2.root, run2.workspace);
   const route = routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads);
   const background = route.background;
   const standard = run2.level === "standard" && !lite;
@@ -17502,7 +17665,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]]));
   const tokens2 = run2.config?.budget ? run2.config.budget.tokens : settings.budget.tokens[run2.level] ?? null;
   const blind = BLIND_STAGES.includes(stage);
-  const cliQuoted = JSON.stringify(join18(root, "bin", "reviewkit"));
+  const cliQuoted = JSON.stringify(join19(root, "bin", "reviewkit"));
   return {
     version: 1,
     toolRoot: root,
@@ -17549,14 +17712,14 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       add: `${cliQuoted} evidence add ${run2.id} --json`,
       resolve: `${cliQuoted} evidence resolve ${run2.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`
     },
-    skillPath: join18(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
-    cli: join18(root, "bin", "reviewkit"),
-    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join18(workspace, file)),
+    skillPath: join19(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
+    cli: join19(root, "bin", "reviewkit"),
+    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join19(workspace, file)),
     previousRun: run2.previous,
-    previousWorkspace: baseline ?? (previous ? join18(previous.root, previous.workspace) : null),
+    previousWorkspace: baseline ?? (previous ? join19(previous.root, previous.workspace) : null),
     ...findingsKnown ? { baselineFindings: earlierFindings } : {},
     output: {
-      rules: readFileSync19(join18(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
+      rules: readFileSync20(join19(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
       files: [...OUTPUT[stage] ? [OUTPUT[stage]] : [], ...stage === "report" ? ["review.json", "report-prose.json"] : [], ...stage === "nearby" ? ["issues/*.md (only proven leads)"] : [], ...stage === "handoff" ? ["checklist.md (only when accepted)"] : []],
       reply: background ? "One line: artifact path and finding counts. Do not paste the file." : "Follow the stage skill, including any reviewer hand-off."
     },
@@ -17578,7 +17741,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...run2.mode === "headless" && stage !== "finish" ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       "For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.",
-      ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join18(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
+      ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join19(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
       ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason. Each dismissed finding has a dismissalKind saying why: contradicted (its reason cites the code that handles it; recheck that code), decided (settled outside the code), not-worth-it (valid but not worth acting on), unknown (recorded before kinds).'] : [],
       ...stage === "explain" ? [
         `Write explain.md's "What the diff does" section from the code before you read intent.md, and keep it as written.${background || !planStarted ? " Do not open intent.md until that section has a description under it." : " paraphrase.blind is false: plan already began in this session and may have read the intent, so mark the paraphrase as the skill says."}`,
@@ -17592,16 +17755,16 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   };
 }
 function specContext(db, run2) {
-  const meta = JSON.parse(readFileSync19(join18(run2.root, run2.workspace, "meta.json"), "utf8"));
+  const meta = JSON.parse(readFileSync20(join19(run2.root, run2.workspace, "meta.json"), "utf8"));
   if (meta.run !== run2.id || meta.head !== run2.head || meta.base !== run2.base) throw new Refused("run workspace metadata does not match its recorded run/base/head");
   if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Refused("run metadata has no valid diffBytes");
-  const intentPath = join18(run2.root, run2.workspace, "intent.md");
-  const trivialCandidate = meta.trivialTicked === true && existsSync17(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync19(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
+  const intentPath = join19(run2.root, run2.workspace, "intent.md");
+  const trivialCandidate = meta.trivialTicked === true && existsSync17(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync20(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
   return { meta, trivialCandidate, settings: loadSettings(), stages: stagesOf(db, run2.key) };
 }
 function noNearbyLeadsFor(run2, stage, stages) {
-  const workspace = join18(run2.root, run2.workspace);
-  return stage === "nearby" && emptyLeadSection(join18(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join18(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join18(workspace, "execute.md"), "Nearby leads", true));
+  const workspace = join19(run2.root, run2.workspace);
+  return stage === "nearby" && emptyLeadSection(join19(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join19(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join19(workspace, "execute.md"), "Nearby leads", true));
 }
 function runsInSubagent(run2, stage, host, ctx) {
   return routing(run2, stage, host, ctx.settings, ctx.trivialCandidate, noNearbyLeadsFor(run2, stage, ctx.stages)).background;
@@ -17617,7 +17780,7 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
   const why = refusal(run2.state, ctx.stages, running ? "done" : "begin", name);
   if (why) throw new Refused(why);
   const previous = run2.previous ? getRun(db, repo, run2.previous) : void 0;
-  const baseline = run2.incremental && ctx.meta.baseline === "baseline" ? join18(run2.root, run2.workspace, "baseline") : void 0;
+  const baseline = run2.incremental && ctx.meta.baseline === "baseline" ? join19(run2.root, run2.workspace, "baseline") : void 0;
   const result = stageSpec(
     run2,
     name,
@@ -17689,7 +17852,7 @@ var init_stage_spec = __esm({
     };
     INPUTS = {
       plan: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
-      explain: ["meta.json", "intent.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md", "org-misses.md"],
+      explain: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md", "org-misses.md"],
       audit: ["meta.json", "intent.md", "plan.md", "tests.diff", "source.diff", "signals.md", MECHANICAL_FILE, "project.md"],
       execute: ["meta.json", "plan.md", "audit.md", "project.md"],
       nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
@@ -17744,8 +17907,8 @@ __export(stage_exports, {
   status: () => status
 });
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { existsSync as existsSync18, readFileSync as readFileSync20, statSync as statSync6 } from "node:fs";
-import { join as join19 } from "node:path";
+import { existsSync as existsSync18, readFileSync as readFileSync21, statSync as statSync6 } from "node:fs";
+import { join as join20 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function refuse(why) {
   console.error(`reviewkit stage refused: ${why}`);
@@ -17813,7 +17976,7 @@ function guardFinish(run2, action) {
   }
   if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
     try {
-      requireHumanConfirmation(join19(run2.root, run2.workspace));
+      requireHumanConfirmation(join20(run2.root, run2.workspace));
     } catch (error) {
       throw new Refused(error.message);
     }
@@ -17821,18 +17984,18 @@ function guardFinish(run2, action) {
 }
 function completeStage(db, run2, root, stage, { model, session, attempt, inlineReason } = {}) {
   checkStep(db, run2.key, "done", stage, { session, attempt });
-  const ws = join19(run2.root, run2.workspace);
+  const ws = join20(run2.root, run2.workspace);
   const file = OUTPUT[stage];
-  if (file && (!existsSync18(join19(ws, file)) || statSync6(join19(ws, file)).size === 0)) {
+  if (file && (!existsSync18(join20(ws, file)) || statSync6(join20(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
   }
-  if (stage === "explain" && !hasParaphrase(readFileSync20(join19(ws, file), "utf8"))) {
+  if (stage === "explain" && !hasParaphrase(readFileSync21(join20(ws, file), "utf8"))) {
     throw new Refused(`explain.md has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`);
   }
   const deepFile = NEEDS_DEEP_FILES[stage];
   const deepText = deepFile ? (() => {
     try {
-      return readFileSync20(join19(ws, deepFile), "utf8");
+      return readFileSync21(join20(ws, deepFile), "utf8");
     } catch {
       return "";
     }
@@ -17861,7 +18024,7 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
       if (!hasStructuredReview(db, current)) {
         recordArtifacts(db, current, ["report.md"]);
         if (stage === "finish") {
-          saveReviewRecord(db, current.key, { markdown: readFileSync20(join19(ws, "report.md"), "utf8") });
+          saveReviewRecord(db, current.key, { markdown: readFileSync21(join20(ws, "report.md"), "utf8") });
           recordLifecycle(db, current);
         }
         return;
@@ -17871,8 +18034,8 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
         if (problems.length) throw new Refused(problems.join("\n"));
         if (stage === "finish") {
           const saved = reviewRecordOf(db, current.key);
-          const review = JSON.parse(readFileSync20(join19(ws, "review.json"), "utf8"));
-          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync20(join19(ws, "report.md"), "utf8")) {
+          const review = JSON.parse(readFileSync21(join20(ws, "review.json"), "utf8"));
+          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync21(join20(ws, "report.md"), "utf8")) {
             throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
           }
           recordLifecycle(db, current);
@@ -18059,8 +18222,8 @@ __export(work_exports, {
   submit: () => submit
 });
 import { randomUUID as randomUUID6 } from "node:crypto";
-import { existsSync as existsSync19, readFileSync as readFileSync21 } from "node:fs";
-import { join as join20 } from "node:path";
+import { existsSync as existsSync19, readFileSync as readFileSync22 } from "node:fs";
+import { join as join21 } from "node:path";
 function standing(run2, stages) {
   const next2 = nextStages(run2.state, stages);
   const row = (stage) => stages.find((s) => s.stage === stage);
@@ -18256,20 +18419,20 @@ function renderForSubmit(db, repo, run2, host, session, attempt) {
 ${error.message}${copied.length ? `
 The report copies these as written, so they can cause it: ${copied.join("; ")}. Edit a Needs Deep line in its file. An unchecked item can't be edited: resolve it only if you did the work, otherwise fail the report and name the item` : ""}`;
   }
-  const ws = join20(run2.root, run2.workspace);
-  if (["verification.json", "verification-input.json"].some((file) => existsSync19(join20(ws, file)))) return void 0;
+  const ws = join21(run2.root, run2.workspace);
+  if (["verification.json", "verification-input.json"].some((file) => existsSync19(join21(ws, file)))) return void 0;
   const batch = JSON.parse(renderReport(db, repo, run2.id, { verificationInput: host }));
   if (!batch.model || !batch.candidates.length) return void 0;
   return `${batch.candidates.length} unproven claim(s) need the independent verifier before the report is done. Follow the report skill's verification steps with this verification input, then submit again:
 ${JSON.stringify(batch)}`;
 }
 function copiedProblems(db, run2) {
-  const ws = join20(run2.root, run2.workspace);
-  const unchecked = evidenceOf(db, run2.key).flatMap(({ evidenceId, stage, record }) => {
-    const problem = record.kind === "unchecked" && !record.resolved ? copiedTextProblem(record.what) : void 0;
+  const ws = join21(run2.root, run2.workspace);
+  const unchecked = evidenceOf(db, run2.key).flatMap(({ evidenceId, stage, record: record2 }) => {
+    const problem = record2.kind === "unchecked" && !record2.resolved ? copiedTextProblem(record2.what) : void 0;
     return problem ? [`unchecked ${evidenceId} (${stage}) ${problem}`] : [];
   });
-  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync19(join20(ws, file)) ? [] : needsDeep(readFileSync21(join20(ws, file), "utf8")).flatMap((line) => {
+  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync19(join21(ws, file)) ? [] : needsDeep(readFileSync22(join21(ws, file), "utf8")).flatMap((line) => {
     const problem = copiedTextProblem(line);
     return problem ? [`${file}'s "## Needs Deep" line "${line}" ${problem}`] : [];
   }));
@@ -18446,13 +18609,13 @@ __export(headless_exports, {
   watch: () => watch
 });
 import { randomUUID as randomUUID7 } from "node:crypto";
-import { execFileSync as execFileSync12, spawn } from "node:child_process";
-import { accessSync, constants, readFileSync as readFileSync22, realpathSync as realpathSync6 } from "node:fs";
-import { delimiter, dirname as dirname7, join as join21, resolve as resolve4 } from "node:path";
+import { execFileSync as execFileSync13, spawn } from "node:child_process";
+import { accessSync, constants, readFileSync as readFileSync23, realpathSync as realpathSync6 } from "node:fs";
+import { delimiter, dirname as dirname7, join as join22, resolve as resolve4 } from "node:path";
 function installed(host) {
   return (process.env.PATH ?? "").split(delimiter).some((dir) => {
     try {
-      accessSync(join21(dir, host), constants.X_OK);
+      accessSync(join22(dir, host), constants.X_OK);
       return true;
     } catch {
       return false;
@@ -18474,7 +18637,7 @@ function headlessPromptLine(run2, stage) {
   return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ""}for existing run ${run2.id} of PR #${run2.pr}${run2.createdAt ? ` (created ${run2.createdAt})` : ""}.`;
 }
 function stageSection(reference) {
-  const section = /^## One stage per session\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readFileSync22(reference, "utf8"))?.[1].trim();
+  const section = /^## One stage per session\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readFileSync23(reference, "utf8"))?.[1].trim();
   if (!section) throw new Error(`${reference} has no "## One stage per session" section`);
   return section;
 }
@@ -18483,10 +18646,10 @@ function agentLaunch(run2, host, database, only) {
   const stage = stages?.[0];
   const last = stages?.[stages.length - 1];
   const root = toolRoot();
-  const workspace = realpathSync6(join21(run2.root, run2.workspace));
-  const skill = join21(root, "skills", "review", "SKILL.md");
-  const reference = join21(root, "skills", "review", "references", "headless.md");
-  const cli = join21(root, "bin", "reviewkit");
+  const workspace = realpathSync6(join22(run2.root, run2.workspace));
+  const skill = join22(root, "skills", "review", "SKILL.md");
+  const reference = join22(root, "skills", "review", "references", "headless.md");
+  const cli = join22(root, "bin", "reviewkit");
   const globbed = host === "claude" && /[*?]/.test(cli);
   const quotedCli = '"' + cli.replace(/["\\$`]/g, "\\$&") + '"';
   const shared = [
@@ -18510,7 +18673,7 @@ function agentLaunch(run2, host, database, only) {
     headlessPromptLine(run2),
     `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
     ...shared,
-    `Apply the shared review input rule in ${JSON.stringify(join21(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
+    `Apply the shared review input rule in ${JSON.stringify(join22(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
     "Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done."
   ]).join("\n");
   const commands = ["work", "submit", "next", "stage", "report", "finding", "evidence", "check review", "check report", "status"];
@@ -18563,7 +18726,7 @@ function agentLaunch(run2, host, database, only) {
   ];
   const env = {
     ...process.env,
-    PATH: join21(root, "bin") + delimiter + (process.env.PATH ?? ""),
+    PATH: join22(root, "bin") + delimiter + (process.env.PATH ?? ""),
     REVIEWKIT_HEADLESS_RUN: run2.id,
     // `work`, `submit` and `stage` refuse any other stage in this session, so it can't claim the next one.
     ...stages ? { REVIEWKIT_HEADLESS_STAGE: stages.join(",") } : {},
@@ -18784,7 +18947,7 @@ async function watch({ positionals, values: values2 }) {
   const options = optionsOf(values2);
   requireHost(options.host);
   await inRepository(async (db, repo, root, database, signal) => {
-    const pages = JSON.parse(execFileSync12("gh", [
+    const pages = JSON.parse(execFileSync13("gh", [
       "api",
       "--paginate",
       "--slurp",
@@ -18833,9 +18996,9 @@ var init_headless = __esm({
   }
 });
 
-// node_modules/.pnpm/@babel+parser@7.29.15/node_modules/@babel/parser/lib/index.js
+// ../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/@babel+parser@7.29.15/node_modules/@babel/parser/lib/index.js
 var require_lib = __commonJS({
-  "node_modules/.pnpm/@babel+parser@7.29.15/node_modules/@babel/parser/lib/index.js"(exports) {
+  "../../workspace/scratch/c526fbc3c69f/reviewkit/node_modules/.pnpm/@babel+parser@7.29.15/node_modules/@babel/parser/lib/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", {
       value: true
@@ -33820,7 +33983,7 @@ var require_lib = __commonJS({
 // scripts/review/mutation-check.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
 import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync6, writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join22 } from "node:path";
+import { join as join23 } from "node:path";
 function mutationsOf(file, source, lines) {
   if (!/\.[cm]?[jt]sx?$/.test(file) || lines !== "all" && lines.size === 0) return [];
   const plugins = ["decorators-legacy"];
@@ -33917,14 +34080,14 @@ function writeMutationReport(outDir, report) {
       ...report.verdicts.map((m) => `- ${m.verdict}: ${JSON.stringify(m.file)}:${m.line} \u2014 ${JSON.stringify(m.original)} \u2192 ${JSON.stringify(m.replacement)}${m.reason ? ` (${m.reason})` : ""}`)
     );
   }
-  const staging = mkdtempSync3(join22(outDir, ".mutation-check-"));
+  const staging = mkdtempSync3(join23(outDir, ".mutation-check-"));
   try {
     const md = "mutation-check.md";
     const json = "mutation-check.json";
-    writeFileSync6(join22(staging, md), lines.join("\n") + "\n");
-    writeFileSync6(join22(staging, json), JSON.stringify(report, null, 2) + "\n");
-    renameSync4(join22(staging, md), join22(outDir, md));
-    renameSync4(join22(staging, json), join22(outDir, json));
+    writeFileSync6(join23(staging, md), lines.join("\n") + "\n");
+    writeFileSync6(join23(staging, json), JSON.stringify(report, null, 2) + "\n");
+    renameSync4(join23(staging, md), join23(outDir, md));
+    renameSync4(join23(staging, json), join23(outDir, json));
   } finally {
     rmSync6(staging, { recursive: true, force: true });
   }
@@ -34013,10 +34176,10 @@ var revert_check_exports = {};
 __export(revert_check_exports, {
   main: () => main19
 });
-import { execFileSync as execFileSync13, spawnSync as spawnSync6 } from "node:child_process";
-import { existsSync as existsSync20, lstatSync as lstatSync2, mkdirSync as mkdirSync6, mkdtempSync as mkdtempSync4, readFileSync as readFileSync23, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync7 } from "node:fs";
+import { execFileSync as execFileSync14, spawnSync as spawnSync6 } from "node:child_process";
+import { existsSync as existsSync20, lstatSync as lstatSync3, mkdirSync as mkdirSync6, mkdtempSync as mkdtempSync4, readFileSync as readFileSync24, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync7 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
-import { dirname as dirname8, join as join23 } from "node:path";
+import { dirname as dirname8, join as join24 } from "node:path";
 function main19({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
   const flag2 = (name) => {
@@ -34026,7 +34189,7 @@ function main19({ positionals, values: values2 }) {
   const keep = values2.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
-  const gitRaw = (args, cwd) => execFileSync13("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+  const gitRaw = (args, cwd) => execFileSync14("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
   const git2 = (args, cwd) => gitRaw(args, cwd).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   const cfg = loadConfig(root);
@@ -34055,23 +34218,23 @@ function main19({ positionals, values: values2 }) {
       console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`);
       process.exit(1);
     }
-    outDir = join23(run2.root, run2.workspace);
-    const metaPath = join23(outDir, "meta.json");
+    outDir = join24(run2.root, run2.workspace);
+    const metaPath = join24(outDir, "meta.json");
     if (!existsSync20(metaPath)) {
       console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run2.target) ? run2.pr : kindOf(run2.target) === "commit" ? `--commit ${run2.head}` : kindOf(run2.target) === "range" ? `--range ${run2.base}..${run2.head}` : "--uncommitted"}`);
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync23(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync24(metaPath, "utf8")));
   } else {
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
-    outDir = join23(root, ".review", `local-${head.slice(0, 10)}`);
+    outDir = join24(root, ".review", `local-${head.slice(0, 10)}`);
   }
   mkdirSync6(outDir, { recursive: true });
   if (mutation) {
-    for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync7(join23(outDir, name), { force: true });
+    for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync7(join24(outDir, name), { force: true });
   }
   const noMutation = (reason, failed) => writeMutationReport(outDir, {
     base,
@@ -34143,8 +34306,8 @@ function main19({ positionals, values: values2 }) {
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why = sourcePaths.length === 0 ? "the PR changes no source files" : notChecked.length ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join("; ")}${notChecked.length > 3 ? "; \u2026" : ""})` : "the PR changes no test files the review can run";
     const report2 = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] };
-    writeFileSync7(join23(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync7(join23(outDir, "revert-check.md"), `# Revert check
+    writeFileSync7(join24(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync7(join24(outDir, "revert-check.md"), `# Revert check
 
 Not applicable: ${why}.
 ` + notRunSection());
@@ -34186,15 +34349,15 @@ Not applicable: ${why}.
     if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
       throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
     }
-    const envFile = join23(root, ".env");
+    const envFile = join24(root, ".env");
     if (existsSync20(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync23(envFile, "utf8"))?.[1];
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync24(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
     }
   }
-  const wt = mkdtempSync4(join23(tmpdir4(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`));
+  const wt = mkdtempSync4(join24(tmpdir4(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`));
   const wtRoot = realpathSync7(wt);
   function removeWorktree() {
     const removed = spawnSync6("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
@@ -34215,12 +34378,12 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
   function captureInputs(paths) {
     const ids = {};
     const files = [];
-    const hashObject = (args, input) => execFileSync13("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    const hashObject = (args, input) => execFileSync14("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
     for (const p of paths) {
-      const full = join23(wt, p);
+      const full = join24(wt, p);
       let stat;
       try {
-        stat = lstatSync2(full);
+        stat = lstatSync3(full);
       } catch {
         ids[p] = null;
         continue;
@@ -34285,7 +34448,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let results;
     if (existsSync20(inv.report)) {
       try {
-        results = parseReport(inv.format, readFileSync23(inv.report, "utf8"), {
+        results = parseReport(inv.format, readFileSync24(inv.report, "utf8"), {
           roots: [.../* @__PURE__ */ new Set([wt, realpathSync7(wt)])],
           cwd: inv.cwd,
           files: g.files,
@@ -34374,13 +34537,13 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
       return assignment.runner === null ? [] : [[file, assignment]];
     }));
     if (selectedGroups.length === 0) return noMutation("no mutation runner can run the selected tests");
-    if (!lstatSync2(wt).isDirectory() || realpathSync7(wt) !== wtRoot) throw new Error("the isolated worktree was replaced");
+    if (!lstatSync3(wt).isDirectory() || realpathSync7(wt) !== wtRoot) throw new Error("the isolated worktree was replaced");
     git2(["reset", "--hard", head], wt);
     const renames = renamedSourcePaths();
     const contents = /* @__PURE__ */ new Map();
     const regularFile = (p) => {
       try {
-        const stat = lstatSync2(p);
+        const stat = lstatSync3(p);
         if (stat.isFile() && realpathSync7(p) === p) return stat;
       } catch {
       }
@@ -34388,10 +34551,10 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     const candidates = sourcePaths.flatMap((file) => {
       if (performance.now() >= end) return [];
       if (excludedFiles.has(file) || isExcluded(file, cfg.exclude, cfg) || !/\.[cm]?[jt]sx?$/.test(file)) return [];
-      const path = join23(wtRoot, file);
+      const path = join24(wtRoot, file);
       const stat = regularFile(path);
       if (!stat) return [];
-      const source = readFileSync23(path, "utf8");
+      const source = readFileSync24(path, "utf8");
       const found = mutationsOf(file, source, addedLines(file, renames.get(file)));
       if (found.length > 0) contents.set(file, { source, mode: stat.mode & 511 });
       return found;
@@ -34406,22 +34569,22 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let skippedByTime = 0;
     const verdicts = selected.map(({ file, line, original, replacement, start, end: offsetEnd }) => {
       const row = { file, line, original, replacement };
-      const path = join23(wtRoot, file);
+      const path = join24(wtRoot, file);
       const { source, mode } = contents.get(file);
       if (performance.now() >= end) {
         skippedByTime++;
         return { ...row, verdict: "not-run", reason: "time cap reached" };
       }
       if (!baselineValid) return { ...row, verdict: "not-run", reason: "the mutation baseline did not run the revert-detecting cases" };
-      if (!regularFile(path) || readFileSync23(path, "utf8") !== source) {
+      if (!regularFile(path) || readFileSync24(path, "utf8") !== source) {
         return { ...row, verdict: "not-run", reason: "the worktree file changed since the mutation baseline" };
       }
       const parent = dirname8(path);
       const writeSource = (text2) => {
         if (realpathSync7(parent) !== parent) throw new Error("a mutation path no longer belongs to the isolated worktree");
-        const temp = mkdtempSync4(join23(parent, ".reviewkit-mutation-"));
+        const temp = mkdtempSync4(join24(parent, ".reviewkit-mutation-"));
         try {
-          const pending = join23(temp, "source");
+          const pending = join24(temp, "source");
           writeFileSync7(pending, text2, { mode });
           renameSync5(pending, path);
         } finally {
@@ -34465,7 +34628,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: passExit });
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["--literal-pathspecs", "checkout", base, "--", p], wt);
-      else rmSync7(join23(wt, p), { force: true });
+      else rmSync7(join24(wt, p), { force: true });
     }
     const revertedInputs = captureInputs(passInputs);
     const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -34527,7 +34690,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     cases: rows,
     passes
   };
-  writeFileSync7(join23(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync7(join24(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
@@ -34540,7 +34703,7 @@ ${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join("\n")}
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
   > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
   writeFileSync7(
-    join23(outDir, "revert-check.md"),
+    join24(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
@@ -34577,7 +34740,7 @@ ${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("
   );
   console.log(`
 ${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join23(outDir, "revert-check.md")}`);
+\u2192 ${join24(outDir, "revert-check.md")}`);
 }
 var init_revert_check = __esm({
   "scripts/review/revert-check.ts"() {
@@ -34597,12 +34760,12 @@ var init_revert_check = __esm({
 
 // scripts/review/cli.ts
 import { existsSync as existsSync21 } from "node:fs";
-import { dirname as dirname9, join as join24 } from "node:path";
+import { dirname as dirname9, join as join25 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 function toolRoot(from = dirname9(fileURLToPath(import.meta.url))) {
   for (let dir = from; ; dir = dirname9(dir)) {
-    if (existsSync21(join24(dir, "skills"))) return dir;
+    if (existsSync21(join25(dir, "skills"))) return dir;
     if (dirname9(dir) === dir) return from;
   }
 }
