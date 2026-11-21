@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
+import { ORG_NON_FINDINGS_PATH } from './config'
 import { matchFindings } from './fingerprint'
 import { openRun } from './run-context'
 import { SCOPE_RULE } from './scope'
@@ -124,17 +125,25 @@ async function lifecycleCommand({ positionals, values }: Args): Promise<void> {
   if (action !== 'dismiss' && values.kind !== undefined) usageError('--kind is only for finding dismiss')
   const reason = typeof values.reason === 'string' ? values.reason.trim() || undefined : undefined
   const kind = typeof values.kind === 'string' ? values.kind.trim() : undefined
-  const { dismissalProblem, recordDecision, runStatus } = await import('./lifecycle')
+  const { dismissalProblem, nonFindingSuggestions, recordDecision, runStatus } = await import('./lifecycle')
   if (action === 'dismiss') {
     const problem = dismissalProblem(kind, reason)
     if (problem) usageError(`reviewkit finding dismiss: ${problem}`)
   }
-  const { db, run: current } = openRun(run)
+  const { db, run: current, repo, root } = openRun(run)
   try {
     if (action !== 'status') {
       const decision = DECIDE[action as keyof typeof DECIDE]
       recordDecision(db, current, ids, decision, reason, kind)
       console.log(`run ${current.id}: ${ids.length} finding${ids.length === 1 ? '' : 's'} ${decision}${kind ? ` (${kind})` : ''}`)
+      if (decision !== 'dismissed') return
+      // The same point dismissed on other PRs too: suggest a non-findings entry. The reviewer adds it; ReviewKit never writes the file.
+      const { nonFindingHeadings } = await import('./settled')
+      const suggested = nonFindingSuggestions(db, repo, { headings: nonFindingHeadings(root), pending: current })
+        .filter(({ dismissals }) => dismissals.some((d) => d.run === current.id && ids.includes(d.findingId)))
+      for (const { entry } of suggested) {
+        console.log(`\nDismissed on two or more PRs now. Suggested entry for ${ORG_NON_FINDINGS_PATH}; if it holds, add it (reviewkit status --verbose lists every suggestion):\n\n${entry}`)
+      }
       return
     }
     const status = runStatus(db, current)

@@ -33,6 +33,8 @@ For an interactive draft with no `**Hand-off:** pending` line, go to step 7.3.
   - `not-worth-it`: valid, but not worth acting on. The reason is optional.
 
   If you can't tell which, ask the reviewer rather than guess. A later incremental review sees the dismissal and its kind, and won't raise it again without new evidence. Don't dismiss a finding the reviewer only answered with a passing check: that one is resolved.
+
+  When `finding dismiss` prints a suggested entry for `.reviewkit/org/non-findings.md` (the same point dismissed on another PR), show the entry to the reviewer as printed, and say they can add it to that file if it holds. Don't edit the file yourself.
 - For a structured draft, use `"<cli>" finding remove R ID` for a resolved finding and `"<cli>" finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. When the reviewer supplies results and is identified, set `confirmedBy` in the structured prose.
 - Remove the pending line from the prose header or legacy Markdown. If you edited legacy findings, update the Markdown verdict and counts.
 

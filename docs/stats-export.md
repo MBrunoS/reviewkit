@@ -31,6 +31,7 @@ Only finished runs count. Filters apply to the finding outcome counts too: with 
 - the stages and models that used the most tokens;
 - stages left failed. Stage retries replace the earlier attempt, so a failed stage that was retried is not counted;
 - filed, dismissed and resolved counts per rule and per model, with dismissals split by kind ([finding-lifecycle.md](finding-lifecycle.md));
+- suggested non-findings entries, when any ([finding-lifecycle.md](finding-lifecycle.md#suggested-non-findings));
 - per level and stage: input tokens, findings, accepted, dismissed and open findings, and accepted findings per 1k input tokens ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)).
 
 Tokens here are uncached input, cache writes, cache reads and output added together.
@@ -48,6 +49,7 @@ Tokens here are uncached input, cache writes, cache reads and output added toget
 | `runs` | One entry per finished run, oldest finish first. See below |
 | `findingOutcomes` | `runs.tracked` and `runs.untracked` (runs with and without finding statuses), and `byRule` and `byModel` counts of `findings`, `filed`, `dismissed`, `resolved` and `unknown`. Each row's `dismissedByKind` splits `dismissed` into `contradicted`, `decided`, `not-worth-it` and `unknown` (dismissed before kinds existed); added after version 1 shipped, so older documents may lack it |
 | `stageYield` | Findings per input token by level and stage. `runs` counts the `measured` runs (usage and statuses both recorded) and those left out: `noUsage` and `noStatuses`. `levels` has one entry per level with a `total` and `stages` rows, each with `runs`, `findings`, `filed`, `resolved`, `accepted`, `dismissed`, `open`, `confirmed`, `disputed`, `inputTokens` and `acceptedPer1kInputTokens`. See [review-comparison.md](review-comparison.md#findings-per-token-by-stage). Added after version 1 shipped, so older documents may lack it |
+| `nonFindingSuggestions` | Entries to suggest for `.reviewkit/org/non-findings.md`: the same point dismissed as contradicted or decided on two or more PRs ([finding-lifecycle.md](finding-lifecycle.md#suggested-non-findings)). Each has `repository`, `rule`, `quote` (normalized; null for a finding without a path), `evidence` (for one without a path, else null), `paths`, `heading`, `entry` (the Markdown to paste) and `dismissals`: `pr`, `run`, `findingId`, `path`, `kind` and `reason`, the latest decision on that finding in that PR. Headings the repository's file already has are left out, except with `--all-repos`. Added after version 1 shipped, so older documents may lack it |
 
 Each run has:
 

@@ -42,6 +42,39 @@
         "byModel": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/outcomeCounts" }, { "type": "object", "required": ["model"], "properties": { "model": { "type": "string" } } }] } }
       }
     },
+    "nonFindingSuggestions": {
+      "description": "Entries to suggest for the project's .reviewkit/org/non-findings.md: the same point (rule and normalized quote, or evidence without a path) dismissed as contradicted or decided on two or more PRs of one repository. Added after version 1 shipped.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["repository", "rule", "quote", "evidence", "paths", "heading", "entry", "dismissals"],
+        "properties": {
+          "repository": { "type": "string", "minLength": 1 },
+          "rule": { "type": "string" },
+          "quote": { "$ref": "#/$defs/nullableString" },
+          "evidence": { "$ref": "#/$defs/nullableString" },
+          "paths": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+          "heading": { "type": "string", "minLength": 1 },
+          "entry": { "type": "string", "minLength": 1 },
+          "dismissals": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "required": ["pr", "run", "findingId", "path", "kind", "reason"],
+              "properties": {
+                "pr": { "$ref": "#/$defs/pr" },
+                "run": { "type": "string", "minLength": 1 },
+                "findingId": { "type": "string", "minLength": 1 },
+                "path": { "$ref": "#/$defs/nullableString" },
+                "kind": { "enum": ["contradicted", "decided"] },
+                "reason": { "$ref": "#/$defs/nullableString" }
+              }
+            }
+          }
+        }
+      }
+    },
     "stageYield": {
       "description": "Findings, outcomes and input tokens per review level and stage, over runs with usage and finding statuses. Added after version 1 shipped.",
       "type": "object",
