@@ -88,7 +88,7 @@ function history() {
   ]))
   finish(first)
   recordDecision(db, first, [kept.findingId], 'filed', 'https://example.com/issues/1')
-  recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended </script> style')
+  recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended </script> style', 'decided')
 
   const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id, config: config(512), level: 'quick' })
   addFinding(db, repo, second.id, input({ startLine: 9, endLine: 10 }))
@@ -197,6 +197,8 @@ describe('analytics page', () => {
       ['tests', 1, 0, 0, 0, 1],
     ])
     expect(model.rules).toMatchObject({ runsWithFindings: 3, runsWithoutFindings: 1, tracked: 2, untracked: 2 })
+    expect(model.rules.byRule.find(({ name }) => name === 'naming')!.byKind).toEqual({ contradicted: 0, decided: 1, 'not-worth-it': 0, unknown: 0 })
+    expect(pr42.rows.find(({ rule }) => rule === 'naming')!.cells[0]).toMatchObject({ decision: 'dismissed', dismissalKind: 'decided' })
 
     // Stages: the failure and the skips keep their reasons.
     expect(model.stages.failures).toEqual([{ run: `run ${second.id} (incremental)`, stage: 'execute', reason: 'app did not start' }])

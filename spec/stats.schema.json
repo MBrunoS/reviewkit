@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "ReviewKit stats export v1",
-  "description": "What `reviewkit stats --json` writes. A public contract, separate from the state database schema. See docs/stats-export.md.",
+  "description": "What `reviewkit status --json` writes. A public contract, separate from the state database schema. See docs/stats-export.md.",
   "type": "object",
   "required": ["version", "generatedAt", "generatedBy", "filters", "repositories", "runs", "findingOutcomes"],
   "properties": {
@@ -98,9 +98,21 @@
         "filed": { "$ref": "#/$defs/count" },
         "dismissed": { "$ref": "#/$defs/count" },
         "resolved": { "$ref": "#/$defs/count" },
-        "unknown": { "$ref": "#/$defs/count" }
+        "unknown": { "$ref": "#/$defs/count" },
+        "dismissedByKind": {
+          "description": "dismissed, split by kind; unknown counts dismissals recorded before kinds. Added after version 1 shipped.",
+          "type": "object",
+          "required": ["contradicted", "decided", "not-worth-it", "unknown"],
+          "properties": {
+            "contradicted": { "$ref": "#/$defs/count" },
+            "decided": { "$ref": "#/$defs/count" },
+            "not-worth-it": { "$ref": "#/$defs/count" },
+            "unknown": { "$ref": "#/$defs/count" }
+          }
+        }
       }
     },
+    "dismissalKind": { "enum": ["contradicted", "decided", "not-worth-it", "unknown", null] },
     "yieldCounts": {
       "type": "object",
       "required": ["runs", "findings", "filed", "resolved", "accepted", "dismissed", "open", "confirmed", "disputed", "inputTokens", "acceptedPer1kInputTokens"],
@@ -159,6 +171,7 @@
         "status": { "enum": ["new", "still there", "unknown"] },
         "decision": { "enum": ["filed", "dismissed", null] },
         "reason": { "$ref": "#/$defs/nullableString" },
+        "dismissalKind": { "$ref": "#/$defs/dismissalKind" },
         "track": { "$ref": "#/$defs/nullableString" },
         "stages": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
       }
@@ -350,6 +363,7 @@
                   "status": { "enum": ["new", "still there"] },
                   "decision": { "enum": ["filed", "dismissed", null] },
                   "reason": { "$ref": "#/$defs/nullableString" },
+                  "dismissalKind": { "$ref": "#/$defs/dismissalKind" },
                   "models": { "type": "array", "items": { "type": "string" } },
                   "stages": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
                 }

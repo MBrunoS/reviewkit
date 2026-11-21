@@ -10,7 +10,7 @@ Every `.md` under `docs/` (other than this index) is listed here exactly once. N
 - [Compare review runs](review-comparison.md) — Usage, timing, finding differences and cost estimates
 - [Export review stats](stats-export.md) — `reviewkit status --verbose`: the summary, and the versioned JSON and CSV export contract
 - [The analytics page](analytics-page.md) — `reviewkit status --open`: one self-contained HTML page of trends across reviews, and what each view counts
-- [Finding lifecycle](finding-lifecycle.md) — What happened to each finding across runs, and filed, dismissed and resolved counts per rule and model
+- [Finding lifecycle](finding-lifecycle.md) — What happened to each finding across runs, and filed, dismissed (by kind) and resolved counts per rule and model
 - `budgets.md` — Investigation limits, the soft token budget, and how stages reuse evidence without unblinding the planner
 - `revert-check.md` — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports
 - [The PR template](pr-template.md) — The optional template ReviewKit ships, what each section gives the review, and how to add it to a repository
