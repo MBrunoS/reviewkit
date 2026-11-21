@@ -31,7 +31,14 @@ describe('validateShape', () => {
   })
 
   it('rejects an unknown path kind', () => {
-    expect(validateShape({ paths: { tests: [] } })).toEqual(['paths.tests: unknown kind (test, generated, docs, config)'])
+    expect(validateShape({ paths: { tests: [] } })).toEqual(['paths.tests: unknown kind (test, generated, docs, config, units)'])
+  })
+
+  it('validates unit patterns as regular expressions', () => {
+    expect(validateShape({ paths: { units: ['^apps/web/'] } })).toEqual([])
+    expect(validateShape({ paths: { units: ['['] } })).toEqual([
+      expect.stringMatching(/^paths\.units\[0\] is not a valid regex/),
+    ])
   })
 
   it('validates mutation runner overrides with the revert runner schema', () => {

@@ -61,11 +61,15 @@ export const riskPatterns = (notes: string): RegExp[] => riskPathRules(notes).pa
  * A mechanical rename counts as one location, and its reason names it (#76):
  * `places` and `paths` then come from mechanicalChanges.
  */
-export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: ReviewLevel, renames: RenameGroup[] = []) {
+export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: ReviewLevel, renames: RenameGroup[] = [], units: string[] = []) {
   const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)))
-  const level: ReviewLevel = risk || places >= 16 ? 'deep' : places <= 3 ? 'lite' : 'standard'
-  const reason = risk ? `risk path ${risk}`
-    : renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`
+  const level: ReviewLevel = risk || places >= 16 ? 'deep' : places <= 3 && units.length <= 1 ? 'lite' : 'standard'
+  const locations = renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`
+  const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : ''
+  const unitReason = units.length > 1
+    ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(', ')}${moreUnits})`
+    : ''
+  const reason = risk ? `risk path ${risk}` : locations + unitReason
   return override
     ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false }
     : { level, reason, risk: risk !== undefined }

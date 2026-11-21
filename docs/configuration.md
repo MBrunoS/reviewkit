@@ -115,6 +115,7 @@ Every field is optional, and regexes are JSON strings: a backslash is written tw
 
 | Field | What it does |
 | --- | --- |
+| `paths.units` | Regexes for workspace units. Each regex groups matching paths into a unit for automatic depth routing. |
 | `paths.test`, `paths.generated`, `paths.docs`, `paths.config` | Extra path regexes per kind, added to the built-in ones. See "Path kinds" |
 | `exclude` | Path globs for changed files to leave out of `source.diff` and `tests.diff`, to save tokens. See "Excluding files" |
 | `signals` | Rules for `signals.md`. See "Signal rules" |
@@ -151,6 +152,8 @@ The revert check picks each changed test file's runner itself (`revert-check.md`
 `revert.vitestConfigs` was the vitest-only form. It is no longer read, and `check config` names it: write each entry as `{ "match", "runner": "vitest", "config" }`.
 
 ### Path kinds
+
+Automatic routing finds workspace units from npm or Yarn workspaces in `package.json` and from `pnpm-workspace.yaml`. It assigns paths to the deepest matching unit root, or to the repository root if none match. Set `paths.units` in `.reviewkit/config.json` to override detected assignments or add units. The first matching regex takes precedence. Run `reviewkit check-config` to inspect units and unmatched regexes.
 
 Every changed file is one of five kinds. The kind decides who sees the file and what the revert check does with it:
 

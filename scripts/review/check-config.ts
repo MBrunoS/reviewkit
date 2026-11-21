@@ -29,12 +29,14 @@ import { nonFindingEntries } from './settled'
 import { isRunnerName } from './runners'
 import { matchesPath } from './scope'
 import { noInput } from './spawn'
+import { discoverWorkspaces, workspaceFiles, workspaceUnit } from './workspaces'
 
 export interface ConfigReport {
   configFile: string | null
   errors: string[]
   warnings: string[]
   kinds: Record<PathKind, { count: number; samples: string[] }>
+  units?: string[]
 }
 
 const isStringArray = (x: unknown) => Array.isArray(x) && x.every((v) => typeof v === 'string')
@@ -58,7 +60,7 @@ export function validateShape(raw: unknown): string[] {
     if (typeof c.paths !== 'object' || c.paths === null) errors.push('paths must be an object')
     else
       for (const [k, v] of Object.entries(c.paths)) {
-        if (!['test', 'generated', 'docs', 'config'].includes(k)) errors.push(`paths.${k}: unknown kind (test, generated, docs, config)`)
+        if (!['test', 'generated', 'docs', 'config', 'units'].includes(k)) errors.push(`paths.${k}: unknown kind (test, generated, docs, config, units)`)
         else if (!isStringArray(v)) errors.push(`paths.${k} must be an array of regex strings`)
         else (v as string[]).forEach((r, i) => regex(`paths.${k}[${i}]`, r))
       }
@@ -180,6 +182,7 @@ export function main({ positionals, values }: Args): void {
   const report: ConfigReport = { configFile: existsSync(file) ? file : null, errors: [], warnings: [], kinds: {} as ConfigReport['kinds'] }
 
   let raw: Record<string, any> | null = null
+  let files: string[] = []
   if (report.configFile) {
     try {
       raw = JSON.parse(readFileSync(file, 'utf8'))
@@ -189,9 +192,13 @@ export function main({ positionals, values }: Args): void {
     }
   }
   if (!report.errors.length) {
-    const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() }).split('\n').filter(Boolean)
+    files = workspaceFiles(root)
     const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG
     Object.assign(report, inspect(files, cfg, raw))
+    const workspaces = discoverWorkspaces(root, files, cfg.paths.units)
+    report.units = [...new Set(files.map((path) => workspaceUnit(path, workspaces)))].sort()
+    for (const pattern of workspaces.unmatchedPatterns)
+      report.warnings.push(`paths.units pattern ${JSON.stringify(pattern)} matches no file in the repository`)
   }
   // The CLI reads risk path regexes and selectors from the Markdown notes.
   const notes = typeof values.notes === 'string' ? values.notes : join(root, PROJECT_NOTES_PATH)
@@ -214,6 +221,7 @@ export function main({ positionals, values }: Args): void {
     for (const e of report.errors) console.log(`error: ${e}`)
     if (report.kinds.source) {
       for (const [k, v] of Object.entries(report.kinds)) console.log(`${k.padEnd(9)} ${String(v.count).padStart(6)}  ${v.samples.join(', ')}`)
+      if (report.units?.length) console.log(`workspace units: ${report.units.join(', ')}`)
       for (const w of report.warnings) console.log(`warning: ${w}`)
       if (!report.warnings.length) console.log('no warnings')
     }

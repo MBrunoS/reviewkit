@@ -3342,6 +3342,42 @@ describe('commit and range targets, through the bundle (#57)', () => {
     expect(risky.stdout).toContain('Review level: deep (risk path src/auth/session.ts)')
   })
 
+  it('routes small changes across workspace units to Standard and keeps explicit Lite (#98)', () => {
+    writeFileSync(join(repo, 'pnpm-workspace.yaml'), "packages:\n  - 'packages/*'\n")
+    for (const unit of ['a', 'b']) {
+      const folder = join(repo, 'packages', unit)
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: unit }))
+      writeFileSync(join(folder, 'value.ts'), 'const value = 1\n')
+      writeFileSync(join(folder, 'value.test.ts'), 'const expected = 1\n')
+    }
+    git('add', '.')
+    const base = commit('Create workspace')
+    for (const unit of ['a', 'b']) writeFileSync(join(repo, 'packages', unit, 'value.ts'), 'const value = 2\n')
+    git('add', '.')
+    const head = commit('Edit both packages')
+    github()
+
+    const started = run('run', 'start', '--commit', head)
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stdout).toContain('Review level: standard (2 separate diff locations across 2 workspace units ("packages/a", "packages/b"))')
+    const ws = at(`commit-${head.slice(0, 12)}-1`)
+    expect(readFileSync(join(ws, 'files.md'), 'utf8')).toContain('## Workspace units touched')
+
+    git('checkout', '--detach', base)
+    const forced = run('run', 'start', '--range', `${base}..${head}`, '--lite')
+    expect(forced.status, forced.stderr).toBe(0)
+    expect(forced.stdout).toContain('Review level: lite (--lite override (automatic: standard,')
+
+    writeFileSync(join(repo, 'packages/a/value.ts'), 'const value = 3\n')
+    writeFileSync(join(repo, 'packages/b/value.test.ts'), 'const expected = 2\n')
+    git('add', 'packages/a/value.ts', 'packages/b/value.test.ts')
+    commit('Edit one package and another package’s test')
+    const single = run('run', 'start', '--commit', 'HEAD')
+    expect(single.status, single.stderr).toBe(0)
+    expect(single.stdout).toContain('Review level: lite (2 separate diff locations)')
+  })
+
   it('reviews one commit at Lite against its parent, with intent from its message, and cleans it up by key', () => {
     const parent = taskCommit(10)
     const head = taskCommit(12)
