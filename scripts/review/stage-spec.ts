@@ -15,6 +15,7 @@ import { loadConfig } from './config'
 import { testPatterns } from './paths'
 import { getRun, Refused, stagesOf, type Db, type Run } from './state'
 import { COMMENTS_FILE, NON_FINDINGS_FILE, SETTLED_RULE } from './settled'
+import { MECHANICAL_FILE } from './mechanical'
 
 const SKILLS: Record<Stage, string> = {
   plan: 'review-plan', explain: 'review-explain', audit: 'review-audit', execute: 'review-execute',
@@ -22,11 +23,11 @@ const SKILLS: Record<Stage, string> = {
 }
 const INPUTS: Record<Stage, string[]> = {
   plan: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', 'callers.md', 'project.md', 'org-misses.md'],
-  explain: ['meta.json', 'intent.md', 'source.diff', 'signals.md', 'callers.md', 'project.md', 'org-misses.md'],
-  audit: ['meta.json', 'intent.md', 'plan.md', 'tests.diff', 'source.diff', 'signals.md', 'project.md'],
+  explain: ['meta.json', 'intent.md', 'source.diff', 'signals.md', MECHANICAL_FILE, 'callers.md', 'project.md', 'org-misses.md'],
+  audit: ['meta.json', 'intent.md', 'plan.md', 'tests.diff', 'source.diff', 'signals.md', MECHANICAL_FILE, 'project.md'],
   execute: ['meta.json', 'plan.md', 'audit.md', 'project.md'],
   nearby: ['meta.json', 'plan.md', 'explain.md', 'execute.md'],
-  report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md', COMMENTS_FILE, NON_FINDINGS_FILE],
+  report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md', MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
   handoff: ['meta.json', 'intent.md', 'report.md', 'audit.md', 'execute.md', 'project.md'],
   finish: ['meta.json', 'report.md', 'review.json', 'report-prose.json', 'checklist.md'],
 }
@@ -36,7 +37,7 @@ const INPUTS: Record<Stage, string[]> = {
  * It writes the report, so it reads what's already settled too, last (#74, #71).
  */
 const LITE_SKILL = 'review-lite'
-const LITE_INPUTS = ['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', 'project.md', 'org-misses.md', COMMENTS_FILE, NON_FINDINGS_FILE]
+const LITE_INPUTS = ['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', MECHANICAL_FILE, 'project.md', 'org-misses.md', COMMENTS_FILE, NON_FINDINGS_FILE]
 const isLitePass = (run: Run, stage: Stage) => run.level === 'lite' && stage === 'report'
 
 /** Stages that work before reading earlier conclusions: they never see the baseline's findings. */

@@ -19,6 +19,20 @@ describe('review depth', () => {
     }
   })
 
+  it('names collapsed renames in the reason, and keeps the old reason without one (#76)', () => {
+    const group = (from: string, to: string, hunks: number, boundary = false) => ({
+      substitutions: [{ from, to, count: hunks }], hunks, files: ['src/a.ts'],
+      ...(boundary ? { boundary: { name: from, reason: 'is on an exported or public line' } } : {}),
+    })
+    const two = { substitutions: [{ from: 'fooBar', to: 'fooBaz', count: 9 }, { from: 'FooBar', to: 'FooBaz', count: 3 }, { from: 'FOO_BAR', to: 'FOO_BAZ', count: 1 }], hunks: 9, files: ['src/a.ts'] }
+    expect(chooseDepth(2, [], [], undefined, [two]).reason).toBe('mechanical rename `fooBar → fooBaz`, `FooBar → FooBaz` and 1 more in 9 places; 1 other location')
+    expect(chooseDepth(6, [], [], undefined, [group('a1', 'b1', 4), group('c1', 'd1', 3), group('e1', 'f1', 2), group('g1', 'h1', 2)]).reason)
+      .toBe('mechanical renames `a1 → b1` in 4 places, `c1 → d1` in 3 places and 2 more; 2 other locations')
+    // A rename that crosses a boundary didn't collapse: routing says what it always said.
+    expect(chooseDepth(18, [], [], undefined, [group('fooBar', 'fooBaz', 18, true)])).toEqual({ level: 'deep', reason: '18 separate diff locations', risk: false })
+    expect(chooseDepth(2, ['src/auth/a.ts'], [], undefined, [group('fooBar', 'fooBaz', 9)]).reason).toBe('risk path src/auth/a.ts')
+  })
+
   it('takes one level flag, and maps the deprecated --quick to Lite with a warning', () => {
     const warnings: string[] = []
     const warn = (message: string) => warnings.push(message)

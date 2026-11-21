@@ -36,6 +36,8 @@ The spec's `explainScope` sets how much to explain. Without a spec, use `full`.
 - `full` (Deep and Ultra): every section below.
 - `targeted` (Standard): no Change map. Analyze only removed behaviour, the claims the intent makes, and what signals flags (env vars, removed exports and routes, removed behaviour, project rule hits). Replace the Change map with `## Not explained by the intent`: paraphrase effects the intent doesn't account for, or `none`. Don't walk hunks signals doesn't flag, and don't reason open-endedly past that scope. If you see a risk outside it, or a lead past your limits, put one line under `## Needs Deep` naming it instead of investigating; the report suggests `--deep` for it. Leave the section out when there is none.
 
+When `mechanical.md` exists, run start found renames and proved each one: every hunk it lists is exactly its base lines with the names replaced. Describe each rename once, not hunk by hunk. Explain the hunks it lists as not part of a rename in full, whatever the scope: a real change can hide among renamed lines. An old name left at the head may be a missed rename: check each one. A rename that crosses a boundary can break a caller, stored data or another service the diff doesn't show: look for one, and write what you find as a finding.
+
 Add to `explain.md`:
 
 - `## Change map` (full only): logical changes, each with a verified GitHub path:line link and its AC, decision, issue, mechanical support, or no explanation. Account for explicit expected paths and scope drift; the renderer owns the path-list mismatch finding.

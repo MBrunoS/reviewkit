@@ -154,12 +154,13 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 
 | File | Written by | Read by |
 | --- | --- | --- |
-| `meta.json` | run start | everything: the run id, base and head commits, the run it builds on, intent boundary, trivial flag, mobile platforms, excluded patterns and files |
+| `meta.json` | run start | everything: the run id, base and head commits, the run it builds on, intent boundary, trivial flag, mobile platforms, excluded patterns and files, and the renames routing counted once (`mechanical.ts`), which the report renders |
 | `intent.md` | run start | plan, explain: nonce-bound PR title and description (bot summaries and template comments stripped) and linked or referenced issue text |
 | `files.md` | run start | plan, explain: changed files by kind, with line counts, and the excluded files |
 | `source.diff` | run start | plan, explain: everything except tests, generated and excluded files |
 | `tests.diff` | run start | audit only |
 | `signals.md`, `callers.md` | run start | plan, explain |
+| `mechanical.md` | run start, only when the diff has a rename | explain, audit, report, Lite |
 | `comments.md` | run start, PR targets only | report and the verifier only: the PR's review threads and top-level comments without bots, nonce-bound, capped by `commentsChars` |
 | `non-findings.md` | run start, from `.reviewkit/org/non-findings.md` | report and the verifier only |
 | `plan.md` | plan | audit, nearby, report; the next incremental run |

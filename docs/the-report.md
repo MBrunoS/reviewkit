@@ -56,6 +56,7 @@ The full definitions, examples and caps: `skills/review-pr/categories.md`.
 | How it's built | yes | The change map: each logical change, linked to the code at the reviewed commit, and what explains it (an acceptance criterion, a decision) |
 | Focus | yes | Where the real risk is, in one or two sentences |
 | Blockers, Should fix, Test improvements, Follow-ups | when any | The findings |
+| Mechanical changes | when the diff has a rename | Written by the renderer from `mechanical.md`: each rename with its count of places and files, renames that cross a boundary and why, the hunks that are not part of a rename, and old names still at the head with their locations. Lists are cut at 10 locations. Routing counted each rename as one change ([How it works](how-it-works.md#review-depth-and-budget)) |
 | Verified | when any | What the PR's tests, the revert check or a probe proved |
 | Checked by hand | after a hand-off | Your results, in words |
 | Check manually, On device | when any | What only a person can observe and nobody checked yet |

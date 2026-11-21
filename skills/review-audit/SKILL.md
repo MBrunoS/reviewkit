@@ -38,6 +38,8 @@ Flag only real test weaknesses with source links:
 - skip/todo/only or environment gating: check CI before saying it never runs.
 - Fixed sleeps used for synchronization.
 
+When `mechanical.md` exists, its renames are proven mechanical: don't ask for a test per renamed hunk. Audit the hunks it lists as not part of a rename like any other change. A rename that crosses a boundary needs a test or check at that boundary (a caller outside the diff, a stored field, an env var); without one, it is a Should fix.
+
 Interpret revert verdicts:
 
 - detects-change: expectation failed after revert; verified.

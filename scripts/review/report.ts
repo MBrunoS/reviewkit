@@ -14,6 +14,7 @@ import { effectiveStages, loadSettings, verificationModels, type Host } from './
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { isStoredLevel } from './depth'
+import type { MechanicalSummary, RenameGroup } from './mechanical'
 import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type ReviewRecord, type RunExclusions } from './state'
 import { COMMENTS_FILE, NON_FINDINGS_FILE, settledProblems, type SettledNote, type SettledRef, type SettledSources } from './settled'
 import { inVerificationScope, isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
@@ -121,7 +122,7 @@ const HEADLESS_NOTE = 'Headless Phase A · Advisory AI review'
 export const LITE_NOTE = 'Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.'
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
   .replace(/[\\[`*_\]]/g, '\\$&')
-const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does)\s*$|\*\*\d+ blockers? ·)/im
+const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Mechanical changes)\s*$|\*\*\d+ blockers? ·)/im
 
 function readProse(ws: string): Prose {
   const prose = JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')) as Prose
@@ -232,7 +233,7 @@ export function exclusionNote(exclude: RunExclusions | undefined): string | unde
   return `${count} ${count === 1 ? 'file' : 'files'} excluded from the diffs (${plain(exclude.patterns.join(', '))}).`
 }
 
-function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead }: RenderableReview): string {
+function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical }: RenderableReview): string {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
       (exclusions ? ` ${exclusions}` : '') +
@@ -286,8 +287,45 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
     if (entries.length) sections.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
   }
   overflow.push(...(prose.settled ?? []).map(settledNote))
-  sections.push(prose.notes, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage)
+  sections.push(mechanical, prose.notes, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage)
   return sections.filter(Boolean).join('\n\n') + '\n'
+}
+
+const LOCATIONS_SHOWN = 10
+const locations = (at: { path: string; line: number }[]) =>
+  at.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(', ') +
+  (at.length > LOCATIONS_SHOWN ? ` and ${at.length - LOCATIONS_SHOWN} more` : '')
+const renameName = ({ substitutions }: RenameGroup) =>
+  substitutions.slice(0, 3).map(({ from, to, count }) => `${codeSpan(`${from} → ${to}`)}${substitutions.length > 1 ? ` (${count})` : ''}`).join(', ') +
+  (substitutions.length > 3 ? ` and ${substitutions.length - 3} more` : '')
+
+/**
+ * "## Mechanical changes" (#76): the renames routing counted once, those that
+ * cross a boundary, the hunks outside them and old names left at the head.
+ * Undefined when run start found no rename.
+ */
+export function mechanicalSection(summary: MechanicalSummary | undefined): string | undefined {
+  if (!summary?.groups.length) return undefined
+  const lines = summary.groups.map((group) => group.boundary
+    ? `- Rename ${renameName(group)} in ${group.hunks} places, reviewed as separate changes because it crosses a boundary: ${codeSpan(group.boundary.name)} ${group.boundary.reason}${group.boundary.at ? ` (${codeSpan(`${group.boundary.at.path}:${group.boundary.at.line}`)})` : ''}.`
+    : `- Rename ${renameName(group)} in ${group.hunks} places across ${group.files.length} ${group.files.length === 1 ? 'file' : 'files'}.`)
+  lines.push(summary.residual.length
+    ? `- Not part of the rename: ${locations(summary.residual)}.`
+    : '- Not part of the rename: nothing.')
+  for (const { name, total, at, failed } of summary.leftovers) {
+    lines.push(failed ? `- Old name ${codeSpan(name)}: the search at the head failed.`
+      : total ? `- Old name ${codeSpan(name)} still at the head ${total} ${total === 1 ? 'time' : 'times'}: ${locations(at)}.`
+      : `- Old name ${codeSpan(name)}: none left at the head.`)
+  }
+  return `## Mechanical changes\n${lines.join('\n')}`
+}
+
+function readMeta(ws: string): { mechanical?: MechanicalSummary } | undefined {
+  try {
+    return JSON.parse(readFileSync(join(ws, 'meta.json'), 'utf8'))
+  } catch {
+    return undefined
+  }
 }
 
 /** A finding raised again over a settled point says which (#74, #71). */
@@ -518,7 +556,8 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       ].join(', ')}` : '',
     ]
     const exclusions = exclusionNote(run.config?.exclude)
-    const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, ...(exclusions ? { exclusions } : {}), ...local }
+    const mechanical = mechanicalSection(readMeta(ws)?.mechanical)
+    const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, ...(exclusions ? { exclusions } : {}), ...(mechanical ? { mechanical } : {}), ...local }
     validateRenderInputs(record)
     const report = render(record)
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {

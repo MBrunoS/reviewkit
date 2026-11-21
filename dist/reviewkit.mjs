@@ -473,9 +473,9 @@ function loggedText(text2) {
 }
 function hasParaphrase(text2) {
   const lines = loggedText(text2).replace(/\\r?\\n/g, "\n").split(/\r?\n/).map((line) => line.replace(/^\+/, "").trim());
-  const at = lines.findIndex((line) => /^## What the diff does\s*$/.test(line));
-  if (at < 0) return false;
-  for (const line of lines.slice(at + 1)) {
+  const at2 = lines.findIndex((line) => /^## What the diff does\s*$/.test(line));
+  if (at2 < 0) return false;
+  for (const line of lines.slice(at2 + 1)) {
     if (/^#{1,6}\s/.test(line) || /^\*\*\* /.test(line)) break;
     if (/[A-Za-z0-9]/.test(line) && !/^_?(?:none|tbd|todo|\.\.\.|…)\.?_?$/i.test(line) && !/^_Written after the intent was read\._$/.test(line)) return true;
   }
@@ -595,11 +595,23 @@ function riskPathRules(notes) {
   });
   return { patterns, errors };
 }
-function chooseDepth(places, paths, patterns, override) {
+function chooseDepth(places, paths, patterns, override, renames = []) {
   const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
   const level = risk || places >= 16 ? "deep" : places <= 3 ? "lite" : "standard";
-  const reason = risk ? `risk path ${risk}` : `${places} separate diff locations`;
+  const reason = risk ? `risk path ${risk}` : renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`;
   return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
+}
+function renameLabel(group) {
+  const shown = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} \u2192 ${to}\``).join(", ");
+  const more = group.substitutions.length - 2;
+  return more > 0 ? `${shown} and ${more} more` : shown;
+}
+function renameReason(places, renames) {
+  const collapsed = renames.filter((group) => !group.boundary);
+  const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
+  const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : "";
+  const other = places - collapsed.length;
+  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}; ${other ? `${other} other location${other === 1 ? "" : "s"}` : "no other locations"}`;
 }
 function explanationLayout(level, { subagents, host, headless }) {
   if (level === "lite" || level === "quick") return { inline: true, reason: `${levelName(level)} is one pass` };
@@ -10117,10 +10129,10 @@ function completeReview(db, { repo, pr, head }) {
   ).run(repo, pr, head);
 }
 function renewHeadlessLease(db, run2, session) {
-  const at = Date.now();
+  const at2 = Date.now();
   return db.prepare(
     "UPDATE runs SET headless_lease_until = ? WHERE key = ? AND state = 'active' AND headless_lease_until > ? AND coordinator_session IS ?"
-  ).run(at + HEADLESS_LEASE_MS, run2, at, session ?? null).changes === 1;
+  ).run(at2 + HEADLESS_LEASE_MS, run2, at2, session ?? null).changes === 1;
 }
 function publishHeadlessReview(db, key, validate2, session) {
   return transaction(db, () => {
@@ -10305,19 +10317,19 @@ function startRun(db, start, opts = {}) {
 }
 function abandonRun(db, run2, disposition, detail) {
   transaction(db, () => {
-    const at = now();
+    const at2 = now();
     const updated = db.prepare(`UPDATE runs SET state = 'abandoned', finished_at = ?, disposition = ?, disposition_at = ?,
-      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL, setup_scope = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`).run(at, disposition, at, detail ?? null, run2);
-    if (updated.changes) interruptStages(db, run2, `Run ${disposition}`, at);
+      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL, setup_scope = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`).run(at2, disposition, at2, detail ?? null, run2);
+    if (updated.changes) interruptStages(db, run2, `Run ${disposition}`, at2);
   });
 }
-function interruptStages(db, key, detail, at) {
-  db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at, key);
+function interruptStages(db, key, detail, at2) {
+  db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at2, key);
 }
 function interruptRun(db, key, disposition, detail) {
-  const at = now();
-  interruptStages(db, key, detail, at);
-  db.prepare("UPDATE runs SET state = 'interrupted', disposition = ?, disposition_at = ?, disposition_detail = ? WHERE key = ?").run(disposition, at, detail, key);
+  const at2 = now();
+  interruptStages(db, key, detail, at2);
+  db.prepare("UPDATE runs SET state = 'interrupted', disposition = ?, disposition_at = ?, disposition_detail = ? WHERE key = ?").run(disposition, at2, detail, key);
 }
 function assertCoordinator(run2, session) {
   if (run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) throw new Refused("another coordinator owns this run");
@@ -10393,7 +10405,7 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
     if (action === "skip" && stages.find((s) => s.stage === stage).state === "skipped") return run2;
     if (action === "done") beforeDone?.(run2);
     const state = AFTER[action];
-    const at = now();
+    const at2 = now();
     const begin = action === "begin";
     db.prepare(
       `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -10408,8 +10420,8 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
       stage,
       state,
       reason ?? (action === "fail" ? "Stage failed" : null),
-      begin ? at : null,
-      begin ? null : at,
+      begin ? at2 : null,
+      begin ? null : at2,
       action === "done" ? model ?? null : null,
       begin ? attempt ?? randomUUID2() : null,
       begin ? claimedBy ?? null : null,
@@ -10420,7 +10432,7 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
       begin ? 1 : 0
     );
     if (action === "done" && stage === "finish") {
-      db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key);
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at2, key);
     }
     if (action === "done" && stage === "report" && run2.mode === "interactive") completeReview(db, run2);
     return runByKey(db, key);
@@ -10555,7 +10567,7 @@ function finishedRunsWhere(db, filter) {
   return rows.map((row) => ({ ...toRun(row), repository: row.repository }));
 }
 function retentionCandidates(db, repo, open, policy, except) {
-  const at = Date.now();
+  const at2 = Date.now();
   const rows = db.prepare(`
     SELECT r.*,
       ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
@@ -10567,7 +10579,7 @@ function retentionCandidates(db, repo, open, policy, except) {
   `).all(repo);
   return rows.filter((row) => {
     if (row.baseline || row.rank === 1 && (open.has(row.pr) || row.pr < 0) || row.pr === except && row.seq === row.newest_seq) return false;
-    return policy.perPr !== void 0 && row.rank > policy.perPr || policy.days !== void 0 && row.finished_at !== null && Date.parse(row.finished_at) < at - policy.days * 864e5;
+    return policy.perPr !== void 0 && row.rank > policy.perPr || policy.days !== void 0 && row.finished_at !== null && Date.parse(row.finished_at) < at2 - policy.days * 864e5;
   }).map(toRun);
 }
 function prCleanupInProgress(db, repo, pr) {
@@ -10919,8 +10931,8 @@ function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
   const ours = (name) => name.startsWith(REVERT_WORKTREE_PREFIX);
   let removed = 0;
   const stale = (p) => olderThan(p, minAgeMs);
-  const listed = git(["worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)).filter((p) => ours(p.slice(p.lastIndexOf("/") + 1)) && stale(p));
-  for (const p of listed) {
+  const listed2 = git(["worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)).filter((p) => ours(p.slice(p.lastIndexOf("/") + 1)) && stale(p));
+  for (const p of listed2) {
     if (existsSync10(join10(p, ".git"))) git(["worktree", "remove", "--force", p]);
     else rmSync3(p, { recursive: true, force: true });
     removed++;
@@ -10933,7 +10945,7 @@ function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
     const owner = worktreeOwner(path);
     if (owner !== void 0 && owner !== (commonDir ??= realpathSync4(git(["rev-parse", "--path-format=absolute", "--git-common-dir"])))) continue;
     rmSync3(path, { recursive: true, force: true });
-    if (!listed.some((p) => p.endsWith(name))) removed++;
+    if (!listed2.some((p) => p.endsWith(name))) removed++;
   }
   if (removed) log(`pruned ${removed} leftover review worktree(s)`);
   return removed;
@@ -11611,11 +11623,11 @@ function resultText(raw) {
 function keptOutput(text2) {
   if (text2.length <= OUTPUT_HEAD) return text2;
   const kept = [];
-  let at = 0;
+  let at2 = 0;
   for (const line of text2.split("\n")) {
     if (REPLY_LINE.test(line)) kept.push(line);
-    else if (at < OUTPUT_HEAD) kept.push(line.slice(0, OUTPUT_HEAD - at));
-    at += line.length + 1;
+    else if (at2 < OUTPUT_HEAD) kept.push(line.slice(0, OUTPUT_HEAD - at2));
+    at2 += line.length + 1;
   }
   return kept.join("\n");
 }
@@ -11859,8 +11871,8 @@ function summarize(streams, pr, startedBy, run2) {
       const owner = guardianOwner(g, e.ts, review.slices);
       if (!owner) continue;
       const timeline = timelines.get(owner) ?? [];
-      const at = lastOf(timeline, ([ts]) => ts <= e.ts) ?? timeline[0];
-      count("codex", at?.[1] ?? "other", e, "guardian");
+      const at2 = lastOf(timeline, ([ts]) => ts <= e.ts) ?? timeline[0];
+      count("codex", at2?.[1] ?? "other", e, "guardian");
       served = true;
     }
     if (served) sessions.guardian = (sessions.guardian ?? 0) + 1;
@@ -11878,7 +11890,7 @@ function lastOf(list, keep) {
   return void 0;
 }
 function guardianOwner(guardian, ts, slices) {
-  const at = Date.parse(ts);
+  const at2 = Date.parse(ts);
   const parent = guardian.guardian?.parent;
   let best;
   for (const slice of slices) {
@@ -11887,7 +11899,7 @@ function guardianOwner(guardian, ts, slices) {
     if (parent ? stream.thread !== parent && stream.session !== parent : guardian.cwd && stream.cwd && guardian.cwd !== stream.cwd) continue;
     const first = events[0].ts;
     const end = Date.parse(events.at(-1).ts);
-    if (ts < first || !(at <= end + GUARDIAN_GRACE_MS)) continue;
+    if (ts < first || !(at2 <= end + GUARDIAN_GRACE_MS)) continue;
     const last = lastOf(events, (e) => e.ts <= ts)?.ts ?? first;
     if (!best || last > best.last || last === best.last && slice.main && !best.slice.main) best = { slice, last };
   }
@@ -12384,9 +12396,15 @@ function filesOf(diff) {
         oldStart: Number(hunk[1]),
         oldCount: hunk[2] === void 0 ? 1 : Number(hunk[2]),
         newStart: Number(hunk[3]),
-        newCount: hunk[4] === void 0 ? 1 : Number(hunk[4])
+        newCount: hunk[4] === void 0 ? 1 : Number(hunk[4]),
+        removed: [],
+        added: []
       });
+      continue;
     }
+    const last = file.hunks.at(-1);
+    if (last && line.startsWith("-")) last.removed.push(line.slice(1));
+    else if (last && line.startsWith("+")) last.added.push(line.slice(1));
   }
   return files;
 }
@@ -12567,9 +12585,9 @@ function parseEvidence(input) {
         throw new Error("line range must be positive integers with startLine <= endLine");
       }
       if (endLine - startLine + 1 > MAX_LINES) throw new Error(`record at most ${MAX_LINES} lines per item; cite the relevant range`);
-      const at = rest.at ?? "head";
-      if (at !== "head" && at !== "base" && at !== "mergeBase") throw new Error("at must be head, base or mergeBase");
-      return { kind, stage, path: filePath(rest.path), startLine, endLine, at, ...supports };
+      const at2 = rest.at ?? "head";
+      if (at2 !== "head" && at2 !== "base" && at2 !== "mergeBase") throw new Error("at must be head, base or mergeBase");
+      return { kind, stage, path: filePath(rest.path), startLine, endLine, at: at2, ...supports };
     }
     case "command": {
       allow(["command", "exitCode", "output", "environment", "cwd", "inputs", "supports"]);
@@ -12659,8 +12677,8 @@ function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
       if (lines.at(-1) === "") lines.pop();
       if (input.endLine > lines.length) throw new Refused(`${input.path} has ${lines.length} lines at the run's ${input.at}`);
       const excerpt2 = lines.slice(input.startLine - 1, input.endLine).join("\n");
-      const { kind, path, startLine, endLine, at, supports } = input;
-      return { test, record: { kind, path, startLine, endLine, at, rev, blob, excerpt: excerpt2, ...supports ? { supports } : {} } };
+      const { kind, path, startLine, endLine, at: at2, supports } = input;
+      return { test, record: { kind, path, startLine, endLine, at: at2, rev, blob, excerpt: excerpt2, ...supports ? { supports } : {} } };
     }
     case "command": {
       if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not run commands for evidence`);
@@ -12872,7 +12890,7 @@ var init_evidence = __esm({
     MAX_OUTPUT = 4e3;
     MAX_TEXT = 1e3;
     isObject2 = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
-    revisionOf = (run2, at) => at === "head" ? run2.head : at === "base" ? run2.base : run2.mergeBase;
+    revisionOf = (run2, at2) => at2 === "head" ? run2.head : at2 === "base" ? run2.base : run2.mergeBase;
     sequence = (evidenceId) => Number(evidenceId.slice(1));
     USAGE = "evidence add <run> --json (one object or an array) | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]";
   }
@@ -13063,6 +13081,7 @@ __export(report_exports, {
   isNoneNote: () => isNoneNote,
   localHeadNote: () => localHeadNote,
   main: () => main10,
+  mechanicalSection: () => mechanicalSection,
   needsDeep: () => needsDeep,
   renderRecord: () => renderRecord,
   renderReport: () => renderReport,
@@ -13178,7 +13197,7 @@ function exclusionNote(exclude) {
   const count = exclude.files.length;
   return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain(exclude.patterns.join(", "))}).`;
 }
-function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead }) {
+function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical }) {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
   }
@@ -13233,9 +13252,26 @@ ${prose.summary?.trim() ?? ""}`
 ${entries.join("\n")}`);
   }
   overflow.push(...(prose.settled ?? []).map(settledNote));
-  sections.push(prose.notes, overflow.length ? `## Also noted
+  sections.push(mechanical, prose.notes, overflow.length ? `## Also noted
 ${overflow.join("\n")}` : void 0, prose.usage);
   return sections.filter(Boolean).join("\n\n") + "\n";
+}
+function mechanicalSection(summary) {
+  if (!summary?.groups.length) return void 0;
+  const lines = summary.groups.map((group) => group.boundary ? `- Rename ${renameName(group)} in ${group.hunks} places, reviewed as separate changes because it crosses a boundary: ${codeSpan(group.boundary.name)} ${group.boundary.reason}${group.boundary.at ? ` (${codeSpan(`${group.boundary.at.path}:${group.boundary.at.line}`)})` : ""}.` : `- Rename ${renameName(group)} in ${group.hunks} places across ${group.files.length} ${group.files.length === 1 ? "file" : "files"}.`);
+  lines.push(summary.residual.length ? `- Not part of the rename: ${locations(summary.residual)}.` : "- Not part of the rename: nothing.");
+  for (const { name, total, at: at2, failed } of summary.leftovers) {
+    lines.push(failed ? `- Old name ${codeSpan(name)}: the search at the head failed.` : total ? `- Old name ${codeSpan(name)} still at the head ${total} ${total === 1 ? "time" : "times"}: ${locations(at2)}.` : `- Old name ${codeSpan(name)}: none left at the head.`);
+  }
+  return `## Mechanical changes
+${lines.join("\n")}`;
+}
+function readMeta(ws) {
+  try {
+    return JSON.parse(readFileSync16(join13(ws, "meta.json"), "utf8"));
+  } catch {
+    return void 0;
+  }
 }
 function overridesNote({ thread, nonFinding }) {
   return thread ? `Raised again over an earlier [review thread](${thread})` : `Overrides non-finding: ${plain(nonFinding ?? "")}`;
@@ -13444,7 +13480,8 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       ].join(", ")}` : ""
     ];
     const exclusions = exclusionNote(run2.config?.exclude);
-    const record = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, ...exclusions ? { exclusions } : {}, ...local };
+    const mechanical = mechanicalSection(readMeta(ws)?.mechanical);
+    const record = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
     validateRenderInputs(record);
     const report = render(record);
     const issues = prose.trivial ? [] : markdownProblems(ws, report, {
@@ -13460,7 +13497,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
   });
 }
-var PROSE_FIELDS, FINDING_PROSE_FIELDS, STANDARD_NOTE, readIfThere, NEEDS_DEEP_BY, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain, generatedHeading, excerpt;
+var PROSE_FIELDS, FINDING_PROSE_FIELDS, STANDARD_NOTE, readIfThere, NEEDS_DEEP_BY, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain, generatedHeading, excerpt, LOCATIONS_SHOWN, locations, renameName;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -13493,8 +13530,11 @@ var init_report = __esm({
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     LITE_NOTE = "Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.";
     plain = (text2) => text2.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
-    generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does)\s*$|\*\*\d+ blockers? ·)/im;
+    generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Mechanical changes)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
+    LOCATIONS_SHOWN = 10;
+    locations = (at2) => at2.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at2.length > LOCATIONS_SHOWN ? ` and ${at2.length - LOCATIONS_SHOWN} more` : "");
+    renameName = ({ substitutions }) => substitutions.slice(0, 3).map(({ from, to, count }) => `${codeSpan(`${from} \u2192 ${to}`)}${substitutions.length > 1 ? ` (${count})` : ""}`).join(", ") + (substitutions.length > 3 ? ` and ${substitutions.length - 3} more` : "");
   }
 });
 
@@ -13583,6 +13623,233 @@ var init_review_rules = __esm({
       ["Review rules", "project"],
       ["Rules by change type", "change"]
     ];
+  }
+});
+
+// scripts/review/mechanical.ts
+function lineSubstitutions(before, after) {
+  const a = before.match(TOKEN) ?? [];
+  const b = after.match(TOKEN) ?? [];
+  if (a.length !== b.length) return null;
+  const out = [];
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    if (!IDENT.test(a[i]) || !IDENT.test(b[i])) return null;
+    out.push([a[i], b[i]]);
+  }
+  return out;
+}
+function explained(hunk, map) {
+  if (!hunk.removed.length || hunk.removed.length !== hunk.added.length) return null;
+  const used = /* @__PURE__ */ new Set();
+  for (let i = 0; i < hunk.removed.length; i++) {
+    if (squash(applyMap(hunk.removed[i], map)) !== squash(hunk.added[i])) return null;
+    for (const name of identifiersOf(hunk.removed[i])) if (map.has(name)) used.add(name);
+  }
+  return used.size ? used : null;
+}
+function stringContents(line) {
+  const out = [];
+  let quote3 = "";
+  let current = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (!quote3) {
+      if (c === "/" && line[i + 1] === "/") break;
+      if (c === '"' || c === "'" || c === "`") {
+        quote3 = c;
+        current = "";
+      }
+    } else if (c === "\\") {
+      current += line.slice(i, i + 2);
+      i++;
+    } else if (c === quote3) {
+      out.push(current);
+      quote3 = "";
+    } else current += c;
+  }
+  if (quote3) out.push(current);
+  return out;
+}
+function boundaryOf(name, lines) {
+  if (name.length >= 4 && ENV_NAME.test(name)) return { name, reason: "looks like an env var name" };
+  for (const { path, line, text: text2 } of lines) {
+    if (!hasWord(text2, name)) continue;
+    const at2 = { path, line };
+    if (DATA_FILE.test(path)) return { name, reason: "is in a data or config file", at: at2 };
+    if (PROSE_FILE.test(path)) continue;
+    if (EXPORT_LINE.test(text2)) return { name, reason: "is on an exported or public line", at: at2 };
+    if (stringContents(text2).some((s) => hasWord(s, name))) return { name, reason: "is in a string or quoted key", at: at2 };
+    if (new RegExp(`\\benv\\.${word(name)}(?![\\w$])`).test(text2)) return { name, reason: "is read from the environment", at: at2 };
+  }
+  return void 0;
+}
+function declares(line, name) {
+  const n = `${word(name)}(?![\\w$])`;
+  return new RegExp(`(?<![\\w$])(?:${DECLARING})\\s+\\*?\\s*${n}`).test(line) || new RegExp(`(?<![\\w$])func\\s*\\([^)]*\\)\\s*${n}`).test(line) || new RegExp(`^\\s*${MODIFIERS}${n}\\s*(?:<[^>]*>)?\\s*\\(.*\\)[^(){]*\\{`).test(line) || new RegExp(`(?:(?<![\\w$.])|(?<![\\w$])(?:this|self)\\.)${n}\\s*(?::(?!:)|=(?![=>]))`).test(line);
+}
+function declared(name, lines) {
+  const code = lines.filter(({ path, text: text2 }) => !PROSE_FILE.test(path) && hasWord(text2, name));
+  return !code.length || code.some(({ text: text2 }) => declares(text2, name));
+}
+function mechanicalChanges(diff, paths, isNew = () => true) {
+  const entries = filesOf(diff).map((file) => ({
+    paths: [...new Set([file.from, file.to].filter((p) => p !== null))],
+    head: file.to ?? file.from ?? "",
+    hunks: file.hunks
+  }));
+  const hunks = entries.flatMap((entry) => entry.hunks.map((hunk) => ({ entry, hunk })));
+  const targets = /* @__PURE__ */ new Map();
+  const sources = /* @__PURE__ */ new Map();
+  for (const { hunk } of hunks) {
+    if (hunk.removed.length !== hunk.added.length) continue;
+    hunk.removed.forEach((line, i) => {
+      for (const [from, to] of lineSubstitutions(line, hunk.added[i]) ?? []) {
+        targets.set(from, (targets.get(from) ?? /* @__PURE__ */ new Set()).add(to));
+        sources.set(to, (sources.get(to) ?? /* @__PURE__ */ new Set()).add(from));
+      }
+    });
+  }
+  const map = /* @__PURE__ */ new Map();
+  for (const [from, tos] of targets) {
+    const [to] = tos;
+    if (tos.size === 1 && sources.get(to).size === 1 && renamable(from) && renamable(to)) map.set(from, to);
+  }
+  const checked = /* @__PURE__ */ new Map();
+  const fresh = (name) => {
+    if (!checked.has(name)) checked.set(name, isNew(name));
+    return checked.get(name);
+  };
+  let components;
+  for (; ; ) {
+    const parent = /* @__PURE__ */ new Map();
+    const find = (x) => {
+      while (parent.get(x) !== x) x = parent.get(x);
+      return x;
+    };
+    const mechanical = [];
+    for (const item of hunks) {
+      const used = explained(item.hunk, map);
+      if (!used) continue;
+      const names = [...used];
+      for (const name of names) if (!parent.has(name)) parent.set(name, name);
+      for (const name of names.slice(1)) parent.set(find(name), find(names[0]));
+      mechanical.push({ item, used: names });
+    }
+    const byRoot = /* @__PURE__ */ new Map();
+    for (const { item, used } of mechanical) {
+      const root = find(used[0]);
+      const group = byRoot.get(root) ?? { hunks: [], names: /* @__PURE__ */ new Set() };
+      group.hunks.push(item);
+      for (const name of used) group.names.add(name);
+      byRoot.set(root, group);
+    }
+    components = [...byRoot.values()].filter((group) => group.hunks.length >= 2);
+    const stale = components.flatMap((group) => {
+      const lines = group.hunks.flatMap(({ entry, hunk }) => hunk.removed.map((text2) => ({ path: entry.head, text: text2 })));
+      return [...group.names].filter((name) => !fresh(map.get(name)) || !declared(name, lines));
+    });
+    if (!stale.length) break;
+    for (const name of stale) map.delete(name);
+  }
+  const inGroup = new Set(components.flatMap((group) => group.hunks.map(({ hunk }) => hunk)));
+  const groups = components.map((group) => {
+    const lines = group.hunks.flatMap(({ entry, hunk }) => hunk.removed.map((text2, i) => ({ path: entry.head, line: hunk.newStart + i, text: text2 })));
+    const substitutions = [...group.names].map((from) => ({
+      from,
+      to: map.get(from),
+      count: lines.reduce((n, { text: text2 }) => n + identifiersOf(text2).filter((word2) => word2 === from).length, 0)
+    })).sort((a, b) => b.count - a.count || a.from.localeCompare(b.from));
+    const boundary = substitutions.map(({ from }) => boundaryOf(from, lines)).find(Boolean);
+    return {
+      substitutions,
+      hunks: group.hunks.length,
+      files: [...new Set(group.hunks.map(({ entry }) => entry.head))].sort(),
+      ...boundary ? { boundary } : {}
+    };
+  });
+  const collapsed = new Set(components.filter((_, i) => !groups[i].boundary).flatMap((group) => group.hunks.map(({ hunk }) => hunk)));
+  let places = groups.filter((group) => !group.boundary).length;
+  const kept = /* @__PURE__ */ new Set();
+  const quiet = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    const open = entry.hunks.filter((hunk) => !collapsed.has(hunk)).length;
+    places += entry.hunks.length ? open : 1;
+    for (const path of entry.paths) (entry.hunks.length && !open ? quiet : kept).add(path);
+  }
+  return {
+    groups: [...groups.filter((g) => !g.boundary), ...groups.filter((g) => g.boundary)],
+    residual: hunks.filter(({ hunk }) => !inGroup.has(hunk)).map(({ entry, hunk }) => ({ path: entry.head, line: Math.max(1, hunk.newStart) })),
+    places,
+    riskPaths: paths.filter((path) => kept.has(path) || !quiet.has(path))
+  };
+}
+function mechanicalMarkdown(summary, block) {
+  const collapsed = summary.groups.filter((group) => !group.boundary);
+  const crossing = summary.groups.filter((group) => group.boundary);
+  const describe3 = (group) => [
+    `### ${renameLabel(group)}`,
+    `${group.hunks} hunks in ${group.files.length} file(s). Each hunk is exactly its base lines with these names replaced.`,
+    ...group.substitutions.map(({ from, to, count }) => `- \`${from}\` \u2192 \`${to}\`: ${count} occurrence(s)`),
+    ...group.boundary ? [`
+Crosses a boundary: \`${group.boundary.name}\` ${group.boundary.reason}${group.boundary.at ? ` (${at(group.boundary.at)})` : ""}. Routing counted its hunks one by one, and risk paths apply to them.`] : [],
+    `
+Files: ${group.files.slice(0, MAX_LISTED).map((path) => `\`${path}\``).join(", ")}${group.files.length > MAX_LISTED ? `, \u2026 and ${group.files.length - MAX_LISTED} more` : ""}`
+  ].join("\n");
+  const leftovers = summary.leftovers.map(({ name, total, at: found, failed }) => failed ? `- \`${name}\`: the search failed; search the head by hand.` : !total ? `- \`${name}\`: none left.` : `- \`${name}\`: ${total} left${total > found.length ? `, the first ${found.length} shown` : ""}.
+` + block("repository_text", found.map(({ path, line, text: text2 }) => `${path}:${line}: ${text2.trim().slice(0, 160)}`).join("\n")));
+  return [
+    "# Mechanical changes",
+    "Found by run start in the routing diff. A rename here is proven: applying it to each hunk's base lines gives exactly its head lines, whitespace aside. It still needs checking for what the diff doesn't show.",
+    ...collapsed.length ? ["\n## Renames", "Routing counted each as one change.", ...collapsed.map((group) => "\n" + describe3(group))] : [],
+    ...crossing.length ? ["\n## Renames that cross a boundary", "A caller, stored data or another service may still use the old name. Check each one.", ...crossing.map((group) => "\n" + describe3(group))] : [],
+    `
+## Not part of a rename (${summary.residual.length} hunk(s))`,
+    "Review these in full: a real change can hide among the renamed lines. Head locations.",
+    summary.residual.length ? listed(summary.residual) : "_none_",
+    "\n## Old names left at the head",
+    "Whole-word matches at the head, outside generated and excluded files. Each may be a missed rename, or a different thing with the same name.",
+    leftovers.length ? leftovers.join("\n") : "_none_"
+  ].join("\n") + "\n";
+}
+var MECHANICAL_FILE, LEFTOVERS_SHOWN, KEYWORDS, IDENT, TOKEN, renamable, squash, applyMap, identifiersOf, DATA_FILE, PROSE_FILE, EXPORT_LINE, ENV_NAME, word, hasWord, DECLARING, MODIFIERS, MAX_LISTED, at, listed;
+var init_mechanical = __esm({
+  "scripts/review/mechanical.ts"() {
+    "use strict";
+    init_depth();
+    init_lite_misses();
+    MECHANICAL_FILE = "mechanical.md";
+    LEFTOVERS_SHOWN = 20;
+    KEYWORDS = new Set(`
+  true false null undefined nil None True False NaN Infinity this self super
+  return if else elif elsif unless then end begin when and or not in is new delete typeof instanceof void
+  let const var function func fn def class struct interface type enum trait impl mod use package import from export
+  extends implements public private protected internal static readonly abstract final override virtual pub mut
+  async await yield throw throws raise try catch except finally for foreach while do loop break continue
+  switch case default match goto with as lambda pass go chan map range select defer
+  int long short byte char float double decimal string str bool boolean number bigint symbol object any unknown never
+`.split(/\s+/).filter(Boolean));
+    IDENT = /^[A-Za-z_$][\w$]*$/;
+    TOKEN = /\d[\w.]*|[A-Za-z_$][\w$]*|\S/g;
+    renamable = (word2) => word2.length >= 2 && IDENT.test(word2) && !KEYWORDS.has(word2);
+    squash = (line) => line.replace(/\s+/g, "");
+    applyMap = (line, map) => line.replace(TOKEN, (token) => IDENT.test(token) ? map.get(token) ?? token : token);
+    identifiersOf = (line) => (line.match(TOKEN) ?? []).filter((token) => IDENT.test(token));
+    DATA_FILE = /\.(?:json5?|ya?ml|toml|sql|graphql|gql|proto|prisma|env|properties|ini|csv)$|(?:^|\/)\.env(?:\.[^/]*)?$/i;
+    PROSE_FILE = /\.(?:md|mdx|markdown|txt|rst|adoc)$/i;
+    EXPORT_LINE = /^\s*export\b|\bmodule\.exports\b|^\s*exports\.|\bpub(?:\([\w ]+\))?\s|\bpublic\s/;
+    ENV_NAME = /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/;
+    word = (name) => name.replace(/\$/g, "\\$");
+    hasWord = (text2, name) => new RegExp(`(?<![\\w$])${word(name)}(?![\\w$])`).test(text2);
+    DECLARING = "function\\s*\\*?|def|fn|func|class|struct|interface|type|enum|trait|const|let|var|val|module|record|typedef|namespace|object|protocol|alias|macro";
+    MODIFIERS = "(?:(?:public|private|protected|static|async|override|readonly|get|set)\\s+)*";
+    MAX_LISTED = 20;
+    at = ({ path, line }) => `\`${path}:${line}\``;
+    listed = (locations2) => {
+      const more = locations2.length - MAX_LISTED;
+      return locations2.slice(0, MAX_LISTED).map((l) => `- ${at(l)}`).join("\n") + (more > 0 ? `
+- \u2026 and ${more} more` : "");
+    };
   }
 });
 
@@ -13833,7 +14100,7 @@ function resolveLocal(request, sh, pinned) {
   return { key, base, head, commits, repositoryUrl: `https://${host}/${owner}/${name}`, ...uncommitted ? { uncommitted } : {} };
 }
 function snapshot2(parent, staged) {
-  const fixed = "ReviewKit", at = "@0 +0000";
+  const fixed = "ReviewKit", at2 = "@0 +0000";
   const run2 = (args, env = process.env) => execFileSync10("git", args, { encoding: "utf8", env, stdio: noInput() }).trim();
   let tree;
   if (staged) tree = run2(["write-tree"]);
@@ -13861,10 +14128,10 @@ function snapshot2(parent, staged) {
     ...process.env,
     GIT_AUTHOR_NAME: fixed,
     GIT_AUTHOR_EMAIL: "reviewkit@localhost",
-    GIT_AUTHOR_DATE: at,
+    GIT_AUTHOR_DATE: at2,
     GIT_COMMITTER_NAME: fixed,
     GIT_COMMITTER_EMAIL: "reviewkit@localhost",
-    GIT_COMMITTER_DATE: at
+    GIT_COMMITTER_DATE: at2
   });
 }
 function startReview(db, repo, root, subject, options) {
@@ -14034,7 +14301,16 @@ function startReview(db, repo, root, subject, options) {
   const testsDiff = diffOf(byKind("test").map((f) => f.path), "--no-renames");
   const routedPaths = numstat.filter((f) => f.kind !== "generated" && !f.excluded).map((f) => f.path);
   const routingDiff = routedPaths.length ? diff(["--find-renames", "--ignore-all-space", "--unified=0", base, head, "--", ...routedPaths]) : "";
-  const places = routingDiff.split(/^diff --git /m).slice(1).reduce((total, file) => total + Math.max(1, (file.match(/^@@ /gm) ?? []).length), 0);
+  const newName = (name) => {
+    try {
+      sh("git", ["grep", "-q", "-w", "-F", "-e", name, base, "--"]);
+      return false;
+    } catch (error) {
+      return error.status === 1;
+    }
+  };
+  const mechanical = mechanicalChanges(routingDiff, routedPaths, newName);
+  const { places } = mechanical;
   const localFile = (file) => {
     const path = join14(root, file);
     return existsSync14(path) ? readFileSync17(path, "utf8") : "";
@@ -14043,8 +14319,8 @@ function startReview(db, repo, root, subject, options) {
   const risk = riskPathRules(notes);
   for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
   const patterns = risk.patterns;
-  const depth = chooseDepth(places, routedPaths, patterns, unstated ? "lite" : options.level);
-  const automatic = chooseDepth(places, routedPaths, patterns);
+  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? "lite" : options.level, mechanical.groups);
+  const automatic = chooseDepth(places, mechanical.riskPaths, patterns, void 0, mechanical.groups);
   const routing2 = { source: unstated || options.level ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
   const shownPaths = [...visible, ...byKind("test")].map((f) => f.path);
   const coverage = depth.level === "lite" ? coverageOf(shownPaths.length ? diff(["--find-renames=100%", "--unified=0", base, head, "--", ...shownPaths]) : "") : void 0;
@@ -14386,6 +14662,29 @@ ${shown}${more}`;
         }).join("\n") : "_none_")
       ].join("\n") + "\n"
     );
+    const leftoverOf = (name) => {
+      let found;
+      try {
+        found = sh("git", ["grep", "-n", "--null", "-I", "-w", "-F", "-e", name, head, "--"]).split("\n");
+      } catch (error) {
+        if (error.status !== 1) return { name, total: 0, at: [], failed: true };
+        found = [];
+      }
+      const at2 = found.flatMap((row) => {
+        const [where, line, ...text2] = row.split("\0");
+        const path = where.slice(head.length + 1);
+        return path && classifyPath(path, cfg) !== "generated" && !isExcluded(path, excluded, cfg) ? [{ path, line: Number(line), text: text2.join("\0") }] : [];
+      });
+      return { name, total: at2.length, at: at2.slice(0, LEFTOVERS_SHOWN) };
+    };
+    const mechanicalSummary = mechanical.groups.length ? {
+      groups: mechanical.groups,
+      residual: mechanical.residual,
+      leftovers: mechanical.groups.flatMap((group) => group.substitutions.map(({ from }) => leftoverOf(from)))
+    } : void 0;
+    if (mechanicalSummary) {
+      writeFileSync4(join14(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text2) => untrustedBlock(kind, intentBoundary, text2)));
+    }
     const files = [
       "report-prose.json",
       "intent.md",
@@ -14395,6 +14694,7 @@ ${shown}${more}`;
       "callers.md",
       "signals.md",
       "project.md",
+      ...mechanicalSummary ? [MECHANICAL_FILE] : [],
       ...orgMisses.trim() ? ["org-misses.md"] : [],
       ...nonFindings.trim() ? [NON_FINDINGS_FILE] : [],
       ...view && reviewComments !== void 0 ? [COMMENTS_FILE] : []
@@ -14426,7 +14726,8 @@ ${shown}${more}`;
       intentBoundary,
       trivialTicked: trivialTicked && !trivialConflicts.length && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
-      mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== "none" && noMobileSection }
+      mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== "none" && noMobileSection },
+      ...mechanicalSummary ? { mechanical: mechanicalSummary } : {}
     };
     writeFileSync4(join14(outDir, "report-prose.json"), "{}\n");
     return { meta, files, cuts, reportCuts };
@@ -14504,6 +14805,7 @@ var init_run_start = __esm({
     init_cli();
     init_review_rules();
     init_scope();
+    init_mechanical();
     init_context_limits();
     init_settled();
     init_evidence();
@@ -14811,8 +15113,8 @@ function parseXml(xml) {
     else if (xml.startsWith("</", lt)) {
       const gt = xml.indexOf(">", lt);
       const name = xml.slice(lt + 2, gt).trim();
-      const at = stack.map((n) => n.name).lastIndexOf(name);
-      if (at > 0) stack.length = at;
+      const at2 = stack.map((n) => n.name).lastIndexOf(name);
+      if (at2 > 0) stack.length = at2;
       i = end(gt, 1);
     } else {
       const tag = /^<([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/.exec(xml.slice(lt));
@@ -14825,8 +15127,8 @@ function parseXml(xml) {
     }
   }
   return root.children.find((n) => n.name !== "#text") ?? root;
-  function end(at, len) {
-    return at < 0 ? xml.length : at + len;
+  function end(at2, len) {
+    return at2 < 0 ? xml.length : at2 + len;
   }
 }
 function locateTitle(source, candidates, occurrence = 0) {
@@ -15166,17 +15468,17 @@ function shellCommands(line) {
   let words = [];
   let reads = [];
   let writes = [];
-  let word = null;
+  let word2 = null;
   let redirect = null;
   const heredocs = [];
   const endWord = () => {
-    if (word === null) return;
-    if (redirect === "in") reads.push(word);
-    else if (redirect === "out") writes.push(word);
-    else if (redirect === "heredoc") heredocs.push({ delimiter: word, owner: out.length });
-    else if (redirect === null) words.push(word);
+    if (word2 === null) return;
+    if (redirect === "in") reads.push(word2);
+    else if (redirect === "out") writes.push(word2);
+    else if (redirect === "heredoc") heredocs.push({ delimiter: word2, owner: out.length });
+    else if (redirect === null) words.push(word2);
     redirect = null;
-    word = null;
+    word2 = null;
   };
   const endCommand = () => {
     endWord();
@@ -15189,7 +15491,7 @@ function shellCommands(line) {
     const c = line[i];
     if (c === "'") {
       const j = line.indexOf("'", i + 1);
-      word = (word ?? "") + line.slice(i + 1, j < 0 ? void 0 : j);
+      word2 = (word2 ?? "") + line.slice(i + 1, j < 0 ? void 0 : j);
       i = j < 0 ? line.length : j;
     } else if (c === '"') {
       let j = i + 1;
@@ -15200,10 +15502,10 @@ function shellCommands(line) {
           j += 2;
         } else v += line[j++];
       }
-      word = (word ?? "") + v;
+      word2 = (word2 ?? "") + v;
       i = j;
     } else if (c === "\\" && i + 1 < line.length) {
-      if (line[i + 1] !== "\n") word = (word ?? "") + line[i + 1];
+      if (line[i + 1] !== "\n") word2 = (word2 ?? "") + line[i + 1];
       i++;
     } else if (c === "\n") {
       endCommand();
@@ -15224,7 +15526,7 @@ function shellCommands(line) {
     } else if (/\s/.test(c)) endWord();
     else if (";|&()`".includes(c)) endCommand();
     else if (c === ">" || c === "<") {
-      if (word !== null && /^\d+$/.test(word)) word = null;
+      if (word2 !== null && /^\d+$/.test(word2)) word2 = null;
       else endWord();
       if (c === "<" && line[i + 1] === "<") {
         i++;
@@ -15244,7 +15546,7 @@ function shellCommands(line) {
         continue;
       }
       redirect = c === "<" ? "in" : "out";
-    } else word = (word ?? "") + c;
+    } else word2 = (word2 ?? "") + c;
   }
   endCommand();
   return out;
@@ -15307,12 +15609,12 @@ function shellPayload(line, file) {
     return "";
   }).join("\n");
 }
-function jsString(text2, at, cut = false) {
-  const quote3 = text2[at];
+function jsString(text2, at2, cut = false) {
+  const quote3 = text2[at2];
   if (!quote3 || !`'"\``.includes(quote3)) return void 0;
   const escapes = { n: "\n", t: "	", r: "\r", b: "\b", f: "\f", v: "\v", 0: "\0" };
   let out = "";
-  for (let i = at + 1; i < text2.length; i++) {
+  for (let i = at2 + 1; i < text2.length; i++) {
     const c = text2[i];
     if (c === quote3) return out;
     if (quote3 === "`" && c === "$" && text2[i + 1] === "{") return void 0;
@@ -15483,11 +15785,11 @@ function inlineReasons(trace) {
   for (const c of trace.calls) {
     if (c.worker || c.command === void 0) continue;
     for (const { words } of shellCommands(c.command)) {
-      const at = words.findIndex((w, i) => cli(words[i - 1]) && w === "submit");
-      if (at < 0) continue;
-      const [run2, stage] = words.slice(at + 1, at + 3);
+      const at2 = words.findIndex((w, i) => cli(words[i - 1]) && w === "submit");
+      if (at2 < 0) continue;
+      const [run2, stage] = words.slice(at2 + 1, at2 + 3);
       if (!/^\d+-\d+$/.test(run2 ?? "") || !stage) continue;
-      for (let i = at; i < words.length; i++) {
+      for (let i = at2; i < words.length; i++) {
         const reason = words[i] === INLINE_REASON_FLAG ? words[i + 1] : words[i].startsWith(`${INLINE_REASON_FLAG}=`) ? words[i].slice(INLINE_REASON_FLAG.length + 1) : void 0;
         if (reason?.trim()) out.set(stage, reason.trim());
       }
@@ -15643,10 +15945,10 @@ function reviewTiming(stages) {
   let union = 0;
   let concurrent = 0;
   let previous = events[0]?.at ?? 0;
-  for (const { at, delta } of events) {
-    if (active > 0) union += at - previous;
-    if (active > 1) concurrent += at - previous;
-    previous = at;
+  for (const { at: at2, delta } of events) {
+    if (active > 0) union += at2 - previous;
+    if (active > 1) concurrent += at2 - previous;
+    previous = at2;
     active += delta;
   }
   const handoff = spans.get("handoff");
@@ -15885,8 +16187,8 @@ function stageYield(runs) {
         }
       }
       const order = (stage) => {
-        const at = STAGES2.indexOf(stage);
-        return stage === UNATTRIBUTED ? STAGES2.length + 1 : at < 0 ? STAGES2.length : at;
+        const at2 = STAGES2.indexOf(stage);
+        return stage === UNATTRIBUTED ? STAGES2.length + 1 : at2 < 0 ? STAGES2.length : at2;
       };
       const { input, ...counts } = total;
       return {
@@ -16398,7 +16700,7 @@ var init_stats_export = __esm({
       f.dismissalKind
     ]);
     tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
-    plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    plural = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
   }
 });
 
@@ -16411,7 +16713,7 @@ function pageViews(doc) {
   const sum2 = (t) => t.input + t.cacheWrite + t.cacheRead + t.output;
   const several = doc.repositories.length > 1;
   const label = (run2) => `${several ? `${run2.repository} ` : ""}run ${run2.id}${run2.incremental ? " (incremental)" : ""}`;
-  const finished = runs.map((run2) => run2.finishedAt).filter((at) => typeof at === "string").sort();
+  const finished = runs.map((run2) => run2.finishedAt).filter((at2) => typeof at2 === "string").sort();
   const levels = [...new Set(runs.map((run2) => run2.level))].sort();
   const tokenRuns = (level) => runs.filter((run2) => run2.level === level).map((run2) => ({
     label: label(run2),
@@ -16446,8 +16748,8 @@ function pageViews(doc) {
     if (!run2.usage) return null;
     const values2 = series.map(() => 0);
     for (const row of run2.usage.rows) {
-      const at = series.indexOf(key(row));
-      values2[at < 0 ? series.length - 1 : at] += sum2(row.tokens);
+      const at2 = series.indexOf(key(row));
+      values2[at2 < 0 ? series.length - 1 : at2] += sum2(row.tokens);
     }
     return values2;
   };
@@ -16586,11 +16888,11 @@ function pageViews(doc) {
 }
 function renderViews(model) {
   const esc = (value2) => String(value2).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const plural2 = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+  const plural2 = (n, word2, many = `${word2}s`) => `${n} ${n === 1 ? word2 : many}`;
   const tokens2 = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
   const bytes = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
   const percent = (r) => `${Math.round(r * 100)}%`;
-  const time = (at) => at.replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC");
+  const time = (at2) => at2.replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC");
   let ids = 0;
   const legend = (series) => `<ul class="legend">${series.map((name, i) => `<li><span class="swatch s${i}" aria-hidden="true"></span>${esc(name)}</li>`).join("")}</ul>`;
   const bars = (title, description, series, rows, max, format = tokens2) => {
@@ -17026,12 +17328,12 @@ summary { cursor: pointer; color: var(--link); }
 import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
 function parseSince(value2) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(value2)) {
-    const at2 = /* @__PURE__ */ new Date(`${value2}T00:00:00.000Z`);
-    return Number.isFinite(at2.getTime()) && at2.toISOString().slice(0, 10) === value2 ? at2.toISOString() : void 0;
+    const at3 = /* @__PURE__ */ new Date(`${value2}T00:00:00.000Z`);
+    return Number.isFinite(at3.getTime()) && at3.toISOString().slice(0, 10) === value2 ? at3.toISOString() : void 0;
   }
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value2)) return void 0;
-  const at = Date.parse(value2);
-  return Number.isFinite(at) ? new Date(at).toISOString() : void 0;
+  const at2 = Date.parse(value2);
+  return Number.isFinite(at2) ? new Date(at2).toISOString() : void 0;
 }
 function main15({ positionals, values: values2 }) {
   if (values2.html || values2.open || values2.out !== void 0) {
@@ -17115,7 +17417,7 @@ function emptyLeadSection(path, heading, optional = false, explicitNone = false)
     body.push(line);
   }
   const words = body.map((line) => label(line).replace(/^_([^_]+)_$/, "$1"));
-  return words.every((word) => /^(?:none\.?|)$/i.test(word)) && (!explicitNone || words.some((word) => /^none\.?$/i.test(word)));
+  return words.every((word2) => /^(?:none\.?|)$/i.test(word2)) && (!explicitNone || words.some((word2) => /^none\.?$/i.test(word2)));
 }
 function executeOnDemand(run2, stage) {
   if (stage !== "execute" || run2.level !== "standard") return null;
@@ -17326,6 +17628,7 @@ var init_stage_spec = __esm({
     init_paths();
     init_state();
     init_settled();
+    init_mechanical();
     SKILLS = {
       plan: "review-plan",
       explain: "review-explain",
@@ -17338,16 +17641,16 @@ var init_stage_spec = __esm({
     };
     INPUTS = {
       plan: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
-      explain: ["meta.json", "intent.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
-      audit: ["meta.json", "intent.md", "plan.md", "tests.diff", "source.diff", "signals.md", "project.md"],
+      explain: ["meta.json", "intent.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md", "org-misses.md"],
+      audit: ["meta.json", "intent.md", "plan.md", "tests.diff", "source.diff", "signals.md", MECHANICAL_FILE, "project.md"],
       execute: ["meta.json", "plan.md", "audit.md", "project.md"],
       nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
-      report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", COMMENTS_FILE, NON_FINDINGS_FILE],
+      report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
       handoff: ["meta.json", "intent.md", "report.md", "audit.md", "execute.md", "project.md"],
       finish: ["meta.json", "report.md", "review.json", "report-prose.json", "checklist.md"]
     };
     LITE_SKILL = "review-lite";
-    LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", "project.md", "org-misses.md", COMMENTS_FILE, NON_FINDINGS_FILE];
+    LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", MECHANICAL_FILE, "project.md", "org-misses.md", COMMENTS_FILE, NON_FINDINGS_FILE];
     isLitePass = (run2, stage) => run2.level === "lite" && stage === "report";
     EARLY_STAGES = ["plan", "explain", "audit"];
     STAGE_LIMITS = {
