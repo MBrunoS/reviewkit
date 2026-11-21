@@ -16,6 +16,7 @@ import schema from '../../spec/stats.schema.json'
 import type { Review } from './check-review'
 import { predatesFinish, reviewTiming } from './compare'
 import { ORG_NON_FINDINGS_PATH } from './config'
+import { fastApprovalInput, fastApprovalLine } from './fast-approval'
 import { CATEGORIES, findingsOf, type Finding } from './findings'
 import {
   findingStats, nonFindingSuggestions, runStatus, runTracks, withdrawnFindings,
@@ -25,7 +26,7 @@ import { LEVELS } from './depth'
 import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
-import { finishedRunsWhere, getRun, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type RunConfig, type RunFilter } from './state'
+import { finishedRunsWhere, getRun, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type Run, type RunConfig, type RunFilter } from './state'
 import { inputOf, type Tokens, type UsageRow } from './usage'
 
 export const STATS_VERSION = 1
@@ -163,10 +164,12 @@ export interface StatsRun {
    */
   routing?: RouteRecord | null
   /**
-   * A Lite run's header line when it suggested a deeper level, else null.
+   * A Lite run's report line when it suggested a deeper level, else null.
    * Added after version 1 shipped, so older documents may lack it.
    */
   liteSuggestion?: string | null
+  /** The recorded verdict for an eligible Lite run. Older exports may omit this. */
+  fastApproval?: 'ready' | 'closer-look' | null
   /**
    * The Lite run this full, deeper run followed, and this run's findings on
    * lines that Lite's diff covered. Null when it followed none. Added after
@@ -180,12 +183,14 @@ export interface StatsEscalation {
   run: string
   /** Whether this run reviewed the Lite run's head, rather than a head that adds commits to it. */
   sameHead: boolean
-  /** The Lite report's header when it suggested a deeper level, else null. */
+  /** The Lite report's suggestion to use a deeper level, else null. */
   liteSuggestion: string | null
   /** This run's findings on lines Lite covered, by category. */
   onCovered: Record<(typeof CATEGORIES)[number], number>
   /** Blockers and Should fixes among them: what Lite missed. */
   misses: number
+  /** Misses on lines covered by ready Lite runs, when this run escalated any. */
+  readyMisses?: number
 }
 
 export interface WithdrawnFinding {
@@ -301,19 +306,25 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     : []
   const all = [...status.findings, ...withdrawn]
   const findings = findingItems(db, run, review, lifecycle.tracks)
-  const headerOf = (key: number) => {
-    const stored = reviewRecordOf(db, key)
-    return stored && 'prose' in stored ? stored.prose.header : undefined
+  const suggestionOf = (saved: Run) => {
+    const stored = reviewRecordOf(db, saved.key)
+    const fastApproval = fastApprovalInput(saved) ? stored?.review?.verdict.fastApproval : undefined
+    if (fastApproval) return liteSuggestion(fastApprovalLine(fastApproval))
+    return liteSuggestion(stored && 'prose' in stored ? stored.prose.header : undefined)
   }
+  const fastApproval = fastApprovalInput(run)
+    ? review?.verdict.fastApproval?.outcome ?? null
+    : null
   const up = run.config?.escalates
   const escalates: StatsEscalation | null = up
     ? {
         run: up.run, sameHead: up.head === run.head,
         liteSuggestion: (() => {
           const lite = getRun(db, run.repo, up.run)
-          return lite ? liteSuggestion(headerOf(lite.key)) : null
+          return lite ? suggestionOf(lite) : null
         })(),
         ...findingsOnCovered(up.covered, findings?.items ?? []),
+        ...(up.readyCovered === undefined ? {} : { readyMisses: findingsOnCovered(up.readyCovered, findings?.items ?? []).misses }),
       }
     : null
   const decided = (decision: Decision) => all.filter((f) => f.decision === decision).length
@@ -350,7 +361,8 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     resolvedFindings: status.tracked ? lifecycle.resolved : null,
     withdrawnFindings: status.tracked ? withdrawn : null,
     routing: run.config?.routing ?? null,
-    liteSuggestion: run.level === 'lite' ? liteSuggestion(headerOf(run.key)) : null,
+    liteSuggestion: run.level === 'lite' ? suggestionOf(run) : null,
+    fastApproval,
     escalates,
   }
 }
@@ -408,7 +420,7 @@ export const CSV_COLUMNS = {
     'findings', 'blocker', 'should_fix', 'test_improvement', 'follow_up',
     'new', 'still_there', 'resolved', 'filed', 'dismissed',
     'estimate_basis', 'estimated_input_tokens',
-    'routing', 'automatic_level', 'lite_suggested', 'escalates', 'lite_misses',
+    'routing', 'automatic_level', 'lite_suggested', 'escalates', 'lite_misses', 'fast_approval', 'fast_approval_ready_misses',
   ],
   stages: [
     'repository', 'run', 'pr', 'level', 'incremental', 'stage', 'state', 'reason', 'model',
@@ -450,7 +462,7 @@ function runCells(run: StatsRun): Cell[] {
     outcomes?.new, outcomes?.stillThere, outcomes?.resolved, outcomes?.filed, outcomes?.dismissed,
     run.estimate?.basis, run.estimate?.inputTokens,
     run.routing?.source, run.routing?.automatic, run.level === 'lite' && run.routing ? run.liteSuggestion !== null : null,
-    run.escalates?.run, run.escalates?.misses,
+    run.escalates?.run, run.escalates?.misses, run.fastApproval, run.escalates?.readyMisses,
   ]
 }
 
@@ -597,6 +609,12 @@ export function statsSummary(doc: StatsExport): string[] {
     if (up.total) {
       lines.push(`  Their findings on lines Lite covered: ${CATEGORIES.map((c) => `${c} ${up.onCovered[c]}`).join(', ')}. Lite misses (Blocker or Should fix): ${up.misses}.`)
     }
+  }
+
+  const fastApproval = lite?.fastApproval
+  if (fastApproval) {
+    const { ready, closerLook, readyEscalations, readyMisses } = fastApproval
+    lines.push(`Fast approval: ${ready} ready, ${closerLook} closer look. Lite misses after a ready verdict: ${readyMisses} across ${plural(readyEscalations, 'deeper review')}.`)
   }
 
   const stageYield = doc.stageYield

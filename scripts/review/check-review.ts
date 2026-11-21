@@ -9,9 +9,11 @@ import type { StoredLevel } from './depth'
 import { parseRunId } from './runs'
 import { kindOf, short, type TargetKind } from './target'
 import { openRun } from './run-context'
-import { GITHUB_ORIGIN } from './check-report'
+import { fastApprovalMarkdownProblems, GITHUB_ORIGIN } from './check-report'
 import { matchesPath, pathPattern, scopeFinding, type Scope } from './scope'
-import { artifactsOf, sha256, type Db, type Run } from './state'
+import { artifactsOf, reviewRecordOf, sha256, type Db, type Run } from './state'
+import { uncheckedOf } from './evidence'
+import { FAST_APPROVAL_REASONS, fastApprovalForRun, fastApprovalInput, type FastApproval } from './fast-approval'
 import { independent, isVerificationClaim, knownModel, knownSourceModels, modelName, type FindingVerification } from './verification'
 
 type Evidence =
@@ -39,6 +41,7 @@ export interface Review {
   /** v0.6 adds `kind`; `pullRequest` is present exactly when the subject is a pull request. */
   subject: { repository: string; origin?: string; kind?: SubjectKind; pullRequest?: number; base: string; head: string }
   verdict: ReturnType<typeof verdictOf> & {
+    fastApproval?: FastApproval
     producedBy: { tool: string; version: string; models?: Record<string, string> }
   }
   findings: (CodeFinding | ScopeFinding)[]
@@ -108,6 +111,20 @@ export function reviewProblems(input: unknown): string[] {
   if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk ||
       CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
     problems.push('verdict does not agree with findings')
+  }
+  if (verdict.fastApproval) {
+    const { outcome, reasons } = verdict.fastApproval
+    const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason))
+    if (input.specVersion !== '0.6' || input.level !== 'lite' || subject.kind !== 'pullRequest') {
+      problems.push('verdict.fastApproval requires a Lite pull request review')
+    }
+    if (!isDeepStrictEqual(ordered, reasons) ||
+        (outcome === 'ready') !== (reasons.length === 0) ||
+        reasons.includes('blocker') !== findings.some(({ category }) => category === 'Blocker') ||
+        reasons.includes('should-fix') !== findings.some(({ category }) => category === 'Should fix') ||
+        (outcome === 'ready' && (input.coverage?.unchecked.length || input.coverage?.complete === false))) {
+      problems.push('verdict.fastApproval does not agree with findings or coverage')
+    }
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
   if (input.coverage) {
@@ -211,6 +228,16 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
   const drift = scopeFinding(run.scope, review.subject.repository, run.pr, review.subject.origin ?? GITHUB_ORIGIN)
   if (!isDeepStrictEqual(review.findings.filter((f) => !('path' in f)), drift ? [drift] : [])) {
     problems.push('scope finding differs from the recorded run')
+  }
+  if (fastApprovalInput(run) || review.verdict.fastApproval) {
+    const record = reviewRecordOf(db, run.key)
+    const prose = record && 'prose' in record ? record.prose : undefined
+    const expectedApproval = fastApprovalForRun(run, prose, review.findings, uncheckedOf(db, run.key).length > 0)
+    if (!isDeepStrictEqual(expectedApproval, review.verdict.fastApproval)) {
+      problems.push('verdict.fastApproval differs from the recorded Lite checks, findings or signals')
+    }
+    const path = join(ws, 'report.md')
+    if (existsSync(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync(path, 'utf8'), expectedApproval))
   }
   const savedFindings = review.findings.filter((f) => 'path' in f)
   const current = findingsOf(db, run.key)

@@ -26,6 +26,7 @@ import type { Coverage, Escalation, RouteRecord } from './lite-misses'
 import { dbPath, repoKey } from './repo'
 import type { Scope } from './scope'
 import type { Host, UserSettings } from './settings'
+import type { FastApprovalInput } from './fast-approval'
 import type { UsageCollection } from './usage'
 import { describeTarget, prKey, prOf } from './target'
 import {
@@ -163,6 +164,8 @@ export interface RunConfig {
   exclude?: RunExclusions
   /** How the level was chosen (#97). Absent for runs started before routing was recorded. */
   routing?: RouteRecord
+  /** Pinned signals for opt-in, automatically routed Lite PRs. */
+  fastApproval?: FastApprovalInput
   /** A Lite run's covered head lines (#97). Absent on other levels and older Lite runs. */
   coverage?: Coverage
   /** The Lite run this full, deeper run followed (#97). Absent when it followed none. */

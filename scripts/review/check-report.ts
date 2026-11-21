@@ -19,6 +19,10 @@ import type { Args } from './args'
 import { openRun } from './run-context'
 import { kindOf } from './target'
 import { STANDARD_OUTPUT } from './depth'
+import { uncheckedOf } from './evidence'
+import { findingsOf } from './findings'
+import { reviewRecordOf } from './state'
+import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine, type FastApproval } from './fast-approval'
 
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
@@ -146,12 +150,23 @@ export const isGap = (v: string) => v === 'Fewer situations' || v === 'Dropped, 
  *   unfiled drafts are the one file the report may name, since they survive
  *   the trim.
  */
+export function fastApprovalMarkdownProblems(report: string, expected: FastApproval | null | undefined): string[] {
+  const lines = report.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  const shown = lines.filter((line) => FAST_APPROVAL_HEADING.test(line))
+  if (!expected) return shown.length ? ['unexpected Lite fast-approval line'] : []
+  const verdictIndex = lines.findIndex((line) => /^\*\*\d+ blockers? · \d+ should fix/.test(line))
+  if (shown.length !== 1 || shown[0] !== fastApprovalLine(expected) || verdictIndex < 0 || lines[verdictIndex + 1] !== shown[0]) {
+    return ['the Lite fast-approval line does not agree with the recorded checks, findings or signals']
+  }
+  return []
+}
+
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks } & Citations = {},
+  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks; fastApproval?: FastApproval | null } & Citations = {},
 ): string[] {
-  const problems: string[] = []
+  const problems = fastApprovalMarkdownProblems(report, opts.fastApproval)
   // Removed behaviour the explainer found not fully replaced must reach the
   // report as findings, and the header says how many there were, so a reader
   // sees at a glance when gaps went missing.
@@ -303,8 +318,8 @@ function recordedLinks(ws: string): GapLinks | undefined {
 }
 
 /** `gapLinks` defaults to the links recorded in review.json, never to text in the report. */
-export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks } & Citations): string[] {
-  if (opts.final && isTrivialReport(report)) return []
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks; fastApproval?: FastApproval | null } & Citations): string[] {
+  if (opts.final && isTrivialReport(report)) return fastApprovalMarkdownProblems(report, opts.fastApproval)
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
     ...opts,
@@ -364,7 +379,7 @@ export function main({ positionals, values }: Args): void {
     console.error('usage: reviewkit check report <run> [--final|--trivial]')
     process.exit(2)
   }
-  const { run } = openRun(positionals[0])
+  const { db, run } = openRun(positionals[0])
   const ws = join(run.root, run.workspace)
   const file = join(ws, 'report.md')
   if (!existsSync(file)) {
@@ -377,9 +392,21 @@ export function main({ positionals, values }: Args): void {
   const origin = existsSync(intentFile)
     ? subjectFromIntent(readFileSync(intentFile, 'utf8'))?.origin
     : existsSync(exportFile) ? JSON.parse(readFileSync(exportFile, 'utf8')).subject?.origin : undefined
+  let fastApproval: FastApproval | undefined
+  if (fastApprovalInput(run)) {
+    const record = reviewRecordOf(db, run.key)
+    const prose = record && 'prose' in record ? record.prose : undefined
+    const findings = findingsOf(db, run.key).map(({ findingId, category, rule }) => ({
+      category, rule, removedBehaviour: prose?.details?.[findingId]?.removedBehaviour,
+    }))
+    // Scope drift is a generated Should fix, outside the findings ledger.
+    if (run.scope?.outsidePaths.length) findings.push({ category: 'Should fix', rule: 'scope:expected-paths', removedBehaviour: undefined })
+    fastApproval = fastApprovalForRun(run, prose, findings, uncheckedOf(db, run.key).length > 0)
+  }
+  db.close()
   const problems = values.trivial
-    ? report.trim() ? [] : ['report.md is empty']
-    : markdownProblems(ws, report, { final: values.final === true, origin, ...citationsOf(run) })
+    ? report.trim() ? fastApprovalMarkdownProblems(report, fastApproval) : ['report.md is empty']
+    : markdownProblems(ws, report, { final: values.final === true, origin, fastApproval, ...citationsOf(run) })
   if (problems.length) {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
     process.exit(1)
