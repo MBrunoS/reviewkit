@@ -58,6 +58,33 @@ interface Hunk {
   newCount: number
 }
 
+/**
+ * A path as git writes it in a diff header: C-quoted when it has special
+ * characters (octal escapes are UTF-8 bytes), and followed by a tab on
+ * ---/+++ lines when it has a space.
+ */
+export function diffPath(text: string): string {
+  const raw = text.replace(/\t$/, '')
+  if (!raw.startsWith('"') || !raw.endsWith('"')) return raw
+  const bytes: number[] = []
+  const body = raw.slice(1, -1)
+  const named: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 }
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]
+    if (c !== '\\') {
+      bytes.push(...Buffer.from(c, 'utf8'))
+      continue
+    }
+    const next = body[++i]
+    const octal = /^[0-7]{3}/.exec(body.slice(i))
+    if (octal) {
+      bytes.push(parseInt(octal[0], 8))
+      i += 2
+    } else bytes.push(named[next] ?? next.charCodeAt(0))
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
 /** Each file of a `--unified=0` diff: its old and new path (null when added or deleted) and its hunks. */
 function filesOf(diff: string): { from: string | null; to: string | null; hunks: Hunk[] }[] {
   const files: { from: string | null; to: string | null; hunks: Hunk[] }[] = []
@@ -69,17 +96,19 @@ function filesOf(diff: string): { from: string | null; to: string | null; hunks:
       continue
     }
     if (!file) continue
-    const path = /^(---|\+\+\+) (?:"?[ab]\/(.*?)"?|\/dev\/null)$/.exec(line)
+    const path = /^(---|\+\+\+) (.*)$/.exec(line)
     if (path && !file.hunks.length) {
-      if (path[1] === '---') file.from = path[2] ?? null
-      else file.to = path[2] ?? null
+      const name = diffPath(path[2])
+      const value = name === '/dev/null' ? null : name.replace(/^[ab]\//, '')
+      if (path[1] === '---') file.from = value
+      else file.to = value
       continue
     }
     // Rename-only and mode-only entries have no ---/+++ lines.
     const rename = /^rename (from|to) (.*)$/.exec(line)
     if (rename && !file.hunks.length) {
-      if (rename[1] === 'from') file.from ??= rename[2]
-      else file.to ??= rename[2]
+      if (rename[1] === 'from') file.from ??= diffPath(rename[2])
+      else file.to ??= diffPath(rename[2])
       continue
     }
     const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line)
@@ -144,6 +173,13 @@ export function moveCoverage(coverage: Coverage, diff: string): Coverage {
   return out.sort((a, b) => a.path.localeCompare(b.path))
 }
 
+/** Every line any of the coverages covers. */
+export function unionCoverage(coverages: Coverage[]): Coverage {
+  const byPath = new Map<string, [number, number][]>()
+  for (const coverage of coverages) for (const { path, lines } of coverage) byPath.set(path, [...(byPath.get(path) ?? []), ...lines])
+  return [...byPath].map(([path, lines]) => ({ path, lines: merge(lines) })).sort((a, b) => a.path.localeCompare(b.path))
+}
+
 /** Whether `[start, end]` in `path` touches a covered line. */
 export function covers(coverage: Coverage, path: string | null, start: number | null, end: number | null): boolean {
   if (path === null || start === null) return false
@@ -161,20 +197,31 @@ export interface EscalationCandidate {
 }
 
 /**
- * The Lite run a new run escalates, or undefined. An escalation is a full
- * (not incremental) run deeper than Lite, started after a finished Lite run
- * of the same target that was the target's newest finished run, on that run's
- * head or a head that only adds commits to it. An incremental run reviews only
- * what came after Lite's head, so it never escalates.
+ * The Lite runs a new run escalates, newest first, or an empty list. An
+ * escalation is a full (not incremental) run deeper than Lite, started after a
+ * finished Lite run of the same target that was the target's newest finished
+ * run, on that run's head, or, when a level flag asked for it, on a head that
+ * only adds commits to it. Routing a grown change deeper on its own is not an
+ * escalation. An incremental run reviews only what came after Lite's head, so
+ * it never escalates. The list goes on through the Lite runs just before the
+ * newest, while each recorded coverage and is on this run's history: an
+ * incremental Lite run covered only its own commits, and the earlier ones the rest.
  */
-export function liteRunToEscalate(
-  finished: EscalationCandidate[], run: { level: string; incremental: boolean; head: string },
+export function liteRunsToEscalate(
+  finished: EscalationCandidate[], run: { level: string; incremental: boolean; head: string; override: boolean },
   isAncestor: (ancestor: string, head: string) => boolean,
-): EscalationCandidate | undefined {
-  if (run.incremental || !deeperThanLite(run.level)) return undefined
-  const newest = [...finished].sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))[0]
-  if (!newest || newest.level !== 'lite' || !newest.coverage) return undefined
-  return newest.head === run.head || isAncestor(newest.head, run.head) ? newest : undefined
+): EscalationCandidate[] {
+  if (run.incremental || !deeperThanLite(run.level)) return []
+  const newestFirst = [...finished].sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
+  const newest = newestFirst[0]
+  if (!newest || newest.level !== 'lite' || !newest.coverage) return []
+  if (newest.head !== run.head && !(run.override && isAncestor(newest.head, run.head))) return []
+  const chain: EscalationCandidate[] = []
+  for (const lite of newestFirst) {
+    if (lite.level !== 'lite' || !lite.coverage || !(lite.head === run.head || isAncestor(lite.head, run.head))) break
+    chain.push(lite)
+  }
+  return chain
 }
 
 /**

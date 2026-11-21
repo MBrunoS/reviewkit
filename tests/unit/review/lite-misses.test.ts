@@ -1,5 +1,5 @@
 import {
-  coverageOf, covers, findingsOnCovered, liteRunToEscalate, liteStats, liteSuggestion, moveCoverage, type EscalationCandidate,
+  coverageOf, covers, diffPath, findingsOnCovered, liteRunsToEscalate, unionCoverage, liteStats, liteSuggestion, moveCoverage, type EscalationCandidate,
 } from '../../../scripts/review/lite-misses'
 
 const diff = (path: string, ...hunks: string[]) =>
@@ -31,6 +31,18 @@ describe('Lite coverage', () => {
     expect(moveCoverage(covered, deleted).map(({ path }) => path)).toEqual(['old.ts', 'src/a.ts'])
   })
 
+  it('reads paths git quotes or follows with a tab', () => {
+    expect(diffPath('b/sp ace.ts\t')).toBe('b/sp ace.ts')
+    expect(diffPath('"b/\\303\\274n\\303\\257 \\"q\\".ts"')).toBe('b/ünï "q".ts')
+    const text = 'diff --git a/sp ace.ts b/sp ace.ts\nnew file mode 100644\n--- /dev/null\n+++ b/sp ace.ts\t\n@@ -0,0 +1 @@\n+a\n'
+    expect(coverageOf(text)).toEqual([{ path: 'sp ace.ts', lines: [[1, 1]] }])
+  })
+
+  it('joins coverages', () => {
+    expect(unionCoverage([[{ path: 'a', lines: [[1, 2]] }], [{ path: 'a', lines: [[3, 5]] }, { path: 'b', lines: [[9, 9]] }]]))
+      .toEqual([{ path: 'a', lines: [[1, 5]] }, { path: 'b', lines: [[9, 9]] }])
+  })
+
   it('matches a finding whose lines touch a covered range', () => {
     const covered = [{ path: 'src/a.ts', lines: [[10, 12]] as [number, number][] }]
     expect(covers(covered, 'src/a.ts', 12, 20)).toBe(true)
@@ -51,23 +63,35 @@ describe('Lite coverage', () => {
 describe('escalation', () => {
   const lite: EscalationCandidate = { id: '7-1', head: 'h1', level: 'lite', finishedAt: '2026-11-20T10:00:00.000Z', coverage: [] }
   const never = () => false
+  const descends = (a: string, b: string) => a === 'h1' && b === 'h2'
 
-  it('links a full, deeper run on the Lite run’s head', () => {
-    expect(liteRunToEscalate([lite], { level: 'standard', incremental: false, head: 'h1' }, never)).toBe(lite)
-    expect(liteRunToEscalate([lite], { level: 'deep', incremental: false, head: 'h2' }, (a, b) => a === 'h1' && b === 'h2')).toBe(lite)
+  it('links a full, deeper run on the Lite run’s head, or a later head when a flag asked for it', () => {
+    expect(liteRunsToEscalate([lite], { level: 'standard', incremental: false, head: 'h1', override: true }, never)).toEqual([lite])
+    expect(liteRunsToEscalate([lite], { level: 'deep', incremental: false, head: 'h2', override: true }, descends)).toEqual([lite])
+  })
+
+  it('does not link routing that went deeper on its own as a change grew', () => {
+    expect(liteRunsToEscalate([lite], { level: 'standard', incremental: false, head: 'h2', override: false }, descends)).toEqual([])
   })
 
   it('does not link an incremental run, a Lite run, a rewritten head, or a Lite run that a later review followed', () => {
-    expect(liteRunToEscalate([lite], { level: 'standard', incremental: true, head: 'h2' }, () => true)).toBeUndefined()
-    expect(liteRunToEscalate([lite], { level: 'lite', incremental: false, head: 'h1' }, never)).toBeUndefined()
-    expect(liteRunToEscalate([lite], { level: 'standard', incremental: false, head: 'h3' }, never)).toBeUndefined()
+    expect(liteRunsToEscalate([lite], { level: 'standard', incremental: true, head: 'h2', override: true }, () => true)).toEqual([])
+    expect(liteRunsToEscalate([lite], { level: 'lite', incremental: false, head: 'h1', override: true }, never)).toEqual([])
+    expect(liteRunsToEscalate([lite], { level: 'standard', incremental: false, head: 'h3', override: true }, never)).toEqual([])
     const standard = { id: '7-2', head: 'h1', level: 'standard', finishedAt: '2026-11-20T11:00:00.000Z' }
-    expect(liteRunToEscalate([lite, standard], { level: 'deep', incremental: false, head: 'h1' }, never)).toBeUndefined()
+    expect(liteRunsToEscalate([lite, standard], { level: 'deep', incremental: false, head: 'h1', override: true }, never)).toEqual([])
+  })
+
+  it('takes in the Lite runs before an incremental one, back to the first other review', () => {
+    const next: EscalationCandidate = { id: '7-3', head: 'h2', level: 'lite', finishedAt: '2026-11-20T12:00:00.000Z', coverage: [] }
+    const older = { id: '7-0', head: 'h0', level: 'standard', finishedAt: '2026-11-20T09:00:00.000Z' }
+    expect(liteRunsToEscalate([older, lite, next], { level: 'standard', incremental: false, head: 'h2', override: true }, descends))
+      .toEqual([next, lite])
   })
 
   it('does not link a Lite run from before coverage was recorded', () => {
-    const { coverage: _, ...older } = lite
-    expect(liteRunToEscalate([older], { level: 'standard', incremental: false, head: 'h1' }, never)).toBeUndefined()
+    const { coverage: _, ...unrecorded } = lite
+    expect(liteRunsToEscalate([unrecorded], { level: 'standard', incremental: false, head: 'h1', override: true }, never)).toEqual([])
   })
 })
 

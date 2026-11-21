@@ -71,7 +71,7 @@ import { commitKey, describeTarget, prKey, rangeKey, short, uncommittedKey } fro
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { chooseDepth, explanationLayout, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
-import { coverageOf, liteRunToEscalate, moveCoverage, type Escalation, type RouteRecord } from './lite-misses'
+import { coverageOf, liteRunsToEscalate, moveCoverage, unionCoverage, type Escalation, type RouteRecord } from './lite-misses'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
 import { plannedSkips } from './runs'
@@ -647,13 +647,14 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const escalates = ((): Escalation | undefined => {
     const finished = runsOf(db, repo, number).filter((r) => r.state === 'finished')
       .map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage }))
-    const lite = liteRunToEscalate(finished, { level: depth.level, incremental, head }, isAncestor)
-    if (!lite) return undefined
+    const lites = liteRunsToEscalate(finished, { level: depth.level, incremental, head, override: routing.source === 'override' }, isAncestor)
+    if (!lites.length) return undefined
     try {
-      const covered = lite.head === head ? lite.coverage! : moveCoverage(lite.coverage!, diff(['--find-renames', '--unified=0', lite.head, head]))
-      return { run: lite.id, head: lite.head, covered }
+      const covered = unionCoverage(lites.map((lite) =>
+        lite.head === head ? lite.coverage! : moveCoverage(lite.coverage!, diff(['--find-renames', '--unified=0', lite.head, head]))))
+      return { run: lites[0].id, head: lites[0].head, covered }
     } catch {
-      return undefined // Lite's head is gone: the link can't place its lines.
+      return undefined // A Lite head is gone: the link can't place its lines.
     }
   })()
   const limits = limitsFor(settings.budget, depth.level)

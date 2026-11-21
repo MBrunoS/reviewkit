@@ -12333,6 +12333,27 @@ function merge(ranges) {
   }
   return out;
 }
+function diffPath(text2) {
+  const raw = text2.replace(/\t$/, "");
+  if (!raw.startsWith('"') || !raw.endsWith('"')) return raw;
+  const bytes = [];
+  const body = raw.slice(1, -1);
+  const named = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c !== "\\") {
+      bytes.push(...Buffer.from(c, "utf8"));
+      continue;
+    }
+    const next2 = body[++i];
+    const octal = /^[0-7]{3}/.exec(body.slice(i));
+    if (octal) {
+      bytes.push(parseInt(octal[0], 8));
+      i += 2;
+    } else bytes.push(named[next2] ?? next2.charCodeAt(0));
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
 function filesOf(diff) {
   const files = [];
   let file;
@@ -12343,16 +12364,18 @@ function filesOf(diff) {
       continue;
     }
     if (!file) continue;
-    const path = /^(---|\+\+\+) (?:"?[ab]\/(.*?)"?|\/dev\/null)$/.exec(line);
+    const path = /^(---|\+\+\+) (.*)$/.exec(line);
     if (path && !file.hunks.length) {
-      if (path[1] === "---") file.from = path[2] ?? null;
-      else file.to = path[2] ?? null;
+      const name = diffPath(path[2]);
+      const value2 = name === "/dev/null" ? null : name.replace(/^[ab]\//, "");
+      if (path[1] === "---") file.from = value2;
+      else file.to = value2;
       continue;
     }
     const rename = /^rename (from|to) (.*)$/.exec(line);
     if (rename && !file.hunks.length) {
-      if (rename[1] === "from") file.from ??= rename[2];
-      else file.to ??= rename[2];
+      if (rename[1] === "from") file.from ??= diffPath(rename[2]);
+      else file.to ??= diffPath(rename[2]);
       continue;
     }
     const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -12402,16 +12425,28 @@ function moveCoverage(coverage, diff) {
   }
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
+function unionCoverage(coverages) {
+  const byPath = /* @__PURE__ */ new Map();
+  for (const coverage of coverages) for (const { path, lines } of coverage) byPath.set(path, [...byPath.get(path) ?? [], ...lines]);
+  return [...byPath].map(([path, lines]) => ({ path, lines: merge(lines) })).sort((a, b) => a.path.localeCompare(b.path));
+}
 function covers(coverage, path, start, end) {
   if (path === null || start === null) return false;
   const last = end ?? start;
   return coverage.some((file) => file.path === path && file.lines.some(([a, b]) => start <= b && last >= a));
 }
-function liteRunToEscalate(finished, run2, isAncestor2) {
-  if (run2.incremental || !deeperThanLite(run2.level)) return void 0;
-  const newest = [...finished].sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0];
-  if (!newest || newest.level !== "lite" || !newest.coverage) return void 0;
-  return newest.head === run2.head || isAncestor2(newest.head, run2.head) ? newest : void 0;
+function liteRunsToEscalate(finished, run2, isAncestor2) {
+  if (run2.incremental || !deeperThanLite(run2.level)) return [];
+  const newestFirst = [...finished].sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
+  const newest = newestFirst[0];
+  if (!newest || newest.level !== "lite" || !newest.coverage) return [];
+  if (newest.head !== run2.head && !(run2.override && isAncestor2(newest.head, run2.head))) return [];
+  const chain = [];
+  for (const lite of newestFirst) {
+    if (lite.level !== "lite" || !lite.coverage || !(lite.head === run2.head || isAncestor2(lite.head, run2.head))) break;
+    chain.push(lite);
+  }
+  return chain;
 }
 function liteSuggestion(header) {
   const text2 = header?.trim();
@@ -14015,11 +14050,11 @@ function startReview(db, repo, root, subject, options) {
   const coverage = depth.level === "lite" ? coverageOf(shownPaths.length ? diff(["--find-renames=100%", "--unified=0", base, head, "--", ...shownPaths]) : "") : void 0;
   const escalates = (() => {
     const finished = runsOf(db, repo, number).filter((r) => r.state === "finished").map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage }));
-    const lite = liteRunToEscalate(finished, { level: depth.level, incremental, head }, isAncestor);
-    if (!lite) return void 0;
+    const lites = liteRunsToEscalate(finished, { level: depth.level, incremental, head, override: routing2.source === "override" }, isAncestor);
+    if (!lites.length) return void 0;
     try {
-      const covered = lite.head === head ? lite.coverage : moveCoverage(lite.coverage, diff(["--find-renames", "--unified=0", lite.head, head]));
-      return { run: lite.id, head: lite.head, covered };
+      const covered = unionCoverage(lites.map((lite) => lite.head === head ? lite.coverage : moveCoverage(lite.coverage, diff(["--find-renames", "--unified=0", lite.head, head]))));
+      return { run: lites[0].id, head: lites[0].head, covered };
     } catch {
       return void 0;
     }
