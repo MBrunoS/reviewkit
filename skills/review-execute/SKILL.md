@@ -14,6 +14,8 @@ Require plan.md, audit.md and the project's Running the app notes. If missing, s
 
 Choose at most budget.limits.probes cases (six without a spec), H first: missing/wrong-level tests, removed/condition cases, still-passes/crashed/not-run cases, or manual checks an API can settle. Only a request/response or database readback may prove the outcome. UI/device and live service behavior stay for a person. If nothing qualifies, write one line to execute.md and return without starting an app. Record qualifying unprobed work as unchecked, reason:limit.
 
+When `spec.ultra.mediumRiskVariants` is true, consider audit's `## Untested medium-risk variants` after the qualifying H cases, within the same probe limit and local isolation rules. Probe the broken assumption only where the local setup can express it and the outcome can be observed. Keep unprobed variants and their reasons visible in the evidence ledger. Headless reviews leave these variants to the audit's reasoned assessment.
+
 ## Isolate and prepare
 
 Never drive a browser, change reviewed code, call an external service, load checkout .env, use live keys, or send requests to an existing development/staging/production server. Use only the app you start and its throwaway database. If notes cannot provide this isolation, stop and record the blocker (an interactive run may ask the reviewer).

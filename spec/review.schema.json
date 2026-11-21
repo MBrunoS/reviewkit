@@ -266,6 +266,7 @@
       "properties": {
         "checked": { "type": "integer", "minimum": 0 },
         "refuted": { "type": "integer", "minimum": 0 },
+        "scope": { "const": "all" },
         "model": { "type": ["string", "null"], "minLength": 1 },
         "notRun": { "type": "string", "minLength": 1 },
         "excluded": {
@@ -486,7 +487,7 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "enum": ["plan", "audit", "explain", "nearby", "execute", "report"] }
+          "items": { "enum": ["plan", "audit", "explain", "nearby", "execute", "lenses", "report"] }
         },
         "removedBehaviour": {
           "type": "array",

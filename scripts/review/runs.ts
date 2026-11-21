@@ -7,7 +7,7 @@
  * skipped both satisfy a later stage's prerequisite; failed does not.
  */
 import { parseRunIdOf, runIdOf } from './target'
-export const STAGES = ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const
+export const STAGES = ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby', 'lenses', 'report', 'handoff', 'finish'] as const
 export type Stage = (typeof STAGES)[number]
 export type StageState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
 export type RunState = 'active' | 'finished' | 'abandoned' | 'interrupted' | 'preparing'
@@ -31,7 +31,8 @@ export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
   audit: ['plan'],
   execute: ['audit'],
   nearby: ['explain', 'audit', 'execute'],
-  report: ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby'],
+  lenses: ['explain', 'audit'],
+  report: ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby', 'lenses'],
   handoff: ['report'],
   finish: ['report', 'handoff'],
 }
@@ -44,6 +45,7 @@ export const OUTPUT: Partial<Record<Stage, string>> = {
   audit: 'audit.md',
   execute: 'execute.md',
   nearby: 'nearby.md',
+  lenses: 'lenses.md',
   report: 'report.md',
 }
 
@@ -76,7 +78,9 @@ export function hasParaphrase(text: string): boolean {
 export const REQUIRED: readonly Stage[] = ['plan', 'report', 'finish']
 
 export const isStage = (name: string): name is Stage => (STAGES as readonly string[]).includes(name)
-const defaultState = (stage: Stage): StageState => stage === 'second-explain' ? 'skipped' : 'pending'
+/** Opt-in stages are absent on older runs and when not configured. */
+export const isOptInStage = (stage: Stage): boolean => stage === 'second-explain' || stage === 'lenses'
+const defaultState = (stage: Stage): StageState => isOptInStage(stage) ? 'skipped' : 'pending'
 const satisfied = (s: StageState | undefined) => s === 'done' || s === 'skipped'
 
 /**

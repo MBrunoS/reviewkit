@@ -32,6 +32,8 @@ Read tests.diff. Excluded tests are outside review unless a plan case depends on
 
 Every uncovered or partly covered H case becomes a numbered Should fix with scenario, evidence, consequence and concrete test/check. Wrong-level coverage counts as incomplete (a UI test mocking the server cannot prove a server rule). Never bury these in a coverage count or manual checklist. M/L gaps and weaker existing assertions are Test improvements.
 
+When `spec.ultra.mediumRiskVariants` is true, assess each M `Broken condition` variant separately from its parent case. Require an assertion on the variant's changed outcome. In headless mode, assess it by reading the source and tests without running PR code. List each remaining M variant that no test proves under `## Untested medium-risk variants` with its condition and relevant source location, or write `none`. Keep the ordinary finding categories and proof requirements.
+
 Flag only real test weaknesses with source links:
 
 - Mocks the unit under test or the layer owning the behavior.

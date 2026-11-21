@@ -91,6 +91,7 @@ import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, mutationStage, secondExplainStage, type Host } from './settings'
 import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
+import { enabledLenses } from './ultra-lenses'
 import { discoverWorkspaces, ROOT_UNIT, workspaceFiles, workspaceUnit } from './workspaces'
 import { sharedPathRules, sharedPaths } from './shared-paths'
 
@@ -703,7 +704,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       return undefined // A Lite head is gone: the link can't place its lines.
     }
   })()
-  const limits = limitsFor(settings.budget, depth.level)
+  const limits = limitsFor(settings.budget, depth.level, settings.stages.higherLimits)
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits }
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
   const history = usageHistory(db, repo)
@@ -798,10 +799,11 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     ...(escalates ? { escalates } : {}),
   }
   const second = secondExplainStage({ level: depth.level, mode: headless ? 'headless' : 'interactive', config: runConfig })
+  const lenses = enabledLenses(depth.level, runConfig.stages)
   if (second.reason) skip['second-explain'] = second.reason
   const estimateFor = (level: typeof depth.level, skips: Partial<Record<string, string>>) => estimateReview({
     level, incremental, diffBytes, skip: skips, history, stageHistory: stageSamples, rates,
-    explainInline: layoutFor(level).inline, secondExplain: level === 'ultra' && second.run,
+    explainInline: layoutFor(level).inline, secondExplain: level === 'ultra' && second.run, lenses: level === 'ultra' && lenses.length > 0,
   })
   const estimate = estimateFor(depth.level, skip)
   const liteEstimate = depth.level === 'lite' ? estimate
@@ -1134,6 +1136,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       (depth.risk && !headless ? `  ${ULTRA_HINT}\n` : '') +
       (mutation ? `  Mutation check: ${mutation.run ? 'enabled' : mutation.reason}.\n` : '') +
       (second.run ? '  Second explainer: enabled with a distinct model.\n' : '') +
+      (lenses.length ? `  Ultra lenses: ${lenses.join(', ')}.\n` : '') +
       (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
         : `  Explanation: ${explainInline ? `inline (${layout.reason})` : 'in a background explainer'}\n` +
           (depth.level === 'standard' ? '  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n' : '')) +

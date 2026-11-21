@@ -24,6 +24,11 @@ All three are optional.
 | `stages.revertCheck` | No revert check. The audit maps tests to the plan, and no test counts as verified by revert |
 | `stages.mutation` | Skip diff-scoped mutation on Ultra reviews (the default). Requires the revert check |
 | `stages.secondExplain` | Skip the second Ultra explanation (the default). Requires subagents and distinct `explainDeep` and `explain` models for the selected host |
+| `stages.higherLimits` | Keep the normal investigation limits at Ultra (the default). When enabled, the defaults rise to 10 additional files, 4 leads, and 12 probes. Explicit `budget.limits.ultra` overrides still take precedence |
+| `stages.fullCallChains` | Use the normal explainer scope. When enabled, Ultra traces removed calls through repository-owned code and checks all identifiable non-test callers of changed signatures |
+| `stages.mediumRiskVariants` | Apply broken-condition variants to high-risk cases only. When enabled, Ultra also plans and audits variants for medium-risk cases and considers safe local probes |
+| `stages.strongVerifier` | Use the normal verifier scope and model selection. When enabled, Ultra sends every eligible code finding to `models.<host>.verifyUltra`, subject to model independence and worker availability |
+| `stages.securityLens`, `stages.dataLens`, `stages.migrationsLens` | Skip the named focused pass at Ultra. Each lens is off by default |
 | `stages.execute`, `stages.handoff` | No probes on a running app, and no prepared hand-off. These run only in projects whose notes say how to run the app anyway |
 
 Plan, explain, audit and the report always run: the report needs the explanation, and the audit needs the plan.
@@ -31,7 +36,7 @@ Plan, explain, audit and the report always run: the report needs the explanation
 - **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
 - **Review records are elsewhere:** runs, findings and usage live in a database in the data folder, `$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`, so syncing your config folder doesn't carry them. See `architecture.md`, "The database".
 - **Changing it:** use `review settings` conversationally, edit the file, or pipe a patch into `reviewkit settings set --json`. Unspecified values are preserved and malformed values are refused before writing. A manual installer re-run keeps your hand edits.
-- **Models:** Each host has `explain`, `explainDeep`, `nearby` and `verify` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. ReviewKit can select another configured model to cover more claims independently. `inherit` uses the current session model for explain and nearby. Small Deep and Ultra reviews run explanation inline and can still use a verifier. Lite has no explanation stage and no verifier.
+- **Models:** Each host has `explain`, `explainDeep`, `nearby`, `verify` and `verifyUltra` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. The stronger Ultra verifier defaults to Sonnet on Claude and GPT-6.2 Sol on Codex. `inherit` uses the current session model for explain and nearby. Lite has no explanation stage and no verifier.
 
 For example:
 
