@@ -8,6 +8,8 @@
  *
  * A dismissal has a kind (DISMISSAL_KINDS): why the finding was rejected.
  * Dismissals recorded before kinds existed read as `unknown`.
+ * The same point dismissed as contradicted or decided on two or more PRs
+ * suggests a non-findings entry (nonFindingSuggestions).
  *
  * A *track* is one finding followed across runs: the ID of the finding that
  * first raised it. Later runs join a track when their finding matches it by
@@ -17,8 +19,9 @@
  * `runs.findings_tracked_at`: their findings' status is unknown, never new.
  */
 import type { Review } from './check-review'
-import { fingerprint, matchFindings } from './fingerprint'
+import { fingerprint, matchFindings, normalizeText } from './fingerprint'
 import { findingsOf, type Finding } from './findings'
+import { SCOPE_RULE } from './scope'
 import { Refused, reviewRecordOf, runFilterSql, reportDone, transaction, type Db, type Run, type RunFilter } from './state'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
@@ -420,4 +423,113 @@ export function findingStats(db: Db, filter: number | RunFilter) {
     byRule: rows(byRule, 'rule') as ({ rule: string } & Counts)[],
     byModel: rows(byModel, 'model') as ({ model: string } & Counts)[],
   }
+}
+
+/** One dismissal behind a suggested non-findings entry: the latest decision on its finding in that PR. */
+export interface SuggestionDismissal {
+  pr: number
+  run: string
+  findingId: string
+  path: string | null
+  kind: 'contradicted' | 'decided'
+  reason: string | null
+}
+
+/** A non-findings entry suggested by the same point dismissed on two or more PRs. */
+export interface NonFindingSuggestion {
+  repository: string
+  rule: string
+  /** The normalized quote, or for a finding without a path, its normalized evidence. */
+  quote: string | null
+  evidence: string | null
+  paths: string[]
+  heading: string
+  /** Ready to paste into `.reviewkit/org/non-findings.md`; parses cleanly with `nonFindingEntries`. */
+  entry: string
+  dismissals: SuggestionDismissal[]
+}
+
+/** Dismissal kinds that say a finding isn't a problem here: not-worth-it findings are valid, and untyped ones say nothing. */
+const SUGGESTING: readonly ReadDismissalKind[] = ['contradicted', 'decided']
+/** Longest quote or evidence a suggested heading carries. */
+const HEADING_TEXT = 60
+
+const short = (text: string) => text.length > HEADING_TEXT ? `${text.slice(0, HEADING_TEXT - 1).trimEnd()}…` : text
+
+/** A one-line heading naming what isn't a problem: the rule and a short quote. Trailing `#`s would read as a closing sequence. */
+function suggestedHeading(rule: string, text: string): string {
+  const quote = short(text)
+  const named = quote.includes('`') ? quote : `\`${quote}\``
+  return normalizeText(`${normalizeText(rule)}: ${named}`).replace(/[\s#]+$/, '')
+}
+
+const prList = (prs: number[]) => {
+  const named = prs.map((pr) => `#${pr}`)
+  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0]
+}
+
+/**
+ * Entries to suggest for the project's non-findings list (#71): the same
+ * point dismissed as contradicted or decided on two or more PRs of one
+ * repository. Points match by rule and whitespace-normalized quote (rule and
+ * evidence for a finding without a path), so one idiom dismissed in different
+ * files groups. The scope finding never does. Per PR, a finding counts by its
+ * latest decision only, so a later filing withdraws its dismissal.
+ *
+ * `filter` is as for findingStats. `headings` are the entries the project's
+ * file already has: a suggestion with one of those headings is left out.
+ * `pending` also counts that run's decisions before it finishes, as `finding
+ * dismiss` does at finish. ReviewKit never writes the file itself.
+ */
+export function nonFindingSuggestions(
+  db: Db, filter: number | RunFilter, { headings = [], pending }: { headings?: string[]; pending?: Run } = {},
+): NonFindingSuggestion[] {
+  const { where, params } = runFilterSql(typeof filter === 'number' ? { repo: filter } : filter)
+  const rows = db.prepare(`
+    SELECT s.*, r.id AS run_id, r.pr, r.repo, p.key AS repository FROM finding_status s JOIN runs r ON r.key = s.run JOIN repos p ON p.id = r.repo
+    WHERE s.kind = 'decision' AND r.pr > 0 AND ((${where} AND s.track IS NOT NULL) OR r.key = ?)
+    ORDER BY r.seq, s.id
+  `).all(...params, pending?.key ?? -1) as unknown as (StatusRow & { repository: string })[]
+  // Before finish a decision has no track yet; its finding ID stands in.
+  const latest = new Map<string, StatusRow & { repository: string }>()
+  for (const row of rows) latest.set(JSON.stringify([row.repo, row.pr, row.track ?? row.finding_id]), row)
+  const groups = new Map<string, (StatusRow & { repository: string })[]>()
+  for (const row of latest.values()) {
+    if (row.rule === SCOPE_RULE || !SUGGESTING.includes(kindOf(row)!)) continue
+    const key = JSON.stringify([row.repo, row.rule, row.path === null, normalizeText(row.path === null ? row.evidence ?? '' : row.quote ?? '')])
+    groups.set(key, [...groups.get(key) ?? [], row])
+  }
+  const existing = new Set(headings.map(normalizeText))
+  const suggestions: NonFindingSuggestion[] = []
+  // Quotes cut to the same text would share a heading, which the file refuses: number the later ones.
+  const used = new Map<string, number>()
+  for (const group of groups.values()) {
+    const prs = [...new Set(group.map(({ pr }) => pr))].sort((a, b) => a - b)
+    if (prs.length < 2) continue
+    const [first] = group
+    const coded = first.path !== null
+    const text = normalizeText(coded ? first.quote ?? '' : first.evidence ?? '')
+    const base = suggestedHeading(first.rule, text)
+    const seen = (used.get(JSON.stringify([first.repo, base])) ?? 0) + 1
+    used.set(JSON.stringify([first.repo, base]), seen)
+    const heading = seen > 1 ? `${base} (${seen})` : base
+    if (existing.has(heading)) continue
+    const dismissals = group
+      .map((row): SuggestionDismissal => ({
+        pr: row.pr, run: row.run_id, findingId: row.finding_id, path: row.path, kind: row.dismissal_kind as SuggestionDismissal['kind'],
+        reason: row.reason ? normalizeText(row.reason) : null,
+      }))
+      .sort((a, b) => a.pr - b.pr || a.run.localeCompare(b.run, undefined, { numeric: true }) || a.findingId.localeCompare(b.findingId))
+    const paths = [...new Set(group.flatMap(({ path }) => path === null ? [] : [path]))].sort()
+    const lines = [...new Set(dismissals.map(({ pr, kind, reason }) => `- #${pr} (${kind})${reason ? `: ${reason}` : ''}`))]
+    const entry = [
+      `## ${heading}`,
+      `Dismissed as not a problem on PRs ${prList(prs)}${paths.length ? ` (${paths.join(', ')})` : ''}:`,
+      ...lines,
+    ].join('\n')
+    suggestions.push({
+      repository: first.repository, rule: first.rule, quote: coded ? text : null, evidence: coded ? null : text, paths, heading, entry, dismissals,
+    })
+  }
+  return suggestions.sort((a, b) => a.repository.localeCompare(b.repository) || a.heading.localeCompare(b.heading))
 }

@@ -43,7 +43,7 @@ Decisions are accepted once the run's report is done, and also after the run fin
 | `decided` | Decided outside the code: a design doc, an issue, a team call | Required: where it was decided, as a link or a short note |
 | `not-worth-it` | Valid, but not worth acting on | Optional |
 
-Dismissals recorded before kinds existed (state schema 21 and earlier) read as `unknown`. The kind shows in `finding status`, the stats export and the analytics page. Later, dismissals of each kind may suggest entries for the non-findings list; for now they're only counted.
+Dismissals recorded before kinds existed (state schema 21 and earlier) read as `unknown`. The kind shows in `finding status`, the stats export and the analytics page. Contradicted and decided dismissals also [suggest non-findings entries](#suggested-non-findings).
 
 An incremental run's stage spec lists the PR's open and dismissed findings in `baselineFindings`, from execute onwards. Plan, explain and audit never see it. Each dismissed one carries its `reason` and `dismissalKind`. Report revalidates the open findings and does not raise a dismissed one again without new evidence: for a `contradicted` one, that's the cited code changing or no longer handling it.
 
@@ -57,6 +57,18 @@ Two more inputs record points that are already settled, and the report applies o
 Only the report stage reads them (and a Lite review's single pass, which writes the report), and the verifier, through the verification input's `context`. Plan, explain, audit, nearby and execute never do, so they still look at the change fresh.
 
 The rule: a finding that an open or resolved thread already raises at the same location, or that a non-findings entry describes, isn't raised again without new evidence. The report lists it under **Also noted**, as "Already raised in review" with the thread's link, or "Not a problem here, per non-findings entry" with its heading (report-prose.json `settled`). With new evidence, such as a resolved thread whose fix doesn't hold at this head, the report raises it, says what's new, and names the thread or entry it overrides next to the evidence (`details[ID].overrides`). The renderer refuses a thread link `comments.md` doesn't list, and a heading `non-findings.md` doesn't have.
+
+### Suggested non-findings
+
+When the same point is dismissed as `contradicted` or `decided` on two or more PRs of a repository, ReviewKit suggests an entry for `.reviewkit/org/non-findings.md`. The same point means the same rule and whitespace-normalized quote, whatever the file, so one idiom dismissed in different files counts together. A finding without a path uses its rule and evidence. The scope finding never counts. In each PR only a finding's latest decision counts, so a later filing withdraws the dismissal, and several runs of one PR count as one PR. `not-worth-it` and untyped dismissals never suggest an entry: the first are valid findings, and the second don't say why.
+
+Each suggestion is a ready-to-paste entry: a `## ` heading naming the rule and a short quote, and a body listing each PR with its dismissal kind and reason. It shows in three places:
+
+- `reviewkit finding dismiss` prints it right after the dismissal that makes a point repeat;
+- `reviewkit status --verbose` lists every suggestion under **Suggested non-findings**, after the outcome counts;
+- `reviewkit status --json` carries them in `nonFindingSuggestions` ([stats-export.md](stats-export.md)).
+
+ReviewKit never writes the file. Read the entry and, if it holds, add it yourself, rewording the reason as you see fit. Keep the heading as suggested: a suggestion whose heading the file already has isn't shown again, and one with an edited heading would be. When two suggestions would share a heading, the later ones get a number, such as `(2)`, so every heading stays unique.
 
 ## Counts per rule and model
 

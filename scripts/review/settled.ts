@@ -12,6 +12,9 @@
  * names what it overrides (`details[ID].overrides`). This module builds the
  * file, parses the entries and checks those references.
  */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ORG_NON_FINDINGS_PATH } from './config'
 import { markdownHeadings } from './markdown'
 import { untrustedBlock } from './context-limits'
 
@@ -42,6 +45,12 @@ export function nonFindingEntries(text: string): { entries: { heading: string; b
   }
   if (text.trim() && !entries.length) errors.push('add one level-two heading (## …) per entry')
   return { entries, errors }
+}
+
+/** The headings of the project's `.reviewkit/org/non-findings.md` at `root`; none when it has no such file. */
+export function nonFindingHeadings(root: string): string[] {
+  const file = join(root, ORG_NON_FINDINGS_PATH)
+  return existsSync(file) ? nonFindingEntries(readFileSync(file, 'utf8')).entries.map(({ heading }) => heading) : []
 }
 
 // ── comments.md ─────────────────────────────────────────────────────────────
