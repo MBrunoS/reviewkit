@@ -4066,7 +4066,7 @@ describe('a Lite review, through the bundle', () => {
     expect(deep.status, deep.stderr).toBe(0)
     expect(deep.stdout).toContain('Review level: deep (risk path src/auth/session.ts)')
     expect(deep.stdout).toContain('Ultra is available with --ultra')
-    const settings = (mutation: boolean) => invoke(['settings', 'set', '--json'], JSON.stringify({ stages: { mutation } }))
+    const settings = (mutation: boolean) => invoke(['settings', 'set', '--json'], JSON.stringify({ stages: { mutation, secondExplain: mutation } }))
     expect(settings(true).status).toBe(0)
     const ultra = run('run', 'start', '7', '--ultra', '--replace')
     expect(ultra.status, ultra.stderr).toBe(0)
@@ -4074,11 +4074,13 @@ describe('a Lite review, through the bundle', () => {
     expect(ultra.stdout).not.toContain('Ultra is available')
     expect(ultra.stdout).toMatch(/Confirmation required: Ultra always requires confirmation\. Lite estimate: ~/)
     expect(ultra.stdout).toContain('Mutation check: enabled.')
+    expect(ultra.stdout).toContain('Second explainer: enabled with a distinct model.')
     expect(settings(false).status).toBe(0)
 
     const id = '7-3'
     expect(JSON.parse(run('status', id, '--json').stdout).runs[0]).toMatchObject({
       activity: 'waiting', waitingFor: 'confirmation', next: { ready: [] }, mutationCheck: { run: true },
+      stages: expect.arrayContaining([expect.objectContaining({ stage: 'second-explain', state: 'pending' })]),
     })
     expect(JSON.parse(run('next', id, '--json').stdout)).toMatchObject({ waitingFor: 'confirmation', ready: [] })
     expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'waiting', waitingFor: 'confirmation', ready: [] })
@@ -4108,6 +4110,76 @@ describe('work and submit, through the bundle', () => {
   const submit = (id: string, stage: string, attempt: string, ...args: string[]) => run('submit', id, stage, '--attempt', attempt, ...args)
   const stageOf = (id: string, stage: string) =>
     JSON.parse(run('status', id, '--json').stdout).runs[0].stages.find((s: { stage: string }) => s.stage === stage)
+
+  it('refuses a submit for a second explainer the run did not schedule', () => {
+    const r = seed({ level: 'standard' })
+    meta(r)
+    const result = submit(r.id, 'second-explain', 'unused', '--no-claim')
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('reviewkit submit refused: second-explain is skipped')
+    expect(result.stderr).not.toContain('TypeError')
+  })
+
+  it('runs an independent second explainer on Ultra and renders its questions outside the verdict', () => {
+    const head = taskCommit(1)
+    const r = seed({
+      head, base: head, level: 'ultra', skip: { execute: 'fixture', nearby: 'fixture', handoff: 'fixture' },
+      config: {
+        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
+        stages: { ...DEFAULT_SETTINGS.stages, secondExplain: true }, models: DEFAULT_SETTINGS.models,
+      },
+    })
+    meta(r)
+    intent(r.id)
+    expect(invoke(['settings', 'set', '--json'], JSON.stringify({
+      subagents: false, stages: { secondExplain: false }, models: { claude: { explain: 'opus', explainDeep: 'sonnet' } },
+    })).status).toBe(0)
+    const primary = json(work(r.id))
+    expect(primary).toMatchObject({ began: 'explain', spec: { execution: { mode: 'subagent', model: 'opus' } } })
+    expect(primary.ready).not.toContain('second-explain')
+    write(r.id, 'explain.md', '## What the diff does\nSaves a task.\n')
+    const second = json(submit(r.id, 'explain', primary.attempt, '--model', 'claude-opus-4-5', '--host', 'claude'))
+    expect(second).toMatchObject({ began: 'second-explain', spec: {
+      execution: { mode: 'subagent', model: 'sonnet' }, previousRun: null, previousWorkspace: null,
+      output: { files: ['second-explain.md'] },
+    } })
+    expect(second.spec).not.toHaveProperty('evidence')
+    expect(second.spec).not.toHaveProperty('baselineFindings')
+    expect(second.spec.inputs.map((input: string) => input.split('/').at(-1))).not.toContain('explain.md')
+    expect(stageOf(r.id, 'second-explain').state).toBe('running')
+    write(r.id, 'second-explain.md', '## What the diff does\nSaves a task after a retry.\n')
+    expect(submit(r.id, 'second-explain', second.attempt, '--model', 'opus', '--no-claim').stderr).toContain('pinned alternate model')
+    expect(submit(r.id, 'second-explain', second.attempt, '--no-claim').stderr).toContain('pinned alternate model')
+    expect(stageOf(r.id, 'second-explain').state).toBe('running')
+    expect(json(submit(r.id, 'second-explain', second.attempt, '--model', 'claude-sonnet-4-5', '--no-claim')).submitted).toBe('second-explain')
+    expect(artifact(r.id, 'explain.md')).toBe('## What the diff does\nSaves a task.\n')
+
+    const prose = { summary: summary(sourceLink(head, 1), 1) }
+    write(r.id, 'report-prose.json', JSON.stringify(prose))
+    expect(run('report', r.id).stderr).toContain('supply explainerDisagreements')
+    const question = 'Does saving retry after a timeout or return immediately?'
+    write(r.id, 'report-prose.json', JSON.stringify({ ...prose, explainerDisagreements: [question] }))
+    step('report', r.id)
+    expect(artifact(r.id, 'report.md')).toContain('Second explainer: ran on claude-sonnet-4-5')
+    expect(artifact(r.id, 'report.md')).toContain(`## Explainer disagreements\n- ${question}`)
+    expect(JSON.parse(artifact(r.id, 'review.json'))).toMatchObject({ verdict: { blocking: false }, findings: [] })
+  })
+
+  it.each([undefined, 'claude-sonnet-4-5'])('skips the second explainer after an unproven or overlapping primary model (%s)', (model) => {
+    const r = seed({
+      level: 'ultra', config: {
+        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
+        stages: { ...DEFAULT_SETTINGS.stages, secondExplain: true }, models: DEFAULT_SETTINGS.models,
+      },
+    })
+    meta(r)
+    const primary = json(work(r.id))
+    write(r.id, 'explain.md', '## What the diff does\nSaves a task.\n')
+    expect(json(submit(r.id, 'explain', primary.attempt, '--host', 'claude', ...(model ? ['--model', model] : []))).began).toBe('plan')
+    expect(stageOf(r.id, 'second-explain')).toMatchObject({
+      state: 'skipped', reason: model ? 'the primary actually used the alternate model' : 'the primary explanation has no recorded model',
+    })
+  })
 
   it("skips a Standard run's execute when the audit lists no untested high-risk case, and runs it otherwise", () => {
     const go = (level: string, audit: string) => {

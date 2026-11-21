@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, citationsOf, subjectFromIntent, titleOf } from './check-report'
+import { copiedTextProblem, gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, citationsOf, subjectFromIntent, titleOf } from './check-report'
 import { hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
 import { isPrTarget, kindOf, short } from './target'
 import { CATEGORIES, FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
@@ -44,6 +44,8 @@ export interface Prose {
   /** Structured observations from the opt-in Lite pass. */
   liteChecks?: unknown
   notes?: string
+  /** Questions raised by comparing the two Ultra explanations. */
+  explainerDisagreements?: string[]
   usage?: string
   confirmedBy?: string
   humanResults?: string
@@ -60,7 +62,7 @@ export interface Prose {
  * `details` entry. The report and Lite skills spell them out, so a stage never
  * reads this file or the docs to learn the shape (#86).
  */
-export const PROSE_FIELDS = ['summary', 'header', 'notes', 'details', 'settled', 'usage', 'trivial'] as const
+export const PROSE_FIELDS = ['summary', 'header', 'notes', 'details', 'settled', 'explainerDisagreements', 'usage', 'trivial'] as const
 export const FINDING_PROSE_FIELDS = ['title', 'what', 'reason', 'fix', 'draft', 'evidenceKind', 'sourceModels', 'sourceStages', 'removedBehaviour', 'raisedAs', 'overrides'] as const
 
 /** What a Standard review leaves to Deep beyond its skipped stages (#61). The `Skipped:` line still lists those. */
@@ -147,7 +149,7 @@ function mutationNote(run: Run, ws: string): string {
 export const LITE_NOTE = 'Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.'
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
   .replace(/[\\[`*_\]]/g, '\\$&')
-const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Mechanical changes)\s*$|\*\*\d+ blockers? ·)/im
+const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
 
 function readProse(ws: string): Prose {
   const prose = JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')) as Prose
@@ -157,6 +159,11 @@ function readProse(ws: string): Prose {
     if (text === undefined) continue
     if (typeof text !== 'string' || !text.trim()) throw new Error(`report-prose.json: ${field} must be non-empty text`)
     if (generatedHeading.test(text) || text.split(/\r?\n/).some((line) => FAST_APPROVAL_HEADING.test(line.trim()))) throw new Error(`report-prose.json: ${field} contains a generated report heading or verdict`)
+  }
+  const disagreements = prose.explainerDisagreements
+  if (disagreements !== undefined && (!Array.isArray(disagreements) || disagreements.some((line) =>
+    typeof line !== 'string' || !line.trim() || line.length > 500 || /[\r\n]/.test(line) || copiedTextProblem(line)))) {
+    throw new Error('report-prose.json: explainerDisagreements must be an array of non-empty, standalone reviewer questions')
   }
   if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error('the trivial report must be one Trivial: line')
   return prose
@@ -313,7 +320,10 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
     if (entries.length) sections.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
   }
   overflow.push(...(prose.settled ?? []).map(settledNote))
-  sections.push(mechanical, prose.notes, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage)
+  const disagreements = prose.explainerDisagreements ?? []
+  sections.push(mechanical, prose.notes, disagreements.length
+    ? `## Explainer disagreements\n${disagreements.map((lead) => `- ${plain(lead)}`).join('\n')}`
+    : undefined, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage)
   return sections.filter(Boolean).join('\n\n') + '\n'
 }
 
@@ -529,7 +539,12 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     if (drift) exportedFindings.unshift(drift)
     const unchecked = uncheckedOf(db, run.key)
     const fastApproval = fastApprovalForRun(run, prose, exportedFindings, unchecked.length > 0)
-    const skippedStages = stagesOf(db, run.key).filter((row) => row.state === 'skipped')
+    const stages = stagesOf(db, run.key)
+    const secondExplain = stages.find((row) => row.stage === 'second-explain' && row.state === 'done')
+    if ((prose.explainerDisagreements !== undefined) !== Boolean(secondExplain)) {
+      throw new Error('report-prose.json: supply explainerDisagreements (an empty array if the explanations agree) only when the second explainer completed')
+    }
+    const skippedStages = stages.filter((row) => row.state === 'skipped')
     const budgetRow = budgetRowOf(db, run.key)
     const budgetTokens = tokensOf(db, run)
     const review: Review = {
@@ -567,6 +582,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run.target)], run.head) : '',
       run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
       mutationNote(run, ws),
+      secondExplain ? `Second explainer: ran on ${plain(secondExplain.model ?? 'unknown model')}` : '',
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
       run.level === 'lite' ? LITE_NOTE
         : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
@@ -574,7 +590,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       run.level === 'standard' && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
         plan: readIfThere(join(ws, 'plan.md')), explain, audit: readIfThere(join(ws, 'audit.md')),
       })) ?? '' : '',
-      inlineNote(stagesOf(db, run.key)),
+      inlineNote(stages),
       budgetNote(db, run),
       unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
       unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',

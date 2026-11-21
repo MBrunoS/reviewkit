@@ -96,6 +96,7 @@ const STAGE_LABELS: Record<keyof Choices['settings']['stages'], string> = {
   verifyFindings: 'Verify findings',
   revertCheck: 'Revert check',
   mutation: 'Mutation check',
+  secondExplain: 'Second explainer',
   execute: 'Execute',
   handoff: 'Hand-off',
 }
@@ -119,6 +120,7 @@ async function ask(start: Choices): Promise<Choices> {
       { value: 'verifyFindings', label: STAGE_LABELS.verifyFindings, hint: 'a second model checks unproven claims' },
       { value: 'revertCheck', label: STAGE_LABELS.revertCheck, hint: 'do the PR’s tests fail without its change? 1–3 min' },
       { value: 'mutation', label: STAGE_LABELS.mutation, hint: 'tests small changes to added code in Ultra, after the revert check' },
+      { value: 'secondExplain', label: STAGE_LABELS.secondExplain, hint: 'compares two independent model explanations in Ultra' },
       { value: 'execute', label: STAGE_LABELS.execute, hint: 'probes untested cases on the PR running locally*' },
       { value: 'handoff', label: STAGE_LABELS.handoff, hint: 'leaves the app running with a checklist for you*' },
     ],
@@ -173,6 +175,7 @@ async function ask(start: Choices): Promise<Choices> {
         verifyFindings: stages.includes('verifyFindings'),
         revertCheck: stages.includes('revertCheck'),
         mutation: stages.includes('mutation'),
+        secondExplain: stages.includes('secondExplain'),
         execute: stages.includes('execute'),
         handoff: stages.includes('handoff'),
       },

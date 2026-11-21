@@ -12,7 +12,7 @@
  *   - blindParaphrase: explain.md's "What the diff does" is written before
  *     `intent.md` is read: in the explain subagent's log when explain's spec
  *     says `subagent`, across the coordinator's calls when it says `inline`.
- *   - subagentStages: when explain's or nearby's stage spec says `subagent`,
+ *   - subagentStages: when a stage spec says `subagent`,
  *     the stage runs in a subagent, and the coordinator doesn't read its
  *     output before that subagent's log ends. A stage run inline anyway is
  *     reported, with the reason the coordinator gave (`--inline-reason`).
@@ -396,10 +396,10 @@ export function readTrace(streams: LogStream[], pr: Stem, root?: string, run?: P
 
 // ---- the rules ----
 
-const STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z]+)`)
-const STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z]+)`)
+const STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z-]+)`)
+const STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z-]+)`)
 /** The coarse lifecycle: `work` claims a stage and `submit` completes one. */
-const WORK_STEP = new RegExp(String.raw`${CLI}\s+(work|submit)\s+\d+-\d+(?:\s+([a-z]+))?`)
+const WORK_STEP = new RegExp(String.raw`${CLI}\s+(work|submit)\s+\d+-\d+(?:\s+([a-z][a-z-]*))?`)
 const PLAN_SUBMITTED = new RegExp(String.raw`${CLI}\s+submit\s+\d+-\d+\s+plan\b`)
 
 /**
@@ -481,7 +481,7 @@ export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
   })
 }
 
-const SUBAGENT_STAGES = ['explain', 'nearby'] as const
+const SUBAGENT_STAGES = ['explain', 'nearby', 'second-explain'] as const
 
 const EXPLAIN_SKILL = 'skills/review-explain/SKILL.md'
 
@@ -491,21 +491,21 @@ const EXPLAIN_SKILL = 'skills/review-explain/SKILL.md'
  * code-mode script can also apply a patch beside its shell commands: the
  * patch counts by its text.
  */
-const writesParaphrase = (c: ToolCall) => c.writes.some((p) => basename(p) === 'explain.md')
-  && (hasParaphrase(c.command === undefined ? c.input : shellPayload(c.command, 'explain.md'))
-    || (c.command !== undefined && patchFiles(c.input).some((p) => basename(p) === 'explain.md') && hasParaphrase(unescapeLines(c.input))))
+const writesParaphrase = (c: ToolCall, file: string) => c.writes.some((p) => basename(p) === file)
+  && (hasParaphrase(c.command === undefined ? c.input : shellPayload(c.command, file))
+    || (c.command !== undefined && patchFiles(c.input).some((p) => basename(p) === file) && hasParaphrase(unescapeLines(c.input))))
 
 /**
  * Each read of `intent.md` among `calls` before the first of them writes the
  * paraphrase. The call that writes it counts too when its text reads the
  * intent first: one Codex script can write explain.md and then read intent.md.
  */
-function intentReadsBefore(calls: ToolCall[]): { call: ToolCall; path: string }[] {
-  const written = calls.findIndex(writesParaphrase)
+function intentReadsBefore(calls: ToolCall[], file = 'explain.md'): { call: ToolCall; path: string }[] {
+  const written = calls.findIndex((c) => writesParaphrase(c, file))
   const intent = (call: ToolCall) => call.reads.filter((p) => basename(p) === 'intent.md').map((path) => ({ call, path }))
   if (written < 0) return calls.flatMap(intent)
   const writer = calls[written]
-  const readFirst = writer.input.indexOf('intent.md') >= 0 && writer.input.indexOf('intent.md') < writer.input.indexOf('explain.md')
+  const readFirst = writer.input.indexOf('intent.md') >= 0 && writer.input.indexOf('intent.md') < writer.input.indexOf(file)
   return [...calls.slice(0, written).flatMap(intent), ...(readFirst ? intent(writer) : [])]
 }
 
@@ -545,7 +545,7 @@ export function blindParaphrase(trace: Trace): Violation[] {
 }
 
 /**
- * The execution mode each of explain's and nearby's stage specs gave, as the
+ * The execution mode each background stage's spec gave, as the
  * coordinator received them. The spec applies the settings. A stage whose
  * specs disagree counts as `subagent`: it was asked for at least once.
  */
@@ -612,7 +612,8 @@ export function subagentStages(trace: Trace): Violation[] {
       out.push(violation('subagents', spec, `${stage}'s spec said subagent, but it ran inline; the coordinator said why: "${reason}"`))
       continue
     }
-    if (!workers.size) out.push(violation('subagents', spec, `${stage}'s spec said subagent, but no subagent ran it`))
+    const skipped = stage === 'second-explain' && trace.calls.some((c) => !c.worker && /: second-explain skipped \(run /.test(printed(c.result)))
+    if (!workers.size && !skipped) out.push(violation('subagents', spec, `${stage}'s spec said subagent, but no subagent ran it`))
     for (const c of trace.calls) if (!c.worker && does(c)) out.push(violation('subagents', c, `the coordinator did ${stage}'s work itself`))
     const output = (p: string) => basename(p) === file || (stage === 'nearby' && /(^|\/)issues\/[^/]+\.md$/.test(p))
     for (const log of trace.logs.filter(({ id }) => workers.has(id))) {
@@ -623,6 +624,14 @@ export function subagentStages(trace: Trace): Violation[] {
     }
   }
   return out
+}
+
+/** The second explainer writes its own paraphrase before opening intent. */
+function secondParaphrase(trace: Trace): Violation[] {
+  const file = OUTPUT['second-explain']!
+  const workers = new Set(trace.calls.filter((c) => c.worker && (c.reads.some((p) => p.endsWith('skills/review-second-explain/SKILL.md')) || c.writes.some((p) => basename(p) === file))).map((c) => c.log))
+  return [...workers].flatMap((log) => intentReadsBefore(trace.calls.filter((c) => c.log === log), file).map(({ call, path }) =>
+    violation('blind-paraphrase', call, `the second explainer read ${path} before writing "What the diff does" to ${file}`)))
 }
 
 /** The same call this many times in a row is polling. */
@@ -661,7 +670,7 @@ export function workerLifecycle(trace: Trace): Violation[] {
 /** Every rule, violations in time order. */
 export function checkTrace(trace: Trace, isTest = testPath(), { planRan = true }: { planRan?: boolean } = {}): Violation[] {
   // A run that never planned (Lite) has no blind plan to protect.
-  return [...(planRan ? blindPlan(trace, isTest) : []), ...blindParaphrase(trace), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)]
+  return [...(planRan ? blindPlan(trace, isTest) : []), ...blindParaphrase(trace), ...secondParaphrase(trace), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)]
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
 }
 
