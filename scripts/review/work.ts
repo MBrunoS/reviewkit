@@ -157,7 +157,7 @@ function closed(db: Db, run: Run, session: string | undefined): WorkResult | und
     assertCoordinator(run, session)
   } catch (error) {
     if (!(error instanceof Refused)) throw error
-    return run.waitingFor && run.coordinatorSession && run.coordinatorSession === session
+    return run.waitingFor && (run.coordinatorSession === undefined || run.coordinatorSession === session)
       ? { ...base, status: 'waiting', waitingFor: run.waitingFor, message: error.message }
       : { ...base, status: 'blocked', message: error.message }
   }

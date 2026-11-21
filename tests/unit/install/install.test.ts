@@ -79,6 +79,7 @@ describe('apply and uninstall', () => {
     const link = join(env.claudeDir, 'skills', 'review-plan')
     expect(readlinkSync(link)).toBe(join(root, 'skills', 'review-plan'))
     expect(JSON.parse(readFileSync(join(env.configDir, 'settings.json'), 'utf8'))).toEqual(choices.settings)
+    expect(choices.settings.stages.mutation).toBe(false)
 
     const again = applyPlan(plan(choices, env), choices, env)
     expect(again.every((r) => r.outcome === 'unchanged')).toBe(true)
