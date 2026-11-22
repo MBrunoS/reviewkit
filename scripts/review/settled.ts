@@ -78,6 +78,9 @@ export const COMMENTS_PAGE = 100
 
 const COMMENT_FIELDS = 'url body authorAssociation author { __typename login }'
 /** One GraphQL call: the PR's review threads (opening comment and latest reply) and its top-level comments. */
+/** The closing issues the comments query brings along, so `run start` needs no `gh issue view` per issue. */
+const CLOSING_ISSUES_PAGE = 10
+
 export const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -90,6 +93,7 @@ export const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: I
         }
       }
       comments(first: ${COMMENTS_PAGE}) { totalCount nodes { ${COMMENT_FIELDS} } }
+      closingIssuesReferences(first: ${CLOSING_ISSUES_PAGE}) { nodes { number title body url } }
     }
   }
 }`
@@ -100,6 +104,24 @@ export function commentsQueryArgs(prUrl: string): string[] {
   const [, owner, name, , number] = url.pathname.split('/')
   return ['api', 'graphql', ...(url.hostname === 'github.com' ? [] : ['--hostname', url.hostname]),
     '-f', `query=${COMMENTS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`]
+}
+
+export interface ClosingIssue { number: number; title: string; body: string; url: string }
+
+/**
+ * The closing issues in the comments query's reply, by URL. Empty when the
+ * reply has none or isn't one: the caller then looks each issue up itself.
+ */
+export function parseClosingIssues(json: string): Map<string, ClosingIssue> {
+  try {
+    const nodes = JSON.parse(json)?.data?.repository?.pullRequest?.closingIssuesReferences?.nodes
+    if (!Array.isArray(nodes)) return new Map()
+    // An issue the token can't read comes back null.
+    return new Map(nodes.filter((issue): issue is ClosingIssue => typeof issue?.url === 'string' && typeof issue.number === 'number')
+      .map((issue) => [issue.url, { number: issue.number, title: issue.title ?? '', body: issue.body ?? '', url: issue.url }]))
+  } catch {
+    return new Map()
+  }
 }
 
 /** Parse the query's reply. Throws when it isn't one: the caller writes a note instead. */

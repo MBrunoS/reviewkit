@@ -9094,6 +9094,7 @@ __export(settled_exports, {
   isBot: () => isBot,
   nonFindingEntries: () => nonFindingEntries,
   nonFindingHeadings: () => nonFindingHeadings,
+  parseClosingIssues: () => parseClosingIssues,
   parseReviewComments: () => parseReviewComments,
   refProblem: () => refProblem,
   renderComments: () => renderComments,
@@ -9136,6 +9137,15 @@ function commentsQueryArgs(prUrl) {
     "-F",
     `number=${number}`
   ];
+}
+function parseClosingIssues(json) {
+  try {
+    const nodes = JSON.parse(json)?.data?.repository?.pullRequest?.closingIssuesReferences?.nodes;
+    if (!Array.isArray(nodes)) return /* @__PURE__ */ new Map();
+    return new Map(nodes.filter((issue) => typeof issue?.url === "string" && typeof issue.number === "number").map((issue) => [issue.url, { number: issue.number, title: issue.title ?? "", body: issue.body ?? "", url: issue.url }]));
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
 }
 function parseReviewComments(json) {
   const pr = JSON.parse(json)?.data?.repository?.pullRequest;
@@ -9241,7 +9251,7 @@ function settledProblems(prose, findingIds, sources) {
   }
   return problems;
 }
-var COMMENTS_FILE, NON_FINDINGS_FILE, SETTLED_RULE, COMMENTS_PAGE, COMMENT_FIELDS, COMMENTS_QUERY, isBot, COMMENT_BODY_CHARS, who, oneLine, THREAD_ANCHOR;
+var COMMENTS_FILE, NON_FINDINGS_FILE, SETTLED_RULE, COMMENTS_PAGE, COMMENT_FIELDS, CLOSING_ISSUES_PAGE, COMMENTS_QUERY, isBot, COMMENT_BODY_CHARS, who, oneLine, THREAD_ANCHOR;
 var init_settled = __esm({
   "scripts/review/settled.ts"() {
     "use strict";
@@ -9253,6 +9263,7 @@ var init_settled = __esm({
     SETTLED_RULE = ["skills", "review-pr", "settled.md"];
     COMMENTS_PAGE = 100;
     COMMENT_FIELDS = "url body authorAssociation author { __typename login }";
+    CLOSING_ISSUES_PAGE = 10;
     COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -9265,6 +9276,7 @@ var init_settled = __esm({
         }
       }
       comments(first: ${COMMENTS_PAGE}) { totalCount nodes { ${COMMENT_FIELDS} } }
+      closingIssuesReferences(first: ${CLOSING_ISSUES_PAGE}) { nodes { number title body url } }
     }
   }
 }`;
@@ -11748,8 +11760,11 @@ var init_purge = __esm({
 var cleanup_exports = {};
 __export(cleanup_exports, {
   APP_WORKTREE_PREFIX: () => APP_WORKTREE_PREFIX,
+  HOUSEKEEPING_INTERVAL_MS: () => HOUSEKEEPING_INTERVAL_MS,
   REVERT_WORKTREE_PREFIX: () => REVERT_WORKTREE_PREFIX,
+  housekeepingDue: () => housekeepingDue,
   main: () => main7,
+  markHousekeeping: () => markHousekeeping,
   olderThan: () => olderThan,
   pruneRevertWorktrees: () => pruneRevertWorktrees,
   removeClosedPrs: () => removeClosedPrs,
@@ -11762,7 +11777,7 @@ __export(cleanup_exports, {
   worktreeOwner: () => worktreeOwner
 });
 import { execFileSync as execFileSync8, spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync11, readdirSync as readdirSync2, readFileSync as readFileSync13, realpathSync as realpathSync4, rmSync as rmSync3, statSync as statSync3 } from "node:fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync4, readdirSync as readdirSync2, readFileSync as readFileSync13, realpathSync as realpathSync4, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { basename, dirname as dirname4, join as join11, resolve as resolve2 } from "node:path";
 function unfiledDrafts(drafts) {
@@ -11984,11 +11999,23 @@ function applyRetention(root, open, policy, dryRun, log, except) {
 }
 function removeClosedPrs(root, except, log = console.log, policy = {}, env = process.env, sinceLast = false) {
   const local = localPrs(root).all.filter((n) => n > 0 && n !== except);
-  if (!local.length && !hasRetention(policy)) return;
+  if (!local.length && !hasRetention(policy)) return true;
   const open = openPrs(root, log, env);
-  if (!open) return;
+  if (!open) return false;
   for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true });
   if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : void 0);
+  return true;
+}
+function housekeepingDue(root, now2 = Date.now(), interval = HOUSEKEEPING_INTERVAL_MS) {
+  try {
+    return now2 - statSync3(housekeepingStamp(root)).mtimeMs >= interval;
+  } catch {
+    return true;
+  }
+}
+function markHousekeeping(root) {
+  mkdirSync4(join11(root, ".review"), { recursive: true });
+  writeFileSync3(housekeepingStamp(root), (/* @__PURE__ */ new Date()).toISOString() + "\n");
 }
 async function main7({ positionals, values: values2 }) {
   if (values2.purge === true) {
@@ -12059,7 +12086,7 @@ function numberTargets(root, names) {
     db.close();
   }
 }
-var REVERT_WORKTREE_PREFIX, APP_WORKTREE_PREFIX, git, deleteRef, hasRetention;
+var REVERT_WORKTREE_PREFIX, APP_WORKTREE_PREFIX, git, deleteRef, hasRetention, HOUSEKEEPING_INTERVAL_MS, housekeepingStamp;
 var init_cleanup = __esm({
   "scripts/review/cleanup.ts"() {
     "use strict";
@@ -12075,6 +12102,8 @@ var init_cleanup = __esm({
     git = (args, root) => execFileSync8("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
     deleteRef = (root, name) => git(["update-ref", "-d", `refs/review/${name}`], root);
     hasRetention = ({ days, perPr }) => days !== void 0 || perPr !== void 0;
+    HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
+    housekeepingStamp = (root) => join11(root, ".review", ".housekeeping");
   }
 });
 
@@ -13395,7 +13424,7 @@ __export(report_exports, {
 });
 import { execFileSync as execFileSync9 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync13, readFileSync as readFileSync16, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync13, readFileSync as readFileSync16, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join13 } from "node:path";
 function isNoneNote(line) {
   const text2 = line.replace(/^[\s_*`]+|[\s_*`]+$/g, "");
@@ -13618,7 +13647,7 @@ function publish(ws, report, review) {
   const files = [["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
   const suffix = `.${randomUUID3()}.tmp`;
   try {
-    for (const [file, contents] of files) writeFileSync3(join13(ws, file + suffix), contents, { flag: "wx" });
+    for (const [file, contents] of files) writeFileSync4(join13(ws, file + suffix), contents, { flag: "wx" });
     for (const [file] of files) renameSync2(join13(ws, file + suffix), join13(ws, file));
   } finally {
     for (const [file] of files) rmSync4(join13(ws, file + suffix), { force: true });
@@ -14408,7 +14437,7 @@ __export(run_start_exports, {
 });
 import { execFileSync as execFileSync11, spawnSync as spawnSync3 } from "node:child_process";
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { copyFileSync, existsSync as existsSync14, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync18, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync4 } from "node:fs";
+import { copyFileSync, existsSync as existsSync14, mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, readFileSync as readFileSync18, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { dirname as dirname5, join as join15 } from "node:path";
 function main11(args) {
@@ -14707,7 +14736,7 @@ function startReview(db, repo, root, subject, options) {
   }
   const number = local ? targetNumber(db, repo, key, true) : Number(pr);
   pruneRevertWorktrees(log);
-  removeClosedPrs(root, number, log, settings.retention, env, sinceLast);
+  if (housekeepingDue(root) && removeClosedPrs(root, number, log, settings.retention, env, sinceLast)) markHousekeeping(root);
   const headRef = `refs/review/${key}`;
   let head;
   let mergeBase;
@@ -14912,7 +14941,26 @@ function startReview(db, repo, root, subject, options) {
   const layoutFor = (level) => explanationLayout(level, { subagents: settings.subagents, host: options.host, headless });
   const layout = layoutFor(depth.level);
   const explainInline = layout.inline;
+  let reviewComments;
+  let closingIssues = /* @__PURE__ */ new Map();
+  if (view) {
+    try {
+      const reply = execFileSync11("gh", commentsQueryArgs(view.url), { env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 6e4, stdio: noInput("pipe") });
+      closingIssues = parseClosingIssues(reply);
+      reviewComments = parseReviewComments(reply);
+    } catch (error) {
+      const { stdout, stderr } = error;
+      closingIssues = stdout ? parseClosingIssues(stdout) : closingIssues;
+      try {
+        reviewComments = parseReviewComments(stdout ?? "");
+      } catch {
+        reviewComments = (stderr || error.message || "gh failed").trim().split("\n")[0];
+      }
+    }
+  }
   const fetchIssue = (ref) => {
+    const known = closingIssues.get(ref);
+    if (known) return known;
     try {
       return JSON.parse(sh("gh", ["issue", "view", ref, "--json", "number,title,body"]));
     } catch {
@@ -14946,14 +14994,6 @@ ${issue.body || "_(no body)_"}`
       } else {
         missingIssueContext = true;
       }
-    }
-  }
-  let reviewComments;
-  if (view) {
-    try {
-      reviewComments = parseReviewComments(execFileSync11("gh", commentsQueryArgs(view.url), { env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 6e4, stdio: noInput("pipe") }));
-    } catch (error) {
-      reviewComments = (error.stderr || error.message || "gh failed").trim().split("\n")[0];
     }
   }
   const body = (view?.body ?? "").replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
@@ -15026,7 +15066,7 @@ ${issue.body || "_(no body)_"}`
   };
   const startWorkspace = () => {
     const reviewDir = join15(root, ".review");
-    mkdirSync4(reviewDir, { recursive: true });
+    mkdirSync5(reviewDir, { recursive: true });
     const staging = mkdtempSync2(join15(reviewDir, "prepare-"));
     let installedDir;
     const discard = (directory) => {
@@ -15046,13 +15086,13 @@ ${issue.body || "_(no body)_"}`
         install(run3) {
           sh("git", ["update-ref", headRef, head]);
           const outDir = join15(root, run3.workspace);
-          mkdirSync4(dirname5(outDir), { recursive: true });
+          mkdirSync5(dirname5(outDir), { recursive: true });
           renameSync3(staging, outDir);
           installedDir = outDir;
           if (owner.owner === "unknown") markWorkspaceOwner(prDir);
           for (const cut of cuts) recordUnchecked(db, run3.key, "plan", cut, "limit");
           for (const cut of reportCuts) recordUnchecked(db, run3.key, "report", cut, "limit");
-          writeFileSync4(join15(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
+          writeFileSync5(join15(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
           recordArtifactHashes(db, run3, hashes);
           saveRunEstimate(db, run3.key, estimate);
           recordArtifacts(db, run3, ["meta.json"]);
@@ -15071,10 +15111,10 @@ ${issue.body || "_(no body)_"}`
     const writeContext = (name, text2, prefix = "") => {
       const capped = capContext(text2, contextLimits[`${name}Chars`]);
       if (capped.omitted) cuts.push(`${name} context: ${capped.omitted} characters omitted by budget.limits.${name}Chars`);
-      writeFileSync4(join15(outDir, `${name}.md`), prefix + capped.text);
+      writeFileSync5(join15(outDir, `${name}.md`), prefix + capped.text);
     };
-    writeFileSync4(join15(outDir, "source.diff"), sourceDiff + "\n");
-    writeFileSync4(join15(outDir, "tests.diff"), testsDiff + "\n");
+    writeFileSync5(join15(outDir, "source.diff"), sourceDiff + "\n");
+    writeFileSync5(join15(outDir, "tests.diff"), testsDiff + "\n");
     const trivialTicked = !scope?.outsidePaths.length && !incremental && depth.level === "standard" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
     const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
@@ -15116,7 +15156,7 @@ ${untrustedBlock(kind, intentBoundary, kept)}`;
       intent.push(`
 > Context cut: ${omitted} characters omitted (limit ${contextLimits.intentChars}). Inspect the pinned source for omitted context.`);
     }
-    writeFileSync4(join15(outDir, "intent.md"), intent.join("\n") + "\n");
+    writeFileSync5(join15(outDir, "intent.md"), intent.join("\n") + "\n");
     const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
     const excludedTests = excludedFiles.filter((f) => f.kind === "test");
     const excludedOthers = excludedFiles.filter((f) => f.kind !== "test");
@@ -15127,7 +15167,7 @@ Left out of source.diff and tests.diff by ${excluded.map((glob) => `\`${glob}\``
       ...excludedOthers.length ? [table(excludedOthers)] : [],
       ...excludedTests.length ? [`- ${excludedTests.length} test file(s) (${changedLines(excludedTests)} lines), not listed: the planner must not read tests.`] : []
     ].join("\n") : "";
-    writeFileSync4(
+    writeFileSync5(
       join15(outDir, "files.md"),
       [
         `# Changed files \u2014 ${label}`,
@@ -15174,20 +15214,20 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
       cfg.signals.map((rule) => rule.title)
     );
     for (const error of rules.errors) console.warn(`warning: review rule ${error}`);
-    writeFileSync4(join15(outDir, "project.md"), rules.notes);
+    writeFileSync5(join15(outDir, "project.md"), rules.notes);
     const orgMisses = localFile(ORG_MISSES_PATH);
-    if (orgMisses.trim()) writeFileSync4(join15(outDir, "org-misses.md"), orgMisses);
+    if (orgMisses.trim()) writeFileSync5(join15(outDir, "org-misses.md"), orgMisses);
     const nonFindings = localFile(ORG_NON_FINDINGS_PATH);
     if (nonFindings.trim()) {
       for (const error of nonFindingEntries(nonFindings).errors) console.warn(`warning: ${ORG_NON_FINDINGS_PATH} ${error}. Fix it, then check with \`reviewkit check config\``);
-      writeFileSync4(join15(outDir, NON_FINDINGS_FILE), nonFindings);
+      writeFileSync5(join15(outDir, NON_FINDINGS_FILE), nonFindings);
     }
     if (view && reviewComments !== void 0) {
-      if (typeof reviewComments === "string") writeFileSync4(join15(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments));
+      if (typeof reviewComments === "string") writeFileSync5(join15(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments));
       else {
         const rendered = renderComments(reviewComments, { pr: view.number, boundary: intentBoundary, limit: contextLimits.commentsChars });
         if (rendered.omitted) reportCuts.push(`review comments context: ${rendered.omitted} characters omitted by budget.limits.commentsChars`);
-        writeFileSync4(join15(outDir, COMMENTS_FILE), rendered.text);
+        writeFileSync5(join15(outDir, COMMENTS_FILE), rendered.text);
       }
     }
     const removed = removedBlocks(parsedSource);
@@ -15279,7 +15319,7 @@ ${shown}${more}`;
       leftovers: mechanical.groups.flatMap((group) => group.substitutions.map(({ from }) => leftoverOf(from)))
     } : void 0;
     if (mechanicalSummary) {
-      writeFileSync4(join15(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text2) => untrustedBlock(kind, intentBoundary, text2)));
+      writeFileSync5(join15(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text2) => untrustedBlock(kind, intentBoundary, text2)));
     }
     const fastApproval = settings.liteFastApproval && view && depth.level === "lite" && routing2.source === "automatic" ? {
       sourceLines: addedLines(diffOfKind("source")),
@@ -15321,11 +15361,11 @@ ${shown}${more}`;
       ...view && reviewComments !== void 0 ? [COMMENTS_FILE] : []
     ];
     if (baseline) {
-      mkdirSync4(join15(outDir, "baseline"));
+      mkdirSync5(join15(outDir, "baseline"));
       for (const [file, contents] of Object.entries(baseline)) {
         if (contents === void 0) continue;
         const path = join15("baseline", file);
-        writeFileSync4(join15(outDir, path), contents);
+        writeFileSync5(join15(outDir, path), contents);
         files.push(path);
       }
     }
@@ -15350,7 +15390,7 @@ ${shown}${more}`;
       mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== "none" && noMobileSection },
       ...mechanicalSummary ? { mechanical: mechanicalSummary } : {}
     };
-    writeFileSync4(join15(outDir, "report-prose.json"), "{}\n");
+    writeFileSync5(join15(outDir, "report-prose.json"), "{}\n");
     return { meta, files, cuts, reportCuts, fastApproval };
   }
   const started = startWorkspace();
@@ -17375,7 +17415,7 @@ var init_stats_export = __esm({
 
 // scripts/review/analytics.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync16, mkdirSync as mkdirSync5, realpathSync as realpathSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync16, mkdirSync as mkdirSync6, realpathSync as realpathSync5, writeFileSync as writeFileSync6 } from "node:fs";
 import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute5, join as join18, relative, resolve as resolve3 } from "node:path";
 function pageViews(doc) {
   const runs = doc.runs;
@@ -17913,8 +17953,8 @@ ${ANALYTICS_USAGE}`);
   const out = values2.out ? resolve3(String(values2.out)) : defaultReportPath(values2["all-repos"] ? null : doc.repositories[0]);
   const problem = trackedTreeProblem(out, root);
   if (problem) usageError(`reviewkit status: ${problem}`);
-  mkdirSync5(dirname6(out), { recursive: true });
-  writeFileSync5(out, analyticsHtml(doc));
+  mkdirSync6(dirname6(out), { recursive: true });
+  writeFileSync6(out, analyticsHtml(doc));
   log(`Wrote ${out} (${doc.runs.length} finished review${doc.runs.length === 1 ? "" : "s"})`);
   if (!values2.open) return;
   const opened = (deps.open ?? openFile)(out);
@@ -18064,7 +18104,7 @@ var init_stats = __esm({
 });
 
 // scripts/review/revert-job.ts
-import { existsSync as existsSync17, readFileSync as readFileSync20, rmSync as rmSync6, writeFileSync as writeFileSync6 } from "node:fs";
+import { existsSync as existsSync17, readFileSync as readFileSync20, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "node:fs";
 import { join as join19 } from "node:path";
 function revertOff(run2, settingOn) {
   if (run2.level === "lite") return "Lite runs no revert check";
@@ -18113,7 +18153,7 @@ function acquireLock(ws, pinned) {
   const path = join19(ws, REVERT_LOCK);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      writeFileSync6(path, JSON.stringify({ pid: process.pid, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n", { flag: "wx" });
+      writeFileSync7(path, JSON.stringify({ pid: process.pid, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n", { flag: "wx" });
       process.on("exit", () => {
         if (liveJob(ws)?.pid === process.pid) rmSync6(path, { force: true });
       });
@@ -34629,7 +34669,7 @@ var require_lib = __commonJS({
 
 // scripts/review/mutation-check.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync7 } from "node:fs";
+import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { join as join24 } from "node:path";
 function mutationsOf(file, source, lines) {
   if (!/\.[cm]?[jt]sx?$/.test(file) || lines !== "all" && lines.size === 0) return [];
@@ -34731,8 +34771,8 @@ function writeMutationReport(outDir, report) {
   try {
     const md = "mutation-check.md";
     const json = "mutation-check.json";
-    writeFileSync7(join24(staging, md), lines.join("\n") + "\n");
-    writeFileSync7(join24(staging, json), JSON.stringify(report, null, 2) + "\n");
+    writeFileSync8(join24(staging, md), lines.join("\n") + "\n");
+    writeFileSync8(join24(staging, json), JSON.stringify(report, null, 2) + "\n");
     renameSync4(join24(staging, md), join24(outDir, md));
     renameSync4(join24(staging, json), join24(outDir, json));
   } finally {
@@ -34824,7 +34864,7 @@ __export(revert_check_exports, {
   main: () => main19
 });
 import { execFileSync as execFileSync14, spawnSync as spawnSync6 } from "node:child_process";
-import { existsSync as existsSync21, lstatSync as lstatSync3, mkdirSync as mkdirSync6, mkdtempSync as mkdtempSync4, readFileSync as readFileSync25, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync8, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync21, lstatSync as lstatSync3, mkdirSync as mkdirSync7, mkdtempSync as mkdtempSync4, readFileSync as readFileSync25, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
 import { dirname as dirname8, join as join25 } from "node:path";
 function printSaved(outDir) {
@@ -34892,7 +34932,7 @@ function main19({ positionals, values: values2 }) {
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
     outDir = join25(root, ".review", `local-${head.slice(0, 10)}`);
   }
-  mkdirSync6(outDir, { recursive: true });
+  mkdirSync7(outDir, { recursive: true });
   if (id) {
     const pinned = { base, head };
     for (; ; ) {
@@ -34979,8 +35019,8 @@ function main19({ positionals, values: values2 }) {
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why = sourcePaths.length === 0 ? "the PR changes no source files" : notChecked.length ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join("; ")}${notChecked.length > 3 ? "; \u2026" : ""})` : "the PR changes no test files the review can run";
     const report2 = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] };
-    writeFileSync8(join25(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync8(join25(outDir, "revert-check.md"), `# Revert check
+    writeFileSync9(join25(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync9(join25(outDir, "revert-check.md"), `# Revert check
 
 Not applicable: ${why}.
 ` + notRunSection());
@@ -35105,7 +35145,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
       return [];
     }
     const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` });
-    for (const [path, text2] of Object.entries(inv.setup)) writeFileSync8(path, text2);
+    for (const [path, text2] of Object.entries(inv.setup)) writeFileSync9(path, text2);
     rmSync8(inv.report, { force: true });
     const what = g.config ?? (g.runner === "command" ? g.command : `${RUNNER_LABEL[g.runner]} defaults`);
     console.log(`\u2192 ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`);
@@ -35258,7 +35298,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
         const temp = mkdtempSync4(join25(parent, ".reviewkit-mutation-"));
         try {
           const pending = join25(temp, "source");
-          writeFileSync8(pending, text2, { mode });
+          writeFileSync9(pending, text2, { mode });
           renameSync5(pending, path);
         } finally {
           rmSync8(temp, { recursive: true, force: true });
@@ -35363,7 +35403,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     cases: rows,
     passes
   };
-  writeFileSync8(join25(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync9(join25(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
@@ -35375,7 +35415,7 @@ ${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join("\n")}
   }
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
   > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
-  writeFileSync8(
+  writeFileSync9(
     join25(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,

@@ -68,7 +68,7 @@ import {
   trivialClaimConflicts,
   type PathKind,
 } from './paths'
-import { pruneRevertWorktrees, removeClosedPrs } from './cleanup'
+import { housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { markWorkspaceOwner, normaliseRemote, workspaceOwner } from './repo'
 import { commitKey, describeTarget, prKey, rangeKey, short, uncommittedKey } from './target'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
@@ -86,7 +86,7 @@ import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { LEFTOVERS_SHOWN, MECHANICAL_FILE, mechanicalChanges, mechanicalMarkdown, type Leftover, type MechanicalSummary } from './mechanical'
 import { capContext, rankCallers, scrubBoundary as scrub, untrustedBlock } from './context-limits'
-import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseReviewComments, renderComments, type ReviewComments } from './settled'
+import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseClosingIssues, parseReviewComments, renderComments, type ClosingIssue, type ReviewComments } from './settled'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, mutationStage, secondExplainStage, type Host } from './settings'
 import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
@@ -483,8 +483,9 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const number = local ? targetNumber(db, repo, key, true)! : Number(pr)
   // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
   // for PRs that have closed since they were reviewed.
+  // The closed-PR look lists open PRs on GitHub, so it runs at most every few hours (`reviewkit cleanup` any time).
   pruneRevertWorktrees(log)
-  removeClosedPrs(root, number, log, settings.retention, env, sinceLast)
+  if (housekeepingDue(root) && removeClosedPrs(root, number, log, settings.retention, env, sinceLast)) markHousekeeping(root)
 
   const headRef = `refs/review/${key}`
   let head: string
@@ -712,7 +713,33 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const layout = layoutFor(depth.level)
   const explainInline = layout.inline
 
+  // What the PR's reviewers already raised, for the report and the verifier
+  // (#74). Only a PR has threads. A failed fetch costs the list, not the run.
+  // The same query brings the closing issues, so they need no lookup each.
+  let reviewComments: ReviewComments | string | undefined
+  let closingIssues = new Map<string, ClosingIssue>()
+  if (view) {
+    try {
+      // stderr is read for the note, not shown: a missing scope or an outage isn't this run's failure.
+      const reply = execFileSync('gh', commentsQueryArgs(view.url), { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 60_000, stdio: noInput('pipe') })
+      closingIssues = parseClosingIssues(reply)
+      reviewComments = parseReviewComments(reply)
+    } catch (error) {
+      // A field GitHub refused, such as a linked issue the token can't read, fails the whole
+      // command, but gh still prints the data it got: keep the threads and issues it holds.
+      const { stdout, stderr } = error as { stdout?: string; stderr?: string }
+      closingIssues = stdout ? parseClosingIssues(stdout) : closingIssues
+      try {
+        reviewComments = parseReviewComments(stdout ?? '')
+      } catch {
+        reviewComments = (stderr || (error as Error).message || 'gh failed').trim().split('\n')[0]
+      }
+    }
+  }
+
   const fetchIssue = (ref: string): { number: number; title: string; body: string } | null => {
+    const known = closingIssues.get(ref)
+    if (known) return known
     try {
       return JSON.parse(sh('gh', ['issue', 'view', ref, '--json', 'number,title,body']))
     } catch {
@@ -745,18 +772,6 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       } else {
         missingIssueContext = true
       }
-    }
-  }
-
-  // What the PR's reviewers already raised, for the report and the verifier
-  // (#74). Only a PR has threads. A failed fetch costs the list, not the run.
-  let reviewComments: ReviewComments | string | undefined
-  if (view) {
-    try {
-      // stderr is read for the note, not shown: a missing scope or an outage isn't this run's failure.
-      reviewComments = parseReviewComments(execFileSync('gh', commentsQueryArgs(view.url), { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 60_000, stdio: noInput('pipe') }))
-    } catch (error) {
-      reviewComments = ((error as { stderr?: string }).stderr || (error as Error).message || 'gh failed').trim().split('\n')[0]
     }
   }
 

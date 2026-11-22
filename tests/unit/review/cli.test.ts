@@ -2229,6 +2229,39 @@ esac`)
     })
   })
 
+  it('takes closing issues from the review-threads query, and looks for closed PRs at most every few hours', () => {
+    taskCommit(12)
+    const issueUrl = 'https://github.com/example/tasks/issues/42'
+    // Every gh call is logged; only pr view, the GraphQL query and pr list answer.
+    const view = mockPr(`
+echo "$1 $2" >> gh.log
+case "$1 $2" in
+  "pr view") cat pr.json ;;
+  "api graphql") cat graphql.json ;;
+  "pr list") echo 8 ;;
+  *) exit 1 ;;
+esac`)
+    writeFileSync(join(repo, 'graphql.json'), JSON.stringify({ data: { repository: { pullRequest: {
+      reviewThreads: { totalCount: 0, nodes: [] }, comments: { totalCount: 0, nodes: [] },
+      closingIssuesReferences: { nodes: [{ number: 42, title: 'Archive old tasks', body: 'Archive tasks after a year.', url: issueUrl }] },
+    } } } }))
+    const head = taskCommit(13)
+    view(head, '', [{ number: 42, url: issueUrl }])
+    // Another PR's workspace, so the start has something to clean up.
+    mkdirSync(join(repo, '.review', 'pr-8'), { recursive: true })
+    const calls = () => readFileSync(join(repo, 'gh.log'), 'utf8').trim().split('\n')
+
+    step('run', 'start', '7', '--standard')
+    expect(artifact('7-1', 'intent.md')).toContain('Archive tasks after a year.')
+    expect(calls()).toEqual(['pr list', 'pr view', 'api graphql'])
+    expect(existsSync(join(repo, '.review', '.housekeeping'))).toBe(true)
+
+    // Within the interval, a second start lists no open PRs.
+    rmSync(join(repo, 'gh.log'))
+    step('run', 'start', '7', '--standard', '--replace')
+    expect(calls()).not.toContain('pr list')
+  })
+
   it('leaves excluded paths out of both diffs, lists them in files.md, and records them for this run only', () => {
     taskCommit(12)
     const view = mockPr()
