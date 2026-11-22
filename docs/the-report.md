@@ -50,7 +50,7 @@ Every finding is in exactly one category. The category says what **you** do. Ris
 - Every Blocker and Should fix has four fields: **What happens**, **Evidence**, why it's in that category, and **Fix**. So it can be pasted into a PR comment as it is.
 - Caps keep the report short: 5 Should fix, 3 Test improvements, 3 Follow-ups, and no cap on Blockers. A finding over its cap moves to **Also noted**; it's never dropped.
 
-The full definitions, examples and caps: `skills/review-pr/categories.md`.
+The full definitions: `skills/review-pr/categories.md`. Examples and caps: `skills/review-pr/finding-examples.md`.
 
 ## The sections
 

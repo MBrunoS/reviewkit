@@ -1,0 +1,3 @@
+# Reviewing a commit, a range or uncommitted work
+
+For a commit or range, pass `--commit <rev>` or `--range <base>..<head>` in place of N. For uncommitted work, pass `--uncommitted` (`--staged` for staged changes only) and the reviewer's one-line `--intent "…"` when given: without it only Lite runs, so ask for one if they want a higher level. In the review skill, N then means the target key the CLI prints (`commit-<sha12>`, `range-<sha12>-<sha12>`, `uncommitted-<sha12>`): `status`, `cost` and `clean` take it. `--full` and `--post` need a PR: refuse them for these targets and say why. Intent comes from commit messages, or for uncommitted work from `--intent` alone, and the report says so.

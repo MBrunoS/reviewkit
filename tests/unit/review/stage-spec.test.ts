@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { STAGES } from '../../../scripts/review/runs'
 import { CATEGORIES, FINDING_FIELDS, FINDING_STAGES, RISKS } from '../../../scripts/review/findings'
@@ -392,4 +392,19 @@ it('gives only the report, Lite\'s pass included, what review threads and non-fi
   for (const skill of ['review-report/SKILL.md', 'review-lite/SKILL.md', 'review-report/references/verification.md']) {
     expect(readFileSync(join(root, 'skills', skill), 'utf8'), skill).toContain('skills/review-pr/settled.md')
   }
+})
+
+it('points only at skill files that exist', () => {
+  const skills = join(root, 'skills')
+  const files = readdirSync(skills, { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.md'))
+  const missing: string[] = []
+  for (const file of files) {
+    const text = readFileSync(join(skills, file), 'utf8')
+    // `<root>/skills/…` resolves from the clone; `references/…` from the skill's own directory.
+    for (const [, path] of text.matchAll(/<root>\/(skills\/[\w./-]+\.md)/g)) if (!existsSync(join(root, path))) missing.push(`${file}: ${path}`)
+    for (const [, path] of text.matchAll(/(?<![\w/])(references\/[\w.-]+\.md)/g)) {
+      if (!existsSync(join(skills, file.split('/')[0], path))) missing.push(`${file}: ${path}`)
+    }
+  }
+  expect(missing).toEqual([])
 })

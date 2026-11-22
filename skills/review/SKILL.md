@@ -37,11 +37,7 @@ Take N from the request or from this session's earlier review. When the request 
 
 ## Utility requests
 
-- `init`: read and follow `<root>/skills/review-init/SKILL.md`, passing the resolved `<cli>` and `<root>` explicitly.
-- `settings`: show `reviewkit settings` with minimal narration. For requested changes, pipe a JSON patch into `reviewkit settings set --json`, then show the result. Models live in settings, never in agent files.
-- `cost <pr|run>`: run `reviewkit status <pr|run> --verbose` and show its output.
-- `cancel <run>`: when the reviewer explicitly asks to cancel, run `reviewkit run cancel <run>` and show the result. Get the exact run id from status when needed.
-- `clean`: run `reviewkit cleanup` with the requested PR numbers or `--all`/`--dry-run`. Use `reviewkit cleanup --purge` only when the user explicitly asks to purge; it keeps finished reviews as history. Add `--history` only when they ask to remove those too. With no target, show the CLI's usage.
+For `init`, `settings`, `cost`, `cancel` or `clean`, read `references/utilities.md` and follow it. It needs nothing below.
 
 ## Review or resume
 
@@ -49,7 +45,7 @@ Determine the host (`claude` or `codex`). Generate a UUID with `node -p 'require
 
 Start with `reviewkit run start N --host <host>`, adding the requested level flag (`--lite`, `--standard`, `--deep` or `--ultra`; `--quick` is a deprecated alias for `--lite`), `--full` when asked for a review from scratch, and each quoted `--exclude <glob>`. With no target, omit N: the CLI prints which target it picked, and its key is N below. A PR with a finished review gets an incremental review of the new commits by default; `--since-last` is the old spelling of that default. Show the printed level, reason, Ultra note, mutation check availability, second explainer availability, explanation routing and token estimate verbatim. Never ask whether to switch to Ultra: the note only says it exists. If confirmation is required, the run is already waiting. On acceptance, run `reviewkit run resume R` before any stage. If they choose Lite, use `--lite --replace-run R` with the same session, preserving the host, the target (N, or `--commit`, `--range`, `--uncommitted` with `--staged` and `--intent`), `--full` and exclusions. If they explicitly cancel, run `reviewkit run cancel R`. On a lock refusal, show the selected run id and use the resume instructions for an authorized continuation. To replace a different session's run, the reviewer must explicitly cancel that run first and select it by id with `--replace-run R`. If no new commits exist, show the report the CLI names, offer its `Next:` line in plain words, and stop.
 
-For a commit or range, pass `--commit <rev>` or `--range <base>..<head>` in place of N. For uncommitted work, pass `--uncommitted` (`--staged` for staged changes only) and the reviewer's one-line `--intent "…"` when given: without it only Lite runs, so ask for one if they want a higher level. Below, N then means the target key the CLI prints (`commit-<sha12>`, `range-<sha12>-<sha12>`, `uncommitted-<sha12>`): `status`, `cost` and `clean` take it. `--full` and `--post` need a PR: refuse them for these targets and say why. Intent comes from commit messages, or for uncommitted work from `--intent` alone, and the report says so.
+For a commit, a range or uncommitted work, read `references/local-targets.md` before `run start`, or as soon as `run start` with no target picks one of them.
 
 For `--finish`, an explicit resume, or a successful `--join`, use `reviewkit status N --json` to identify the selected active run. Report stale runs and require the reviewer to select one explicitly before continuing an older head. Keep the run id R and workspace from the CLI, plus the requested `--post` flag.
 

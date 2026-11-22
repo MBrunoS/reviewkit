@@ -17,7 +17,8 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `skills/review/SKILL.md` | Thin coordinator: asks the CLI for ready stages and dispatches their specs |
 | `skills/review-pr/SKILL.md` | Compatibility alias; no stage order of its own |
 | `skills/review-report/`, `skills/review-finish/` | Report consolidation and reviewer closeout instructions |
-| `skills/review-pr/categories.md` | The finding categories, the evidence bar, the comment format, the caps |
+| `skills/review-pr/categories.md` | The finding categories, the evidence bar, source links and the comment format: every stage that writes findings reads it |
+| `skills/review-pr/finding-examples.md` | A worked Blocker and Should fix, and the caps: only the report and Lite, which write the final findings, read it |
 | `skills/review-{plan,explain,nearby,audit,execute,handoff}/` | One stage each |
 | `skills/review-init/` | Drafts `.reviewkit/` for a repository |
 | `skills/*/agents/openai.yaml` | Makes each skill invocable in Codex |
