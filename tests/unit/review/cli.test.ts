@@ -159,6 +159,29 @@ describe('the bundled CLI', () => {
     expect(run('root').stdout).toBe(clone + '\n')
   })
 
+  it('prints a command\'s help for --help or -h, but not for a string option\'s value', () => {
+    for (const args of [['review', '--help'], ['settings', '-h'], ['run', 'start', '--help'], ['status', '--json', '-h']]) {
+      const result = run(...args)
+      expect(result.status, args.join(' ')).toBe(0)
+      expect(result.stdout, args.join(' ')).toMatch(new RegExp(`^usage: reviewkit ${args[0]}`))
+      expect(result.stderr, args.join(' ')).toBe('')
+    }
+    const group = run('run', '--help')
+    expect(group.status).toBe(0)
+    expect(group.stdout).toContain('usage: reviewkit run cancel <run>')
+    expect(run('run', 'start', '--intent', '-h').stderr).toMatch(/'--intent' argument is ambiguous/)
+  })
+
+  it('says what failed without a stack trace, unless REVIEWKIT_DEBUG is set', () => {
+    const outside = mkdtempSync(join(tmp, 'outside-'))
+    const plain = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status'], { encoding: 'utf8', cwd: outside, env: { ...env, GIT_CEILING_DIRECTORIES: tmp } })
+    expect(plain.status).toBe(1)
+    expect(plain.stderr).toBe(`reviewkit: ${outside} is not inside a git repository. Run reviewkit from the repository under review\n`)
+    const debug = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status'], { encoding: 'utf8', cwd: outside, env: { ...env, GIT_CEILING_DIRECTORIES: tmp, REVIEWKIT_DEBUG: '1' } })
+    expect(debug.status).toBe(1)
+    expect(debug.stderr).toMatch(/^Error: .* is not inside a git repository[^\n]*\n\s+at /)
+  })
+
   it('has no old names for the merged commands', () => {
     for (const old of ['runs', 'stats', 'usage', 'purge', 'setup', 'check-config', 'check-review', 'check-report', 'trace-check']) {
       expect(run(old).status, old).toBe(2)

@@ -169,7 +169,7 @@ The revert check picks each changed test file's runner itself (`revert-check.md`
 
 ### Path kinds
 
-Automatic routing finds workspace units from npm or Yarn workspaces in `package.json` and from `pnpm-workspace.yaml`. It assigns paths to the deepest matching unit root, or to the repository root if none match. Set `paths.units` in `.reviewkit/config.json` to override detected assignments or add units. The first matching regex takes precedence. Run `reviewkit check-config` to inspect units and unmatched regexes.
+Automatic routing finds workspace units from npm or Yarn workspaces in `package.json` and from `pnpm-workspace.yaml`. It assigns paths to the deepest matching unit root, or to the repository root if none match. Set `paths.units` in `.reviewkit/config.json` to override detected assignments or add units. The first matching regex takes precedence. Run `reviewkit check config` to inspect units and unmatched regexes.
 
 Every changed file is one of five kinds. The kind decides who sees the file and what the revert check does with it:
 

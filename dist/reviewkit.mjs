@@ -8608,6 +8608,13 @@ var init_fingerprint = __esm({
 
 // scripts/review/run-context.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
+function repoRoot() {
+  try {
+    return execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput("pipe") }).trim();
+  } catch {
+    throw new Error(`${process.cwd()} is not inside a git repository. Run reviewkit from the repository under review`);
+  }
+}
 function openRun(id) {
   if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1 or commit-0123456789ab-1; \`reviewkit status <pr|target>\` lists them`);
   const root = repoRoot();
@@ -8620,7 +8627,6 @@ function openRun(id) {
   }
   return { db, repo, run: run2, root };
 }
-var repoRoot;
 var init_run_context = __esm({
   "scripts/review/run-context.ts"() {
     "use strict";
@@ -8628,7 +8634,6 @@ var init_run_context = __esm({
     init_runs();
     init_state();
     init_spawn();
-    repoRoot = () => execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
   }
 });
 
@@ -14681,7 +14686,7 @@ function startReview(db, repo, root, subject, options) {
   const cfg = loadConfig(root);
   for (const glob of cfg.exclude) {
     const problem = excludeProblem(glob);
-    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check-config\``);
+    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check config\``);
   }
   const excluded = excludePatterns(cfg, options.exclude);
   const settings = loadSettings();
@@ -14853,7 +14858,7 @@ function startReview(db, repo, root, subject, options) {
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
-  for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
+  for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
   const patterns = risk.patterns;
   const nonMechanical = new Set(mechanical.riskPaths);
   const unitCandidates = visible.filter(({ path, kind }) => kind !== "docs" && nonMechanical.has(path));
@@ -14863,7 +14868,7 @@ function startReview(db, repo, root, subject, options) {
   const baseWorkspaces = unitCandidates.some(({ path }) => !headPaths.has(path)) ? discoverWorkspaces(root, workspaceFiles(root, base), cfg.paths.units, base) : workspaces;
   const units = [...new Set(unitCandidates.map(({ path }) => workspaceUnit(path, headPaths.has(path) ? workspaces : baseWorkspaces)))].sort();
   const sharedRules = sharedPathRules(notes);
-  for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
+  for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
   const shared = [
     ...sharedPaths(unitCandidates.filter(({ path }) => headPaths.has(path)).map(({ path }) => path), workspaces, sharedRules),
     ...baseWorkspaces === workspaces ? [] : sharedPaths(
@@ -35306,6 +35311,17 @@ function parseCommand(command, argv) {
   const { values: values2, positionals } = parseArgs({ args: argv, options: command.options ?? {}, allowPositionals: true, strict: true });
   return { values: values2, positionals };
 }
+function wantsHelp(command, argv) {
+  const options = command.options ?? {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") return false;
+    if (HELP_FLAGS.has(arg)) return true;
+    const option = arg.startsWith("--") && !arg.includes("=") ? options[arg.slice(2)] : void 0;
+    if (option?.type === "string") i++;
+  }
+  return false;
+}
 function commandHelp(command) {
   if ("subcommands" in command) {
     return Object.values(command.subcommands).map((entry) => `usage: reviewkit ${entry.usage}`).join("\n");
@@ -35338,10 +35354,18 @@ async function run(argv) {
   }
   const group = COMMANDS[name];
   const sub = "subcommands" in group ? rest.shift() : void 0;
+  if (sub !== void 0 && HELP_FLAGS.has(sub)) {
+    console.log(commandHelp(group));
+    return;
+  }
   const command = "subcommands" in group ? sub && Object.hasOwn(group.subcommands, sub) ? group.subcommands[sub] : void 0 : group;
   if (!command) {
     console.error(commandHelp(group));
     process.exit(2);
+  }
+  if (wantsHelp(command, rest)) {
+    console.log(commandHelp(command));
+    return;
   }
   let args;
   try {
@@ -35355,7 +35379,7 @@ usage: reviewkit ${command.usage}`);
   const { main: main20 } = await command.load();
   await main20(args);
 }
-var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, COMMANDS;
+var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, COMMANDS, HELP_FLAGS;
 var init_cli = __esm({
   "scripts/review/cli.ts"() {
     flag = { type: "boolean" };
@@ -35530,9 +35554,11 @@ var init_cli = __esm({
         load: async () => ({ main: () => console.log(toolRoot()) })
       }
     };
+    HELP_FLAGS = /* @__PURE__ */ new Set(["--help", "-h"]);
     if (process.argv[1] && /(?:reviewkit\.mjs|cli\.ts)$/.test(process.argv[1])) {
       run(process.argv.slice(2)).catch((error) => {
-        console.error(error instanceof Error ? error.stack ?? error.message : error);
+        const debug = Boolean(process.env.REVIEWKIT_DEBUG);
+        console.error(error instanceof Error ? debug ? error.stack ?? error.message : error.message.startsWith("reviewkit") ? error.message : `reviewkit: ${error.message}` : error);
         process.exit(1);
       });
     }

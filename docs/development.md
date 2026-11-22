@@ -38,6 +38,8 @@ The sample config in `tests/fixtures/review-config.json` exercises every config 
 
 **Scripts that need a repository** (`run start`, `revert-check`, `check config`) are checked by running them on a real repository, and cleaning up afterwards with `reviewkit cleanup <N>`. Use an open PR: in a repository that merges with merge commits, a merged PR's head is already in the base, so its diff is empty.
 
+**Errors** print one line, `reviewkit: <message>`, and exit 1. Set `REVIEWKIT_DEBUG=1` to print the stack trace as well.
+
 ## Changing a skill
 
 The skills are prose. A review is still the real test, but `reviewkit check trace <run>` checks afterwards the rules that show in the agents' logs (below, "Checking a review's logs").

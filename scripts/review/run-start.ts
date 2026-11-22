@@ -456,7 +456,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const cfg = loadConfig(root)
   for (const glob of cfg.exclude) {
     const problem = excludeProblem(glob)
-    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check-config\``)
+    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check config\``)
   }
   const excluded = excludePatterns(cfg, options.exclude)
   const settings = loadSettings()
@@ -652,7 +652,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   }
   const notes = localFile(PROJECT_NOTES_PATH)
   const risk = riskPathRules(notes)
-  for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
+  for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
   const patterns = risk.patterns
   const nonMechanical = new Set(mechanical.riskPaths)
   const unitCandidates = visible.filter(({ path, kind }) => kind !== 'docs' && nonMechanical.has(path))
@@ -664,7 +664,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     : workspaces
   const units = [...new Set(unitCandidates.map(({ path }) => workspaceUnit(path, headPaths.has(path) ? workspaces : baseWorkspaces)))].sort()
   const sharedRules = sharedPathRules(notes)
-  for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``)
+  for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
   const shared = [
     ...sharedPaths(unitCandidates.filter(({ path }) => headPaths.has(path)).map(({ path }) => path), workspaces, sharedRules),
     ...(baseWorkspaces === workspaces ? [] : sharedPaths(
