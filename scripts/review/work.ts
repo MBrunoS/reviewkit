@@ -45,6 +45,8 @@ import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, runsIn
 import { adoptStage, assertCoordinator, coordinatorWait, checkAdopt, checkStep, getRun, Refused, stageStep, stagesOf, transaction, type Db, type Run } from './state'
 import type { Host } from './settings'
 import { knownModel } from './verification'
+import { revertLaunchFor } from './revert-job'
+import { toolRoot } from './cli'
 
 /**
  * Why a reply claimed nothing, or `claimed`:
@@ -83,6 +85,11 @@ export interface WorkResult {
   replacedBy?: string
   budget?: BudgetStatus
   spec?: ReturnType<typeof buildSpec>
+  /**
+   * Start the run's revert check now, in the background, with this command (revert-job.ts).
+   * Present only when it should start: the audit is still to come and no check ran or runs.
+   */
+  revertCheck?: { command: string }
 }
 
 export interface ClaimOptions {
@@ -439,6 +446,26 @@ function print(result: object): void {
   console.log(JSON.stringify(result))
 }
 
+/** Replies a coordinator acts on while the run goes on: the ones that may start the revert check. */
+const LAUNCHING: readonly WorkStatus[] = ['claimed', 'available', 'running', 'held']
+
+/**
+ * `result` with the revert check to start, when one should start now. Reads the
+ * workspace, never throws: a reply is never lost to the check's bookkeeping.
+ */
+export function withRevertCheck<T extends Pick<WorkResult, 'status'>>(db: Db, repo: number, id: string, result: T): T & Pick<WorkResult, 'revertCheck'> {
+  if (!LAUNCHING.includes(result.status)) return result
+  try {
+    const run = getRun(db, repo, id)
+    if (!run) return result
+    const ctx = specContext(db, run)
+    const launch = revertLaunchFor(run, ctx.stages, { settingOn: ctx.settings.stages.revertCheck, trivialCandidate: ctx.trivialCandidate, meta: ctx.meta }, join(toolRoot(), 'bin', 'reviewkit'))
+    return launch.start ? { ...result, revertCheck: { command: launch.command } } : result
+  } catch {
+    return result
+  }
+}
+
 export function main({ positionals, values }: Args): void {
   const usage = 'usage: reviewkit work <run> --host claude|codex [--stage <stage> [--adopt]]'
   if (positionals.length !== 1) usageError(usage)
@@ -454,7 +481,7 @@ export function main({ positionals, values }: Args): void {
     const pinned = pinnedStages(run)
     const wanted = (stage as Stage | undefined) ?? (pinned ? pinnedNext(db, run, pinned) ?? pinned[pinned.length - 1] : undefined)
     if (wanted !== undefined) guardPinned(run, wanted, 'begin')
-    print(claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt }))
+    print(withRevertCheck(db, repo, positionals[0], claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt })))
   } catch (error) {
     if (!(error instanceof Refused)) throw error
     console.error(`reviewkit work refused: ${error.message}`)
@@ -541,7 +568,7 @@ export function submit({ positionals, values }: Args): void {
         const current = getRun(db, repo, id)
         const again = noClaim || !current ? undefined : resend(db, repo, current, attempt, host!, session)
         const { run: _, ...result } = again ?? { run: run.id, ...status() }
-        print({ run: run.id, ...done, ...result })
+        print(withRevertCheck(db, repo, id, { run: run.id, ...done, ...result }))
         return
       }
       // Headless Phase A ends at the report; the launcher validates the draft.
@@ -549,11 +576,11 @@ export function submit({ positionals, values }: Args): void {
       const following = pinned && after ? pinnedNext(db, after, pinned) : undefined
       const ready = following && standing(after!, stagesOf(db, after!.key)).ready.includes(following)
       if (noClaim || (pinned && !ready) || (run.mode === 'headless' && stage === 'report')) {
-        print({ run: run.id, ...done, ...status() })
+        print(withRevertCheck(db, repo, id, { run: run.id, ...done, ...status() }))
         return
       }
       const { run: _, ...result } = claim(db, repo, root, id, { host: host!, session, claimedBy: attempt, ...(following ? { stage: following } : {}) })
-      print({ run: run.id, ...done, ...result })
+      print(withRevertCheck(db, repo, id, { run: run.id, ...done, ...result }))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       print({ run: run.id, ...done, ...status(), status: 'blocked', message: `${stage} is done; the next claim failed: ${message}` })

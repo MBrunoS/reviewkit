@@ -18,6 +18,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/paths.test.ts` | Path kinds with no config and with a sample monorepo's config, mobile platforms |
 | `tests/unit/review/runners.test.ts` | The revert check's runner detection, commands, and each result parser on recorded reporter output in `tests/fixtures/runners/` |
 | `tests/unit/review/revert-check.test.ts` | The revert check end to end, through the bundle, on throwaway repositories: node:test always, bun test where bun is installed, and jest, vitest, mocha and a JUnit command with `REVIEWKIT_E2E_INSTALL=1`, since they install from the npm registry |
+| `tests/unit/review/revert-job.test.ts` | When `work` says to start the revert check, the saved-result match, and the workspace lock a second invocation waits on |
 | `tests/unit/review/signals.test.ts` | Diff parsing, env vars across languages, changed symbols, removed behaviour, signal rules |
 | `tests/unit/review/check-report.test.ts` | The report validator, including a report from a project without a runnable app, and the hand-off |
 | `tests/unit/review/check-config.test.ts` | Config validation and classification warnings |

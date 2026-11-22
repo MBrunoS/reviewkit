@@ -1,5 +1,5 @@
 import { dropOwnershipColumns } from '../../fixtures/state-schema'
-import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -3362,6 +3362,17 @@ process.exit(passed ? 0 : 1)
     expect(report.passes[1].output).toContain('detects-change: tests/task.test.ts › saves with upsert')
     expect(readdirSync(tmp).filter((name) => name.startsWith('reviewkit-revert-'))).toEqual([])
 
+    // Run again, it reuses the saved result for the pinned revisions: nothing installs or runs.
+    writeFileSync(join(repo, 'tools', 'npm'), '#!/bin/sh\necho installed >&2\nexit 1\n', { mode: 0o755 })
+    const again = run('revert-check', r.id)
+    expect(again.status, again.stderr).toBe(0)
+    expect(again.stdout).toContain('detects-change: 1')
+    expect(again.stderr).not.toContain('installed')
+    expect(existsSync(join(repo, '.review', 'pr-7', 'runs', r.id.split('-')[1], 'revert-check.lock'))).toBe(false)
+    // --rerun runs it again, here into the failing install.
+    expect(run('revert-check', r.id, '--rerun').stderr).toContain('installed')
+    expect(run('revert-check', '--rerun').status).toBe(2)
+
     step('stage', 'begin', r.id, 'plan')
     write(r.id, 'plan.md')
     step('stage', 'done', r.id, 'plan')
@@ -3377,6 +3388,24 @@ process.exit(passed ? 0 : 1)
     // The local checkout changing doesn't touch what the passes ran on.
     writeFileSync(join(repo, 'src/task.ts'), save('edited locally'))
     expect(statuses()).toEqual(['E1 valid', 'E2 valid'])
+  })
+
+  it('joins a revert check that is already running, then reuses the result it saved', async () => {
+    const r = seed({ base: 'b'.repeat(40), head: 'c'.repeat(40) })
+    write(r.id, 'meta.json', JSON.stringify({ base: r.base, head: r.head }))
+    const ws = join(repo, '.review', 'pr-7', 'runs', r.id.split('-')[1])
+    // A stand-in for the running check: it holds the lock, saves its result and exits.
+    const holder = spawn(process.execPath, ['-e', `
+      const { writeFileSync, rmSync } = require('node:fs')
+      setTimeout(() => {
+        writeFileSync(${JSON.stringify(join(ws, 'revert-check.json'))}, JSON.stringify({ base: ${JSON.stringify(r.base)}, head: ${JSON.stringify(r.head)}, applicable: false, reason: 'the PR changes no source files' }))
+        rmSync(${JSON.stringify(join(ws, 'revert-check.lock'))})
+      }, 300)`])
+    writeFileSync(join(ws, 'revert-check.lock'), JSON.stringify({ pid: holder.pid }))
+    const exited = new Promise((done) => holder.on('exit', done))
+    const joined = await promisify(execFile)(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'revert-check', r.id], { encoding: 'utf8', cwd: repo, env })
+    await exited
+    expect(joined.stdout).toBe(`waiting for the revert check already running for run ${r.id} (pid ${holder.pid})\nrevert check not applicable: the PR changes no source files\n`)
   })
 
   it('raises the budget, then stops optional work at the reviewer’s request without touching required stages', () => {
@@ -4328,8 +4357,17 @@ describe('work and submit, through the bundle', () => {
     const plan = JSON.parse(run('status', r.id, '--json').stdout)
     expect(plan.runs[0].activity).toBe('analyzing')
 
-    // Nothing else is ready: work says what it waits for and begins nothing.
+    // Nothing else is ready: work says what it waits for and begins nothing. The audit is still to
+    // come, so it says to start the revert check, until a check holds the workspace's lock.
+    const ws = join(repo, '.review', 'pr-7', 'runs', r.id.split('-')[1])
+    const revertCommand = `${JSON.stringify(join(clone, 'bin', 'reviewkit'))} revert-check ${r.id} > ${JSON.stringify(join(ws, 'revert-check.log'))} 2>&1`
+    expect(json(work(r.id))).toEqual({ run: r.id, status: 'running', ready: [], running: ['plan', 'explain'], message: 'wait for plan, explain', revertCheck: { command: revertCommand } })
+    writeFileSync(join(ws, 'revert-check.lock'), JSON.stringify({ pid: process.pid }))
     expect(json(work(r.id))).toEqual({ run: r.id, status: 'running', ready: [], running: ['plan', 'explain'], message: 'wait for plan, explain' })
+    rmSync(join(ws, 'revert-check.lock'))
+    write(r.id, 'revert-check.json', JSON.stringify({ base: r.base, head: r.head, applicable: false, reason: 'the PR changes no source files' }))
+    expect(json(work(r.id))).not.toHaveProperty('revertCheck')
+    rmSync(join(ws, 'revert-check.json'))
     expect(work(r.id, '--stage', 'audit').stderr).toContain('audit needs plan done or skipped first')
 
     // A failed check leaves the attempt open with a compact diagnostic.
@@ -4344,7 +4382,7 @@ describe('work and submit, through the bundle', () => {
     expect(stageOf(r.id, 'plan').state).toBe('running')
     write(r.id, 'plan.md')
     expect(submit(r.id, 'plan', 'not-the-attempt', '--no-claim').stderr).toContain(`attempt not-the-attempt is no longer plan's current attempt (${planAttempt})`)
-    expect(json(submit(r.id, 'plan', planAttempt, '--no-claim'))).toEqual({ run: r.id, submitted: 'plan', status: 'available', ready: ['audit'], running: ['explain'] })
+    expect(json(submit(r.id, 'plan', planAttempt, '--no-claim'))).toEqual({ run: r.id, submitted: 'plan', status: 'available', ready: ['audit'], running: ['explain'], revertCheck: { command: revertCommand } })
     // A retry of a completed submission returns the same outcome and changes nothing.
     expect(json(submit(r.id, 'plan', planAttempt, '--no-claim'))).toMatchObject({ submitted: 'plan', repeated: true })
 

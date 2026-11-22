@@ -1,5 +1,5 @@
 /** One host-neutral stage contract. The CLI owns routing; plugins only dispatch it. */
-import { isPrTarget, kindOf, UNCOMMITTED_REVERT } from './target'
+import { isPrTarget } from './target'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
@@ -19,6 +19,7 @@ import { MECHANICAL_FILE } from './mechanical'
 import { fastApprovalInput } from './fast-approval'
 import { independent, knownModel } from './verification'
 import { enabledLenses } from './ultra-lenses'
+import { revertCommand, revertOff } from './revert-job'
 
 const SKILLS: Record<Stage, string> = {
   plan: 'review-plan', explain: 'review-explain', 'second-explain': 'review-second-explain', audit: 'review-audit', execute: 'review-execute',
@@ -100,6 +101,12 @@ export const EXECUTE_NOT_NEEDED = 'Standard: the audit left no untested high-ris
 export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace'>, stage: Stage): string | null {
   if (stage !== 'execute' || run.level !== 'standard') return null
   return emptyLeadSection(join(run.root, run.workspace, 'audit.md'), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null
+}
+
+/** The audit's revert check: off and why, or the command that runs or joins it. */
+function auditRevertCheck(run: Run, settings: UserSettings, root: string): { run: false; reason: string } | { run: true; command: string } {
+  const off = revertOff(run, settings.stages.revertCheck)
+  return off ? { run: false, reason: off } : { run: true, command: revertCommand(join(root, 'bin', 'reviewkit'), run.id, join(run.root, run.workspace)) }
 }
 
 /** How much explain covers: every hunk at Deep and Ultra, only what removed behaviour, claims and signals flag at Standard (#61). */
@@ -206,10 +213,9 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       // the intent yet, unless plan already began: a trivial candidate's plan, a claim by name, or a resume.
       paraphrase: { blind: background || !planStarted },
     } : {}),
-    // Uncommitted work has no commit of its own to revert (#58): the audit skips the check, as when settings turn it off.
-    ...(stage === 'audit' && kindOf(run.target) === 'uncommitted' ? {
-      revertCheck: { run: false, reason: UNCOMMITTED_REVERT },
-    } : {}),
+    // Whether the audit uses the revert check, and the command that runs it or joins the coordinator's
+    // background check (revert-job.ts). Off for Lite, headless runs, uncommitted work (#58) and in settings.
+    ...(stage === 'audit' ? { revertCheck: auditRevertCheck(run, settings, root) } : {}),
     ...(fullCallChains || mediumRiskVariants ? { ultra: { ...(fullCallChains ? { fullCallChains: true } : {}), ...(mediumRiskVariants ? { mediumRiskVariants: true } : {}) } } : {}),
     ...(stage === 'audit' && run.level === 'ultra' ? { mutationCheck: mutationStage(run) } : {}),
     ...(lite && fastApprovalInput(run) ? { liteFastApproval: true } : {}),

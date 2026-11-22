@@ -49,7 +49,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 | `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs, activity, stages and disposition. Open runs can be active, stale or interrupted |
 | `reviewkit finding add <run> --json` | `findings.ts` | Records one finding, or a JSON array of them, from standard input and returns the stored data with each `findingId` |
 | `reviewkit finding file <run> <id>… [--reason <text>]`, `finding dismiss <run> <id>… --kind contradicted\|decided\|not-worth-it [--reason <text>]`, `finding status <run> [--json]` | `findings.ts`, `lifecycle.ts` | Records the reviewer's decision on findings, and shows each finding's status ([finding-lifecycle.md](finding-lifecycle.md)) |
-| `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
+| `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`). `revert-job.ts` decides when `work` returns its command, and keeps one check per workspace |
 | `reviewkit report <run> [--final\|--show]` | `report.ts` | Renders the Markdown and versioned JSON from the run's findings. `--show` reads the finished report from the database |
 | `reviewkit status --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <N>]` | `stats.ts`, `analytics.ts`, `stats-export.ts` | Writes one self-contained HTML page of review analytics to the data folder, and with `--open` opens it ([analytics-page.md](analytics-page.md)) |
 | `reviewkit check review <run\|file>` | `check-review.ts` | Validates the review spec and checks the rendered pair for a run |

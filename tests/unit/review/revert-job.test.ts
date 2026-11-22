@@ -1,0 +1,107 @@
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { acquireLock, liveJob, REVERT_LOCK, revertLaunch, savedResult, waitForExit, type LaunchInput } from '../../../scripts/review/revert-job'
+import type { StageRow } from '../../../scripts/review/runs'
+
+const stages = (audit: StageRow['state'], plan: StageRow['state'] = 'pending'): StageRow[] => [{ stage: 'plan', state: plan }, { stage: 'audit', state: audit }]
+
+const input = (over: Partial<LaunchInput> = {}): LaunchInput => ({
+  run: { level: 'standard', mode: 'interactive', target: 'pr-42', state: 'active', config: undefined },
+  stages: stages('pending'),
+  settingOn: true,
+  trivialCandidate: false,
+  saved: false,
+  running: false,
+  command: 'reviewkit revert-check 42-1',
+  ...over,
+})
+
+describe('revertLaunch', () => {
+  it('starts the check while the audit is still to come', () => {
+    expect(revertLaunch(input())).toEqual({ start: true, command: 'reviewkit revert-check 42-1' })
+    expect(revertLaunch(input({ stages: stages('failed') }))).toMatchObject({ start: true })
+  })
+
+  it('says why it does not start', () => {
+    const reason = (over: Partial<LaunchInput>) => {
+      const launch = revertLaunch(input(over))
+      expect(launch.start).toBe(false)
+      return launch.start ? '' : launch.reason
+    }
+    const run = input().run
+    expect(reason({ run: { ...run, level: 'lite' } })).toBe('Lite runs no revert check')
+    expect(reason({ run: { ...run, mode: 'headless' } })).toBe('headless review does not run PR code')
+    expect(reason({ run: { ...run, target: 'uncommitted-0123456789ab' } })).toBe('uncommitted work has no commit of its own to revert')
+    expect(reason({ settingOn: false })).toBe('turned off in your reviewkit settings')
+    expect(reason({ run: { ...run, state: 'finished' } })).toBe('the run is finished')
+    for (const state of ['running', 'done', 'skipped'] as const) expect(reason({ stages: stages(state) })).toBe(`the audit is ${state}`)
+    expect(reason({ stages: [{ stage: 'plan', state: 'pending' }] })).toBe('the run has no audit')
+    expect(reason({ trivialCandidate: true })).toBe('the plan decides the trivial claim first')
+    expect(reason({ saved: true })).toBe('a saved result matches the pinned base and head')
+    expect(reason({ running: true })).toBe('a revert check is already running')
+  })
+
+  it('follows the run\'s pinned choice over today\'s settings', () => {
+    const run = input().run
+    const pinned = (revertCheck: boolean) => ({ ...run, config: { stages: { revertCheck } } as LaunchInput['run']['config'] })
+    expect(revertLaunch(input({ run: pinned(true), settingOn: false }))).toMatchObject({ start: true })
+    expect(revertLaunch(input({ run: pinned(false), settingOn: true }))).toMatchObject({ start: false })
+  })
+
+  it('starts once the plan has settled a trivial claim and left the audit to come', () => {
+    expect(revertLaunch(input({ trivialCandidate: true, stages: stages('pending', 'done') }))).toMatchObject({ start: true })
+    expect(revertLaunch(input({ trivialCandidate: true, stages: stages('skipped', 'done') }))).toMatchObject({ start: false })
+  })
+})
+
+describe('the workspace', () => {
+  let ws: string
+  beforeEach(() => { ws = mkdtempSync(join(tmpdir(), 'reviewkit-revert-job-')) })
+  afterEach(() => rmSync(ws, { recursive: true, force: true }))
+  const pinned = { base: 'b'.repeat(40), head: 'h'.repeat(40) }
+  const save = (name: string, result: object) => writeFileSync(join(ws, name), JSON.stringify(result))
+
+  it('reuses a saved result only for the pinned revisions, and with mutation only a mutation result that did not fail', () => {
+    expect(savedResult(ws, pinned, false)).toBe(false)
+    save('revert-check.json', { ...pinned, head: 'other' })
+    expect(savedResult(ws, pinned, false)).toBe(false)
+    save('revert-check.json', { ...pinned, applicable: true })
+    expect(savedResult(ws, pinned, false)).toBe(true)
+    expect(savedResult(ws, pinned, true)).toBe(false)
+    save('mutation-check.json', { ...pinned, applicable: false, failed: true })
+    expect(savedResult(ws, pinned, true)).toBe(false)
+    save('mutation-check.json', { ...pinned, applicable: true })
+    expect(savedResult(ws, pinned, true)).toBe(true)
+    writeFileSync(join(ws, 'revert-check.json'), '{ half written')
+    expect(savedResult(ws, pinned, false)).toBe(false)
+  })
+
+  it('takes the lock once, names the live holder, and replaces a lock whose process died', async () => {
+    expect(acquireLock(ws, pinned)).toEqual({ acquired: true })
+    expect(liveJob(ws)).toEqual({ pid: process.pid })
+    expect(JSON.parse(readFileSync(join(ws, REVERT_LOCK), 'utf8'))).toMatchObject({ pid: process.pid, ...pinned })
+    expect(acquireLock(ws, pinned)).toEqual({ pid: process.pid })
+
+    const child = spawn(process.execPath, ['-e', ''])
+    await new Promise((done) => child.on('exit', done))
+    writeFileSync(join(ws, REVERT_LOCK), JSON.stringify({ pid: child.pid }))
+    expect(liveJob(ws)).toBeUndefined()
+    expect(acquireLock(ws, pinned)).toEqual({ acquired: true })
+    expect(liveJob(ws)).toEqual({ pid: process.pid })
+  })
+
+  // Linux only: the child is this process's own, so it stays a zombie until the blocked event loop reaps it,
+  // and only /proc tells a zombie from a live process.
+  it.runIf(process.platform === 'linux')('waits for a live holder to exit', async () => {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)'])
+    const exited = new Promise((done) => child.on('exit', done))
+    const started = Date.now()
+    waitForExit(child.pid!, 20)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(200)
+    await exited
+    expect(existsSync(join(ws, REVERT_LOCK))).toBe(false)
+  })
+})
