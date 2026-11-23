@@ -316,17 +316,19 @@ export function parseCodexLog(text: string, id: string): LogStream {
         call.result = shells.length ? keptOutput(shells.map(({ output }) => output).join('\n')) : resultText(p.output)
         // exec_command may return before it prints the run ID. Later write_stdin
         // calls carry that output; keep it on the launch event at its original time.
-        const polls = shellPolls.get(call)
-        if (polls?.length === 1 && shells.length === 1) {
-          const shellId = polls[0]
-          const origin = shellSessions.get(shellId)
-          if (origin) {
-            origin.result = keptOutput((origin.result ?? '') + '\n' + call.result)
-            if (shells.length === 1 && shells[0].finished) shellSessions.delete(shellId)
+        // One call can batch several commands and polls, so each output goes to its
+        // own shell session.
+        const polls = shellPolls.get(call) ?? []
+        shellOwners(call.text, shells, polls).forEach((polled, i) => {
+          const shell = shells[i]
+          if (polled === undefined) {
+            if (shell.sessionId !== undefined && !shell.finished) shellSessions.set(shell.sessionId, call)
+            return
           }
-        } else if (!polls && shells.length === 1 && shells[0].sessionId !== undefined) {
-          shellSessions.set(shells[0].sessionId, call)
-        }
+          const origin = shellSessions.get(polled)
+          if (origin && origin !== call) origin.result = keptOutput((origin.result ?? '') + '\n' + shell.output)
+          if (shell.finished) shellSessions.delete(polled)
+        })
       }
     }
   }
@@ -381,6 +383,26 @@ function codexShellResults(raw: unknown): { output: string; sessionId?: number; 
     return [{ output: value.output, sessionId: typeof value.session_id === 'number' ? value.session_id : undefined,
       finished: typeof value.exit_code === 'number' }]
   })
+}
+
+/**
+ * For each of a call's shell outputs, the session it polled, or undefined for
+ * a command of its own. A script that runs commands and polls in sequence
+ * prints their outputs in the order it calls them. Otherwise an output that
+ * names a polled session is that session's, and a lone output naming none goes
+ * to the one polled session left.
+ */
+function shellOwners(text: string, shells: { sessionId?: number }[], polls: number[]): (number | undefined)[] {
+  const called = [...text.matchAll(/\btools\.(exec_command|write_stdin)\s*\(([^)]*)\)/g)]
+    .map(([, tool, args]) => (tool === 'write_stdin' ? Number(/\bsession_id\\?["']?\s*:\s*(\d+)/.exec(args)?.[1] ?? NaN) : undefined))
+  const inOrder = called.length === shells.length && called.every((id, i) =>
+    id === undefined ? shells[i].sessionId === undefined || !polls.includes(shells[i].sessionId!) : Number.isInteger(id) && (shells[i].sessionId ?? id) === id)
+  if (inOrder) return called
+  const owners = shells.map(({ sessionId }) => (sessionId !== undefined && polls.includes(sessionId) ? sessionId : undefined))
+  const left = [...new Set(polls)].filter((id) => !owners.includes(id))
+  const unnamed = shells.flatMap(({ sessionId }, i) => (sessionId === undefined ? [i] : []))
+  if (left.length === 1 && unnamed.length === 1) owners[unnamed[0]] = left[0]
+  return owners
 }
 
 /** A tool's output as text (a string, or a list of text blocks), as `keptOutput` keeps it. */

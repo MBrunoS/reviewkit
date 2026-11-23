@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { STAGES } from '../../../scripts/review/runs'
 import { CATEGORIES, FINDING_FIELDS, FINDING_STAGES, RISKS } from '../../../scripts/review/findings'
@@ -354,7 +354,18 @@ it('tells the audit of uncommitted work that the revert check is off, and names 
   expect(audit).not.toHaveProperty('pr')
   expect(stageSpec(uncommitted, 'plan', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('revertCheck')
   expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000)).toMatchObject({ pr: 42, target: 'pr-42' })
-  expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000)).not.toHaveProperty('revertCheck')
+  expect(stageSpec(run, 'audit', 'claude', mergeSettings({}), root, 100_000).revertCheck).toEqual({
+    run: true, command: `${JSON.stringify(join(root, 'bin', 'reviewkit'))} revert-check ${run.id} > ${JSON.stringify(join(run.root, run.workspace, 'revert-check.log'))} 2>&1`,
+  })
+})
+
+it('gives the audit the revert check\'s command, or why it is off: settings, a headless run', () => {
+  const off = mergeSettings({ stages: { revertCheck: false } })
+  expect(stageSpec(run, 'audit', 'claude', off, root, 100_000).revertCheck).toEqual({ run: false, reason: 'turned off in your reviewkit settings' })
+  // A run's pinned choice wins over today's settings.
+  const pinnedOn: Run = { ...run, config: { stages: { revertCheck: true } } as Run['config'] }
+  expect(stageSpec(pinnedOn, 'audit', 'claude', off, root, 100_000).revertCheck).toMatchObject({ run: true })
+  expect(stageSpec({ ...run, mode: 'headless' }, 'audit', 'claude', mergeSettings({}), root, 100_000).revertCheck).toEqual({ run: false, reason: 'headless review does not run PR code' })
 })
 
 it('gives only the report, Lite\'s pass included, what review threads and non-findings settle (#74, #71)', () => {
@@ -381,4 +392,19 @@ it('gives only the report, Lite\'s pass included, what review threads and non-fi
   for (const skill of ['review-report/SKILL.md', 'review-lite/SKILL.md', 'review-report/references/verification.md']) {
     expect(readFileSync(join(root, 'skills', skill), 'utf8'), skill).toContain('skills/review-pr/settled.md')
   }
+})
+
+it('points only at skill files that exist', () => {
+  const skills = join(root, 'skills')
+  const files = readdirSync(skills, { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.md'))
+  const missing: string[] = []
+  for (const file of files) {
+    const text = readFileSync(join(skills, file), 'utf8')
+    // `<root>/skills/…` resolves from the clone; `references/…` from the skill's own directory.
+    for (const [, path] of text.matchAll(/<root>\/(skills\/[\w./-]+\.md)/g)) if (!existsSync(join(root, path))) missing.push(`${file}: ${path}`)
+    for (const [, path] of text.matchAll(/(?<![\w/])(references\/[\w.-]+\.md)/g)) {
+      if (!existsSync(join(skills, file.split('/')[0], path))) missing.push(`${file}: ${path}`)
+    }
+  }
+  expect(missing).toEqual([])
 })

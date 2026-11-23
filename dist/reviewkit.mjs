@@ -8608,6 +8608,13 @@ var init_fingerprint = __esm({
 
 // scripts/review/run-context.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
+function repoRoot() {
+  try {
+    return execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput("pipe") }).trim();
+  } catch {
+    throw new Error(`${process.cwd()} is not inside a git repository. Run reviewkit from the repository under review`);
+  }
+}
 function openRun(id) {
   if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1 or commit-0123456789ab-1; \`reviewkit status <pr|target>\` lists them`);
   const root = repoRoot();
@@ -8620,7 +8627,6 @@ function openRun(id) {
   }
   return { db, repo, run: run2, root };
 }
-var repoRoot;
 var init_run_context = __esm({
   "scripts/review/run-context.ts"() {
     "use strict";
@@ -8628,7 +8634,6 @@ var init_run_context = __esm({
     init_runs();
     init_state();
     init_spawn();
-    repoRoot = () => execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
   }
 });
 
@@ -9089,6 +9094,7 @@ __export(settled_exports, {
   isBot: () => isBot,
   nonFindingEntries: () => nonFindingEntries,
   nonFindingHeadings: () => nonFindingHeadings,
+  parseClosingIssues: () => parseClosingIssues,
   parseReviewComments: () => parseReviewComments,
   refProblem: () => refProblem,
   renderComments: () => renderComments,
@@ -9131,6 +9137,15 @@ function commentsQueryArgs(prUrl) {
     "-F",
     `number=${number}`
   ];
+}
+function parseClosingIssues(json) {
+  try {
+    const nodes = JSON.parse(json)?.data?.repository?.pullRequest?.closingIssuesReferences?.nodes;
+    if (!Array.isArray(nodes)) return /* @__PURE__ */ new Map();
+    return new Map(nodes.filter((issue) => typeof issue?.url === "string" && typeof issue.number === "number").map((issue) => [issue.url, { number: issue.number, title: issue.title ?? "", body: issue.body ?? "", url: issue.url }]));
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
 }
 function parseReviewComments(json) {
   const pr = JSON.parse(json)?.data?.repository?.pullRequest;
@@ -9236,7 +9251,7 @@ function settledProblems(prose, findingIds, sources) {
   }
   return problems;
 }
-var COMMENTS_FILE, NON_FINDINGS_FILE, SETTLED_RULE, COMMENTS_PAGE, COMMENT_FIELDS, COMMENTS_QUERY, isBot, COMMENT_BODY_CHARS, who, oneLine, THREAD_ANCHOR;
+var COMMENTS_FILE, NON_FINDINGS_FILE, SETTLED_RULE, COMMENTS_PAGE, COMMENT_FIELDS, CLOSING_ISSUES_PAGE, COMMENTS_QUERY, isBot, COMMENT_BODY_CHARS, who, oneLine, THREAD_ANCHOR;
 var init_settled = __esm({
   "scripts/review/settled.ts"() {
     "use strict";
@@ -9248,6 +9263,7 @@ var init_settled = __esm({
     SETTLED_RULE = ["skills", "review-pr", "settled.md"];
     COMMENTS_PAGE = 100;
     COMMENT_FIELDS = "url body authorAssociation author { __typename login }";
+    CLOSING_ISSUES_PAGE = 10;
     COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -9260,6 +9276,7 @@ var init_settled = __esm({
         }
       }
       comments(first: ${COMMENTS_PAGE}) { totalCount nodes { ${COMMENT_FIELDS} } }
+      closingIssuesReferences(first: ${CLOSING_ISSUES_PAGE}) { nodes { number title body url } }
     }
   }
 }`;
@@ -11743,8 +11760,11 @@ var init_purge = __esm({
 var cleanup_exports = {};
 __export(cleanup_exports, {
   APP_WORKTREE_PREFIX: () => APP_WORKTREE_PREFIX,
+  HOUSEKEEPING_INTERVAL_MS: () => HOUSEKEEPING_INTERVAL_MS,
   REVERT_WORKTREE_PREFIX: () => REVERT_WORKTREE_PREFIX,
+  housekeepingDue: () => housekeepingDue,
   main: () => main7,
+  markHousekeeping: () => markHousekeeping,
   olderThan: () => olderThan,
   pruneRevertWorktrees: () => pruneRevertWorktrees,
   removeClosedPrs: () => removeClosedPrs,
@@ -11757,7 +11777,7 @@ __export(cleanup_exports, {
   worktreeOwner: () => worktreeOwner
 });
 import { execFileSync as execFileSync8, spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync11, readdirSync as readdirSync2, readFileSync as readFileSync13, realpathSync as realpathSync4, rmSync as rmSync3, statSync as statSync3 } from "node:fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync4, readdirSync as readdirSync2, readFileSync as readFileSync13, realpathSync as realpathSync4, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { basename, dirname as dirname4, join as join11, resolve as resolve2 } from "node:path";
 function unfiledDrafts(drafts) {
@@ -11979,11 +11999,23 @@ function applyRetention(root, open, policy, dryRun, log, except) {
 }
 function removeClosedPrs(root, except, log = console.log, policy = {}, env = process.env, sinceLast = false) {
   const local = localPrs(root).all.filter((n) => n > 0 && n !== except);
-  if (!local.length && !hasRetention(policy)) return;
+  if (!local.length && !hasRetention(policy)) return true;
   const open = openPrs(root, log, env);
-  if (!open) return;
+  if (!open) return false;
   for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true });
   if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : void 0);
+  return true;
+}
+function housekeepingDue(root, now2 = Date.now(), interval = HOUSEKEEPING_INTERVAL_MS) {
+  try {
+    return now2 - statSync3(housekeepingStamp(root)).mtimeMs >= interval;
+  } catch {
+    return true;
+  }
+}
+function markHousekeeping(root) {
+  mkdirSync4(join11(root, ".review"), { recursive: true });
+  writeFileSync3(housekeepingStamp(root), (/* @__PURE__ */ new Date()).toISOString() + "\n");
 }
 async function main7({ positionals, values: values2 }) {
   if (values2.purge === true) {
@@ -12054,7 +12086,7 @@ function numberTargets(root, names) {
     db.close();
   }
 }
-var REVERT_WORKTREE_PREFIX, APP_WORKTREE_PREFIX, git, deleteRef, hasRetention;
+var REVERT_WORKTREE_PREFIX, APP_WORKTREE_PREFIX, git, deleteRef, hasRetention, HOUSEKEEPING_INTERVAL_MS, housekeepingStamp;
 var init_cleanup = __esm({
   "scripts/review/cleanup.ts"() {
     "use strict";
@@ -12070,6 +12102,8 @@ var init_cleanup = __esm({
     git = (args, root) => execFileSync8("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
     deleteRef = (root, name) => git(["update-ref", "-d", `refs/review/${name}`], root);
     hasRetention = ({ days, perPr }) => days !== void 0 || perPr !== void 0;
+    HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
+    housekeepingStamp = (root) => join11(root, ".review", ".housekeeping");
   }
 });
 
@@ -12404,17 +12438,17 @@ function parseCodexLog(text2, id) {
       if (call) {
         const shells = codexShellResults(p.output);
         call.result = shells.length ? keptOutput(shells.map(({ output }) => output).join("\n")) : resultText(p.output);
-        const polls = shellPolls.get(call);
-        if (polls?.length === 1 && shells.length === 1) {
-          const shellId = polls[0];
-          const origin = shellSessions.get(shellId);
-          if (origin) {
-            origin.result = keptOutput((origin.result ?? "") + "\n" + call.result);
-            if (shells.length === 1 && shells[0].finished) shellSessions.delete(shellId);
+        const polls = shellPolls.get(call) ?? [];
+        shellOwners(call.text, shells, polls).forEach((polled, i) => {
+          const shell = shells[i];
+          if (polled === void 0) {
+            if (shell.sessionId !== void 0 && !shell.finished) shellSessions.set(shell.sessionId, call);
+            return;
           }
-        } else if (!polls && shells.length === 1 && shells[0].sessionId !== void 0) {
-          shellSessions.set(shells[0].sessionId, call);
-        }
+          const origin = shellSessions.get(polled);
+          if (origin && origin !== call) origin.result = keptOutput((origin.result ?? "") + "\n" + shell.output);
+          if (shell.finished) shellSessions.delete(polled);
+        });
       }
     }
   }
@@ -12475,6 +12509,16 @@ function codexShellResults(raw) {
       finished: typeof value2.exit_code === "number"
     }];
   });
+}
+function shellOwners(text2, shells, polls) {
+  const called = [...text2.matchAll(/\btools\.(exec_command|write_stdin)\s*\(([^)]*)\)/g)].map(([, tool, args]) => tool === "write_stdin" ? Number(/\bsession_id\\?["']?\s*:\s*(\d+)/.exec(args)?.[1] ?? NaN) : void 0);
+  const inOrder = called.length === shells.length && called.every((id, i) => id === void 0 ? shells[i].sessionId === void 0 || !polls.includes(shells[i].sessionId) : Number.isInteger(id) && (shells[i].sessionId ?? id) === id);
+  if (inOrder) return called;
+  const owners = shells.map(({ sessionId }) => sessionId !== void 0 && polls.includes(sessionId) ? sessionId : void 0);
+  const left = [...new Set(polls)].filter((id) => !owners.includes(id));
+  const unnamed = shells.flatMap(({ sessionId }, i) => sessionId === void 0 ? [i] : []);
+  if (left.length === 1 && unnamed.length === 1) owners[unnamed[0]] = left[0];
+  return owners;
 }
 function resultText(raw) {
   const text2 = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.map((b) => typeof b === "string" ? b : typeof b?.text === "string" ? b.text : "").join("\n") : JSON.stringify(raw ?? "");
@@ -12958,9 +13002,9 @@ function recordCollection(db, run2, candidate, { diffBytes, trainEstimate = true
     return candidate;
   });
 }
-function preferStored(stored, live) {
+function preferStored(stored, live2) {
   const old = stored?.summary;
-  const next2 = live.summary;
+  const next2 = live2.summary;
   if (!old) return false;
   if (!next2 || next2.start !== old.start || next2.sessions.claude < old.sessions.claude || next2.sessions.codex < old.sessions.codex) return true;
   const totals = (rows) => {
@@ -13007,11 +13051,11 @@ function main8({ positionals, values: values2 }) {
     process.exit(1);
   }
   const workspace = run2 ? readJson(join12(run2.root, run2.workspace, "meta.json")) : void 0;
-  const live = run2 ? collectUsage(db, run2) : void 0;
+  const live2 = run2 ? collectUsage(db, run2) : void 0;
   const stored = run2 ? usageCollectionOf(db, run2.key) : void 0;
-  const collection = run2 && live && values2.record ? recordCollection(db, run2, live, { diffBytes: workspace?.diffBytes }) : live && preferStored(stored, live) ? stored : live;
+  const collection = run2 && live2 && values2.record ? recordCollection(db, run2, live2, { diffBytes: workspace?.diffBytes }) : live2 && preferStored(stored, live2) ? stored : live2;
   const summary = run2 ? collection?.summary : readUsage(root, pr);
-  const fromRecord = collection !== void 0 && collection !== live;
+  const fromRecord = collection !== void 0 && collection !== live2;
   const estimate = run2 ? runEstimateOf(db, run2.key) : void 0;
   if (values2.json && collection) {
     console.log(JSON.stringify({
@@ -13390,7 +13434,7 @@ __export(report_exports, {
 });
 import { execFileSync as execFileSync9 } from "node:child_process";
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync13, readFileSync as readFileSync16, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync13, readFileSync as readFileSync16, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join13 } from "node:path";
 function isNoneNote(line) {
   const text2 = line.replace(/^[\s_*`]+|[\s_*`]+$/g, "");
@@ -13613,7 +13657,7 @@ function publish(ws, report, review) {
   const files = [["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
   const suffix = `.${randomUUID3()}.tmp`;
   try {
-    for (const [file, contents] of files) writeFileSync3(join13(ws, file + suffix), contents, { flag: "wx" });
+    for (const [file, contents] of files) writeFileSync4(join13(ws, file + suffix), contents, { flag: "wx" });
     for (const [file] of files) renameSync2(join13(ws, file + suffix), join13(ws, file));
   } finally {
     for (const [file] of files) rmSync4(join13(ws, file + suffix), { force: true });
@@ -14403,7 +14447,7 @@ __export(run_start_exports, {
 });
 import { execFileSync as execFileSync11, spawnSync as spawnSync3 } from "node:child_process";
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { copyFileSync, existsSync as existsSync14, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync18, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync4 } from "node:fs";
+import { copyFileSync, existsSync as existsSync14, mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, readFileSync as readFileSync18, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { dirname as dirname5, join as join15 } from "node:path";
 function main11(args) {
@@ -14681,7 +14725,7 @@ function startReview(db, repo, root, subject, options) {
   const cfg = loadConfig(root);
   for (const glob of cfg.exclude) {
     const problem = excludeProblem(glob);
-    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check-config\``);
+    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check config\``);
   }
   const excluded = excludePatterns(cfg, options.exclude);
   const settings = loadSettings();
@@ -14702,7 +14746,7 @@ function startReview(db, repo, root, subject, options) {
   }
   const number = local ? targetNumber(db, repo, key, true) : Number(pr);
   pruneRevertWorktrees(log);
-  removeClosedPrs(root, number, log, settings.retention, env, sinceLast);
+  if (housekeepingDue(root) && removeClosedPrs(root, number, log, settings.retention, env, sinceLast)) markHousekeeping(root);
   const headRef = `refs/review/${key}`;
   let head;
   let mergeBase;
@@ -14853,7 +14897,7 @@ function startReview(db, repo, root, subject, options) {
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
-  for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
+  for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
   const patterns = risk.patterns;
   const nonMechanical = new Set(mechanical.riskPaths);
   const unitCandidates = visible.filter(({ path, kind }) => kind !== "docs" && nonMechanical.has(path));
@@ -14863,7 +14907,7 @@ function startReview(db, repo, root, subject, options) {
   const baseWorkspaces = unitCandidates.some(({ path }) => !headPaths.has(path)) ? discoverWorkspaces(root, workspaceFiles(root, base), cfg.paths.units, base) : workspaces;
   const units = [...new Set(unitCandidates.map(({ path }) => workspaceUnit(path, headPaths.has(path) ? workspaces : baseWorkspaces)))].sort();
   const sharedRules = sharedPathRules(notes);
-  for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check-config\``);
+  for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
   const shared = [
     ...sharedPaths(unitCandidates.filter(({ path }) => headPaths.has(path)).map(({ path }) => path), workspaces, sharedRules),
     ...baseWorkspaces === workspaces ? [] : sharedPaths(
@@ -14907,7 +14951,26 @@ function startReview(db, repo, root, subject, options) {
   const layoutFor = (level) => explanationLayout(level, { subagents: settings.subagents, host: options.host, headless });
   const layout = layoutFor(depth.level);
   const explainInline = layout.inline;
+  let reviewComments;
+  let closingIssues = /* @__PURE__ */ new Map();
+  if (view) {
+    try {
+      const reply = execFileSync11("gh", commentsQueryArgs(view.url), { env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 6e4, stdio: noInput("pipe") });
+      closingIssues = parseClosingIssues(reply);
+      reviewComments = parseReviewComments(reply);
+    } catch (error) {
+      const { stdout, stderr } = error;
+      closingIssues = stdout ? parseClosingIssues(stdout) : closingIssues;
+      try {
+        reviewComments = parseReviewComments(stdout ?? "");
+      } catch {
+        reviewComments = (stderr || error.message || "gh failed").trim().split("\n")[0];
+      }
+    }
+  }
   const fetchIssue = (ref) => {
+    const known = closingIssues.get(ref);
+    if (known) return known;
     try {
       return JSON.parse(sh("gh", ["issue", "view", ref, "--json", "number,title,body"]));
     } catch {
@@ -14941,14 +15004,6 @@ ${issue.body || "_(no body)_"}`
       } else {
         missingIssueContext = true;
       }
-    }
-  }
-  let reviewComments;
-  if (view) {
-    try {
-      reviewComments = parseReviewComments(execFileSync11("gh", commentsQueryArgs(view.url), { env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 6e4, stdio: noInput("pipe") }));
-    } catch (error) {
-      reviewComments = (error.stderr || error.message || "gh failed").trim().split("\n")[0];
     }
   }
   const body = (view?.body ?? "").replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
@@ -15021,7 +15076,7 @@ ${issue.body || "_(no body)_"}`
   };
   const startWorkspace = () => {
     const reviewDir = join15(root, ".review");
-    mkdirSync4(reviewDir, { recursive: true });
+    mkdirSync5(reviewDir, { recursive: true });
     const staging = mkdtempSync2(join15(reviewDir, "prepare-"));
     let installedDir;
     const discard = (directory) => {
@@ -15041,13 +15096,13 @@ ${issue.body || "_(no body)_"}`
         install(run3) {
           sh("git", ["update-ref", headRef, head]);
           const outDir = join15(root, run3.workspace);
-          mkdirSync4(dirname5(outDir), { recursive: true });
+          mkdirSync5(dirname5(outDir), { recursive: true });
           renameSync3(staging, outDir);
           installedDir = outDir;
           if (owner.owner === "unknown") markWorkspaceOwner(prDir);
           for (const cut of cuts) recordUnchecked(db, run3.key, "plan", cut, "limit");
           for (const cut of reportCuts) recordUnchecked(db, run3.key, "report", cut, "limit");
-          writeFileSync4(join15(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
+          writeFileSync5(join15(outDir, "meta.json"), JSON.stringify({ run: run3.id, ...meta }, null, 2) + "\n");
           recordArtifactHashes(db, run3, hashes);
           saveRunEstimate(db, run3.key, estimate);
           recordArtifacts(db, run3, ["meta.json"]);
@@ -15066,10 +15121,10 @@ ${issue.body || "_(no body)_"}`
     const writeContext = (name, text2, prefix = "") => {
       const capped = capContext(text2, contextLimits[`${name}Chars`]);
       if (capped.omitted) cuts.push(`${name} context: ${capped.omitted} characters omitted by budget.limits.${name}Chars`);
-      writeFileSync4(join15(outDir, `${name}.md`), prefix + capped.text);
+      writeFileSync5(join15(outDir, `${name}.md`), prefix + capped.text);
     };
-    writeFileSync4(join15(outDir, "source.diff"), sourceDiff + "\n");
-    writeFileSync4(join15(outDir, "tests.diff"), testsDiff + "\n");
+    writeFileSync5(join15(outDir, "source.diff"), sourceDiff + "\n");
+    writeFileSync5(join15(outDir, "tests.diff"), testsDiff + "\n");
     const trivialTicked = !scope?.outsidePaths.length && !incremental && depth.level === "standard" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
     const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
@@ -15111,7 +15166,7 @@ ${untrustedBlock(kind, intentBoundary, kept)}`;
       intent.push(`
 > Context cut: ${omitted} characters omitted (limit ${contextLimits.intentChars}). Inspect the pinned source for omitted context.`);
     }
-    writeFileSync4(join15(outDir, "intent.md"), intent.join("\n") + "\n");
+    writeFileSync5(join15(outDir, "intent.md"), intent.join("\n") + "\n");
     const table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
     const excludedTests = excludedFiles.filter((f) => f.kind === "test");
     const excludedOthers = excludedFiles.filter((f) => f.kind !== "test");
@@ -15122,7 +15177,7 @@ Left out of source.diff and tests.diff by ${excluded.map((glob) => `\`${glob}\``
       ...excludedOthers.length ? [table(excludedOthers)] : [],
       ...excludedTests.length ? [`- ${excludedTests.length} test file(s) (${changedLines(excludedTests)} lines), not listed: the planner must not read tests.`] : []
     ].join("\n") : "";
-    writeFileSync4(
+    writeFileSync5(
       join15(outDir, "files.md"),
       [
         `# Changed files \u2014 ${label}`,
@@ -15169,20 +15224,20 @@ ${byKind("test").length} file(s) changed \u2014 listed in tests.diff, which the 
       cfg.signals.map((rule) => rule.title)
     );
     for (const error of rules.errors) console.warn(`warning: review rule ${error}`);
-    writeFileSync4(join15(outDir, "project.md"), rules.notes);
+    writeFileSync5(join15(outDir, "project.md"), rules.notes);
     const orgMisses = localFile(ORG_MISSES_PATH);
-    if (orgMisses.trim()) writeFileSync4(join15(outDir, "org-misses.md"), orgMisses);
+    if (orgMisses.trim()) writeFileSync5(join15(outDir, "org-misses.md"), orgMisses);
     const nonFindings = localFile(ORG_NON_FINDINGS_PATH);
     if (nonFindings.trim()) {
       for (const error of nonFindingEntries(nonFindings).errors) console.warn(`warning: ${ORG_NON_FINDINGS_PATH} ${error}. Fix it, then check with \`reviewkit check config\``);
-      writeFileSync4(join15(outDir, NON_FINDINGS_FILE), nonFindings);
+      writeFileSync5(join15(outDir, NON_FINDINGS_FILE), nonFindings);
     }
     if (view && reviewComments !== void 0) {
-      if (typeof reviewComments === "string") writeFileSync4(join15(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments));
+      if (typeof reviewComments === "string") writeFileSync5(join15(outDir, COMMENTS_FILE), commentsUnavailable(view.number, reviewComments));
       else {
         const rendered = renderComments(reviewComments, { pr: view.number, boundary: intentBoundary, limit: contextLimits.commentsChars });
         if (rendered.omitted) reportCuts.push(`review comments context: ${rendered.omitted} characters omitted by budget.limits.commentsChars`);
-        writeFileSync4(join15(outDir, COMMENTS_FILE), rendered.text);
+        writeFileSync5(join15(outDir, COMMENTS_FILE), rendered.text);
       }
     }
     const removed = removedBlocks(parsedSource);
@@ -15274,7 +15329,7 @@ ${shown}${more}`;
       leftovers: mechanical.groups.flatMap((group) => group.substitutions.map(({ from }) => leftoverOf(from)))
     } : void 0;
     if (mechanicalSummary) {
-      writeFileSync4(join15(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text2) => untrustedBlock(kind, intentBoundary, text2)));
+      writeFileSync5(join15(outDir, MECHANICAL_FILE), mechanicalMarkdown(mechanicalSummary, (kind, text2) => untrustedBlock(kind, intentBoundary, text2)));
     }
     const fastApproval = settings.liteFastApproval && view && depth.level === "lite" && routing2.source === "automatic" ? {
       sourceLines: addedLines(diffOfKind("source")),
@@ -15316,11 +15371,11 @@ ${shown}${more}`;
       ...view && reviewComments !== void 0 ? [COMMENTS_FILE] : []
     ];
     if (baseline) {
-      mkdirSync4(join15(outDir, "baseline"));
+      mkdirSync5(join15(outDir, "baseline"));
       for (const [file, contents] of Object.entries(baseline)) {
         if (contents === void 0) continue;
         const path = join15("baseline", file);
-        writeFileSync4(join15(outDir, path), contents);
+        writeFileSync5(join15(outDir, path), contents);
         files.push(path);
       }
     }
@@ -15345,7 +15400,7 @@ ${shown}${more}`;
       mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== "none" && noMobileSection },
       ...mechanicalSummary ? { mechanical: mechanicalSummary } : {}
     };
-    writeFileSync4(join15(outDir, "report-prose.json"), "{}\n");
+    writeFileSync5(join15(outDir, "report-prose.json"), "{}\n");
     return { meta, files, cuts, reportCuts, fastApproval };
   }
   const started = startWorkspace();
@@ -17370,7 +17425,7 @@ var init_stats_export = __esm({
 
 // scripts/review/analytics.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync16, mkdirSync as mkdirSync5, realpathSync as realpathSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync16, mkdirSync as mkdirSync6, realpathSync as realpathSync5, writeFileSync as writeFileSync6 } from "node:fs";
 import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute5, join as join18, relative, resolve as resolve3 } from "node:path";
 function pageViews(doc) {
   const runs = doc.runs;
@@ -17908,8 +17963,8 @@ ${ANALYTICS_USAGE}`);
   const out = values2.out ? resolve3(String(values2.out)) : defaultReportPath(values2["all-repos"] ? null : doc.repositories[0]);
   const problem = trackedTreeProblem(out, root);
   if (problem) usageError(`reviewkit status: ${problem}`);
-  mkdirSync5(dirname6(out), { recursive: true });
-  writeFileSync5(out, analyticsHtml(doc));
+  mkdirSync6(dirname6(out), { recursive: true });
+  writeFileSync6(out, analyticsHtml(doc));
   log(`Wrote ${out} (${doc.runs.length} finished review${doc.runs.length === 1 ? "" : "s"})`);
   if (!values2.open) return;
   const opened = (deps.open ?? openFile)(out);
@@ -18058,15 +18113,141 @@ var init_stats = __esm({
   }
 });
 
-// scripts/review/stage-spec.ts
-import { existsSync as existsSync17, readFileSync as readFileSync20 } from "node:fs";
+// scripts/review/revert-job.ts
+import { randomUUID as randomUUID5 } from "node:crypto";
+import { existsSync as existsSync17, linkSync as linkSync2, mkdirSync as mkdirSync7, readdirSync as readdirSync4, readFileSync as readFileSync20, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "node:fs";
 import { join as join19 } from "node:path";
+function revertOff(run2, settingOn) {
+  if (run2.level === "lite") return "Lite runs no revert check";
+  if (run2.mode === "headless") return "headless review does not run PR code";
+  if (kindOf(run2.target) === "uncommitted") return UNCOMMITTED_REVERT;
+  if (!(run2.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
+  return void 0;
+}
+function savedResult(ws, { base, head }, mutation) {
+  const read = (name) => {
+    try {
+      return JSON.parse(readFileSync20(join19(ws, name), "utf8"));
+    } catch {
+      return void 0;
+    }
+  };
+  const matches = (result2) => result2?.base === base && result2?.head === head;
+  if (!matches(read("revert-check.json"))) return false;
+  if (!mutation) return true;
+  const result = read("mutation-check.json");
+  return matches(result) && result.failed !== true;
+}
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+  try {
+    const stat = readFileSync20(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+  } catch {
+    return true;
+  }
+}
+function newestOwner(dir) {
+  let names;
+  try {
+    names = readdirSync4(dir);
+  } catch {
+    return void 0;
+  }
+  const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number));
+  if (generation === 0) return void 0;
+  let pid = 0;
+  try {
+    pid = JSON.parse(readFileSync20(join19(dir, String(generation)), "utf8")).pid;
+  } catch {
+  }
+  return { generation, pid, released: names.includes(`${generation}.released`) };
+}
+function liveJob(ws) {
+  const owner = newestOwner(join19(ws, REVERT_LOCK));
+  return owner && live(owner) ? { pid: owner.pid } : void 0;
+}
+function acquireLock(ws, pinned) {
+  const dir = join19(ws, REVERT_LOCK);
+  mkdirSync7(dir, { recursive: true });
+  const draft = join19(dir, `.draft-${randomUUID5()}`);
+  writeFileSync7(draft, JSON.stringify({ pid: process.pid, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n");
+  try {
+    for (; ; ) {
+      const owner = newestOwner(dir);
+      if (owner && live(owner)) return { pid: owner.pid };
+      const generation = (owner?.generation ?? 0) + 1;
+      try {
+        linkSync2(draft, join19(dir, String(generation)));
+      } catch (error) {
+        if (error.code === "EEXIST") continue;
+        throw error;
+      }
+      process.on("exit", () => writeFileSync7(join19(dir, `${generation}.released`), ""));
+      return { acquired: true };
+    }
+  } finally {
+    rmSync6(draft, { force: true });
+  }
+}
+function waitForExit(pid, pollMs = 1e3) {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  while (pidAlive(pid)) Atomics.wait(pause, 0, 0, pollMs);
+}
+function revertLaunch({ run: run2, stages, settingOn, trivialCandidate, saved, running, command }) {
+  const off = revertOff(run2, settingOn);
+  if (off) return { start: false, reason: off };
+  if (run2.state !== "active") return { start: false, reason: `the run is ${run2.state}` };
+  const state = (stage) => stages.find((s) => s.stage === stage)?.state;
+  const audit = state("audit");
+  if (audit !== "pending" && audit !== "failed") return { start: false, reason: audit === void 0 ? "the run has no audit" : `the audit is ${audit}` };
+  if (trivialCandidate && state("plan") !== "done") return { start: false, reason: "the plan decides the trivial claim first" };
+  if (saved) return { start: false, reason: "a saved result matches the pinned base and head" };
+  if (running) return { start: false, reason: "a revert check is already running" };
+  return { start: true, command };
+}
+function revertCommand(cli, runId2, ws) {
+  return `${JSON.stringify(cli)} revert-check ${runId2} > ${JSON.stringify(join19(ws, REVERT_LOG))} 2>&1`;
+}
+function revertLaunchFor(run2, stages, ctx, cli) {
+  const ws = join19(run2.root, run2.workspace);
+  const pinned = ctx.meta.base && ctx.meta.head ? { base: ctx.meta.base, head: ctx.meta.head } : void 0;
+  return revertLaunch({
+    run: run2,
+    stages,
+    settingOn: ctx.settingOn,
+    trivialCandidate: ctx.trivialCandidate,
+    saved: pinned !== void 0 && existsSync17(ws) && savedResult(ws, pinned, mutationStage(run2).run),
+    running: liveJob(ws) !== void 0,
+    command: revertCommand(cli, run2.id, ws)
+  });
+}
+var REVERT_LOCK, REVERT_LOG, live;
+var init_revert_job = __esm({
+  "scripts/review/revert-job.ts"() {
+    "use strict";
+    init_settings();
+    init_target();
+    REVERT_LOCK = "revert-check.lock";
+    REVERT_LOG = "revert-check.log";
+    live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
+  }
+});
+
+// scripts/review/stage-spec.ts
+import { existsSync as existsSync18, readFileSync as readFileSync21 } from "node:fs";
+import { join as join20 } from "node:path";
 function limitWords(stage, key) {
   return key === "leads" && stage !== "nearby" ? "follow-up leads to trace past the changed code and its listed callers (a removed helper's own callees, a caller's callers)" : LIMIT_WORDS[key];
 }
 function emptyLeadSection(path, heading, optional = false, explicitNone = false) {
-  if (!existsSync17(path)) return false;
-  const lines = readFileSync20(path, "utf8").split(/\r?\n/);
+  if (!existsSync18(path)) return false;
+  const lines = readFileSync21(path, "utf8").split(/\r?\n/);
   const label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
   const matches = lines.flatMap((line, index2) => {
     const value2 = label(line);
@@ -18085,7 +18266,11 @@ function emptyLeadSection(path, heading, optional = false, explicitNone = false)
 }
 function executeOnDemand(run2, stage) {
   if (stage !== "execute" || run2.level !== "standard") return null;
-  return emptyLeadSection(join19(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
+  return emptyLeadSection(join20(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
+}
+function auditRevertCheck(run2, settings, root) {
+  const off = revertOff(run2, settings.stages.revertCheck);
+  return off ? { run: false, reason: off } : { run: true, command: revertCommand(join20(root, "bin", "reviewkit"), run2.id, join20(run2.root, run2.workspace)) };
 }
 function routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads) {
   if (stage === "second-explain") return { background: true };
@@ -18111,7 +18296,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!isStoredLevel(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
   const lite = isLitePass(run2, stage);
-  const workspace = join19(run2.root, run2.workspace);
+  const workspace = join20(run2.root, run2.workspace);
   const second = stage === "second-explain";
   const lenses = enabledLenses(run2.level, run2.config?.stages);
   const ultra = run2.level === "ultra" ? run2.config?.stages : void 0;
@@ -18128,7 +18313,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]]));
   const tokens2 = run2.config?.budget ? run2.config.budget.tokens : settings.budget.tokens[run2.level] ?? null;
   const blind = BLIND_STAGES.includes(stage);
-  const cliQuoted = JSON.stringify(join19(root, "bin", "reviewkit"));
+  const cliQuoted = JSON.stringify(join20(root, "bin", "reviewkit"));
   return {
     version: 1,
     toolRoot: root,
@@ -18155,10 +18340,9 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       // the intent yet, unless plan already began: a trivial candidate's plan, a claim by name, or a resume.
       paraphrase: { blind: background || !planStarted }
     } : {},
-    // Uncommitted work has no commit of its own to revert (#58): the audit skips the check, as when settings turn it off.
-    ...stage === "audit" && kindOf(run2.target) === "uncommitted" ? {
-      revertCheck: { run: false, reason: UNCOMMITTED_REVERT }
-    } : {},
+    // Whether the audit uses the revert check, and the command that runs it or joins the coordinator's
+    // background check (revert-job.ts). Off for Lite, headless runs, uncommitted work (#58) and in settings.
+    ...stage === "audit" ? { revertCheck: auditRevertCheck(run2, settings, root) } : {},
     ...fullCallChains || mediumRiskVariants ? { ultra: { ...fullCallChains ? { fullCallChains: true } : {}, ...mediumRiskVariants ? { mediumRiskVariants: true } : {} } } : {},
     ...stage === "audit" && run2.level === "ultra" ? { mutationCheck: mutationStage(run2) } : {},
     ...lite && fastApprovalInput(run2) ? { liteFastApproval: true } : {},
@@ -18180,14 +18364,14 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       add: `${cliQuoted} evidence add ${run2.id} --json`,
       resolve: `${cliQuoted} evidence resolve ${run2.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`
     } } : {},
-    skillPath: join19(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
-    cli: join19(root, "bin", "reviewkit"),
-    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join19(workspace, file)),
+    skillPath: join20(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
+    cli: join20(root, "bin", "reviewkit"),
+    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join20(workspace, file)),
     previousRun: second ? null : run2.previous,
-    previousWorkspace: second ? null : baseline ?? (previous ? join19(previous.root, previous.workspace) : null),
+    previousWorkspace: second ? null : baseline ?? (previous ? join20(previous.root, previous.workspace) : null),
     ...findingsKnown ? { baselineFindings: earlierFindings } : {},
     output: {
-      rules: readFileSync20(join19(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
+      rules: readFileSync21(join20(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
       files: [...OUTPUT[stage] ? [OUTPUT[stage]] : [], ...stage === "report" ? ["review.json", "report-prose.json"] : [], ...stage === "nearby" ? ["issues/*.md (only proven leads)"] : [], ...stage === "handoff" ? ["checklist.md (only when accepted)"] : []],
       reply: second ? "One line: artifact path and the model that did the work. Do not paste the file." : background ? "One line: artifact path and finding counts. Do not paste the file." : "Follow the stage skill, including any reviewer hand-off."
     },
@@ -18210,7 +18394,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...run2.mode === "headless" && stage !== "finish" && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s) && (!isOptInStage(s) || s === "lenses" && lenses.length > 0)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       ...!second ? ["For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only."] : [],
-      ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join19(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
+      ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join20(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
       ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason. Each dismissed finding has a dismissalKind saying why: contradicted (its reason cites the code that handles it; recheck that code), decided (settled outside the code), not-worth-it (valid but not worth acting on), unknown (recorded before kinds).'] : [],
       ...second ? ["Work independently. Read only the listed inputs and pinned source. Leave every other stage output and the evidence ledger closed, including explain.md. Write only second-explain.md."] : [],
       ...stage === "explain" && pinnedModels ? ["Tell the coordinator which model actually completed this work so it can be recorded on submit for the independent second explainer."] : [],
@@ -18226,16 +18410,16 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   };
 }
 function specContext(db, run2) {
-  const meta = JSON.parse(readFileSync20(join19(run2.root, run2.workspace, "meta.json"), "utf8"));
+  const meta = JSON.parse(readFileSync21(join20(run2.root, run2.workspace, "meta.json"), "utf8"));
   if (meta.run !== run2.id || meta.head !== run2.head || meta.base !== run2.base) throw new Refused("run workspace metadata does not match its recorded run/base/head");
   if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Refused("run metadata has no valid diffBytes");
-  const intentPath = join19(run2.root, run2.workspace, "intent.md");
-  const trivialCandidate = meta.trivialTicked === true && existsSync17(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync20(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
+  const intentPath = join20(run2.root, run2.workspace, "intent.md");
+  const trivialCandidate = meta.trivialTicked === true && existsSync18(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync21(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
   return { meta, trivialCandidate, settings: loadSettings(), stages: stagesOf(db, run2.key) };
 }
 function noNearbyLeadsFor(run2, stage, stages) {
-  const workspace = join19(run2.root, run2.workspace);
-  return stage === "nearby" && emptyLeadSection(join19(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join19(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join19(workspace, "execute.md"), "Nearby leads", true));
+  const workspace = join20(run2.root, run2.workspace);
+  return stage === "nearby" && emptyLeadSection(join20(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join20(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join20(workspace, "execute.md"), "Nearby leads", true));
 }
 function runsInSubagent(run2, stage, host, ctx) {
   return routing(run2, stage, host, ctx.settings, ctx.trivialCandidate, noNearbyLeadsFor(run2, stage, ctx.stages)).background;
@@ -18263,7 +18447,7 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     if (blocker) throw new Refused(`second explainer cannot run: ${blocker}`);
   }
   const previous = name !== "second-explain" && run2.previous ? getRun(db, repo, run2.previous) : void 0;
-  const baseline = run2.incremental && ctx.meta.baseline === "baseline" ? join19(run2.root, run2.workspace, "baseline") : void 0;
+  const baseline = run2.incremental && ctx.meta.baseline === "baseline" ? join20(run2.root, run2.workspace, "baseline") : void 0;
   const result = stageSpec(
     run2,
     name,
@@ -18281,12 +18465,12 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     testPatterns(loadConfig(run2.root))
   );
   if (name === "report" && ctx.stages.some(({ stage, state }) => stage === "second-explain" && state === "done")) {
-    result.inputs.push(join19(result.workspace, OUTPUT["second-explain"]));
+    result.inputs.push(join20(result.workspace, OUTPUT["second-explain"]));
   }
   if (name === "report" && ctx.stages.some(({ stage, state }) => stage === "lenses" && state === "done")) {
-    result.inputs.push(join19(result.workspace, OUTPUT.lenses));
+    result.inputs.push(join20(result.workspace, OUTPUT.lenses));
   }
-  if (!existsSync17(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
+  if (!existsSync18(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
   return result;
 }
 function spec({ positionals, values: values2 }) {
@@ -18332,6 +18516,7 @@ var init_stage_spec = __esm({
     init_fast_approval();
     init_verification();
     init_ultra_lenses();
+    init_revert_job();
     SKILLS = {
       plan: "review-plan",
       explain: "review-explain",
@@ -18404,9 +18589,9 @@ __export(stage_exports, {
   runDetails: () => runDetails,
   status: () => status
 });
-import { randomUUID as randomUUID5 } from "node:crypto";
-import { existsSync as existsSync18, readFileSync as readFileSync21, statSync as statSync6 } from "node:fs";
-import { join as join20 } from "node:path";
+import { randomUUID as randomUUID6 } from "node:crypto";
+import { existsSync as existsSync19, readFileSync as readFileSync22, statSync as statSync6 } from "node:fs";
+import { join as join21 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function refuse(why) {
   console.error(`reviewkit stage refused: ${why}`);
@@ -18448,7 +18633,7 @@ function main16({ positionals, values: values2 }) {
     refuse(error.message);
   }
   let after = run2;
-  const begun = action === "begin" ? randomUUID5() : void 0;
+  const begun = action === "begin" ? randomUUID6() : void 0;
   try {
     if (action === "done") after = completeStage(db, run2, root, stages[0], { model, session, attempt });
     else for (const stage of stages) after = stageStep(db, run2.key, action, stage, reason, { session, attempt: begun ?? attempt });
@@ -18474,7 +18659,7 @@ function guardFinish(run2, action) {
   }
   if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
     try {
-      requireHumanConfirmation(join20(run2.root, run2.workspace));
+      requireHumanConfirmation(join21(run2.root, run2.workspace));
     } catch (error) {
       throw new Refused(error.message);
     }
@@ -18490,22 +18675,22 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
       throw new Refused("second-explain requires --model naming the pinned alternate model, distinct from the recorded primary");
     }
   }
-  const ws = join20(run2.root, run2.workspace);
+  const ws = join21(run2.root, run2.workspace);
   const file = OUTPUT[stage];
-  if (file && (!existsSync18(join20(ws, file)) || statSync6(join20(ws, file)).size === 0)) {
+  if (file && (!existsSync19(join21(ws, file)) || statSync6(join21(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
   }
   if (stage === "lenses") {
-    const problem = lensOutputProblem(readFileSync21(join20(ws, OUTPUT.lenses), "utf8"), enabledLenses(run2.level, run2.config?.stages));
+    const problem = lensOutputProblem(readFileSync22(join21(ws, OUTPUT.lenses), "utf8"), enabledLenses(run2.level, run2.config?.stages));
     if (problem) throw new Refused(problem);
   }
-  if ((stage === "explain" || stage === "second-explain") && !hasParaphrase(readFileSync21(join20(ws, file), "utf8"))) {
+  if ((stage === "explain" || stage === "second-explain") && !hasParaphrase(readFileSync22(join21(ws, file), "utf8"))) {
     throw new Refused(`${file} has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`);
   }
   const deepFile = NEEDS_DEEP_FILES[stage];
   const deepText = deepFile ? (() => {
     try {
-      return readFileSync21(join20(ws, deepFile), "utf8");
+      return readFileSync22(join21(ws, deepFile), "utf8");
     } catch {
       return "";
     }
@@ -18535,7 +18720,7 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
         if (fastApprovalInput(current)) throw new Refused("an opt-in Lite verdict requires a structured report");
         recordArtifacts(db, current, ["report.md"]);
         if (stage === "finish") {
-          saveReviewRecord(db, current.key, { markdown: readFileSync21(join20(ws, "report.md"), "utf8") });
+          saveReviewRecord(db, current.key, { markdown: readFileSync22(join21(ws, "report.md"), "utf8") });
           recordLifecycle(db, current);
         }
         return;
@@ -18545,8 +18730,8 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
         if (problems.length) throw new Refused(problems.join("\n"));
         if (stage === "finish") {
           const saved = reviewRecordOf(db, current.key);
-          const review = JSON.parse(readFileSync21(join20(ws, "review.json"), "utf8"));
-          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync21(join20(ws, "report.md"), "utf8")) {
+          const review = JSON.parse(readFileSync22(join21(ws, "review.json"), "utf8"));
+          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync22(join21(ws, "report.md"), "utf8")) {
             throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
           }
           recordLifecycle(db, current);
@@ -18732,11 +18917,12 @@ __export(work_exports, {
   main: () => main17,
   nextClaim: () => nextClaim,
   standing: () => standing,
-  submit: () => submit
+  submit: () => submit,
+  withRevertCheck: () => withRevertCheck
 });
-import { randomUUID as randomUUID6 } from "node:crypto";
-import { existsSync as existsSync19, readFileSync as readFileSync22 } from "node:fs";
-import { join as join21 } from "node:path";
+import { randomUUID as randomUUID7 } from "node:crypto";
+import { existsSync as existsSync20, readFileSync as readFileSync23 } from "node:fs";
+import { join as join22 } from "node:path";
 function standing(run2, stages) {
   const next2 = nextStages(run2.state, stages);
   const row = (stage) => stages.find((s) => s.stage === stage);
@@ -18836,7 +19022,7 @@ function claim(db, repo, _root, id, options) {
       skip(stage, error);
       continue;
     }
-    const attempt = randomUUID6();
+    const attempt = randomUUID7();
     try {
       transaction(db, () => stageStep(db, run2.key, "begin", stage, void 0, { session, attempt, claimedBy, bound: true }));
     } catch (error) {
@@ -18910,7 +19096,7 @@ function adoptClaim(db, repo, run2, stage, host, session) {
   checkAdopt(db, run2.key, stage, session);
   if (stage === "finish") guardFinish(run2, "begin");
   const spec2 = prepare(db, repo, run2, stage, host, true);
-  const attempt = randomUUID6();
+  const attempt = randomUUID7();
   adoptStage(db, run2.key, stage, session, attempt);
   return claimed(db, run2, stage, attempt, host, spec2, { adopted: true });
 }
@@ -18933,8 +19119,8 @@ function renderForSubmit(db, repo, run2, host, session, attempt) {
 ${error.message}${copied.length ? `
 The report copies these as written, so they can cause it: ${copied.join("; ")}. Edit a Needs Deep line in its file. An unchecked item can't be edited: resolve it only if you did the work, otherwise fail the report and name the item` : ""}`;
   }
-  const ws = join21(run2.root, run2.workspace);
-  if (["verification.json", "verification-input.json"].some((file) => existsSync19(join21(ws, file)))) return void 0;
+  const ws = join22(run2.root, run2.workspace);
+  if (["verification.json", "verification-input.json"].some((file) => existsSync20(join22(ws, file)))) return void 0;
   const batch = JSON.parse(renderReport(db, repo, run2.id, { verificationInput: host }));
   if (!batch.model || !batch.candidates.length) return void 0;
   const subject = batch.scope === "all" ? "finding(s)" : "unproven claim(s)";
@@ -18942,12 +19128,12 @@ The report copies these as written, so they can cause it: ${copied.join("; ")}. 
 ${JSON.stringify(batch)}`;
 }
 function copiedProblems(db, run2) {
-  const ws = join21(run2.root, run2.workspace);
+  const ws = join22(run2.root, run2.workspace);
   const unchecked = evidenceOf(db, run2.key).flatMap(({ evidenceId, stage, record: record2 }) => {
     const problem = record2.kind === "unchecked" && !record2.resolved ? copiedTextProblem(record2.what) : void 0;
     return problem ? [`unchecked ${evidenceId} (${stage}) ${problem}`] : [];
   });
-  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync19(join21(ws, file)) ? [] : needsDeep(readFileSync22(join21(ws, file), "utf8")).flatMap((line) => {
+  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync20(join22(ws, file)) ? [] : needsDeep(readFileSync23(join22(ws, file), "utf8")).flatMap((line) => {
     const problem = copiedTextProblem(line);
     return problem ? [`${file}'s "## Needs Deep" line "${line}" ${problem}`] : [];
   }));
@@ -18972,6 +19158,18 @@ function inlineReasonArg(value2, stage) {
 function print(result) {
   console.log(JSON.stringify(result));
 }
+function withRevertCheck(db, repo, id, result) {
+  if (!LAUNCHING.includes(result.status)) return result;
+  try {
+    const run2 = getRun(db, repo, id);
+    if (!run2) return result;
+    const ctx = specContext(db, run2);
+    const launch = revertLaunchFor(run2, ctx.stages, { settingOn: ctx.settings.stages.revertCheck, trivialCandidate: ctx.trivialCandidate, meta: ctx.meta }, join22(toolRoot(), "bin", "reviewkit"));
+    return launch.start ? { ...result, revertCheck: { command: launch.command } } : result;
+  } catch {
+    return result;
+  }
+}
 function main17({ positionals, values: values2 }) {
   const usage = "usage: reviewkit work <run> --host claude|codex [--stage <stage> [--adopt]]";
   if (positionals.length !== 1) usageError(usage);
@@ -18986,7 +19184,7 @@ function main17({ positionals, values: values2 }) {
     const pinned = pinnedStages(run2);
     const wanted = stage ?? (pinned ? pinnedNext(db, run2, pinned) ?? pinned[pinned.length - 1] : void 0);
     if (wanted !== void 0) guardPinned(run2, wanted, "begin");
-    print(claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt }));
+    print(withRevertCheck(db, repo, positionals[0], claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt })));
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     console.error(`reviewkit work refused: ${error.message}`);
@@ -19067,18 +19265,18 @@ function submit({ positionals, values: values2 }) {
         const current = getRun(db, repo, id);
         const again = noClaim || !current ? void 0 : resend(db, repo, current, attempt, host, session);
         const { run: _2, ...result2 } = again ?? { run: run2.id, ...status2() };
-        print({ run: run2.id, ...done, ...result2 });
+        print(withRevertCheck(db, repo, id, { run: run2.id, ...done, ...result2 }));
         return;
       }
       const after = pinned ? getRun(db, repo, id) : void 0;
       const following = pinned && after ? pinnedNext(db, after, pinned) : void 0;
       const ready = following && standing(after, stagesOf(db, after.key)).ready.includes(following);
       if (noClaim || pinned && !ready || run2.mode === "headless" && stage === "report") {
-        print({ run: run2.id, ...done, ...status2() });
+        print(withRevertCheck(db, repo, id, { run: run2.id, ...done, ...status2() }));
         return;
       }
       const { run: _, ...result } = claim(db, repo, root, id, { host, session, claimedBy: attempt, ...following ? { stage: following } : {} });
-      print({ run: run2.id, ...done, ...result });
+      print(withRevertCheck(db, repo, id, { run: run2.id, ...done, ...result }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       print({ run: run2.id, ...done, ...status2(), status: "blocked", message: `${stage} is done; the next claim failed: ${message}` });
@@ -19088,7 +19286,7 @@ function submit({ positionals, values: values2 }) {
     db.close();
   }
 }
-var quote2, SUBAGENT_STAGES2;
+var quote2, SUBAGENT_STAGES2, LAUNCHING;
 var init_work = __esm({
   "scripts/review/work.ts"() {
     "use strict";
@@ -19105,8 +19303,11 @@ var init_work = __esm({
     init_stage_spec();
     init_state();
     init_verification();
+    init_revert_job();
+    init_cli();
     quote2 = (path) => JSON.stringify(path);
     SUBAGENT_STAGES2 = ["explain", "nearby"];
+    LAUNCHING = ["claimed", "available", "running", "held"];
   }
 });
 
@@ -19123,14 +19324,14 @@ __export(headless_exports, {
   stageSection: () => stageSection,
   watch: () => watch
 });
-import { randomUUID as randomUUID7 } from "node:crypto";
+import { randomUUID as randomUUID8 } from "node:crypto";
 import { execFileSync as execFileSync13, spawn } from "node:child_process";
-import { accessSync, constants, readFileSync as readFileSync23, realpathSync as realpathSync6 } from "node:fs";
-import { delimiter, dirname as dirname7, join as join22, resolve as resolve4 } from "node:path";
+import { accessSync, constants, readFileSync as readFileSync24, realpathSync as realpathSync6 } from "node:fs";
+import { delimiter, dirname as dirname7, join as join23, resolve as resolve4 } from "node:path";
 function installed(host) {
   return (process.env.PATH ?? "").split(delimiter).some((dir) => {
     try {
-      accessSync(join22(dir, host), constants.X_OK);
+      accessSync(join23(dir, host), constants.X_OK);
       return true;
     } catch {
       return false;
@@ -19152,7 +19353,7 @@ function headlessPromptLine(run2, stage) {
   return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ""}for existing run ${run2.id} of PR #${run2.pr}${run2.createdAt ? ` (created ${run2.createdAt})` : ""}.`;
 }
 function stageSection(reference) {
-  const section = /^## One stage per session\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readFileSync23(reference, "utf8"))?.[1].trim();
+  const section = /^## One stage per session\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readFileSync24(reference, "utf8"))?.[1].trim();
   if (!section) throw new Error(`${reference} has no "## One stage per session" section`);
   return section;
 }
@@ -19161,10 +19362,10 @@ function agentLaunch(run2, host, database, only) {
   const stage = stages?.[0];
   const last = stages?.[stages.length - 1];
   const root = toolRoot();
-  const workspace = realpathSync6(join22(run2.root, run2.workspace));
-  const skill = join22(root, "skills", "review", "SKILL.md");
-  const reference = join22(root, "skills", "review", "references", "headless.md");
-  const cli = join22(root, "bin", "reviewkit");
+  const workspace = realpathSync6(join23(run2.root, run2.workspace));
+  const skill = join23(root, "skills", "review", "SKILL.md");
+  const reference = join23(root, "skills", "review", "references", "headless.md");
+  const cli = join23(root, "bin", "reviewkit");
   const globbed = host === "claude" && /[*?]/.test(cli);
   const quotedCli = '"' + cli.replace(/["\\$`]/g, "\\$&") + '"';
   const shared = [
@@ -19188,7 +19389,7 @@ function agentLaunch(run2, host, database, only) {
     headlessPromptLine(run2),
     `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
     ...shared,
-    `Apply the shared review input rule in ${JSON.stringify(join22(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
+    `Apply the shared review input rule in ${JSON.stringify(join23(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
     "Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done."
   ]).join("\n");
   const commands = ["work", "submit", "next", "stage", "report", "finding", "evidence", "check review", "check report", "status"];
@@ -19241,7 +19442,7 @@ function agentLaunch(run2, host, database, only) {
   ];
   const env = {
     ...process.env,
-    PATH: join22(root, "bin") + delimiter + (process.env.PATH ?? ""),
+    PATH: join23(root, "bin") + delimiter + (process.env.PATH ?? ""),
     REVIEWKIT_HEADLESS_RUN: run2.id,
     // `work`, `submit` and `stage` refuse any other stage in this session, so it can't claim the next one.
     ...stages ? { REVIEWKIT_HEADLESS_STAGE: stages.join(",") } : {},
@@ -19346,7 +19547,7 @@ async function runStages(db, repo, run2, host, launch, signal, measure) {
 }
 async function reviewHead(db, repo, root, database, pr, options, signal, selection) {
   if (selection.resume) requireHost(options.host);
-  const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID7()) } : startReview(db, repo, root, pr, {
+  const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID8()) } : startReview(db, repo, root, pr, {
     ...options,
     headless: true,
     expectedHead: selection.expectedHead,
@@ -34497,8 +34698,8 @@ var require_lib = __commonJS({
 
 // scripts/review/mutation-check.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync6, writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join23 } from "node:path";
+import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { join as join24 } from "node:path";
 function mutationsOf(file, source, lines) {
   if (!/\.[cm]?[jt]sx?$/.test(file) || lines !== "all" && lines.size === 0) return [];
   const plugins = ["decorators-legacy"];
@@ -34595,16 +34796,16 @@ function writeMutationReport(outDir, report) {
       ...report.verdicts.map((m) => `- ${m.verdict}: ${JSON.stringify(m.file)}:${m.line} \u2014 ${JSON.stringify(m.original)} \u2192 ${JSON.stringify(m.replacement)}${m.reason ? ` (${m.reason})` : ""}`)
     );
   }
-  const staging = mkdtempSync3(join23(outDir, ".mutation-check-"));
+  const staging = mkdtempSync3(join24(outDir, ".mutation-check-"));
   try {
     const md = "mutation-check.md";
     const json = "mutation-check.json";
-    writeFileSync6(join23(staging, md), lines.join("\n") + "\n");
-    writeFileSync6(join23(staging, json), JSON.stringify(report, null, 2) + "\n");
-    renameSync4(join23(staging, md), join23(outDir, md));
-    renameSync4(join23(staging, json), join23(outDir, json));
+    writeFileSync8(join24(staging, md), lines.join("\n") + "\n");
+    writeFileSync8(join24(staging, json), JSON.stringify(report, null, 2) + "\n");
+    renameSync4(join24(staging, md), join24(outDir, md));
+    renameSync4(join24(staging, json), join24(outDir, json));
   } finally {
-    rmSync6(staging, { recursive: true, force: true });
+    rmSync7(staging, { recursive: true, force: true });
   }
 }
 function casesByName(cases) {
@@ -34692,9 +34893,18 @@ __export(revert_check_exports, {
   main: () => main19
 });
 import { execFileSync as execFileSync14, spawnSync as spawnSync6 } from "node:child_process";
-import { existsSync as existsSync20, lstatSync as lstatSync3, mkdirSync as mkdirSync6, mkdtempSync as mkdtempSync4, readFileSync as readFileSync24, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync7 } from "node:fs";
+import { existsSync as existsSync21, lstatSync as lstatSync3, mkdirSync as mkdirSync8, mkdtempSync as mkdtempSync4, readFileSync as readFileSync25, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
-import { dirname as dirname8, join as join24 } from "node:path";
+import { dirname as dirname8, join as join25 } from "node:path";
+function printSaved(outDir) {
+  const report = JSON.parse(readFileSync25(join25(outDir, "revert-check.json"), "utf8"));
+  if (!report.applicable) {
+    console.log(`revert check not applicable: ${report.reason}`);
+    return;
+  }
+  console.log(`${Object.entries(report.summary ?? {}).map(([k, n]) => `${k}: ${n}`).join("  ")}
+\u2192 ${join25(outDir, "revert-check.md")}`);
+}
 function main19({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
   const flag2 = (name) => {
@@ -34718,6 +34928,10 @@ function main19({ positionals, values: values2 }) {
     console.error("usage: reviewkit revert-check <run> | --base <rev> --head <rev>");
     process.exit(2);
   }
+  if (!id && values2.rerun === true) {
+    console.error("reviewkit revert-check: --rerun is for a run: reviewkit revert-check <run> --rerun");
+    process.exit(2);
+  }
   if (id) {
     if (mutation) throw new Error("--mutation is only for standalone checks; Ultra uses stages.mutation");
     const { db, run: run2 } = openRun(id);
@@ -34733,23 +34947,36 @@ function main19({ positionals, values: values2 }) {
       console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`);
       process.exit(1);
     }
-    outDir = join24(run2.root, run2.workspace);
-    const metaPath = join24(outDir, "meta.json");
-    if (!existsSync20(metaPath)) {
+    outDir = join25(run2.root, run2.workspace);
+    const metaPath = join25(outDir, "meta.json");
+    if (!existsSync21(metaPath)) {
       console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run2.target) ? run2.pr : kindOf(run2.target) === "commit" ? `--commit ${run2.head}` : kindOf(run2.target) === "range" ? `--range ${run2.base}..${run2.head}` : "--uncommitted"}`);
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync24(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync25(metaPath, "utf8")));
   } else {
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
-    outDir = join24(root, ".review", `local-${head.slice(0, 10)}`);
+    outDir = join25(root, ".review", `local-${head.slice(0, 10)}`);
   }
-  mkdirSync6(outDir, { recursive: true });
+  mkdirSync8(outDir, { recursive: true });
+  if (id) {
+    const pinned = { base, head };
+    for (; ; ) {
+      const lock = acquireLock(outDir, pinned);
+      if ("acquired" in lock) break;
+      console.log(`waiting for the revert check already running for run ${id} (pid ${lock.pid})`);
+      waitForExit(lock.pid);
+    }
+    if (values2.rerun !== true && savedResult(outDir, pinned, mutation)) {
+      printSaved(outDir);
+      return;
+    }
+  }
   if (mutation) {
-    for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync7(join24(outDir, name), { force: true });
+    for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync8(join25(outDir, name), { force: true });
   }
   const noMutation = (reason, failed) => writeMutationReport(outDir, {
     base,
@@ -34821,8 +35048,8 @@ function main19({ positionals, values: values2 }) {
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why = sourcePaths.length === 0 ? "the PR changes no source files" : notChecked.length ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join("; ")}${notChecked.length > 3 ? "; \u2026" : ""})` : "the PR changes no test files the review can run";
     const report2 = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] };
-    writeFileSync7(join24(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync7(join24(outDir, "revert-check.md"), `# Revert check
+    writeFileSync9(join25(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync9(join25(outDir, "revert-check.md"), `# Revert check
 
 Not applicable: ${why}.
 ` + notRunSection());
@@ -34864,19 +35091,19 @@ Not applicable: ${why}.
     if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
       throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
     }
-    const envFile = join24(root, ".env");
-    if (existsSync20(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync24(envFile, "utf8"))?.[1];
+    const envFile = join25(root, ".env");
+    if (existsSync21(envFile)) {
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync25(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
     }
   }
-  const wt = mkdtempSync4(join24(tmpdir4(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`));
+  const wt = mkdtempSync4(join25(tmpdir4(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`));
   const wtRoot = realpathSync7(wt);
   function removeWorktree() {
     const removed = spawnSync6("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
-    if (removed.status !== 0) rmSync7(wt, { recursive: true, force: true });
+    if (removed.status !== 0) rmSync8(wt, { recursive: true, force: true });
   }
   const interrupt = () => {
     if (!keep) removeWorktree();
@@ -34895,7 +35122,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
     const files = [];
     const hashObject = (args, input) => execFileSync14("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
     for (const p of paths) {
-      const full = join24(wt, p);
+      const full = join25(wt, p);
       let stat;
       try {
         stat = lstatSync3(full);
@@ -34947,8 +35174,8 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
       return [];
     }
     const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` });
-    for (const [path, text2] of Object.entries(inv.setup)) writeFileSync7(path, text2);
-    rmSync7(inv.report, { force: true });
+    for (const [path, text2] of Object.entries(inv.setup)) writeFileSync9(path, text2);
+    rmSync8(inv.report, { force: true });
     const what = g.config ?? (g.runner === "command" ? g.command : `${RUNNER_LABEL[g.runner]} defaults`);
     console.log(`\u2192 ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`);
     const runEnv = inv.nodeOptions ? { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, ...inv.nodeOptions].filter(Boolean).join(" ") } : env;
@@ -34961,9 +35188,9 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
     const output = `${ran.stderr ?? ""}
 ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let results;
-    if (existsSync20(inv.report)) {
+    if (existsSync21(inv.report)) {
       try {
-        results = parseReport(inv.format, readFileSync24(inv.report, "utf8"), {
+        results = parseReport(inv.format, readFileSync25(inv.report, "utf8"), {
           roots: [.../* @__PURE__ */ new Set([wt, realpathSync7(wt)])],
           cwd: inv.cwd,
           files: g.files,
@@ -35066,10 +35293,10 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     const candidates = sourcePaths.flatMap((file) => {
       if (performance.now() >= end) return [];
       if (excludedFiles.has(file) || isExcluded(file, cfg.exclude, cfg) || !/\.[cm]?[jt]sx?$/.test(file)) return [];
-      const path = join24(wtRoot, file);
+      const path = join25(wtRoot, file);
       const stat = regularFile(path);
       if (!stat) return [];
-      const source = readFileSync24(path, "utf8");
+      const source = readFileSync25(path, "utf8");
       const found = mutationsOf(file, source, addedLines2(file, renames.get(file)));
       if (found.length > 0) contents.set(file, { source, mode: stat.mode & 511 });
       return found;
@@ -35084,26 +35311,26 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let skippedByTime = 0;
     const verdicts = selected.map(({ file, line, original, replacement, start, end: offsetEnd }) => {
       const row = { file, line, original, replacement };
-      const path = join24(wtRoot, file);
+      const path = join25(wtRoot, file);
       const { source, mode } = contents.get(file);
       if (performance.now() >= end) {
         skippedByTime++;
         return { ...row, verdict: "not-run", reason: "time cap reached" };
       }
       if (!baselineValid) return { ...row, verdict: "not-run", reason: "the mutation baseline did not run the revert-detecting cases" };
-      if (!regularFile(path) || readFileSync24(path, "utf8") !== source) {
+      if (!regularFile(path) || readFileSync25(path, "utf8") !== source) {
         return { ...row, verdict: "not-run", reason: "the worktree file changed since the mutation baseline" };
       }
       const parent = dirname8(path);
       const writeSource = (text2) => {
         if (realpathSync7(parent) !== parent) throw new Error("a mutation path no longer belongs to the isolated worktree");
-        const temp = mkdtempSync4(join24(parent, ".reviewkit-mutation-"));
+        const temp = mkdtempSync4(join25(parent, ".reviewkit-mutation-"));
         try {
-          const pending = join24(temp, "source");
-          writeFileSync7(pending, text2, { mode });
+          const pending = join25(temp, "source");
+          writeFileSync9(pending, text2, { mode });
           renameSync5(pending, path);
         } finally {
-          rmSync7(temp, { recursive: true, force: true });
+          rmSync8(temp, { recursive: true, force: true });
         }
       };
       let outcome;
@@ -35143,7 +35370,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: passExit });
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["--literal-pathspecs", "checkout", base, "--", p], wt);
-      else rmSync7(join24(wt, p), { force: true });
+      else rmSync8(join25(wt, p), { force: true });
     }
     const revertedInputs = captureInputs(passInputs);
     const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -35205,7 +35432,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     cases: rows,
     passes
   };
-  writeFileSync7(join24(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync9(join25(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
@@ -35217,8 +35444,8 @@ ${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join("\n")}
   }
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
   > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
-  writeFileSync7(
-    join24(outDir, "revert-check.md"),
+  writeFileSync9(
+    join25(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
@@ -35255,7 +35482,7 @@ ${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("
   );
   console.log(`
 ${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join24(outDir, "revert-check.md")}`);
+\u2192 ${join25(outDir, "revert-check.md")}`);
 }
 var init_revert_check = __esm({
   "scripts/review/revert-check.ts"() {
@@ -35269,18 +35496,19 @@ var init_revert_check = __esm({
     init_settings();
     init_mutation_check();
     init_spawn();
+    init_revert_job();
     init_runners();
   }
 });
 
 // scripts/review/cli.ts
-import { existsSync as existsSync21 } from "node:fs";
-import { dirname as dirname9, join as join25 } from "node:path";
+import { existsSync as existsSync22 } from "node:fs";
+import { dirname as dirname9, join as join26 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 function toolRoot(from = dirname9(fileURLToPath(import.meta.url))) {
   for (let dir = from; ; dir = dirname9(dir)) {
-    if (existsSync21(join25(dir, "skills"))) return dir;
+    if (existsSync22(join26(dir, "skills"))) return dir;
     if (dirname9(dir) === dir) return from;
   }
 }
@@ -35305,6 +35533,17 @@ function helpText({ all = false } = {}) {
 function parseCommand(command, argv) {
   const { values: values2, positionals } = parseArgs({ args: argv, options: command.options ?? {}, allowPositionals: true, strict: true });
   return { values: values2, positionals };
+}
+function wantsHelp(command, argv) {
+  const options = command.options ?? {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") return false;
+    if (HELP_FLAGS.has(arg)) return true;
+    const option = arg.startsWith("--") && !arg.includes("=") ? options[arg.slice(2)] : void 0;
+    if (option?.type === "string") i++;
+  }
+  return false;
 }
 function commandHelp(command) {
   if ("subcommands" in command) {
@@ -35338,10 +35577,18 @@ async function run(argv) {
   }
   const group = COMMANDS[name];
   const sub = "subcommands" in group ? rest.shift() : void 0;
+  if (sub !== void 0 && HELP_FLAGS.has(sub)) {
+    console.log(commandHelp(group));
+    return;
+  }
   const command = "subcommands" in group ? sub && Object.hasOwn(group.subcommands, sub) ? group.subcommands[sub] : void 0 : group;
   if (!command) {
     console.error(commandHelp(group));
     process.exit(2);
+  }
+  if (wantsHelp(command, rest)) {
+    console.log(commandHelp(command));
+    return;
   }
   let args;
   try {
@@ -35355,7 +35602,7 @@ usage: reviewkit ${command.usage}`);
   const { main: main20 } = await command.load();
   await main20(args);
 }
-var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, COMMANDS;
+var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, COMMANDS, HELP_FLAGS;
 var init_cli = __esm({
   "scripts/review/cli.ts"() {
     flag = { type: "boolean" };
@@ -35487,10 +35734,10 @@ var init_cli = __esm({
         load: () => Promise.resolve().then(() => (init_budget(), budget_exports))
       },
       "revert-check": {
-        usage: "revert-check <run> | [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]",
-        summary: "do the PR's tests fail with its source reverted?",
+        usage: "revert-check <run> [--rerun] | [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]",
+        summary: "do the PR's tests fail with its source reverted? With a run, joins its running check or reuses its saved result",
         audience: "agent",
-        options: { base: value, head: value, mutation: flag, keep: flag, "database-url": value },
+        options: { base: value, head: value, mutation: flag, keep: flag, rerun: flag, "database-url": value },
         load: () => Promise.resolve().then(() => (init_revert_check(), revert_check_exports))
       },
       report: {
@@ -35530,9 +35777,11 @@ var init_cli = __esm({
         load: async () => ({ main: () => console.log(toolRoot()) })
       }
     };
+    HELP_FLAGS = /* @__PURE__ */ new Set(["--help", "-h"]);
     if (process.argv[1] && /(?:reviewkit\.mjs|cli\.ts)$/.test(process.argv[1])) {
       run(process.argv.slice(2)).catch((error) => {
-        console.error(error instanceof Error ? error.stack ?? error.message : error);
+        const debug = Boolean(process.env.REVIEWKIT_DEBUG);
+        console.error(error instanceof Error ? debug ? error.stack ?? error.message : error.message.startsWith("reviewkit") ? error.message : `reviewkit: ${error.message}` : error);
         process.exit(1);
       });
     }

@@ -17,7 +17,8 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `skills/review/SKILL.md` | Thin coordinator: asks the CLI for ready stages and dispatches their specs |
 | `skills/review-pr/SKILL.md` | Compatibility alias; no stage order of its own |
 | `skills/review-report/`, `skills/review-finish/` | Report consolidation and reviewer closeout instructions |
-| `skills/review-pr/categories.md` | The finding categories, the evidence bar, the comment format, the caps |
+| `skills/review-pr/categories.md` | The finding categories, the evidence bar, source links and the comment format: every stage that writes findings reads it |
+| `skills/review-pr/finding-examples.md` | A worked Blocker and Should fix, and the caps: only the report and Lite, which write the final findings, read it |
 | `skills/review-{plan,explain,nearby,audit,execute,handoff}/` | One stage each |
 | `skills/review-init/` | Drafts `.reviewkit/` for a repository |
 | `skills/*/agents/openai.yaml` | Makes each skill invocable in Codex |
@@ -49,7 +50,7 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 | `reviewkit status <N\|run> [--json]` | `stage.ts` | A PR's runs, activity, stages and disposition. Open runs can be active, stale or interrupted |
 | `reviewkit finding add <run> --json` | `findings.ts` | Records one finding, or a JSON array of them, from standard input and returns the stored data with each `findingId` |
 | `reviewkit finding file <run> <id>… [--reason <text>]`, `finding dismiss <run> <id>… --kind contradicted\|decided\|not-worth-it [--reason <text>]`, `finding status <run> [--json]` | `findings.ts`, `lifecycle.ts` | Records the reviewer's decision on findings, and shows each finding's status ([finding-lifecycle.md](finding-lifecycle.md)) |
-| `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`) |
+| `reviewkit revert-check <run>` | `revert-check.ts` | The revert check (`revert-check.md`). `revert-job.ts` decides when `work` returns its command, and keeps one check per workspace |
 | `reviewkit report <run> [--final\|--show]` | `report.ts` | Renders the Markdown and versioned JSON from the run's findings. `--show` reads the finished report from the database |
 | `reviewkit status --html [--open] [--out <file>] [--all-repos] [--since <date>] [--pr <N>]` | `stats.ts`, `analytics.ts`, `stats-export.ts` | Writes one self-contained HTML page of review analytics to the data folder, and with `--open` opens it ([analytics-page.md](analytics-page.md)) |
 | `reviewkit check review <run\|file>` | `check-review.ts` | Validates the review spec and checks the rendered pair for a run |
@@ -213,9 +214,9 @@ Target folders and the variables that redirect them (used by the tests, and for 
 
 ## Cleanup
 
-- Interactive and headless starts remove closed PRs' folders, refs, local apps and unfinished runs in the current checkout. They also prune revert-check worktrees over an hour old.
+- Interactive and headless starts remove closed PRs' folders, refs, local apps and unfinished runs in the current checkout. Listing the open PRs costs a GitHub call, so a start does this at most every six hours per checkout (`.review/.housekeeping` records the last listing that worked); `reviewkit cleanup` does it any time. Every start prunes revert-check worktrees over an hour old.
 - `reviewkit cleanup <N>` does the same workspace cleanup for a specific PR. Add `--history` to delete its finished runs recorded in this checkout.
-- Finished reviews stay in the per-user database by default. Set `retention.perPr` or `retention.days` to prune them on review start. Run `reviewkit cleanup --retention --dry-run` to preview the same policy, or omit `--dry-run` to apply it immediately. Automatic cleanup and retention require a complete list of open PRs from GitHub. Automatic workspace cleanup skips closed PRs with active runs.
+- Finished reviews stay in the per-user database by default. Set `retention.perPr` or `retention.days` to prune them on review start, with the same six-hour spacing. Run `reviewkit cleanup --retention --dry-run` to preview the same policy, or omit `--dry-run` to apply it immediately. Automatic cleanup and retention require a complete list of open PRs from GitHub. Automatic workspace cleanup skips closed PRs with active runs.
 - Each PR folder records the state database its runs are in, in `.review/pr-<N>/.state-db`. With `REVIEWKIT_STATE_DB` pointing at another database, that database can't see those runs. So cleanup keeps the folder and its ref, and only `reviewkit cleanup <N>` removes them. `run start` refuses to add a run to such a folder. Folders from before the marker have none and are cleaned up as before.
 - Retention protects active runs, the newest finished run of each open PR, and finished runs another run references as its baseline.
 - `reviewkit status` lists the finished reviews for the repository. Use `reviewkit report <run> --show` to render one directly from the database.

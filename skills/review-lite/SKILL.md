@@ -41,7 +41,7 @@ Leave style, naming and praise out.
 
 ## Categorize
 
-Read `<root>/skills/review-pr/categories.md` for the categories and the evidence bar. The proof rule is the same as in every other level: a **Blocker** needs proof, such as a concrete failing input at `path:line` or a quoted line that shows the defect. Anything less is a **Should fix** worded "verify X". Missing or weak tests for the change are a **Should fix** (H risk) or a **Test improvement**. Pre-existing problems near the change are a **Follow-up**. Keep each finding's scenario, consequence and fix. With nothing to report, write no findings.
+Read `<root>/skills/review-pr/categories.md` for the categories and the evidence bar, and `<root>/skills/review-pr/finding-examples.md` for worked findings. The proof rule is the same as in every other level: a **Blocker** needs proof, such as a concrete failing input at `path:line` or a quoted line that shows the defect. Anything less is a **Should fix** worded "verify X". Missing or weak tests for the change are a **Should fix** (H risk) or a **Test improvement**. Pre-existing problems near the change are a **Follow-up**. Keep each finding's scenario, consequence and fix. With nothing to report, write no findings.
 
 ## Record and render
 

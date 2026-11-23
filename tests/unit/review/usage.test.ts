@@ -140,6 +140,61 @@ describe('parseCodexLog', () => {
     ])
     expect(summarize([stream], 7, launch.timestamp, { id: '7-1', mode: 'interactive', config })).toBeNull()
   })
+  describe('a launch whose result arrives in a call that batches other commands with the poll', () => {
+    const call = (call_id: string, input: string) => ({ timestamp: ts(), type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id, input } })
+    const result = (call_id: string, ...outputs: object[]) => ({ timestamp: ts(), type: 'response_item', payload: {
+      type: 'custom_tool_call_output', call_id, output: [
+        { type: 'input_text', text: 'Script completed\nOutput:\n' },
+        ...outputs.map((output) => ({ type: 'input_text', text: JSON.stringify({ wall_time_seconds: 1, ...output }) })),
+      ],
+    } })
+    const marker = 'PR #7 → run 7-2, workspace .review/pr-7/runs/2\n'
+    const config = { schema: 1 as const, version: 'test', host: 'codex' as const, diffBytes: 1,
+      subagents: true, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models }
+    const attributed = (...batch: object[]) => {
+      const launch = call('start', 'text(await tools.exec_command({cmd:"reviewkit run start 7"}));')
+      const stream = parseCodexLog(jsonl([
+        { timestamp: ts(), type: 'turn_context', payload: { model: 'gpt-test' } },
+        { timestamp: ts(), type: 'event_msg', payload: { type: 'user_message', message: 'review 7' } },
+        launch,
+        tc(100, 20, 10),
+        result('start', { session_id: 321, output: '' }),
+        ...batch,
+        call('stage', 'text(await tools.exec_command({cmd:"reviewkit stage begin 7-2 plan"}));'),
+        tc(250, 50, 30),
+      ]), 'rollout-batched.jsonl')
+      return summarize([stream], 7, launch.timestamp, { id: '7-2', mode: 'interactive', config })?.rows.map(({ stage }) => stage)
+    }
+
+    it('finds the poll\'s output by the order the script calls the tools', () => {
+      expect(attributed(
+        call('batch', 'text(await tools.exec_command({cmd:"git status --short"})); text(await tools.write_stdin({session_id:321,chars:""}));'),
+        result('batch', { exit_code: 0, output: ' M src/a.ts\n' }, { exit_code: 0, output: marker }),
+      )).toEqual(['setup', 'plan'])
+      expect(attributed(
+        call('batch', 'text(await tools.write_stdin({session_id:321,chars:""})); text(await tools.exec_command({cmd:"git status --short"}));'),
+        result('batch', { exit_code: 0, output: marker }, { exit_code: 0, output: ' M src/a.ts\n' }),
+      )).toEqual(['setup', 'plan'])
+    })
+
+    it('finds the poll\'s output by session when the order is unknown', () => {
+      // A loop calls the tools: the text names one exec and one poll, but three outputs came back.
+      expect(attributed(
+        call('batch', 'for (const cmd of ["date", "pwd"]) text(await tools.exec_command({cmd})); text(await tools.write_stdin({session_id:321,chars:""}));'),
+        result('batch', { session_id: 55, output: 'Mon\n' }, { session_id: 56, output: '/r\n' }, { exit_code: 0, output: marker }),
+      )).toEqual(['setup', 'plan'])
+    })
+
+    it('follows a launch that is still running into a later batch', () => {
+      expect(attributed(
+        call('batch', 'text(await tools.exec_command({cmd:"git status --short"})); text(await tools.write_stdin({session_id:321,chars:""}));'),
+        result('batch', { exit_code: 0, output: '' }, { session_id: 321, output: 'Preparing workspace\n' }),
+        call('batch2', 'text(await tools.write_stdin({session_id:321,chars:""})); text(await tools.exec_command({cmd:"ls"}));'),
+        result('batch2', { exit_code: 0, output: marker }, { exit_code: 0, output: 'README.md\n' }),
+      )).toEqual(['setup', 'plan'])
+    })
+  })
+
   it('turns cumulative counts into per-call usage and ignores repeats', () => {
     const s = parseCodexLog(
       jsonl([

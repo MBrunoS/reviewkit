@@ -165,10 +165,10 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     load: () => import('./budget'),
   },
   'revert-check': {
-    usage: 'revert-check <run> | [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]',
-    summary: "do the PR's tests fail with its source reverted?",
+    usage: 'revert-check <run> [--rerun] | [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]',
+    summary: "do the PR's tests fail with its source reverted? With a run, joins its running check or reuses its saved result",
     audience: 'agent',
-    options: { base: value, head: value, mutation: flag, keep: flag, 'database-url': value },
+    options: { base: value, head: value, mutation: flag, keep: flag, rerun: flag, 'database-url': value },
     load: () => import('./revert-check'),
   },
   report: {
@@ -246,6 +246,24 @@ export function parseCommand(command: Command, argv: string[]): Args {
   return { values: values as Args['values'], positionals }
 }
 
+const HELP_FLAGS = new Set(['--help', '-h'])
+
+/**
+ * Whether `--help` or `-h` stands as a flag of its own in a command's arguments,
+ * not as the value of a string option (`--intent -h`) or after `--`.
+ */
+function wantsHelp(command: Command, argv: string[]): boolean {
+  const options = command.options ?? {}
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--') return false
+    if (HELP_FLAGS.has(arg)) return true
+    const option = arg.startsWith('--') && !arg.includes('=') ? options[arg.slice(2)] : undefined
+    if (option?.type === 'string') i++
+  }
+  return false
+}
+
 function commandHelp(command: Command | CommandGroup): string {
   if ('subcommands' in command) {
     return Object.values(command.subcommands).map((entry) => `usage: reviewkit ${entry.usage}`).join('\n')
@@ -278,10 +296,18 @@ async function run(argv: string[]): Promise<void> {
   }
   const group = COMMANDS[name]
   const sub = 'subcommands' in group ? rest.shift() : undefined
+  if (sub !== undefined && HELP_FLAGS.has(sub)) {
+    console.log(commandHelp(group))
+    return
+  }
   const command = 'subcommands' in group ? (sub && Object.hasOwn(group.subcommands, sub) ? group.subcommands[sub] : undefined) : group
   if (!command) {
     console.error(commandHelp(group))
     process.exit(2)
+  }
+  if (wantsHelp(command, rest)) {
+    console.log(commandHelp(command))
+    return
   }
   let args: Args
   try {
@@ -299,7 +325,9 @@ async function run(argv: string[]): Promise<void> {
 // Only when run as the CLI, so tests can import the table.
 if (process.argv[1] && /(?:reviewkit\.mjs|cli\.ts)$/.test(process.argv[1])) {
   run(process.argv.slice(2)).catch((error: unknown) => {
-    console.error(error instanceof Error ? (error.stack ?? error.message) : error)
+    // The message says what went wrong and what to do; the stack only helps when debugging ReviewKit itself.
+    const debug = Boolean(process.env.REVIEWKIT_DEBUG)
+    console.error(error instanceof Error ? (debug ? (error.stack ?? error.message) : error.message.startsWith('reviewkit') ? error.message : `reviewkit: ${error.message}`) : error)
     process.exit(1)
   })
 }
