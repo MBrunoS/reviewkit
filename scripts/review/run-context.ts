@@ -4,7 +4,14 @@ import { parseRunId } from './runs'
 import { getRun, openRepoDb, type Db, type Run } from './state'
 import { noInput } from './spawn'
 
-export const repoRoot = () => execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: noInput() }).trim()
+/** The top of the git repository the command runs in, or an error that says to run it inside one. */
+export function repoRoot(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: noInput('pipe') }).trim()
+  } catch {
+    throw new Error(`${process.cwd()} is not inside a git repository. Run reviewkit from the repository under review`)
+  }
+}
 
 /** Open the database and find a run by id, or exit with why not. */
 export function openRun(id: string): { db: Db; repo: number; run: Run; root: string } {

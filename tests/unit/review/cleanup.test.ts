@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
+import { HOUSEKEEPING_INTERVAL_MS, housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
 import { markWorkspaceOwner, workspaceOwner, WORKSPACE_OWNER_FILE } from '../../../scripts/review/repo'
 import { openRepoDb, runsOf, startRun } from '../../../scripts/review/state'
 
@@ -430,6 +430,20 @@ describe('pruneRevertWorktrees', () => {
       expect(vi.mocked(execFileSync).mock.calls.some(([, a]) => a?.[1] === 'prune')).toBe(true)
     } finally {
       rmSync(parent, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('housekeeping at run start', () => {
+  it('is due until a look for closed PRs is recorded, then again once the interval passes', () => {
+    const root = mkdtempSync(join(tmpdir(), 'reviewkit-housekeeping-'))
+    try {
+      expect(housekeepingDue(root)).toBe(true)
+      markHousekeeping(root)
+      expect(housekeepingDue(root)).toBe(false)
+      expect(housekeepingDue(root, Date.now() + HOUSEKEEPING_INTERVAL_MS)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

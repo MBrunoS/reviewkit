@@ -26,7 +26,7 @@
  * naming their key removes them.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
@@ -338,15 +338,39 @@ function applyRetention(root: string, open: Set<number>, policy: Retention, dryR
 
 const hasRetention = ({ days, perPr }: Retention) => days !== undefined || perPr !== undefined
 
-/** Start of every review: clean closed PR workspaces and apply the configured history limits. */
-export function removeClosedPrs(root: string, except?: number, log = console.log, policy: Retention = {}, env = process.env, sinceLast = false): void {
+/**
+ * Start of a review: clean closed PR workspaces and apply the configured
+ * history limits. Returns whether it got that far: false when the open PRs
+ * couldn't be listed.
+ */
+export function removeClosedPrs(root: string, except?: number, log = console.log, policy: Retention = {}, env = process.env, sinceLast = false): boolean {
   // Only PRs close: a commit, range or uncommitted review needs no GitHub lookup.
   const local = localPrs(root).all.filter((n) => n > 0 && n !== except)
-  if (!local.length && !hasRetention(policy)) return
+  if (!local.length && !hasRetention(policy)) return true
   const open = openPrs(root, log, env)
-  if (!open) return
+  if (!open) return false
   for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true })
   if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : undefined)
+  return true
+}
+
+/** How often a review's start looks for closed PRs: listing them costs a GitHub call, and nothing is lost by waiting. */
+export const HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1000
+const housekeepingStamp = (root: string) => join(root, '.review', '.housekeeping')
+
+/** Whether `run start` should look for closed PRs: never since the last listing that worked, or longer ago than the interval. */
+export function housekeepingDue(root: string, now = Date.now(), interval = HOUSEKEEPING_INTERVAL_MS): boolean {
+  try {
+    return now - statSync(housekeepingStamp(root)).mtimeMs >= interval
+  } catch {
+    return true
+  }
+}
+
+/** Record a completed look for closed PRs, so the next starts within the interval skip it. */
+export function markHousekeeping(root: string): void {
+  mkdirSync(join(root, '.review'), { recursive: true })
+  writeFileSync(housekeepingStamp(root), new Date().toISOString() + '\n')
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */

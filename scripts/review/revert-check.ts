@@ -4,7 +4,8 @@
  *
  *   reviewkit revert-check <run>            # after `reviewkit run start`, into the run's folder
  *   reviewkit revert-check --base <rev> --head <rev>
- *   options: --keep            leave the temp worktree for inspection
+ *   options: --rerun           with <run>: run again even when a saved result matches
+ *            --keep            leave the temp worktree for inspection
  *            --mutation        run the mutation check in standalone mode
  *            --database-url U  run DB-gated tests (describe.skipIf(!hasDb)) against
  *                              U. Use a local throwaway DB, never your dev/staging copy.
@@ -43,6 +44,10 @@
  * (`kind: "revert-check"`), and the ledger checks them against the revisions
  * the pass pinned.
  *
+ * With <run>, one check runs per workspace (revert-job.ts): a second
+ * invocation waits for the running one, and one that finds a saved result for
+ * the pinned base and head reuses it. Running the command again joins the check.
+ *
  * Your checkout, its .env and the shared git stash are never touched.
  */
 import { isPrTarget, kindOf, UNCOMMITTED_REVERT } from './target'
@@ -59,12 +64,23 @@ import { classifyPath, isExcluded } from './paths'
 import { mutationStage } from './settings'
 import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
 import { noInput } from './spawn'
+import { acquireLock, savedResult, waitForExit } from './revert-job'
 import {
   detectRunner, groupKey, invocation, isRunnableTest, parseReport, RUNNER_LABEL,
   type Assignment, type CaseStatus, type FileResult, type Group,
 } from './runners'
 
 /** The command, run by cli.ts with its arguments already parsed. */
+/** What a finished check printed, from the result it saved: a reused or joined check ends the same way. */
+function printSaved(outDir: string): void {
+  const report = JSON.parse(readFileSync(join(outDir, 'revert-check.json'), 'utf8')) as { applicable: boolean; reason?: string; summary?: Record<string, number> }
+  if (!report.applicable) {
+    console.log(`revert check not applicable: ${report.reason}`)
+    return
+  }
+  console.log(`${Object.entries(report.summary ?? {}).map(([k, n]) => `${k}: ${n}`).join('  ')}\n→ ${join(outDir, 'revert-check.md')}`)
+}
+
 export function main({ positionals, values }: Args): void {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error('headless Phase A does not execute PR code')
   // ── args ────────────────────────────────────────────────────────────────────
@@ -90,6 +106,10 @@ export function main({ positionals, values }: Args): void {
   const id = positionals[0]
   if (positionals.length > 1 || (id !== undefined && !parseRunId(id))) {
     console.error('usage: reviewkit revert-check <run> | --base <rev> --head <rev>')
+    process.exit(2)
+  }
+  if (!id && values.rerun === true) {
+    console.error('reviewkit revert-check: --rerun is for a run: reviewkit revert-check <run> --rerun')
     process.exit(2)
   }
   if (id) {
@@ -121,6 +141,23 @@ export function main({ positionals, values }: Args): void {
     outDir = join(root, '.review', `local-${head.slice(0, 10)}`)
   }
   mkdirSync(outDir, { recursive: true })
+  // A run's check is shared (revert-job.ts): one process holds the workspace's lock,
+  // and a second invocation waits for it. The lock comes first, so a check that is
+  // running, a --rerun included, is never answered with the result it is replacing.
+  // Holding the lock, an invocation reuses a saved result for the pinned revisions.
+  if (id) {
+    const pinned = { base, head }
+    for (;;) {
+      const lock = acquireLock(outDir, pinned)
+      if ('acquired' in lock) break
+      console.log(`waiting for the revert check already running for run ${id} (pid ${lock.pid})`)
+      waitForExit(lock.pid)
+    }
+    if (values.rerun !== true && savedResult(outDir, pinned, mutation)) {
+      printSaved(outDir)
+      return
+    }
+  }
   if (mutation) {
     for (const name of ['mutation-check.json', 'mutation-check.md']) rmSync(join(outDir, name), { force: true })
   }

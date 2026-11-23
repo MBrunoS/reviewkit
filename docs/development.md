@@ -18,6 +18,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/paths.test.ts` | Path kinds with no config and with a sample monorepo's config, mobile platforms |
 | `tests/unit/review/runners.test.ts` | The revert check's runner detection, commands, and each result parser on recorded reporter output in `tests/fixtures/runners/` |
 | `tests/unit/review/revert-check.test.ts` | The revert check end to end, through the bundle, on throwaway repositories: node:test always, bun test where bun is installed, and jest, vitest, mocha and a JUnit command with `REVIEWKIT_E2E_INSTALL=1`, since they install from the npm registry |
+| `tests/unit/review/revert-job.test.ts` | When `work` says to start the revert check, the saved-result match, and the workspace lock a second invocation waits on |
 | `tests/unit/review/signals.test.ts` | Diff parsing, env vars across languages, changed symbols, removed behaviour, signal rules |
 | `tests/unit/review/check-report.test.ts` | The report validator, including a report from a project without a runnable app, and the hand-off |
 | `tests/unit/review/check-config.test.ts` | Config validation and classification warnings |
@@ -38,11 +39,13 @@ The sample config in `tests/fixtures/review-config.json` exercises every config 
 
 **Scripts that need a repository** (`run start`, `revert-check`, `check config`) are checked by running them on a real repository, and cleaning up afterwards with `reviewkit cleanup <N>`. Use an open PR: in a repository that merges with merge commits, a merged PR's head is already in the base, so its diff is empty.
 
+**Errors** print one line, `reviewkit: <message>`, and exit 1. Set `REVIEWKIT_DEBUG=1` to print the stack trace as well.
+
 ## Changing a skill
 
 The skills are prose. A review is still the real test, but `reviewkit check trace <run>` checks afterwards the rules that show in the agents' logs (below, "Checking a review's logs").
 - **Compact output.** `skills/review-pr/output-rules.md` is included as `output.rules` in every stage spec, including report. Required explanation and machine-read tables remain; empty optional report sections are omitted.
-- **Conditional references.** Stage specs keep common work in SKILL.md. Open references only when their named condition applies: direct calls, mobile changes, revert environment failures, incremental consolidation, nonempty verification, resume or headless launch.
+- **Conditional references.** Stage specs keep common work in SKILL.md. Open references only when their named condition applies: direct calls, mobile changes, revert environment failures, incremental consolidation, nonempty verification, resume, headless launch, a utility request, or a commit, range or uncommitted target. Only the report and Lite read `finding-examples.md`.
 - **One source of truth.** A stage's logic lives in its `SKILL.md`. The CLI stage spec points at it; workers are generic. `categories.md` is the single definition of the finding categories.
 - **Mechanical rules beat prose rules.** Agents reliably downgrade findings to softer buckets late in a long session. When a rule matters, make a script check it, as `check report` does for the removed-behaviour count.
 - **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session. `check trace` reports a read that breaks it.

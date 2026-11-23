@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commentsQueryArgs, commentsUnavailable, isBot, nonFindingEntries, parseReviewComments, refProblem, renderComments, settledProblems, type ReviewComments } from '../../../scripts/review/settled'
+import { commentsQueryArgs, commentsUnavailable, isBot, nonFindingEntries, parseClosingIssues, parseReviewComments, refProblem, renderComments, settledProblems, type ReviewComments } from '../../../scripts/review/settled'
 
 const boundary = '0b1f2c3d-0000-4000-8000-000000000000'
 const pr = 'https://github.com/acme/app/pull/7'
@@ -77,6 +77,15 @@ describe('comments.md (#74)', () => {
     } } } }))
     expect(parsed.totals).toEqual({ threads: 1, comments: 0 })
     expect(commentsUnavailable(7, 'HTTP 502\nmore')).toContain('could not be fetched (HTTP 502 more)')
+  })
+
+  it('brings the closing issues along, skipping one the token cannot read', () => {
+    expect(commentsQueryArgs(pr).join(' ')).toContain('closingIssuesReferences(first: 10) { nodes { number title body url } }')
+    const issue = { number: 42, title: 'Save tasks', body: 'Saves them.', url: 'https://github.com/acme/app/issues/42' }
+    const reply = JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [issue, null, { number: 43, title: 'No body', body: null, url: 'https://github.com/acme/app/issues/43' }] } } } } })
+    expect([...parseClosingIssues(reply).values()]).toEqual([issue, { number: 43, title: 'No body', body: '', url: 'https://github.com/acme/app/issues/43' }])
+    expect(parseClosingIssues('not json').size).toBe(0)
+    expect(parseClosingIssues('{"data":{}}').size).toBe(0)
   })
 })
 

@@ -88,7 +88,7 @@ At Standard, nearby doesn't run, and execute runs only when the audit's "Unteste
 
 | Stage | Question it answers | Reads | Writes |
 | --- | --- | --- | --- |
-| Start the run (`reviewkit run start`) | What changed, and what does the PR claim? | the PR, linked issues, its review comments, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `comments.md`, `meta.json` |
+| Start the run (`reviewkit run start`) | What changed, and what does the PR claim? | the PR, linked issues, its review comments, the diff (one GraphQL query fetches the comments and the closing issues together) | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `comments.md`, `meta.json` |
 | Plan (`review-plan`) | What should be tested? | intent, source diff, signals, non-test source | `plan.md` |
 | Explain (`review-explain`) | What does the diff do, read from the code alone? Then: why, what did the PR remove, and do its claims hold? At Standard, removed behaviour, claims, signals and shared-code impact; at Deep every hunk | source diff, signals, callers and source at head and base first; then intent | `explain.md` |
 | Second explain (optional at Ultra) | What behavior does a separate model see in the same change? | pinned source context, independently of the first explanation | `second-explain.md` |
