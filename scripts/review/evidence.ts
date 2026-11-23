@@ -38,11 +38,10 @@ import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
 import { copiedTextProblem } from './check-report'
 import { parseBatch } from './json'
-import { loadConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { isStage, type Stage } from './runs'
-import { addAll, getRun, Refused, stagesOf, transaction, type Db, type Run } from './state'
+import { projectConfigOf, addAll, getRun, Refused, stagesOf, transaction, type Db, type Run } from './state'
 
 /** Stages that work before the PR's tests are read. */
 export const BLIND_STAGES: readonly Stage[] = ['plan', 'explain', 'second-explain']
@@ -463,7 +462,7 @@ export function main({ positionals, values }: Args): void {
   try {
     const git = repoGit(run.root)
     if (add) {
-      const config = loadConfig(run.root)
+      const config = projectConfigOf(run)
       const report = join(run.root, run.workspace, 'revert-check.json')
       const readRevertCheck = () => (existsSync(report) ? JSON.parse(readFileSync(report, 'utf8')) : undefined)
       const isTest = (path: string) => classifyPath(path, config) === 'test'

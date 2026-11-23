@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { reviewProblems, type Review } from './check-review'
+import { loadConfig, type ReviewConfig } from './config'
 import { inlineExplanationBefore86, isStoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
 import type { Coverage, Escalation, RouteRecord } from './lite-misses'
@@ -151,6 +152,8 @@ export interface RunConfig {
   version: string
   host: Host | null
   diffBytes: number
+  /** Effective project settings, absent on runs started before config was pinned. */
+  project?: ReviewConfig
   subagents: boolean
   /** Whether explain ran inline by the level's layout. Absent for runs started before #86's layouts. */
   explainInline?: boolean
@@ -172,6 +175,10 @@ export interface RunConfig {
   coverage?: Coverage
   /** The Lite run this full, deeper run followed (#97). Absent when it followed none. */
   escalates?: Escalation
+}
+
+export function projectConfigOf(run: Pick<Run, 'root' | 'config'>): ReviewConfig {
+  return run.config?.project ?? loadConfig(run.root)
 }
 
 export interface RunExclusions {

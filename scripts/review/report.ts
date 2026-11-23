@@ -277,12 +277,14 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const asks = counts['Should fix']
   const verdict = blocking ? 'recommend requesting changes' : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
-  const sections = [
-    `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`,
-    review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined,
+  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
+  const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
+  const coverage = [
     review.mode === 'headless' ? HEADLESS_NOTE : undefined,
-    review.verdict.fastApproval ? undefined : prose.header, ...stageNotes, exclusions, `## What this PR does\n${prose.summary?.trim() ?? ''}`,
-  ]
+    review.verdict.fastApproval ? undefined : prose.header, ...stageNotes, exclusions,
+  ].filter(Boolean)
+  const actionable: string[] = []
+  const otherFindings: string[] = []
   const overflow: string[] = []
   for (const [i, category] of CATEGORIES.entries()) {
     const entries: string[] = []
@@ -318,13 +320,21 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
         entries.push(`- **[${f.risk}] ${label}**: ${evidence}${details?.draft ? ` · ${details.draft}` : ''}`)
       }
     }
-    if (entries.length) sections.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
+    if (entries.length) {
+      const sections = i < 2 ? actionable : otherFindings
+      sections.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
+    }
   }
   overflow.push(...(prose.settled ?? []).map(settledNote))
   const disagreements = prose.explainerDisagreements ?? []
-  sections.push(mechanical, prose.notes, disagreements.length
+  const sections = [
+    heading, fastApproval, ...actionable,
+    ...(actionable.length && coverage.length ? ['## Review coverage'] : []), ...coverage,
+    `## What this PR does\n${prose.summary?.trim() ?? ''}`,
+    ...otherFindings, mechanical, prose.notes, disagreements.length
     ? `## Explainer disagreements\n${disagreements.map((lead) => `- ${plain(lead)}`).join('\n')}`
-    : undefined, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage)
+    : undefined, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage,
+  ]
   return sections.filter(Boolean).join('\n\n') + '\n'
 }
 

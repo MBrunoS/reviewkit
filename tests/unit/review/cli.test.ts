@@ -3535,6 +3535,55 @@ describe('commit and range targets, through the bundle (#57)', () => {
   }
   const github = () => git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
 
+  it('keeps the path rules and runner from run start after the project config changes', () => {
+    writeFileSync(join(repo, 'price.mjs'), 'export const price = 1\n')
+    git('add', 'price.mjs')
+    commit('Base price')
+    writeFileSync(join(repo, 'price.mjs'), 'export const price = 2\n')
+    mkdirSync(join(repo, 'checks'))
+    writeFileSync(join(repo, 'checks/price.mjs'), [
+      "import { test } from 'node:test'",
+      "import assert from 'node:assert/strict'",
+      "import { price } from '../price.mjs'",
+      "test('price increases', () => assert.equal(price, 2))",
+      '',
+    ].join('\n'))
+    git('add', 'price.mjs', 'checks')
+    const head = commit('Raise price and check it')
+    github()
+    const config = join(repo, '.reviewkit', 'config.json')
+    mkdirSync(join(repo, '.reviewkit'))
+    const customTest = '^checks/price[.]mjs$'
+    writeFileSync(config, JSON.stringify({
+      paths: { test: [customTest] },
+      revert: { runners: [{ match: customTest, runner: 'node' }] },
+    }))
+    step('run', 'start', '--commit', head, '--standard', '--host', 'claude')
+    const id = `commit-${head.slice(0, 12)}-1`
+    const ws = at(id)
+    expect(readFileSync(join(ws, 'tests.diff'), 'utf8')).toContain('checks/price.mjs')
+    expect(readFileSync(join(ws, 'source.diff'), 'utf8')).not.toContain('checks/price.mjs')
+
+    writeFileSync(config, JSON.stringify({
+      paths: { test: ['^other/'] },
+      revert: { runners: [{ match: customTest, runner: 'bun' }] },
+    }))
+    const claim = json(run('work', id, '--host', 'claude', '--stage', 'plan'))
+    expect(claim.spec.closed.tests).toContain(customTest)
+    expect(claim.spec.closed.tests).not.toContain('^other/')
+    const recorded = invoke(['evidence', 'add', id, '--json'], JSON.stringify({
+      kind: 'source', stage: 'plan', path: 'checks/price.mjs', startLine: 1, endLine: 1, at: 'head',
+    }))
+    expect(recorded.status).toBe(1)
+    expect(recorded.stderr).toContain('may not record test files')
+
+    step('revert-check', id)
+    const report = JSON.parse(readFileSync(join(ws, 'revert-check.json'), 'utf8'))
+    expect(report.revertedSource).toEqual(['price.mjs'])
+    expect(report.files).toMatchObject([{ file: 'checks/price.mjs', runner: 'node:test', why: `revert.runners entry "${customTest}"` }])
+    expect(report.cases).toMatchObject([{ name: 'price increases', verdict: 'detects-change' }])
+  })
+
   it('routes a mass rename as one change, writes mechanical.md and reports it (#76)', () => {
     mkdirSync(join(repo, 'src', 'auth'), { recursive: true })
     const paths = [...Array.from({ length: 20 }, (_, i) => `src/file${i}.ts`), 'src/auth/session.ts']

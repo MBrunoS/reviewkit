@@ -33,17 +33,19 @@ it('renders a stored final review with its pinned finding', () => {
     "# Review: PR #42, Save tasks
     **0 blockers · 1 should fix · 0 test improvements · 0 follow-ups**: nothing blocks; **1 ask** before approving
 
-    Skipped: execute (off)
-
-    ## What this PR does
-    - Save tasks on submission.
-
     ## Should fix
     - **[M] Retry safety**
       **What happens:** Retry a save.
       **Evidence:** [src/task.ts:12](https://github.com/example/tasks/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/task.ts#L12) · A retry can save a second task.
       **Why ask before approving:** A second task can appear.
       **Fix:** Deduplicate submissions.
+
+    ## Review coverage
+
+    Skipped: execute (off)
+
+    ## What this PR does
+    - Save tasks on submission.
     "
   `)
 })
