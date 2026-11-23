@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// A hook that runs inside acquireLock between writing the lock and publishing it, to force an interleaving.
+// A hook that runs inside acquireLock after it looked at the newest generation and before it publishes the next, to force an interleaving.
 const beforePublish = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
@@ -16,7 +16,7 @@ vi.mock('node:fs', async (original) => {
   }
   return { ...fs, default: { ...fs, linkSync }, linkSync }
 })
-import { acquireLock, breakStale, liveJob, REVERT_LOCK, revertLaunch, savedResult, waitForExit, type LaunchInput } from '../../../scripts/review/revert-job'
+import { acquireLock, liveJob, REVERT_LOCK, revertLaunch, savedResult, waitForExit, type LaunchInput } from '../../../scripts/review/revert-job'
 import type { StageRow } from '../../../scripts/review/runs'
 
 const stages = (audit: StageRow['state'], plan: StageRow['state'] = 'pending'): StageRow[] => [{ stage: 'plan', state: plan }, { stage: 'audit', state: audit }]
@@ -92,18 +92,33 @@ describe('the workspace', () => {
     expect(savedResult(ws, pinned, false)).toBe(false)
   })
 
-  it('takes the lock once, names the live holder, and replaces a lock whose process died', async () => {
+  const lockDir = () => join(ws, REVERT_LOCK)
+  const owners = () => readdirSync(lockDir()).sort()
+  const publish = (generation: number, pid: number, released = false) => {
+    mkdirSync(lockDir(), { recursive: true })
+    writeFileSync(join(lockDir(), String(generation)), JSON.stringify({ pid }))
+    if (released) writeFileSync(join(lockDir(), `${generation}.released`), '')
+  }
+  const dead = 999_999_999
+
+  it('takes the lock once, names the live holder, and supersedes an owner that died or released it', async () => {
     expect(acquireLock(ws, pinned)).toEqual({ acquired: true })
     expect(liveJob(ws)).toEqual({ pid: process.pid })
-    expect(JSON.parse(readFileSync(join(ws, REVERT_LOCK), 'utf8'))).toMatchObject({ pid: process.pid, ...pinned })
+    expect(JSON.parse(readFileSync(join(lockDir(), '1'), 'utf8'))).toMatchObject({ pid: process.pid, ...pinned })
     expect(acquireLock(ws, pinned)).toEqual({ pid: process.pid })
 
     const child = spawn(process.execPath, ['-e', ''])
     await new Promise((done) => child.on('exit', done))
-    writeFileSync(join(ws, REVERT_LOCK), JSON.stringify({ pid: child.pid }))
+    publish(2, child.pid!)
     expect(liveJob(ws)).toBeUndefined()
     expect(acquireLock(ws, pinned)).toEqual({ acquired: true })
-    expect(liveJob(ws)).toEqual({ pid: process.pid })
+    expect(owners()).toEqual(['1', '2', '3'])
+
+    // A released generation names no owner even when its pid is alive, as a reused pid would be.
+    publish(4, process.pid, true)
+    expect(liveJob(ws)).toBeUndefined()
+    expect(acquireLock(ws, pinned)).toEqual({ acquired: true })
+    expect(owners()).toEqual(['1', '2', '3', '4', '4.released', '5'])
   })
 
   // Linux only: the child is this process's own, so it stays a zombie until the blocked event loop reaps it,
@@ -115,39 +130,37 @@ describe('the workspace', () => {
     waitForExit(child.pid!, 20)
     expect(Date.now() - started).toBeGreaterThanOrEqual(200)
     await exited
-    expect(existsSync(join(ws, REVERT_LOCK))).toBe(false)
   })
 
-  it('never shows a competitor a lock that is not yet complete', () => {
-    for (const seedStale of [false, true]) {
-      if (seedStale) writeFileSync(join(ws, REVERT_LOCK), JSON.stringify({ pid: 999_999_999, token: 'dead' }))
-      let competitor: ReturnType<typeof acquireLock> | undefined
-      beforePublish.run = () => { competitor = acquireLock(ws, pinned) }
-      expect(acquireLock(ws, pinned)).toEqual({ pid: process.pid })
-      expect(competitor).toEqual({ acquired: true })
-      expect(readdirSync(ws)).toEqual([REVERT_LOCK])
-      rmSync(join(ws, REVERT_LOCK))
+  // The interleavings below are forced: other contenders run inside the first one's acquireLock, after it looked
+  // at the newest generation and before it publishes the next. All run in this process, so a live owner is this pid.
+  it('keeps one owner when contenders that saw the same dead owner publish in any order', () => {
+    publish(1, dead)
+    const seen: ReturnType<typeof acquireLock>[] = []
+    beforePublish.run = () => {
+      seen.push(acquireLock(ws, pinned))
+      seen.push(acquireLock(ws, pinned))
     }
+    // The delayed contender saw generation 1 dead too, but generation 2 is taken: it finds the live owner instead.
+    expect(acquireLock(ws, pinned)).toEqual({ pid: process.pid })
+    expect(seen).toEqual([{ acquired: true }, { pid: process.pid }])
+    expect(owners()).toEqual(['1', '2'])
   })
 
-  it('breaks a stale lock but puts back a live one that replaced it', () => {
-    const path = join(ws, REVERT_LOCK)
-    const stale = JSON.stringify({ pid: 999_999_999, token: 'dead' })
-    writeFileSync(path, stale)
-    breakStale(path, stale)
-    expect(existsSync(path)).toBe(false)
-
-    // Another process broke the stale lock first and published its own: ours must survive.
-    const live = JSON.stringify({ pid: process.pid, token: 'live' })
-    writeFileSync(path, live)
-    breakStale(path, stale)
-    expect(readFileSync(path, 'utf8')).toBe(live)
-    breakStale(path, stale)
-    expect(readFileSync(path, 'utf8')).toBe(live)
-    expect(readdirSync(ws)).toEqual([REVERT_LOCK])
+  it('keeps one owner when the lock changes hands more than once while a contender is delayed', () => {
+    publish(1, dead)
+    let third: ReturnType<typeof acquireLock> | undefined
+    beforePublish.run = () => {
+      // Generation 2 is taken and released before the delayed contender publishes; a third process takes generation 3.
+      publish(2, process.pid, true)
+      third = acquireLock(ws, pinned)
+    }
+    expect(acquireLock(ws, pinned)).toEqual({ pid: process.pid })
+    expect(third).toEqual({ acquired: true })
+    expect(owners()).toEqual(['1', '2', '2.released', '3'])
   })
 
-  // Several processes race for the lock at the same instant, on a fresh workspace and on one with a stale lock.
+  // Several processes race for the lock at the same instant, on a fresh workspace and on one whose owner died.
   // Each holds what it got long enough for the others to look, so exactly one may acquire.
   const race = (contenders: number): Promise<string[]> => {
     const module = resolve(__dirname, '../../../scripts/review/revert-job.ts')
@@ -168,13 +181,16 @@ describe('the workspace', () => {
     })))
   }
 
-  it('lets exactly one of several racing processes take the lock', async () => {
-    for (const seedStale of [false, true]) {
-      if (seedStale) writeFileSync(join(ws, REVERT_LOCK), JSON.stringify({ pid: 999_999_999, token: 'dead' }))
-      const results = await race(6)
-      expect(results.filter((r) => r === 'acquired')).toHaveLength(1)
-      expect(results.filter((r) => r === 'held')).toHaveLength(5)
-      expect(readdirSync(ws)).toEqual([])
-    }
+  it('lets exactly one of several racing processes take the lock, and releases it on exit', async () => {
+    const results = await race(6)
+    expect(results.filter((r) => r === 'acquired')).toHaveLength(1)
+    expect(results.filter((r) => r === 'held')).toHaveLength(5)
+    expect(owners()).toEqual(['1', '1.released'])
+
+    rmSync(lockDir(), { recursive: true })
+    publish(1, dead)
+    const again = await race(6)
+    expect(again.filter((r) => r === 'acquired')).toHaveLength(1)
+    expect(owners()).toEqual(['1', '2', '2.released'])
   }, 30_000)
 })

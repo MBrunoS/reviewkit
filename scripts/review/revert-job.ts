@@ -14,7 +14,7 @@
  * command in the foreground, with no handle passed between them.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mutationStage } from './settings'
 import { kindOf, UNCOMMITTED_REVERT } from './target'
@@ -72,94 +72,74 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
-interface LockBody { pid: number; token: string }
-
-function readLock(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch {
-    return undefined
-  }
-}
-
-function lockOwner(text: string | undefined): LockBody | undefined {
-  try {
-    const body = JSON.parse(text ?? '') as Partial<LockBody>
-    return typeof body.pid === 'number' ? (body as LockBody) : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/** The live check holding the workspace's lock, or undefined. A lock left by a process that died doesn't count. */
-export function liveJob(ws: string): { pid: number } | undefined {
-  const owner = lockOwner(readLock(join(ws, REVERT_LOCK)))
-  return owner && pidAlive(owner.pid) ? { pid: owner.pid } : undefined
-}
-
 /**
- * Remove a stale lock, the one whose text we read as `seen`, without removing
- * one that replaced it. The lock is moved aside first, which is atomic, and then
- * compared: when another process already broke the stale lock and published its
- * own, what moved is that live lock, and it is linked back. Internal: exported
- * for the tests.
+ * The lock is a directory of generations, `revert-check.lock/1`, `2`, and so on,
+ * and the newest generation names the owner. Nothing in it is ever deleted or
+ * moved while checks may contend: a generation is published with link(2), which
+ * fails when it exists, so each generation has exactly one creator, and a process
+ * creates generation n+1 only after it found generation n's owner gone. While an
+ * owner lives no one can supersede it, so there is never more than one live owner.
+ * An owner that exits marks its generation released (`n.released`), so a pid
+ * reused later can't make a finished check look like it still runs. The
+ * directory goes away with the run's workspace.
  */
-export function breakStale(path: string, seen: string): void {
-  const aside = `${path}.stale-${randomUUID()}`
+interface Owner { generation: number; pid: number; released: boolean }
+
+/** The newest generation in the lock directory and its owner, or undefined when none was published. */
+function newestOwner(dir: string): Owner | undefined {
+  let names: string[]
   try {
-    renameSync(path, aside)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw error
+    names = readdirSync(dir)
+  } catch {
+    return undefined
   }
+  const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number))
+  if (generation === 0) return undefined
+  let pid = 0
   try {
-    if (readLock(aside) !== seen) {
-      try {
-        linkSync(aside, path)
-      } catch (error) {
-        // A third process published while the live lock was aside. Two owners
-        // need three processes contending inside a few syscalls; a run has two.
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-    }
-  } finally {
-    rmSync(aside, { force: true })
+    pid = (JSON.parse(readFileSync(join(dir, String(generation)), 'utf8')) as { pid: number }).pid
+  } catch {
+    // A generation is published whole, so one that can't be read names no live owner.
   }
+  return { generation, pid, released: names.includes(`${generation}.released`) }
+}
+
+const live = (owner: Owner | undefined): boolean => owner !== undefined && !owner.released && pidAlive(owner.pid)
+
+/** The live check holding the workspace's lock, or undefined. A lock left by a process that died or released it doesn't count. */
+export function liveJob(ws: string): { pid: number } | undefined {
+  const owner = newestOwner(join(ws, REVERT_LOCK))
+  return owner && live(owner) ? { pid: owner.pid } : undefined
 }
 
 /**
  * Take the workspace's lock for this process, or name the live process that
- * holds it. The lock is written in full to a private file and published with
- * link(2), which fails when the lock exists, so no process ever reads a lock
- * that is half written. A stale lock, from a process that died, is broken with
- * `breakStale`. The lock is released when this process exits.
+ * holds it. The generation is written in full to a private file first, so no one
+ * reads a half-written owner. The lock is released when this process exits.
  */
 export function acquireLock(ws: string, pinned: Pinned): { acquired: true } | { pid: number } {
-  const path = join(ws, REVERT_LOCK)
-  const token = randomUUID()
-  const draft = `${path}.${token}`
-  writeFileSync(draft, JSON.stringify({ pid: process.pid, token, ...pinned, startedAt: new Date().toISOString() }) + '\n')
+  const dir = join(ws, REVERT_LOCK)
+  mkdirSync(dir, { recursive: true })
+  const draft = join(dir, `.draft-${randomUUID()}`)
+  writeFileSync(draft, JSON.stringify({ pid: process.pid, ...pinned, startedAt: new Date().toISOString() }) + '\n')
   try {
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (;;) {
+      const owner = newestOwner(dir)
+      if (owner && live(owner)) return { pid: owner.pid }
+      const generation = (owner?.generation ?? 0) + 1
       try {
-        linkSync(draft, path)
-        process.on('exit', () => {
-          if (lockOwner(readLock(path))?.token === token) rmSync(path, { force: true })
-        })
-        return { acquired: true }
+        linkSync(draft, join(dir, String(generation)))
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        // Another process published this generation first: look again at who owns it.
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+        throw error
       }
-      const seen = readLock(path)
-      if (seen === undefined) continue
-      const owner = lockOwner(seen)
-      if (owner && pidAlive(owner.pid)) return { pid: owner.pid }
-      breakStale(path, seen)
+      process.on('exit', () => writeFileSync(join(dir, `${generation}.released`), ''))
+      return { acquired: true }
     }
   } finally {
     rmSync(draft, { force: true })
   }
-  throw new Error(`could not take ${path}: another check keeps replacing it`)
 }
 
 /** Block until `pid` exits. The check is synchronous, so it sleeps without an event loop. */

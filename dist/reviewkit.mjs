@@ -12992,9 +12992,9 @@ function recordCollection(db, run2, candidate, { diffBytes, trainEstimate = true
     return candidate;
   });
 }
-function preferStored(stored, live) {
+function preferStored(stored, live2) {
   const old = stored?.summary;
-  const next2 = live.summary;
+  const next2 = live2.summary;
   if (!old) return false;
   if (!next2 || next2.start !== old.start || next2.sessions.claude < old.sessions.claude || next2.sessions.codex < old.sessions.codex) return true;
   const totals = (rows) => {
@@ -13041,11 +13041,11 @@ function main8({ positionals, values: values2 }) {
     process.exit(1);
   }
   const workspace = run2 ? readJson(join12(run2.root, run2.workspace, "meta.json")) : void 0;
-  const live = run2 ? collectUsage(db, run2) : void 0;
+  const live2 = run2 ? collectUsage(db, run2) : void 0;
   const stored = run2 ? usageCollectionOf(db, run2.key) : void 0;
-  const collection = run2 && live && values2.record ? recordCollection(db, run2, live, { diffBytes: workspace?.diffBytes }) : live && preferStored(stored, live) ? stored : live;
+  const collection = run2 && live2 && values2.record ? recordCollection(db, run2, live2, { diffBytes: workspace?.diffBytes }) : live2 && preferStored(stored, live2) ? stored : live2;
   const summary = run2 ? collection?.summary : readUsage(root, pr);
-  const fromRecord = collection !== void 0 && collection !== live;
+  const fromRecord = collection !== void 0 && collection !== live2;
   const estimate = run2 ? runEstimateOf(db, run2.key) : void 0;
   if (values2.json && collection) {
     console.log(JSON.stringify({
@@ -18105,7 +18105,7 @@ var init_stats = __esm({
 
 // scripts/review/revert-job.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { existsSync as existsSync17, linkSync as linkSync2, readFileSync as readFileSync20, renameSync as renameSync4, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "node:fs";
+import { existsSync as existsSync17, linkSync as linkSync2, mkdirSync as mkdirSync7, readdirSync as readdirSync4, readFileSync as readFileSync20, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "node:fs";
 import { join as join19 } from "node:path";
 function revertOff(run2, settingOn) {
   if (run2.level === "lite") return "Lite runs no revert check";
@@ -18142,71 +18142,48 @@ function pidAlive(pid) {
     return true;
   }
 }
-function readLock(path) {
+function newestOwner(dir) {
+  let names;
   try {
-    return readFileSync20(path, "utf8");
+    names = readdirSync4(dir);
   } catch {
     return void 0;
   }
-}
-function lockOwner(text2) {
+  const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number));
+  if (generation === 0) return void 0;
+  let pid = 0;
   try {
-    const body = JSON.parse(text2 ?? "");
-    return typeof body.pid === "number" ? body : void 0;
+    pid = JSON.parse(readFileSync20(join19(dir, String(generation)), "utf8")).pid;
   } catch {
-    return void 0;
   }
+  return { generation, pid, released: names.includes(`${generation}.released`) };
 }
 function liveJob(ws) {
-  const owner = lockOwner(readLock(join19(ws, REVERT_LOCK)));
-  return owner && pidAlive(owner.pid) ? { pid: owner.pid } : void 0;
-}
-function breakStale(path, seen) {
-  const aside = `${path}.stale-${randomUUID5()}`;
-  try {
-    renameSync4(path, aside);
-  } catch (error) {
-    if (error.code === "ENOENT") return;
-    throw error;
-  }
-  try {
-    if (readLock(aside) !== seen) {
-      try {
-        linkSync2(aside, path);
-      } catch (error) {
-        if (error.code !== "EEXIST") throw error;
-      }
-    }
-  } finally {
-    rmSync6(aside, { force: true });
-  }
+  const owner = newestOwner(join19(ws, REVERT_LOCK));
+  return owner && live(owner) ? { pid: owner.pid } : void 0;
 }
 function acquireLock(ws, pinned) {
-  const path = join19(ws, REVERT_LOCK);
-  const token = randomUUID5();
-  const draft = `${path}.${token}`;
-  writeFileSync7(draft, JSON.stringify({ pid: process.pid, token, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n");
+  const dir = join19(ws, REVERT_LOCK);
+  mkdirSync7(dir, { recursive: true });
+  const draft = join19(dir, `.draft-${randomUUID5()}`);
+  writeFileSync7(draft, JSON.stringify({ pid: process.pid, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n");
   try {
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (; ; ) {
+      const owner = newestOwner(dir);
+      if (owner && live(owner)) return { pid: owner.pid };
+      const generation = (owner?.generation ?? 0) + 1;
       try {
-        linkSync2(draft, path);
-        process.on("exit", () => {
-          if (lockOwner(readLock(path))?.token === token) rmSync6(path, { force: true });
-        });
-        return { acquired: true };
+        linkSync2(draft, join19(dir, String(generation)));
       } catch (error) {
-        if (error.code !== "EEXIST") throw error;
+        if (error.code === "EEXIST") continue;
+        throw error;
       }
-      const seen = readLock(path);
-      if (seen === void 0) continue;
-      const owner = lockOwner(seen);
-      if (owner && pidAlive(owner.pid)) return { pid: owner.pid };
-      breakStale(path, seen);
+      process.on("exit", () => writeFileSync7(join19(dir, `${generation}.released`), ""));
+      return { acquired: true };
     }
   } finally {
     rmSync6(draft, { force: true });
   }
-  throw new Error(`could not take ${path}: another check keeps replacing it`);
 }
 function waitForExit(pid, pollMs = 1e3) {
   const pause = new Int32Array(new SharedArrayBuffer(4));
@@ -18240,7 +18217,7 @@ function revertLaunchFor(run2, stages, ctx, cli) {
     command: revertCommand(cli, run2.id, ws)
   });
 }
-var REVERT_LOCK, REVERT_LOG;
+var REVERT_LOCK, REVERT_LOG, live;
 var init_revert_job = __esm({
   "scripts/review/revert-job.ts"() {
     "use strict";
@@ -18248,6 +18225,7 @@ var init_revert_job = __esm({
     init_target();
     REVERT_LOCK = "revert-check.lock";
     REVERT_LOG = "revert-check.log";
+    live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
   }
 });
 
@@ -34710,7 +34688,7 @@ var require_lib = __commonJS({
 
 // scripts/review/mutation-check.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { mkdtempSync as mkdtempSync3, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { join as join24 } from "node:path";
 function mutationsOf(file, source, lines) {
   if (!/\.[cm]?[jt]sx?$/.test(file) || lines !== "all" && lines.size === 0) return [];
@@ -34814,8 +34792,8 @@ function writeMutationReport(outDir, report) {
     const json = "mutation-check.json";
     writeFileSync8(join24(staging, md), lines.join("\n") + "\n");
     writeFileSync8(join24(staging, json), JSON.stringify(report, null, 2) + "\n");
-    renameSync5(join24(staging, md), join24(outDir, md));
-    renameSync5(join24(staging, json), join24(outDir, json));
+    renameSync4(join24(staging, md), join24(outDir, md));
+    renameSync4(join24(staging, json), join24(outDir, json));
   } finally {
     rmSync7(staging, { recursive: true, force: true });
   }
@@ -34905,7 +34883,7 @@ __export(revert_check_exports, {
   main: () => main19
 });
 import { execFileSync as execFileSync14, spawnSync as spawnSync6 } from "node:child_process";
-import { existsSync as existsSync21, lstatSync as lstatSync3, mkdirSync as mkdirSync7, mkdtempSync as mkdtempSync4, readFileSync as readFileSync25, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync6, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "node:fs";
+import { existsSync as existsSync21, lstatSync as lstatSync3, mkdirSync as mkdirSync8, mkdtempSync as mkdtempSync4, readFileSync as readFileSync25, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
 import { dirname as dirname8, join as join25 } from "node:path";
 function printSaved(outDir) {
@@ -34973,7 +34951,7 @@ function main19({ positionals, values: values2 }) {
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
     outDir = join25(root, ".review", `local-${head.slice(0, 10)}`);
   }
-  mkdirSync7(outDir, { recursive: true });
+  mkdirSync8(outDir, { recursive: true });
   if (id) {
     const pinned = { base, head };
     for (; ; ) {
@@ -35340,7 +35318,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
         try {
           const pending = join25(temp, "source");
           writeFileSync9(pending, text2, { mode });
-          renameSync6(pending, path);
+          renameSync5(pending, path);
         } finally {
           rmSync8(temp, { recursive: true, force: true });
         }
