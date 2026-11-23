@@ -12438,17 +12438,17 @@ function parseCodexLog(text2, id) {
       if (call) {
         const shells = codexShellResults(p.output);
         call.result = shells.length ? keptOutput(shells.map(({ output }) => output).join("\n")) : resultText(p.output);
-        const polls = shellPolls.get(call);
-        if (polls?.length === 1 && shells.length === 1) {
-          const shellId = polls[0];
-          const origin = shellSessions.get(shellId);
-          if (origin) {
-            origin.result = keptOutput((origin.result ?? "") + "\n" + call.result);
-            if (shells.length === 1 && shells[0].finished) shellSessions.delete(shellId);
+        const polls = shellPolls.get(call) ?? [];
+        shellOwners(call.text, shells, polls).forEach((polled, i) => {
+          const shell = shells[i];
+          if (polled === void 0) {
+            if (shell.sessionId !== void 0 && !shell.finished) shellSessions.set(shell.sessionId, call);
+            return;
           }
-        } else if (!polls && shells.length === 1 && shells[0].sessionId !== void 0) {
-          shellSessions.set(shells[0].sessionId, call);
-        }
+          const origin = shellSessions.get(polled);
+          if (origin && origin !== call) origin.result = keptOutput((origin.result ?? "") + "\n" + shell.output);
+          if (shell.finished) shellSessions.delete(polled);
+        });
       }
     }
   }
@@ -12509,6 +12509,16 @@ function codexShellResults(raw) {
       finished: typeof value2.exit_code === "number"
     }];
   });
+}
+function shellOwners(text2, shells, polls) {
+  const called = [...text2.matchAll(/\btools\.(exec_command|write_stdin)\s*\(([^)]*)\)/g)].map(([, tool, args]) => tool === "write_stdin" ? Number(/\bsession_id\\?["']?\s*:\s*(\d+)/.exec(args)?.[1] ?? NaN) : void 0);
+  const inOrder = called.length === shells.length && called.every((id, i) => id === void 0 ? shells[i].sessionId === void 0 || !polls.includes(shells[i].sessionId) : Number.isInteger(id) && (shells[i].sessionId ?? id) === id);
+  if (inOrder) return called;
+  const owners = shells.map(({ sessionId }) => sessionId !== void 0 && polls.includes(sessionId) ? sessionId : void 0);
+  const left = [...new Set(polls)].filter((id) => !owners.includes(id));
+  const unnamed = shells.flatMap(({ sessionId }, i) => sessionId === void 0 ? [i] : []);
+  if (left.length === 1 && unnamed.length === 1) owners[unnamed[0]] = left[0];
+  return owners;
 }
 function resultText(raw) {
   const text2 = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.map((b) => typeof b === "string" ? b : typeof b?.text === "string" ? b.text : "").join("\n") : JSON.stringify(raw ?? "");
