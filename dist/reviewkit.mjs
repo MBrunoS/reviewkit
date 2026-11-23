@@ -18104,7 +18104,8 @@ var init_stats = __esm({
 });
 
 // scripts/review/revert-job.ts
-import { existsSync as existsSync17, readFileSync as readFileSync20, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "node:fs";
+import { randomUUID as randomUUID5 } from "node:crypto";
+import { existsSync as existsSync17, linkSync as linkSync2, readFileSync as readFileSync20, renameSync as renameSync4, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "node:fs";
 import { join as join19 } from "node:path";
 function revertOff(run2, settingOn) {
   if (run2.level === "lite") return "Lite runs no revert check";
@@ -18141,29 +18142,69 @@ function pidAlive(pid) {
     return true;
   }
 }
-function liveJob(ws) {
+function readLock(path) {
   try {
-    const { pid } = JSON.parse(readFileSync20(join19(ws, REVERT_LOCK), "utf8"));
-    return pidAlive(pid) ? { pid } : void 0;
+    return readFileSync20(path, "utf8");
   } catch {
     return void 0;
   }
 }
+function lockOwner(text2) {
+  try {
+    const body = JSON.parse(text2 ?? "");
+    return typeof body.pid === "number" ? body : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function liveJob(ws) {
+  const owner = lockOwner(readLock(join19(ws, REVERT_LOCK)));
+  return owner && pidAlive(owner.pid) ? { pid: owner.pid } : void 0;
+}
+function breakStale(path, seen) {
+  const aside = `${path}.stale-${randomUUID5()}`;
+  try {
+    renameSync4(path, aside);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  try {
+    if (readLock(aside) !== seen) {
+      try {
+        linkSync2(aside, path);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+    }
+  } finally {
+    rmSync6(aside, { force: true });
+  }
+}
 function acquireLock(ws, pinned) {
   const path = join19(ws, REVERT_LOCK);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      writeFileSync7(path, JSON.stringify({ pid: process.pid, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n", { flag: "wx" });
-      process.on("exit", () => {
-        if (liveJob(ws)?.pid === process.pid) rmSync6(path, { force: true });
-      });
-      return { acquired: true };
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      const holder = liveJob(ws);
-      if (holder) return holder;
-      rmSync6(path, { force: true });
+  const token = randomUUID5();
+  const draft = `${path}.${token}`;
+  writeFileSync7(draft, JSON.stringify({ pid: process.pid, token, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n");
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        linkSync2(draft, path);
+        process.on("exit", () => {
+          if (lockOwner(readLock(path))?.token === token) rmSync6(path, { force: true });
+        });
+        return { acquired: true };
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+      const seen = readLock(path);
+      if (seen === void 0) continue;
+      const owner = lockOwner(seen);
+      if (owner && pidAlive(owner.pid)) return { pid: owner.pid };
+      breakStale(path, seen);
     }
+  } finally {
+    rmSync6(draft, { force: true });
   }
   throw new Error(`could not take ${path}: another check keeps replacing it`);
 }
@@ -18560,7 +18601,7 @@ __export(stage_exports, {
   runDetails: () => runDetails,
   status: () => status
 });
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 import { existsSync as existsSync19, readFileSync as readFileSync22, statSync as statSync6 } from "node:fs";
 import { join as join21 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
@@ -18604,7 +18645,7 @@ function main16({ positionals, values: values2 }) {
     refuse(error.message);
   }
   let after = run2;
-  const begun = action === "begin" ? randomUUID5() : void 0;
+  const begun = action === "begin" ? randomUUID6() : void 0;
   try {
     if (action === "done") after = completeStage(db, run2, root, stages[0], { model, session, attempt });
     else for (const stage of stages) after = stageStep(db, run2.key, action, stage, reason, { session, attempt: begun ?? attempt });
@@ -18891,7 +18932,7 @@ __export(work_exports, {
   submit: () => submit,
   withRevertCheck: () => withRevertCheck
 });
-import { randomUUID as randomUUID6 } from "node:crypto";
+import { randomUUID as randomUUID7 } from "node:crypto";
 import { existsSync as existsSync20, readFileSync as readFileSync23 } from "node:fs";
 import { join as join22 } from "node:path";
 function standing(run2, stages) {
@@ -18993,7 +19034,7 @@ function claim(db, repo, _root, id, options) {
       skip(stage, error);
       continue;
     }
-    const attempt = randomUUID6();
+    const attempt = randomUUID7();
     try {
       transaction(db, () => stageStep(db, run2.key, "begin", stage, void 0, { session, attempt, claimedBy, bound: true }));
     } catch (error) {
@@ -19067,7 +19108,7 @@ function adoptClaim(db, repo, run2, stage, host, session) {
   checkAdopt(db, run2.key, stage, session);
   if (stage === "finish") guardFinish(run2, "begin");
   const spec2 = prepare(db, repo, run2, stage, host, true);
-  const attempt = randomUUID6();
+  const attempt = randomUUID7();
   adoptStage(db, run2.key, stage, session, attempt);
   return claimed(db, run2, stage, attempt, host, spec2, { adopted: true });
 }
@@ -19295,7 +19336,7 @@ __export(headless_exports, {
   stageSection: () => stageSection,
   watch: () => watch
 });
-import { randomUUID as randomUUID7 } from "node:crypto";
+import { randomUUID as randomUUID8 } from "node:crypto";
 import { execFileSync as execFileSync13, spawn } from "node:child_process";
 import { accessSync, constants, readFileSync as readFileSync24, realpathSync as realpathSync6 } from "node:fs";
 import { delimiter, dirname as dirname7, join as join23, resolve as resolve4 } from "node:path";
@@ -19518,7 +19559,7 @@ async function runStages(db, repo, run2, host, launch, signal, measure) {
 }
 async function reviewHead(db, repo, root, database, pr, options, signal, selection) {
   if (selection.resume) requireHost(options.host);
-  const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID7()) } : startReview(db, repo, root, pr, {
+  const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID8()) } : startReview(db, repo, root, pr, {
     ...options,
     headless: true,
     expectedHead: selection.expectedHead,
@@ -34669,7 +34710,7 @@ var require_lib = __commonJS({
 
 // scripts/review/mutation-check.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { mkdtempSync as mkdtempSync3, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { join as join24 } from "node:path";
 function mutationsOf(file, source, lines) {
   if (!/\.[cm]?[jt]sx?$/.test(file) || lines !== "all" && lines.size === 0) return [];
@@ -34773,8 +34814,8 @@ function writeMutationReport(outDir, report) {
     const json = "mutation-check.json";
     writeFileSync8(join24(staging, md), lines.join("\n") + "\n");
     writeFileSync8(join24(staging, json), JSON.stringify(report, null, 2) + "\n");
-    renameSync4(join24(staging, md), join24(outDir, md));
-    renameSync4(join24(staging, json), join24(outDir, json));
+    renameSync5(join24(staging, md), join24(outDir, md));
+    renameSync5(join24(staging, json), join24(outDir, json));
   } finally {
     rmSync7(staging, { recursive: true, force: true });
   }
@@ -34864,7 +34905,7 @@ __export(revert_check_exports, {
   main: () => main19
 });
 import { execFileSync as execFileSync14, spawnSync as spawnSync6 } from "node:child_process";
-import { existsSync as existsSync21, lstatSync as lstatSync3, mkdirSync as mkdirSync7, mkdtempSync as mkdtempSync4, readFileSync as readFileSync25, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "node:fs";
+import { existsSync as existsSync21, lstatSync as lstatSync3, mkdirSync as mkdirSync7, mkdtempSync as mkdtempSync4, readFileSync as readFileSync25, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync6, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
 import { dirname as dirname8, join as join25 } from "node:path";
 function printSaved(outDir) {
@@ -34936,14 +34977,14 @@ function main19({ positionals, values: values2 }) {
   if (id) {
     const pinned = { base, head };
     for (; ; ) {
-      if (values2.rerun !== true && savedResult(outDir, pinned, mutation)) {
-        printSaved(outDir);
-        return;
-      }
       const lock = acquireLock(outDir, pinned);
       if ("acquired" in lock) break;
       console.log(`waiting for the revert check already running for run ${id} (pid ${lock.pid})`);
       waitForExit(lock.pid);
+    }
+    if (values2.rerun !== true && savedResult(outDir, pinned, mutation)) {
+      printSaved(outDir);
+      return;
     }
   }
   if (mutation) {
@@ -35299,7 +35340,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
         try {
           const pending = join25(temp, "source");
           writeFileSync9(pending, text2, { mode });
-          renameSync5(pending, path);
+          renameSync6(pending, path);
         } finally {
           rmSync8(temp, { recursive: true, force: true });
         }

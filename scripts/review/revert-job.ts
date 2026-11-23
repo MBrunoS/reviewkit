@@ -13,7 +13,8 @@
  * it. So the audit joins the coordinator's background check by running the same
  * command in the foreground, with no handle passed between them.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mutationStage } from './settings'
 import { kindOf, UNCOMMITTED_REVERT } from './target'
@@ -71,36 +72,92 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
-/** The live check holding the workspace's lock, or undefined. A lock left by a process that died doesn't count. */
-export function liveJob(ws: string): { pid: number } | undefined {
+interface LockBody { pid: number; token: string }
+
+function readLock(path: string): string | undefined {
   try {
-    const { pid } = JSON.parse(readFileSync(join(ws, REVERT_LOCK), 'utf8')) as { pid: number }
-    return pidAlive(pid) ? { pid } : undefined
+    return readFileSync(path, 'utf8')
   } catch {
     return undefined
   }
 }
 
+function lockOwner(text: string | undefined): LockBody | undefined {
+  try {
+    const body = JSON.parse(text ?? '') as Partial<LockBody>
+    return typeof body.pid === 'number' ? (body as LockBody) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The live check holding the workspace's lock, or undefined. A lock left by a process that died doesn't count. */
+export function liveJob(ws: string): { pid: number } | undefined {
+  const owner = lockOwner(readLock(join(ws, REVERT_LOCK)))
+  return owner && pidAlive(owner.pid) ? { pid: owner.pid } : undefined
+}
+
+/**
+ * Remove a stale lock, the one whose text we read as `seen`, without removing
+ * one that replaced it. The lock is moved aside first, which is atomic, and then
+ * compared: when another process already broke the stale lock and published its
+ * own, what moved is that live lock, and it is linked back. Internal: exported
+ * for the tests.
+ */
+export function breakStale(path: string, seen: string): void {
+  const aside = `${path}.stale-${randomUUID()}`
+  try {
+    renameSync(path, aside)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  try {
+    if (readLock(aside) !== seen) {
+      try {
+        linkSync(aside, path)
+      } catch (error) {
+        // A third process published while the live lock was aside. Two owners
+        // need three processes contending inside a few syscalls; a run has two.
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+    }
+  } finally {
+    rmSync(aside, { force: true })
+  }
+}
+
 /**
  * Take the workspace's lock for this process, or name the live process that
- * holds it. A stale lock, from a process that died, is replaced. The lock is
- * released when this process exits.
+ * holds it. The lock is written in full to a private file and published with
+ * link(2), which fails when the lock exists, so no process ever reads a lock
+ * that is half written. A stale lock, from a process that died, is broken with
+ * `breakStale`. The lock is released when this process exits.
  */
 export function acquireLock(ws: string, pinned: Pinned): { acquired: true } | { pid: number } {
   const path = join(ws, REVERT_LOCK)
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      writeFileSync(path, JSON.stringify({ pid: process.pid, ...pinned, startedAt: new Date().toISOString() }) + '\n', { flag: 'wx' })
-      process.on('exit', () => {
-        if (liveJob(ws)?.pid === process.pid) rmSync(path, { force: true })
-      })
-      return { acquired: true }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      const holder = liveJob(ws)
-      if (holder) return holder
-      rmSync(path, { force: true })
+  const token = randomUUID()
+  const draft = `${path}.${token}`
+  writeFileSync(draft, JSON.stringify({ pid: process.pid, token, ...pinned, startedAt: new Date().toISOString() }) + '\n')
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        linkSync(draft, path)
+        process.on('exit', () => {
+          if (lockOwner(readLock(path))?.token === token) rmSync(path, { force: true })
+        })
+        return { acquired: true }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+      const seen = readLock(path)
+      if (seen === undefined) continue
+      const owner = lockOwner(seen)
+      if (owner && pidAlive(owner.pid)) return { pid: owner.pid }
+      breakStale(path, seen)
     }
+  } finally {
+    rmSync(draft, { force: true })
   }
   throw new Error(`could not take ${path}: another check keeps replacing it`)
 }

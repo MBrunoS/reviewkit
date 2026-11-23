@@ -142,18 +142,20 @@ export function main({ positionals, values }: Args): void {
   }
   mkdirSync(outDir, { recursive: true })
   // A run's check is shared (revert-job.ts): one process holds the workspace's lock,
-  // and a second invocation waits for it, then reuses the result it saved.
+  // and a second invocation waits for it. The lock comes first, so a check that is
+  // running, a --rerun included, is never answered with the result it is replacing.
+  // Holding the lock, an invocation reuses a saved result for the pinned revisions.
   if (id) {
     const pinned = { base, head }
     for (;;) {
-      if (values.rerun !== true && savedResult(outDir, pinned, mutation)) {
-        printSaved(outDir)
-        return
-      }
       const lock = acquireLock(outDir, pinned)
       if ('acquired' in lock) break
       console.log(`waiting for the revert check already running for run ${id} (pid ${lock.pid})`)
       waitForExit(lock.pid)
+    }
+    if (values.rerun !== true && savedResult(outDir, pinned, mutation)) {
+      printSaved(outDir)
+      return
     }
   }
   if (mutation) {

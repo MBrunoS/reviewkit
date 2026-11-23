@@ -3441,6 +3441,26 @@ process.exit(passed ? 0 : 1)
     expect(joined.stdout).toBe(`waiting for the revert check already running for run ${r.id} (pid ${holder.pid})\nrevert check not applicable: the PR changes no source files\n`)
   })
 
+  it('waits for a forced rerun instead of answering with the result it is replacing', async () => {
+    const r = seed({ base: 'b'.repeat(40), head: 'c'.repeat(40) })
+    write(r.id, 'meta.json', JSON.stringify({ base: r.base, head: r.head }))
+    const ws = join(repo, '.review', 'pr-7', 'runs', r.id.split('-')[1])
+    const result = (reason: string) => JSON.stringify({ base: r.base, head: r.head, applicable: false, reason })
+    writeFileSync(join(ws, 'revert-check.json'), result('the old result'))
+    // A stand-in for `revert-check --rerun`: it holds the lock while a saved result for the same revisions exists.
+    const holder = spawn(process.execPath, ['-e', `
+      const { writeFileSync, rmSync } = require('node:fs')
+      setTimeout(() => {
+        writeFileSync(${JSON.stringify(join(ws, 'revert-check.json'))}, ${JSON.stringify(result('the rerun result'))})
+        rmSync(${JSON.stringify(join(ws, 'revert-check.lock'))})
+      }, 300)`])
+    writeFileSync(join(ws, 'revert-check.lock'), JSON.stringify({ pid: holder.pid }))
+    const exited = new Promise((done) => holder.on('exit', done))
+    const joined = await promisify(execFile)(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'revert-check', r.id], { encoding: 'utf8', cwd: repo, env })
+    await exited
+    expect(joined.stdout).toBe(`waiting for the revert check already running for run ${r.id} (pid ${holder.pid})\nrevert check not applicable: the rerun result\n`)
+  })
+
   it('raises the budget, then stops optional work at the reviewer’s request without touching required stages', () => {
     const r = seed()
     expect(run('budget', r.id).stdout).toMatch(/has no token budget/)

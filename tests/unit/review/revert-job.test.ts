@@ -1,9 +1,22 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { acquireLock, liveJob, REVERT_LOCK, revertLaunch, savedResult, waitForExit, type LaunchInput } from '../../../scripts/review/revert-job'
+import { join, resolve } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// A hook that runs inside acquireLock between writing the lock and publishing it, to force an interleaving.
+const beforePublish = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }))
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  const linkSync: typeof fs.linkSync = (from, to) => {
+    const run = beforePublish.run
+    beforePublish.run = undefined
+    run?.()
+    return fs.linkSync(from, to)
+  }
+  return { ...fs, default: { ...fs, linkSync }, linkSync }
+})
+import { acquireLock, breakStale, liveJob, REVERT_LOCK, revertLaunch, savedResult, waitForExit, type LaunchInput } from '../../../scripts/review/revert-job'
 import type { StageRow } from '../../../scripts/review/runs'
 
 const stages = (audit: StageRow['state'], plan: StageRow['state'] = 'pending'): StageRow[] => [{ stage: 'plan', state: plan }, { stage: 'audit', state: audit }]
@@ -104,4 +117,64 @@ describe('the workspace', () => {
     await exited
     expect(existsSync(join(ws, REVERT_LOCK))).toBe(false)
   })
+
+  it('never shows a competitor a lock that is not yet complete', () => {
+    for (const seedStale of [false, true]) {
+      if (seedStale) writeFileSync(join(ws, REVERT_LOCK), JSON.stringify({ pid: 999_999_999, token: 'dead' }))
+      let competitor: ReturnType<typeof acquireLock> | undefined
+      beforePublish.run = () => { competitor = acquireLock(ws, pinned) }
+      expect(acquireLock(ws, pinned)).toEqual({ pid: process.pid })
+      expect(competitor).toEqual({ acquired: true })
+      expect(readdirSync(ws)).toEqual([REVERT_LOCK])
+      rmSync(join(ws, REVERT_LOCK))
+    }
+  })
+
+  it('breaks a stale lock but puts back a live one that replaced it', () => {
+    const path = join(ws, REVERT_LOCK)
+    const stale = JSON.stringify({ pid: 999_999_999, token: 'dead' })
+    writeFileSync(path, stale)
+    breakStale(path, stale)
+    expect(existsSync(path)).toBe(false)
+
+    // Another process broke the stale lock first and published its own: ours must survive.
+    const live = JSON.stringify({ pid: process.pid, token: 'live' })
+    writeFileSync(path, live)
+    breakStale(path, stale)
+    expect(readFileSync(path, 'utf8')).toBe(live)
+    breakStale(path, stale)
+    expect(readFileSync(path, 'utf8')).toBe(live)
+    expect(readdirSync(ws)).toEqual([REVERT_LOCK])
+  })
+
+  // Several processes race for the lock at the same instant, on a fresh workspace and on one with a stale lock.
+  // Each holds what it got long enough for the others to look, so exactly one may acquire.
+  const race = (contenders: number): Promise<string[]> => {
+    const module = resolve(__dirname, '../../../scripts/review/revert-job.ts')
+    const at = Date.now() + 1500
+    const script = `
+      import { acquireLock } from ${JSON.stringify(module)}
+      const pause = new Int32Array(new SharedArrayBuffer(4))
+      while (Date.now() < ${at}) Atomics.wait(pause, 0, 0, 1)
+      const got = acquireLock(${JSON.stringify(ws)}, { base: 'b', head: 'h' })
+      process.stdout.write('acquired' in got ? 'acquired' : 'held')
+      Atomics.wait(pause, 0, 0, 1000)
+    `
+    const children = Array.from({ length: contenders }, () => spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] }))
+    return Promise.all(children.map((child) => new Promise<string>((done) => {
+      let out = ''
+      child.stdout!.on('data', (chunk) => { out += chunk })
+      child.on('exit', () => done(out))
+    })))
+  }
+
+  it('lets exactly one of several racing processes take the lock', async () => {
+    for (const seedStale of [false, true]) {
+      if (seedStale) writeFileSync(join(ws, REVERT_LOCK), JSON.stringify({ pid: 999_999_999, token: 'dead' }))
+      const results = await race(6)
+      expect(results.filter((r) => r === 'acquired')).toHaveLength(1)
+      expect(results.filter((r) => r === 'held')).toHaveLength(5)
+      expect(readdirSync(ws)).toEqual([])
+    }
+  }, 30_000)
 })

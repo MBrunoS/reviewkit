@@ -19,7 +19,7 @@ It never runs the full suite (CI does that), and never touches your checkout, it
 3. It runs each changed test file with the runner that owns it and a machine-readable reporter, then reverts the source and runs them again.
 4. It writes `revert-check.md` and `revert-check.json` to the workspace, and removes the worktree.
 
-What counts as source, test, config or generated decides what's reverted: `configuration.md`, "Path kinds". It takes 1 to 3 minutes, mostly the install. The review starts it in the background before the plan: `work` returns the command once the run is accepted and its audit is still to come. With a run, the command is safe to repeat. It holds a lock in the workspace, so a second invocation waits for the running check, and one that finds a saved result for the same base and head reuses it. The audit runs the same command to join the check. Add `--rerun` to run it again anyway.
+What counts as source, test, config or generated decides what's reverted: `configuration.md`, "Path kinds". It takes 1 to 3 minutes, mostly the install. The review starts it in the background before the plan: `work` returns the command once the run is accepted and its audit is still to come. With a run, the command is safe to repeat. It holds a lock in the workspace, so a second invocation waits for the running check, a `--rerun` included, and then reuses the result it saved; one that finds a saved result for the same base and head and no check running reuses it. The audit runs the same command to join the check. Add `--rerun` to run it again anyway.
 
 Outside a PR, it runs on any two commits: `reviewkit revert-check --base <rev> --head <rev>`. Add `--keep` to leave the worktree for inspection.
 
