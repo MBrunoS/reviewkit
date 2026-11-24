@@ -18,6 +18,12 @@ inputs:
   summary:
     description: Show the report on the workflow run's summary page ('true' or 'false')
     default: 'true'
+  sarif:
+    description: Upload advisory findings to code scanning (requires security-events write permission)
+    default: 'false'
+  github-check:
+    description: Publish a neutral advisory check (requires checks write permission)
+    default: 'false'
 outputs:
   status:
     description: Whether this invocation created a review or found an already reviewed head
@@ -28,6 +34,9 @@ outputs:
   head:
     description: Reviewed commit SHA
     value: ${{ steps.review.outputs.head }}
+  sarif:
+    description: Generated SARIF file when requested
+    value: ${{ steps.adapters.outputs.sarif }}
 runs:
   using: composite
   steps:
@@ -67,18 +76,48 @@ runs:
           done
         } >> "$GITHUB_OUTPUT"
     - name: Show the report on the run page
-      if: steps.review.outputs.report != '' && inputs.summary == 'true'
+      if: steps.review.outputs.review != '' && inputs.summary == 'true'
       shell: bash
       env:
-        REVIEWKIT_REPORT: ${{ steps.review.outputs.report }}
+        REVIEWKIT_REVIEW: ${{ steps.review.outputs.review }}
+        REVIEWKIT_ACTION_PATH: ${{ github.action_path }}
       run: |
         # The Usage line is for the reviewer who pays for the run, as in --post.
-        if [[ -f "$REVIEWKIT_REPORT" ]]; then
+        if [[ -f "$REVIEWKIT_REVIEW" ]]; then
           {
             printf '> Advisory AI draft from ReviewKit. It approves nothing and counts as no human review.\n\n'
-            grep -v '^Usage: ' "$REVIEWKIT_REPORT"
+            "$REVIEWKIT_ACTION_PATH/../../../bin/reviewkit" render "$REVIEWKIT_REVIEW" | grep -v '^Usage: '
           } >> "$GITHUB_STEP_SUMMARY"
         fi
+    - name: Prepare advisory adapters
+      id: adapters
+      if: steps.review.outputs.review != '' && (inputs.sarif == 'true' || inputs.github-check == 'true')
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_ENTERPRISE_TOKEN: ${{ inputs.github-token }}
+        REVIEWKIT_REVIEW: ${{ steps.review.outputs.review }}
+        REVIEWKIT_ACTION_PATH: ${{ github.action_path }}
+        REVIEWKIT_SARIF: ${{ inputs.sarif }}
+        REVIEWKIT_CHECK: ${{ inputs.github-check }}
+      run: |
+        cli="$REVIEWKIT_ACTION_PATH/../../../bin/reviewkit"
+        if [[ "$REVIEWKIT_SARIF" == 'true' ]]; then
+          sarif="$(dirname "$REVIEWKIT_REVIEW")/review.sarif"
+          "$cli" export "$REVIEWKIT_REVIEW" --sarif --out "$sarif"
+          printf 'sarif=%s\n' "$sarif" >> "$GITHUB_OUTPUT"
+        fi
+        if [[ "$REVIEWKIT_CHECK" == 'true' ]]; then
+          "$cli" export "$REVIEWKIT_REVIEW" --github-check --publish
+        fi
+    - name: Upload advisory SARIF
+      if: steps.adapters.outputs.sarif != ''
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.adapters.outputs.sarif }}
+        category: reviewkit
+        ref: refs/pull/${{ inputs.pr }}/head
+        sha: ${{ steps.review.outputs.head }}
     - uses: actions/upload-artifact@v4
       if: steps.review.outputs.report != '' && steps.review.outputs.review != ''
       with:
@@ -86,5 +125,6 @@ runs:
         path: |
           ${{ steps.review.outputs.report }}
           ${{ steps.review.outputs.review }}
+          ${{ steps.adapters.outputs.sarif }}
         include-hidden-files: true
         if-no-files-found: error

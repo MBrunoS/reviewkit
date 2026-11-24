@@ -1,0 +1,79 @@
+{
+  "specVersion": "0.7",
+  "reviewId": "7-1",
+  "phase": "draft",
+  "mode": "interactive",
+  "subject": {
+    "repository": "example/tasks",
+    "kind": "pullRequest",
+    "pullRequest": 7,
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "verdict": {
+    "blocking": false,
+    "counts": {
+      "Blocker": 0,
+      "Should fix": 0,
+      "Test improvement": 0,
+      "Follow-up": 0
+    },
+    "risk": "L",
+    "producedBy": {
+      "tool": "reviewkit",
+      "version": "0.2.0"
+    }
+  },
+  "findings": [],
+  "provenance": {},
+  "verification": {
+    "checked": 0,
+    "refuted": 0,
+    "notRun": "off"
+  },
+  "level": "lite",
+  "coverage": {
+    "complete": true,
+    "unchecked": [],
+    "skipped": []
+  },
+  "title": "Save tasks",
+  "summary": [
+    "Save tasks with retry handling."
+  ],
+  "changes": [
+    {
+      "change": "Retry saving",
+      "locations": [
+        {
+          "path": "src/task.ts",
+          "startLine": 12,
+          "endLine": 12,
+          "revision": "head"
+        }
+      ],
+      "explainedBy": "Intent: recover from timeouts"
+    }
+  ],
+  "readingGuide": [
+    {
+      "path": "src/task.ts",
+      "kind": "source",
+      "line": 12,
+      "at": "head",
+      "changed": 8,
+      "removed": false,
+      "risk": false,
+      "excluded": false,
+      "group": "Skim",
+      "evidence": [
+        "No evidence requiring closer attention"
+      ]
+    }
+  ],
+  "manualChecks": [],
+  "presentation": {
+    "stageNotes": [],
+    "scopeUnknown": false
+  }
+}

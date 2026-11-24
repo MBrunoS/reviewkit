@@ -57,7 +57,7 @@ Write `<ws>/report-prose.json`: one JSON object with these fields.
 - `header` (optional): extra header lines, such as `Intent: clear · Plan: 9 cases (H: 3) · Tests: …` and a `--deep` suggestion. The renderer writes the title, verdict and counts, Removed behaviour, Second explainer, Skipped, Standard, Not checked, budget and verification lines; never repeat them.
 - `notes` (optional): Markdown sections `## Verified` and `## Checked by hand`, only those with content. Remaining manual/device/staging work belongs in `manualChecks`; the renderer adds Check manually and its checklist link.
 - `details` (required when there are findings): an object keyed by findingId. Each entry may have:
-  - `what`, `reason`, `fix`: required for every Blocker and every Should fix within the cap of 5. `reason` is why it blocks or why to ask before approving.
+  - `what`, `reason`, `fix`: required for every Blocker and every Should fix, including disputed and overflow findings: the complete JSON export retains them all. `reason` is why it blocks or why to ask before approving.
   - `title`: the finding's short label (else its rule is shown). `draft`: a Follow-up's issue URL or unfiled `issues/<slug>.md`.
   - `evidenceKind`: `claim`, `proof` or `red-green`. A Blocker defaults to `proof`, everything else to `claim`.
   - `sourceModels`: model IDs, as below. `sourceStages`: distinct values from `plan`, `audit`, `explain`, `nearby`, `execute`, `lenses`, `report`.
@@ -68,6 +68,8 @@ Write `<ws>/report-prose.json`: one JSON object with these fields.
 - `trivial`: only for the trivial fast path, the single `Trivial: …` line, with no other prose and no findings.
 - `explainerDisagreements`: an array of standalone, plain-text questions of at most 500 characters each, required only when `second-explain` completed. The renderer shows them under “Explainer disagreements”, apart from findings.
 - `usage`: leave it out; finish adds it.
+
+The renderer exports complete v0.7 review.json, including title/what/reason/fix for findings and summary, pinned changes, readingGuide and manualChecks. Each manual check can carry `result:{"status":"pending|pass|fail|skip","notes":"…","checkedBy":"…"}`; retain completed checks and their results. report.md is a generated view. Never edit or read it back as source; use review.json for subsequent stages. Finish relays `closeout R` verbatim rather than rewriting the report.
 
 ```json
 {"summary":"- Saving retries once after a timeout.\n\n## How it's built\n\n| Change | Where | Explained by |\n| --- | --- | --- |\n| Save retries once | [src/task.ts:12-14](https://github.com/acme/app/blob/0123456789abcdef0123456789abcdef01234567/src/task.ts#L12-L14) | Intent: retry on timeout |","details":{"9f1c2d3e-0000-4000-8000-000000000000":{"title":"A double timeout reports success","what":"…","reason":"…","fix":"…","sourceStages":["plan","audit"]}}}

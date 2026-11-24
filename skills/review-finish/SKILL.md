@@ -13,13 +13,13 @@ R is the supplied run id, N its PR and <ws> its workspace. The coordinator owns 
 
 Before checking for a hand-off, identify the draft format. A pre-upgrade draft has `report.md` and neither `report-prose.json` nor `review.json`. Keep that draft in Markdown throughout finish. Apply the edits below directly to `report.md` for a pre-upgrade draft and use `"<cli>" report R --final` to validate it. Run `"<cli>" check review R` only for a structured draft.
 
-If `report.md` is a single `Trivial: …` line, keep it as a one-line report through closeout. Record usage if available and leave it out of the Markdown.
+If review.json has presentation.trivial (or a legacy draft is a single Trivial line), keep it as a one-line report through closeout. Record usage if available and leave it out of the Markdown.
 
 When the stage spec has `mode: headless`, use the `confirmedBy` and `humanResults` supplied by the human reviewer and recorded in `report-prose.json` before the stage began. Use their observations in steps 7.1 and 7.2 even when there is no checklist. Keep both fields through closeout.
 
 For an interactive draft with no `**Hand-off:** pending` line and no supplied manual results, go to step 7.3. Otherwise collect results even if the checklist was written without app preparation.
 
-**7.1 Collect the results.** Read `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
+**7.1 Collect the results.** Read the manual checks and results in `review.json` and any newer results in `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
 
 **7.2 Merge the results into the draft.**
 
@@ -36,9 +36,9 @@ For an interactive draft with no `**Hand-off:** pending` line and no supplied ma
 
   When `finding dismiss` prints a suggested entry for `.reviewkit/org/non-findings.md` (the same point dismissed on another PR), show the entry to the reviewer as printed, and say they can add it to that file if it holds. Don't edit the file yourself.
 - For a structured draft, use `"<cli>" finding remove R ID` for a resolved finding and `"<cli>" finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. When the reviewer supplies results and is identified, set `confirmedBy` in the structured prose.
-- Remove the pending line from the prose header or legacy Markdown. If you edited legacy findings, update the Markdown verdict and counts.
+- Remove the pending line from the prose header or legacy Markdown. Only legacy pre-v0.7 runs may update their saved Markdown directly. For v0.7, use review.json to understand the review and edit the authored prose/findings; never read report.md back as source or edit it.
 
-In structured prose, keep only pending/skipped checks in `manualChecks`; describe completed checks under Checked by hand, and preserve their original Result/Notes in checklist.md. The renderer links the durable checklist for remaining checks. The report still stands alone: describe checked behavior in words and omit temporary seeded IDs, app URLs and passwords.
+In structured prose, retain every `manualChecks` entry and set its `result` to `{"status":"pass|fail|skip|pending","notes":"<observations>","checkedBy":"<reviewer when known>"}`. Describe completed checks under Checked by hand. The export carries their results, and only pending/skipped checks appear under Check manually. The renderer links the durable checklist for remaining checks. The report still stands alone: describe checked behavior in words and omit temporary seeded IDs, app URLs and passwords.
 
 Run `"<cli>" report R --final`, then `"<cli>" check review R` for a structured draft.
 
@@ -55,14 +55,14 @@ Run `"<cli>" report R --final`, then `"<cli>" check review R` for a structured d
    ```
 
    It reads the agent's session logs and prints one `Usage: …` line. For a standard report, put it in the `usage` field of `report-prose.json` or at the end of the legacy Markdown. If it fails, leave the line out and don't retry or investigate: it only reads logs, so there's nothing to fix.
-For a requested same-head benchmark, compare the completed findings against the earlier run's `report.md` only after recording the new usage. Verify with `"<cli>" status N` that the earlier run has the same head, and call out earlier blockers that the new review omitted or downgraded. Keep this comparison separate from the review's findings and usage.
+For a requested same-head benchmark, compare the completed findings against the earlier run's `review.json` (use saved Markdown only for a legacy run) only after recording the new usage. Verify with `"<cli>" status N` that the earlier run has the same head, and call out earlier blockers that the new review omitted or downgraded. Keep this comparison separate from the review's findings and usage.
 
 Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check review R`.
 
 3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
 
    ```bash
-   grep -v '^Usage: ' "<ws>/report.md" | gh pr comment N --body-file -
+   "<cli>" render "<ws>/review.json" | grep -v '^Usage: ' | gh pr comment N --body-file -
    ```
 
    Then record the findings the posted report shows as filed: `"<cli>" finding file R ID… --reason "PR comment"`. `"<cli>" finding status R` lists the run's finding IDs.
@@ -76,11 +76,6 @@ Rerun `"<cli>" report R --final` after updating the prose. For a structured draf
    Then run `"<cli>" check review R` again for a structured draft. Run `"<cli>" check report R --final` for all drafts. It recognizes a single `Trivial: …` line and checks standard reports for surviving issue drafts and references to deleted files. The coordinator marks the finish stage done after all validation passes.
 
    The trim keeps `report.md`, `review.json`, `checklist.md`, `plan.md`, `explain.md` and any unfiled drafts: a later incremental review starts from them. It deletes everything else: diffs, nearby, audit, execute, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once the coordinator completes `finish`, later reviews can use its stored report and structured findings even if the run folder is gone.
-5. **Final message.** Paste the whole of `report.md`. If the reviewer requested a benchmark, append the comparison separately in chat.
-- Don't shorten it to the verdict.
-- Don't replace it with a path.
-- Don't add a summary that leaves the explanation out. Long sessions lose this easily, so check it before you finish.
-
-End with one line giving the folder path, for the details. If the repository has no `.reviewkit/` folder, add one more line: `<entry> init` drafts project notes that tailor future reviews to this repository.
+5. **Final message.** Run `"<cli>" closeout R` after the final checks. Relay those lines exactly: verdict, every active ask once, and the full report path/command. Do not retype, summarize or paste the full report. If --post produced a comment link, append that URL. A requested benchmark comparison follows separately. Older pre-v0.7 runs can show their stored report with `report R --show`; do not invent missing JSON content.
 
 Interactive and headless review starts clean up closed PR workspaces and unfinished runs. Finished reviews stay in the database subject to the reviewer's retention settings. Use `"<cli>" runs` to find them and `"<cli>" report R --show` to read one. For manual cleanup, use `"<cli>" cleanup` with the requested target and add `--history` only when the reviewer asks to delete finished reviews. Git write failures stop cleanup. A failure to list open PRs skips closed-PR cleanup and retention.

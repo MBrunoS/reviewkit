@@ -23,7 +23,7 @@ Read, in this order, only what the spec's inputs list:
 6. `project.md` and `org-misses.md` when present.
 7. Last, once your findings are drafted: `comments.md` (the PR's review threads) and `non-findings.md` (what the project says isn't a problem here) when present. Follow `<root>/skills/review-pr/settled.md`: a point already settled isn't recorded again without new evidence.
 
-For an incremental run (`previousRun` is set), the diffs cover only the commits since the earlier review. After your own pass, read `<root>/skills/review-report/references/incremental.md` and follow it: read the earlier report and review.json from `previousWorkspace`, revalidate the `baselineFindings` the new commits touch, and record every open earlier finding they don't touch again, with its evidence, rule and path. A finding you leave out is recorded as resolved, so drop one only when the new code fixes it.
+For an incremental run (`previousRun` is set), the diffs cover only the commits since the earlier review. After your own pass, read `<root>/skills/review-report/references/incremental.md` and follow it: read the earlier review.json from `previousWorkspace`, revalidate the `baselineFindings` the new commits touch, and record every open earlier finding they don't touch again, with its evidence, rule and path. A finding you leave out is recorded as resolved, so drop one only when the new code fixes it.
 
 You may open files at the PR head with `git show <head>:<path>` when a finding needs the surrounding code, within the spec's limit on additional files. Record the excerpts your findings rest on with the spec's `evidence.add`, `"stage": "report"`. When a check needs more than the limit allows, record it as kind `unchecked`, reason `limit`, and move on.
 
