@@ -47,7 +47,7 @@ The same entry point does the rest:
 | `/reviewkit:review cost 123` | Tokens the review used, per stage and model |
 | `/reviewkit:review clean` | Remove review workspaces |
 
-In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`. Manual installation also puts `reviewkit` in your terminal. `reviewkit help` lists its commands: `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more.
+In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`. Manual installation also puts `reviewkit` in your terminal. `reviewkit help` lists its commands: `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more.
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 

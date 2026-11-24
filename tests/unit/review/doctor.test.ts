@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest'
+import { diagnose, render, type Probe } from '../../../scripts/review/doctor'
+
+type Programs = Record<string, { ok: boolean; out: string }>
+
+function probe(overrides: { programs?: Programs; files?: Record<string, string>; node?: string; settings?: ReturnType<Probe['settings']> } = {}): Probe {
+  const programs: Programs = {
+    'git --version': { ok: true, out: 'git version 2.47.0' },
+    'git rev-parse --show-toplevel': { ok: true, out: '/repo' },
+    'git remote get-url origin': { ok: true, out: 'git@github.com:acme/shop.git' },
+    'gh --version': { ok: true, out: 'gh version 2.60.0 (2026-10-01)\nhttps://github.com/cli/cli' },
+    'gh auth status': { ok: true, out: '' },
+    'claude --version': { ok: true, out: '2.1.0' },
+    'codex --version': { ok: false, out: '' },
+    ...overrides.programs,
+  }
+  const files = overrides.files ?? { '/repo/package.json': JSON.stringify({ scripts: { test: 'vitest run' } }) }
+  return {
+    nodeVersion: overrides.node ?? 'v24.1.0',
+    cwd: '/repo',
+    run: (file, args) => programs[[file, ...args].join(' ')] ?? { ok: false, out: '' },
+    exists: (path) => path in files,
+    read: (path) => files[path],
+    settings: () => overrides.settings ?? { path: '/home/me/.config/reviewkit/settings.json', exists: true },
+  }
+}
+
+const byName = (checks: ReturnType<typeof diagnose>) => Object.fromEntries(checks.map((c) => [c.name, c]))
+
+describe('diagnose', () => {
+  it('passes a ready machine and names what it found', () => {
+    const checks = byName(diagnose(probe()))
+    expect(Object.values(checks).filter((c) => c.status === 'fail' || c.status === 'warn')).toEqual([])
+    expect(checks.git.detail).toBe('git 2.47.0, in /repo')
+    expect(checks.origin.detail).toBe('github.com/acme/shop')
+    expect(checks.gh.detail).toBe('gh 2.60.0, logged in')
+    expect(checks.agents.detail).toBe('claude on PATH')
+    expect(checks.tests.detail).toBe('vitest, from the test script')
+    expect(checks.project.status).toBe('note')
+  })
+
+  it('fails an old Node, a missing gh login, and says what to do', () => {
+    const checks = byName(diagnose(probe({ node: 'v22.12.0', programs: { 'gh auth status': { ok: false, out: '' } } })))
+    expect(checks.node.status).toBe('fail')
+    expect(checks.gh).toMatchObject({ status: 'fail', fix: 'run `gh auth login`' })
+  })
+
+  it('warns outside a repository and skips the repository checks', () => {
+    const checks = byName(diagnose(probe({ programs: { 'git rev-parse --show-toplevel': { ok: false, out: '' } } })))
+    expect(checks.git.status).toBe('warn')
+    expect(checks.origin).toBeUndefined()
+    expect(checks.tests).toBeUndefined()
+  })
+
+  it('fails a broken .reviewkit/config.json and points at check config', () => {
+    const checks = byName(diagnose(probe({ files: { '/repo/.reviewkit/config.json': '{"paths":{"test":["("]}}', '/repo/package.json': '{}' } })))
+    expect(checks.project.status).toBe('fail')
+    expect(checks.project.detail).toMatch(/paths\.test\[0\] is not a valid regex/)
+    expect(checks.project.fix).toMatch(/check config/)
+    expect(checks.tests.status).toBe('note')
+  })
+
+  it('warns when the repository is not JavaScript or TypeScript', () => {
+    expect(byName(diagnose(probe({ files: {} }))).tests.status).toBe('warn')
+  })
+
+  it('fails unreadable settings', () => {
+    const settings = { path: '/s.json', exists: true, error: '/s.json is not valid JSON: Unexpected token' }
+    expect(byName(diagnose(probe({ settings }))).settings.status).toBe('fail')
+  })
+})
+
+describe('render', () => {
+  it('lists each check with its fix, then a one-line verdict', () => {
+    const text = render(diagnose(probe({ programs: { 'gh auth status': { ok: false, out: '' } } })))
+    expect(text).toContain('✗ gh')
+    expect(text).toContain('→ run `gh auth login`')
+    expect(text.split('\n').at(-1)).toBe('1 problem to fix before a review')
+    expect(render(diagnose(probe())).split('\n').at(-1)).toMatch(/^Ready\. Run \/review <N>/)
+  })
+})
