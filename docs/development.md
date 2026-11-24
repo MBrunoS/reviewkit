@@ -109,7 +109,7 @@ These docs follow the same rules throughout:
 
 - **JavaScript and TypeScript repositories only.** Nothing outside them has been tried. The path rules already recognise test files in other languages (`paths.ts`), but the revert check can't run their tests.
 - **The revert check runs JS/TS runners only:** vitest, jest, node:test, mocha, bun test, and JUnit commands. Tests in other languages are listed as not revert-checked, and the auditor reasons about them by hand (`revert-check.md`).
-- **Execute** follows each project's `## Running the app` notes. The manual checklist and worktree preparation work without notes; seeded/running hand-off and learned-setup reuse still need real Claude Code/Codex validation ([Running the app](running-the-app.md)).
+- **Execute** follows each project's `## Running the app` notes. The manual checklist and worktree preparation work without notes; deferred field measurements are tracked in [the #79 comment](https://github.com/MBrunoS/reviewkit/issues/79#issuecomment-6981882094).
 - **The installer's prompts** have only been exercised through `--yes` and `--dry-run`, not interactively.
 - **`review init`** has been followed by hand on one repository. It hasn't been run as a skill yet.
 - **Live plugin-host reviews** still need a manual smoke test in Claude Code and Codex; automated checks exercise the committed bundle, both host specs, installer migration, package paths and quiet hook behavior.

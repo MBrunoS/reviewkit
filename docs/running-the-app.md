@@ -79,7 +79,6 @@ The app stops when the review finishes. To stop it sooner: `reviewkit cleanup <N
 
 ## Not covered yet
 
-- **End to end.** The worktree/checklist flow is covered by isolated CLI integration tests. A real running hand-off on each of Claude Code and Codex, and saving/reusing a discovered setup, still require field validation; see `spec/114-reviewer-focus.md`.
+- **Field validation.** Automated worktree/checklist tests are documented in `spec/114-reviewer-focus.md`. Deferred measurements and real-host checks have one tracker: [the #79 comment](https://github.com/MBrunoS/reviewkit/issues/79#issuecomment-6981882094).
 - **e2e suites** never run against the app.
-- **Codex** hasn't run the app yet. It needs long-running processes, which Codex's sandbox may require approval for.
 

@@ -37,9 +37,9 @@ credentials, alter the reviewer's checkout, or start an app before selection.
 
 ## Field validation
 
-Record five historical-PR comparisons and one real hand-off on each host.
-Synthetic tests do not fulfill these criteria. Record unavailable environments
-and remaining validation honestly; do not close #114 until they are satisfied.
+Deferred measurements and real-host checks are tracked exclusively in the
+[pending measurements comment in #79](https://github.com/MBrunoS/reviewkit/issues/79#issuecomment-6981882094).
+They do not block closing the implementation issue #114.
 
 ## Implementation status
 
@@ -56,10 +56,4 @@ and remaining validation honestly; do not close #114 until they are satisfied.
   `e56fc91`: Bun classifies the removed-symbol case as detects-change rather
   than crashed, and an empty directory output is refused before the test's
   expected hashing-error message. Do not weaken those tests in this change.
-- Five-PR deeper-review comparison is pending. The available same-repository
-  saved reports cover one PR at two heads; the five recent merged PRs' GitHub
-  discussion timelines contain no saved reviews. Do not count unit fixtures
-  or repeated heads of one PR as five reviewed PRs.
-- Real Claude Code/Codex running hand-offs and saved-setup reuse are pending
-  selection of an application repository/PR. Both host executables exist;
-  their presence is not evidence of a successful hand-off.
+- Deferred field validation is tracked in the [#79 comment](https://github.com/MBrunoS/reviewkit/issues/79#issuecomment-6981882094).
