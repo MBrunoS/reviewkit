@@ -15,6 +15,9 @@ inputs:
     default: ${{ github.token }}
   artifact-name:
     description: Name of the uploaded review artifact
+  summary:
+    description: Show the report on the workflow run's summary page ('true' or 'false')
+    default: 'true'
 outputs:
   status:
     description: Whether this invocation created a review or found an already reviewed head
@@ -63,6 +66,19 @@ runs:
             printf '%s=%s\n' "$field" "$value"
           done
         } >> "$GITHUB_OUTPUT"
+    - name: Show the report on the run page
+      if: steps.review.outputs.report != '' && inputs.summary == 'true'
+      shell: bash
+      env:
+        REVIEWKIT_REPORT: ${{ steps.review.outputs.report }}
+      run: |
+        # The Usage line is for the reviewer who pays for the run, as in --post.
+        if [[ -f "$REVIEWKIT_REPORT" ]]; then
+          {
+            printf '> Advisory AI draft from ReviewKit. It approves nothing and counts as no human review.\n\n'
+            grep -v '^Usage: ' "$REVIEWKIT_REPORT"
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
     - uses: actions/upload-artifact@v4
       if: steps.review.outputs.report != '' && steps.review.outputs.review != ''
       with:

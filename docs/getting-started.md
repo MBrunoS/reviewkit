@@ -18,6 +18,8 @@ It's advisory: it never approves, requests changes, merges, comments or files an
 - A repository whose `origin` is on GitHub. Reviews run from inside it.
 - **A JavaScript or TypeScript repository.** ReviewKit supports only these for now. The revert check runs vitest, jest, node:test, mocha and bun test, and any runner that writes JUnit XML once it's configured. Tests it can't run, such as a repository in another language, are listed as not revert-checked, and the audit reasons about them by hand (`revert-check.md`).
 
+From inside a repository, `reviewkit doctor` checks all of this and says what to fix: Node, git and the origin, gh and its login, an agent CLI for headless reviews, your settings, the repository's `.reviewkit/` files, and a test runner for the revert check. It exits 1 when something would stop a review. `--json` prints the checks for scripts.
+
 ## Install the plugin
 
 Claude Code:
@@ -148,7 +150,7 @@ A new head of a PR that a person has finished reviewing gets an incremental revi
 
 #### GitHub Actions
 
-The composite action runs on a trusted checkout with a preinstalled, authenticated agent. It uploads the two review files when available. Deduplication uses the checkout’s shared SQLite state, so separate fresh runners have separate review histories. Use a read-only GitHub token and a dedicated model credential. Start with a maintainer-triggered workflow for trusted PRs. Keep the PR head out of the runner's checkout and use a pinned ReviewKit action revision.
+The composite action runs on a trusted checkout with a preinstalled, authenticated agent. It uploads the two review files when available. It also shows the report on the workflow run's summary page, without the `Usage:` line; set the `summary` input to `'false'` to turn that off. Deduplication uses the checkout’s shared SQLite state, so separate fresh runners have separate review histories. Use a read-only GitHub token and a dedicated model credential. Start with a maintainer-triggered workflow for trusted PRs. Keep the PR head out of the runner's checkout and use a pinned ReviewKit action revision.
 
 ```yaml
 name: Advisory PR review

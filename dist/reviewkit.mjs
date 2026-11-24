@@ -12717,8 +12717,8 @@ function summarize(streams, pr, startedBy, run2) {
   };
   const timelines = /* @__PURE__ */ new Map();
   for (const slice of review.slices) {
-    const { stream: s, events, main: main20 } = slice;
-    const first = slice.stage ?? (main20 ? "setup" : null);
+    const { stream: s, events, main: main21 } = slice;
+    const first = slice.stage ?? (main21 ? "setup" : null);
     const timeline = first && events.length ? [[events[0].ts, first]] : [];
     timelines.set(slice, timeline);
     let stage = first;
@@ -18869,7 +18869,7 @@ function listRuns({ positionals }) {
   try {
     const runs = finishedRuns(db, repo);
     if (!runs.length) {
-      console.log("no finished review runs in this repository");
+      console.log("no finished review runs in this repository yet.\nStart one with /review <N> in Claude Code or $review <N> in Codex; `reviewkit doctor` checks the setup first.");
       return;
     }
     console.log("RUN	PR	HEAD	LEVEL	FINISHED	FINDINGS");
@@ -35501,14 +35501,143 @@ var init_revert_check = __esm({
   }
 });
 
+// scripts/review/doctor.ts
+var doctor_exports = {};
+__export(doctor_exports, {
+  diagnose: () => diagnose,
+  main: () => main20,
+  render: () => render2,
+  systemProbe: () => systemProbe
+});
+import { execFileSync as execFileSync15 } from "node:child_process";
+import { existsSync as existsSync22, readFileSync as readFileSync26 } from "node:fs";
+import { join as join26 } from "node:path";
+function diagnose(p) {
+  const checks = [];
+  const add2 = (c) => checks.push(c);
+  const [major, minor] = p.nodeVersion.replace(/^v/, "").split(".").map(Number);
+  add2(major > MIN_NODE[0] || major === MIN_NODE[0] && minor >= MIN_NODE[1] ? { name: "node", status: "ok", detail: `Node ${p.nodeVersion}` } : { name: "node", status: "fail", detail: `Node ${p.nodeVersion} is too old`, fix: "install Node 22.13 or newer; ReviewKit keeps its records in node:sqlite" });
+  const git2 = p.run("git", ["--version"]);
+  if (!git2.ok) {
+    add2({ name: "git", status: "fail", detail: "git is not on PATH", fix: "install git" });
+  } else {
+    const top = p.run("git", ["rev-parse", "--show-toplevel"], p.cwd);
+    add2(top.ok ? { name: "git", status: "ok", detail: `${git2.out.replace(/^git version /, "git ")}, in ${top.out}` } : { name: "git", status: "warn", detail: `${git2.out.replace(/^git version /, "git ")}, but not inside a repository`, fix: "run doctor, and reviews, from inside the repository you want to review" });
+    if (top.ok) {
+      const origin = p.run("git", ["remote", "get-url", "origin"], top.out);
+      add2(origin.ok ? { name: "origin", status: "ok", detail: normaliseRemote(origin.out) } : { name: "origin", status: "warn", detail: "no origin remote", fix: "add the GitHub repository as origin; PR, commit and range reviews link to it. Uncommitted reviews still work" });
+      repoChecks(p, top.out, add2);
+    }
+  }
+  const gh = p.run("gh", ["--version"]);
+  if (!gh.ok) add2({ name: "gh", status: "fail", detail: "the gh CLI is not on PATH", fix: "install it from https://cli.github.com, then run `gh auth login`" });
+  else {
+    const auth = p.run("gh", ["auth", "status"]);
+    const version = gh.out.split("\n")[0].replace(/^gh version (\S+).*$/, "gh $1");
+    add2(auth.ok ? { name: "gh", status: "ok", detail: `${version}, logged in` } : { name: "gh", status: "fail", detail: `${version}, not logged in`, fix: "run `gh auth login`" });
+  }
+  const agents = ["claude", "codex"].filter((a) => p.run(a, ["--version"]).ok);
+  add2(agents.length ? { name: "agents", status: "ok", detail: `${agents.join(" and ")} on PATH` } : { name: "agents", status: "note", detail: "neither claude nor codex is on PATH", fix: "only `review --headless` and `watch` need one; in a session, the plugin is enough" });
+  const s = p.settings();
+  add2(s.error ? { name: "settings", status: "fail", detail: s.error, fix: `fix or remove ${s.path}, then run \`reviewkit settings init\`` } : s.exists ? { name: "settings", status: "ok", detail: s.path } : { name: "settings", status: "note", detail: "not created yet; defaults apply", fix: "run `reviewkit settings init`, or start a review: the first one creates them" });
+  return checks;
+}
+function repoChecks(p, root, add2) {
+  const configFile = join26(root, CONFIG_PATH);
+  const hasNotes = p.exists(join26(root, PROJECT_NOTES_PATH));
+  if (p.exists(configFile)) {
+    let errors;
+    try {
+      errors = validateShape(JSON.parse(p.read(configFile)));
+    } catch (e) {
+      errors = [`not valid JSON: ${e.message}`];
+    }
+    add2(errors.length ? { name: "project", status: "fail", detail: `${CONFIG_PATH}: ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}`, fix: "run `reviewkit check config` for every problem" } : { name: "project", status: "ok", detail: `${CONFIG_PATH}${hasNotes ? ` and ${PROJECT_NOTES_PATH}` : ""}` });
+  } else {
+    add2(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: `/review init` drafts notes and config so reviews know this project" });
+  }
+  const pkgFile = join26(root, "package.json");
+  if (!p.exists(pkgFile)) {
+    add2({ name: "tests", status: "warn", detail: "no package.json: the revert check runs JavaScript and TypeScript tests only", fix: "reviews still plan, explain and audit; a runner that writes JUnit XML can be set in config.json `revert.runners`" });
+    return;
+  }
+  let script;
+  try {
+    script = JSON.parse(p.read(pkgFile))?.scripts?.test;
+  } catch {
+    add2({ name: "tests", status: "warn", detail: "package.json is not valid JSON", fix: "fix it so the revert check can find the test runner" });
+    return;
+  }
+  const found = typeof script === "string" ? runnerInScript(script) : void 0;
+  add2(found ? { name: "tests", status: "ok", detail: `${RUNNER_LABEL[found.runner]}, from the test script` } : { name: "tests", status: "note", detail: typeof script === "string" ? "the test script names no runner ReviewKit knows" : "no test script in package.json", fix: "the revert check falls back to runner configs and dependencies; set config.json `revert.runners` if it picks wrong" });
+}
+function render2(checks, colour = false) {
+  const paint = (status2, text2) => colour ? `\x1B[${COLOUR[status2]}m${text2}\x1B[0m` : text2;
+  const width = Math.max(...checks.map((c) => c.name.length));
+  const lines = checks.flatMap((c) => [
+    `  ${paint(c.status, GLYPH[c.status])} ${c.name.padEnd(width)}  ${c.detail}`,
+    ...c.fix && c.status !== "ok" ? [`    ${" ".repeat(width)}  ${paint("note", `\u2192 ${c.fix}`)}`] : []
+  ]);
+  const fails = checks.filter((c) => c.status === "fail").length;
+  const warns = checks.filter((c) => c.status === "warn").length;
+  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Run /review <N> in Claude Code or $review <N> in Codex`) : paint("ok", "Ready. Run /review <N> in Claude Code or $review <N> in Codex");
+  return [...lines, "", summary].join("\n");
+}
+function systemProbe(env = process.env) {
+  return {
+    nodeVersion: process.version,
+    cwd: process.cwd(),
+    run(file, args, cwd) {
+      try {
+        const out = execFileSync15(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15e3, env: { ...env, GH_PROMPT_DISABLED: "1" } });
+        return { ok: true, out: out.trim() };
+      } catch {
+        return { ok: false, out: "" };
+      }
+    },
+    exists: existsSync22,
+    read: (path) => readFileSync26(path, "utf8"),
+    settings() {
+      const path = settingsPath(env);
+      if (!existsSync22(path)) return { path, exists: false };
+      try {
+        loadSettings(env);
+        return { path, exists: true };
+      } catch (e) {
+        return { path, exists: true, error: e.message };
+      }
+    }
+  };
+}
+function main20({ values: values2 }) {
+  const checks = diagnose(systemProbe());
+  if (values2.json) console.log(JSON.stringify({ ready: !checks.some((c) => c.status === "fail"), checks }, null, 2));
+  else console.log(render2(checks, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR));
+  if (checks.some((c) => c.status === "fail")) process.exitCode = 1;
+}
+var MIN_NODE, GLYPH, COLOUR;
+var init_doctor = __esm({
+  "scripts/review/doctor.ts"() {
+    "use strict";
+    init_check_config();
+    init_config();
+    init_repo();
+    init_runners();
+    init_settings();
+    MIN_NODE = [22, 13];
+    GLYPH = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
+    COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };
+  }
+});
+
 // scripts/review/cli.ts
-import { existsSync as existsSync22 } from "node:fs";
-import { dirname as dirname9, join as join26 } from "node:path";
+import { existsSync as existsSync23 } from "node:fs";
+import { dirname as dirname9, join as join27 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 function toolRoot(from = dirname9(fileURLToPath(import.meta.url))) {
   for (let dir = from; ; dir = dirname9(dir)) {
-    if (existsSync22(join26(dir, "skills"))) return dir;
+    if (existsSync23(join27(dir, "skills"))) return dir;
     if (dirname9(dir) === dir) return from;
   }
 }
@@ -35599,8 +35728,8 @@ async function run(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main20 } = await command.load();
-  await main20(args);
+  const { main: main21 } = await command.load();
+  await main21(args);
 }
 var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, COMMANDS, HELP_FLAGS;
 var init_cli = __esm({
@@ -35763,6 +35892,12 @@ var init_cli = __esm({
         options: { json: flag },
         summary: "your settings: models and which optional stages run; init creates them",
         load: () => Promise.resolve().then(() => (init_settings(), settings_exports))
+      },
+      doctor: {
+        usage: "doctor [--json]",
+        summary: "check that this machine and repository are ready for a review, and say what to fix",
+        options: { json: flag },
+        load: () => Promise.resolve().then(() => (init_doctor(), doctor_exports))
       },
       compare: {
         usage: "compare <before-run> <after-run> [--rates <file>] [--json]",

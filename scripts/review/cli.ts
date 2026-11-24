@@ -195,6 +195,12 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     summary: 'your settings: models and which optional stages run; init creates them',
     load: () => import('./settings'),
   },
+  doctor: {
+    usage: 'doctor [--json]',
+    summary: 'check that this machine and repository are ready for a review, and say what to fix',
+    options: { json: flag },
+    load: () => import('./doctor'),
+  },
   compare: {
     usage: 'compare <before-run> <after-run> [--rates <file>] [--json]',
     summary: 'compare usage, timing, settings and findings of two completed reviews',
