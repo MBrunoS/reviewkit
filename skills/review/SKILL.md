@@ -51,6 +51,12 @@ For `--finish`, an explicit resume, or a successful `--join`, use `reviewkit sta
 
 For a resume, --finish or successful --join, read `references/resume.md` before dispatching. It covers orphan recovery and required human results for a headless finish.
 
+## Prepare manual testing early
+
+For an interactive run, offer checklist only, worktree, seeded or running preparation while analysis proceeds. Use an asynchronous question when available and continue the independent review stages. Do not block the blind stages on this choice, infer selection from silence, or offer app preparation in headless Phase A. Checklist generation always happens in the report, including Lite, regardless of the answer or handoff setting.
+
+If the reviewer selects preparation, write `<ws>/preparation-choice.json` with `{"level":"worktree|seeded|running","kinds":["web","device"]}` using their actual selection. Start `reviewkit prepare R --install` in the runtime's background shell facility, retain its handle and continue analysis without reading test code or execution results into the blind stages. Join the job before the hand-off; its result is app-preparation.json. A failed preparation never cancels the review or removes manual checks. If background commands aren't supported, leave preparation to hand-off. Do not start an app early: hand-off needs the cases and verified isolation instructions first. Lite has no hand-off stage: honor an explicitly selected worktree preparation, show its result with the checklist, and leave seeded/running preparation for an explicit manual-testing request.
+
 ## Start the revert check
 
 When a `work` or `submit` reply has `revertCheck`, start its `command` with the runtime's background shell facility before acting on the rest of the reply, keep the handle, and go on without waiting or reading test evidence. The CLI includes it only when the check should start now. Running the command again is safe: it joins a running check or reuses a saved result. Never start the check otherwise. If the runtime cannot run commands in the background, ignore the field: audit runs the check.

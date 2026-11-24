@@ -92,6 +92,7 @@ import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, mutat
 import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
 import { enabledLenses } from './ultra-lenses'
+import { readingFiles } from './reading-guide'
 import { discoverWorkspaces, ROOT_UNIT, workspaceFiles, workspaceUnit } from './workspaces'
 import { sharedPathRules, sharedPaths } from './shared-paths'
 
@@ -1129,6 +1130,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     const meta = { baseline: baseline ? 'baseline' : undefined, target: key, ...(local ? {} : { pr: Number(pr) }), base, head, headRef, mergeBase, incremental, previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, intentBoundary, trivialTicked: trivialTicked && !trivialConflicts.length && cuts.length === 0,
       exclude: { patterns: excluded, fromFlags: [...new Set(options.exclude ?? [])], files: excludedFiles.map((f) => f.path) },
       mobile: { required: mobile, ticked, missing: noMobileSection ? [] : missing, unknown: mobile !== 'none' && noMobileSection },
+      readingFiles: readingFiles(root, base, head, cfg, notes, excludedFiles.map((f) => f.path)),
       ...(mechanicalSummary ? { mechanical: mechanicalSummary } : {}) }
     writeFileSync(join(outDir, 'report-prose.json'), '{}\n')
     return { meta, files, cuts, reportCuts, fastApproval }

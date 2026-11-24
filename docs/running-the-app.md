@@ -1,12 +1,23 @@
 # Running the App (execute and hand-off)
 
-> **Audience:** reviewers whose project says how to run its app, and anyone writing that down for a project. Two optional stages run the PR head locally. They need a `## Running the app` section in the project's `.reviewkit/project.md`; without one, they're skipped and the report lists the manual checks instead.
+> **Audience:** reviewers preparing manual tests, with or without project startup notes.
 
-Two stages run the PR head as a real app:
-- **Execute** (`review-execute`) probes the high-risk cases no test proves, with real API requests. It probes at most 6 cases and stops the app when done.
-- **Hand-off** (`review-handoff`) leaves the app running with the web client, logins, feature flags and seeded data, and writes `checklist.md`, so a person can check what only a person can.
+Manual testing has its own deliverable. Whenever checks need a person, the report writes `checklist.md` with each check's starting state, exact actions, expected result and a broken-condition check. It is linked from Check manually, works against your own dev setup without notes, and survives finish's trim. Lite writes it too; disabling optional hand-off preparation does not disable the checklist.
 
-ReviewKit ships no code that knows how to start your app. The agent follows your project's notes.
+Preparation is optional and selected by the reviewer:
+
+| Level | What you receive | What it needs |
+| --- | --- | --- |
+| Checklist only | Complete manual/device/staging instructions for your own setup | Review evidence; no app notes |
+| Worktree | Detached pinned checkout, dependencies installed and an exact startup command when the root package provides dev/start | package.json and the package manager; no project notes |
+| Seeded | Worktree plus rerunnable scripts for each check's starting data | Verified schema, throwaway database and test roles |
+| Running | Selected app processes, test logins/flags, seeded data and verified deep links | Verified startup and isolation instructions |
+
+`reviewkit prepare <run> --install` implements worktree preparation. Without `--install` it creates the checkout and prints the install/start plan. It reports the actual installation result and limitations, including missing commands or workspace selection in a monorepo. Dependency lifecycle scripts are disabled; native builds/code generation may need another verified step. It never starts the app. Headless Phase A refuses preparation.
+
+The agent can start this command in the background during analysis after you select preparation. Hand-off joins it and prepares the selected checks. Every shortfall says what couldn't be prepared and why; it never removes the checklist. If setup is discovered and actually verified during a running hand-off, the agent shows a secret-free proposed Running the app section and offers to save it. Your acceptance is required before it edits the project notes.
+
+**Execute** remains a separate optional stage: it probes untested high-risk cases against an isolated running app, then stops its app. Execute still requires Running the app notes.
 
 ## The project's notes
 
@@ -26,19 +37,19 @@ The agent follows it literally, so every step must work from a fresh checkout wi
 
 ## How the app runs
 
-- **Its own worktree.** The PR head is checked out to `<tmp>/reviewkit-app-<N>`, so your checkout is never touched. Execute and the hand-off share it.
+- **Its own worktree.** The PR head is checked out to `<tmp>/reviewkit-app-<run>` for selected preparation (older execute worktrees use `<tmp>/reviewkit-app-<N>`), so your checkout is never touched. Each prepared run owns its checkout; the hand-off verifies its pinned head before reuse.
 - **Free ports and a throwaway database,** created the way the notes say.
 - **Tracked processes.** Each process is started as a background job and its PID is recorded in the run's `app.pids`, in `.review/pr-<N>/runs/<seq>/`. The trim at the end of the review, `reviewkit cleanup <N>` and `reviewkit cleanup --purge` stop them and remove the worktree.
 
 ## The hand-off
 
-After the draft report, `/review-pr` lists the checks only a person can do, and asks what to prepare: web, device, both or none. For what you pick, the agent:
+After the draft report, `/review-pr` shows the checklist and honors your earlier preparation choice or offers checklist only, worktree, seeded or running, with web/device selection. For running checks it:
 
 - starts the app, with the web client only if you picked web;
 - creates logins for every role the checks need;
 - turns on the PR's feature flag for the review user or tenant only;
 - seeds the data each check starts from, through the API;
-- writes `checklist.md`. Each check has a deep link, the login to use, exact steps and the expected result, plus a **"break a condition"** step: a second session, the network offline, a lesser role.
+- adds preparation details to `checklist.md`. Each check has a deep link, the login to use, exact steps and the expected result, plus a **"break a condition"** step: a second session, the network offline, a lesser role.
 
 You record each result as pass, fail or skip, in `checklist.md` or in chat; chat wins where they disagree. Then say "done", or run `/review-pr <N> --finish` later. A pass goes under "Checked by hand"; a fail becomes a finding.
 
@@ -61,12 +72,14 @@ The app stops when the review finishes. To stop it sooner: `reviewkit cleanup <N
 | Path | What it is |
 | --- | --- |
 | `skills/review-execute/`, `skills/review-handoff/` | The two stages |
-| `scripts/review/config.ts` | `projectRunsApp()`: does `project.md` have a "Running the app" section? |
+| `scripts/review/prepare.ts` | Pinned worktree and dependency-install plan/outcome, independent of app notes |
+| `scripts/review/manual-checklist.ts` | Structured checklist validation and rendering |
+| `scripts/review/config.ts` | `projectRunsApp()`: gates execute on the project’s Running the app notes |
 | `scripts/review/cleanup.ts` | `stopApp()`: stops the processes in `app.pids` and removes the app's worktree |
 
 ## Not covered yet
 
-- **End to end.** Both stages follow the project's notes; they haven't been run end to end in this form yet.
+- **End to end.** The worktree/checklist flow is covered by isolated CLI integration tests. A real running hand-off on each of Claude Code and Codex, and saving/reusing a discovered setup, still require field validation; see `spec/114-reviewer-focus.md`.
 - **e2e suites** never run against the app.
 - **Codex** hasn't run the app yet. It needs long-running processes, which Codex's sandbox may require approval for.
 

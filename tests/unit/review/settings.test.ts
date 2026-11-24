@@ -12,6 +12,13 @@ const tmp = () => {
   return d
 }
 
+it('offers hand-off preparation without app notes while keeping execute gated', () => {
+  expect(effectiveStages(DEFAULT_SETTINGS, false).handoff).toEqual({ run: true })
+  expect(effectiveStages(DEFAULT_SETTINGS, false).execute.run).toBe(false)
+  const off = { ...DEFAULT_SETTINGS, stages: { ...DEFAULT_SETTINGS.stages, handoff: false } }
+  expect(effectiveStages(off, false).handoff.run).toBe(false)
+})
+
 describe('configDir', () => {
   it('prefers REVIEWKIT_CONFIG_DIR, then XDG_CONFIG_HOME', () => {
     expect(configDir({ REVIEWKIT_CONFIG_DIR: '/a', XDG_CONFIG_HOME: '/b' })).toBe('/a')

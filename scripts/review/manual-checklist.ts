@@ -1,0 +1,76 @@
+/** The manual-testing deliverable exists independently of app preparation. */
+import { copiedTextProblem } from './check-report'
+
+export interface ManualCheck {
+  id: string
+  title: string
+  risk: 'H' | 'M' | 'L'
+  kind: 'web' | 'device' | 'staging'
+  startingState: string
+  steps: string[]
+  expected: string
+  breakCondition: { steps: string[]; expected: string } | { notApplicable: string }
+}
+
+const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+const text = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()) && value.length <= 2000 &&
+  !/[\r\n]/.test(value) && !copiedTextProblem(value)
+const steps = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(text)
+
+export function manualCheckProblems(value: unknown): string[] {
+  if (!Array.isArray(value)) return ['manualChecks must be an array']
+  const ids = new Set<string>()
+  return value.flatMap((item, index) => {
+    const prefix = `manualChecks[${index}]`
+    if (!record(item)) return [`${prefix} must be an object`]
+    const problems: string[] = []
+    if (typeof item.id !== 'string' || !/^M[1-9]\d*$/.test(item.id) || ids.has(item.id)) problems.push(`${prefix} needs a unique M-number id`)
+    else ids.add(item.id)
+    for (const field of ['title', 'startingState', 'expected']) if (!text(item[field])) problems.push(`${prefix}.${field} must be standalone, non-empty text`)
+    if (!['H', 'M', 'L'].includes(String(item.risk))) problems.push(`${prefix}.risk must be H, M or L`)
+    if (!['web', 'device', 'staging'].includes(String(item.kind))) problems.push(`${prefix}.kind must be web, device or staging`)
+    if (!steps(item.steps)) problems.push(`${prefix}.steps must list exact actions`)
+    const broken = item.breakCondition
+    if (!record(broken) || ('notApplicable' in broken ? !text(broken.notApplicable) : !steps(broken.steps) || !text(broken.expected))) {
+      problems.push(`${prefix}.breakCondition needs steps and expected, or a concrete notApplicable reason`)
+    }
+    return problems
+  })
+}
+
+const plain = (value: string) => value.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]]/g, '\\$&')
+
+export function checklistMarkdown(title: string, checks: ManualCheck[]): string {
+  const problems = manualCheckProblems(checks)
+  if (problems.length) throw new Error(problems.join('\n'))
+  return [
+    `# Manual testing: ${plain(title)}`,
+    'Preparation: use your own dev setup unless the hand-off below records a prepared environment. No app has been started by this checklist.',
+    'Record pass, fail or skip in Result and observations in Notes. Chat results take precedence. Staging checks run only after deployment with the reviewer’s authorization.',
+    ...checks.map((check) => [
+      `## ${check.id}: ${plain(check.title)} [${check.risk}, ${check.kind}]`,
+      `**Starting state:** ${plain(check.startingState)}`,
+      '**Steps:**', ...check.steps.map((step, i) => `${i + 1}. ${plain(step)}`),
+      `**Expected:** ${plain(check.expected)}`,
+      '**Break a condition:**',
+      ...('notApplicable' in check.breakCondition ? [`Not applicable: ${plain(check.breakCondition.notApplicable)}`] : [
+        ...check.breakCondition.steps.map((step, i) => `${i + 1}. ${plain(step)}`),
+        `**Expected invariant:** ${plain(check.breakCondition.expected)}`,
+      ]),
+      '**Result:** pending', '**Notes:**',
+    ].join('\n')),
+  ].join('\n\n') + '\n'
+}
+
+/** Check definitions stay intact when the hand-off adds URLs and a human fills results. */
+export function checklistProblems(markdown: string, checks: ManualCheck[]): string[] {
+  return checks.flatMap((check) => {
+    const sections = [...markdown.matchAll(new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'gm'))]
+    if (sections.length !== 1) return [`checklist.md must contain exactly one ${check.id} check`]
+    const body = sections[0][1]
+    const expected = checklistMarkdown('', [check]).split(`## ${check.id}: `)[1].split('\n').slice(1)
+      .filter((line) => line && !line.startsWith('**Result:**') && !line.startsWith('**Notes:**'))
+    return expected.every((line) => body.includes(line)) && /\*\*Result:\*\*/.test(body) && /\*\*Notes:\*\*/.test(body)
+      ? [] : [`checklist.md ${check.id} is missing its starting state, steps, expected result, broken condition or result fields`]
+  })
+}
