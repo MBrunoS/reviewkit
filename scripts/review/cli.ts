@@ -91,6 +91,12 @@ export const CHECK_COMMANDS: Record<string, Command> = {
 }
 
 export const COMMANDS: Record<string, Command | CommandGroup> = {
+  prepare: {
+    usage: 'prepare <run> [--install]',
+    summary: 'prepare a pinned manual-testing worktree; optionally install dependencies, without starting the app',
+    options: { install: flag },
+    load: () => import('./prepare'),
+  },
   run: {
     usage: 'run <start|cancel|wait|resume> [options]',
     summary: 'start or manage a review run',

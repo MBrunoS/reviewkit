@@ -22,11 +22,18 @@ import { STANDARD_OUTPUT } from './depth'
 import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
 import { reviewRecordOf } from './state'
+import { guideLocation, guideProblems, type ReadingEntry, type ReadingFile } from './reading-guide'
+import { checklistProblems, type ManualCheck } from './manual-checklist'
+
+interface GuideCheck {
+  guide?: { entries: ReadingEntry[]; location: (file: ReadingFile) => string; why?: Record<string, string> }
+  manualChecks?: ManualCheck[]
+}
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine, type FastApproval } from './fast-approval'
 
 // Files the review stages write and the end-of-review trim deletes: the report
 // must never point at them, or at plan case IDs that only plan.md defines.
-const DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|checklist|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
+const DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
 // Verifier artifact names can also be repository files. A run path or a link
 // relative to report.md identifies the temporary copy.
 const VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g
@@ -164,9 +171,18 @@ export function fastApprovalMarkdownProblems(report: string, expected: FastAppro
 export function reportProblems(
   report: string,
   draftExists: (name: string) => boolean = () => true,
-  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks; fastApproval?: FastApproval | null } & Citations = {},
+  opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks; fastApproval?: FastApproval | null } & Citations & GuideCheck = {},
 ): string[] {
   const problems = fastApprovalMarkdownProblems(report, opts.fastApproval)
+  if (opts.manualChecks?.length && !/^## Check manually\s*\n\[Manual testing checklist\]\(checklist\.md\)/m.test(report)) {
+    problems.push('Check manually must link checklist.md for the recorded manual checks')
+  }
+  if (opts.guide) {
+    problems.push(...guideProblems(report, opts.guide.entries, opts.guide.location, opts.guide.why))
+    const verdict = report.indexOf('**:')
+    const guide = report.indexOf('## Reading guide')
+    if (guide >= 0 && (guide < verdict || /\n## /.test(report.slice(verdict, guide)))) problems.push('Reading guide must be the first section after the verdict')
+  }
   // Removed behaviour the explainer found not fully replaced must reach the
   // report as findings, and the header says how many there were, so a reader
   // sees at a glance when gaps went missing.
@@ -318,7 +334,7 @@ function recordedLinks(ws: string): GapLinks | undefined {
 }
 
 /** `gapLinks` defaults to the links recorded in review.json, never to text in the report. */
-export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks; fastApproval?: FastApproval | null } & Citations): string[] {
+export function markdownProblems(ws: string, report: string, opts: { final?: boolean; origin?: string; gapLinks?: GapLinks; fastApproval?: FastApproval | null } & Citations & GuideCheck): string[] {
   if (opts.final && isTrivialReport(report)) return fastApprovalMarkdownProblems(report, opts.fastApproval)
   const explainFile = join(ws, 'explain.md')
   return reportProblems(report, (name) => existsSync(join(ws, 'issues', name)), {
@@ -403,10 +419,17 @@ export function main({ positionals, values }: Args): void {
     if (run.scope?.outsidePaths.length) findings.push({ category: 'Should fix', rule: 'scope:expected-paths', removedBehaviour: undefined })
     fastApproval = fastApprovalForRun(run, prose, findings, uncheckedOf(db, run.key).length > 0)
   }
+  const saved = reviewRecordOf(db, run.key)
+  const guide = saved && 'prose' in saved && saved.readingGuide ? {
+    entries: saved.readingGuide, location: guideLocation(saved.review.subject, saved.localHead !== undefined || saved.review.subject.kind === 'uncommitted'), why: saved.prose.focusReasons,
+  } : undefined
+  const manualChecks = saved && 'prose' in saved ? saved.prose.manualChecks : undefined
+  const manualProblems = manualChecks?.length ? existsSync(join(ws, 'checklist.md'))
+    ? checklistProblems(readFileSync(join(ws, 'checklist.md'), 'utf8'), manualChecks) : ['missing checklist.md for the report’s manual checks'] : []
   db.close()
-  const problems = values.trivial
+  const problems = manualProblems.concat(values.trivial
     ? report.trim() ? fastApprovalMarkdownProblems(report, fastApproval) : ['report.md is empty']
-    : markdownProblems(ws, report, { final: values.final === true, origin, fastApproval, ...citationsOf(run) })
+    : markdownProblems(ws, report, { final: values.final === true, origin, fastApproval, guide, manualChecks, ...citationsOf(run) }))
   if (problems.length) {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
     process.exit(1)

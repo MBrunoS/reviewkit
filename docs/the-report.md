@@ -60,12 +60,12 @@ Blockers and Should fix items follow the verdict, any recommendations, and cavea
 | --- | --- | --- |
 | What this PR does | yes | At most five bullets, in product terms |
 | How it's built | yes | The change map: each logical change, linked to the code at the reviewed commit, and what explains it (an acceptance criterion, a decision) |
-| Focus | yes | Where the real risk is, in one or two sentences |
+| Reading guide | every regular report, immediately after the verdict | Every changed file exactly once under Read closely, Skim or Safe to skip, with its opening location and evidence; the headline counts added + removed lines needing close attention |
 | Blockers, Should fix, Test improvements, Follow-ups | when any | The findings |
 | Mechanical changes | when the diff has a rename | Written by the renderer from `mechanical.md`: each rename with its count of places and files, renames that cross a boundary and why, the hunks that are not part of a rename, and old names still at the head with their locations. Lists are cut at 10 locations. Routing counted each rename as one change ([How it works](how-it-works.md#review-depth-and-budget)) |
 | Verified | when any | What the PR's tests, the revert check or a probe proved |
 | Checked by hand | after a hand-off | Your results, in words |
-| Check manually, On device | when any | What only a person can observe and nobody checked yet |
+| Check manually | when any | Link to the durable checklist of manual, device and staging checks, with steps and expected results |
 | Also noted | when any | Findings over their cap and disputed findings, one line each; then points not raised again because a PR review thread or a non-findings entry already settles them, with the thread's link or the entry's heading ([Already settled](finding-lifecycle.md#already-settled)) |
 
 Code locations in "How it's built" and in findings are GitHub links pinned to the reviewed commit, so they still point at the right line after the PR changes.
@@ -76,10 +76,12 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 
 | Field | Content |
 | --- | --- |
-| `summary` | Markdown bullets for What this PR does, followed by the How it's built table and the Focus section |
+| `summary` | Markdown bullets for What this PR does, followed by the How it's built table; the renderer sorts it by reading-guide priority |
 | `header` | Optional intent, plan, tests and execution summary, plus the pending hand-off line when applicable |
 | `liteChecks` | On an enabled automatic Lite PR run, the stage records claims, risk and removed-behaviour checks and links changed source ranges to changed test lines. The CLI uses this evidence and the pinned diff signals to set `verdict.fastApproval` in `review.json` and render the verdict line. |
-| `notes` | Optional Markdown sections for Verified, Checked by hand, Check manually and On device |
+| `focusReasons` | Optional reasons keyed by Read closely paths; these never assign the groups |
+| `manualChecks` | Structured manual/device/staging checks with unique M-number ID, title, risk, kind, startingState, steps, expected and breakCondition (steps + expected, or a concrete notApplicable reason). The renderer writes checklist.md and links it under Check manually, even without app notes |
+| `notes` | Optional Markdown sections for Verified and Checked by hand |
 | `details` | Object keyed by finding ID. A Blocker or Should fix entry supplies `what`, `reason` and `fix`. Entries can also supply `title`, a follow-up `draft` link, `evidenceKind` (`claim`, `proof` or `red-green`), `sourceModels` for the models that raised the claim, `raisedAs: "Blocker"` on a Should fix demoted for want of proof (a Standard review verifies only these), `overrides` (`{"thread": "<link>"}` or `{"nonFinding": "<heading>"}`) on a finding raised again with new evidence over a settled point, `sourceStages` for the stages whose output raised the finding (`plan`, `audit`, `explain`, `nearby`, `execute` or `report`; a test gap is `plan` and `audit`), and `removedBehaviour`: the 1-based rows of `explain.md`'s "Removed behaviour" table whose gap (Fewer situations or Dropped, not explained) the finding covers |
 | `settled` | Optional list of points not raised again, each `{"what": "…", "thread": "<link>"}` or `{"what": "…", "nonFinding": "<heading>"}`: the renderer lists them under Also noted. A thread must be one `comments.md` lists, and a heading one `non-findings.md` has |
 | `usage` | Optional last line from `reviewkit status <run> --verbose --line` |
@@ -140,3 +142,9 @@ explain  claude  claude-sonnet-5-5     3   115k       10k          5k        100
 - `--line` prints the report's footer line. `--json` prints the measurements and collection status. Usage exits with status 1 when no measurements are available.
 
 The footer compares token use with past reviews at the same level. For two specific runs or an optional API-equivalent estimate, see [Compare review runs](review-comparison.md).
+
+## How attention is assigned
+
+The CLI captures changed paths, line counts, path classes and risk paths at run start. The renderer combines those facts with recorded findings, mechanical rename evidence, unresolved high-risk/unexplained sections and unchecked work. Any finding, risk path, removal or unresolved signal wins over skip evidence. A mechanical rename is skippable only with no residual hunk, boundary, failed old-name search or remaining old name; docs/generated files cite the run's path classification. Other files default to Skim. A passing or revert-detecting test alone does not prove every change in a source file safe.
+
+The saved report record retains the guide after trim. `check report` compares the generated section against it, rejecting missing/duplicate paths, changed groups or missing skip evidence. Older saved reports retain their original layout. The public `review.json` prose/guide expansion belongs to #115.

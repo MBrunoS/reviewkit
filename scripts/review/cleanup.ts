@@ -195,12 +195,28 @@ export function stopPids(file: string, log = console.log): void {
 
 /**
  * The local app that execute or the hand-off started for a target (`pr-<N>` or
- * another key): stop its processes (`app.pids` in the workspace) and remove its temp worktree.
+ * another key): stop its processes (`app.pids` in the workspace) and remove its temp worktrees.
+ * `activeRuns` names other runs still in progress: their folders, prepared worktrees and the
+ * target's shared app worktree stay, since one of them may be using it.
  */
-export function stopApp(root: string, name: string, log = console.log): void {
-  for (const folder of runFolders(root, name)) stopPids(join(folder, 'app.pids'), log)
+export function stopApp(root: string, name: string, log = console.log, activeRuns: string[] = []): void {
+  const protectedSeqs = new Set(activeRuns.flatMap((id) => { const seq = parseRunId(id)?.seq; return seq === undefined ? [] : [String(seq)] }))
+  for (const folder of runFolders(root, name).filter((folder) => !protectedSeqs.has(basename(folder)))) {
+    stopPids(join(folder, 'app.pids'), log)
+    const marker = join(folder, 'app-preparation.json')
+    if (!existsSync(marker)) continue
+    try {
+      const prepared = JSON.parse(readFileSync(marker, 'utf8'))
+      const expected = join(tmpdir(), `${APP_WORKTREE_PREFIX}${prepared.run}`)
+      // The record must name the run whose folder holds it: a copied or forged record never reaches another run's worktree.
+      if (typeof prepared.run !== 'string' || String(parseRunId(prepared.run)?.seq) !== basename(folder) || prepared.path !== expected ||
+          worktreeOwner(expected) !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root)) continue
+      spawnSync('git', ['worktree', 'remove', '--force', expected], { cwd: root, stdio: 'ignore' })
+      // Keep an unregistered directory if git refused: it may contain work we don't own.
+    } catch { /* A malformed preparation record never authorizes deleting a directory. */ }
+  }
   const wt = join(tmpdir(), `${APP_WORKTREE_PREFIX}${prOf(name) ?? name}`)
-  if (!existsSync(wt)) return
+  if (activeRuns.length || !existsSync(wt)) return
   const owner = worktreeOwner(wt)
   if (owner !== undefined && owner !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root)) return
   spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
@@ -250,7 +266,7 @@ export function removePr(root: string, n: number, log = console.log, { history =
 
 /**
  * End of a run: keep the report and unfiled drafts, delete the rest (diffs,
- * plan, explain, nearby, audit, execute, checklist, signals, revert-check
+ * plan, explain, nearby, audit, execute, signals, revert-check
  * output, probes), and stop the PR's local app. Everything deleted was input
  * to the report; a rerun rebuilds it. `keepReview` also keeps plan.md and
  * explain.md: a `--since-last` run reads them, with the report, as its baseline.
@@ -267,7 +283,7 @@ export function trimRun(
   if (!run) throw new Error(`no run ${id} in this repository`)
   const ws = join(run.root, run.workspace)
   const results = ['report.md', ...(opts.keepAudit ? ['audit.md'] : []), ...(opts.keepExecute ? ['execute.md'] : [])]
-  const kept = [...results, 'review.json', ...(opts.keepReview ? ['plan.md', 'explain.md'] : [])]
+  const kept = [...results, 'review.json', 'checklist.md', ...(opts.keepReview ? ['plan.md', 'explain.md'] : [])]
   if (opts.dryRun) {
     log(`would trim run ${id} to ${kept.join(' / ')} + unfiled issue drafts`)
     return
@@ -275,8 +291,9 @@ export function trimRun(
   if (!results.some((file) => existsSync(join(ws, file)))) {
     throw new Error(`refusing to trim run ${id}: no ${results.join(' or ')} at ${ws}`)
   }
-  const othersActive = runsOf(db, repo, run.pr).some((r) => r.id !== id && r.state === 'active')
-  stopApp(run.root, run.target, log)
+  const activeOthers = runsOf(db, repo, run.pr).filter((r) => r.id !== id && r.state === 'active').map((r) => r.id)
+  const othersActive = activeOthers.length > 0
+  stopApp(run.root, run.target, log, activeOthers)
   if (!othersActive && localPrs(run.root).refs.includes(run.pr)) deleteRef(run.root, run.target)
   const unfiled = new Set(unfiledDrafts(draftsIn(ws)))
   for (const entry of existsSync(ws) ? readdirSync(ws) : []) {

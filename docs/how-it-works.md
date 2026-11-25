@@ -107,7 +107,7 @@ At Standard, nearby doesn't run, and execute runs only when the audit's "Unteste
   - hits from the project's own rules.
 
   `callers.md` lists source-only caller candidates for changed symbols. The explainer checks the PR's claims against these.
-- **Execute and hand-off** need a `## Running the app` section in the project's notes (`running-the-app.md`).
+- **Execute** needs a `## Running the app` section in the project’s notes. **Manual testing** always gets a checklist when needed; optional hand-off preparation can start with a worktree without notes, then add seeded data or a running app when setup and isolation are verified ([Running the app](running-the-app.md)).
 
 The review entry point runs the internal stages. Use `/reviewkit:review <N>` in the Claude Code plugin, `/review <N>` with manual Claude Code installation, or `$review <N>` in Codex. The audit requires a completed plan.
 

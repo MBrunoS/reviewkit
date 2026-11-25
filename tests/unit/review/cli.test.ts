@@ -16,7 +16,7 @@ import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecyc
 import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
-import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stageStep, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
+import { cancelRun, ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stageStep, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -556,7 +556,7 @@ describe('saved review analytics', () => {
     const started = run('run', 'start', '7', '--standard')
     expect(started.status, started.stderr).toBe(0)
     expect(started.stdout).toMatch(/Estimated input: ~[\d,]+ tokens \(rough guess: no past review at this level to compare; no per-stage history from Standard full review\(s\) here yet\)/)
-    expect(started.stdout).toContain('API-equivalent estimate unavailable: no per-stage history for setup, plan, explain, audit, report, finish, other.')
+    expect(started.stdout).toContain('API-equivalent estimate unavailable: no per-stage history for setup, plan, explain, audit, report, handoff, finish, other.')
     const { db, repoId } = openState()
     const review = getRun(db, repoId, '7-1')!
     try {
@@ -564,7 +564,7 @@ describe('saved review analytics', () => {
     } finally { db.close() }
     mockUsage(review, 'claude-test')
     const usage = json('status', review.id, '--record', '--verbose')
-    expect(usage.estimate).toMatchObject({ schema: 1, level: 'standard', basis: 'total', skipped: ['nearby', 'execute', 'handoff'],
+    expect(usage.estimate).toMatchObject({ schema: 1, level: 'standard', basis: 'total', skipped: ['nearby', 'execute'],
       cost: { currency: 'USD', source: 'Example rates', amount: null } })
     const table = run('status', review.id, '--verbose')
     expect(table.stdout.startsWith(`run ${review.id}  `), table.stdout).toBe(true)
@@ -5008,4 +5008,150 @@ it('summarizes only a pinned mutation result in the Ultra report header', () => 
   write(id, 'mutation-check.json', JSON.stringify({ ...result, head: base }))
   step('report', id)
   expect(artifact(id, 'report.md')).toContain('Mutation check: results unavailable')
+})
+
+describe('reviewer focus and manual testing (#114)', () => {
+  const manualCheck = {
+    id: 'M1', title: 'Save after losing connection', risk: 'H', kind: 'web',
+    startingState: 'Editor signed in with an unsaved task in the reviewer’s dev setup.',
+    steps: ['Open the task editor.', 'Save a task named Review.'], expected: 'One task appears.',
+    breakCondition: { steps: ['Set Network to Offline.', 'Save and restore Online.'], expected: 'An error appears; no duplicate task is created.' },
+  }
+
+  it.each(['lite', 'standard', 'deep'])('renders and checks a %s reading guide and checklist without startup notes', (level) => {
+    const base = taskCommit(12)
+    const head = taskCommit(13)
+    const r = seed({ base, mergeBase: base, head, level: level as 'lite' | 'standard' | 'deep' })
+    intent(r.id)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13), manualChecks: [manualCheck] }))
+    step('report', r.id)
+    const report = artifact(r.id, 'report.md')
+    expect(report.indexOf('## Reading guide')).toBeLessThan(report.indexOf('## What this PR does'))
+    expect(report).toContain('[Manual testing checklist](checklist.md)')
+    expect(artifact(r.id, 'checklist.md')).toContain('**Break a condition:**')
+    step('check', 'report', r.id)
+    write(r.id, 'report.md', report.replace('[Manual testing checklist](checklist.md)', 'Manual checks omitted'))
+    expect(run('check', 'report', r.id).stderr).toContain('Check manually must link checklist.md')
+    write(r.id, 'report.md', report.replace('### Skim', '### Safe to skip'))
+    const invalid = run('check', 'report', r.id)
+    expect(invalid.status).toBe(1)
+    expect(invalid.stderr).toContain('Reading guide differs from stored evidence')
+    write(r.id, 'report.md', report)
+    write(r.id, 'checklist.md', artifact(r.id, 'checklist.md').replace('**Result:** pending', '**Result:** pass'))
+    step('report', r.id)
+    expect(artifact(r.id, 'checklist.md')).toContain('**Result:** pass')
+    const completed = artifact(r.id, 'checklist.md')
+    write(r.id, 'checklist.md', completed.replace('**Expected:** One task appears.', ''))
+    expect(run('report', r.id).stderr).toContain('checklist.md M1 is missing')
+    expect(artifact(r.id, 'checklist.md')).toContain('**Result:** pass')
+    write(r.id, 'checklist.md', completed)
+    step('cleanup', '--trim', r.id)
+    expect(artifact(r.id, 'checklist.md')).toContain('**Result:** pass')
+    step('check', 'report', r.id)
+  })
+
+  it('prepares and installs a pinned worktree without project notes, reuses it and cleans it up', () => {
+    const base = taskCommit(12)
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { dev: 'node app.js' } }))
+    git('add', 'package.json')
+    const head = commit('Add app manifest')
+    const r = seed({ base, mergeBase: base, head })
+    mkdirSync(join(repo, 'tools'))
+    writeFileSync(join(repo, 'tools', 'npm'), '#!/bin/sh\nmkdir -p node_modules\nprintf "%s\\n" "$@" > install-args.txt\n', { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+    const prepared = run('prepare', r.id, '--install')
+    expect(prepared.status, prepared.stderr).toBe(0)
+    const result = JSON.parse(prepared.stdout)
+    expect(result.installed).toBe(true)
+    expect(result.plan.start).toEqual(['npm', 'run', 'dev'])
+    expect(git('-C', result.path, 'rev-parse', 'HEAD')).toBe(head)
+    expect(readFileSync(join(result.path, 'install-args.txt'), 'utf8')).toContain('--ignore-scripts')
+    expect(result.limitations).toContain('App not started; database, logins, flags and seed data are not prepared.')
+    step('prepare', r.id, '--install')
+    writeFileSync(join(result.path, 'src/task.ts'), 'Changed by a reviewer\n')
+    expect(run('prepare', r.id).stderr).toContain('reviewed files were modified')
+    git('-C', result.path, 'restore', '--', 'src/task.ts')
+    write(r.id, 'report.md', 'A retained report.')
+    step('cleanup', '--trim', r.id)
+    expect(existsSync(result.path)).toBe(false)
+    expect(git('worktree', 'list')).not.toContain(result.path)
+  })
+
+  it('refuses preparation for headless runs before creating a worktree', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, mergeBase: head, head, mode: 'headless' })
+    const result = run('prepare', r.id, '--install')
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('headless Phase A')
+    expect(existsSync(join(tmp, `reviewkit-app-${r.id}`))).toBe(false)
+  })
+
+  it('requires structured checks instead of a flat manual list', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, mergeBase: head, head })
+    intent(r.id)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12), notes: '## Check manually\n- Try saving offline.' }))
+    expect(run('report', r.id).stderr).toContain('write manualChecks')
+  })
+})
+
+describe('manual-testing cleanup and guide checks (#114 review)', () => {
+  const prepared = (id: string) => {
+    const result = run('prepare', id)
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout).path as string
+  }
+  const cancel = (id: string) => {
+    const { db, repoId } = openState()
+    try { cancelRun(db, getRun(db, repoId, id)!.key) } finally { db.close() }
+  }
+
+  it('trims only its own and inactive runs’ prepared worktrees, and ignores a record naming another run', () => {
+    const first = seed({ base: taskCommit(12), head: taskCommit(13) })
+    const firstPath = prepared(first.id)
+    const second = seed({ base: taskCommit(14), head: taskCommit(15) })
+    const secondPath = prepared(second.id)
+    const third = seed({ base: taskCommit(16), head: taskCommit(17) })
+    prepared(third.id)
+    cancel(second.id)
+    // A record in the trimmed run's folder that names the still-active first run never removes its worktree.
+    write(third.id, 'app-preparation.json', JSON.stringify({ run: first.id, head: first.head, path: firstPath, level: 'worktree', installed: false, limitations: [] }))
+    write(third.id, 'report.md', 'A retained report.')
+    step('cleanup', '--trim', third.id)
+    expect(existsSync(firstPath)).toBe(true)
+    expect(existsSync(secondPath)).toBe(false)
+    expect(git('worktree', 'list')).toContain(firstPath)
+  })
+
+  it('refuses to prepare a run that is no longer active', () => {
+    const r = seed({ base: taskCommit(12), head: taskCommit(13) })
+    cancel(r.id)
+    const result = run('prepare', r.id)
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toMatch(/is (abandoned|cancelled)/)
+  })
+
+  it('replaces a preparation lock left by a killed prepare, but not a live one', () => {
+    const r = seed({ base: taskCommit(12), head: taskCommit(13) })
+    const lock = join(repo, r.workspace, 'prepare.lock')
+    mkdirSync(lock)
+    writeFileSync(join(lock, 'pid'), `${process.pid}\n`)
+    expect(run('prepare', r.id).stderr).toContain('already running')
+    writeFileSync(join(lock, 'pid'), '999999999\n')
+    step('prepare', r.id)
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  it('refuses a reading guide placed below another section', () => {
+    const base = taskCommit(12)
+    const head = taskCommit(13)
+    const r = seed({ base, mergeBase: base, head })
+    intent(r.id)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13) }))
+    step('report', r.id)
+    const report = artifact(r.id, 'report.md')
+    const guide = /## Reading guide[\s\S]*?\n---\n/.exec(report)![0]
+    write(r.id, 'report.md', `${report.replace(guide, '').trimEnd()}\n\n${guide}`)
+    expect(run('check', 'report', r.id).stderr).toContain('Reading guide must be the first section after the verdict')
+  })
 })

@@ -214,6 +214,8 @@ export interface RenderableReview {
   localHead?: string
   /** "## Mechanical changes", rendered from meta.json: absent when run start found no rename (#76). */
   mechanical?: string
+  /** Script-assigned reviewer attention, retained after the stage artifacts are trimmed. */
+  readingGuide?: import('./reading-guide').ReadingEntry[]
 }
 
 export type ReviewRecord = RenderableReview | {

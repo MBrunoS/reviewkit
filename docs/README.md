@@ -15,7 +15,7 @@ Every `.md` under `docs/` (other than this index) is listed here exactly once. N
 - `revert-check.md` — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports
 - [The PR template](pr-template.md) — The optional template ReviewKit ships, what each section gives the review, and how to add it to a repository
 - `configuration.md` — Your settings (which stages run), a project's `.reviewkit/` files, `review init` and `reviewkit check config`
-- `running-the-app.md` — Execute and the hand-off: running the PR locally with data and logins, and the project notes they need
+- `running-the-app.md` — Manual checklists without app notes; optional worktree, seeded and running preparation; execute and verified startup instructions
 
 ## Working on ReviewKit
 - `architecture.md` — The pieces (skills, agents, scripts, installer), the review workspace, isolation and cleanup

@@ -29,7 +29,7 @@ All three are optional.
 | `stages.mediumRiskVariants` | Apply broken-condition variants to high-risk cases only. When enabled, Ultra also plans and audits variants for medium-risk cases and considers safe local probes |
 | `stages.strongVerifier` | Use the normal verifier scope and model selection. When enabled, Ultra sends every eligible code finding to `models.<host>.verifyUltra`, subject to model independence and worker availability |
 | `stages.securityLens`, `stages.dataLens`, `stages.migrationsLens` | Skip the named focused pass at Ultra. Each lens is off by default |
-| `stages.execute`, `stages.handoff` | No probes on a running app, and no prepared hand-off. These run only in projects whose notes say how to run the app anyway |
+| `stages.execute`, `stages.handoff` | Disable running-app probes or optional hand-off preparation. Execute requires Running the app notes; hand-off can prepare a worktree without them. The report still writes manual checks when hand-off is off |
 
 Plan, explain, audit and the report always run: the report needs the explanation, and the audit needs the plan.
 

@@ -17,16 +17,16 @@ If `report.md` is a single `Trivial: …` line, keep it as a one-line report thr
 
 When the stage spec has `mode: headless`, use the `confirmedBy` and `humanResults` supplied by the human reviewer and recorded in `report-prose.json` before the stage began. Use their observations in steps 7.1 and 7.2 even when there is no checklist. Keep both fields through closeout.
 
-For an interactive draft with no `**Hand-off:** pending` line, go to step 7.3.
+For an interactive draft with no `**Hand-off:** pending` line and no supplied manual results, go to step 7.3. Otherwise collect results even if the checklist was written without app preparation.
 
 **7.1 Collect the results.** Read `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
 
 **7.2 Merge the results into the draft.**
 
-- **Pass:** goes under a `## Checked by hand` section: "**[H] <the check, in words>:** checked by the reviewer on the local app: <what they saw>". It answers the "Check manually" or "On device" item it came from, so remove that item. If it answered a Should fix ("verify X"), drop that finding, or downgrade it to a Test improvement if a test is still worth adding.
+- **Pass:** goes under a `## Checked by hand` section in `notes`: "**[H] <the check, in words>:** checked by the reviewer on the local app: <what they saw>". It answers the manual check it came from, so remove that check from `manualChecks`. If it answered a Should fix ("verify X"), drop that finding, or downgrade it to a Test improvement if a test is still worth adding.
 - **Fail:** a finding, with the reviewer's steps and what they saw as its **Evidence**. If the failing behaviour is the PR's own (an AC not met, or a regression on a path the diff changed), it meets the Blocker bar: the steps are the failing scenario. Otherwise it's a Should fix, phrased "verify X", or a Follow-up when it's older than the PR (the base-proof rules in `review-nearby` apply before drafting an issue).
-- **Not done or skipped:** stays in "Check manually" / "On device", marked "not checked in this review".
-- **Staging only:** stays in "Check manually", headed "On staging after deploy".
+- **Not done or skipped:** stays in `manualChecks` unchanged; the renderer lists it under Check manually and links the checklist, where its Result stays pending or skip. Never write a `## Check manually` or `## On device` section in `notes`: the renderer refuses it.
+- **Staging only:** stays in `manualChecks` with kind `staging`, its steps written for after deployment.
 - **Dismissed:** when the reviewer rejects a finding, record it with `"<cli>" finding dismiss R ID --kind <kind> --reason "<their reason>"` before removing or keeping it in the report. Always give a `--kind`, from what the reviewer said:
   - `contradicted`: the code shows it's handled. The reason must cite that code as `path:line`, such as `src/queue.ts:12`; the CLI refuses it otherwise. If the reviewer didn't say where, find the line, or ask.
   - `decided`: settled outside the code (a design doc, an issue, a team decision). The reason says where: a link or a short note.
@@ -38,7 +38,7 @@ For an interactive draft with no `**Hand-off:** pending` line, go to step 7.3.
 - For a structured draft, use `"<cli>" finding remove R ID` for a resolved finding and `"<cli>" finding update R ID --json` with its full object on stdin when revising it. Use `finding add` for new findings. When the reviewer supplies results and is identified, set `confirmedBy` in the structured prose.
 - Remove the pending line from the prose header or legacy Markdown. If you edited legacy findings, update the Markdown verdict and counts.
 
-The report still stands alone: never mention `checklist.md`, the seeded ids or the app's URLs, which all go away with the trim. Describe what was checked in words.
+In structured prose, keep only pending/skipped checks in `manualChecks`; describe completed checks under Checked by hand, and preserve their original Result/Notes in checklist.md. The renderer links the durable checklist for remaining checks. The report still stands alone: describe checked behavior in words and omit temporary seeded IDs, app URLs and passwords.
 
 Run `"<cli>" report R --final`, then `"<cli>" check review R` for a structured draft.
 
@@ -75,7 +75,7 @@ Rerun `"<cli>" report R --final` after updating the prose. For a structured draf
 
    Then run `"<cli>" check review R` again for a structured draft. Run `"<cli>" check report R --final` for all drafts. It recognizes a single `Trivial: …` line and checks standard reports for surviving issue drafts and references to deleted files. The coordinator marks the finish stage done after all validation passes.
 
-   The trim keeps `report.md`, `review.json`, `plan.md`, `explain.md` and any unfiled drafts: a later incremental review starts from them. It deletes everything else: diffs, nearby, audit, execute, checklist, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once the coordinator completes `finish`, later reviews can use its stored report and structured findings even if the run folder is gone.
+   The trim keeps `report.md`, `review.json`, `checklist.md`, `plan.md`, `explain.md` and any unfiled drafts: a later incremental review starts from them. It deletes everything else: diffs, nearby, audit, execute, signals, callers, revert-check output, your probe files, and the git ref (unless another run of the PR is active). It also stops this PR's local app and removes its worktree. Those were inputs to the report, and a rerun rebuilds them. Once the coordinator completes `finish`, later reviews can use its stored report and structured findings even if the run folder is gone.
 5. **Final message.** Paste the whole of `report.md`. If the reviewer requested a benchmark, append the comparison separately in chat.
 - Don't shorten it to the verdict.
 - Don't replace it with a path.
