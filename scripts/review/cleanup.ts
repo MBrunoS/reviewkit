@@ -378,7 +378,9 @@ const housekeepingStamp = (root: string) => join(root, '.review', '.housekeeping
 /** Whether `run start` should look for closed PRs: never since the last listing that worked, or longer ago than the interval. */
 export function housekeepingDue(root: string, now = Date.now(), interval = HOUSEKEEPING_INTERVAL_MS): boolean {
   try {
-    return now - statSync(housekeepingStamp(root)).mtimeMs >= interval
+    // mtimeMs carries a fraction of a millisecond that Date.now() drops, so a stamp written this
+    // millisecond would read as up to 1ms in the future; compare in whole milliseconds.
+    return now - Math.floor(statSync(housekeepingStamp(root)).mtimeMs) >= interval
   } catch {
     return true
   }

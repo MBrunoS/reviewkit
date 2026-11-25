@@ -15390,7 +15390,7 @@ function removeClosedPrs(root, except, log = console.log, policy = {}, env = pro
 }
 function housekeepingDue(root, now2 = Date.now(), interval = HOUSEKEEPING_INTERVAL_MS) {
   try {
-    return now2 - statSync4(housekeepingStamp(root)).mtimeMs >= interval;
+    return now2 - Math.floor(statSync4(housekeepingStamp(root)).mtimeMs) >= interval;
   } catch {
     return true;
   }
