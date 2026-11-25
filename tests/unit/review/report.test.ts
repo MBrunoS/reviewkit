@@ -1,5 +1,5 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
-import { deepReasons, deepSuggestion, exclusionNote, inlineNote, isNoneNote, localHeadNote, renderRecord } from '../../../scripts/review/report'
+import { deepReasons, deepSuggestion, exclusionNote, focusReasonsFor, inlineNote, isNoneNote, localHeadNote, renderRecord } from '../../../scripts/review/report'
 import { reportProblems } from '../../../scripts/review/check-report'
 import { SCOPE_UNKNOWN } from '../../../scripts/review/scope'
 import type { RenderableReview } from '../../../scripts/review/state'
@@ -171,4 +171,18 @@ it('cites a commit GitHub does not have yet as local locations', () => {
   expect(rendered).toContain('Locations are at dddddddddddd, which was not on GitHub when this report was first rendered')
   // Once pushed, the same subject links to GitHub.
   expect(renderRecord(record({ review: { ...review, specVersion: '0.6', subject } }))).toContain(`/blob/${'d'.repeat(40)}/src/task.ts#L12`)
+})
+
+describe('focusReasonsFor', () => {
+  const guide = [{ path: 'src/a.ts', group: 'Read closely' as const }, { path: 'src/b.ts', group: 'Skim' as const }]
+
+  it('drops a reason for a file that moved out of Read closely, instead of refusing the render (#121)', () => {
+    expect(focusReasonsFor({ 'src/a.ts': 'Saves the draft.', 'src/b.ts': 'Was a removal.' }, guide)).toEqual({ reasons: { 'src/a.ts': 'Saves the draft.' }, dropped: ['src/b.ts'] })
+  })
+
+  it('still refuses a path that is not a changed file, or a bad reason, naming the path', () => {
+    expect(() => focusReasonsFor({ 'src/c.ts': 'Typo.' }, guide)).toThrow(/not a changed file: "src\/c.ts"/)
+    expect(() => focusReasonsFor({ 'src/a.ts': 'two\nlines' }, guide)).toThrow(/fix the reason for "src\/a.ts"/)
+    expect(() => focusReasonsFor(['src/a.ts'], guide)).toThrow(/focusReasons must map/)
+  })
 })

@@ -175,7 +175,7 @@ describe('removals (#121)', () => {
       expect(files['edits.ts']).toMatchObject({ removed: false, changed: 20 })
       expect(files['edits.ts'].removedLines).toBeUndefined()
       expect(files['rename.ts']).toMatchObject({ removed: false })
-      expect(files['guard.ts']).toMatchObject({ removed: true, removedLines: 4, line: 11 })
+      expect(files['guard.ts']).toMatchObject({ removed: true, removedLines: 4, line: 11, removedRanges: [[12, 15]] })
       const guide = Object.fromEntries(buildReadingGuide(Object.values(files), {}).map((f) => [f.path, f]))
       expect(guide['edits.ts'].group).toBe('Skim')
       expect(guide['guard.ts']).toMatchObject({ group: 'Read closely', evidence: ['Removes 4 lines with no like-for-like replacement: check the old behaviour and its replacement'] })
@@ -208,6 +208,42 @@ describe('removals (#121)', () => {
       expect(group([row(linked('src/save.ts'), 'Verify X', false)]).evidence).toEqual(['Removed behaviour not fully replaced (explain row 1: unknown verdict)'])
       expect(group([row(linked('lib/src/save.ts'), 'Replaced')]).group).toBe('Read closely')
       expect(group([]).evidence[0]).toMatch(/^Removes 6 lines/)
+    })
+
+    it('settles a removal only from the base cell, at the removing lines (review of #121)', () => {
+      const at = (path: string, ranges: [number, number][]) => file(path, { removed: true, removedLines: 12, removedRanges: ranges })
+      const both = buildReadingGuide([at('src/a.ts', [[10, 21]]), at('src/b.ts', [[28, 39]])], {
+        removedBehaviour: [{ text: `| cache write ${linked('src/a.ts')} | ${linked('src/b.ts').replace('#L4', '#L30')} | Yes | Replaced: same |`, verdict: 'Replaced', known: true }]
+          .map((r) => ({ ...r, text: r.text.replace('src/a.ts#L4', 'src/a.ts#L10') })),
+      })
+      expect(both.map((f) => [f.path, f.group])).toEqual([['src/b.ts', 'Read closely'], ['src/a.ts', 'Skim']])
+      expect(both.every((f) => !('removedRanges' in f))).toBe(true)
+
+      const two = at('src/save.ts', [[10, 14], [40, 41]])
+      const line = (n: number | string, verdict = 'Replaced') => ({ text: `| x \`src/save.ts:${n}\` | y | Yes | ${verdict}: z |`, verdict, known: true })
+      expect(buildReadingGuide([two], { removedBehaviour: [line(9)] })[0]).toMatchObject({
+        group: 'Read closely', evidence: ["Removes 12 lines with no like-for-like replacement: check the old behaviour and its replacement; explain's rows account for 1 of 2 removals"],
+      })
+      expect(buildReadingGuide([two], { removedBehaviour: [line(5), line('12-13'), line(42, 'Mechanical')] })[0]).toMatchObject({
+        group: 'Skim', evidence: ["Removed lines accounted for in explain's Removed behaviour (row 2: Replaced, row 3: Mechanical)"],
+      })
+      expect(buildReadingGuide([two], { removedBehaviour: [line(30), line(44)] })[0].group).toBe('Read closely')
+      expect(buildReadingGuide([two], { removedBehaviour: [{ text: '| x `src/save.ts` | y | Yes | Replaced: z |', verdict: 'Replaced', known: true }] })[0].group).toBe('Read closely')
+    })
+
+    it('keeps Read closely for a gap that names the file only as the replacement, with no removal of its own', () => {
+      const [entry] = buildReadingGuide([file('src/b.ts')], { removedBehaviour: [{ text: `| x \`src/a.ts:4\` | ${linked('src/b.ts')} | No | Fewer situations: offline |`, verdict: 'Fewer situations', known: true }] })
+      expect(entry).toMatchObject({ group: 'Read closely', evidence: ['Removed behaviour not fully replaced (explain row 1: Fewer situations)'] })
+    })
+
+    it('reads escaped paths, settles deleted files from the base cell, and lets settled docs reach Safe to skip', () => {
+      const escaped = { text: '| x `src/foo\\_bar.ts:10` | y | Yes | Replaced: z |', verdict: 'Replaced', known: true }
+      expect(buildReadingGuide([file('src/foo_bar.ts', { removed: true, removedRanges: [[10, 12]] })], { removedBehaviour: [escaped] })[0].group).toBe('Skim')
+      const deleted = file('src/gone.ts', { removed: true, at: 'base' })
+      expect(buildReadingGuide([deleted], { removedBehaviour: [{ text: `| x ${linked('src/gone.ts')} | Nothing | Yes | Dropped on purpose: intent |`, verdict: 'Dropped on purpose', known: true }] })[0].group).toBe('Skim')
+      expect(buildReadingGuide([deleted], { removedBehaviour: [{ text: `| x | ${linked('src/gone.ts')} | Yes | Replaced: z |`, verdict: 'Replaced', known: true }] })[0].group).toBe('Read closely')
+      const [docs] = buildReadingGuide([file('docs/a.md', { kind: 'docs', removed: true, removedRanges: [[3, 6]] })], { removedBehaviour: [{ text: '| x `docs/a.md:3` | y | Yes | Dropped on purpose: z |', verdict: 'Dropped on purpose', known: true }] })
+      expect(docs).toMatchObject({ group: 'Safe to skip', evidence: ["Classified as docs by the run's path rules", "Removed lines accounted for in explain's Removed behaviour (row 1: Dropped on purpose)"] })
     })
 
     it('never demotes a file with another reason to read it', () => {
