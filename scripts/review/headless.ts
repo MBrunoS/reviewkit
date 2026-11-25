@@ -147,12 +147,16 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     ]),
     ...['show', 'cat-file', 'grep', 'ls-tree', 'diff'].map((command) => `Bash(git ${command} *)`),
   ]
+  // A rule's trailing * also matches a redirect, a chained command or a substitution after it (#105):
+  // the guard refuses any Bash call that could write a file or run another program. Any failure of
+  // the hook, such as a missing bundle, exits 2, which refuses the call too.
+  const hooks = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${quotedCli} headless-guard || exit 2` }] }] }
   const args = host === 'claude' ? [
     '--print', '--permission-mode', 'dontAsk', '--strict-mcp-config', '--setting-sources', 'user',
     '--plugin-dir', root,
     ...(HEADLESS_CLAUDE_EFFORT[run.level] ? ['--effort', HEADLESS_CLAUDE_EFFORT[run.level]!] : []),
     '--tools', 'Bash,Read,Glob,Grep,Write,Edit,Agent',
-    '--settings', JSON.stringify({ permissions: { allow } }),
+    '--settings', JSON.stringify({ permissions: { allow }, hooks, disableAllHooks: false }),
     '--', prompt,
   ] : [
     // The agent records stages through the CLI, so it needs to write the database, and with it every

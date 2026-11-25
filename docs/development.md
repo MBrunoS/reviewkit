@@ -63,6 +63,7 @@ The skills are prose. A review is still the real test, but `reviewkit check trac
 | `subagents` | Explain's or nearby's stage spec said `subagent`, and no subagent opened the stage's skill or wrote its output; the coordinator did that work itself; or the coordinator read the output (`explain.md`, `nearby.md`, `issues/*.md`) before the subagent's log ended. The spec is read from `stage spec` (JSON or its one-line text), or from the spec inside the reply `work` or `submit` printed with its claim, including Codex's wrapped outputs. A stage the coordinator ran inline and explained with `submit … --inline-reason "<why>"` is still a violation, reported once with that reason |
 | `no-polling` | The coordinator runs `sleep` or `watch`, or makes the same call three times in a row. Codex's wait for its agents is the completion event, not polling |
 | `worker-lifecycle` | A subagent runs `reviewkit stage begin`, `done` or `fail`, `work` or `submit` |
+| `outside-workspace` | Headless runs only: a shell redirect, `tee`, a patch or a file tool writes outside the run's workspace (#105). A relative path counts from the directory the log gives for the call, else the workspace; `~` and `$HOME` count as the home folder; a path built from another variable isn't followed. `/dev/null` and other devices aren't files |
 
 It prints the violations and exits 1 when there are any. `--json` gives them with the call counts and the stages checked for subagents. Run it after a review that changed a skill, and on a review that went wrong.
 
