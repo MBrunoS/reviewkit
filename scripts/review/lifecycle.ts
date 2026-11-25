@@ -22,6 +22,7 @@ import type { Review } from './check-review'
 import { fingerprint, matchFindings, normalizeText } from './fingerprint'
 import { findingsOf, type Finding } from './findings'
 import { SCOPE_RULE } from './scope'
+import { isTestingRun, notTestingSql } from './testing'
 import { Refused, reviewRecordOf, runFilterSql, reportDone, transaction, type Db, type Run, type RunFilter } from './state'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
@@ -150,7 +151,7 @@ function statusRows(db: Db, where: string, ...params: (number | string)[]): Stat
 /** Finished runs of this PR before `run`, newest first, and whether each recorded statuses. */
 function earlierRuns(db: Db, run: Run) {
   return db.prepare(
-    "SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? ORDER BY seq DESC",
+    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${notTestingSql()} ORDER BY seq DESC`,
   ).all(run.repo, run.pr, run.seq) as { key: number; id: string; head: string; tracked: number }[]
 }
 
@@ -223,6 +224,8 @@ function decisionsOf(db: Db, run: Run): StatusRow[] {
  * from the report still counts as raised by this run.
  */
 export function recordLifecycle(db: Db, run: Run): void {
+  // A testing run looks for no findings, so it can't resolve or carry any.
+  if (isTestingRun(run)) return
   transaction(db, () => {
     const final = runFindings(db, run.key)
     const decided = decisionsOf(db, run)
@@ -384,7 +387,7 @@ export function findingStats(db: Db, filter: number | RunFilter) {
   }
   const unknown = new Map<string, { rule: string; models: string[] }>()
   const untracked = db.prepare(
-    `SELECT r.key, r.repo, r.pr FROM runs r WHERE ${where} AND r.findings_tracked_at IS NULL ORDER BY r.seq`,
+    `SELECT r.key, r.repo, r.pr FROM runs r WHERE ${where} AND r.findings_tracked_at IS NULL AND ${notTestingSql('r')} ORDER BY r.seq`,
   ).all(...params) as unknown as { key: number; repo: number; pr: number }[]
   for (const row of untracked) {
     for (const finding of runFindings(db, row.key)) {
@@ -417,7 +420,7 @@ export function findingStats(db: Db, filter: number | RunFilter) {
   return {
     schema: 1 as const,
     runs: {
-      tracked: (db.prepare(`SELECT COUNT(*) AS n FROM runs r WHERE ${where} AND r.findings_tracked_at IS NOT NULL`).get(...params) as { n: number }).n,
+      tracked: (db.prepare(`SELECT COUNT(*) AS n FROM runs r WHERE ${where} AND r.findings_tracked_at IS NOT NULL AND ${notTestingSql('r')}`).get(...params) as { n: number }).n,
       untracked: untracked.length,
     },
     byRule: rows(byRule, 'rule') as ({ rule: string } & Counts)[],

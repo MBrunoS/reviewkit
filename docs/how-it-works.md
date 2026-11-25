@@ -18,6 +18,8 @@ Around that core, other stages:
 
 Everything lands in one short report for the reviewer, who decides.
 
+[QA mode](testing-a-change.md) keeps only the parts a tester needs: the blind plan, the probes against the running app, and the hand-off checklist, with no code review.
+
 ## The two phases
 
 **Phase A** (`/review-pr <N>`) runs the selected stages and writes a draft `report.md`. It then lists what only a person can check. In a project whose notes say how to run the app, it **offers** to prepare those checks (web, device, both or none), and waits for the answer. Nothing heavy starts before you answer.

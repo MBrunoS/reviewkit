@@ -1,4 +1,4 @@
-# ReviewKit review spec v0.1–v0.7
+# ReviewKit review spec v0.1–v0.8
 
 A review describes one GitHub pull request, commit, commit range or uncommitted change at one reviewed commit. The machine-readable contract is [review.schema.json](../spec/review.schema.json). See the [example review](../tests/fixtures/review.json).
 
@@ -126,3 +126,23 @@ SARIF 2.1.0 maps Blocker to error, Should fix to warning, and Test improvement/F
 The check's summary contains the verdict, counts and reading guide. Its conclusion is always **neutral**. Publishing needs an appropriate GitHub App/Actions token with checks:write; a personal token is not sufficient for the Checks API. The inline adapter omits event, creating a **pending** PR review for the reviewer to edit and submit. It verifies an open PR's current head and actual right-side diff ranges first; stale or unplaceable findings are refused rather than silently dropped. Scope findings go in the review body. It never submits, approves or requests changes automatically. Publishing must run from a checkout whose origin matches the JSON repository and host, with gh authentication and the appropriate write permission; unpublished local heads cannot be published.
 
 GitHub contracts: [pending reviews](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request), [neutral checks and permissions](https://docs.github.com/en/rest/checks/runs#create-a-check-run), and [SARIF support](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support). Deferred live measurements have one tracker: [the #79 comment](https://github.com/MBrunoS/reviewkit/issues/79#issuecomment-6981882094).
+
+## Testing reviews (v0.8)
+
+A [QA mode](testing-a-change.md) run tests a change without reviewing its code. Its review is v0.8. v0.8 is v0.7 plus a required `purpose`: `codeReview` or `testing`. ReviewKit writes v0.8 only for testing reviews, and code reviews stay v0.7. The version is bumped, not extended with an optional field, because a v0.7 consumer tolerates fields it doesn't know: it would read a testing review's empty findings as a clean code review. A consumer that doesn't know v0.8 refuses instead.
+
+A testing review (`purpose: "testing"`) carries:
+
+| Field | Contract |
+| --- | --- |
+| `testing.cases` | The plan's cases, highest risk first. Each has a unique `id` (C1, C2, …), `title`, `risk`, `scenario` (Given/When/Then in words) and `probe`: `confirmed`, `defect`, `inconclusive` or `notProbed`. `evidence`, what the probe showed, is required unless `notProbed`. `manualCheck` names the M-check a person uses for the case |
+| `findings` | Always empty: a probe's defect is a case result, and a failed manual check stays a check |
+| `verdict` | Present for every reader, with zero counts. It carries no meaning for a testing review: read `testing` and `manualChecks` instead |
+| `summary` | What the change should do, as plain bullets |
+| `changes`, `readingGuide` | Empty |
+| `level` | `standard` or `deep` |
+| `manualChecks`, `presentation`, `coverage` | As in v0.7. `coverage.skipped` lists explain, audit and nearby |
+
+No view of a testing review prints a verdict: the report, `render`, `closeout` and the check all say it is not a code review. `export --github-check` produces a neutral check named "ReviewKit QA", separate from the code review's check. `--sarif` and `--inline-review` refuse a testing review: an empty SARIF upload reads as clean and can close earlier alerts, and inline comments need code findings. Examples: [draft](../tests/fixtures/reviews-v0.8/testing.json) and [final with results](../tests/fixtures/reviews-v0.8/testing-final.json), each with its Markdown view.
+
+Testing runs stay out of code-review history. Incremental reviews, reviewed-head checks, finding lifecycle, Lite escalation, estimates and stage yield ignore them.

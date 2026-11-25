@@ -9,6 +9,8 @@ disable-model-invocation: true
 
 Use the stage spec's quoted `cli` as <cli>, `toolRoot` as <root>, run id R and workspace <ws>. The coordinator owns lifecycle commands. Follow `output.rules`; without a spec, read `<root>/skills/review-pr/output-rules.md` and resolve paths through the review entry.
 
+When the spec has `purpose: "testing"`, read `references/testing.md` and follow it instead of the rest of this file.
+
 Read `"<cli>" status R --json` and results only for stages that ran. Include skip reasons in the header. At Standard the renderer says what Standard leaves to Deep, and suggests `--deep` itself for a Blocker, removed behaviour not fully replaced, or a line under `## Needs Deep` in plan.md, explain.md or audit.md. Consolidate; don't investigate new risks at Standard. Add one `header` line suggesting `--deep` only for a risk the renderer can't see, such as auth, permissions, tenancy, schema or payments that routing didn't catch. The renderer supplies budget, Not checked and Incomplete from the ledger; do not repeat them or claim unchecked work was verified. Findings already proven survive optional-work limits. If incremental, first read `references/incremental.md`.
 
 If explanation was skipped for trivial and plan.md is a single Trivial line, copy it to report-prose.json's trivial field and submit (see Submit). Otherwise require explain.md; never ship a report without its explanation.

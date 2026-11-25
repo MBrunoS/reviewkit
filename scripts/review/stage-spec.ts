@@ -19,6 +19,7 @@ import { fastApprovalInput } from './fast-approval'
 import { independent, knownModel } from './verification'
 import { enabledLenses } from './ultra-lenses'
 import { revertCommand, revertOff } from './revert-job'
+import { isTestingRun, TESTING_PURPOSE } from './testing'
 
 const SKILLS: Record<Stage, string> = {
   plan: 'review-plan', explain: 'review-explain', 'second-explain': 'review-second-explain', audit: 'review-audit', execute: 'review-execute',
@@ -37,6 +38,14 @@ const INPUTS: Record<Stage, string[]> = {
   // report.md stays an input for drafts made before v0.7, which have no complete review.json.
   finish: ['meta.json', 'review.json', 'report.md', 'report-prose.json', 'checklist.md'],
 }
+
+/** A testing run (testing.ts) has no explanation or audit: execute works from the plan, and the report from the plan and probes. */
+const TESTING_INPUTS: Partial<Record<Stage, string[]>> = {
+  execute: ['meta.json', 'plan.md', 'project.md'],
+  report: ['meta.json', 'intent.md', 'plan.md', 'execute.md'],
+  handoff: ['meta.json', 'intent.md', 'review.json', 'report.md', 'report-prose.json', 'checklist.md', 'plan.md', 'execute.md', 'project.md', 'app-preparation.json', 'preparation-choice.json'],
+}
+const TESTING_INSTRUCTION = 'purpose is "testing": this run tests the change and reviews no code. Explain, audit and nearby did not run, and nothing here records a code finding. Where the skill has a testing branch, take it; otherwise follow the skill as written.'
 
 /**
  * A Lite run's single pass runs as its report stage, with its own skill and the scripted context only.
@@ -98,8 +107,9 @@ export const EXECUTE_NOT_NEEDED = 'Standard: the audit left no untested high-ris
  * on demand: only when the audit leaves an untested high-risk case. Only an
  * explicit `none` skips it: a missing, unfamiliar or bare section runs it.
  */
-export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace'>, stage: Stage): string | null {
-  if (stage !== 'execute' || run.level !== 'standard') return null
+export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace' | 'config'>, stage: Stage): string | null {
+  // A testing run has no audit: execute is what it is for.
+  if (stage !== 'execute' || run.level !== 'standard' || isTestingRun(run)) return null
   return emptyLeadSection(join(run.root, run.workspace, 'audit.md'), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null
 }
 
@@ -196,9 +206,11 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
   const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]])) as Partial<InvestigationLimits>
   const tokens = run.config?.budget ? run.config.budget.tokens : settings.budget.tokens[run.level as BudgetLevel] ?? null
   const blind = BLIND_STAGES.includes(stage)
+  const testing = isTestingRun(run)
   const cliQuoted = JSON.stringify(join(root, 'bin', 'reviewkit'))
   return {
     version: 1, toolRoot: root, run: run.id, ...(isPrTarget(run.target) ? { pr: run.pr } : {}), target: run.target, stage, host, workspace, base: run.base, head: run.head, mode: run.mode,
+    ...(testing ? { purpose: TESTING_PURPOSE } : {}),
     execution: {
       mode: background ? 'subagent' : 'inline',
       model: background ? (pinnedModels ?? settings.models[host])[second ? 'explain' : role] : 'inherit',
@@ -219,7 +231,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     ...(fullCallChains || mediumRiskVariants ? { ultra: { ...(fullCallChains ? { fullCallChains: true } : {}), ...(mediumRiskVariants ? { mediumRiskVariants: true } : {}) } } : {}),
     ...(stage === 'audit' && run.level === 'ultra' ? { mutationCheck: mutationStage(run) } : {}),
     ...(lite && fastApprovalInput(run) ? { liteFastApproval: true } : {}),
-    ...(stage === 'report' && !lite ? {
+    ...(stage === 'report' && !lite && !testing ? {
       verification: {
         ...(strong ? { run: true } : effectiveStages(settings, false).verifyFindings),
         models: strong ? [strong.model] : verificationModels(settings, host),
@@ -239,7 +251,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     } } : {}),
     skillPath: join(root, 'skills', lite ? LITE_SKILL : SKILLS[stage], 'SKILL.md'),
     cli: join(root, 'bin', 'reviewkit'),
-    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join(workspace, file)),
+    inputs: (lite ? LITE_INPUTS : (testing && TESTING_INPUTS[stage]) || INPUTS[stage]).map((file) => join(workspace, file)),
     previousRun: second ? null : run.previous,
     previousWorkspace: second ? null : baseline ?? (previous ? join(previous.root, previous.workspace) : null),
     ...(findingsKnown ? { baselineFindings: earlierFindings } : {}),
@@ -258,17 +270,18 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       'The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.',
       ...(Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key as keyof InvestigationLimits)}`).join('; ')}. These replace any number in the skill. Rank by risk and stop at the limit.${second ? ' Note relevant areas you could not inspect in your explanation.' : ' Record what remains with evidence add as kind "unchecked", reason "limit".'}`] : []),
       ...(fullCallChains ? ['The additional-file limit applies to unrelated investigation. Reads needed to trace removed call chains or check callers of changed signatures follow the full call-chain instructions.'] : []),
-      ...(standard && standardScope(stage) ? [standardScope(stage)!] : []),
+      ...(testing ? [TESTING_INSTRUCTION] : []),
+      ...(standard && standardScope(stage) && !(testing && stage === 'report') ? [standardScope(stage)!] : []),
       ...(standard && stage === 'plan' ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : []),
       ...(standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage]!)] : []),
-      ...(standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === 'report' ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ''}`] : []),
+      ...(standard && OUTPUT_STAGES.includes(stage) && !testing ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === 'report' ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ''}`] : []),
       ...(!second ? [`Evidence ledger: ${ledger ? 'evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more' : 'run evidence.list before reading'}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`] : []),
       ...(blind ? [`${second ? 'Work independently of test evidence even if another stage started reading tests.' : `${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them.`} Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : []),
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
       ...(run.mode === 'headless' && stage !== 'finish' && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : []),
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s) && (!isOptInStage(s) || (s === 'lenses' && lenses.length > 0))).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
       ...(!second ? ['For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.'] : []),
-      ...(stage === 'report' ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : []),
+      ...(stage === 'report' && !testing ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : []),
       ...(findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason. Each dismissed finding has a dismissalKind saying why: contradicted (its reason cites the code that handles it; recheck that code), decided (settled outside the code), not-worth-it (valid but not worth acting on), unknown (recorded before kinds).'] : []),
       ...(second ? ['Work independently. Read only the listed inputs and pinned source. Leave every other stage output and the evidence ledger closed, including explain.md. Write only second-explain.md.'] : []),
       ...(stage === 'explain' && pinnedModels ? ['Tell the coordinator which model actually completed this work so it can be recorded on submit for the independent second explainer.'] : []),

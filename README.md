@@ -63,6 +63,7 @@ Reviews work on any PR description. ReviewKit also ships an optional [PR templat
 | [Getting started](docs/getting-started.md) | Installing, your first review, tailoring a repository, updating |
 | [How it works](docs/how-it-works.md) | The idea, the two phases, each stage, and the rules behind the findings |
 | [Reading the report](docs/the-report.md) | The verdict line, the finding categories, every section |
+| [QA mode](docs/testing-a-change.md) | Testing a change without a code review: planned cases, probes on the running app, a checklist |
 | [The revert check](docs/revert-check.md) | How a test is proven to depend on the change |
 | [Budgets and evidence reuse](docs/budgets.md) | Investigation limits, the soft token budget, and how stages reuse what they found |
 | [The PR template](docs/pr-template.md) | An optional template that asks authors for what the diff can't show: intent, decisions, uncertainty, evidence |

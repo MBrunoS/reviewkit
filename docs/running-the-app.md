@@ -19,6 +19,8 @@ The agent can start this command in the background during analysis after you sel
 
 **Execute** remains a separate optional stage: it probes untested high-risk cases against an isolated running app, then stops its app. Execute still requires Running the app notes.
 
+[QA mode](testing-a-change.md) (`--qa`) runs only the plan, execute and the hand-off, for people who test rather than review code. It requires these notes and refuses without them.
+
 ## The project's notes
 
 Add this section to `.reviewkit/project.md`. `review init` drafts it when the repository shows every step, and lists what's missing under Open questions otherwise.

@@ -41,6 +41,36 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
+// scripts/review/testing.ts
+function testingSkips(settings) {
+  const skip = {};
+  for (const stage of TESTING_SKIPS) skip[stage] = TESTING_SKIP_REASON;
+  return { skip, overridden: ["execute", "handoff"].filter((stage) => !settings[stage].run) };
+}
+function testingOptionProblem(values2) {
+  const flag2 = `--${TESTING_FLAG}`;
+  if (values2.level === "lite" || values2.level === "ultra") return `reviewkit run start: ${flag2} runs at Standard, or Deep with --deep; --${values2.level} doesn't apply`;
+  if (values2.sinceLast) return `reviewkit run start: ${flag2} always tests the whole change; drop --since-last`;
+  if (values2.uncommitted && values2.intent === void 0) return `reviewkit run start: ${flag2} on uncommitted work needs --intent "<one line>": ${TESTING_NAME} tests against a stated intent`;
+  return void 0;
+}
+var TESTING_NAME, TESTING_FLAG, TESTING_PURPOSE, TESTING_SKIPS, TESTING_SKIP_REASON, NOT_A_CODE_REVIEW, isTestingRun, notTestingSql, codeReviewRuns, NEEDS_RUNNING_THE_APP;
+var init_testing = __esm({
+  "scripts/review/testing.ts"() {
+    "use strict";
+    TESTING_NAME = "QA";
+    TESTING_FLAG = "qa";
+    TESTING_PURPOSE = "testing";
+    TESTING_SKIPS = ["explain", "audit", "nearby"];
+    TESTING_SKIP_REASON = `${TESTING_NAME} run: no code review`;
+    NOT_A_CODE_REVIEW = "Not a code review: the code and its tests were not reviewed, and no code findings were looked for.";
+    isTestingRun = (run2) => run2.config?.purpose === TESTING_PURPOSE;
+    notTestingSql = (alias = "") => `COALESCE(json_extract(${alias ? `${alias}.` : ""}config_json, '$.purpose'), '') <> '${TESTING_PURPOSE}'`;
+    codeReviewRuns = (runs) => runs.filter((run2) => !isTestingRun(run2));
+    NEEDS_RUNNING_THE_APP = `reviewkit run start: --${TESTING_FLAG} needs a "## Running the app" section in .reviewkit/project.md: ${TESTING_NAME} tries the change in a running copy of the app, and that section says how to start one. Add it (docs/running-the-app.md shows what goes in it), or review the code instead without --${TESTING_FLAG}.`;
+  }
+});
+
 // package.json
 var package_default;
 var init_package = __esm({
@@ -546,7 +576,7 @@ var init_runs = __esm({
       explain: [],
       "second-explain": ["explain"],
       audit: ["plan"],
-      execute: ["audit"],
+      execute: ["plan", "audit"],
       nearby: ["explain", "audit", "execute"],
       lenses: ["explain", "audit"],
       report: ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses"],
@@ -8037,7 +8067,7 @@ var init_review_schema = __esm({
   "spec/review.schema.json"() {
     review_schema_default = {
       $schema: "http://json-schema.org/draft-07/schema#",
-      title: "ReviewKit review v0.1\u2013v0.7",
+      title: "ReviewKit review v0.1\u2013v0.8",
       type: "object",
       required: [
         "specVersion",
@@ -8073,7 +8103,8 @@ var init_review_schema = __esm({
                   "0.4",
                   "0.5",
                   "0.6",
-                  "0.7"
+                  "0.7",
+                  "0.8"
                 ]
               }
             }
@@ -8091,7 +8122,8 @@ var init_review_schema = __esm({
                 enum: [
                   "0.5",
                   "0.6",
-                  "0.7"
+                  "0.7",
+                  "0.8"
                 ]
               }
             }
@@ -8117,7 +8149,8 @@ var init_review_schema = __esm({
               specVersion: {
                 enum: [
                   "0.6",
-                  "0.7"
+                  "0.7",
+                  "0.8"
                 ]
               }
             }
@@ -8182,7 +8215,10 @@ var init_review_schema = __esm({
           if: {
             properties: {
               specVersion: {
-                const: "0.7"
+                enum: [
+                  "0.7",
+                  "0.8"
+                ]
               }
             }
           },
@@ -8222,6 +8258,80 @@ var init_review_schema = __esm({
               }
             }
           }
+        },
+        {
+          if: {
+            properties: {
+              specVersion: {
+                const: "0.8"
+              }
+            }
+          },
+          then: {
+            required: [
+              "purpose"
+            ]
+          },
+          else: {
+            not: {
+              anyOf: [
+                {
+                  required: [
+                    "purpose"
+                  ]
+                },
+                {
+                  required: [
+                    "testing"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          if: {
+            required: [
+              "purpose"
+            ],
+            properties: {
+              purpose: {
+                const: "testing"
+              }
+            }
+          },
+          then: {
+            required: [
+              "testing"
+            ],
+            properties: {
+              findings: {
+                type: "array",
+                maxItems: 0
+              },
+              level: {
+                enum: [
+                  "standard",
+                  "deep"
+                ]
+              },
+              changes: {
+                type: "array",
+                maxItems: 0
+              },
+              readingGuide: {
+                type: "array",
+                maxItems: 0
+              }
+            }
+          },
+          else: {
+            not: {
+              required: [
+                "testing"
+              ]
+            }
+          }
         }
       ],
       properties: {
@@ -8233,7 +8343,15 @@ var init_review_schema = __esm({
             "0.4",
             "0.5",
             "0.6",
-            "0.7"
+            "0.7",
+            "0.8"
+          ]
+        },
+        purpose: {
+          description: "v0.8. What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
+          enum: [
+            "codeReview",
+            "testing"
           ]
         },
         level: {
@@ -8769,6 +8887,23 @@ var init_review_schema = __esm({
               minLength: 1
             }
           }
+        },
+        testing: {
+          description: "v0.8 testing reviews: the plan's cases and what probing them on the running app showed.",
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "cases"
+          ],
+          properties: {
+            cases: {
+              type: "array",
+              minItems: 1,
+              items: {
+                $ref: "#/$defs/testingCase"
+              }
+            }
+          }
         }
       },
       $defs: {
@@ -9275,6 +9410,70 @@ var init_review_schema = __esm({
               }
             }
           }
+        },
+        testingCase: {
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "id",
+            "title",
+            "risk",
+            "scenario",
+            "probe"
+          ],
+          properties: {
+            id: {
+              type: "string",
+              pattern: "^C[1-9][0-9]*$"
+            },
+            title: {
+              type: "string",
+              minLength: 1
+            },
+            risk: {
+              enum: [
+                "H",
+                "M",
+                "L"
+              ]
+            },
+            scenario: {
+              type: "string",
+              minLength: 1
+            },
+            probe: {
+              enum: [
+                "confirmed",
+                "defect",
+                "inconclusive",
+                "notProbed"
+              ]
+            },
+            evidence: {
+              type: "string",
+              minLength: 1
+            },
+            manualCheck: {
+              type: "string",
+              pattern: "^M[1-9][0-9]*$"
+            }
+          },
+          if: {
+            properties: {
+              probe: {
+                enum: [
+                  "confirmed",
+                  "defect",
+                  "inconclusive"
+                ]
+              }
+            }
+          },
+          then: {
+            required: [
+              "evidence"
+            ]
+          }
         }
       },
       $id: "https://raw.githubusercontent.com/MBrunoS/reviewkit/main/spec/review.schema.json"
@@ -9445,7 +9644,7 @@ function statusRows(db, where, ...params) {
 }
 function earlierRuns(db, run2) {
   return db.prepare(
-    "SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? ORDER BY seq DESC"
+    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${notTestingSql()} ORDER BY seq DESC`
   ).all(run2.repo, run2.pr, run2.seq);
 }
 function ledger(db, run2) {
@@ -9510,6 +9709,7 @@ function decisionsOf(db, run2) {
   return db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id").all(run2.id, run2.pr, run2.repo, run2.key);
 }
 function recordLifecycle(db, run2) {
+  if (isTestingRun(run2)) return;
   transaction(db, () => {
     const final = runFindings(db, run2.key);
     const decided = decisionsOf(db, run2);
@@ -9628,7 +9828,7 @@ function findingStats(db, filter) {
   }
   const unknown = /* @__PURE__ */ new Map();
   const untracked = db.prepare(
-    `SELECT r.key, r.repo, r.pr FROM runs r WHERE ${where} AND r.findings_tracked_at IS NULL ORDER BY r.seq`
+    `SELECT r.key, r.repo, r.pr FROM runs r WHERE ${where} AND r.findings_tracked_at IS NULL AND ${notTestingSql("r")} ORDER BY r.seq`
   ).all(...params);
   for (const row of untracked) {
     for (const finding of runFindings(db, row.key)) {
@@ -9662,7 +9862,7 @@ function findingStats(db, filter) {
   return {
     schema: 1,
     runs: {
-      tracked: db.prepare(`SELECT COUNT(*) AS n FROM runs r WHERE ${where} AND r.findings_tracked_at IS NOT NULL`).get(...params).n,
+      tracked: db.prepare(`SELECT COUNT(*) AS n FROM runs r WHERE ${where} AND r.findings_tracked_at IS NOT NULL AND ${notTestingSql("r")}`).get(...params).n,
       untracked: untracked.length
     },
     byRule: rows(byRule, "rule"),
@@ -9738,6 +9938,7 @@ var init_lifecycle = __esm({
     init_fingerprint();
     init_findings();
     init_scope();
+    init_testing();
     init_state();
     LIFECYCLE = ["new", "still there", "resolved"];
     DECISIONS = ["filed", "dismissed"];
@@ -10059,6 +10260,7 @@ function addFinding(db, repo, id, input) {
   return transaction(db, () => {
     const run2 = getRun(db, repo, id);
     if (!run2 || run2.state !== "active") throw new Refused(`run ${id} is ${run2?.state ?? "missing"}; findings require an active run`);
+    if (isTestingRun(run2)) throw new Refused(`run ${id} is a ${TESTING_NAME} run: it records case results and manual checks, never code findings`);
     const current = findingsOf(db, run2.key);
     const retry = current.find(
       (f) => sameCode(f, input) && sameRange2(f, input) && f.category === input.category && f.risk === input.risk && f.evidence === input.evidence
@@ -10182,6 +10384,7 @@ var CATEGORIES, RISKS, FINDING_STAGES, FINDING_FIELDS, sameCode, sameRange2, DEC
 var init_findings = __esm({
   "scripts/review/findings.ts"() {
     "use strict";
+    init_testing();
     init_args();
     init_config();
     init_fingerprint();
@@ -10197,6 +10400,269 @@ var init_findings = __esm({
     sameRange2 = (a, b) => a.startLine === b.startLine && a.endLine === b.endLine;
     DECIDE = { file: "filed", dismiss: "dismissed" };
     DECISION_USAGE = "reviewkit finding file <run> <finding-id>\u2026 [--reason <text>] | finding dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>]";
+  }
+});
+
+// scripts/review/manual-checklist.ts
+function manualCheckProblems(value2) {
+  if (!Array.isArray(value2)) return ["manualChecks must be an array"];
+  const ids = /* @__PURE__ */ new Set();
+  return value2.flatMap((item, index) => {
+    const prefix = `manualChecks[${index}]`;
+    if (!record(item)) return [`${prefix} must be an object`];
+    const problems = [];
+    if (typeof item.id !== "string" || !/^M[1-9]\d*$/.test(item.id) || ids.has(item.id)) problems.push(`${prefix} needs a unique M-number id`);
+    else ids.add(item.id);
+    for (const field of ["title", "startingState", "expected"]) if (!text(item[field])) problems.push(`${prefix}.${field} must be standalone, non-empty text`);
+    if (!["H", "M", "L"].includes(String(item.risk))) problems.push(`${prefix}.risk must be H, M or L`);
+    if (!["web", "device", "staging"].includes(String(item.kind))) problems.push(`${prefix}.kind must be web, device or staging`);
+    if (!steps(item.steps)) problems.push(`${prefix}.steps must list exact actions`);
+    const broken = item.breakCondition;
+    if (item.result !== void 0 && (!record(item.result) || !["pending", "pass", "fail", "skip"].includes(String(item.result.status)) || typeof item.result.notes !== "string" || item.result.checkedBy !== void 0 && !text(item.result.checkedBy))) problems.push(`${prefix}.result needs status and notes`);
+    if (!record(broken) || ("notApplicable" in broken ? !text(broken.notApplicable) : !steps(broken.steps) || !text(broken.expected))) {
+      problems.push(`${prefix}.breakCondition needs steps and expected, or a concrete notApplicable reason`);
+    }
+    return problems;
+  });
+}
+function checklistMarkdown(title, checks2) {
+  const problems = manualCheckProblems(checks2);
+  if (problems.length) throw new Error(problems.join("\n"));
+  return [
+    `# Manual testing: ${plain(title)}`,
+    "Preparation: use your own dev setup unless the hand-off below records a prepared environment. No app has been started by this checklist.",
+    "Record pass, fail or skip in Result and observations in Notes. Chat results take precedence. Staging checks run only after deployment with the reviewer\u2019s authorization.",
+    ...checks2.map((check) => [
+      `## ${check.id}: ${plain(check.title)} [${check.risk}, ${check.kind}]`,
+      `**Starting state:** ${plain(check.startingState)}`,
+      "**Steps:**",
+      ...check.steps.map((step, i) => `${i + 1}. ${plain(step)}`),
+      `**Expected:** ${plain(check.expected)}`,
+      "**Break a condition:**",
+      ..."notApplicable" in check.breakCondition ? [`Not applicable: ${plain(check.breakCondition.notApplicable)}`] : [
+        ...check.breakCondition.steps.map((step, i) => `${i + 1}. ${plain(step)}`),
+        `**Expected invariant:** ${plain(check.breakCondition.expected)}`
+      ],
+      `**Result:** ${check.result?.status ?? "pending"}`,
+      `**Notes:** ${plain(check.result?.notes ?? "")}`
+    ].join("\n"))
+  ].join("\n\n") + "\n";
+}
+function checklistResults(checks2, markdown) {
+  return checks2.map((check) => {
+    if (check.result && check.result.status !== "pending") return check;
+    const body = new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(markdown)?.[1] ?? "";
+    const status2 = /^\*\*Result:\*\*\s*(pending|pass|fail|skip)\b/im.exec(body)?.[1]?.toLowerCase();
+    if (!status2) return check;
+    const notes = /^\*\*Notes:\*\*[ \t]*([\s\S]*)/m.exec(body)?.[1]?.trim() ?? "";
+    return { ...check, result: { status: status2, notes } };
+  });
+}
+function updateChecklistResults(markdown, checks2) {
+  for (const check of checks2) {
+    const result = check.result;
+    if (!result) continue;
+    markdown = markdown.replace(
+      new RegExp(`(^## ${check.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m"),
+      (_section, heading, body) => heading + body.replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`).replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes) => notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}
+
+`)
+    );
+  }
+  return markdown;
+}
+function checklistProblems(markdown, checks2) {
+  return checks2.flatMap((check) => {
+    const sections = [...markdown.matchAll(new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "gm"))];
+    if (sections.length !== 1) return [`checklist.md must contain exactly one ${check.id} check`];
+    const body = sections[0][1];
+    const expected = checklistMarkdown("", [{ ...check, result: void 0 }]).split(`## ${check.id}: `)[1].split("\n").slice(1).filter((line) => line && !line.startsWith("**Result:**") && !line.startsWith("**Notes:**"));
+    return expected.every((line) => body.includes(line)) && /\*\*Result:\*\*/.test(body) && /\*\*Notes:\*\*/.test(body) ? [] : [`checklist.md ${check.id} is missing its starting state, steps, expected result, broken condition or result fields`];
+  });
+}
+function carryChecklist(previous, fresh) {
+  const old = new Map(sectionsOf(previous).flatMap((section) => {
+    const id = checkIdOf(section);
+    return id ? [[id, section]] : [];
+  }));
+  const results = (section) => /^\*\*Result:\*\*[\s\S]*$/m.exec(section)?.[0];
+  let carried = fresh;
+  for (const section of sectionsOf(fresh)) {
+    const id = checkIdOf(section);
+    const kept = id && old.get(id) && results(old.get(id));
+    if (kept) carried = carried.replace(section, section.replace(/^\*\*Result:\*\*[\s\S]*$/m, () => kept));
+  }
+  const extras = sectionsOf(previous).filter((section) => !checkIdOf(section));
+  return extras.length ? `${carried.trimEnd()}
+
+${extras.map((section) => section.trimEnd()).join("\n\n")}
+` : carried;
+}
+var record, text, steps, pendingChecks, plain, sectionsOf, checkIdOf;
+var init_manual_checklist = __esm({
+  "scripts/review/manual-checklist.ts"() {
+    "use strict";
+    init_check_report();
+    record = (value2) => Boolean(value2) && typeof value2 === "object" && !Array.isArray(value2);
+    text = (value2) => typeof value2 === "string" && Boolean(value2.trim()) && value2.length <= 2e3 && !/[\r\n]/.test(value2) && !copiedTextProblem(value2);
+    steps = (value2) => Array.isArray(value2) && value2.length > 0 && value2.every(text);
+    pendingChecks = (checks2 = []) => checks2.filter((check) => !check.result || ["pending", "skip"].includes(check.result.status));
+    plain = (value2) => value2.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    sectionsOf = (markdown) => [...markdown.matchAll(/^## [^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm)].map(([text3]) => text3);
+    checkIdOf = (section) => /^## (M[1-9]\d*): /.exec(section)?.[1];
+  }
+});
+
+// scripts/review/testing-report.ts
+function outcomeOf(item, checks2) {
+  if (item.probe === "defect") return "failed";
+  if (item.probe === "confirmed") return "worked";
+  if (item.probe === "inconclusive") return "unclear";
+  const check = item.manualCheck ? checks2.find((c) => c.id === item.manualCheck) : void 0;
+  if (!check) return "untested";
+  return check.result?.status === "fail" ? "failed" : check.result?.status === "pass" ? "worked" : "person";
+}
+function testingOutcome(review) {
+  const all = cases(review);
+  const count = (outcome) => all.filter((item) => outcomeOf(item, checks(review)) === outcome).length;
+  return `${all.length} ${all.length === 1 ? "case" : "cases"} \xB7 ${count("failed")} failed \xB7 ${count("worked")} worked \xB7 ${count("unclear")} couldn't tell \xB7 ${count("person")} left for a person \xB7 ${count("untested")} not tested`;
+}
+function checksLine(review) {
+  const all = checks(review);
+  if (!all.length) return void 0;
+  const status2 = (s) => all.filter((check) => check.result?.status === s).length;
+  return `Manual checks: ${all.length} (${status2("fail")} failed, ${status2("pass")} passed, ${pendingChecks(all).length} pending or skipped)`;
+}
+function testingHeading(review) {
+  return `# ${TESTING_NAME}: ${subjectLabel(review.subject)}, ${plain2(review.title ?? "")}`;
+}
+function renderTestingReview(review) {
+  const all = byRisk(cases(review));
+  const manual = checks(review);
+  const presentation = review.presentation;
+  const failed = all.filter((item) => outcomeOf(item, manual) === "failed");
+  const failedChecks = byRisk(manual.filter((check) => check.result?.status === "fail" && !all.some((item) => item.manualCheck === check.id)));
+  const how = (item) => item.probe !== "notProbed" ? "Probe on the local app" : item.manualCheck ? `By hand (${item.manualCheck})` : "Not tested";
+  const result = (item) => {
+    const check = item.manualCheck ? manual.find((c) => c.id === item.manualCheck) : void 0;
+    const detail = item.evidence ?? (check?.result?.notes || "");
+    return `${OUTCOME_WORDS[outcomeOf(item, manual)]}${detail.trim() ? `: ${plain2(detail)}` : ""}`;
+  };
+  const pending = pendingChecks(manual);
+  const sections = [
+    `${testingHeading(review)}
+**${testingOutcome(review)}**`,
+    checksLine(review),
+    NOT_A_CODE_REVIEW,
+    presentation.header,
+    failed.length || failedChecks.length ? `## Failed
+${[
+      ...failed.map((item) => `- **[${item.risk}] ${plain2(item.title)}**
+  **Scenario:** ${plain2(item.scenario)}
+  **What happened:** ${result(item).replace(/^Failed: /, "")}`),
+      ...failedChecks.map((check) => `- **[${check.risk}] ${check.id}: ${plain2(check.title)}** (checked by hand)
+  **Expected:** ${plain2(check.expected)}
+  **What happened:** ${plain2(check.result?.notes || "failed")}`)
+    ].join("\n")}` : void 0,
+    `## What it should do
+${(review.summary ?? []).map((line) => `- ${line}`).join("\n")}`,
+    `## Cases
+| Risk | Case | How | Result |
+| --- | --- | --- | --- |
+${all.map((item) => `| ${item.risk} | **${plain2(item.title)}**: ${plain2(item.scenario)} | ${how(item)} | ${result(item)} |`).join("\n")}`,
+    manual.length ? `## Check by hand
+[Manual testing checklist](checklist.md): ${manual.length} ${manual.length === 1 ? "check" : "checks"}, ${pending.length} pending or skipped.` : void 0,
+    presentation.stageNotes.filter(Boolean).length ? `## Coverage
+${presentation.stageNotes.filter(Boolean).join("\n\n")}` : void 0,
+    presentation.notes,
+    presentation.usage
+  ];
+  return sections.filter(Boolean).join("\n\n") + "\n";
+}
+function testingCloseout(review, reportPath, command) {
+  const all = byRisk(cases(review));
+  const manual = checks(review);
+  const named = (label, risk, title) => `- ${label} [${risk}]: ${singleLine(title)}`;
+  return [
+    `${TESTING_NAME} of ${subjectLabel(review.subject)}: ${testingOutcome(review)}`,
+    ...all.filter((item) => ["failed", "unclear"].includes(outcomeOf(item, manual))).map((item) => named(OUTCOME_WORDS[outcomeOf(item, manual)], item.risk, item.title)),
+    // A failed check that covers a case is already listed as that case's failure.
+    ...byRisk(manual).filter((check) => check.result?.status === "fail" && !all.some((item) => item.manualCheck === check.id)).map((check) => named("Manual check failed", check.risk, `${check.id} ${check.title}`)),
+    ...byRisk(pendingChecks(manual)).filter((check) => check.risk === "H").map((check) => named("Manual check pending", check.risk, `${check.id} ${check.title}`)),
+    NOT_A_CODE_REVIEW,
+    ...reportPath ? [`Full report: ${reportPath}`] : [],
+    `Full report command: ${command}`
+  ].join("\n") + "\n";
+}
+function testingCheckOf(review) {
+  const all = byRisk(cases(review));
+  const manual = checks(review);
+  const pending = pendingChecks(manual);
+  return {
+    name: `ReviewKit ${TESTING_NAME}`,
+    head_sha: review.subject.head,
+    status: "completed",
+    conclusion: "neutral",
+    external_id: `reviewkit-testing:${review.subject.repository}:${review.reviewId}`,
+    output: {
+      title: testingOutcome(review),
+      summary: [
+        `${NOT_A_CODE_REVIEW} Advisory; no approval or merge gate.`,
+        all.map((item) => `- [${item.risk}] ${plain2(item.title)}: ${OUTCOME_WORDS[outcomeOf(item, manual)]}`).join("\n"),
+        pending.length ? `Manual checks pending or skipped:
+${byRisk(pending).map((check) => `- [${check.risk}] ${check.id}: ${plain2(check.title)}`).join("\n")}` : ""
+      ].filter(Boolean).join("\n\n")
+    }
+  };
+}
+function testingReviewProblems(review) {
+  const problems = [];
+  const all = cases(review);
+  const manual = checks(review);
+  if (review.findings.length) problems.push("a testing review has no findings");
+  if (review.changes?.length || review.readingGuide?.length) problems.push("a testing review has no changes or reading guide");
+  if (review.presentation?.trivial) problems.push("a testing review has no trivial line");
+  if (!review.summary?.length) problems.push("a testing review needs summary bullets saying what the change should do");
+  if (!all.length) problems.push("a testing review needs at least one case");
+  if (new Set(all.map((item) => item.id)).size !== all.length) problems.push("testing case ids must be unique");
+  for (const item of all) {
+    if (item.probe !== "notProbed" && !item.evidence?.trim()) problems.push(`${item.id}: a probed case needs evidence`);
+    if (item.manualCheck && !manual.some((check) => check.id === item.manualCheck)) problems.push(`${item.id}: manualCheck ${item.manualCheck} is not one of the manual checks`);
+  }
+  problems.push(...manualCheckProblems(manual));
+  if (review.presentation?.localHead !== void 0 && review.presentation.localHead !== review.subject.head) problems.push("presentation.localHead must match subject.head");
+  if (review.phase === "final" && /^\*\*Hand-off:\*\* pending/m.test(review.presentation?.header ?? "")) problems.push("a final review cannot have a pending hand-off");
+  if (review.verdict.fastApproval) problems.push("a testing review has no fast approval");
+  if (review.scope) problems.push("a testing review does not measure scope");
+  return problems;
+}
+function testingReportProblems(report, review) {
+  const problems = [];
+  const lines = report.split(/\r?\n/);
+  if (lines[0] !== testingHeading(review)) problems.push(`missing the ${TESTING_NAME} heading`);
+  if (lines[1] !== `**${testingOutcome(review)}**`) problems.push("the outcome line does not agree with the cases");
+  if (!report.includes(NOT_A_CODE_REVIEW)) problems.push("missing the line saying this is not a code review");
+  if (/nothing blocks|no asks|\d+ blockers? ·/i.test(report)) problems.push("a testing report must not carry a code-review verdict");
+  for (const item of cases(review)) if (!report.includes(plain2(item.title))) problems.push(`case ${item.id} is missing from the report`);
+  if (checks(review).length && !report.includes("[Manual testing checklist](checklist.md)")) problems.push("missing the checklist link");
+  if (report !== renderTestingReview(review)) problems.push("report.md differs from the rendered view of review.json");
+  return problems;
+}
+var OUTCOME_WORDS, RISKS2, plain2, singleLine, isTestingReview, cases, checks, byRisk;
+var init_testing_report = __esm({
+  "scripts/review/testing-report.ts"() {
+    "use strict";
+    init_check_review();
+    init_manual_checklist();
+    init_testing();
+    OUTCOME_WORDS = { failed: "Failed", worked: "Worked", unclear: "Couldn't tell", person: "Left for a person", untested: "Not tested" };
+    RISKS2 = ["H", "M", "L"];
+    plain2 = (value2) => value2.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]|]/g, "\\$&");
+    singleLine = (value2) => value2.replace(/[\r\n\t]+/g, " ").trim();
+    isTestingReview = (review) => review.purpose === "testing";
+    cases = (review) => review.testing?.cases ?? [];
+    checks = (review) => review.manualChecks ?? [];
+    byRisk = (items) => [...items].sort((a, b) => RISKS2.indexOf(a.risk) - RISKS2.indexOf(b.risk));
   }
 });
 
@@ -10227,7 +10693,7 @@ import { createHash as createHash4 } from "node:crypto";
 import { existsSync as existsSync6, readFileSync as readFileSync8, statSync as statSync2 } from "node:fs";
 import { isAbsolute as isAbsolute3, join as join6 } from "node:path";
 import { toUSVString as toUSVString2 } from "node:util";
-function text(value2, field, max = MAX_TEXT) {
+function text2(value2, field, max = MAX_TEXT) {
   if (typeof value2 !== "string" || !value2.trim()) throw new Error(`${field} must be non-empty text`);
   if (value2.length > max) throw new Error(`${field} is longer than ${max} characters; record a shorter excerpt`);
   if (value2 !== toUSVString2(value2)) throw new Error(`${field} must contain well-formed Unicode`);
@@ -10237,7 +10703,7 @@ function filePath(value2, field = "path") {
   if (typeof value2 !== "string" || value2.includes("\0") || value2.split("/").some((part) => !part || part === "." || part === "..")) {
     throw new Error(`${field} must be a repository-relative file path`);
   }
-  return text(value2, field);
+  return text2(value2, field);
 }
 function parseEvidence(input) {
   if (!isObject2(input)) throw new Error("expected one evidence object");
@@ -10247,7 +10713,7 @@ function parseEvidence(input) {
     const extra2 = Object.keys(rest).find((key) => !fields.includes(key));
     if (extra2) throw new Error(`unknown ${String(kind)} evidence field: ${extra2}`);
   };
-  const supports = rest.supports === void 0 ? {} : { supports: text(rest.supports, "supports") };
+  const supports = rest.supports === void 0 ? {} : { supports: text2(rest.supports, "supports") };
   switch (kind) {
     case "source": {
       allow(["path", "startLine", "endLine", "at", "supports"]);
@@ -10269,11 +10735,11 @@ function parseEvidence(input) {
       return {
         kind,
         stage,
-        command: text(rest.command, "command"),
+        command: text2(rest.command, "command"),
         exitCode: rest.exitCode,
-        output: text(rest.output, "output", MAX_OUTPUT),
-        environment: text(rest.environment, "environment"),
-        ...rest.cwd === void 0 ? {} : { cwd: text(rest.cwd, "cwd") },
+        output: text2(rest.output, "output", MAX_OUTPUT),
+        environment: text2(rest.environment, "environment"),
+        ...rest.cwd === void 0 ? {} : { cwd: text2(rest.cwd, "cwd") },
         inputs: [...new Set(inputs.map((path) => filePath(path, "inputs")))],
         ...supports
       };
@@ -10281,7 +10747,7 @@ function parseEvidence(input) {
     case "revert-check": {
       allow(["pass", "environment", "supports"]);
       if (!REVERT_PASSES.includes(rest.pass)) throw new Error(`pass must be one of ${REVERT_PASSES.join(", ")}`);
-      return { kind, stage, pass: rest.pass, environment: text(rest.environment, "environment"), ...supports };
+      return { kind, stage, pass: rest.pass, environment: text2(rest.environment, "environment"), ...supports };
     }
     case "unchecked": {
       allow(["what", "reason", "required"]);
@@ -10292,7 +10758,7 @@ function parseEvidence(input) {
       if (rest.reason === "headless" && rest.required === true) {
         throw new Error('headless work is never required: Phase A never runs PR code, and the reviewer runs it at --finish. Record it with "required": false');
       }
-      const what = text(rest.what, "what");
+      const what = text2(rest.what, "what");
       const problem = copiedTextProblem(what);
       if (problem) throw new Error(`what ${problem}; the report copies it as written`);
       return { kind, stage, what, reason: rest.reason, required: rest.required === true };
@@ -10367,9 +10833,9 @@ function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
         test: true,
         record: {
           kind: "command",
-          command: text(pass.command, "command"),
+          command: text2(pass.command, "command"),
           exitCode: pass.exitCode,
-          output: text(pass.output, "output", MAX_OUTPUT),
+          output: text2(pass.output, "output", MAX_OUTPUT),
           environment,
           head: run2.head,
           cwd: null,
@@ -10885,116 +11351,6 @@ var init_reading_guide = __esm({
     init_lite_misses();
     READING_GROUPS = ["Read closely", "Skim", "Safe to skip"];
     clean = (value2) => value2.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
-  }
-});
-
-// scripts/review/manual-checklist.ts
-function manualCheckProblems(value2) {
-  if (!Array.isArray(value2)) return ["manualChecks must be an array"];
-  const ids = /* @__PURE__ */ new Set();
-  return value2.flatMap((item, index) => {
-    const prefix = `manualChecks[${index}]`;
-    if (!record(item)) return [`${prefix} must be an object`];
-    const problems = [];
-    if (typeof item.id !== "string" || !/^M[1-9]\d*$/.test(item.id) || ids.has(item.id)) problems.push(`${prefix} needs a unique M-number id`);
-    else ids.add(item.id);
-    for (const field of ["title", "startingState", "expected"]) if (!text2(item[field])) problems.push(`${prefix}.${field} must be standalone, non-empty text`);
-    if (!["H", "M", "L"].includes(String(item.risk))) problems.push(`${prefix}.risk must be H, M or L`);
-    if (!["web", "device", "staging"].includes(String(item.kind))) problems.push(`${prefix}.kind must be web, device or staging`);
-    if (!steps(item.steps)) problems.push(`${prefix}.steps must list exact actions`);
-    const broken = item.breakCondition;
-    if (item.result !== void 0 && (!record(item.result) || !["pending", "pass", "fail", "skip"].includes(String(item.result.status)) || typeof item.result.notes !== "string" || item.result.checkedBy !== void 0 && !text2(item.result.checkedBy))) problems.push(`${prefix}.result needs status and notes`);
-    if (!record(broken) || ("notApplicable" in broken ? !text2(broken.notApplicable) : !steps(broken.steps) || !text2(broken.expected))) {
-      problems.push(`${prefix}.breakCondition needs steps and expected, or a concrete notApplicable reason`);
-    }
-    return problems;
-  });
-}
-function checklistMarkdown(title, checks) {
-  const problems = manualCheckProblems(checks);
-  if (problems.length) throw new Error(problems.join("\n"));
-  return [
-    `# Manual testing: ${plain(title)}`,
-    "Preparation: use your own dev setup unless the hand-off below records a prepared environment. No app has been started by this checklist.",
-    "Record pass, fail or skip in Result and observations in Notes. Chat results take precedence. Staging checks run only after deployment with the reviewer\u2019s authorization.",
-    ...checks.map((check) => [
-      `## ${check.id}: ${plain(check.title)} [${check.risk}, ${check.kind}]`,
-      `**Starting state:** ${plain(check.startingState)}`,
-      "**Steps:**",
-      ...check.steps.map((step, i) => `${i + 1}. ${plain(step)}`),
-      `**Expected:** ${plain(check.expected)}`,
-      "**Break a condition:**",
-      ..."notApplicable" in check.breakCondition ? [`Not applicable: ${plain(check.breakCondition.notApplicable)}`] : [
-        ...check.breakCondition.steps.map((step, i) => `${i + 1}. ${plain(step)}`),
-        `**Expected invariant:** ${plain(check.breakCondition.expected)}`
-      ],
-      `**Result:** ${check.result?.status ?? "pending"}`,
-      `**Notes:** ${plain(check.result?.notes ?? "")}`
-    ].join("\n"))
-  ].join("\n\n") + "\n";
-}
-function checklistResults(checks, markdown) {
-  return checks.map((check) => {
-    if (check.result && check.result.status !== "pending") return check;
-    const body = new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(markdown)?.[1] ?? "";
-    const status2 = /^\*\*Result:\*\*\s*(pending|pass|fail|skip)\b/im.exec(body)?.[1]?.toLowerCase();
-    if (!status2) return check;
-    const notes = /^\*\*Notes:\*\*[ \t]*([\s\S]*)/m.exec(body)?.[1]?.trim() ?? "";
-    return { ...check, result: { status: status2, notes } };
-  });
-}
-function updateChecklistResults(markdown, checks) {
-  for (const check of checks) {
-    const result = check.result;
-    if (!result) continue;
-    markdown = markdown.replace(
-      new RegExp(`(^## ${check.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m"),
-      (_section, heading, body) => heading + body.replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`).replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes) => notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}
-
-`)
-    );
-  }
-  return markdown;
-}
-function checklistProblems(markdown, checks) {
-  return checks.flatMap((check) => {
-    const sections = [...markdown.matchAll(new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "gm"))];
-    if (sections.length !== 1) return [`checklist.md must contain exactly one ${check.id} check`];
-    const body = sections[0][1];
-    const expected = checklistMarkdown("", [{ ...check, result: void 0 }]).split(`## ${check.id}: `)[1].split("\n").slice(1).filter((line) => line && !line.startsWith("**Result:**") && !line.startsWith("**Notes:**"));
-    return expected.every((line) => body.includes(line)) && /\*\*Result:\*\*/.test(body) && /\*\*Notes:\*\*/.test(body) ? [] : [`checklist.md ${check.id} is missing its starting state, steps, expected result, broken condition or result fields`];
-  });
-}
-function carryChecklist(previous, fresh) {
-  const old = new Map(sectionsOf(previous).flatMap((section) => {
-    const id = checkIdOf(section);
-    return id ? [[id, section]] : [];
-  }));
-  const results = (section) => /^\*\*Result:\*\*[\s\S]*$/m.exec(section)?.[0];
-  let carried = fresh;
-  for (const section of sectionsOf(fresh)) {
-    const id = checkIdOf(section);
-    const kept = id && old.get(id) && results(old.get(id));
-    if (kept) carried = carried.replace(section, section.replace(/^\*\*Result:\*\*[\s\S]*$/m, () => kept));
-  }
-  const extras = sectionsOf(previous).filter((section) => !checkIdOf(section));
-  return extras.length ? `${carried.trimEnd()}
-
-${extras.map((section) => section.trimEnd()).join("\n\n")}
-` : carried;
-}
-var record, text2, steps, pendingChecks, plain, sectionsOf, checkIdOf;
-var init_manual_checklist = __esm({
-  "scripts/review/manual-checklist.ts"() {
-    "use strict";
-    init_check_report();
-    record = (value2) => Boolean(value2) && typeof value2 === "object" && !Array.isArray(value2);
-    text2 = (value2) => typeof value2 === "string" && Boolean(value2.trim()) && value2.length <= 2e3 && !/[\r\n]/.test(value2) && !copiedTextProblem(value2);
-    steps = (value2) => Array.isArray(value2) && value2.length > 0 && value2.every(text2);
-    pendingChecks = (checks = []) => checks.filter((check) => !check.result || ["pending", "skip"].includes(check.result.status));
-    plain = (value2) => value2.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
-    sectionsOf = (markdown) => [...markdown.matchAll(/^## [^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm)].map(([text3]) => text3);
-    checkIdOf = (section) => /^## (M[1-9]\d*): /.exec(section)?.[1];
   }
 });
 
@@ -12134,7 +12490,7 @@ function sourceLocation(subject, point, local) {
     return label.includes("`") ? `${fence} ${label} ${fence}` : `${fence}${label}${fence}`;
   }
   const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
-  return `[${plain2(label)}](${subject.origin ?? "https://github.com"}/${subject.repository}/blob/${subject[revision]}/${encoded}#L${startLine}${startLine === endLine ? "" : `-L${endLine}`})`;
+  return `[${plain3(label)}](${subject.origin ?? "https://github.com"}/${subject.repository}/blob/${subject[revision]}/${encoded}#L${startLine}${startLine === endLine ? "" : `-L${endLine}`})`;
 }
 function summaryMarkdown(content, subject, local) {
   return content.summary.map((bullet) => `- ${bullet}`).join("\n") + `
@@ -12187,13 +12543,13 @@ function completeReview(record3) {
     }
   };
 }
-var unescape, cells, plain2, SCOPE_TEXT;
+var unescape, cells, plain3, SCOPE_TEXT;
 var init_review_content = __esm({
   "scripts/review/review-content.ts"() {
     "use strict";
     unescape = (value2) => value2.replace(/\\([\\`*_\[\]])/g, "$1").replace(/&(amp|lt|gt);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">" })[entity]);
     cells = (row) => row.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim());
-    plain2 = (value2) => value2.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    plain3 = (value2) => value2.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
     SCOPE_TEXT = {
       title: "Changes outside the stated scope",
       what: "The pull request changes files outside the expected path list.",
@@ -12228,10 +12584,10 @@ function fastApprovalChecks(value2) {
 function contains(coverage, path, start, end) {
   return coverage.some((file) => file.path === path && file.lines.some(([first, last]) => start >= first && end <= last));
 }
-function allChangesCovered(input, checks) {
-  if (!checks || !input.sourceLines.length || !input.testLines.length) return false;
+function allChangesCovered(input, checks2) {
+  if (!checks2 || !input.sourceLines.length || !input.testLines.length) return false;
   const cited = [];
-  for (const { path, startLine, endLine, testPath: testPath2, testLine } of checks.testCoverage) {
+  for (const { path, startLine, endLine, testPath: testPath2, testLine } of checks2.testCoverage) {
     if (!contains(input.sourceLines, path, startLine, endLine) || !contains(input.testLines, testPath2, testLine, testLine)) return false;
     cited.push({ path, lines: [[startLine, endLine]] });
   }
@@ -12239,15 +12595,15 @@ function allChangesCovered(input, checks) {
   return input.sourceLines.every(({ path, lines }) => lines.every(([start, end]) => contains(covered, path, start, end)));
 }
 function fastApprovalOf(input, rawChecks, findings, unchecked) {
-  const checks = fastApprovalChecks(rawChecks);
+  const checks2 = fastApprovalChecks(rawChecks);
   const reasons = [];
   if (findings.some(({ category }) => category === "Blocker")) reasons.push("blocker");
   if (findings.some(({ category }) => category === "Should fix")) reasons.push("should-fix");
-  if (input.claimsIncomplete || checks?.claims !== "checked" || findings.some(({ rule }) => rule === "claims")) reasons.push("unchecked-claim");
-  if (input.removedBehaviour || checks?.removedBehaviour === "found" || findings.some(({ removedBehaviour }) => removedBehaviour?.length)) reasons.push("removed-behaviour");
-  if (input.riskySignal || checks?.risk === "found") reasons.push("risky-signal");
-  if (input.incomplete || unchecked || checks === void 0) reasons.push("incomplete-review");
-  if (!allChangesCovered(input, checks)) reasons.push("uncovered-change");
+  if (input.claimsIncomplete || checks2?.claims !== "checked" || findings.some(({ rule }) => rule === "claims")) reasons.push("unchecked-claim");
+  if (input.removedBehaviour || checks2?.removedBehaviour === "found" || findings.some(({ removedBehaviour }) => removedBehaviour?.length)) reasons.push("removed-behaviour");
+  if (input.riskySignal || checks2?.risk === "found") reasons.push("risky-signal");
+  if (input.incomplete || unchecked || checks2 === void 0) reasons.push("incomplete-review");
+  if (!allChangesCovered(input, checks2)) reasons.push("uncovered-change");
   return { outcome: reasons.length ? "closer-look" : "ready", reasons };
 }
 function fastApprovalForRun(run2, prose, findings, unchecked) {
@@ -12335,11 +12691,11 @@ function deepReasons(blockers, gaps, outputs = {}) {
   ];
 }
 function deepSuggestion(reasons) {
-  return reasons.length ? `Deep suggested: ${plain3(reasons.join("; "))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.` : null;
+  return reasons.length ? `Deep suggested: ${plain4(reasons.join("; "))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.` : null;
 }
 function inlineNote(stages) {
   const inline = stages.filter((row) => row.inlineReason);
-  return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain3(row.inlineReason)})`).join(", ")}` : "";
+  return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain4(row.inlineReason)})`).join(", ")}` : "";
 }
 function mutationNote(run2, ws) {
   if (run2.level !== "ultra") return "";
@@ -12418,7 +12774,7 @@ function location(review, { path, startLine, endLine }, local) {
   if (local) return codeSpan(`${path}:${startLine}${range}`);
   const urlRange = range ? `-L${endLine}` : "";
   const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
-  return `[${plain3(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`;
+  return `[${plain4(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`;
 }
 function codeSpan(text3) {
   const fence = "`".repeat(Math.max(0, ...Array.from(text3.matchAll(/`+/g), ([run2]) => run2.length)) + 1);
@@ -12453,7 +12809,7 @@ function settledSources(ws, target, subject) {
 function exclusionNote(exclude) {
   if (!exclude?.files.length) return void 0;
   const count = exclude.files.length;
-  return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain3(exclude.patterns.join(", "))}).`;
+  return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain4(exclude.patterns.join(", "))}).`;
 }
 function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }) {
   if (prose.trivial) {
@@ -12464,7 +12820,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const asks = counts["Should fix"];
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
   const countLine = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
-  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain3(title)}
+  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain4(title)}
 **${countLine}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
   const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
@@ -12483,11 +12839,11 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
     for (const f of rankedFindings(review, category)) {
       const code = "path" in f;
       const details = prose.details?.[f.findingId] ?? (!code ? SCOPE_TEXT : void 0);
-      const label = plain3(details?.title ?? f.rule);
+      const label = plain4(details?.title ?? f.rule);
       const overrides = code && prose.details?.[f.findingId]?.overrides;
-      const evidence = code ? `${location(review, f, local)} \xB7 ${plain3(f.evidence.text)}${overrides ? ` \xB7 ${overridesNote(overrides)}` : ""}` : plain3(f.evidence.text).replaceAll(".", "\\.").replace(/\bP(?=\d{1,2}\b)/g, "&#80;");
+      const evidence = code ? `${location(review, f, local)} \xB7 ${plain4(f.evidence.text)}${overrides ? ` \xB7 ${overridesNote(overrides)}` : ""}` : plain4(f.evidence.text).replaceAll(".", "\\.").replace(/\bP(?=\d{1,2}\b)/g, "&#80;");
       if (code && f.verification?.outcome === "disputed") {
-        overflow.push(`- ${category} [${f.risk}]: **Disputed** \xB7 ${label} \xB7 ${evidence} \xB7 ${plain3(f.verification.reason ?? "")}`);
+        overflow.push(`- ${category} [${f.risk}]: **Disputed** \xB7 ${label} \xB7 ${evidence} \xB7 ${plain4(f.verification.reason ?? "")}`);
       } else if (entries.length >= CAPS[i]) {
         overflow.push(`- ${category} [${f.risk}]: ${label} \xB7 ${evidence}`);
       } else if (i < 2) {
@@ -12495,10 +12851,10 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
         const reason = i === 0 ? "Why this is a blocker" : "Why ask before approving";
         entries.push([
           `- **[${f.risk}] ${label}**`,
-          `  **What happens:** ${plain3(what)}`,
+          `  **What happens:** ${plain4(what)}`,
           `  **Evidence:** ${evidence}`,
-          `  **${reason}:** ${plain3(why)}`,
-          `  **Fix:** ${plain3(fix)}`
+          `  **${reason}:** ${plain4(why)}`,
+          `  **Fix:** ${plain4(fix)}`
         ].join("\n"));
       } else {
         entries.push(`- **[${f.risk}] ${label}**: ${evidence}${details?.draft ? ` \xB7 ${details.draft}` : ""}`);
@@ -12528,7 +12884,7 @@ ${readingGuide ? orderExplanation(prose.summary ?? "", readingGuide) : prose.sum
     pending.length ? `## Check manually
 [Manual testing checklist](checklist.md): ${pending.length} checks with starting states, steps and expected results.` : void 0,
     disagreements.length ? `## Explainer disagreements
-${disagreements.map((lead) => `- ${plain3(lead)}`).join("\n")}` : void 0,
+${disagreements.map((lead) => `- ${plain4(lead)}`).join("\n")}` : void 0,
     overflow.length ? `## Also noted
 ${overflow.join("\n")}` : void 0,
     prose.usage
@@ -12553,17 +12909,18 @@ function readMeta(ws) {
   }
 }
 function overridesNote({ thread, nonFinding }) {
-  return thread ? `Raised again over an earlier [review thread](${thread})` : `Overrides non-finding: ${plain3(nonFinding ?? "")}`;
+  return thread ? `Raised again over an earlier [review thread](${thread})` : `Overrides non-finding: ${plain4(nonFinding ?? "")}`;
 }
 function settledNote({ what, thread, nonFinding }) {
-  return thread ? `- Already raised in review: ${plain3(what)} \xB7 [review thread](${thread})` : `- Not a problem here, per non-findings entry \u201C${plain3(nonFinding ?? "")}\u201D: ${plain3(what)}`;
+  return thread ? `- Already raised in review: ${plain4(what)} \xB7 [review thread](${thread})` : `- Not a problem here, per non-findings entry \u201C${plain4(nonFinding ?? "")}\u201D: ${plain4(what)}`;
 }
 function renderRecord(record3) {
-  if (record3.review?.specVersion === "0.7") return renderReview(record3.review);
+  if (record3.review && completeSpec(record3.review.specVersion)) return renderReview(record3.review);
   return "prose" in record3 ? render(record3) : record3.markdown;
 }
 function renderReview(review) {
-  if (review.specVersion !== "0.7" || !review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
+  if (review.specVersion === "0.8" && isTestingReview(review)) return renderTestingReview(review);
+  if (!completeSpec(review.specVersion) || !review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
     throw new Error("standalone rendering needs a complete v0.7 review; older exports need their saved report");
   }
   const { presentation, readingGuide } = review;
@@ -12654,6 +13011,10 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
         throw new Error("finishing a headless review requires a published Phase A draft");
       }
       requireHumanConfirmation(ws, prose);
+    }
+    if (isTestingRun(run2)) {
+      if (values2["verification-input"]) return JSON.stringify({ model: null, candidates: [] });
+      return renderTestingReport(db, run2, ws, { subject, title, prose, final: values2.final === true });
     }
     const findings = findingsOf(db, run2.key);
     const explainFile = join8(ws, "explain.md");
@@ -12787,10 +13148,10 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       run2.level === "ultra" && run2.config?.stages.higherLimits && stages.some((row) => row.stage === "plan" && row.state === "done") ? "Ultra: higher investigation limits enabled" : "",
       run2.level === "ultra" && run2.config?.stages.fullCallChains && stages.some((row) => row.stage === "explain" && row.state === "done") ? "Ultra: full call-chain analysis" : "",
       run2.level === "ultra" && run2.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === "audit" && row.state === "done") ? "Ultra: medium-risk condition variants considered" : "",
-      secondExplain ? `Second explainer: ran on ${plain3(secondExplain.model ?? "unknown model")}` : "",
+      secondExplain ? `Second explainer: ran on ${plain4(secondExplain.model ?? "unknown model")}` : "",
       stages.some(({ stage, state }) => stage === "lenses" && state === "done") ? `Ultra lenses: ${enabledLenses(run2.level, run2.config?.stages).join(", ")}` : "",
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
-      run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain3(s.reason ?? "")})`).join(", ")}` : "",
+      run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain4(s.reason ?? "")})`).join(", ")}` : "",
       run2.level === "standard" && !prose.trivial ? STANDARD_NOTE : "",
       run2.level === "standard" && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
         plan: readIfThere(join8(ws, "plan.md")),
@@ -12799,9 +13160,9 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       })) ?? "" : "",
       inlineNote(stages),
       budgetNote(db, run2),
-      unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain3(item.what)).join("; ")})` : "",
-      unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain3(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
-      allFindings && verifierModel === null ? "Stronger verification: skipped (no finding had an independent stronger model)" : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain3(verifierModel)}, ${refuted} refuted` : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `${allFindings ? "Stronger" : "Independent"} verification: not run (${plain3(notRun)})` : "",
+      unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain4(item.what)).join("; ")})` : "",
+      unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain4(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
+      allFindings && verifierModel === null ? "Stronger verification: skipped (no finding had an independent stronger model)" : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain4(verifierModel)}, ${refuted} refuted` : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `${allFindings ? "Stronger" : "Independent"} verification: not run (${plain4(notRun)})` : "",
       hasExclusions ? `Excluded from verification: ${[
         `${excluded.unknownAttribution} with unknown producer attribution`,
         ...excluded.modelOverlap === void 0 ? [] : [`${excluded.modelOverlap} with model overlap`]
@@ -12831,19 +13192,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       throw new Error("focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)");
     }
     const record3 = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
-    const previousChecklist = readIfThere(join8(ws, "checklist.md"));
-    if (previousChecklist !== void 0 && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist);
-    const checks = prose.manualChecks ?? [];
-    if (checks.length && previousChecklist !== void 0 && saved && "prose" in saved && JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)) {
-      const problems2 = checklistProblems(previousChecklist, checks);
-      if (problems2.length) throw new Error(problems2.join("\n"));
-    }
-    const fresh = () => checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks);
-    const checklist = !checks.length ? void 0 : previousChecklist === void 0 ? fresh() : checklistProblems(previousChecklist, checks).length === 0 ? updateChecklistResults(previousChecklist, checks) : updateChecklistResults(carryChecklist(previousChecklist, fresh()), checks);
-    if (checklist !== void 0) {
-      const problems2 = checklistProblems(checklist, checks);
-      if (problems2.length) throw new Error(problems2.join("\n"));
-    }
+    const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`);
     validateRenderInputs(record3);
     const viewOptions = {
       final: values2.final === true,
@@ -12852,7 +13201,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       gapLinks: gapLinks(exportedFindings),
       fastApproval: fastApproval ?? null,
       guide: readingGuide ? { entries: readingGuide, location: guideLocation(review.subject, Boolean(local.localHead) || review.subject.kind === "uncommitted"), why: prose.focusReasons } : void 0,
-      manualChecks: checks
+      manualChecks: checks2
     };
     const authoredProblems = prose.trivial ? [] : markdownProblems(ws, render(record3), viewOptions);
     if (authoredProblems.length) throw new Error(authoredProblems.join("\n"));
@@ -12868,7 +13217,114 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
   });
 }
-var PROSE_FIELDS, FINDING_PROSE_FIELDS, STANDARD_NOTE, readIfThere, NEEDS_DEEP_BY, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain3, generatedHeading, excerpt, LOCATIONS_SHOWN, locations, renameName;
+function checklistFor(ws, prose, saved, label) {
+  const previousChecklist = readIfThere(join8(ws, "checklist.md"));
+  if (previousChecklist !== void 0 && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist);
+  const checks2 = prose.manualChecks ?? [];
+  if (checks2.length && previousChecklist !== void 0 && saved && "prose" in saved && JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks2)) {
+    const problems = checklistProblems(previousChecklist, checks2);
+    if (problems.length) throw new Error(problems.join("\n"));
+  }
+  const fresh = () => checklistMarkdown(label, checks2);
+  const checklist = !checks2.length ? void 0 : previousChecklist === void 0 ? fresh() : checklistProblems(previousChecklist, checks2).length === 0 ? updateChecklistResults(previousChecklist, checks2) : updateChecklistResults(carryChecklist(previousChecklist, fresh()), checks2);
+  if (checklist !== void 0) {
+    const problems = checklistProblems(checklist, checks2);
+    if (problems.length) throw new Error(problems.join("\n"));
+  }
+  return { checks: checks2, checklist };
+}
+function renderTestingReport(db, run2, ws, { subject, title, prose, final }) {
+  const extra2 = TESTING_ONLY_FIELDS.filter((field) => prose[field] !== void 0);
+  if (extra2.length) throw new Error(`report-prose.json: a testing report has no ${extra2.join(", ")}; write summary, cases and manualChecks`);
+  if (findingsOf(db, run2.key).length) throw new Error("a testing run records no findings; remove them");
+  const summary = [...(prose.summary ?? "").matchAll(/^- (.+)$/gm)].map((match) => match[1].trim());
+  if (!summary.length || (prose.summary ?? "").split(/\r?\n/).some((line) => line.trim() && !/^- /.test(line))) {
+    throw new Error('report-prose.json: summary must be "- " bullets saying what the change should do, in plain words');
+  }
+  for (const [field, text3] of [["summary", prose.summary], ["header", prose.header], ["notes", prose.notes]]) {
+    for (const line of (text3 ?? "").split(/\r?\n/)) {
+      const problem = line.trim() ? copiedTextProblem(line) : void 0;
+      if (problem) throw new Error(`report-prose.json: ${field} ${problem}`);
+    }
+  }
+  if (!Array.isArray(prose.cases)) throw new Error("report-prose.json: cases must list the plan's cases with their probe results");
+  for (const [i, item] of prose.cases.entries()) {
+    for (const field of ["title", "scenario", "evidence"]) {
+      const text3 = item?.[field];
+      if (text3 === void 0 && field === "evidence") continue;
+      if (typeof text3 !== "string" || !text3.trim() || /[\r\n]/.test(text3) || copiedTextProblem(text3)) throw new Error(`report-prose.json: cases[${i}].${field} must be standalone, one-line text`);
+    }
+  }
+  const { origin, repository } = subject;
+  const saved = reviewRecordOf(db, run2.key);
+  const citations = citationsOf(run2);
+  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run2.head ? { localHead: run2.head } : {};
+  const unchecked = uncheckedOf(db, run2.key);
+  const stages = stagesOf(db, run2.key);
+  const budgetRow = budgetRowOf(db, run2.key);
+  const budgetTokens = tokensOf(db, run2);
+  const review = {
+    specVersion: "0.8",
+    purpose: "testing",
+    reviewId: run2.id,
+    phase: final ? "final" : "draft",
+    mode: final ? "interactive" : run2.mode,
+    confirmedBy: run2.mode === "headless" && !final ? void 0 : prose.confirmedBy,
+    subject: {
+      repository,
+      kind: SUBJECT_KINDS[kindOf(run2.target)],
+      ...isPrTarget(run2.target) ? { pullRequest: run2.pr } : {},
+      base: run2.base,
+      head: run2.head,
+      ...origin === GITHUB_ORIGIN ? {} : { origin }
+    },
+    verdict: { ...verdictOf([]), producedBy: { tool: "reviewkit", version: package_default.version, models: prose.models } },
+    findings: [],
+    verification: { checked: 0, refuted: 0 },
+    provenance: prose.provenance ?? {},
+    ...isStoredLevel(run2.level) ? { level: run2.level } : {},
+    coverage: {
+      complete: !unchecked.some((item) => item.required),
+      unchecked,
+      skipped: stages.filter((row) => row.state === "skipped").map((row) => ({ stage: row.stage, reason: row.reason ?? "" })),
+      ...budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}
+    }
+  };
+  const stageNotes = [
+    local.localHead ? `Tested at ${short(run2.head)}, which was not on GitHub when this report was first rendered.` : "",
+    inlineNote(stages),
+    budgetNote(db, run2),
+    unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain4(item.what)).join("; ")})` : "",
+    unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain4(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : ""
+  ].filter(Boolean);
+  const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`);
+  Object.assign(review, {
+    title,
+    summary,
+    changes: [],
+    readingGuide: [],
+    manualChecks: checks2,
+    presentation: {
+      stageNotes,
+      scopeUnknown: false,
+      ...prose.header ? { header: prose.header } : {},
+      ...prose.notes ? { notes: prose.notes } : {},
+      ...prose.usage ? { usage: prose.usage } : {},
+      ...local
+    },
+    testing: { cases: prose.cases }
+  });
+  const problems = reviewProblems(review);
+  if (problems.length) throw new Error(problems.join("\n"));
+  const report = renderReview(review);
+  const issues = testingReportProblems(report, review);
+  if (issues.length) throw new Error(issues.join("\n"));
+  publish(ws, report, review, checklist);
+  recordArtifacts(db, run2, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
+  saveReviewRecord(db, run2.key, { review, title, prose, stageNotes, scopeUnknown: false, ...local });
+  return "rendered report.md and review.json";
+}
+var PROSE_FIELDS, FINDING_PROSE_FIELDS, STANDARD_NOTE, readIfThere, NEEDS_DEEP_BY, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain4, generatedHeading, excerpt, LOCATIONS_SHOWN, locations, renameName, TESTING_ONLY_FIELDS;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -12876,6 +13332,8 @@ var init_report = __esm({
     init_args();
     init_check_report();
     init_check_review();
+    init_testing();
+    init_testing_report();
     init_target();
     init_findings();
     init_run_context();
@@ -12906,12 +13364,13 @@ var init_report = __esm({
     CAPS = [Infinity, 5, 3, 3];
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     LITE_NOTE = "Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.";
-    plain3 = (text3) => text3.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
+    plain4 = (text3) => text3.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
     generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text3) => text3.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
     locations = (at2) => at2.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at2.length > LOCATIONS_SHOWN ? ` and ${at2.length - LOCATIONS_SHOWN} more` : "");
     renameName = ({ substitutions }) => substitutions.slice(0, 3).map(({ from, to, count }) => `${codeSpan(`${from} \u2192 ${to}`)}${substitutions.length > 1 ? ` (${count})` : ""}`).join(", ") + (substitutions.length > 3 ? ` and ${substitutions.length - 3} more` : "");
+    TESTING_ONLY_FIELDS = ["details", "focusReasons", "settled", "explainerDisagreements", "trivial", "liteChecks"];
   }
 });
 
@@ -13193,10 +13652,18 @@ function main7({ positionals, values: values2 }) {
   const manualChecks = saved && "prose" in saved ? saved.prose.manualChecks : void 0;
   const manualProblems = manualChecks?.length ? existsSync9(join9(ws, "checklist.md")) ? checklistProblems(readFileSync12(join9(ws, "checklist.md"), "utf8"), manualChecks) : ["missing checklist.md for the report\u2019s manual checks"] : [];
   db.close();
-  if (existsSync9(exportFile)) {
-    const exported = JSON.parse(readFileSync12(exportFile, "utf8"));
-    if (exported.specVersion === "0.7" && report !== renderReview(exported)) manualProblems.push("report.md differs from the rendered view of review.json");
+  const exported = existsSync9(exportFile) ? JSON.parse(readFileSync12(exportFile, "utf8")) : void 0;
+  if (isTestingRun(run2)) {
+    const problems2 = manualProblems.concat(exported ? testingReportProblems(report, exported) : ["missing review.json for the testing report"]);
+    if (problems2.length) {
+      console.error(`report.md is incomplete:
+${problems2.map((p) => `- ${p}`).join("\n")}`);
+      process.exit(1);
+    }
+    console.log("report.md ok");
+    return;
   }
+  if (exported && exported.specVersion === "0.7" && report !== renderReview(exported)) manualProblems.push("report.md differs from the rendered view of review.json");
   const problems = manualProblems.concat(values2.trivial ? report.trim() ? fastApprovalMarkdownProblems(report, fastApproval) : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin, fastApproval, guide, manualChecks, ...citationsOf(run2) }));
   if (problems.length) {
     console.error(`report.md is incomplete:
@@ -13211,6 +13678,8 @@ var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITH
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
+    init_testing();
+    init_testing_report();
     init_run_context();
     init_target();
     init_depth();
@@ -13240,6 +13709,7 @@ var check_review_exports = {};
 __export(check_review_exports, {
   SUBJECT_KINDS: () => SUBJECT_KINDS,
   checkRunReview: () => checkRunReview,
+  completeSpec: () => completeSpec,
   hasStructuredReview: () => hasStructuredReview,
   main: () => main8,
   reviewProblems: () => reviewProblems,
@@ -13278,7 +13748,8 @@ function reviewProblems(input) {
   const { findings, subject, verdict } = input;
   const expected = verdictOf(findings, !currentSpec(input.specVersion));
   const problems = [];
-  if (input.specVersion === "0.7") {
+  if (input.purpose === "testing") problems.push(...testingReviewProblems(input));
+  else if (completeSpec(input.specVersion)) {
     const guide = input.readingGuide;
     if (new Set(guide.map((entry) => entry.path)).size !== guide.length) problems.push("readingGuide paths must be unique");
     for (const entry of guide) {
@@ -13308,7 +13779,7 @@ function reviewProblems(input) {
   if (verdict.fastApproval) {
     const { outcome, reasons } = verdict.fastApproval;
     const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason));
-    if (!["0.6", "0.7"].includes(input.specVersion) || input.level !== "lite" || subject.kind !== "pullRequest") {
+    if (!["0.6", "0.7", "0.8"].includes(input.specVersion) || input.level !== "lite" || subject.kind !== "pullRequest") {
       problems.push("verdict.fastApproval requires a Lite pull request review");
     }
     if (!isDeepStrictEqual2(ordered, reasons) || outcome === "ready" !== (reasons.length === 0) || reasons.includes("blocker") !== findings.some(({ category }) => category === "Blocker") || reasons.includes("should-fix") !== findings.some(({ category }) => category === "Should fix") || outcome === "ready" && (input.coverage?.unchecked.length || input.coverage?.complete === false)) {
@@ -13317,7 +13788,7 @@ function reviewProblems(input) {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push("finding ids must be unique");
   if (input.coverage) {
-    if (!["0.4", "0.5", "0.6", "0.7"].includes(input.specVersion)) problems.push("coverage requires specVersion 0.4 or later");
+    if (!["0.4", "0.5", "0.6", "0.7", "0.8"].includes(input.specVersion)) problems.push("coverage requires specVersion 0.4 or later");
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push("coverage.complete must be false exactly when required work went unchecked");
     }
@@ -13361,7 +13832,7 @@ function reviewProblems(input) {
     }
   }
   for (const f of findings) {
-    if (input.specVersion === "0.7" && ["Blocker", "Should fix"].includes(f.category)) {
+    if (completeSpec(input.specVersion) && ["Blocker", "Should fix"].includes(f.category)) {
       for (const key of ["title", "what", "reason", "fix"]) if (!f[key]?.trim()) problems.push(`${f.findingId}: ${key} must contain meaningful text`);
     }
     if (!("path" in f)) continue;
@@ -13409,10 +13880,12 @@ function runReviewProblems(db, run2, review, final = false) {
     }
     problems.push(`${file} differs from the rendered review`);
   }
-  if (run2.scope !== void 0 && !isDeepStrictEqual2(run2.scope ?? void 0, review.scope)) {
+  const testing = review.purpose === "testing";
+  if (review.purpose === "testing" !== isTestingRun(run2)) problems.push("review.json purpose differs from the recorded run");
+  if (!testing && run2.scope !== void 0 && !isDeepStrictEqual2(run2.scope ?? void 0, review.scope)) {
     problems.push("review.json scope differs from the recorded run");
   }
-  const drift = scopeFinding(run2.scope, review.subject.repository, run2.pr, review.subject.origin ?? GITHUB_ORIGIN);
+  const drift = testing ? void 0 : scopeFinding(run2.scope, review.subject.repository, run2.pr, review.subject.origin ?? GITHUB_ORIGIN);
   if (!isDeepStrictEqual2(review.findings.filter((f) => !("path" in f)).map(({ findingId, category, risk, rule, evidence }) => ({ findingId, category, risk, rule, evidence })), drift ? [drift] : [])) {
     problems.push("scope finding differs from the recorded run");
   }
@@ -13427,7 +13900,7 @@ function runReviewProblems(db, run2, review, final = false) {
     if (existsSync10(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync13(path, "utf8"), expectedApproval));
   }
   const savedFindings = review.findings.filter((f) => "path" in f);
-  if (review.specVersion === "0.7" && existsSync10(join10(ws, "report.md")) && readFileSync13(join10(ws, "report.md"), "utf8") !== renderReview(review)) {
+  if (completeSpec(review.specVersion) && existsSync10(join10(ws, "report.md")) && readFileSync13(join10(ws, "report.md"), "utf8") !== renderReview(review)) {
     problems.push("report.md is not the rendered view of review.json");
   }
   const current = findingsOf(db, run2.key);
@@ -13472,7 +13945,7 @@ function main8({ positionals }) {
     opened?.db.close();
   }
 }
-var import_ajv, SUBJECT_KINDS, currentSpec, validate;
+var import_ajv, SUBJECT_KINDS, currentSpec, completeSpec, validate;
 var init_check_review = __esm({
   "scripts/review/check-review.ts"() {
     "use strict";
@@ -13491,8 +13964,11 @@ var init_check_review = __esm({
     init_verification();
     init_report();
     init_manual_checklist();
+    init_testing();
+    init_testing_report();
     SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", uncommitted: "uncommitted" };
-    currentSpec = (version) => ["0.3", "0.4", "0.5", "0.6", "0.7"].includes(version);
+    currentSpec = (version) => ["0.3", "0.4", "0.5", "0.6", "0.7", "0.8"].includes(version);
+    completeSpec = (version) => version === "0.7" || version === "0.8";
   }
 });
 
@@ -13783,7 +14259,7 @@ function reviewOfHead(db, repo, pr, head) {
   const row = db.prepare(
     `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
      LEFT JOIN stages s ON s.run = r.key AND s.stage = 'report'
-     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished')
+     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished') AND ${notTestingSql("r")}
        AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
      ORDER BY reviewed DESC, r.seq DESC LIMIT 1`
   ).get(repo, pr, head, Date.now());
@@ -14115,7 +14591,7 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
     if (action === "done" && stage === "finish") {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at2, key);
     }
-    if (action === "done" && stage === "report" && run2.mode === "interactive") completeReview2(db, run2);
+    if (action === "done" && stage === "report" && run2.mode === "interactive" && !isTestingRun(run2)) completeReview2(db, run2);
     return runByKey(db, key);
   });
 }
@@ -14150,7 +14626,7 @@ function artifactsOf(db, run2) {
   return db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path").all(run2);
 }
 function lastFinished(db, repo, pr) {
-  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(repo, pr);
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${notTestingSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
   return row && toRun(row);
 }
 function usageCollectionOf(db, run2) {
@@ -14174,14 +14650,14 @@ function usageHistory(db, repo, except) {
   const rows = db.prepare(
     `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
        WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
-         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished')`
+         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${notTestingSql("r2")})`
   ).all(repo, except ?? null);
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
 }
 function stageHistory(db, repo) {
   const rows = db.prepare(
     `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
-     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL ORDER BY r.pr, r.seq DESC`
+     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL AND ${notTestingSql("r")} ORDER BY r.pr, r.seq DESC`
   ).all(repo);
   const seen = /* @__PURE__ */ new Set();
   const samples = [];
@@ -14251,8 +14727,8 @@ function retentionCandidates(db, repo, open, policy, except) {
   const at2 = Date.now();
   const rows = db.prepare(`
     SELECT r.*,
-      ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
-      MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
+      ROW_NUMBER() OVER (PARTITION BY r.pr, ${notTestingSql("r")} ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
+      MAX(r.seq) OVER (PARTITION BY r.pr, ${notTestingSql("r")}) AS newest_seq,
       EXISTS (SELECT 1 FROM runs successor
               WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'
@@ -14319,6 +14795,7 @@ var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_S
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
+    init_testing();
     init_check_review();
     init_config();
     init_depth();
@@ -15690,6 +16167,7 @@ import { copyFileSync, existsSync as existsSync14, mkdirSync as mkdirSync5, mkdt
 import { tmpdir as tmpdir3 } from "node:os";
 import { dirname as dirname5, join as join15 } from "node:path";
 function main11(args) {
+  if (args.values[TESTING_FLAG] === true && !testingCanRun()) return;
   const { positionals, values: values2 } = withInferredTarget(args);
   const [pr] = positionals;
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`;
@@ -15712,8 +16190,13 @@ function main11(args) {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`);
     }
   }
+  const testing = values2[TESTING_FLAG] === true;
+  if (testing) {
+    const problem = testingOptionProblem({ level: override.level, sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === "string" ? intent : void 0 });
+    if (problem) usageError(problem);
+  }
   const session = coordinatorSession(values2.session);
-  const sinceLast = !full;
+  const sinceLast = !full && !testing;
   const joinExisting = values2.join === true;
   const replace = values2.replace === true;
   const replaceRun = values2["replace-run"];
@@ -15728,7 +16211,7 @@ function main11(args) {
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude });
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, ...testing ? { testing } : {} });
     if (!("active" in result)) return;
     const { active: active2 } = result;
     const label = describeTarget(active2.target);
@@ -15739,6 +16222,11 @@ function main11(args) {
     }
     if (active2.headlessLeaseUntil !== void 0) {
       console.error(`reviewkit run refused: the headless launcher still owns run ${active2.id} of ${label}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (isTestingRun(active2) !== testing) {
+      console.error(`reviewkit run refused: run ${active2.id} is ${isTestingRun(active2) ? `a ${TESTING_NAME} run` : "a code review"} of this head of ${label} (started ${active2.createdAt}). Finish it, or cancel that specific run, before starting ${testing ? `a ${TESTING_NAME} run` : "a code review"}.`);
       process.exitCode = 1;
       return;
     }
@@ -15757,6 +16245,18 @@ function main11(args) {
   } finally {
     db.close();
   }
+}
+function testingCanRun() {
+  let root;
+  try {
+    root = repoRoot();
+  } catch (error) {
+    usageError(`reviewkit run start: ${error.message}`);
+  }
+  if (projectRunsApp(root)) return true;
+  console.error(NEEDS_RUNNING_THE_APP);
+  process.exitCode = 1;
+  return false;
 }
 function withInferredTarget(args) {
   const { positionals, values: values2 } = args;
@@ -15977,6 +16477,8 @@ function startReview(db, repo, root, subject, options) {
   const label = describeTarget(key);
   const sinceLast = !local && options.sinceLast;
   const unstated = local?.uncommitted !== void 0 && local.uncommitted.intent === void 0;
+  const testing = options.testing === true;
+  if (testing && (headless || unstated)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`);
   ensureReviewDirExcluded(root);
   const prDir = join15(root, ".review", key);
   const owner = workspaceOwner(prDir);
@@ -16155,13 +16657,14 @@ function startReview(db, repo, root, subject, options) {
       sharedRules
     )
   ].sort((a, b) => a.path.localeCompare(b.path));
-  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? "lite" : options.level, mechanical.groups, units, shared);
+  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? "lite" : options.level ?? (testing ? "standard" : void 0), mechanical.groups, units, shared);
   const automatic = chooseDepth(places, mechanical.riskPaths, patterns, void 0, mechanical.groups, units, shared);
-  const routing2 = { source: unstated || options.level ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
+  const routing2 = { source: unstated || options.level || testing ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
   const shownPaths = [...visible, ...byKind("test")].map((f) => f.path);
   const coverage = depth.level === "lite" ? coverageOf(shownPaths.length ? diff(["--find-renames=100%", "--unified=0", base, head, "--", ...shownPaths]) : "") : void 0;
   const escalates = (() => {
-    const finished = runsOf(db, repo, number).filter((r) => r.state === "finished").map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage }));
+    if (testing) return void 0;
+    const finished = codeReviewRuns(runsOf(db, repo, number)).filter((r) => r.state === "finished").map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage }));
     const lites = liteRunsToEscalate(finished, { level: depth.level, incremental, head, override: routing2.source === "override" }, isAncestor);
     if (!lites.length) return void 0;
     try {
@@ -16249,7 +16752,9 @@ ${issue.body || "_(no body)_"}`
   const expectedPaths2 = scopeFromIntent(body, linkedBodies);
   const changedPaths = incremental && expectedPaths2.length ? diff(["--no-renames", "--name-only", "-z", mergeBase, head]).split("\0").filter(Boolean) : numstat.map(({ path }) => path);
   const scope = assessScope(changedPaths, expectedPaths2);
-  const skip = plannedSkips(depth.level, effectiveStages(settings, projectRunsApp(root)));
+  const effective = effectiveStages(settings, projectRunsApp(root));
+  const testingPlan = testing ? testingSkips(effective) : void 0;
+  const skip = testingPlan ? testingPlan.skip : plannedSkips(depth.level, effective);
   if (headless) {
     skip.execute = "headless review does not run PR code";
     skip.handoff = "headless Phase A";
@@ -16277,7 +16782,8 @@ ${issue.body || "_(no body)_"}`
     exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
     routing: routing2,
     ...coverage ? { coverage } : {},
-    ...escalates ? { escalates } : {}
+    ...escalates ? { escalates } : {},
+    ...testing ? { purpose: TESTING_PURPOSE } : {}
   };
   const second = secondExplainStage({ level: depth.level, mode: headless ? "headless" : "interactive", config: runConfig });
   const lenses = enabledLenses(depth.level, runConfig.stages);
@@ -16365,7 +16871,7 @@ ${issue.body || "_(no body)_"}`
     };
     writeFileSync5(join15(outDir, "source.diff"), sourceDiff + "\n");
     writeFileSync5(join15(outDir, "tests.diff"), testsDiff + "\n");
-    const trivialTicked = !scope?.outsidePaths.length && !incremental && depth.level === "standard" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
+    const trivialTicked = !testing && !scope?.outsidePaths.length && !incremental && depth.level === "standard" && cfg.trivialCheckbox !== "" && new RegExp(cfg.trivialCheckbox, "i").test(body);
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : [];
     const mobile = mobilePlatformsRequired(numstat.map((f) => f.path), sourceDiff, cfg);
     const ticked = platformsTicked(body);
@@ -16658,14 +17164,14 @@ ${shown}${more}`;
 ` : "") + (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(", ")}
 ` : "") + `  Review level: ${depth.level} (${unstated ? "uncommitted work without --intent: Lite only" : depth.reason})
 ` + (local?.uncommitted ? `  Snapshot of ${local.uncommitted.staged ? "staged" : "uncommitted"} changes on ${short(local.base)}: ${local.head}. Later edits don't change this review. No revert check.
-` : "") + (depth.risk && !headless ? `  ${ULTRA_HINT}
+` : "") + (depth.risk && !headless && !testing ? `  ${ULTRA_HINT}
 ` : "") + (mutation ? `  Mutation check: ${mutation.run ? "enabled" : mutation.reason}.
 ` : "") + (second.run ? "  Second explainer: enabled with a distinct model.\n" : "") + (lenses.length ? `  Ultra lenses: ${lenses.join(", ")}.
-` : "") + (depth.level === "lite" ? "  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n" : `  Explanation: ${explainInline ? `inline (${layout.reason})` : "in a background explainer"}
+` : "") + (testingPlan ? `  ${TESTING_NAME}: plan, execute and hand-off only; no code review and no code findings.` + (testingPlan.overridden.length ? ` ${testingPlan.overridden.join(" and ")} ${testingPlan.overridden.length === 1 ? "runs" : "run"} although your settings turn ${testingPlan.overridden.length === 1 ? "it" : "them"} off.` : "") + "\n" : depth.level === "lite" ? "  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n" : `  Explanation: ${explainInline ? `inline (${layout.reason})` : "in a background explainer"}
 ` + (depth.level === "standard" ? "  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n" : "")) + describeEstimate(estimate).map((line) => `  ${line}
 `).join("") + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
 ` : "") + `  ${TOKEN_NOTE}
-` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. ${levelName("lite")} estimate: ~${liteEstimate.inputTokens.toLocaleString("en-US")} tokens.
+` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}.${testing ? "" : ` ${levelName("lite")} estimate: ~${liteEstimate.inputTokens.toLocaleString("en-US")} tokens.`}
 ` : "") + (run2.waitingFor === "confirmation" && depth.level === "ultra" && !options.session ? `  To accept, set REVIEWKIT_SESSION to a UUID in your shell, then run reviewkit run resume ${run2.id}.
 ` : "") + `  source/config/docs: ${visible.length} files, ${lines("source") + lines("config") + lines("docs")} lines changed
   tests: ${byKind("test").length} files, ${lines("test")} lines
@@ -16733,6 +17239,7 @@ var init_run_start = __esm({
     init_reading_guide();
     init_workspaces();
     init_shared_paths();
+    init_testing();
     isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
     isSessionId = (id) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
     HeadChanged = class extends Error {
@@ -16965,7 +17472,7 @@ function parseJestJson(text3, ctx) {
   const json = JSON.parse(text3);
   return (json.testResults ?? []).map((tr) => {
     const file = relPath(String(tr.name), ctx);
-    const cases = (tr.assertionResults ?? []).map((a) => ({
+    const cases2 = (tr.assertionResults ?? []).map((a) => ({
       file,
       name: a.fullName ?? a.title,
       title: a.title,
@@ -16974,7 +17481,7 @@ function parseJestJson(text3, ctx) {
       failure: clip(a.failureMessages?.join("\n"))
     }));
     const message = String(tr.message ?? tr.failureMessage ?? "").replace(ANSI, "").replace(/^\s*● Test suite failed to run\s*/, "").trim();
-    return { file, cases, loadError: cases.length === 0 && tr.status === "failed" ? clip(message || "the file failed to load") : void 0 };
+    return { file, cases: cases2, loadError: cases2.length === 0 && tr.status === "failed" ? clip(message || "the file failed to load") : void 0 };
   });
 }
 function parseNodeEvents(text3, ctx) {
@@ -17009,11 +17516,11 @@ function parseNodeEvents(text3, ctx) {
   }
   const files = [.../* @__PURE__ */ new Set([...pending.keys(), ...loadErrors.keys()])];
   return files.map((file) => {
-    const cases = (pending.get(file) ?? []).flatMap((c) => c.cases);
+    const cases2 = (pending.get(file) ?? []).flatMap((c) => c.cases);
     const why = loadErrors.get(file);
-    if (!why || cases.length) return { file, cases };
+    if (!why || cases2.length) return { file, cases: cases2 };
     const out = (stderr.get(file) ?? []).join("").split("\n");
-    return { file, cases, loadError: clip(out.find((l) => /^\w*(Error|Exception)\b/.test(l.trim()))?.trim() ?? why) };
+    return { file, cases: cases2, loadError: clip(out.find((l) => /^\w*(Error|Exception)\b/.test(l.trim()))?.trim() ?? why) };
   });
 }
 function parseXml(xml) {
@@ -17101,7 +17608,7 @@ function parseJunit(text3, ctx) {
     ]);
   };
   walk2(parseXml(text3));
-  return [...results].filter(([, cases]) => cases.length).map(([file, cases]) => ({ file, cases }));
+  return [...results].filter(([, cases2]) => cases2.length).map(([file, cases2]) => ({ file, cases: cases2 }));
 }
 var RUNNER_LABEL, SPEC_NAME, JS_FILE, E2E, NODE_TEST_NAME, CALLS_TESTS, CONFIGS, IMPORTS, depsOf, RUNNER_DEPS, ancestors, inDir, indexes, VITEST_CONFIG, VITE_CONFIG, NODE_REPORTER, quote, ANSI, clip, decode, isRunnerName;
 var init_runners = __esm({
@@ -17498,25 +18005,25 @@ function programOf(words) {
 }
 function readsOf({ words, reads }) {
   const { program, args } = programOf(words);
-  const plain5 = [];
+  const plain6 = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--") {
-      plain5.push(...args.slice(i + 1));
+      plain6.push(...args.slice(i + 1));
       break;
     }
     if (args[i].startsWith("-")) {
       if (VALUE_FLAGS.has(args[i]) || args[i] === "-n" && (program === "head" || program === "tail")) i++;
-    } else plain5.push(args[i]);
+    } else plain6.push(args[i]);
   }
   if (program === "git") {
-    const [sub, ...rest] = plain5;
+    const [sub, ...rest] = plain6;
     if (sub === "show" || sub === "cat-file") return [...reads, ...rest.flatMap((a) => /^[^:\s]*:(.+)$/.exec(a)?.[1] ?? [])];
     const dashes = args.indexOf("--");
     const read = (path) => !/^:(?:[!^]|\([^)]*\bexclude\b[^)]*\))/.test(path);
     return [...reads, ...dashes >= 0 && ["diff", "log", "grep"].includes(sub) ? args.slice(dashes + 1).filter(read) : []];
   }
   if (!READERS.has(program)) return reads;
-  return [...reads, ...PATTERN_FIRST.has(program) ? plain5.slice(1) : plain5];
+  return [...reads, ...PATTERN_FIRST.has(program) ? plain6.slice(1) : plain6];
 }
 function writesOf({ words, writes }) {
   const { program, args } = programOf(words);
@@ -17879,7 +18386,7 @@ function readReview(target) {
     const review = JSON.parse(readFileSync20(file, "utf8"));
     const problems = reviewProblems(review);
     if (problems.length) throw new Error(problems.join("\n"));
-    if (review.specVersion !== "0.7") throw new Error("delivery needs v0.7; older exports need their saved report");
+    if (!completeSpec(review.specVersion)) throw new Error("delivery needs v0.7; older exports need their saved report");
     return { review, reportPath: join17(dirname6(file), "report.md") };
   }
   const { db, run: run2 } = openRun(target);
@@ -17892,7 +18399,7 @@ function readReview(target) {
     const review = existsSync16(file) ? JSON.parse(readFileSync20(file, "utf8")) : reviewRecordOf(db, run2.key)?.review;
     const problems = reviewProblems(review);
     if (problems.length) throw new Error(problems.join("\n"));
-    if (review.specVersion !== "0.7") throw new Error("delivery needs v0.7; older exports need their saved report");
+    if (!completeSpec(review.specVersion)) throw new Error("delivery needs v0.7; older exports need their saved report");
     return { review, reportPath: join17(run2.root, run2.workspace, "report.md") };
   } finally {
     db.close();
@@ -17903,10 +18410,11 @@ function verdictLine(review) {
   return `${counts.Blocker} blockers \xB7 ${counts["Should fix"]} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups: ${review.verdict.blocking ? "recommend requesting changes" : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
 }
 function closeoutLines(review, reportPath, command = `reviewkit report ${review.reviewId} --show`) {
+  if (isTestingReview(review)) return testingCloseout(review, reportPath, command);
   const asks = review.findings.filter((finding) => ["Blocker", "Should fix"].includes(finding.category) && (!("verification" in finding) || finding.verification?.outcome !== "disputed"));
   return [
     `${subjectLabel(review.subject)}: ${verdictLine(review)}`,
-    ...asks.map((finding) => `- ${finding.category} [${finding.risk}]: ${singleLine(finding.title ?? finding.rule)}${"path" in finding ? ` (${singleLine(finding.path)}:${finding.startLine})` : ""}`),
+    ...asks.map((finding) => `- ${finding.category} [${finding.risk}]: ${singleLine2(finding.title ?? finding.rule)}${"path" in finding ? ` (${singleLine2(finding.path)}:${finding.startLine})` : ""}`),
     ...reportPath ? [`Full report: ${reportPath}`] : [],
     `Full report command: ${command}`
   ].join("\n") + "\n";
@@ -17927,17 +18435,18 @@ function closeoutMain({ positionals }) {
   const command = parseRunId(positionals[0]) ? void 0 : `reviewkit render '${resolve3(positionals[0]).replaceAll("'", "'\\''")}'`;
   process.stdout.write(closeoutLines(review, reportPath, command));
 }
-var singleLine;
+var singleLine2;
 var init_delivery = __esm({
   "scripts/review/delivery.ts"() {
     "use strict";
     init_args();
     init_check_review();
+    init_testing_report();
     init_report();
     init_run_context();
     init_runs();
     init_state();
-    singleLine = (text3) => text3.replace(/[\r\n\t]+/g, " ").trim();
+    singleLine2 = (text3) => text3.replace(/[\r\n\t]+/g, " ").trim();
   }
 });
 
@@ -17956,11 +18465,11 @@ import { execFileSync as execFileSync14 } from "node:child_process";
 import { writeFileSync as writeFileSync7 } from "node:fs";
 function findingBody(review, finding) {
   return [
-    `**${finding.category} [${finding.risk}]: ${plain4(finding.title ?? finding.rule)}**`,
-    finding.what ? `**What happens:** ${plain4(finding.what)}` : "",
-    `**Evidence:** ${plain4(finding.evidence.text)}${"path" in finding ? " \xB7 " + sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: "head" }, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted") : ""}`,
-    finding.reason ? `**Why:** ${plain4(finding.reason)}` : "",
-    finding.fix ? `**Fix:** ${plain4(finding.fix)}` : ""
+    `**${finding.category} [${finding.risk}]: ${plain5(finding.title ?? finding.rule)}**`,
+    finding.what ? `**What happens:** ${plain5(finding.what)}` : "",
+    `**Evidence:** ${plain5(finding.evidence.text)}${"path" in finding ? " \xB7 " + sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: "head" }, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted") : ""}`,
+    finding.reason ? `**Why:** ${plain5(finding.reason)}` : "",
+    finding.fix ? `**Fix:** ${plain5(finding.fix)}` : ""
   ].filter(Boolean).join("\n\n");
 }
 function sarifOf(review) {
@@ -18038,7 +18547,13 @@ function main14({ positionals, values: values2 }) {
   const format = formats[0];
   if (values2.publish && (format === "sarif" || values2.out)) usageError("--publish is for a GitHub check or pending inline review, without --out");
   const { review } = readReview(positionals[0]);
-  const payload = format === "sarif" ? sarifOf(review) : format === "github-check" ? checkOf(review) : inlineReviewOf(review);
+  const testing = isTestingReview(review);
+  if (testing && format !== "github-check") {
+    console.error(`reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`);
+    process.exitCode = 1;
+    return;
+  }
+  const payload = format === "sarif" ? sarifOf(review) : format === "github-check" ? testing ? testingCheckOf(review) : checkOf(review) : inlineReviewOf(review);
   const json = JSON.stringify(payload, null, 2) + "\n";
   if (!values2.publish) {
     if (typeof values2.out === "string") writeFileSync7(values2.out, json);
@@ -18072,7 +18587,7 @@ function main14({ positionals, values: values2 }) {
   const result = JSON.parse(api(["--method", "POST", endpoint, "--input", "-"], json));
   console.log(JSON.stringify({ id: result.id, url: result.html_url, ...format === "inline-review" ? { state: result.state } : { conclusion: result.conclusion } }));
 }
-var active, plain4, uri;
+var active, plain5, uri;
 var init_adapters = __esm({
   "scripts/review/adapters.ts"() {
     "use strict";
@@ -18082,8 +18597,10 @@ var init_adapters = __esm({
     init_review_content();
     init_lite_misses();
     init_repo();
+    init_testing_report();
+    init_testing();
     active = (review) => review.findings.filter((finding) => !("verification" in finding) || finding.verification?.outcome !== "disputed");
-    plain4 = (value2) => value2.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    plain5 = (value2) => value2.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
     uri = (path) => path.split("/").map(encodeURIComponent).join("/");
   }
 });
@@ -18444,7 +18961,8 @@ var init_compare = __esm({
 });
 
 // scripts/review/stage-yield.ts
-function stageYield(runs) {
+function stageYield(all) {
+  const runs = all.filter((run2) => !isTestingRun({ config: run2.settings }));
   const tracks = /* @__PURE__ */ new Map();
   const key = (run2, track) => JSON.stringify([run2.repository, run2.target ?? run2.pr, track]);
   for (const run2 of runs) {
@@ -18530,6 +19048,7 @@ var UNATTRIBUTED, zero4, rate, raisedBy;
 var init_stage_yield = __esm({
   "scripts/review/stage-yield.ts"() {
     "use strict";
+    init_testing();
     init_usage();
     UNATTRIBUTED = "unattributed";
     zero4 = () => ({ findings: 0, filed: 0, resolved: 0, accepted: 0, dismissed: 0, open: 0, confirmed: 0, disputed: 0 });
@@ -19882,7 +20401,7 @@ function emptyLeadSection(path, heading, optional = false, explicitNone = false)
   return words.every((word2) => /^(?:none\.?|)$/i.test(word2)) && (!explicitNone || words.some((word2) => /^none\.?$/i.test(word2)));
 }
 function executeOnDemand(run2, stage) {
-  if (stage !== "execute" || run2.level !== "standard") return null;
+  if (stage !== "execute" || run2.level !== "standard" || isTestingRun(run2)) return null;
   return emptyLeadSection(join22(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
 }
 function auditRevertCheck(run2, settings, root) {
@@ -19930,6 +20449,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]]));
   const tokens2 = run2.config?.budget ? run2.config.budget.tokens : settings.budget.tokens[run2.level] ?? null;
   const blind = BLIND_STAGES.includes(stage);
+  const testing = isTestingRun(run2);
   const cliQuoted = JSON.stringify(join22(root, "bin", "reviewkit"));
   return {
     version: 1,
@@ -19943,6 +20463,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     base: run2.base,
     head: run2.head,
     mode: run2.mode,
+    ...testing ? { purpose: TESTING_PURPOSE } : {},
     execution: {
       mode: background ? "subagent" : "inline",
       model: background ? (pinnedModels ?? settings.models[host])[second ? "explain" : role] : "inherit",
@@ -19963,7 +20484,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     ...fullCallChains || mediumRiskVariants ? { ultra: { ...fullCallChains ? { fullCallChains: true } : {}, ...mediumRiskVariants ? { mediumRiskVariants: true } : {} } } : {},
     ...stage === "audit" && run2.level === "ultra" ? { mutationCheck: mutationStage(run2) } : {},
     ...lite && fastApprovalInput(run2) ? { liteFastApproval: true } : {},
-    ...stage === "report" && !lite ? {
+    ...stage === "report" && !lite && !testing ? {
       verification: {
         ...strong ? { run: true } : effectiveStages(settings, false).verifyFindings,
         models: strong ? [strong.model] : verificationModels(settings, host),
@@ -19983,7 +20504,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     } } : {},
     skillPath: join22(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
     cli: join22(root, "bin", "reviewkit"),
-    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join22(workspace, file)),
+    inputs: (lite ? LITE_INPUTS : testing && TESTING_INPUTS[stage] || INPUTS[stage]).map((file) => join22(workspace, file)),
     previousRun: second ? null : run2.previous,
     previousWorkspace: second ? null : baseline ?? (previous ? join22(previous.root, previous.workspace) : null),
     ...findingsKnown ? { baselineFindings: earlierFindings } : {},
@@ -20001,17 +20522,18 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key)}`).join("; ")}. These replace any number in the skill. Rank by risk and stop at the limit.${second ? " Note relevant areas you could not inspect in your explanation." : ' Record what remains with evidence add as kind "unchecked", reason "limit".'}`] : [],
       ...fullCallChains ? ["The additional-file limit applies to unrelated investigation. Reads needed to trace removed call chains or check callers of changed signatures follow the full call-chain instructions."] : [],
-      ...standard && standardScope(stage) ? [standardScope(stage)] : [],
+      ...testing ? [TESTING_INSTRUCTION] : [],
+      ...standard && standardScope(stage) && !(testing && stage === "report") ? [standardScope(stage)] : [],
       ...standard && stage === "plan" ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : [],
       ...standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage])] : [],
-      ...standard && OUTPUT_STAGES.includes(stage) ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : [],
+      ...standard && OUTPUT_STAGES.includes(stage) && !testing ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : [],
       ...!second ? [`Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`] : [],
       ...blind ? [`${second ? "Work independently of test evidence even if another stage started reading tests." : `${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them.`} Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...run2.mode === "headless" && stage !== "finish" && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s) && (!isOptInStage(s) || s === "lenses" && lenses.length > 0)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       ...!second ? ["For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only."] : [],
-      ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join22(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
+      ...stage === "report" && !testing ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join22(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
       ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason. Each dismissed finding has a dismissalKind saying why: contradicted (its reason cites the code that handles it; recheck that code), decided (settled outside the code), not-worth-it (valid but not worth acting on), unknown (recorded before kinds).'] : [],
       ...second ? ["Work independently. Read only the listed inputs and pinned source. Leave every other stage output and the evidence ledger closed, including explain.md. Write only second-explain.md."] : [],
       ...stage === "explain" && pinnedModels ? ["Tell the coordinator which model actually completed this work so it can be recorded on submit for the independent second explainer."] : [],
@@ -20111,7 +20633,7 @@ workspace: ${result.workspace}`);
     db.close();
   }
 }
-var SKILLS, INPUTS, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainScope, explainBeforePlan, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, planStartedIn;
+var SKILLS, INPUTS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainScope, explainBeforePlan, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, planStartedIn;
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
@@ -20133,6 +20655,7 @@ var init_stage_spec = __esm({
     init_verification();
     init_ultra_lenses();
     init_revert_job();
+    init_testing();
     SKILLS = {
       plan: "review-plan",
       explain: "review-explain",
@@ -20158,6 +20681,12 @@ var init_stage_spec = __esm({
       // report.md stays an input for drafts made before v0.7, which have no complete review.json.
       finish: ["meta.json", "review.json", "report.md", "report-prose.json", "checklist.md"]
     };
+    TESTING_INPUTS = {
+      execute: ["meta.json", "plan.md", "project.md"],
+      report: ["meta.json", "intent.md", "plan.md", "execute.md"],
+      handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"]
+    };
+    TESTING_INSTRUCTION = 'purpose is "testing": this run tests the change and reviews no code. Explain, audit and nearby did not run, and nothing here records a code finding. Where the skill has a testing branch, take it; otherwise follow the skill as written.';
     LITE_SKILL = "review-lite";
     LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", MECHANICAL_FILE, "project.md", "org-misses.md", COMMENTS_FILE, NON_FINDINGS_FILE];
     isLitePass = (run2, stage) => run2.level === "lite" && stage === "report";
@@ -20449,6 +20978,7 @@ function runsOfPr({ positionals, values: values2 }) {
       head: run2.head,
       base: run2.base,
       level: run2.level,
+      ...isTestingRun(run2) ? { purpose: TESTING_PURPOSE } : {},
       mode: run2.mode,
       ...run2.level === "ultra" ? { mutationCheck: mutationStage(run2) } : {},
       incremental: run2.incremental,
@@ -20476,7 +21006,7 @@ function runsOfPr({ positionals, values: values2 }) {
   }
   for (const r of rows) {
     const next2 = r.activity === "draft" ? " \xB7 headless draft" : r.waitingFor ? ` \xB7 waiting for ${r.waitingFor}` : r.state === "active" ? ` \xB7 next: ${r.next.done ? "done" : r.next.ready.join(", ") || `wait for ${r.next.running.join(", ")}`}` : "";
-    console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ""}  head ${r.head.slice(0, 12)}  ${r.workspace}${next2}${dispositionText(r)}`);
+    console.log(`run ${r.run}  ${r.state}  ${r.level}${"purpose" in r ? ` ${TESTING_NAME}` : ""}${r.incremental ? `, since run ${r.previous}` : ""}  head ${r.head.slice(0, 12)}  ${r.workspace}${next2}${dispositionText(r)}`);
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ""}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ""}${s.endedAt ? ` at ${s.endedAt}` : ""}`).join(" \xB7 ")}`);
   }
 }
@@ -20491,7 +21021,7 @@ function listRuns({ positionals }) {
     }
     console.log("RUN	PR	HEAD	LEVEL	FINISHED	FINDINGS");
     for (const run2 of runs) {
-      console.log([run2.id, isPrTarget(run2.target) ? run2.pr : run2.target, run2.head, run2.level, run2.finishedAt ?? "-", run2.findingCount].join("	"));
+      console.log([run2.id, isPrTarget(run2.target) ? run2.pr : run2.target, run2.head, isTestingRun(run2) ? `${run2.level} ${TESTING_NAME}` : run2.level, run2.finishedAt ?? "-", run2.findingCount].join("	"));
     }
   } finally {
     db.close();
@@ -20501,6 +21031,7 @@ var ACTIONS, AFTER_WORD, ALL_REVIEWS_FLAGS;
 var init_stage = __esm({
   "scripts/review/stage.ts"() {
     "use strict";
+    init_testing();
     init_target();
     init_stats();
     init_usage();
@@ -31508,7 +32039,7 @@ var require_lib = __commonJS({
       parseSwitchStatement(node) {
         this.next();
         node.discriminant = this.parseHeaderExpression();
-        const cases = node.cases = [];
+        const cases2 = node.cases = [];
         this.expect(5);
         this.state.labels.push(switchLabel);
         this.scope.enter(256);
@@ -31517,7 +32048,7 @@ var require_lib = __commonJS({
           if (this.match(61) || this.match(65)) {
             const isCase = this.match(61);
             if (cur) this.finishNode(cur, "SwitchCase");
-            cases.push(cur = this.startNode());
+            cases2.push(cur = this.startNode());
             cur.consequent = [];
             this.next();
             if (isCase) {
@@ -36425,9 +36956,9 @@ function writeMutationReport(outDir, report) {
     rmSync8(staging, { recursive: true, force: true });
   }
 }
-function casesByName(cases) {
+function casesByName(cases2) {
   const byName = /* @__PURE__ */ new Map();
-  for (const c of cases) {
+  for (const c of cases2) {
     const existing = byName.get(c.name);
     if (existing) existing.push(c);
     else byName.set(c.name, [c]);
@@ -37022,10 +37553,10 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
   const count = (v) => rows.filter((r) => r.verdict === v).length;
   const pick = (v, isNew) => rows.filter((r) => r.verdict === v && (isNew === void 0 || r.isNew === isNew));
   const tally = (run2) => {
-    const cases = run2.flatMap((f) => f.cases);
-    const by = (status2) => cases.filter((c) => c.status === status2).length;
+    const cases2 = run2.flatMap((f) => f.cases);
+    const by = (status2) => cases2.filter((c) => c.status === status2).length;
     const unloaded = run2.filter((f) => f.loadError).length;
-    return `${by("passed")} passed, ${by("failed")} failed, ${cases.length - by("passed") - by("failed")} skipped` + (unloaded ? `, ${unloaded} file(s) failed to load` : "");
+    return `${by("passed")} passed, ${by("failed")} failed, ${cases2.length - by("passed") - by("failed")} skipped` + (unloaded ? `, ${unloaded} file(s) failed to load` : "");
   };
   const passCommand = (pass) => `reviewkit revert-check: ${runnersUsed.join(", ")} on ${runnable.length} changed test file(s), ${pass}`;
   const verdictLines = rows.map((r) => `${r.verdict}${r.verdict === "still-passes" ? r.isNew ? " (new)" : " (edited)" : ""}: ${r.file} \u203A ${r.name}`);
@@ -37146,8 +37677,8 @@ import { execFileSync as execFileSync18 } from "node:child_process";
 import { existsSync as existsSync24, readFileSync as readFileSync28 } from "node:fs";
 import { join as join28 } from "node:path";
 function diagnose(p) {
-  const checks = [];
-  const add2 = (c) => checks.push(c);
+  const checks2 = [];
+  const add2 = (c) => checks2.push(c);
   const [major, minor] = p.nodeVersion.replace(/^v/, "").split(".").map(Number);
   add2(major > MIN_NODE[0] || major === MIN_NODE[0] && minor >= MIN_NODE[1] ? { name: "node", status: "ok", detail: `Node ${p.nodeVersion}` } : { name: "node", status: "fail", detail: `Node ${p.nodeVersion} is too old`, fix: "install Node 22.13 or newer; ReviewKit keeps its records in node:sqlite" });
   const git2 = p.run("git", ["--version"]);
@@ -37173,7 +37704,7 @@ function diagnose(p) {
   add2(agents.length ? { name: "agents", status: "ok", detail: `${agents.join(" and ")} on PATH` } : { name: "agents", status: "note", detail: "neither claude nor codex is on PATH", fix: "only `review --headless` and `watch` need one; in a session, the plugin is enough" });
   const s = p.settings();
   add2(s.error ? { name: "settings", status: "fail", detail: s.error, fix: `fix or remove ${s.path}, then run \`reviewkit settings init\`` } : s.exists ? { name: "settings", status: "ok", detail: s.path } : { name: "settings", status: "note", detail: "not created yet; defaults apply", fix: "run `reviewkit settings init`, or start a review: the first one creates them" });
-  return checks;
+  return checks2;
 }
 function repoChecks(p, root, add2) {
   const configFile = join28(root, CONFIG_PATH);
@@ -37204,15 +37735,15 @@ function repoChecks(p, root, add2) {
   const found = typeof script === "string" ? runnerInScript(script) : void 0;
   add2(found ? { name: "tests", status: "ok", detail: `${RUNNER_LABEL[found.runner]}, from the test script` } : { name: "tests", status: "note", detail: typeof script === "string" ? "the test script names no runner ReviewKit knows" : "no test script in package.json", fix: "the revert check falls back to runner configs and dependencies; set config.json `revert.runners` if it picks wrong" });
 }
-function render2(checks, colour = false) {
+function render2(checks2, colour = false) {
   const paint = (status2, text3) => colour ? `\x1B[${COLOUR[status2]}m${text3}\x1B[0m` : text3;
-  const width = Math.max(...checks.map((c) => c.name.length));
-  const lines = checks.flatMap((c) => [
+  const width = Math.max(...checks2.map((c) => c.name.length));
+  const lines = checks2.flatMap((c) => [
     `  ${paint(c.status, GLYPH[c.status])} ${c.name.padEnd(width)}  ${c.detail}`,
     ...c.fix && c.status !== "ok" ? [`    ${" ".repeat(width)}  ${paint("note", `\u2192 ${c.fix}`)}`] : []
   ]);
-  const fails = checks.filter((c) => c.status === "fail").length;
-  const warns = checks.filter((c) => c.status === "warn").length;
+  const fails = checks2.filter((c) => c.status === "fail").length;
+  const warns = checks2.filter((c) => c.status === "warn").length;
   const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Run /review <N> in Claude Code or $review <N> in Codex`) : paint("ok", "Ready. Run /review <N> in Claude Code or $review <N> in Codex");
   return [...lines, "", summary].join("\n");
 }
@@ -37243,10 +37774,10 @@ function systemProbe(env = process.env) {
   };
 }
 function main22({ values: values2 }) {
-  const checks = diagnose(systemProbe());
-  if (values2.json) console.log(JSON.stringify({ ready: !checks.some((c) => c.status === "fail"), checks }, null, 2));
-  else console.log(render2(checks, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR));
-  if (checks.some((c) => c.status === "fail")) process.exitCode = 1;
+  const checks2 = diagnose(systemProbe());
+  if (values2.json) console.log(JSON.stringify({ ready: !checks2.some((c) => c.status === "fail"), checks: checks2 }, null, 2));
+  else console.log(render2(checks2, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR));
+  if (checks2.some((c) => c.status === "fail")) process.exitCode = 1;
 }
 var MIN_NODE, GLYPH, COLOUR;
 var init_doctor = __esm({
@@ -37367,15 +37898,16 @@ usage: reviewkit ${command.usage}`);
 var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, COMMANDS, HELP_FLAGS;
 var init_cli = __esm({
   "scripts/review/cli.ts"() {
+    init_testing();
     flag = { type: "boolean" };
     value = { type: "string" };
     values = { type: "string", multiple: true };
     levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag };
     RUN_COMMANDS = {
       start: {
-        usage: "run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026",
+        usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026`,
         summary: "prepare a review workspace and estimate input",
-        options: { ...levelFlags, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
+        options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, host: value, exclude: values, session: value },
         load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
       },
       cancel: {

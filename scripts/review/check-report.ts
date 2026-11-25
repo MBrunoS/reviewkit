@@ -12,6 +12,8 @@
  * The report is in the run's own folder, so it belongs to the run's head by
  * construction: no check of which head it was drafted for is needed.
  */
+import { isTestingRun } from './testing'
+import { testingReportProblems } from './testing-report'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -428,10 +430,18 @@ export function main({ positionals, values }: Args): void {
   const manualProblems = manualChecks?.length ? existsSync(join(ws, 'checklist.md'))
     ? checklistProblems(readFileSync(join(ws, 'checklist.md'), 'utf8'), manualChecks) : ['missing checklist.md for the report’s manual checks'] : []
   db.close()
-  if (existsSync(exportFile)) {
-    const exported = JSON.parse(readFileSync(exportFile, 'utf8'))
-    if (exported.specVersion === '0.7' && report !== renderReview(exported)) manualProblems.push('report.md differs from the rendered view of review.json')
+  const exported = existsSync(exportFile) ? JSON.parse(readFileSync(exportFile, 'utf8')) : undefined
+  if (isTestingRun(run)) {
+    // A testing run's report has no verdict, findings or reading guide: check its own sections instead.
+    const problems = manualProblems.concat(exported ? testingReportProblems(report, exported) : ['missing review.json for the testing report'])
+    if (problems.length) {
+      console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
+      process.exit(1)
+    }
+    console.log('report.md ok')
+    return
   }
+  if (exported && exported.specVersion === '0.7' && report !== renderReview(exported)) manualProblems.push('report.md differs from the rendered view of review.json')
   const problems = manualProblems.concat(values.trivial
     ? report.trim() ? fastApprovalMarkdownProblems(report, fastApproval) : ['report.md is empty']
     : markdownProblems(ws, report, { final: values.final === true, origin, fastApproval, guide, manualChecks, ...citationsOf(run) }))

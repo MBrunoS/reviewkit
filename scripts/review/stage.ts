@@ -15,6 +15,7 @@
  * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
  * session logs to split a review's tokens by stage.
  */
+import { isTestingRun, TESTING_NAME, TESTING_PURPOSE } from './testing'
 import { describeTarget, isPrTarget, isTargetKey, prKey } from './target'
 import { main as statsMain } from './stats'
 import { main as usageMain } from './usage'
@@ -309,6 +310,7 @@ function runsOfPr({ positionals, values }: Args): void {
       head: run.head,
       base: run.base,
       level: run.level,
+      ...(isTestingRun(run) ? { purpose: TESTING_PURPOSE } : {}),
       mode: run.mode,
       ...(run.level === 'ultra' ? { mutationCheck: mutationStage(run) } : {}),
       incremental: run.incremental,
@@ -334,7 +336,7 @@ function runsOfPr({ positionals, values }: Args): void {
     const next = r.activity === 'draft' ? ' · headless draft'
       : r.waitingFor ? ` · waiting for ${r.waitingFor}`
       : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
-    console.log(`run ${r.run}  ${r.state}  ${r.level}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
+    console.log(`run ${r.run}  ${r.state}  ${r.level}${'purpose' in r ? ` ${TESTING_NAME}` : ''}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)
   }
 }
@@ -352,7 +354,7 @@ export function listRuns({ positionals }: Args): void {
     }
     console.log('RUN\tPR\tHEAD\tLEVEL\tFINISHED\tFINDINGS')
     for (const run of runs) {
-      console.log([run.id, isPrTarget(run.target) ? run.pr : run.target, run.head, run.level, run.finishedAt ?? '-', run.findingCount].join('\t'))
+      console.log([run.id, isPrTarget(run.target) ? run.pr : run.target, run.head, isTestingRun(run) ? `${run.level} ${TESTING_NAME}` : run.level, run.finishedAt ?? '-', run.findingCount].join('\t'))
     }
   } finally {
     db.close()

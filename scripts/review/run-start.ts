@@ -95,12 +95,15 @@ import { enabledLenses } from './ultra-lenses'
 import { readingFiles } from './reading-guide'
 import { discoverWorkspaces, ROOT_UNIT, workspaceFiles, workspaceUnit } from './workspaces'
 import { sharedPathRules, sharedPaths } from './shared-paths'
+import { codeReviewRuns, isTestingRun, NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem, testingSkips } from './testing'
 
 const isAncestor = (ancestor: string, head: string) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main(args: Args): void {
+  // Before anything, inferring the target included: a testing run is pointless without a way to start the app.
+  if (args.values[TESTING_FLAG] === true && !testingCanRun()) return
   const { positionals, values } = withInferredTarget(args)
   const [pr] = positionals
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`
@@ -124,9 +127,15 @@ export function main(args: Args): void {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`)
     }
   }
+  const testing = values[TESTING_FLAG] === true
+  if (testing) {
+    const problem = testingOptionProblem({ level: override.level, sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === 'string' ? intent : undefined })
+    if (problem) usageError(problem)
+  }
   const session = coordinatorSession(values.session)
   // Incremental is the default: a follow-up review covers the commits since the last finished one.
-  const sinceLast = !full
+  // A testing run always covers the whole change.
+  const sinceLast = !full && !testing
   const joinExisting = values.join === true
   const replace = values.replace === true
   const replaceRun = values['replace-run']
@@ -143,7 +152,7 @@ export function main(args: Args): void {
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude })
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, ...(testing ? { testing } : {}) })
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)
@@ -154,6 +163,13 @@ export function main(args: Args): void {
     }
     if (active.headlessLeaseUntil !== undefined) {
       console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of ${label}`)
+      process.exitCode = 1
+      return
+    }
+    if (isTestingRun(active) !== testing) {
+      // One active run per head: a testing run and a code review can't share it, nor join each other.
+      console.error(`reviewkit run refused: run ${active.id} is ${isTestingRun(active) ? `a ${TESTING_NAME} run` : 'a code review'} of this head of ${label} (started ${active.createdAt}). ` +
+        `Finish it, or cancel that specific run, before starting ${testing ? `a ${TESTING_NAME} run` : 'a code review'}.`)
       process.exitCode = 1
       return
     }
@@ -173,6 +189,16 @@ export function main(args: Args): void {
     console.error(`reviewkit run start: ${error.message}`)
     process.exitCode = 1
   } finally { db.close() }
+}
+
+/** Whether the project's notes say how to run the app; when not, say why a testing run can't start. */
+function testingCanRun(): boolean {
+  let root: string
+  try { root = repoRoot() } catch (error) { usageError(`reviewkit run start: ${(error as Error).message}`) }
+  if (projectRunsApp(root)) return true
+  console.error(NEEDS_RUNNING_THE_APP)
+  process.exitCode = 1
+  return false
 }
 
 /**
@@ -323,6 +349,8 @@ interface StartOptions {
   exclude?: string[]
   expectedHead?: string
   beforeNewRun?: () => void
+  /** A testing run (testing.ts): plan, execute and hand-off, with no code review. */
+  testing?: boolean
 }
 
 export class HeadChanged extends Error {}
@@ -473,6 +501,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const sinceLast = !local && options.sinceLast
   // Without a stated intent, uncommitted work gets Lite only (main refuses an explicit higher level).
   const unstated = local?.uncommitted !== undefined && local.uncommitted.intent === undefined
+  const testing = options.testing === true
+  if (testing && (headless || unstated)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`)
   ensureReviewDirExcluded(root)
   // A target folder that another state database made holds that database's runs:
   // starting here would mix runs from two databases in one folder.
@@ -673,16 +703,17 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       unitCandidates.filter(({ path }) => !headPaths.has(path)).map(({ path }) => path), baseWorkspaces, sharedRules,
     )),
   ].sort((a, b) => a.path.localeCompare(b.path))
-  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? 'lite' : options.level, mechanical.groups, units, shared)
+  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? 'lite' : options.level ?? (testing ? 'standard' : undefined), mechanical.groups, units, shared)
   const automatic = chooseDepth(places, mechanical.riskPaths, patterns, undefined, mechanical.groups, units, shared)
-  const routing: RouteRecord = { source: unstated || options.level ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
+  const routing: RouteRecord = { source: unstated || options.level || testing ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const shownPaths = [...visible, ...byKind('test')].map((f) => f.path)
   const coverage = depth.level === 'lite'
     ? coverageOf(shownPaths.length ? diff(['--find-renames=100%', '--unified=0', base, head, '--', ...shownPaths]) : '')
     : undefined
   const escalates = ((): Escalation | undefined => {
-    const finished = runsOf(db, repo, number).filter((r) => r.state === 'finished')
+    if (testing) return undefined // A testing run builds on no review.
+    const finished = codeReviewRuns(runsOf(db, repo, number)).filter((r) => r.state === 'finished')
       .map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage }))
     const lites = liteRunsToEscalate(finished, { level: depth.level, incremental, head, override: routing.source === 'override' }, isAncestor)
     if (!lites.length) return undefined
@@ -789,7 +820,9 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     ? diff(['--no-renames', '--name-only', '-z', mergeBase, head]).split('\0').filter(Boolean)
     : numstat.map(({ path }) => path)
   const scope = assessScope(changedPaths, expectedPaths)
-  const skip = plannedSkips(depth.level, effectiveStages(settings, projectRunsApp(root)))
+  const effective = effectiveStages(settings, projectRunsApp(root))
+  const testingPlan = testing ? testingSkips(effective) : undefined
+  const skip = testingPlan ? testingPlan.skip : plannedSkips(depth.level, effective)
   if (headless) {
     skip.execute = 'headless review does not run PR code'
     skip.handoff = 'headless Phase A'
@@ -813,6 +846,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     routing,
     ...(coverage ? { coverage } : {}),
     ...(escalates ? { escalates } : {}),
+    ...(testing ? { purpose: TESTING_PURPOSE } : {}),
   }
   const second = secondExplainStage({ level: depth.level, mode: headless ? 'headless' : 'interactive', config: runConfig })
   const lenses = enabledLenses(depth.level, runConfig.stages)
@@ -885,7 +919,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     writeFileSync(join(outDir, 'source.diff'), sourceDiff + '\n')
     writeFileSync(join(outDir, 'tests.diff'), testsDiff + '\n')
 
-    const trivialTicked = !scope?.outsidePaths.length && !incremental && depth.level === 'standard' && cfg.trivialCheckbox !== '' && new RegExp(cfg.trivialCheckbox, 'i').test(body)
+    const trivialTicked = !testing && !scope?.outsidePaths.length && !incremental && depth.level === 'standard' && cfg.trivialCheckbox !== '' && new RegExp(cfg.trivialCheckbox, 'i').test(body)
     const trivialConflicts = trivialTicked ? trivialClaimConflicts(numstat.map((f) => f.path), cfg) : []
 
     // Devs own either an iOS or an Android setup, rarely both. Say up front which
@@ -1150,17 +1184,19 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       (skipped.length ? `  Skipped from the start: ${skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
       `  Review level: ${depth.level} (${unstated ? 'uncommitted work without --intent: Lite only' : depth.reason})\n` +
       (local?.uncommitted ? `  Snapshot of ${local.uncommitted.staged ? 'staged' : 'uncommitted'} changes on ${short(local.base)}: ${local.head}. Later edits don't change this review. No revert check.\n` : '') +
-      (depth.risk && !headless ? `  ${ULTRA_HINT}\n` : '') +
+      (depth.risk && !headless && !testing ? `  ${ULTRA_HINT}\n` : '') +
       (mutation ? `  Mutation check: ${mutation.run ? 'enabled' : mutation.reason}.\n` : '') +
       (second.run ? '  Second explainer: enabled with a distinct model.\n' : '') +
       (lenses.length ? `  Ultra lenses: ${lenses.join(', ')}.\n` : '') +
-      (depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
+      (testingPlan ? `  ${TESTING_NAME}: plan, execute and hand-off only; no code review and no code findings.` +
+        (testingPlan.overridden.length ? ` ${testingPlan.overridden.join(' and ')} ${testingPlan.overridden.length === 1 ? 'runs' : 'run'} although your settings turn ${testingPlan.overridden.length === 1 ? 'it' : 'them'} off.` : '') + '\n'
+      : depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'
         : `  Explanation: ${explainInline ? `inline (${layout.reason})` : 'in a background explainer'}\n` +
           (depth.level === 'standard' ? '  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n' : '')) +
       describeEstimate(estimate).map((line) => `  ${line}\n`).join('') +
       (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
       `  ${TOKEN_NOTE}\n` +
-      (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}. ${levelName('lite')} estimate: ~${liteEstimate.inputTokens.toLocaleString('en-US')} tokens.\n` : '') +
+      (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}.${testing ? '' : ` ${levelName('lite')} estimate: ~${liteEstimate.inputTokens.toLocaleString('en-US')} tokens.`}\n` : '') +
       (run.waitingFor === 'confirmation' && depth.level === 'ultra' && !options.session
         ? `  To accept, set REVIEWKIT_SESSION to a UUID in your shell, then run reviewkit run resume ${run.id}.\n` : '') +
       `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
