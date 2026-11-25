@@ -1,23 +1,38 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { STORED_LEVELS } from '../../../scripts/review/depth'
 import { PURPOSES, profileOf, resolveProfile } from '../../../scripts/review/profiles'
 import { STAGES } from '../../../scripts/review/runs'
 import { mergeSettings } from '../../../scripts/review/settings'
-import { stageSpec } from '../../../scripts/review/stage-spec'
+import { executeOnDemand, stageSpec } from '../../../scripts/review/stage-spec'
 import type { Run } from '../../../scripts/review/state'
 
 const root = resolve(__dirname, '../../..')
 const settings = mergeSettings({})
 const config = { schema: 1 as const, version: '0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
 const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null, config }
-const CONFIGS = { review: config, testing: { ...config, purpose: 'testing' as const } }
+/** An automatically routed Lite PR review records fast-approval input; at other levels the same config gets none. */
+const fastApproval = {
+  routing: { source: 'automatic' as const, automatic: 'lite' as const, reason: '1 separate diff locations' },
+  fastApproval: { sourceLines: [], testLines: [], removedBehaviour: false, riskySignal: false, incomplete: false },
+}
+const CONFIGS = {
+  review: config,
+  testing: { ...config, purpose: 'testing' as const },
+  'review, routed with fast approval,': { ...config, ...fastApproval },
+  'testing, routed with fast approval,': { ...config, ...fastApproval, purpose: 'testing' as const },
+}
 
 /**
- * What a purpose and level decide in every stage spec: skill, inputs, budget, verifier and
- * instructions. Each distinct instruction is written once, and specs list them by index.
+ * What a purpose and level decide in every stage spec: skill, inputs, budget, verifier, fast approval and
+ * instructions, and whether execute runs on demand. Each distinct instruction is written once, and specs
+ * list them by index.
+ *
+ * Only host claude and interactive mode: profiles don't vary by host or mode today. A step that makes them
+ * vary must add those to this view; until then the fixture says nothing about codex or headless specs.
  */
-function profileView(): { instructions: string[]; specs: Record<string, unknown> } {
+function profileView(): { instructions: string[]; specs: Record<string, unknown>; executeOnDemand: Record<string, string | null> } {
   const instructions: string[] = []
   const specs: Record<string, unknown> = {}
   for (const [purpose, runConfig] of Object.entries(CONFIGS)) {
@@ -31,6 +46,7 @@ function profileView(): { instructions: string[]; specs: Record<string, unknown>
           budget: { ...spec.budget, enforcement: undefined },
           verification: 'verification' in spec,
           explainScope: 'explainScope' in spec ? spec.explainScope : null,
+          liteFastApproval: 'liteFastApproval' in spec,
           instructions: spec.instructions.map((line) => {
             const text = line.replaceAll(root, '<root>')
             if (!instructions.includes(text)) instructions.push(text)
@@ -40,17 +56,28 @@ function profileView(): { instructions: string[]; specs: Record<string, unknown>
       }
     }
   }
-  return { instructions, specs }
+  // Execute on demand, after an audit that left no untested high-risk case.
+  const dir = mkdtempSync(join(tmpdir(), 'reviewkit-profiles-'))
+  const onDemand: Record<string, string | null> = {}
+  try {
+    mkdirSync(join(dir, 'ws'))
+    writeFileSync(join(dir, 'ws', 'audit.md'), '# Audit\n\n## Untested high-risk cases\nnone\n')
+    for (const [purpose, runConfig] of Object.entries(CONFIGS).slice(0, 2)) {
+      for (const level of STORED_LEVELS) onDemand[`${purpose} ${level}`] = executeOnDemand({ ...run, level, config: runConfig, root: dir, workspace: 'ws' }, 'execute')
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+  return { instructions, specs, executeOnDemand: onDemand }
 }
 
 // The fixture was written from main's stage specs before run profiles (#122). A change to it is a change to what a stage is told.
 // After an intended change, regenerate it with `pnpm vitest run tests/unit/review/profiles.test.ts -u` and read the diff.
 it('gives every purpose and level the same stage specs as before profiles', async () => {
-  const { instructions, specs } = profileView()
+  const view = profileView()
   // One line per instruction and per spec, so a change shows as a readable diff.
   const lines = (entries: string[]) => entries.map((entry) => `  ${entry}`).join(',\n')
-  const text = `{\n "instructions": [\n${lines(instructions.map((line) => JSON.stringify(line)))}\n ],\n "specs": {\n${lines(Object.entries(specs).map(([key, spec]) => `${JSON.stringify(key)}: ${JSON.stringify(spec)}`))}\n }\n}\n`
-  expect(JSON.parse(text)).toEqual({ instructions, specs })
+  const keyed = (record: Record<string, unknown>) => lines(Object.entries(record).map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`))
+  const text = `{\n "instructions": [\n${lines(view.instructions.map((line) => JSON.stringify(line)))}\n ],\n "specs": {\n${keyed(view.specs)}\n },\n "executeOnDemand": {\n${keyed(view.executeOnDemand)}\n }\n}\n`
+  expect(JSON.parse(text)).toEqual(view)
   await expect(text).toMatchFileSnapshot('../../fixtures/profiles/stage-specs.json')
 })
 
