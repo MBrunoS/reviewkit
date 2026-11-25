@@ -13598,6 +13598,7 @@ var init_stats = __esm({
 
 // scripts/review/analytics.ts
 import { spawnSync } from "node:child_process";
+import { createHash as createHash5 } from "node:crypto";
 import { existsSync as existsSync8, mkdirSync as mkdirSync3, realpathSync as realpathSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { basename, dirname as dirname3, isAbsolute as isAbsolute4, join as join9, relative, resolve as resolve2, sep } from "node:path";
 function pageViews(doc) {
@@ -14079,7 +14080,8 @@ function defaultReportPath(repository, env = process.env) {
   return join9(dataDir(env), "reports", `analytics-${repository === null ? "all-repos" : fileName(repository)}.html`);
 }
 function reviewPagePath(repository, run2, env = process.env) {
-  return join9(dataDir(env), "reports", `review-${fileName(repository)}-${fileName(run2)}.html`);
+  const key = createHash5("sha256").update(repository).digest("hex").slice(0, 8);
+  return join9(dataDir(env), "reports", `review-${fileName(repository)}-${key}-${fileName(run2)}.html`);
 }
 function reviewPageLinks(runs, out, env = process.env) {
   const links = {};
@@ -14279,16 +14281,16 @@ function readReview(target) {
     db.close();
   }
 }
-function reviewOfRun(db, run2) {
+function reviewOfRun(db, run2, { withReport = true, needs = "delivery" } = {}) {
   const file = join10(run2.root, run2.workspace, "review.json");
   if (existsSync9(file)) {
-    const problems2 = checkRunReview(db, run2);
+    const problems2 = checkRunReview(db, run2, false, { withReport });
     if (problems2.length) throw new Error(problems2.join("\n"));
   }
   const review = existsSync9(file) ? JSON.parse(readFileSync11(file, "utf8")) : reviewRecordOf(db, run2.key)?.review;
   const problems = reviewProblems(review);
   if (problems.length) throw new Error(problems.join("\n"));
-  if (!completeSpec(review.specVersion)) throw new Error("delivery needs v0.7; older exports need their saved report");
+  if (!completeSpec(review.specVersion)) throw new Error(`${needs} needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run2.id} --show)`);
   return review;
 }
 function verdictLine(review) {
@@ -14357,7 +14359,7 @@ function reviewPageDoc(review, run2, now2 = /* @__PURE__ */ new Date()) {
     generatedAt: now2.toISOString(),
     generatedBy: { tool: "reviewkit", version: package_default.version },
     labels: {
-      heading: testing ? testingHeading(review).replace(/^# /, "").replace(/\\([\\`*_[\]|])/g, "$1").replace(/&(amp|lt|gt);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">" })[e]) : `Review: ${subjectLabel(review.subject)}, ${review.title ?? ""}`,
+      heading: testing ? testingHeading(review).replace(/^# /, "").replace(/, $/, "").replace(/\\([\\`*_[\]|])/g, "$1").replace(/&(amp|lt|gt);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">" })[e]) : `Review: ${subjectLabel(review.subject)}${review.title ? `, ${review.title}` : ""}`,
       subject: subjectLabel(review.subject),
       verdict: testing ? testingOutcome(review) : verdictLine(review),
       notCodeReview: testing ? NOT_A_CODE_REVIEW : null,
@@ -14423,6 +14425,8 @@ function renderReviewPage(doc) {
   const time = (at2) => at2.replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC");
   const short3 = (sha) => sha.slice(0, 12);
   const unmark = (text3) => text3.replace(/\\([\\`*_[\]|.])/g, "$1").replace(/&#80;/g, "P").replace(/&(amp|lt|gt);/g, (_, e) => e === "amp" ? "&" : e === "lt" ? "<" : ">");
+  const linkable = (href) => /^https?:\/\/[^\s"'<>\\]+$/i.test(href);
+  const link = (href, text3, attrs = "") => linkable(href) ? `<a${attrs} href="${esc(href)}" rel="noreferrer">${text3}</a>` : text3;
   const inline = (md) => {
     let out = "";
     let last = 0;
@@ -14430,7 +14434,7 @@ function renderReviewPage(doc) {
       out += esc(unmark(md.slice(last, m.index)));
       last = m.index + m[0].length;
       if (m[1]) out += `<code>${esc(m[2])}</code>`;
-      else if (m[4]) out += `<a href="${esc(m[4])}" rel="noreferrer">${esc(unmark(m[3]))}</a>`;
+      else if (m[4]) out += link(m[4], esc(unmark(m[3])));
       else out += `<strong>${esc(unmark(m[5]))}</strong>`;
     }
     return out + esc(unmark(md.slice(last)));
@@ -14466,18 +14470,19 @@ function renderReviewPage(doc) {
   const byRisk2 = (items) => [...items].sort((a, b) => RISKS3.indexOf(a.risk) - RISKS3.indexOf(b.risk));
   const source = (path, start, end, at2 = "head") => {
     const label = `${path}:${start}${end !== start ? `-${end}` : ""}`;
-    if (local) return `<code class="where">${esc(label)}</code>`;
+    if (local || !linkable(origin)) return `<code class="where">${esc(label)}</code>`;
     const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
     const href = `${origin}/${subject.repository}/blob/${subject[at2]}/${encoded}#L${start}${end !== start ? `-L${end}` : ""}`;
-    return `<a class="where" href="${esc(href)}" rel="noreferrer">${esc(label)}</a>`;
+    return link(href, esc(label), ' class="where"');
   };
+  const thread = (href) => linkable(href) && href.toLowerCase().startsWith(`${origin.toLowerCase()}/`) ? link(href, "review thread") : `review thread <code>${esc(href)}</code>`;
   const facts = (rows) => `<dl class="about">${rows.map(([dt, dd]) => `<dt>${esc(dt)}</dt><dd>${dd}</dd>`).join("")}</dl>`;
   const section = (id, title, body, intro = "") => `<section aria-labelledby="${id}"><h2 id="${id}">${esc(title)}</h2>${intro ? `<p class="counts">${esc(intro)}</p>` : ""}${body}</section>`;
   const nothing = (what) => `<p class="empty">${esc(what)}</p>`;
   const parts = [];
   if (labels.notCodeReview) parts.push(`<p class="banner" role="note"><strong>QA run.</strong> ${esc(labels.notCodeReview)}</p>`);
   const pr = subject.kind === void 0 || subject.kind === "pullRequest";
-  const target = `${esc(labels.subject)} in ${esc(subject.repository)}` + (pr && subject.pullRequest ? ` \xB7 <a href="${esc(`${origin}/${subject.repository}/pull/${subject.pullRequest}`)}" rel="noreferrer">pull request</a>` : "") + `<span class="sub">base <code>${esc(short3(subject.base))}</code> \xB7 head <code>${esc(short3(subject.head))}</code>${local ? " (not on GitHub: locations are path:line)" : ""}</span>`;
+  const target = `${esc(labels.subject)} in ${esc(subject.repository)}` + (pr && subject.pullRequest && linkable(origin) ? ` \xB7 ${link(`${origin}/${subject.repository}/pull/${subject.pullRequest}`, "pull request")}` : "") + `<span class="sub">base <code>${esc(short3(subject.base))}</code> \xB7 head <code>${esc(short3(subject.head))}</code>${local ? " (not on GitHub: locations are path:line)" : ""}</span>`;
   const level = review.level ?? run2?.level ?? "unknown";
   const routing2 = run2?.routing ? routingText(run2.routing, level) : run2 ? "not recorded (the run started before routing was recorded)" : "no run metadata";
   function routingText(r, chosen) {
@@ -14539,7 +14544,7 @@ function renderReviewPage(doc) {
         ["Source", where],
         ...code && f.verification ? [["Verification", esc(`${f.verification.outcome}${f.verification.model ? ` on ${f.verification.model}` : ""}${f.verification.reason ? `: ${f.verification.reason}` : ""}`)]] : [],
         ...code && (f.sourceStages?.length || f.sourceModels?.length) ? [["Raised by", esc([...f.sourceStages ?? [], ...f.sourceModels ?? []].join(", "))]] : [],
-        ...f.overrides ? [["Raised again", f.overrides.thread ? `over an earlier <a href="${esc(f.overrides.thread)}" rel="noreferrer">review thread</a>` : esc(`over the non-findings entry "${f.overrides.nonFinding ?? ""}"`)]] : [],
+        ...f.overrides ? [["Raised again", f.overrides.thread ? `over an earlier ${thread(f.overrides.thread)}` : esc(`over the non-findings entry "${f.overrides.nonFinding ?? ""}"`)]] : [],
         ["Status", esc(s ? [s.status === "unknown" ? "lifecycle not recorded" : s.status, s.decision ? `${s.decision}${s.dismissalKind ? ` (${s.dismissalKind})` : ""}` : "no decision yet", s.reason ?? ""].filter(Boolean).join(" \xB7 ") : "not recorded")]
       ];
       return `<details class="finding" data-category="${esc(f.category)}" data-file="${esc(fileOf(f))}" data-status="${esc(statuses(f).join("|"))}"><summary><span class="risk r-${esc(f.risk)}" title="${esc(`risk ${f.risk}`)}">${esc(f.risk)}</span> <span class="title">${esc(f.title ?? f.rule)}</span> ${code ? `<code class="where">${esc(`${f.path}:${f.startLine}`)}</code>` : ""}${tags.join("")}</summary>${facts(rows)}<p class="sub">${esc(`Rule ${f.rule} \xB7 finding ${f.findingId}`)}</p></details>`;
@@ -14552,7 +14557,7 @@ function renderReviewPage(doc) {
     parts.push(section(
       "findings",
       "Findings",
-      findings.length ? `<div class="toolbar" role="group" aria-label="Filter findings">${options("category", "Category", CATEGORIES2.filter((c) => findings.some((f) => f.category === c)))}${options("file", "File", files)}${options("status", "Status", statusValues)}<button type="button" data-expand="open">Expand all</button><button type="button" data-expand="close">Collapse all</button></div><p class="counts" data-shown aria-live="polite">${esc(`Showing all ${plural2(findings.length, "finding")}.`)}</p>${groups}` + (run2 && !run2.findingStatus.tracked ? `<p class="counts">This run predates finding statuses: each status reads "unknown".</p>` : "") : nothing("No findings."),
+      findings.length ? `<div class="toolbar" role="group" aria-label="Filter findings">${options("category", "Category", CATEGORIES2.filter((c) => findings.some((f) => f.category === c)))}${options("file", "File", files)}${options("status", "Status", statusValues)}<button type="button" data-expand="open">Expand all</button><button type="button" data-expand="close">Collapse all</button></div><p class="counts" data-shown aria-live="polite">${esc(findings.length === 1 ? "Showing the only finding." : `Showing all ${findings.length} findings.`)}</p>${groups}` + (run2 && !run2.findingStatus.tracked ? `<p class="counts">This run predates finding statuses: each status reads "unknown".</p>` : "") : nothing("No findings."),
       "Grouped by category and sorted by risk (H, M, L). Each title expands to its evidence, fix and source. Status is the finding's lifecycle across this PR's reviews (new, still there) and the reviewer's decision (filed, dismissed)."
     ));
   }
@@ -14627,7 +14632,7 @@ function renderReviewPage(doc) {
   parts.push(`<section aria-labelledby="coverage"><details class="section"><summary><h2 id="coverage">Coverage and stages</h2></summary>${cov.join("")}</details></section>`);
   const also = [];
   if (presentation.explainerDisagreements?.length) also.push(`<h3>Explainer disagreements</h3><ul>${presentation.explainerDisagreements.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>`);
-  if (presentation.settled?.length) also.push(`<h3>Settled earlier</h3><ul>${presentation.settled.map((n) => `<li>${esc(n.what)}${n.thread ? ` \xB7 <a href="${esc(n.thread)}" rel="noreferrer">review thread</a>` : n.nonFinding ? esc(` \xB7 non-findings entry "${n.nonFinding}"`) : ""}</li>`).join("")}</ul>`);
+  if (presentation.settled?.length) also.push(`<h3>Settled earlier</h3><ul>${presentation.settled.map((n) => `<li>${esc(n.what)}${n.thread ? ` \xB7 ${thread(n.thread)}` : n.nonFinding ? esc(` \xB7 non-findings entry "${n.nonFinding}"`) : ""}</li>`).join("")}</ul>`);
   if (presentation.notes) also.push(`<div class="prose">${blocks(presentation.notes)}</div>`);
   if (also.length) parts.push(section("notes", "Also noted", also.join("")));
   return parts.join("\n");
@@ -14648,7 +14653,9 @@ function wireReviewPage(document, storage) {
     for (const group of Array.from(document.querySelectorAll("[data-group]"))) {
       group.hidden = !Array.from(group.querySelectorAll("details.finding")).some((item) => !item.hidden);
     }
-    if (shown) shown.textContent = count === findings.length ? `Showing all ${findings.length} findings.` : `Showing ${count} of ${findings.length} findings.`;
+    if (shown) {
+      shown.textContent = count === findings.length ? count === 1 ? "Showing the only finding." : `Showing all ${count} findings.` : `Showing ${count} of ${findings.length} finding${findings.length === 1 ? "" : "s"}.`;
+    }
   };
   for (const select of filters) select.addEventListener("change", apply);
   for (const button of Array.from(document.querySelectorAll("button[data-expand]"))) {
@@ -14741,7 +14748,7 @@ ${REVIEW_PAGE_USAGE}`);
     const run2 = runOf(db, repo, positionals[0]);
     if (!hasReview(db)(run2)) throw new Error(`run ${run2.id} has no review.json yet: its report stage writes it`);
     const repository = db.prepare("SELECT key FROM repos WHERE id = ?").get(repo).key;
-    doc = reviewPageDoc(reviewOfRun(db, run2), runMeta(db, run2, repository));
+    doc = reviewPageDoc(reviewOfRun(db, run2, { withReport: false, needs: "the web page" }), runMeta(db, run2, repository));
     out = values2.out ? resolve4(String(values2.out)) : reviewPagePath(repository, run2.id);
   } finally {
     db.close();
@@ -16043,7 +16050,7 @@ function reviewProblems(input) {
   }
   return problems;
 }
-function runReviewProblems(db, run2, review, final = false) {
+function runReviewProblems(db, run2, review, final = false, { withReport = true } = {}) {
   const problems = [];
   const kind = review.subject.kind ?? "pullRequest";
   if (review.reviewId !== run2.id || kind !== SUBJECT_KINDS[kindOf(run2.target)] || kind === "pullRequest" && review.subject.pullRequest !== run2.pr || review.subject.head !== run2.head || review.subject.base !== run2.base) {
@@ -16059,7 +16066,7 @@ function runReviewProblems(db, run2, review, final = false) {
   }
   const ws = join14(run2.root, run2.workspace);
   const artifacts = new Map(artifactsOf(db, run2.key).map(({ path, sha256: sha2562 }) => [path, sha2562]));
-  for (const file of ["report.md", "review.json"]) {
+  for (const file of withReport ? ["report.md", "review.json"] : ["review.json"]) {
     try {
       if (artifacts.get(file) === sha256(join14(ws, file))) continue;
     } catch (error) {
@@ -16084,10 +16091,10 @@ function runReviewProblems(db, run2, review, final = false) {
       problems.push("verdict.fastApproval differs from the recorded Lite checks, findings or signals");
     }
     const path = join14(ws, "report.md");
-    if (existsSync13(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync15(path, "utf8"), expectedApproval));
+    if (withReport && existsSync13(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync15(path, "utf8"), expectedApproval));
   }
   const savedFindings = review.findings.filter((f) => "path" in f);
-  if (completeSpec(review.specVersion) && existsSync13(join14(ws, "report.md")) && readFileSync15(join14(ws, "report.md"), "utf8") !== renderReview(review)) {
+  if (withReport && completeSpec(review.specVersion) && existsSync13(join14(ws, "report.md")) && readFileSync15(join14(ws, "report.md"), "utf8") !== renderReview(review)) {
     problems.push("report.md is not the rendered view of review.json");
   }
   const current = findingsOf(db, run2.key);
@@ -16101,10 +16108,10 @@ function hasStructuredReview(db, run2) {
   const ws = join14(run2.root, run2.workspace);
   return ["report-prose.json", "review.json"].some((file) => existsSync13(join14(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
 }
-function checkRunReview(db, run2, final = false) {
+function checkRunReview(db, run2, final = false, options = {}) {
   const review = JSON.parse(readFileSync15(join14(run2.root, run2.workspace, "review.json"), "utf8"));
   const problems = reviewProblems(review);
-  return problems.length ? problems : runReviewProblems(db, run2, review, final);
+  return problems.length ? problems : runReviewProblems(db, run2, review, final, options);
 }
 function validateReviewArtifacts(db, run2) {
   const workspace = join14(run2.root, run2.workspace);
@@ -16160,7 +16167,7 @@ var init_check_review = __esm({
 });
 
 // scripts/review/state.ts
-import { createHash as createHash5, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash6, randomUUID as randomUUID3 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 import { existsSync as existsSync14, mkdirSync as mkdirSync4, readFileSync as readFileSync16, readlinkSync } from "node:fs";
 import { dirname as dirname5, join as join15 } from "node:path";
@@ -17122,7 +17129,7 @@ CREATE TABLE run_sequences (
     Refused = class extends Error {
     };
     leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
-    sha256 = (path) => createHash5("sha256").update(readFileSync16(path)).digest("hex");
+    sha256 = (path) => createHash6("sha256").update(readFileSync16(path)).digest("hex");
     workspaceFrom = (run2, root) => run2.root === root ? run2.workspace : join15(run2.root, run2.workspace);
   }
 });
@@ -38047,7 +38054,7 @@ __export(adapters_exports, {
   main: () => main20,
   sarifOf: () => sarifOf
 });
-import { createHash as createHash6 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 import { execFileSync as execFileSync16 } from "node:child_process";
 import { writeFileSync as writeFileSync11 } from "node:fs";
 function findingBody(review, finding) {
@@ -38079,7 +38086,7 @@ function sarifOf(review) {
         level: finding.category === "Blocker" ? "error" : finding.category === "Should fix" ? "warning" : "note",
         message: { text: [finding.title ?? finding.rule, finding.what, finding.evidence.text, finding.reason, finding.fix].filter(Boolean).join("\n"), markdown: findingBody(review, finding) },
         ..."path" in finding ? { locations: [{ physicalLocation: { artifactLocation: { uri: uri(finding.path) }, region: { startLine: finding.startLine, endLine: finding.endLine } } }] } : {},
-        partialFingerprints: { "reviewkit/findingId/v1": createHash6("sha256").update(finding.findingId).digest("hex") },
+        partialFingerprints: { "reviewkit/findingId/v1": createHash7("sha256").update(finding.findingId).digest("hex") },
         properties: { category: finding.category, risk: finding.risk, advisory: true, reviewId: review.reviewId }
       }))
     }]

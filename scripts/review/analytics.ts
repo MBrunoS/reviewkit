@@ -17,6 +17,7 @@
  */
 import { describeTarget } from './target'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { usageError, type Args } from './args'
@@ -665,9 +666,13 @@ export function defaultReportPath(repository: string | null, env: NodeJS.Process
   return join(dataDir(env), 'reports', `analytics-${repository === null ? 'all-repos' : fileName(repository)}.html`)
 }
 
-/** Where a run's review page goes by default (`reviewkit report <run> --html`): beside the analytics page, so it can link there. */
+/**
+ * Where a run's review page goes by default (`reviewkit report <run> --html`): beside the analytics page, so it can link there.
+ * A short hash of the repository key keeps keys that differ only in punctuation (`a/b`, `a-b`) apart.
+ */
 export function reviewPagePath(repository: string, run: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(dataDir(env), 'reports', `review-${fileName(repository)}-${fileName(run)}.html`)
+  const key = createHash('sha256').update(repository).digest('hex').slice(0, 8)
+  return join(dataDir(env), 'reports', `review-${fileName(repository)}-${key}-${fileName(run)}.html`)
 }
 
 /**

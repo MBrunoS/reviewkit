@@ -16,6 +16,12 @@
  *
  * Checklist ticks are kept in the browser's localStorage only, never sent
  * anywhere, and never written back to review.json or checklist.md.
+ *
+ * Every text from the data is HTML-escaped. A link is made only to an http(s)
+ * address: source locations and the PR on the review's origin, http(s) links in
+ * the report's Markdown lines, and review threads on that origin. Any other
+ * address, such as javascript:, is shown as text. Following a link is a
+ * navigation the reader starts, not a request the page makes.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -93,8 +99,8 @@ export function reviewPageDoc(review: Review, run: RunMeta | null, now = new Dat
     generatedAt: now.toISOString(),
     generatedBy: { tool: 'reviewkit', version: versionInfo.version },
     labels: {
-      heading: testing ? testingHeading(review).replace(/^# /, '').replace(/\\([\\`*_[\]|])/g, '$1').replace(/&(amp|lt|gt);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>' })[e]!)
-        : `Review: ${subjectLabel(review.subject)}, ${review.title ?? ''}`,
+      heading: testing ? testingHeading(review).replace(/^# /, '').replace(/, $/, '').replace(/\\([\\`*_[\]|])/g, '$1').replace(/&(amp|lt|gt);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>' })[e]!)
+        : `Review: ${subjectLabel(review.subject)}${review.title ? `, ${review.title}` : ''}`,
       subject: subjectLabel(review.subject),
       verdict: testing ? testingOutcome(review) : verdictLine(review),
       notCodeReview: testing ? NOT_A_CODE_REVIEW : null,
@@ -161,6 +167,10 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
   /** Text the report escaped for Markdown, back to what it says. */
   const unmark = (text: string) => text.replace(/\\([\\`*_[\]|.])/g, '$1').replace(/&#80;/g, 'P')
     .replace(/&(amp|lt|gt);/g, (_, e: string) => (e === 'amp' ? '&' : e === 'lt' ? '<' : '>'))
+  /** Whether `href` may be a link: an http(s) address with nothing that could leave the attribute. Anything else stays text. */
+  const linkable = (href: string) => /^https?:\/\/[^\s"'<>\\]+$/i.test(href)
+  /** A link to `href`, or `text` alone when `href` isn't an http(s) address (a javascript: URL in the data never becomes a link). */
+  const link = (href: string, text: string, attrs = '') => linkable(href) ? `<a${attrs} href="${esc(href)}" rel="noreferrer">${text}</a>` : text
   /** One line of the report's Markdown: code spans, bold and http(s) links; everything else is text. */
   const inline = (md: string) => {
     let out = ''
@@ -169,7 +179,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
       out += esc(unmark(md.slice(last, m.index)))
       last = m.index! + m[0].length
       if (m[1]) out += `<code>${esc(m[2])}</code>`
-      else if (m[4]) out += `<a href="${esc(m[4])}" rel="noreferrer">${esc(unmark(m[3]))}</a>`
+      else if (m[4]) out += link(m[4], esc(unmark(m[3])))
       else out += `<strong>${esc(unmark(m[5]))}</strong>`
     }
     return out + esc(unmark(md.slice(last)))
@@ -203,11 +213,13 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
   /** A source location: a GitHub blob link at the reviewed revision, or `path:line` for a head GitHub doesn't have. */
   const source = (path: string, start: number, end: number, at: 'head' | 'base' = 'head') => {
     const label = `${path}:${start}${end !== start ? `-${end}` : ''}`
-    if (local) return `<code class="where">${esc(label)}</code>`
+    if (local || !linkable(origin)) return `<code class="where">${esc(label)}</code>`
     const encoded = path.split('/').map((part) => encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
     const href = `${origin}/${subject.repository}/blob/${subject[at]}/${encoded}#L${start}${end !== start ? `-L${end}` : ''}`
-    return `<a class="where" href="${esc(href)}" rel="noreferrer">${esc(label)}</a>`
+    return link(href, esc(label), ' class="where"')
   }
+  /** A review thread: a link only to an http(s) address on the review's own host; otherwise its address as text. */
+  const thread = (href: string) => linkable(href) && href.toLowerCase().startsWith(`${origin.toLowerCase()}/`) ? link(href, 'review thread') : `review thread <code>${esc(href)}</code>`
   const facts = (rows: [string, string][]) => `<dl class="about">${rows.map(([dt, dd]) => `<dt>${esc(dt)}</dt><dd>${dd}</dd>`).join('')}</dl>`
   const section = (id: string, title: string, body: string, intro = '') =>
     `<section aria-labelledby="${id}"><h2 id="${id}">${esc(title)}</h2>${intro ? `<p class="counts">${esc(intro)}</p>` : ''}${body}</section>`
@@ -218,7 +230,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
   if (labels.notCodeReview) parts.push(`<p class="banner" role="note"><strong>QA run.</strong> ${esc(labels.notCodeReview)}</p>`)
   const pr = subject.kind === undefined || subject.kind === 'pullRequest'
   const target = `${esc(labels.subject)} in ${esc(subject.repository)}` +
-    (pr && subject.pullRequest ? ` · <a href="${esc(`${origin}/${subject.repository}/pull/${subject.pullRequest}`)}" rel="noreferrer">pull request</a>` : '') +
+    (pr && subject.pullRequest && linkable(origin) ? ` · ${link(`${origin}/${subject.repository}/pull/${subject.pullRequest}`, 'pull request')}` : '') +
     `<span class="sub">base <code>${esc(short(subject.base))}</code> · head <code>${esc(short(subject.head))}</code>${local ? ' (not on GitHub: locations are path:line)' : ''}</span>`
   const level = review.level ?? run?.level ?? 'unknown'
   const routing = run?.routing
@@ -299,7 +311,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
         ['Source', where],
         ...(code && f.verification ? [['Verification', esc(`${f.verification.outcome}${f.verification.model ? ` on ${f.verification.model}` : ''}${f.verification.reason ? `: ${f.verification.reason}` : ''}`)] as [string, string]] : []),
         ...(code && (f.sourceStages?.length || f.sourceModels?.length) ? [['Raised by', esc([...(f.sourceStages ?? []), ...(f.sourceModels ?? [])].join(', '))] as [string, string]] : []),
-        ...(f.overrides ? [['Raised again', f.overrides.thread ? `over an earlier <a href="${esc(f.overrides.thread)}" rel="noreferrer">review thread</a>` : esc(`over the non-findings entry "${f.overrides.nonFinding ?? ''}"`)] as [string, string]] : []),
+        ...(f.overrides ? [['Raised again', f.overrides.thread ? `over an earlier ${thread(f.overrides.thread)}` : esc(`over the non-findings entry "${f.overrides.nonFinding ?? ''}"`)] as [string, string]] : []),
         ['Status', esc(s ? [s.status === 'unknown' ? 'lifecycle not recorded' : s.status, s.decision ? `${s.decision}${s.dismissalKind ? ` (${s.dismissalKind})` : ''}` : 'no decision yet', s.reason ?? ''].filter(Boolean).join(' · ') : 'not recorded')],
       ]
       return `<details class="finding" data-category="${esc(f.category)}" data-file="${esc(fileOf(f))}" data-status="${esc(statuses(f).join('|'))}">` +
@@ -316,7 +328,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
         ? `<div class="toolbar" role="group" aria-label="Filter findings">${options('category', 'Category', CATEGORIES.filter((c) => findings.some((f) => f.category === c)))}` +
           `${options('file', 'File', files)}${options('status', 'Status', statusValues)}` +
           `<button type="button" data-expand="open">Expand all</button><button type="button" data-expand="close">Collapse all</button></div>` +
-          `<p class="counts" data-shown aria-live="polite">${esc(`Showing all ${plural(findings.length, 'finding')}.`)}</p>${groups}` +
+          `<p class="counts" data-shown aria-live="polite">${esc(findings.length === 1 ? 'Showing the only finding.' : `Showing all ${findings.length} findings.`)}</p>${groups}` +
           (run && !run.findingStatus.tracked ? `<p class="counts">This run predates finding statuses: each status reads "unknown".</p>` : '')
         : nothing('No findings.'),
       'Grouped by category and sorted by risk (H, M, L). Each title expands to its evidence, fix and source. Status is the finding\'s lifecycle across this PR\'s reviews (new, still there) and the reviewer\'s decision (filed, dismissed).'))
@@ -419,7 +431,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
   // ---- also noted ----
   const also: string[] = []
   if (presentation.explainerDisagreements?.length) also.push(`<h3>Explainer disagreements</h3><ul>${presentation.explainerDisagreements.map((q) => `<li>${esc(q)}</li>`).join('')}</ul>`)
-  if (presentation.settled?.length) also.push(`<h3>Settled earlier</h3><ul>${presentation.settled.map((n) => `<li>${esc(n.what)}${n.thread ? ` · <a href="${esc(n.thread)}" rel="noreferrer">review thread</a>` : n.nonFinding ? esc(` · non-findings entry "${n.nonFinding}"`) : ''}</li>`).join('')}</ul>`)
+  if (presentation.settled?.length) also.push(`<h3>Settled earlier</h3><ul>${presentation.settled.map((n) => `<li>${esc(n.what)}${n.thread ? ` · ${thread(n.thread)}` : n.nonFinding ? esc(` · non-findings entry "${n.nonFinding}"`) : ''}</li>`).join('')}</ul>`)
   if (presentation.notes) also.push(`<div class="prose">${blocks(presentation.notes)}</div>`)
   if (also.length) parts.push(section('notes', 'Also noted', also.join('')))
   return parts.join('\n')
@@ -447,7 +459,10 @@ export function wireReviewPage(document: Pick<Document, 'querySelectorAll' | 'qu
     for (const group of Array.from(document.querySelectorAll<HTMLElement>('[data-group]'))) {
       group.hidden = !Array.from(group.querySelectorAll<HTMLElement>('details.finding')).some((item) => !item.hidden)
     }
-    if (shown) shown.textContent = count === findings.length ? `Showing all ${findings.length} findings.` : `Showing ${count} of ${findings.length} findings.`
+    if (shown) {
+      shown.textContent = count === findings.length ? (count === 1 ? 'Showing the only finding.' : `Showing all ${count} findings.`)
+        : `Showing ${count} of ${findings.length} finding${findings.length === 1 ? '' : 's'}.`
+    }
   }
   for (const select of filters) select.addEventListener('change', apply)
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-expand]'))) {
@@ -592,7 +607,8 @@ export function reviewPageMain({ positionals, values }: Args, deps: { open?: typ
     const run = runOf(db, repo, positionals[0])
     if (!hasReview(db)(run)) throw new Error(`run ${run.id} has no review.json yet: its report stage writes it`)
     const repository = (db.prepare('SELECT key FROM repos WHERE id = ?').get(repo) as { key: string }).key
-    doc = reviewPageDoc(reviewOfRun(db, run), runMeta(db, run, repository))
+    // review.json and the run's metadata only: report.md may be edited or gone (#125).
+    doc = reviewPageDoc(reviewOfRun(db, run, { withReport: false, needs: 'the web page' }), runMeta(db, run, repository))
     out = values.out ? resolve(String(values.out)) : reviewPagePath(repository, run.id)
   } finally {
     db.close()

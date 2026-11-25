@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,7 +7,8 @@ import { reviewProblems, type Review } from '../../../scripts/review/check-revie
 import { addFinding } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { renderReviewPage, reviewPageDoc, reviewPageHtml, runMeta, wireReviewPage, type ReviewPageDoc, type RunMeta } from '../../../scripts/review/review-page'
-import { ensureRepo, openDb, stageStep, startRun, type Db } from '../../../scripts/review/state'
+import { reviewOfRun } from '../../../scripts/review/delivery'
+import { ensureRepo, openDb, recordArtifacts, stageStep, startRun, type Db, type RunConfig } from '../../../scripts/review/state'
 import { statsExport } from '../../../scripts/review/stats-export'
 import { NOT_A_CODE_REVIEW } from '../../../scripts/review/testing'
 import { externalReferences, runPage } from './page-checks'
@@ -128,6 +130,42 @@ describe('review page', () => {
     expect(page).toContain('Not checked: <code>a&#60;b&#62;</code> and <strong>bold</strong> and [x](javascript:alert(1)) and <a href="https://example.com/a" rel="noreferrer">ok</a> and _x_ &#60;')
     expect(hrefs(page).some((href) => href.startsWith('javascript'))).toBe(false)
   })
+
+  it('links a review thread only on the review\'s own host, and never a javascript: address', () => {
+    const review = codeReview()
+    const finding = review.findings[0] as Extract<Review['findings'][number], { path: string }>
+    finding.overrides = { thread: 'javascript:document.title="pwned"' }
+    review.presentation!.settled = [
+      { what: 'Settled on GitHub', thread: 'https://github.com/example/tasks/pull/7#discussion_r1' },
+      { what: 'Settled elsewhere', thread: 'https://evil.example/thread' },
+      { what: 'Hostile', thread: 'JavaScript:alert(1)' },
+    ]
+    const page = renderReviewPage(reviewPageDoc(review, meta(), NOW))
+    expect(hrefs(page).filter((href) => !/^https:\/\/github\.com\/example\/tasks\//.test(href))).toEqual([])
+    expect(hrefs(page)).toContain('https://github.com/example/tasks/pull/7#discussion_r1')
+    expect(page).toContain('over an earlier review thread <code>javascript:document.title=&#34;pwned&#34;</code>')
+    expect(page).toContain('review thread <code>https://evil.example/thread</code>')
+    expect(page).toContain('review thread <code>JavaScript:alert(1)</code>')
+  })
+
+  it('escapes the title and heading of the page itself', () => {
+    const review = codeReview()
+    review.title = '<img src=x onerror=alert(1)></title><script>alert(2)</script>'
+    const qa = fixture('reviews-v0.8/testing-final.json')
+    qa.title = review.title
+    for (const html of [reviewPageHtml(reviewPageDoc(review, meta(), NOW)), reviewPageHtml(reviewPageDoc(qa, meta(), NOW))]) {
+      const head = html.slice(0, html.indexOf('<main'))
+      expect(head).not.toMatch(/<img|<script|<\/title><script/)
+      expect(head).toMatch(/<title>(?:Review|QA): PR #7, &#60;img src=x onerror=alert\(1\)&#62;&#60;\/title&#62;&#60;script&#62;alert\(2\)&#60;\/script&#62;<\/title>/)
+      expect(head).toMatch(/<h1>(?:Review|QA): PR #7, &#60;img src=x onerror=alert\(1\)&#62;/)
+    }
+  })
+
+  it('heads a review without a title by its target alone', () => {
+    const review = codeReview()
+    delete review.title
+    expect(reviewPageDoc(review, null, NOW).labels.heading).toBe('Review: PR #7')
+  })
 })
 
 interface Fake {
@@ -159,6 +197,7 @@ describe('review page behaviour', () => {
     const groupA = element({ group: 'Blocker' }, [a])
     const groupB = element({ group: 'Should fix' }, [b])
     const status = element({ filter: 'status' })
+    const one = element({ category: 'Blocker', file: 'a.ts', status: 'new' })
     const shown = element({ shown: '' })
     const tick = element({ tick: 'M1:s1' })
     const clear = element({ clearTicks: '' })
@@ -192,6 +231,16 @@ describe('review page behaviour', () => {
     expect(tick.checked).toBe(false)
     // A browser that refuses storage still draws the checklist.
     expect(() => wireReviewPage(doc as unknown as Document, null)).not.toThrow()
+
+    // One finding is "the only finding", never "all 1 findings".
+    const alone = { querySelectorAll: (selector: string) => selector === 'details.finding' ? [one] : selector.startsWith('select') ? [status] : [], querySelector: (selector: string) => matches(shown, selector) ? shown : null }
+    wireReviewPage(alone as unknown as Document, null)
+    status.value = ''
+    status.fire('change')
+    expect(shown.textContent).toBe('Showing the only finding.')
+    status.value = 'filed'
+    status.fire('change')
+    expect(shown.textContent).toBe('Showing 0 of 1 finding.')
   })
 })
 
@@ -235,13 +284,39 @@ describe('run metadata and the analytics page', () => {
     const out = join(dir, 'reports', 'analytics-example.com-o-r.html')
     expect(reviewPageLinks([{ repository: 'example.com/o/r', id: run.id }], out, env)).toEqual({})
     const page = reviewPagePath('example.com/o/r', run.id, env)
-    expect(page).toBe(join(dir, 'reports', `review-example.com-o-r-${run.id}.html`))
+    const name = `review-example.com-o-r-${createHash('sha256').update('example.com/o/r').digest('hex').slice(0, 8)}-${run.id}.html`
+    expect(page).toBe(join(dir, 'reports', name))
+    // Keys that differ only in punctuation get their own pages.
+    expect(reviewPagePath('example.com/o-r', run.id, env)).not.toBe(page)
     mkdirSync(join(dir, 'reports'), { recursive: true })
     writeFileSync(page, '')
     const links = reviewPageLinks([{ repository: 'example.com/o/r', id: run.id }], out, env)
-    expect(links).toEqual({ [`example.com/o/r ${run.id}`]: `review-example.com-o-r-${run.id}.html` })
+    expect(links).toEqual({ [`example.com/o/r ${run.id}`]: name })
     const analytics = runPage(analyticsHtml(statsExport(db, { repo }), { reviewPages: links }))
-    expect(analytics).toContain(`<a href="review-example.com-o-r-${run.id}.html" title="This review's page">run ${run.id}</a>`)
+    expect(analytics).toContain(`<a href="${name}" title="This review's page">run ${run.id}</a>`)
     expect(runPage(analyticsHtml(statsExport(db, { repo })))).not.toContain('This review')
+  })
+
+  it('reads the page\'s review from review.json alone: report.md may be edited or gone', () => {
+    const repo = ensureRepo(db, 'example.com/o/r')
+    const root = join(dir, 'checkout')
+    const config = { schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true, stages: {}, models: {}, purpose: 'testing' } as unknown as RunConfig
+    const started = startRun(db, { repo, pr: 7, root, base: 'b'.repeat(40), mergeBase: 'b'.repeat(40), head: 'a'.repeat(40), level: 'standard', incremental: false, previous: null, skip: {}, config })
+    if (!('started' in started)) throw new Error('expected a new run')
+    const run = started.started
+    const ws = join(root, run.workspace)
+    mkdirSync(ws, { recursive: true })
+    const review = { ...fixture('reviews-v0.8/testing-final.json'), reviewId: run.id }
+    writeFileSync(join(ws, 'review.json'), JSON.stringify(review, null, 2) + '\n')
+    writeFileSync(join(ws, 'report.md'), '# rendered\n')
+    recordArtifacts(db, run, ['review.json', 'report.md'])
+    writeFileSync(join(ws, 'report.md'), '# edited by hand\n')
+    expect(() => reviewOfRun(db, run)).toThrow(/report\.md differs from the rendered review/)
+    expect(reviewOfRun(db, run, { withReport: false }).reviewId).toBe(run.id)
+    rmSync(join(ws, 'report.md'))
+    expect(reviewOfRun(db, run, { withReport: false }).reviewId).toBe(run.id)
+    // review.json itself is still checked.
+    writeFileSync(join(ws, 'review.json'), JSON.stringify({ ...review, title: 'Changed' }, null, 2) + '\n')
+    expect(() => reviewOfRun(db, run, { withReport: false })).toThrow(/review\.json differs from the rendered review/)
   })
 })

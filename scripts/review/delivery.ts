@@ -24,17 +24,21 @@ export function readReview(target: string): { review: Review; reportPath?: strin
   } finally { db.close() }
 }
 
-/** A run's complete review: its workspace's review.json, checked against the run, else the saved record. */
-export function reviewOfRun(db: Db, run: Run): Review {
+/**
+ * A run's complete review: its workspace's review.json, checked against the run, else the saved record.
+ * `withReport` false checks review.json without report.md, for a view built from review.json alone;
+ * `needs` names that view in the refusal of a review older than v0.7.
+ */
+export function reviewOfRun(db: Db, run: Run, { withReport = true, needs = 'delivery' }: { withReport?: boolean; needs?: string } = {}): Review {
   const file = join(run.root, run.workspace, 'review.json')
   if (existsSync(file)) {
-    const problems = checkRunReview(db, run)
+    const problems = checkRunReview(db, run, false, { withReport })
     if (problems.length) throw new Error(problems.join('\n'))
   }
   const review = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : reviewRecordOf(db, run.key)?.review
   const problems = reviewProblems(review)
   if (problems.length) throw new Error(problems.join('\n'))
-  if (!completeSpec(review.specVersion)) throw new Error('delivery needs v0.7; older exports need their saved report')
+  if (!completeSpec(review.specVersion)) throw new Error(`${needs} needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run.id} --show)`)
   return review
 }
 
