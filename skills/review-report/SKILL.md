@@ -75,7 +75,7 @@ Include removedBehaviour row links. For each Should fix, including demoted Block
 
 The render refuses, so get these right the first time:
 
-- A `## What this PR does`, `## Blockers`, `## Should fix`, `## Test improvements`, `## Follow-ups` or `## Also noted` heading, or a verdict line, inside `summary`, `header` or `notes`.
+- A `## What this PR does`, `## Blockers`, `## Should fix`, `## Review coverage`, `## Test improvements`, `## Follow-ups` or `## Also noted` heading, or a verdict line, inside `summary`, `header` or `notes`.
 - A "How it's built" Where cell holding anything but links `[path:line](https://github.com/<owner>/<repo>/blob/<40-character commit>/path#Lline)` (or `:start-end` with `#Lstart-Lend`), separated by `,`, `;` or `<br>`. The label must be the full path and the same lines as the URL. Put words such as "removed" in the Change cell; link removed code at the base commit. When GitHub doesn't have the head (uncommitted work, or a commit or range not pushed yet; `check report` says so), write each location as `` `path:line` `` or `` `path:start-end` `` in backticks instead, and never link the snapshot.
 - `<word>` text outside backticks (it reads as a template placeholder), stage file names (plan.md, explain.md, audit.md, source.diff, meta.json and the like), and plan IDs such as P3. Describe cases in words.
 - A Blocker or Should fix without `what`, `reason` and `fix`, or a quote not found in its range at head.

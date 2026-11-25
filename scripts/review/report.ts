@@ -150,7 +150,7 @@ function mutationNote(run: Run, ws: string): string {
 export const LITE_NOTE = 'Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.'
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
   .replace(/[\\[`*_\]]/g, '\\$&')
-const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
+const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
 
 function readProse(ws: string): Prose {
   const prose = JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')) as Prose
@@ -277,12 +277,18 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const asks = counts['Should fix']
   const verdict = blocking ? 'recommend requesting changes' : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
-  const sections = [
-    `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`,
-    review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined,
-    review.mode === 'headless' ? HEADLESS_NOTE : undefined,
-    review.verdict.fastApproval ? undefined : prose.header, ...stageNotes, exclusions, `## What this PR does\n${prose.summary?.trim() ?? ''}`,
-  ]
+  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
+  const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
+  const verdictNotes = review.mode === 'headless' ? [HEADLESS_NOTE] : []
+  const coverage: string[] = []
+  for (const note of stageNotes.filter(Boolean)) {
+    const affectsVerdict = note === SCOPE_UNKNOWN || /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note)
+    const target = affectsVerdict ? verdictNotes : coverage
+    target.push(note)
+  }
+  if (exclusions) coverage.push(exclusions)
+  const actionable: string[] = []
+  const otherFindings: string[] = []
   const overflow: string[] = []
   for (const [i, category] of CATEGORIES.entries()) {
     const entries: string[] = []
@@ -318,13 +324,21 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
         entries.push(`- **[${f.risk}] ${label}**: ${evidence}${details?.draft ? ` · ${details.draft}` : ''}`)
       }
     }
-    if (entries.length) sections.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
+    if (entries.length) {
+      const target = i < 2 ? actionable : otherFindings
+      target.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
+    }
   }
   overflow.push(...(prose.settled ?? []).map(settledNote))
   const disagreements = prose.explainerDisagreements ?? []
-  sections.push(mechanical, prose.notes, disagreements.length
+  const sections = [
+    heading, fastApproval ?? prose.header, ...verdictNotes, ...actionable,
+    ...(coverage.length ? ['## Review coverage', ...coverage] : []),
+    `## What this PR does\n${prose.summary?.trim() ?? ''}`,
+    ...otherFindings, mechanical, prose.notes, disagreements.length
     ? `## Explainer disagreements\n${disagreements.map((lead) => `- ${plain(lead)}`).join('\n')}`
-    : undefined, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage)
+    : undefined, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage,
+  ]
   return sections.filter(Boolean).join('\n\n') + '\n'
 }
 

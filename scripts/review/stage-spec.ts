@@ -11,9 +11,8 @@ import { ENFORCEMENT } from './budget'
 import { BLIND_STAGES, type listEvidence } from './evidence'
 import { effectiveStages, limitsFor, loadSettings, mutationStage, secondExplainStage, ultraVerification, verificationModels, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
-import { loadConfig } from './config'
 import { testPatterns } from './paths'
-import { getRun, Refused, stagesOf, type Db, type Run } from './state'
+import { projectConfigOf, getRun, Refused, stagesOf, type Db, type Run } from './state'
 import { COMMENTS_FILE, NON_FINDINGS_FILE, SETTLED_RULE } from './settled'
 import { MECHANICAL_FILE } from './mechanical'
 import { fastApprovalInput } from './fast-approval'
@@ -364,7 +363,7 @@ export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Hos
   const previous = name !== 'second-explain' && run.previous ? getRun(db, repo, run.previous) : undefined
   const baseline = run.incremental && ctx.meta.baseline === 'baseline' ? join(run.root, run.workspace, 'baseline') : undefined
   const result = stageSpec(run, name, host, ctx.settings, toolRoot(), ctx.meta.diffBytes, ctx.trivialCandidate, previous, noNearbyLeadsFor(run, name, ctx.stages), baseline,
-    name !== 'second-explain' && run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages) && planReadHere(run), testPatterns(loadConfig(run.root)))
+    name !== 'second-explain' && run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages) && planReadHere(run), testPatterns(projectConfigOf(run)))
   if (name === 'report' && ctx.stages.some(({ stage, state }) => stage === 'second-explain' && state === 'done')) {
     result.inputs.push(join(result.workspace, OUTPUT['second-explain']!))
   }

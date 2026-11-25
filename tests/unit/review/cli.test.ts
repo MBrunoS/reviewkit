@@ -9,6 +9,7 @@ import reviewSchema from '../../../spec/review.schema.json'
 import { defaultReportPath } from '../../../scripts/review/analytics'
 import { verdictOf } from '../../../scripts/review/check-review'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
+import { mergeConfig } from '../../../scripts/review/config'
 import type { FastApproval } from '../../../scripts/review/fast-approval'
 import { FINDING_STAGES, findingsOf } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
@@ -373,8 +374,10 @@ describe('saved review analytics', () => {
       schema: 1 as const, version: '0.2.0', diffBytes: 100,
       subagents: DEFAULT_SETTINGS.subagents, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
     }
-    const before = seed({ config: { ...config, host: null } })
-    const after = seed({ head: 'new-head', config: { ...config, host: 'claude' } })
+    const privateCommand = 'private-runner {files} {report}'
+    const project = mergeConfig({ revert: { runners: [{ match: 'private-path', command: privateCommand, format: 'junit' }] } })
+    const before = seed({ config: { ...config, host: null, project } })
+    const after = seed({ head: 'new-head', config: { ...config, host: 'claude', project: mergeConfig({}) } })
     mockUsage(after, 'claude-test')
     const { db } = openState()
     try {
@@ -385,10 +388,24 @@ describe('saved review analytics', () => {
     const result = json('compare', before.id, after.id)
     expect(result.warnings).toContain('Host unavailable for at least one run.')
     expect(result.warnings).not.toContain('Different settings or configured models.')
+    expect(result.warnings).toContain('Different project settings.')
+    expect(result.before.config).not.toHaveProperty('project')
+    expect(result.after.config).not.toHaveProperty('project')
+    const rendered = run('compare', before.id, after.id)
+    expect(rendered.status, rendered.stderr).toBe(0)
+    expect(rendered.stdout).toContain('Different project settings.')
+    expect(rendered.stdout).not.toContain(privateCommand)
+    expect(rendered.stdout).not.toContain('private-path')
     expect(result.after).toMatchObject({ phase: 'draft', usage: { summary: { total: { calls: 1 } },
       gaps: expect.arrayContaining(['No usage attributed to report.']) } })
     rmSync(logPath())
     expect(json('compare', before.id, after.id).after.usage).toEqual(result.after.usage)
+
+    const { db: legacyDb } = openState()
+    try {
+      legacyDb.prepare('UPDATE runs SET config_json = ? WHERE key = ?').run(JSON.stringify({ ...config, host: null }), before.key)
+    } finally { legacyDb.close() }
+    expect(json('compare', before.id, after.id).warnings).toEqual(result.warnings.filter((warning: string) => warning !== 'Different project settings.'))
   })
 
   it('keeps a cleared Lite budget and Lite limits cleared through settings set', () => {
@@ -2472,6 +2489,10 @@ esac`)
     const head = taskCommit(12)
     const r = seed({ base: head, head })
     intent(r.id)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12), notes: '## Review coverage\nManual notes.' }))
+    const duplicateCoverage = run('report', r.id)
+    expect(duplicateCoverage.status).toBe(1)
+    expect(duplicateCoverage.stderr).toContain('notes contains a generated report heading')
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(addFinding(r.id, { ...finding, startLine: 11, endLine: 11 }).status).toBe(0)
     const wrong = run('report', r.id)
@@ -2910,8 +2931,8 @@ esac`)
     expect(review.verification).toEqual({ checked: 1, refuted: 1, model, excluded })
     expect(review.verdict).toMatchObject({ risk: 'M', counts: { Blocker: 0, 'Should fix': 5 } })
     expect(review.findings[1]).not.toHaveProperty('verification')
-    const [header, shouldFix, alsoNoted] = artifact(id, 'report.md').split(/## Should fix\n|## Also noted\n/)
-    expect(header).toContain('Excluded from verification: 2 with unknown producer attribution, 1 with model overlap')
+    const [, shouldFix, coverage, alsoNoted] = artifact(id, 'report.md').split(/## Should fix\n|## Review coverage\n|## Also noted\n/)
+    expect(coverage).toContain('Excluded from verification: 2 with unknown producer attribution, 1 with model overlap')
     for (const input of inputs.slice(1)) expect(shouldFix).toContain(input.rule)
     expect(alsoNoted).toContain('**Disputed** · Weak blocker')
 
@@ -3095,10 +3116,10 @@ esac`)
     const notRun = 'no verifier result was recorded'
     expect(JSON.parse(artifact(id, 'review.json')).verification)
       .toEqual({ checked: 0, refuted: 0, notRun, excluded: { unknownAttribution: 1 } })
-    const header = artifact(id, 'report.md').split('## Should fix\n')[0]
-    expect(header).toContain(`Independent verification: not run (${notRun})`)
-    expect(header).toContain('Excluded from verification: 1 with unknown producer attribution')
-    expect(header).not.toContain('model overlap')
+    const [, coverage] = artifact(id, 'report.md').split(/## Review coverage\n|## What this PR does\n/)
+    expect(coverage).toContain(`Independent verification: not run (${notRun})`)
+    expect(coverage).toContain('Excluded from verification: 1 with unknown producer attribution')
+    expect(coverage).not.toContain('model overlap')
 
     expect(invoke(['settings', 'set', '--json'], '{"stages":{"verifyFindings":false}}').status).toBe(0)
     step('report', id)
@@ -3534,6 +3555,55 @@ describe('commit and range targets, through the bundle (#57)', () => {
     return join(repo, '.review', key, 'runs', seq)
   }
   const github = () => git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+
+  it('keeps the path rules and runner from run start after the project config changes', () => {
+    writeFileSync(join(repo, 'price.mjs'), 'export const price = 1\n')
+    git('add', 'price.mjs')
+    commit('Base price')
+    writeFileSync(join(repo, 'price.mjs'), 'export const price = 2\n')
+    mkdirSync(join(repo, 'checks'))
+    writeFileSync(join(repo, 'checks/price.mjs'), [
+      "import { test } from 'node:test'",
+      "import assert from 'node:assert/strict'",
+      "import { price } from '../price.mjs'",
+      "test('price increases', () => assert.equal(price, 2))",
+      '',
+    ].join('\n'))
+    git('add', 'price.mjs', 'checks')
+    const head = commit('Raise price and check it')
+    github()
+    const config = join(repo, '.reviewkit', 'config.json')
+    mkdirSync(join(repo, '.reviewkit'))
+    const customTest = '^checks/price[.]mjs$'
+    writeFileSync(config, JSON.stringify({
+      paths: { test: [customTest] },
+      revert: { runners: [{ match: customTest, runner: 'node' }] },
+    }))
+    step('run', 'start', '--commit', head, '--standard', '--host', 'claude')
+    const id = `commit-${head.slice(0, 12)}-1`
+    const ws = at(id)
+    expect(readFileSync(join(ws, 'tests.diff'), 'utf8')).toContain('checks/price.mjs')
+    expect(readFileSync(join(ws, 'source.diff'), 'utf8')).not.toContain('checks/price.mjs')
+
+    writeFileSync(config, JSON.stringify({
+      paths: { test: ['^other/'] },
+      revert: { runners: [{ match: customTest, runner: 'bun' }] },
+    }))
+    const claim = json(run('work', id, '--host', 'claude', '--stage', 'plan'))
+    expect(claim.spec.closed.tests).toContain(customTest)
+    expect(claim.spec.closed.tests).not.toContain('^other/')
+    const recorded = invoke(['evidence', 'add', id, '--json'], JSON.stringify({
+      kind: 'source', stage: 'plan', path: 'checks/price.mjs', startLine: 1, endLine: 1, at: 'head',
+    }))
+    expect(recorded.status).toBe(1)
+    expect(recorded.stderr).toContain('may not record test files')
+
+    step('revert-check', id)
+    const report = JSON.parse(readFileSync(join(ws, 'revert-check.json'), 'utf8'))
+    expect(report.revertedSource).toEqual(['price.mjs'])
+    expect(report.files).toMatchObject([{ file: 'checks/price.mjs', runner: 'node:test', why: `revert.runners entry "${customTest}"` }])
+    expect(report.cases).toMatchObject([{ name: 'price increases', verdict: 'detects-change' }])
+  })
 
   it('routes a mass rename as one change, writes mechanical.md and reports it (#76)', () => {
     mkdirSync(join(repo, 'src', 'auth'), { recursive: true })

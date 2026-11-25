@@ -64,6 +64,8 @@ import { classifyPath, isExcluded } from './paths'
 import { mutationStage } from './settings'
 import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
 import { noInput } from './spawn'
+import { projectConfigOf } from './state'
+import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
 import {
   detectRunner, groupKey, invocation, isRunnableTest, parseReport, RUNNER_LABEL,
@@ -96,7 +98,7 @@ export function main({ positionals, values }: Args): void {
     execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
   const git = (args: string[], cwd?: string) => gitRaw(args, cwd).trim()
   const root = git(['rev-parse', '--show-toplevel'])
-  const cfg = loadConfig(root)
+  let cfg: ReturnType<typeof loadConfig>
 
   let base: string
   let head: string
@@ -116,6 +118,7 @@ export function main({ positionals, values }: Args): void {
     if (mutation) throw new Error('--mutation is only for standalone checks; Ultra uses stages.mutation')
     const { db, run } = openRun(id)
     db.close()
+    cfg = projectConfigOf(run)
     mutation = mutationStage(run).run
     if (run.level === 'ultra' && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
     excludedFiles = new Set(run.config?.exclude?.files)
@@ -135,6 +138,7 @@ export function main({ positionals, values }: Args): void {
     }
     ;({ base, head } = JSON.parse(readFileSync(metaPath, 'utf8')))
   } else {
+    cfg = loadConfig(root)
     const h = flag('head') ?? 'HEAD'
     head = git(['rev-parse', h])
     base = git(['merge-base', flag('base') ?? defaultBaseRef(), head])
@@ -427,53 +431,8 @@ export function main({ positionals, values }: Args): void {
     return results
   }
 
-  // Crashes that only mean "the code under test doesn't exist at base" — not
-  // that an expectation about behaviour caught the revert.
-  const isCrash = (msg = '') =>
-    /is not a function|is not a constructor|Cannot find module|Failed to (load|resolve)|is not defined|does not provide an export|Cannot read propert(y|ies) of (undefined|null)|No ".+" export is defined/i.test(
-      msg.split('\n')[0],
-    )
-
-  // ── verdicts ────────────────────────────────────────────────────────────────
-  const runnerOf = (file: string) => RUNNER_LABEL[assigned.get(file)?.runner ?? 'command']
-  type Verdict = 'detects-change' | 'crashed' | 'still-passes' | 'broken-at-head' | 'not-run'
-  interface Row { file: string; runner: string; name: string; isNew: boolean; verdict: Verdict; evidence?: string }
-  const rows: Row[] = []
+  const rows: RevertVerdictRow[] = []
   const headLoadErrors: { file: string; error: string }[] = []
-
-  function collectVerdicts(): void {
-    for (const hf of headRun) {
-      if (hf.loadError) {
-        headLoadErrors.push({ file: hf.file, error: hf.loadError })
-        continue
-      }
-      const added = addedLines(hf.file)
-      const baseSource = added === 'all' ? '' : git(['show', `${base}:${hf.file}`])
-      const sorted = [...hf.cases].sort((a, b) => (a.line ?? 0) - (b.line ?? 0))
-      const rf = revertedRun.find((r) => r.file === hf.file)
-
-      sorted.forEach((c, i) => {
-        const start = c.line ?? 0
-        const end = (sorted.slice(i + 1).find((n) => (n.line ?? 0) > start)?.line ?? Infinity) - 1
-        const ours = added === 'all' || [...added].some((l) => l >= start && l <= end)
-        if (!ours) return
-        // New = its title isn't in the base file (it.each titles are formatted,
-        // so a renamed parameterised case reads as new — acceptable).
-        const push = (verdict: Verdict, evidence?: string) =>
-          rows.push({ file: c.file, runner: runnerOf(c.file), name: c.name, isNew: added === 'all' || !baseSource.includes(c.title), verdict, evidence })
-
-        if (c.status === 'failed') return push('broken-at-head', c.failure)
-        if (c.status !== 'passed') return push('not-run')
-        if (rf?.loadError) return push('crashed', rf.loadError)
-
-        const r = rf?.cases.find((x) => x.name === c.name)
-        if (!r) return push('crashed', 'case missing from reverted run')
-        if (r.status === 'passed') return push('still-passes')
-        if (r.status !== 'failed') return push('not-run')
-        push(isCrash(r.failure) ? 'crashed' : 'detects-change', r.failure)
-      })
-    }
-  }
 
   /** Run bounded groups on one source snapshot. */
   function mutationPass(selected: Group[], label: string, deadline: number) {
@@ -580,7 +539,7 @@ export function main({ positionals, values }: Args): void {
         writeSource(source.slice(0, start) + replacement + source.slice(offsetEnd))
         ran++
         const pass = mutationPass(selectedGroups, `mutant ${ran}`, Math.min(end, performance.now() + MUTATION_LIMITS.perMutantMs))
-        outcome = mutationVerdict(baseline, pass, isCrash)
+        outcome = mutationVerdict(baseline, pass, isRevertCrash)
       } finally {
         writeSource(source)
       }
@@ -615,7 +574,17 @@ export function main({ positionals, values }: Args): void {
     const revertedAt = new Date().toISOString()
     revertedRun = runTests('reverted')
     captured.push({ pass: 'reverted', ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit })
-    collectVerdicts()
+    for (const result of headRun) {
+      if (result.loadError) {
+        headLoadErrors.push({ file: result.file, error: result.loadError })
+        continue
+      }
+      const added = addedLines(result.file)
+      const baseSource = added === 'all' ? '' : git(['show', `${base}:${result.file}`])
+      const reverted = revertedRun.find(({ file }) => file === result.file)
+      const runner = RUNNER_LABEL[assigned.get(result.file)?.runner ?? 'command']
+      for (const verdict of revertVerdicts(result.cases, reverted, added, baseSource, runner)) rows.push(verdict)
+    }
     if (mutation) {
       try {
         runMutation()
@@ -629,8 +598,8 @@ export function main({ positionals, values }: Args): void {
   }
 
   // ── report ──────────────────────────────────────────────────────────────────
-  const count = (v: Verdict) => rows.filter((r) => r.verdict === v).length
-  const pick = (v: Verdict, isNew?: boolean) => rows.filter((r) => r.verdict === v && (isNew === undefined || r.isNew === isNew))
+  const count = (v: RevertVerdict) => rows.filter((r) => r.verdict === v).length
+  const pick = (v: RevertVerdict, isNew?: boolean) => rows.filter((r) => r.verdict === v && (isNew === undefined || r.isNew === isNew))
   const tally = (run: FileResult[]) => {
     const cases = run.flatMap((f) => f.cases)
     const by = (status: CaseStatus) => cases.filter((c) => c.status === status).length
@@ -680,7 +649,7 @@ export function main({ positionals, values }: Args): void {
         : '')
     )
   }
-  const list = (v: Verdict, isNew?: boolean) =>
+  const list = (v: RevertVerdict, isNew?: boolean) =>
     pick(v, isNew).map((r) => `- \`${r.file}\` › ${r.name}${r.evidence ? `\n  > ${r.evidence.split('\n')[0].slice(0, 200)}` : ''}`).join('\n') || '_none_'
 
   writeFileSync(

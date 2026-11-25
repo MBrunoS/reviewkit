@@ -127,6 +127,8 @@ Every rule cites the file or doc it comes from.
 
 ## Project config (`config.json`)
 
+A run saves the effective config when it starts. Its stage specs, evidence ledger, trace check, and revert check use those settings even if the checkout changes. Older runs without a saved config and standalone revert checks use the current checkout's config.
+
 Every field is optional, and regexes are JSON strings: a backslash is written twice (`"\\.gen\\.ts$"`). `exclude` alone takes globs, not regexes. The type is `ReviewConfig` in `scripts/review/config.ts`.
 
 | Field | What it does |
