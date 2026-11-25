@@ -10704,7 +10704,12 @@ import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync11, readlinkSync } from "node:fs";
 import { dirname as dirname3, join as join9 } from "node:path";
 function projectConfigOf(run2) {
-  return run2.config?.project ?? loadConfig(run2.root);
+  return run2.config?.project ? mergeConfig(run2.config.project) : loadConfig(run2.root);
+}
+function publicRunConfig(config) {
+  if (!config) return null;
+  const { project: _project, ...settings } = config;
+  return settings;
 }
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
@@ -13580,12 +13585,13 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}
 **${countLine}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
-  const coverage = [
-    review.mode === "headless" ? HEADLESS_NOTE : void 0,
-    review.verdict.fastApproval ? void 0 : prose.header,
-    ...stageNotes,
-    exclusions
-  ].filter(Boolean);
+  const verdictNotes = [];
+  const coverage = review.mode === "headless" ? [HEADLESS_NOTE] : [];
+  for (const note of stageNotes.filter(Boolean)) {
+    const target = /^(?:Removed behaviour|Deep suggested):/.test(note) ? verdictNotes : coverage;
+    target.push(note);
+  }
+  if (exclusions) coverage.push(exclusions);
   const actionable = [];
   const otherFindings = [];
   const overflow = [];
@@ -13621,8 +13627,8 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
       }
     }
     if (entries.length) {
-      const sections2 = i < 2 ? actionable : otherFindings;
-      sections2.push(`## ${SECTIONS[i]}
+      const target = i < 2 ? actionable : otherFindings;
+      target.push(`## ${SECTIONS[i]}
 ${entries.join("\n")}`);
     }
   }
@@ -13630,7 +13636,8 @@ ${entries.join("\n")}`);
   const disagreements = prose.explainerDisagreements ?? [];
   const sections = [
     heading,
-    fastApproval,
+    fastApproval ?? prose.header,
+    ...verdictNotes,
     ...actionable,
     ...actionable.length && coverage.length ? ["## Review coverage"] : [],
     ...coverage,
@@ -13947,7 +13954,7 @@ var init_report = __esm({
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     LITE_NOTE = "Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.";
     plain = (text2) => text2.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
-    generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
+    generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
     locations = (at2) => at2.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at2.length > LOCATIONS_SHOWN ? ` and ${at2.length - LOCATIONS_SHOWN} more` : "");
@@ -16736,7 +16743,7 @@ function differences(before, after) {
   const warnings = fields.filter((key) => !isDeepStrictEqual4(before[key], after[key])).map((key) => `Different ${key}.`);
   if (!before.config || !after.config) warnings.push("Run settings or version may be unavailable.");
   else {
-    const { host, subagents, stages, models, diffBytes } = before.config;
+    const { host, subagents, stages, models, diffBytes, project } = before.config;
     const next2 = after.config;
     if (host === null || next2.host === null) warnings.push("Host unavailable for at least one run.");
     if (host && next2.host && host !== next2.host) warnings.push("Different hosts.");
@@ -16746,6 +16753,9 @@ function differences(before, after) {
     }
     if (!isDeepStrictEqual4(before.config.budget ?? null, next2.budget ?? null)) warnings.push("Different review budgets or investigation limits.");
     if (!isDeepStrictEqual4(before.config.exclude?.patterns ?? [], next2.exclude?.patterns ?? [])) warnings.push("Different exclude patterns.");
+    if (project && next2.project) {
+      if (!isDeepStrictEqual4(mergeConfig(project), mergeConfig(next2.project))) warnings.push("Different project settings.");
+    } else if (project || next2.project) warnings.push("Project settings unavailable for at least one run.");
   }
   if (!isDeepStrictEqual4(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
   const loggedModels = (run2) => [...new Set(run2.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort();
@@ -16779,9 +16789,10 @@ function main14({ positionals, values: values2 }) {
         snapshot3.usage = recordCollection(db, run2, collectUsage(db, run2, stages), { trainEstimate: run2.state === "finished" });
       }
     }
-    const before = describeRun(first, rates);
-    const after = describeRun(second, rates);
-    const warnings = differences(before, after);
+    const previous = describeRun(first, rates);
+    const current = describeRun(second, rates);
+    const warnings = differences(previous, current);
+    const [before, after] = [previous, current].map((run2) => ({ ...run2, config: publicRunConfig(run2.config) }));
     const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null;
     if (values2.json) {
       console.log(JSON.stringify({ before, after, warnings, findings, rates: rates ?? null }, null, 2));
@@ -16831,6 +16842,7 @@ var init_compare = __esm({
     "use strict";
     init_target();
     init_args();
+    init_config();
     init_fingerprint();
     init_rates();
     init_run_context();
@@ -17030,7 +17042,7 @@ function describe2(db, run2) {
     previous: run2.previous,
     scope: run2.scope ?? null,
     version: run2.config?.version ?? review?.verdict.producedBy.version ?? null,
-    settings: run2.config ?? null,
+    settings: publicRunConfig(run2.config),
     startedAt: run2.createdAt,
     finishedAt: run2.finishedAt,
     timing,

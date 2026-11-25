@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { reviewProblems, type Review } from './check-review'
-import { loadConfig, type ReviewConfig } from './config'
+import { loadConfig, mergeConfig, type ReviewConfig } from './config'
 import { inlineExplanationBefore86, isStoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
 import type { Coverage, Escalation, RouteRecord } from './lite-misses'
@@ -178,7 +178,14 @@ export interface RunConfig {
 }
 
 export function projectConfigOf(run: Pick<Run, 'root' | 'config'>): ReviewConfig {
-  return run.config?.project ?? loadConfig(run.root)
+  return run.config?.project ? mergeConfig(run.config.project) : loadConfig(run.root)
+}
+
+/** The settings safe to include in statistics and comparisons. */
+export function publicRunConfig(config: RunConfig | null | undefined): Omit<RunConfig, 'project'> | null {
+  if (!config) return null
+  const { project: _project, ...settings } = config
+  return settings
 }
 
 export interface RunExclusions {

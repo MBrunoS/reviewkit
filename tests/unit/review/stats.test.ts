@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Review } from '../../../scripts/review/check-review'
+import { mergeConfig } from '../../../scripts/review/config'
 import type { FastApproval } from '../../../scripts/review/fast-approval'
 import { addFinding, type Finding, type FindingInput, type FindingStage } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
@@ -131,7 +132,8 @@ describe('stats export', () => {
   })
 
   it('exports settings, usage by stage and model, and an incremental run’s finding outcomes', () => {
-    const first = start({ config, scope: { expectedPaths: ['src/'], outsidePaths: ['docs/a.md'] } })
+    const project = mergeConfig({ paths: { test: ['private-path'] }, revert: { runners: [{ match: '.', command: 'private-runner' }] } })
+    const first = start({ config: { ...config, project }, scope: { expectedPaths: ['src/'], outsidePaths: ['docs/a.md'] } })
     const kept = addFinding(db, repo, first.id, input())
     const fixed = addFinding(db, repo, first.id, input({ rule: 'tests', quote: 'it.skip(', category: 'Blocker', risk: 'H' }))
     saveUsageCollection(db, first.key, usage([
@@ -149,6 +151,7 @@ describe('stats export', () => {
     const doc = statsExport(db, { repo })
     expect(statsProblems(doc)).toEqual([])
     const [one, two] = doc.runs
+    expect(one.settings).toEqual(config)
     expect(one).toMatchObject({
       id: first.id, incremental: false, version: '0.2.0', settings: { host: 'claude', subagents: true },
       scope: { expectedPaths: ['src/'] },

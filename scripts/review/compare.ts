@@ -2,12 +2,13 @@ import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util'
 import { describeTarget } from './target'
 import { usageError, type Args } from './args'
 import type { Review } from './check-review'
+import { mergeConfig } from './config'
 import type { ReviewEstimate } from './estimate'
 import { matchFindings } from './fingerprint'
 import { estimateCost, ratesFrom, type Rates } from './rates'
 import { repoRoot } from './run-context'
 import { parseRunId, type StageRow } from './runs'
-import { getRun, openRepoDb, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Run } from './state'
+import { getRun, openRepoDb, publicRunConfig, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Run } from './state'
 import { collectUsage, estimateAgainstActual, formatTable, recordCollection, type UsageCollection } from './usage'
 
 type TimedStage = Pick<StageRow, 'state'> & { stage: string; startedAt: string | null; endedAt: string | null }
@@ -116,7 +117,7 @@ function differences(before: RunDetails, after: RunDetails): string[] {
   const warnings = fields.filter((key) => !isDeepStrictEqual(before[key], after[key])).map((key) => `Different ${key}.`)
   if (!before.config || !after.config) warnings.push('Run settings or version may be unavailable.')
   else {
-    const { host, subagents, stages, models, diffBytes } = before.config
+    const { host, subagents, stages, models, diffBytes, project } = before.config
     const next = after.config
     if (host === null || next.host === null) warnings.push('Host unavailable for at least one run.')
     if (host && next.host && host !== next.host) warnings.push('Different hosts.')
@@ -127,6 +128,9 @@ function differences(before: RunDetails, after: RunDetails): string[] {
     }
     if (!isDeepStrictEqual(before.config.budget ?? null, next.budget ?? null)) warnings.push('Different review budgets or investigation limits.')
     if (!isDeepStrictEqual(before.config.exclude?.patterns ?? [], next.exclude?.patterns ?? [])) warnings.push('Different exclude patterns.')
+    if (project && next.project) {
+      if (!isDeepStrictEqual(mergeConfig(project), mergeConfig(next.project))) warnings.push('Different project settings.')
+    } else if (project || next.project) warnings.push('Project settings unavailable for at least one run.')
   }
   if (!isDeepStrictEqual(before.stages, after.stages)) warnings.push('Different recorded stage outcomes or models.')
   const loggedModels = (run: RunDetails) => [...new Set(run.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort()
@@ -169,9 +173,10 @@ export function main({ positionals, values }: Args): void {
         snapshot.usage = recordCollection(db, run, collectUsage(db, run, stages), { trainEstimate: run.state === 'finished' })
       }
     }
-    const before = describeRun(first, rates)
-    const after = describeRun(second, rates)
-    const warnings = differences(before, after)
+    const previous = describeRun(first, rates)
+    const current = describeRun(second, rates)
+    const warnings = differences(previous, current)
+    const [before, after] = [previous, current].map((run) => ({ ...run, config: publicRunConfig(run.config) }))
     const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null
     if (values.json) {
       console.log(JSON.stringify({ before, after, warnings, findings, rates: rates ?? null }, null, 2))

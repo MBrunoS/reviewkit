@@ -9,6 +9,7 @@ import reviewSchema from '../../../spec/review.schema.json'
 import { defaultReportPath } from '../../../scripts/review/analytics'
 import { verdictOf } from '../../../scripts/review/check-review'
 import { COMMANDS, helpText } from '../../../scripts/review/cli'
+import { mergeConfig } from '../../../scripts/review/config'
 import type { FastApproval } from '../../../scripts/review/fast-approval'
 import { FINDING_STAGES, findingsOf } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
@@ -373,8 +374,10 @@ describe('saved review analytics', () => {
       schema: 1 as const, version: '0.2.0', diffBytes: 100,
       subagents: DEFAULT_SETTINGS.subagents, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
     }
-    const before = seed({ config: { ...config, host: null } })
-    const after = seed({ head: 'new-head', config: { ...config, host: 'claude' } })
+    const privateCommand = 'private-runner {files} {report}'
+    const project = mergeConfig({ revert: { runners: [{ match: 'private-path', command: privateCommand, format: 'junit' }] } })
+    const before = seed({ config: { ...config, host: null, project } })
+    const after = seed({ head: 'new-head', config: { ...config, host: 'claude', project: mergeConfig({}) } })
     mockUsage(after, 'claude-test')
     const { db } = openState()
     try {
@@ -385,6 +388,14 @@ describe('saved review analytics', () => {
     const result = json('compare', before.id, after.id)
     expect(result.warnings).toContain('Host unavailable for at least one run.')
     expect(result.warnings).not.toContain('Different settings or configured models.')
+    expect(result.warnings).toContain('Different project settings.')
+    expect(result.before.config).not.toHaveProperty('project')
+    expect(result.after.config).not.toHaveProperty('project')
+    const rendered = run('compare', before.id, after.id)
+    expect(rendered.status, rendered.stderr).toBe(0)
+    expect(rendered.stdout).toContain('Different project settings.')
+    expect(rendered.stdout).not.toContain(privateCommand)
+    expect(rendered.stdout).not.toContain('private-path')
     expect(result.after).toMatchObject({ phase: 'draft', usage: { summary: { total: { calls: 1 } },
       gaps: expect.arrayContaining(['No usage attributed to report.']) } })
     rmSync(logPath())
@@ -2472,6 +2483,10 @@ esac`)
     const head = taskCommit(12)
     const r = seed({ base: head, head })
     intent(r.id)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12), notes: '## Review coverage\nManual notes.' }))
+    const duplicateCoverage = run('report', r.id)
+    expect(duplicateCoverage.status).toBe(1)
+    expect(duplicateCoverage.stderr).toContain('notes contains a generated report heading')
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(addFinding(r.id, { ...finding, startLine: 11, endLine: 11 }).status).toBe(0)
     const wrong = run('report', r.id)

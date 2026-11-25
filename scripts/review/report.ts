@@ -150,7 +150,7 @@ function mutationNote(run: Run, ws: string): string {
 export const LITE_NOTE = 'Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.'
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
   .replace(/[\\[`*_\]]/g, '\\$&')
-const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
+const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
 
 function readProse(ws: string): Prose {
   const prose = JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')) as Prose
@@ -279,10 +279,13 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
-  const coverage = [
-    review.mode === 'headless' ? HEADLESS_NOTE : undefined,
-    review.verdict.fastApproval ? undefined : prose.header, ...stageNotes, exclusions,
-  ].filter(Boolean)
+  const verdictNotes: string[] = []
+  const coverage = review.mode === 'headless' ? [HEADLESS_NOTE] : []
+  for (const note of stageNotes.filter(Boolean)) {
+    const target = /^(?:Removed behaviour|Deep suggested):/.test(note) ? verdictNotes : coverage
+    target.push(note)
+  }
+  if (exclusions) coverage.push(exclusions)
   const actionable: string[] = []
   const otherFindings: string[] = []
   const overflow: string[] = []
@@ -321,14 +324,14 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
       }
     }
     if (entries.length) {
-      const sections = i < 2 ? actionable : otherFindings
-      sections.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
+      const target = i < 2 ? actionable : otherFindings
+      target.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
     }
   }
   overflow.push(...(prose.settled ?? []).map(settledNote))
   const disagreements = prose.explainerDisagreements ?? []
   const sections = [
-    heading, fastApproval, ...actionable,
+    heading, fastApproval ?? prose.header, ...verdictNotes, ...actionable,
     ...(actionable.length && coverage.length ? ['## Review coverage'] : []), ...coverage,
     `## What this PR does\n${prose.summary?.trim() ?? ''}`,
     ...otherFindings, mechanical, prose.notes, disagreements.length

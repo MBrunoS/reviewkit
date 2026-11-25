@@ -50,6 +50,16 @@ it('renders a stored final review with its pinned finding', () => {
   `)
 })
 
+it('shows recommendations and removed behaviour before actionable findings', () => {
+  const saved = record()
+  const warning = 'The retry path changed shape. Rerun with `--standard`.'
+  expect(renderRecord(record({ prose: { ...saved.prose, header: warning } }))).toContain(`${warning}\n\n## Should fix`)
+
+  const removed = 'Removed behaviour: 1 not fully replaced'
+  const deeper = deepSuggestion(['1 removed behaviour not fully replaced'])!
+  expect(renderRecord(record({ stageNotes: [removed, ...saved.stageNotes, deeper] }))).toContain(`${removed}\n\n${deeper}\n\n## Should fix`)
+})
+
 it('renders a stored trivial review with unknown scope', () => {
   const { review } = record()
   expect(renderRecord(record({

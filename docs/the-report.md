@@ -54,7 +54,7 @@ The full definitions: `skills/review-pr/categories.md`. Examples and caps: `skil
 
 ## The sections
 
-Blockers and Should fix items appear immediately after the verdict and any Lite recommendation. When there are actionable findings, **Review coverage** below them holds the scope, stage outcomes, and evidence gaps.
+Blockers and Should fix items follow the verdict, any report header or recommendation, and the removed-behaviour count when present. When there are actionable findings, **Review coverage** below them holds the scope, stage outcomes, and evidence gaps.
 
 | Section | Always? | What it holds |
 | --- | --- | --- |
