@@ -1,0 +1,52 @@
+import { basename, dirname, resolve } from 'node:path'
+import { STORED_LEVELS } from '../../../scripts/review/depth'
+import { STAGES } from '../../../scripts/review/runs'
+import { mergeSettings } from '../../../scripts/review/settings'
+import { stageSpec } from '../../../scripts/review/stage-spec'
+import type { Run } from '../../../scripts/review/state'
+
+const root = resolve(__dirname, '../../..')
+const settings = mergeSettings({})
+const config = { schema: 1 as const, version: '0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
+const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null, config }
+const PURPOSES = { review: config, testing: { ...config, purpose: 'testing' as const } }
+
+/**
+ * What a purpose and level decide in every stage spec: skill, inputs, budget, verifier and
+ * instructions. Each distinct instruction is written once, and specs list them by index.
+ */
+function profileView(): { instructions: string[]; specs: Record<string, unknown> } {
+  const instructions: string[] = []
+  const specs: Record<string, unknown> = {}
+  for (const [purpose, runConfig] of Object.entries(PURPOSES)) {
+    for (const level of STORED_LEVELS) {
+      for (const stage of STAGES) {
+        const spec = stageSpec({ ...run, level, config: runConfig }, stage, 'claude', settings, root, 1000)
+        specs[`${purpose} ${level} ${stage}`] = {
+          purpose: 'purpose' in spec ? spec.purpose : null,
+          skill: basename(dirname(spec.skillPath)),
+          inputs: spec.inputs.map((input) => basename(input)),
+          budget: { ...spec.budget, enforcement: undefined },
+          verification: 'verification' in spec,
+          explainScope: 'explainScope' in spec ? spec.explainScope : null,
+          instructions: spec.instructions.map((line) => {
+            const text = line.replaceAll(root, '<root>')
+            if (!instructions.includes(text)) instructions.push(text)
+            return instructions.indexOf(text)
+          }),
+        }
+      }
+    }
+  }
+  return { instructions, specs }
+}
+
+// The fixture was written from main's stage specs before run profiles (#122). A change to it is a change to what a stage is told.
+it('gives every purpose and level the same stage specs as before profiles', async () => {
+  const { instructions, specs } = profileView()
+  // One line per instruction and per spec, so a change shows as a readable diff.
+  const lines = (entries: string[]) => entries.map((entry) => `  ${entry}`).join(',\n')
+  const text = `{\n "instructions": [\n${lines(instructions.map((line) => JSON.stringify(line)))}\n ],\n "specs": {\n${lines(Object.entries(specs).map(([key, spec]) => `${JSON.stringify(key)}: ${JSON.stringify(spec)}`))}\n }\n}\n`
+  expect(JSON.parse(text)).toEqual({ instructions, specs })
+  await expect(text).toMatchFileSnapshot('../../fixtures/profiles/stage-specs.json')
+})
