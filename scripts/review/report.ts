@@ -16,7 +16,7 @@ import { uncheckedOf } from './evidence'
 import { enabledLenses } from './ultra-lenses'
 import { loadConfig } from './config'
 import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingFile } from './reading-guide'
-import { carryChecklist, checklistMarkdown, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
@@ -695,8 +695,9 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const fresh = () => checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks)
     const checklist = !checks.length ? undefined
       : previousChecklist === undefined ? fresh()
-      : checklistProblems(previousChecklist, checks).length === 0 ? previousChecklist
-      : carryChecklist(previousChecklist, fresh()) // Definitions changed: keep recorded results and added sections.
+      : checklistProblems(previousChecklist, checks).length === 0 ? updateChecklistResults(previousChecklist, checks)
+      // Definitions changed: keep recorded results and added sections, then let newer structured results win.
+      : updateChecklistResults(carryChecklist(previousChecklist, fresh()), checks)
     if (checklist !== undefined) {
       const problems = checklistProblems(checklist, checks)
       if (problems.length) throw new Error(problems.join('\n'))

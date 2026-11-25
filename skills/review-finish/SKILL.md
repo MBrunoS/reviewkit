@@ -59,10 +59,16 @@ For a requested same-head benchmark, compare the completed findings against the 
 
 Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check review R`.
 
-3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes:
+3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes, for a v0.7 structured draft:
 
    ```bash
    "<cli>" render "<ws>/review.json" | grep -v '^Usage: ' | gh pr comment N --body-file -
+   ```
+
+   For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:
+
+   ```bash
+   cat "<ws>/report.md" | grep -v '^Usage: ' | gh pr comment N --body-file -
    ```
 
    Then record the findings the posted report shows as filed: `"<cli>" finding file R ID… --reason "PR comment"`. `"<cli>" finding status R` lists the run's finding IDs.

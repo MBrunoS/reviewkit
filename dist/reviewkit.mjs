@@ -10807,7 +10807,7 @@ function readingFiles(root, base, head, config, notes, excluded = []) {
       changed: (Number(added) || 0) + (Number(removed) || 0),
       line: Math.max(1, change?.hunks[0]?.[at2 === "base" ? "oldStart" : "newStart"] ?? 1),
       at: at2,
-      removed: at2 === "base" || Boolean(change?.hunks.some((h) => h.oldCount > 0 && h.newCount === 0)),
+      removed: at2 === "base" || Number(removed) > 0,
       opaque: added === "-" || removed === "-" || Number(added) === 0 && Number(removed) === 0,
       risk: chooseDepth(0, [path], riskPatterns(notes)).risk,
       excluded: excluded.includes(path)
@@ -10942,6 +10942,19 @@ function checklistResults(checks, markdown) {
     const notes = /^\*\*Notes:\*\*[ \t]*([\s\S]*)/m.exec(body)?.[1]?.trim() ?? "";
     return { ...check, result: { status: status2, notes } };
   });
+}
+function updateChecklistResults(markdown, checks) {
+  for (const check of checks) {
+    const result = check.result;
+    if (!result) continue;
+    markdown = markdown.replace(
+      new RegExp(`(^## ${check.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m"),
+      (_section, heading, body) => heading + body.replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`).replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes) => notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}
+
+`)
+    );
+  }
+  return markdown;
 }
 function checklistProblems(markdown, checks) {
   return checks.flatMap((check) => {
@@ -12826,7 +12839,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       if (problems2.length) throw new Error(problems2.join("\n"));
     }
     const fresh = () => checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks);
-    const checklist = !checks.length ? void 0 : previousChecklist === void 0 ? fresh() : checklistProblems(previousChecklist, checks).length === 0 ? previousChecklist : carryChecklist(previousChecklist, fresh());
+    const checklist = !checks.length ? void 0 : previousChecklist === void 0 ? fresh() : checklistProblems(previousChecklist, checks).length === 0 ? updateChecklistResults(previousChecklist, checks) : updateChecklistResults(carryChecklist(previousChecklist, fresh()), checks);
     if (checklist !== void 0) {
       const problems2 = checklistProblems(checklist, checks);
       if (problems2.length) throw new Error(problems2.join("\n"));

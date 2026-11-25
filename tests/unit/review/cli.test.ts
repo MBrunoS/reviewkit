@@ -1747,6 +1747,17 @@ require('node:module').syncBuiltinESMExports()
     step('stage', 'done', id, 'report')
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
+    // Exercise the legacy posting command from the finish skill with an authorized-post stub.
+    const skill = readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')
+    const posting = skill.split('For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:')[1]
+      .split('```bash\n')[1].split('```')[0].trim().replaceAll('<ws>', join(repo, workspace))
+    const posted = join(repo, 'posted-comment.md')
+    const shell = `gh() { [ "$*" = 'pr comment N --body-file -' ] || return 1; cat > "$POSTED_BODY"; }; ${posting}`
+    write(id, 'report.md', markdown + '\nUsage: private cost details\n')
+    const post = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', shell], { cwd: repo, env: { ...env, POSTED_BODY: posted }, encoding: 'utf8' })
+    expect(post.status, post.stderr).toBe(0)
+    expect(readFileSync(posted, 'utf8')).toBe(markdown + '\n')
+    write(id, 'report.md', markdown)
     step('cleanup', '--trim', id, '--keep-review')
     step('check', 'report', id, '--final')
     step('stage', 'done', id, 'finish')
@@ -5050,6 +5061,28 @@ describe('reviewer focus and manual testing (#114)', () => {
     write(r.id, 'checklist.md', completed)
     step('cleanup', '--trim', r.id)
     expect(artifact(r.id, 'checklist.md')).toContain('**Result:** pass')
+    step('check', 'report', r.id)
+  })
+
+  it.each([['pass', 'fail'], ['fail', 'pass']] as const)('reconciles %s to %s chat corrections with retained preparation', (before, after) => {
+    const base = taskCommit(12)
+    const head = taskCommit(13)
+    const r = seed({ base, mergeBase: base, head })
+    intent(r.id)
+    const prose = { summary: summary(sourceLink(head, 13), 13), manualChecks: [{ ...manualCheck, result: { status: before, notes: 'Old observation.' } }] }
+    write(r.id, 'report-prose.json', JSON.stringify(prose))
+    step('report', r.id)
+    const preparation = '\n## Prepared environment\nDirectory: /tmp/prepared-app\nNo app was started.\n'
+    write(r.id, 'checklist.md', artifact(r.id, 'checklist.md') + preparation)
+    const result = { status: after, notes: 'Corrected observation.\nAdditional detail.', checkedBy: 'Reviewer' }
+    write(r.id, 'report-prose.json', JSON.stringify({ ...prose, manualChecks: [{ ...manualCheck, result }] }))
+    step('report', r.id)
+    expect(JSON.parse(artifact(r.id, 'review.json')).manualChecks[0].result).toEqual(result)
+    const checklist = artifact(r.id, 'checklist.md')
+    expect(checklist).toContain(`**Result:** ${after}`)
+    expect(checklist).toContain('**Notes:** Corrected observation.\nAdditional detail.')
+    expect(checklist).not.toContain('Old observation.')
+    expect(checklist).toContain(preparation)
     step('check', 'report', r.id)
   })
 

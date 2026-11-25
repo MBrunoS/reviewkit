@@ -79,6 +79,20 @@ export function checklistResults(checks: ManualCheck[], markdown: string): Manua
   })
 }
 
+/** Refresh results without discarding preparation sections or additions to check definitions. */
+export function updateChecklistResults(markdown: string, checks: ManualCheck[]): string {
+  for (const check of checks) {
+    const result = check.result
+    if (!result) continue
+    markdown = markdown.replace(new RegExp(`(^## ${check.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm'),
+      (_section, heading: string, body: string) => heading + body
+        .replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`)
+        .replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes: string) =>
+          notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}\n\n`))
+  }
+  return markdown
+}
+
 /** Check definitions stay intact when the hand-off adds URLs and a human fills results. */
 export function checklistProblems(markdown: string, checks: ManualCheck[]): string[] {
   return checks.flatMap((check) => {
