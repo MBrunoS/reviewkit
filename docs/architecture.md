@@ -70,9 +70,9 @@ The coordinator puts its installation's `bin/` on PATH for each CLI call. Sessio
 | `reviewkit cleanup --purge [--history] [--dry-run]` | `purge.ts` | Removes what ReviewKit created for this repository: local apps, workspaces, refs and unfinished runs. Finished runs stay as history unless `--history` is given. Other repositories' records stay |
 | `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
 | `reviewkit settings init` | `settings.ts` | Creates personal settings if absent |
-| `reviewkit help [--all] [<command>]` | `cli.ts` | Lists the commands you run yourself; `--all` adds those the review skills run. With a command, its options |
+| `reviewkit help [agent \| --all] [<command>]` | `cli.ts` | Lists the commands a person types; `agent` lists the plumbing instead, `--all` both. With a command, its options |
 
-`reviewkit help` lists only the commands a person runs. The rest are the review skills' lifecycle API, marked `audience: 'agent'` in `cli.ts` and listed by `reviewkit help --all`. Session-log parsing (`usage.ts`) recognizes both spellings of `check report`.
+`reviewkit help` lists only the commands a person types. The rest are plumbing: the review skills' lifecycle API, the headless hook and the delivery commands, listed by `reviewkit help agent`. `COMMAND_REGISTRY` in `cli.ts` gives every command, group subcommand (`run start`) and form of a command that takes a verb or a mode (`finding file`, `report --show`, `status --record`) exactly one audience, `user` or `agent`, so a person and the skills can share a command. A unit test checks that each is in exactly one list. `run start --help` groups its flags by concept: target, level, purpose and reviewing again. Session-log parsing (`usage.ts`) recognizes both spellings of `check report`.
 
 Library modules, without a command:
 - `paths.ts` classifies a path into its kind.
@@ -87,7 +87,7 @@ The modules that decide things are pure (data in, data out), so they're unit-tes
 
 - `bin/reviewkit` only finds the clone and runs `node dist/reviewkit.mjs "$@"`. Every command, `help`, `root` and `stage` included, lives in Node.
 - `dist/reviewkit.mjs` is `scripts/review/cli.ts` bundled with esbuild, and only Node's built-in modules stay outside it. It's committed, so the clone needs no `node_modules` or `tsx` to run a review. Only the installer still does.
-- **One table of commands.** `COMMANDS` in `cli.ts` holds each command's usage line, summary and options. `reviewkit help` is generated from it. Flags are parsed there with `node:util` `parseArgs`, strictly, so every command refuses an unknown flag the same way, with exit code 2.
+- **One table of commands.** `COMMANDS` in `cli.ts` holds each command's usage line, summary, audience and options. `reviewkit help` and `COMMAND_REGISTRY` are generated from it. Flags are parsed there with `node:util` `parseArgs`, strictly, so every command refuses an unknown flag the same way, with exit code 2.
 - **Each command is a module exporting `main(args)`**, which gets its positionals and flags already parsed. `cli.ts` imports only the command it runs.
 - **No `import.meta.url` entry checks.** In one bundle every module has the same `import.meta.url`, so such a check is true for all of them, and `cleanup`'s command would run inside `run start`.
 - Bundled, a command starts in about 40 ms, against about 130 ms through `tsx` (`reviewkit settings`, measured 2026-11-10).

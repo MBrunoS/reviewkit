@@ -71,6 +71,8 @@ From inside the repository the PR belongs to:
 | `/reviewkit:review <N> --finish` | `$review <N> --finish` | After the hand-off: merges your results into the final report, from any session |
 | `/reviewkit:review <N> --post` | `$review <N> --post` | Same, and at the end offers to post the report as a PR comment |
 
+Which target, level and purpose fits a change, and what routing picks on its own: [Choosing a review](choosing-a-review.md).
+
 You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch", "I fixed it, check again" or "here's what I found in the manual checks", and it runs the matching command. With no PR number, it reviews the branch's open PR, or else your uncommitted changes, or else the branch's commits since the default branch, and says which it picked.
 
 **Reviewing again.** Once a PR has a finished review, reviewing it again covers only the commits pushed since then, and rechecks the earlier review's open findings. Add `--full` (or ask for a full review) to review the whole PR again. If you haven't pushed your fixes yet, nothing starts, and it says how to review them: push them, or review local commits with `--range` or uncommitted changes with `--uncommitted`.

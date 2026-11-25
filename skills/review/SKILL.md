@@ -12,6 +12,8 @@ Resolve `<root>` from the supplied skill path by following any manual installati
 
 Run commands in the repository under review. For each `reviewkit` command below, use `PATH="<root>/bin:$PATH" reviewkit ...` so it uses this installation's bundle, including when SessionStart cannot set PATH. When passing `<cli>` to a skill, pass the absolute `<root>/bin/reviewkit` path. Bind `<entry>` to `/reviewkit:review` for Claude Code plugins, `/review` for manual Claude Code installation, or `$review` for Codex. If a review command reports a GitHub authentication failure, show its diagnostic and suggest `gh auth login`.
 
+`reviewkit help` lists only the commands a person types. The lifecycle commands this skill and the stage skills run (`work`, `submit`, `next`, `stage`, `finding add`, `report`, `check report`, `status --record` and the rest) are listed by `reviewkit help agent`, and `reviewkit help <command>` prints one's options.
+
 ## Understanding the request
 
 People ask in their own words, and need not know any command or flag. Arguments, when given, win. Otherwise map the request, in this session's context, to what to run:
