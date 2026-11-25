@@ -46,8 +46,10 @@ export const DEFAULT_RISK_PATHS: readonly RegExp[] = [
   /(?:^|\/)(?:db|database)\/(?:[^/]+\/)*?(?:[^/]*[._-])?schema(?:[/._-]|$)/i,
   // A code file named exactly schema, or in a schema directory: src/lib/schema.ts (Drizzle), models/schema.py, src/schema/index.ts
   /(?:^|\/)schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:[cm]?[jt]sx?|py|rb|go|rs|kt|java|cs|php|exs?)$/i,
-  // API contracts: GraphQL and protobuf schemas, OpenAPI and Swagger specs
-  /\.(?:graphqls?|gql|proto)$|(?:^|[/._-])(?:openapi|swagger)(?:[/._-]|$)/i,
+  // API contracts: protobuf files; GraphQL schemas, not client queries (schema.graphql, user.schema.gql, schema/*.graphql, *.graphqls)
+  /\.proto$|\.graphqls$|(?:^|[/.])schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:graphql|gql)$/i,
+  // OpenAPI and Swagger spec files, not their UI assets or guides: openapi.yaml, api/openapi.schema.yaml, swagger/v1.json
+  /(?:^|[/._-])(?:openapi|swagger)(?:[._-][^/]*)?\.(?:ya?ml|json)$|(?:^|\/)(?:openapi|swagger)\/(?:[^/]+\/)*[^/]+\.(?:ya?ml|json)$/i,
 ]
 
 /**

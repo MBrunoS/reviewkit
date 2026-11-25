@@ -96,15 +96,17 @@ describe('built-in risk paths (#120)', () => {
       'db/schema.rb', 'db/structure.sql', 'sql/schema.sql', 'packages/db/schema.sql', 'src/db/schema.ts',
       'packages/database/src/schema/users.ts', 'server/db/user-schema.ts', 'db/schema/generated.ts',
       'schema/user.sql', 'db/schema_v2.sql', 'src/lib/schema.ts', 'src/server/schema.ts', 'src/schema/index.ts', 'models/schema.py', 'src/validation/schema.ts',
-      'src/graphql/schema.graphql', 'schema.graphql', 'api/query.gql', 'proto/schema.proto', 'api/openapi.schema.yaml', 'openapi.yaml', 'docs/swagger.json',
+      'src/graphql/schema.graphql', 'schema.graphql', 'api/user.schema.gql', 'schema/types.graphql', 'api/schema.graphqls', 'proto/schema.proto', 'api/v1/user.proto',
+      'api/openapi.schema.yaml', 'openapi.yaml', 'docs/swagger.json', 'swagger/v1.json', 'api/openapi/paths.yml',
     ]) expect(riskPath([path], []), path).toBe(path)
   })
 
-  it('leaves client form schemas, JSON schema files and schema inside a longer name alone', () => {
+  it('leaves client form schemas, JSON schema files, client GraphQL queries, API doc assets and schema inside a longer name alone', () => {
     for (const path of [
       'spec/review.schema.json', 'spec/stats.schema.json', 'src/forms/create-api-key-form-schema.ts',
       'apps/web/src/features/vehicles/vehicle-form-schema.ts', 'src/forms/user.schema.ts', 'spec/schema/review.json',
       'docs/schema.md', 'src/authoring/editor.ts', 'src/dbg/schema.json', 'src/schemaless.ts', 'src/protocol.ts',
+      'src/queries/getUser.graphql', 'src/components/UserCard.gql', 'public/swagger-ui/index.css', 'public/swagger-ui/config.json', 'src/swagger-theme.css', 'docs/openapi-guide.md',
     ]) expect(riskPath([path], []), path).toBeUndefined()
   })
 
