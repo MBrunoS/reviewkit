@@ -1,0 +1,271 @@
+{
+  "specVersion": "0.8",
+  "reviewId": "7-1",
+  "phase": "final",
+  "mode": "interactive",
+  "subject": {
+    "repository": "example/tasks",
+    "kind": "pullRequest",
+    "pullRequest": 7,
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "verdict": {
+    "blocking": true,
+    "counts": {
+      "Blocker": 1,
+      "Should fix": 2,
+      "Test improvement": 1,
+      "Follow-up": 1
+    },
+    "risk": "H",
+    "producedBy": {
+      "tool": "reviewkit",
+      "version": "0.2.0"
+    }
+  },
+  "findings": [
+    {
+      "findingId": "22222222-1111-4111-8111-222222222222",
+      "category": "Blocker",
+      "risk": "H",
+      "path": "src/api/tasks.ts",
+      "startLine": 41,
+      "endLine": 41,
+      "quote": "if (timedOut) return save(task)",
+      "rule": "retry-safety",
+      "evidence": {
+        "kind": "proof",
+        "text": "Reproduced: tenant B read tenant A task after a forced timeout (pnpm vitest run tests/tenant.test.ts)."
+      },
+      "title": "Tenant check is skipped on the retry path",
+      "what": "Save again after a timeout.",
+      "reason": "The reviewer must verify deduplication.",
+      "fix": "Call assertTenant() before the retry branch, and add a test with two tenants."
+    },
+    {
+      "findingId": "11111111-1111-4111-8111-111111111111",
+      "category": "Should fix",
+      "risk": "H",
+      "path": "src/task.ts",
+      "startLine": 12,
+      "endLine": 12,
+      "quote": "save(task)",
+      "rule": "retry-safety",
+      "evidence": {
+        "kind": "claim",
+        "text": "Two retries may save two tasks."
+      },
+      "title": "A retry can save twice",
+      "what": "Save again after a timeout.",
+      "reason": "The reviewer must verify deduplication.",
+      "fix": "Deduplicate requests with a stable key."
+    },
+    {
+      "findingId": "33333333-1111-4111-8111-333333333333",
+      "category": "Should fix",
+      "risk": "M",
+      "path": "src/task.ts",
+      "startLine": 30,
+      "endLine": 30,
+      "quote": "catch {}",
+      "rule": "retry-safety",
+      "evidence": {
+        "kind": "claim",
+        "text": "catch {} drops the TimeoutError, so a second timeout reports success to the caller."
+      },
+      "title": "Timeout error is swallowed",
+      "what": "Save again after a timeout.",
+      "reason": "The reviewer must verify deduplication.",
+      "fix": "Rethrow after the second attempt and return 504."
+    },
+    {
+      "findingId": "44444444-1111-4111-8111-444444444444",
+      "category": "Test improvement",
+      "risk": "L",
+      "path": "tests/task.test.ts",
+      "startLine": 18,
+      "endLine": 18,
+      "quote": "it('retries once'",
+      "rule": "retry-safety",
+      "evidence": {
+        "kind": "claim",
+        "text": "Only the single-timeout path is exercised; the double-timeout branch has no test."
+      },
+      "title": "The retry test never times out twice",
+      "what": "Save again after a timeout.",
+      "reason": "The reviewer must verify deduplication.",
+      "fix": "Add a case with two forced timeouts that expects 504."
+    },
+    {
+      "findingId": "55555555-1111-4111-8111-555555555555",
+      "category": "Follow-up",
+      "risk": "L",
+      "path": "src/log.ts",
+      "startLine": 7,
+      "endLine": 7,
+      "quote": "log.info('retry')",
+      "rule": "retry-safety",
+      "evidence": {
+        "kind": "claim",
+        "text": "The log line cannot be correlated with the request that retried."
+      },
+      "title": "Retry log line has no request id",
+      "what": "Save again after a timeout.",
+      "reason": "The reviewer must verify deduplication.",
+      "fix": "Include the idempotency key in the retry log line."
+    }
+  ],
+  "provenance": {},
+  "verification": {
+    "checked": 0,
+    "refuted": 0,
+    "notRun": "off"
+  },
+  "level": "standard",
+  "coverage": {
+    "complete": true,
+    "unchecked": [],
+    "skipped": []
+  },
+  "title": "Save tasks",
+  "summary": [
+    "Save tasks with retry handling.",
+    "A timed-out save is retried once with the same idempotency key."
+  ],
+  "changes": [
+    {
+      "change": "Retry saving",
+      "locations": [
+        {
+          "path": "src/task.ts",
+          "startLine": 12,
+          "endLine": 12,
+          "revision": "head"
+        }
+      ],
+      "explainedBy": "Intent: recover from timeouts"
+    }
+  ],
+  "readingGuide": [
+    {
+      "path": "src/api/tasks.ts",
+      "kind": "source",
+      "line": 41,
+      "at": "head",
+      "changed": 24,
+      "removed": false,
+      "risk": true,
+      "excluded": false,
+      "group": "Read closely",
+      "evidence": [
+        "Blocker finding",
+        "Touches tenant isolation"
+      ]
+    },
+    {
+      "path": "src/task.ts",
+      "kind": "source",
+      "line": 12,
+      "at": "head",
+      "changed": 8,
+      "removed": false,
+      "risk": false,
+      "excluded": false,
+      "group": "Read closely",
+      "evidence": [
+        "Should fix finding"
+      ]
+    },
+    {
+      "path": "tests/task.test.ts",
+      "kind": "test",
+      "line": 18,
+      "at": "head",
+      "changed": 16,
+      "removed": false,
+      "risk": false,
+      "excluded": false,
+      "group": "Read closely",
+      "evidence": [
+        "Test improvement finding"
+      ]
+    },
+    {
+      "path": "src/log.ts",
+      "kind": "source",
+      "line": 7,
+      "at": "head",
+      "changed": 2,
+      "removed": false,
+      "risk": false,
+      "excluded": false,
+      "group": "Read closely",
+      "evidence": [
+        "Follow-up finding"
+      ]
+    },
+    {
+      "path": "src/util/retry.ts",
+      "kind": "source",
+      "line": 4,
+      "at": "head",
+      "changed": 12,
+      "removed": false,
+      "risk": false,
+      "excluded": false,
+      "group": "Skim",
+      "evidence": [
+        "Small helper, no finding"
+      ]
+    },
+    {
+      "path": "docs/tasks.md",
+      "kind": "docs",
+      "line": 1,
+      "at": "head",
+      "changed": 6,
+      "removed": false,
+      "risk": false,
+      "excluded": false,
+      "group": "Skim",
+      "evidence": [
+        "Docs for the retry"
+      ]
+    },
+    {
+      "path": "package.json",
+      "kind": "config",
+      "line": 3,
+      "at": "head",
+      "changed": 1,
+      "removed": false,
+      "risk": false,
+      "excluded": false,
+      "group": "Safe to skip",
+      "evidence": [
+        "Version bump only"
+      ]
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "kind": "generated",
+      "line": 1,
+      "at": "head",
+      "changed": 40,
+      "removed": false,
+      "risk": false,
+      "excluded": false,
+      "group": "Safe to skip",
+      "evidence": [
+        "Lockfile"
+      ]
+    }
+  ],
+  "manualChecks": [],
+  "presentation": {
+    "stageNotes": [],
+    "scopeUnknown": false
+  },
+  "purpose": "codeReview"
+}

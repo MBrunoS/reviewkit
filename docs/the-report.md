@@ -124,6 +124,10 @@ It checks the shape, not whether the evidence is convincing. That part is still 
   The first review at a level has nothing to compare with, so it says it sets the baseline.
 - **The workspace is trimmed** to `report.md`, `review.json` and any unfiled drafts. The next review in the repository removes the workspaces of PRs that have closed.
 
+## The review in a terminal
+
+`reviewkit ui [<run|pr>]`, or plain `reviewkit` in a terminal, shows the same review full screen: the verdict first, then the findings by category, the reading guide and, for a QA run, the hand-off. Keys file or dismiss a finding as `reviewkit finding file|dismiss` do. It reads `review.json` as the state database keeps it, never `report.md`. See [tui.md](tui.md).
+
 ## The review as a web page
 
 `report.md` is long. `reviewkit report <run|pr> --html` writes the same review as one self-contained HTML page, and `--open` opens it. `--open` and `--out <file>` each imply `--html`, so `reviewkit report 42 --out pr42.html` writes the page too. The page can't be combined with `--show`, `--final` or `--verification-input`. With a PR number it takes the PR's newest finished run (or, before any finished, the newest run that has a `review.json`).

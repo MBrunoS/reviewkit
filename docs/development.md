@@ -8,10 +8,10 @@
 pnpm install
 pnpm test        # vitest: everything under tests/
 pnpm typecheck
-pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
+pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs, and scripts/tui/ into dist/reviewkit-tui.mjs
 ```
 
-**Rebuild after changing `scripts/review/`, and commit `dist/reviewkit.mjs` with it.** `reviewkit` runs the bundle, not the sources, so until you rebuild it runs the old code. CI (`.github/workflows/ci.yml`) rebuilds and fails when the committed bundle differs. `esbuild` is pinned to an exact version, because its output can change between versions. To run a command from the sources instead, use `pnpm exec tsx scripts/review/cli.ts <command> …`.
+**Rebuild after changing `scripts/review/` or `scripts/tui/`, and commit `dist/` with it.** `reviewkit` runs the bundle, not the sources, so until you rebuild it runs the old code. CI (`.github/workflows/ci.yml`) rebuilds and fails when the committed bundle differs. `esbuild` is pinned to an exact version, because its output can change between versions. To run a command from the sources instead, use `pnpm exec tsx scripts/review/cli.ts <command> …`.
 
 | Tests | Cover |
 | --- | --- |
@@ -32,6 +32,10 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/state.test.ts` | The database: runs and their numbering, joining an active run, replacing one, two connections and three racing processes on one file, usage history, deletion |
 | `tests/unit/review/pr-template.test.ts` | The shipped PR template: identical to ReviewKit's own, its trivial box matched by the default `trivialCheckbox`, no live `## Expected paths` heading |
 | `tests/unit/review/depth.test.ts`, `routing-signals.test.ts` | Routing: change regions and their size, the per-file cap, comment detection, the Lite line limit, breadth for Deep, the built-in and project risk paths, and the reason's wording (#120) |
+| `tests/unit/tui/browser.test.tsx` | The report browser rendered by `ink-testing-library` at 100×30 and 60×20, keys sent through stdin: a code review and a QA run, expanding, tabs, the filter, the help, filing and dismissing. Frames are snapshots |
+| `tests/unit/tui/source.test.ts` | The browser's data on a real state database: the runs it offers, decisions recorded as `finding file|dismiss` record them, and only user commands as actions |
+| `tests/unit/tui/bundle.test.ts` | No Ink, React or Yoga in `dist/reviewkit.mjs`, plain commands without `dist/reviewkit-tui.mjs`, and a generous startup budget for `status` and `--help` |
+| `tests/unit/tui/pty.test.ts` | The built TUI in a pseudo-terminal (`pty-driver.py`, python3): the alternate screen left on `q` and Ctrl-C with the terminal modes restored, `$EDITOR` at `path:line`, `NO_COLOR`. Skipped, with a warning, where there is no python3 or pseudo-terminal |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
 The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and revert check runner overrides.

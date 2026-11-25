@@ -4,6 +4,7 @@
 // Every command is a row in COMMANDS: its usage line, its options, and a lazy
 // import of the module whose main() runs it. Each command loads only when it
 // runs, and its flags are checked here, the same way for all of them.
+import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -184,6 +185,12 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, html: flag, open: flag, out: value, since: value, pr: value, 'all-repos': flag },
     load: async () => ({ main: (await import('./stage')).status }),
   }),
+  ui: {
+    usage: 'ui [<run|pr>]',
+    summary: 'browse a finished review in the terminal; plain reviewkit opens it too',
+    audience: 'user',
+    load: async () => ({ main: openTui }),
+  },
   report: withForms({
     report: {
       usage: 'report <run> [--final|--verification-input [--host claude|codex]]',
@@ -350,6 +357,28 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
   },
 }
 
+/**
+ * `reviewkit ui`, and plain `reviewkit` in a terminal: the TUI (#124). It is
+ * bundled apart, as dist/reviewkit-tui.mjs (scripts/build.mjs), and imported
+ * only here, so no other command loads Ink, React or Yoga.
+ */
+async function openTui(args: Args): Promise<void> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error('reviewkit ui needs an interactive terminal; `reviewkit status` lists the finished reviews and `reviewkit report <run> --show` prints one')
+    process.exit(2)
+  }
+  // Ink's colours ignore NO_COLOR (https://no-color.org); FORCE_COLOR=0 turns them off, and must be set before Ink loads.
+  if (process.env.NO_COLOR) process.env.FORCE_COLOR = '0'
+  const { main } = await import('../tui/index')
+  await main(args)
+}
+
+/** Whether plain `reviewkit` opens the TUI: in a terminal (stdin and stdout), inside a git repository. Otherwise it prints the help, as always. */
+function opensTui(): boolean {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return false
+  return spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' }).status === 0
+}
+
 /** One thing to type: a command, a group's subcommand (`run start`) or a form (`finding file`). */
 export interface CommandEntry {
   /** What to type after `reviewkit`, without arguments: `status`, `run start`, `finding file`, `status --record`. */
@@ -401,8 +430,8 @@ export function helpText({ audience = 'user', all = false }: { audience?: Audien
     'usage: reviewkit <command> [args]',
     '',
     ...(audience === 'agent' && !all ? plumbing : [
-      'To review, run /review <N> in Claude Code or $review <N> in Codex, inside the repository.',
-      'Which review fits which change: docs/choosing-a-review.md. Commands you can type:',
+      // One line, so every command a person types still fits one 24-line screen.
+      'Run /review <N> in Claude Code or $review <N> in Codex. Which fits: docs/choosing-a-review.md',
       '',
       ...user,
       ...(all ? ['', ...plumbing] : []),
@@ -454,6 +483,7 @@ async function run(argv: string[]): Promise<void> {
     process.exit(2)
   }
   const [name, ...rest] = argv
+  if (name === undefined && opensTui()) return run(['ui'])
   if (name === undefined || name === 'help' || name === '-h' || name === '--help') {
     const all = rest.includes('--all')
     const [topic, sub] = rest.filter((arg) => arg !== '--all')

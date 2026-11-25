@@ -183,7 +183,7 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'review', 'watch', 'status', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
+      'run start', 'run cancel', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
       'check config', 'compare', 'revert-check --base', 'export', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([

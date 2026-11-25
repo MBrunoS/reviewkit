@@ -1,0 +1,134 @@
+/**
+ * The report browser's view model: a finished review (review.json, or the
+ * review the state database keeps for it) turned into the rows each tab draws.
+ * Pure: no terminal, no database. It never reads report.md.
+ */
+import type { Review } from '../review/check-review'
+import type { ManualCheck } from '../review/manual-checklist'
+import { READING_GROUPS } from '../review/reading-guide'
+import { outcomeOf, OUTCOME_WORDS, testingOutcome, type Outcome, type TestingCase } from '../review/testing-report'
+
+export type { Review }
+export type ReviewFinding = Review['findings'][number]
+export type GuideEntry = NonNullable<Review['readingGuide']>[number]
+
+/** The reviewer's decision on a finding, as `finding status` reports it. */
+export interface Mark {
+  decision: 'filed' | 'dismissed'
+  kind?: string
+  reason?: string
+}
+
+export const SECTIONS = [
+  { name: 'Blockers', categories: ['Blocker'] },
+  { name: 'Should fix', categories: ['Should fix'] },
+  { name: 'Also noted', categories: ['Test improvement', 'Follow-up'] },
+] as const
+export type SectionName = (typeof SECTIONS)[number]['name']
+
+export const GROUPS = READING_GROUPS
+
+export const isQa = (review: Pick<Review, 'purpose'>): boolean => review.purpose === 'testing'
+
+/** Findings in display order (Blockers, Should fix, Also noted), so a cursor index maps to one finding. */
+export function orderedFindings(review: Review): ReviewFinding[] {
+  return SECTIONS.flatMap((section) => review.findings.filter((f) => (section.categories as readonly string[]).includes(f.category)))
+}
+
+export function sectionOf(finding: ReviewFinding): SectionName {
+  return SECTIONS.find((section) => (section.categories as readonly string[]).includes(finding.category))!.name
+}
+
+/** Where a finding points, when it points at code (a scope finding doesn't). */
+export function locationOf(finding: ReviewFinding): { path: string; line: number } | undefined {
+  return 'path' in finding && finding.path ? { path: finding.path, line: finding.startLine ?? 1 } : undefined
+}
+
+export const locationText = (at: { path: string; line?: number } | undefined): string => (at ? `${at.path}:${at.line ?? 1}` : '')
+
+export const titleOf = (finding: ReviewFinding): string => finding.title ?? finding.rule
+
+export const disputed = (finding: ReviewFinding): boolean =>
+  'verification' in finding && finding.verification?.outcome === 'disputed'
+
+export type Tone = 'bad' | 'warn' | 'good'
+
+/** The verdict, first thing on screen: what to do with the change, then the counts. */
+export function verdictOf(review: Review): { text: string; tone: Tone } {
+  if (isQa(review)) {
+    const failed = (review.testing?.cases ?? []).some((c) => outcomeOf(c, review.manualChecks ?? []) === 'failed') ||
+      (review.manualChecks ?? []).some((check) => check.result?.status === 'fail')
+    return { text: `QA, not a code review · ${testingOutcome(review)}`, tone: failed ? 'bad' : 'good' }
+  }
+  const counts = review.verdict.counts
+  const also = (counts['Test improvement'] ?? 0) + (counts['Follow-up'] ?? 0)
+  const tally = `${counts.Blocker} blocker${counts.Blocker === 1 ? '' : 's'} · ${counts['Should fix']} should fix · ${also} also noted · risk ${review.verdict.risk}`
+  if (review.verdict.blocking) return { text: `Request changes · ${tally}`, tone: 'bad' }
+  if (counts['Should fix']) return { text: `Ask before approving · ${tally}`, tone: 'warn' }
+  return { text: `Nothing blocks · ${tally}`, tone: 'good' }
+}
+
+/** "PR #7", "commit 0123456789ab", … */
+export function subjectText(review: Review): string {
+  const { kind = 'pullRequest', pullRequest, base, head } = review.subject
+  const short = (sha: string) => sha.slice(0, 12)
+  switch (kind) {
+    case 'pullRequest': return `PR #${pullRequest}`
+    case 'commit': return `commit ${short(head)}`
+    case 'range': return `range ${short(base)}..${short(head)}`
+    case 'uncommitted': return 'uncommitted changes'
+  }
+}
+
+export function guideEntries(review: Review): GuideEntry[] {
+  const guide = review.readingGuide ?? []
+  return GROUPS.flatMap((group) => guide.filter((entry) => entry.group === group))
+}
+
+export interface HandoffCase { item: TestingCase; outcome: Outcome; word: string }
+
+/** The QA hand-off: cases by risk with what probing them showed, then the checks left for a person. */
+export function handoff(review: Review): { cases: HandoffCase[]; checks: ManualCheck[] } {
+  const checks = review.manualChecks ?? []
+  const order = ['H', 'M', 'L']
+  const cases = [...(review.testing?.cases ?? [])].sort((a, b) => order.indexOf(a.risk) - order.indexOf(b.risk))
+  return { cases: cases.map((item) => ({ item, outcome: outcomeOf(item, checks), word: OUTCOME_WORDS[outcomeOf(item, checks)] })), checks }
+}
+
+export const howTested = (item: TestingCase): string =>
+  item.probe !== 'notProbed' ? 'Probe on the local app' : item.manualCheck ? `By hand (${item.manualCheck})` : 'Not tested'
+
+/** Cut to `width` columns, ending in an ellipsis when cut. */
+export function truncate(text: string, width: number): string {
+  if (width <= 0) return ''
+  if (text.length <= width) return text
+  return width === 1 ? '…' : `${text.slice(0, width - 1)}…`
+}
+
+/** Word-wrap to `width` columns; a word longer than a line is cut across lines. */
+export function wrap(text: string, width: number): string[] {
+  const size = Math.max(1, width)
+  const lines: string[] = []
+  for (const paragraph of text.replace(/\t/g, ' ').split('\n')) {
+    let line = ''
+    for (const word of paragraph.split(' ').filter(Boolean)) {
+      let rest = word
+      while (rest.length > size) {
+        if (line) { lines.push(line); line = '' }
+        lines.push(rest.slice(0, size))
+        rest = rest.slice(size)
+      }
+      if (!line) line = rest
+      else if (line.length + 1 + rest.length <= size) line += ` ${rest}`
+      else { lines.push(line); line = rest }
+    }
+    lines.push(line)
+  }
+  return lines
+}
+
+/** Whether `query` (case-insensitive) occurs in any of `texts`. An empty query matches everything. */
+export function matches(query: string, ...texts: (string | undefined)[]): boolean {
+  const q = query.trim().toLowerCase()
+  return !q || texts.some((text) => text?.toLowerCase().includes(q))
+}

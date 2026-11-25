@@ -1,0 +1,143 @@
+// The report browser rendered with ink-testing-library: no terminal, keys through stdin,
+// frames compared to snapshots at 100×30 and 60×20 with the colours stripped.
+import { stripVTControlCharacters } from 'node:util'
+import { render } from 'ink-testing-library'
+import { App, type Size } from '../../../scripts/tui/app'
+import { codeReview, fixtureSource, qaReview } from './fixtures'
+
+const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
+const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: '\u001B' }
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+
+function open(review: ReturnType<typeof codeReview>, size: Size) {
+  const { source, decisions } = fixtureSource([{ id: '7-1', review }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
+  const app = render(<App source={source} initial={source.open('7-1')} size={size} />)
+  const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+  const press = async (...keys: string[]) => {
+    for (const key of keys) {
+      app.stdin.write(key)
+      await settle()
+    }
+    return frame()
+  }
+  return { app, frame, press, decisions }
+}
+
+/** Every line of a frame fits the width, and the frame the height. */
+function fits(frame: string, { columns, rows }: Size) {
+  const lines = frame.split('\n')
+  expect(lines.length).toBeLessThanOrEqual(rows)
+  for (const line of lines) expect(line.length, line).toBeLessThanOrEqual(columns)
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe.each(SIZES)('report browser at $columns×$rows', (size) => {
+  const name = `${size.columns}x${size.rows}`
+
+  it('shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter', async () => {
+    const { app, frame, press } = open(codeReview(), size)
+    await settle()
+    const frames: Record<string, string> = { list: frame() }
+    frames.expanded = await press('j', KEY.enter)
+    frames.movedWhileExpanded = await press(KEY.down)
+    frames.guide = await press('2')
+    frames.guideExpanded = await press(KEY.enter)
+    frames.help = await press('?')
+    await press(KEY.escape)
+    frames.filtered = await press('1', '/', 't', 'e', 'n', 'a', 'n', 't', KEY.enter)
+    for (const [label, text] of Object.entries(frames)) {
+      fits(text, size)
+      expect(text).toMatchSnapshot(`${name} ${label}`)
+    }
+    expect(frames.list.split('\n')[1]).toContain('Request changes')
+    expect(frames.list.indexOf('Blockers')).toBeLessThan(frames.list.indexOf('Should fix'))
+    expect(frames.list.indexOf('Should fix')).toBeLessThan(frames.list.indexOf('Also noted'))
+    expect(frames.expanded).toContain('Fix')
+    expect(frames.filtered).toContain('Tenant check')
+    expect(frames.filtered).not.toContain('Timeout error')
+    app.unmount()
+  })
+
+  it('shows a QA run: the hand-off, an expanded case and a manual check', async () => {
+    const { app, frame, press } = open(qaReview(), size)
+    await settle()
+    const frames: Record<string, string> = { handoff: frame() }
+    frames.caseExpanded = await press(KEY.enter)
+    frames.checkExpanded = await press('G', 'k')
+    frames.guide = await press(KEY.tab)
+    for (const [label, text] of Object.entries(frames)) {
+      fits(text, size)
+      expect(text).toMatchSnapshot(`${name} qa ${label}`)
+    }
+    expect(frames.handoff).toContain('QA, not a code review')
+    expect(frames.handoff).toContain('Two timeouts report failure')
+    expect(frames.checkExpanded).toContain('Two tasks appeared after reconnecting')
+    app.unmount()
+  })
+})
+
+describe('report browser actions', () => {
+  const size = SIZES[0]
+
+  it('files a finding with f, as finding file does', async () => {
+    const { app, press, decisions } = open(codeReview(), size)
+    await settle()
+    expect(await press('f')).toContain('Where you filed it')
+    const after = await press('h', 't', 't', 'p', 's', ':', '/', '/', 'x', KEY.enter)
+    expect(decisions).toEqual([{ id: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'], decision: 'file', reason: 'https://x', kind: undefined }])
+    expect(after).toContain('[filed]')
+    expect(after).toContain('run 7-1: 1 finding filed')
+    app.unmount()
+  })
+
+  it('dismisses a finding with d, a kind and a reason, and Esc cancels', async () => {
+    const { app, press, decisions } = open(codeReview(), size)
+    await settle()
+    expect(await press('j', 'd')).toContain('Dismiss as: c contradicted · d decided · n not-worth-it')
+    await press(KEY.escape)
+    expect(decisions).toEqual([])
+    await press('d', 'n')
+    const after = await press('d', 'u', 'p', KEY.enter)
+    expect(decisions).toEqual([{ id: '7-1', findingIds: ['11111111-1111-4111-8111-111111111111'], decision: 'dismiss', reason: 'dup', kind: 'not-worth-it' }])
+    expect(after).toContain('[dismissed: not-worth-it]')
+    app.unmount()
+  })
+
+  it('shows a refusal instead of recording it', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    vi.spyOn(source, 'decide').mockRejectedValue(new Error('--kind contradicted needs a --reason that cites the code'))
+    const app = render(<App source={source} initial={source.open('7-1')} size={size} />)
+    await settle()
+    for (const key of ['d', 'c', KEY.enter]) { app.stdin.write(key); await settle() }
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('refused: --kind contradicted needs a --reason')
+    app.unmount()
+  })
+
+  it('offers no file or dismiss on a QA run, and says why the editor has nothing to open', async () => {
+    const { app, press, decisions } = open(qaReview(), size)
+    await settle()
+    await press('f', 'd')
+    expect(decisions).toEqual([])
+    expect(await press('e')).toContain('Nothing to open here')
+    app.unmount()
+  })
+
+  it('picks another finished run with r, and opens the picker when there is no run', async () => {
+    const { app, press } = open(codeReview(), size)
+    await settle()
+    const picker = await press('r')
+    expect(picker).toContain('finished reviews in this repository')
+    expect(picker).toMatchSnapshot('picker')
+    const qa = await press('j', KEY.enter)
+    expect(qa).toContain('Hand-off')
+    app.unmount()
+
+    const empty = fixtureSource([])
+    const none = render(<App source={empty.source} size={size} />)
+    await settle()
+    expect(stripVTControlCharacters(none.lastFrame() ?? '')).toContain('No finished reviews in this repository yet')
+    none.unmount()
+  })
+})

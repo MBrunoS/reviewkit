@@ -28,7 +28,9 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `hooks/` | Quiet SessionStart setup, also used by the review skill |
 | `bin/reviewkit` | The command every skill runs. It runs the bundled scripts with plain `node`, from the repository under review |
 | `dist/reviewkit.mjs` | The scripts bundled into one file by `pnpm build`. Committed, so running a review needs no `node_modules` |
+| `dist/reviewkit-tui.mjs` | The TUI (`reviewkit ui`), bundled apart by `pnpm build` and loaded only when it opens. Committed beside the CLI bundle, so the plugins and the installer ship it with no change |
 | `scripts/review/` | The scripts (below) |
+| `scripts/tui/` | The TUI: `index.tsx` (entry), `app.tsx`, `screens/`, `components/`, `model.ts` (the view model over `review.json`) and `source.ts` (the state database, through the CLI's own functions). Ink and React ([tui.md](tui.md)) |
 | `scripts/install/` | The installer (below) |
 | `install.sh` | Checks prerequisites, installs the installer's dependencies, starts the installer |
 | `templates/pull_request_template.md` | The optional PR template ReviewKit ships ([pr-template.md](pr-template.md)). `review init` drafts a repository's copy from it |
@@ -89,6 +91,8 @@ The modules that decide things are pure (data in, data out), so they're unit-tes
 
 - `bin/reviewkit` only finds the clone and runs `node dist/reviewkit.mjs "$@"`. Every command, `help`, `root` and `stage` included, lives in Node.
 - `dist/reviewkit.mjs` is `scripts/review/cli.ts` bundled with esbuild, and only Node's built-in modules stay outside it. It's committed, so the clone needs no `node_modules` or `tsx` to run a review. Only the installer still does.
+- **The TUI is a second bundle.** `scripts/build.mjs` builds `scripts/tui/index.tsx` into `dist/reviewkit-tui.mjs`, with Ink, React and Yoga inside it, and turns `cli.ts`'s `import('../tui/index')` into `import('./reviewkit-tui.mjs')`. Only `reviewkit ui`, or plain `reviewkit` when stdin and stdout are terminals inside a repository, imports it, so other commands parse none of it: bundled into one file it made every command about 20 ms slower (#124). The TUI build aliases `react-devtools-core` to a stub (an external import would break the bundle), adds a `createRequire` banner (`signal-exit` calls `require`), and sets `NODE_ENV=production` (React's development build adds 0.8 MB). `tests/unit/tui/bundle.test.ts` checks that the CLI bundle holds none of it and still runs without it.
+- **The TUI changes state only through the CLI's functions.** `f` and `d` call `decideFindings` in `findings.ts`, the code `finding file|dismiss` runs, and the actions it offers must be `user` commands in `COMMAND_REGISTRY` (a test checks). It reads the review the database keeps for a finished run, never `report.md`. Ink ignores `NO_COLOR`, so `cli.ts` sets `FORCE_COLOR=0` before importing the TUI, and the selected row has a glyph as well as a colour. Fixed rows keep `flexShrink={0}`, or Yoga squashes them in narrow terminals.
 - **One table of commands.** `COMMANDS` in `cli.ts` holds each command's usage line, summary, audience and options. `reviewkit help` and `COMMAND_REGISTRY` are generated from it. Flags are parsed there with `node:util` `parseArgs`, strictly, so every command refuses an unknown flag the same way, with exit code 2.
 - **Each command is a module exporting `main(args)`**, which gets its positionals and flags already parsed. `cli.ts` imports only the command it runs.
 - **No `import.meta.url` entry checks.** In one bundle every module has the same `import.meta.url`, so such a check is true for all of them, and `cleanup`'s command would run inside `run start`.

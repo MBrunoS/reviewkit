@@ -85,14 +85,16 @@ var init_package = __esm({
         node: ">=22.13"
       },
       scripts: {
-        build: 'esbuild scripts/review/cli.ts --bundle --platform=node --format=esm --target=node22 --legal-comments=none --banner:js="// Generated from scripts/review by pnpm build. Do not edit." --outfile=dist/reviewkit.mjs --log-level=warning',
+        build: "node scripts/build.mjs",
         test: "vitest run tests",
         typecheck: "tsc --noEmit",
         "review:purge": "tsx scripts/review/cli.ts cleanup --purge"
       },
       devDependencies: {
         "@types/node": "^24.13.3",
+        "@types/react": "^19.3.3",
         esbuild: "0.28.2",
+        "ink-testing-library": "^4.0.0",
         tsx: "^4.20.5",
         typescript: "5.9.3",
         vitest: "^2.1.8"
@@ -100,7 +102,9 @@ var init_package = __esm({
       dependencies: {
         "@babel/parser": "7.29.15",
         "@clack/prompts": "^1.8.1",
-        ajv: "^8.20.0"
+        ajv: "^8.20.0",
+        ink: "8.0.0",
+        react: "19.3.1"
       }
     };
   }
@@ -9645,6 +9649,7 @@ __export(findings_exports, {
   FINDING_STAGES: () => FINDING_STAGES,
   RISKS: () => RISKS,
   addFinding: () => addFinding,
+  decideFindings: () => decideFindings,
   findingsOf: () => findingsOf,
   main: () => main
 });
@@ -9716,6 +9721,16 @@ function reviseFinding(db, repo, run2, id, input) {
     return { findingId: id, ...input };
   });
 }
+async function decideFindings(db, { run: run2, repo, root }, ids, action, reason, kind) {
+  const { nonFindingSuggestions: nonFindingSuggestions2, recordDecision: recordDecision2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+  const decision = DECIDE[action];
+  recordDecision2(db, run2, ids, decision, reason, kind);
+  const recorded = `run ${run2.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`;
+  if (decision !== "dismissed") return { recorded, suggestions: [] };
+  const { nonFindingHeadings: nonFindingHeadings2 } = await Promise.resolve().then(() => (init_settled(), settled_exports));
+  const suggestions = nonFindingSuggestions2(db, repo, { headings: nonFindingHeadings2(root), pending: run2 }).filter(({ dismissals }) => dismissals.some((d) => d.run === run2.id && ids.includes(d.findingId))).map(({ entry }) => entry);
+  return { recorded, suggestions };
+}
 async function lifecycleCommand({ positionals, values: values2 }) {
   const [action, run2, ...ids] = positionals;
   const usage = `usage: ${DECISION_USAGE} | finding status <run> [--json]`;
@@ -9723,7 +9738,7 @@ async function lifecycleCommand({ positionals, values: values2 }) {
   if (action !== "dismiss" && values2.kind !== void 0) usageError("--kind is only for finding dismiss");
   const reason = typeof values2.reason === "string" ? values2.reason.trim() || void 0 : void 0;
   const kind = typeof values2.kind === "string" ? values2.kind.trim() : void 0;
-  const { dismissalProblem: dismissalProblem2, nonFindingSuggestions: nonFindingSuggestions2, recordDecision: recordDecision2, runStatus: runStatus2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+  const { dismissalProblem: dismissalProblem2, runStatus: runStatus2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
   if (action === "dismiss") {
     const problem = dismissalProblem2(kind, reason);
     if (problem) usageError(`reviewkit finding dismiss: ${problem}`);
@@ -9731,13 +9746,9 @@ async function lifecycleCommand({ positionals, values: values2 }) {
   const { db, run: current, repo, root } = openRun(run2);
   try {
     if (action !== "status") {
-      const decision = DECIDE[action];
-      recordDecision2(db, current, ids, decision, reason, kind);
-      console.log(`run ${current.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`);
-      if (decision !== "dismissed") return;
-      const { nonFindingHeadings: nonFindingHeadings2 } = await Promise.resolve().then(() => (init_settled(), settled_exports));
-      const suggested = nonFindingSuggestions2(db, repo, { headings: nonFindingHeadings2(root), pending: current }).filter(({ dismissals }) => dismissals.some((d) => d.run === current.id && ids.includes(d.findingId)));
-      for (const { entry } of suggested) {
+      const { recorded, suggestions } = await decideFindings(db, { run: current, repo, root }, ids, action, reason, kind);
+      console.log(recorded);
+      for (const entry of suggestions) {
         console.log(`
 Dismissed on two or more PRs now. Suggested entry for ${ORG_NON_FINDINGS_PATH}; if it holds, add it (reviewkit status --verbose lists every suggestion):
 
@@ -38870,6 +38881,7 @@ var init_bash_guard = __esm({
 });
 
 // scripts/review/cli.ts
+import { spawnSync as spawnSync8 } from "node:child_process";
 import { existsSync as existsSync26 } from "node:fs";
 import { dirname as dirname10, join as join32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38877,6 +38889,19 @@ import { parseArgs } from "node:util";
 function withForms(forms, rest) {
   const all = Object.values(forms);
   return { ...rest, usage: all.map((form) => form.usage).join(" | "), summary: all.map((form) => form.summary).join("; "), forms };
+}
+async function openTui(args) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error("reviewkit ui needs an interactive terminal; `reviewkit status` lists the finished reviews and `reviewkit report <run> --show` prints one");
+    process.exit(2);
+  }
+  if (process.env.NO_COLOR) process.env.FORCE_COLOR = "0";
+  const { main: main24 } = await import("./reviewkit-tui.mjs");
+  await main24(args);
+}
+function opensTui() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  return spawnSync8("git", ["rev-parse", "--is-inside-work-tree"], { stdio: "ignore" }).status === 0;
 }
 function entriesOf(name, command) {
   if (command.forms) return Object.entries(command.forms).map(([form, { usage, summary, audience }]) => ({ name: form, usage, summary, audience }));
@@ -38901,8 +38926,8 @@ function helpText({ audience = "user", all = false } = {}) {
     "usage: reviewkit <command> [args]",
     "",
     ...audience === "agent" && !all ? plumbing : [
-      "To review, run /review <N> in Claude Code or $review <N> in Codex, inside the repository.",
-      "Which review fits which change: docs/choosing-a-review.md. Commands you can type:",
+      // One line, so every command a person types still fits one 24-line screen.
+      "Run /review <N> in Claude Code or $review <N> in Codex. Which fits: docs/choosing-a-review.md",
       "",
       ...user,
       ...all ? ["", ...plumbing] : []
@@ -38941,6 +38966,7 @@ async function run(argv) {
     process.exit(2);
   }
   const [name, ...rest] = argv;
+  if (name === void 0 && opensTui()) return run(["ui"]);
   if (name === void 0 || name === "help" || name === "-h" || name === "--help") {
     const all = rest.includes("--all");
     const [topic, sub2] = rest.filter((arg) => arg !== "--all");
@@ -39117,6 +39143,12 @@ var init_cli = __esm({
         options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, html: flag, open: flag, out: value, since: value, pr: value, "all-repos": flag },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).status })
       }),
+      ui: {
+        usage: "ui [<run|pr>]",
+        summary: "browse a finished review in the terminal; plain reviewkit opens it too",
+        audience: "user",
+        load: async () => ({ main: openTui })
+      },
       report: withForms({
         report: {
           usage: "report <run> [--final|--verification-input [--host claude|codex]]",
