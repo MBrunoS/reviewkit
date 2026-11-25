@@ -19,12 +19,14 @@
  *   - noPolling: the coordinator never sleeps, watches, or repeats the same call
  *     three times in a row.
  *   - workerLifecycle: a subagent never runs `reviewkit stage begin|done|fail`, `work` or `submit`.
+ *   - outsideWorkspace: a headless review writes nothing outside its workspace (#105).
  *
  * Paths come from tool arguments and a best-effort reading of shell commands
  * (no expansion: a path built from a variable isn't seen), including the
  * commands a Codex code-mode script runs through `tools.exec_command`.
  */
-import { basename, isAbsolute } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 
 import { usageError, type Args } from './args'
 import type { ReviewConfig } from './config'
@@ -51,6 +53,8 @@ export interface ToolCall {
   /** Repository-relative when under the root, else as logged. */
   reads: string[]
   writes: string[]
+  /** The same files, absolute where the call's directory is known; as logged otherwise. */
+  targets: string[]
   /** Starts a subagent. */
   spawn: boolean
   /** In a headless stage session (#91), the stage it had claimed: its prompt's, until it claims another. */
@@ -63,7 +67,7 @@ export interface Trace {
   logs: { id: string; worker: boolean; /** Its last event. */ end: string }[]
 }
 
-export const RULES = ['blind-plan', 'blind-paraphrase', 'subagents', 'no-polling', 'worker-lifecycle'] as const
+export const RULES = ['blind-plan', 'blind-paraphrase', 'subagents', 'no-polling', 'worker-lifecycle', 'outside-workspace'] as const
 export type Rule = (typeof RULES)[number]
 
 export interface Violation {
@@ -116,7 +120,24 @@ export function shellCommands(line: string): ShellCommand[] {
   }
   for (let i = 0; i < line.length; i++) {
     const c = line[i]
-    if (c === "'") {
+    if (c === '#' && word === null) {
+      // A comment, to the end of the line: the shell runs the next line, whatever quote or heredoc the comment holds.
+      const j = line.indexOf('\n', i)
+      i = (j < 0 ? line.length : j) - 1
+    } else if (c === '$' && line[i + 1] === "'") {
+      // ANSI-C quoting: a backslash escapes the next character, \' included.
+      let j = i + 2
+      let v = ''
+      while (j < line.length && line[j] !== "'") {
+        if (line[j] === '\\' && j + 1 < line.length) {
+          const e = line[j + 1]
+          v += e === 'n' ? '\n' : e === 't' ? '\t' : e
+          j += 2
+        } else v += line[j++]
+      }
+      word = (word ?? '') + v
+      i = j
+    } else if (c === "'") {
       const j = line.indexOf("'", i + 1)
       word = (word ?? '') + line.slice(i + 1, j < 0 ? undefined : j)
       i = j < 0 ? line.length : j
@@ -184,7 +205,7 @@ export function shellCommands(line: string): ShellCommand[] {
 const PREFIXES = ['sudo', 'command', 'env', 'exec', 'time', 'nice', '!', '{', 'if', 'then', 'else', 'elif', 'while', 'until', 'do']
 
 /** The program a simple command runs, past variable assignments, wrappers and shell keywords. */
-function programOf(words: string[]): { program: string; args: string[] } {
+export function programOf(words: string[]): { program: string; args: string[] } {
   let i = 0
   while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) || PREFIXES.includes(words[i]))) i++
   return { program: basename(words[i] ?? ''), args: words.slice(i + 1) }
@@ -338,26 +359,61 @@ const patchFiles = (patch: string) => [...unescapeLines(patch).matchAll(/^\*\*\*
 
 // ---- the trace ----
 
-function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, root?: string): ToolCall {
+/**
+ * Where a written path points: absolute against `cwd`, the directory the call
+ * ran in. A path in a home folder (`~`, `~user`, `$HOME`) stays under `~`, and
+ * so does one relative to a `cwd` there: it is outside any workspace this
+ * checks. Another variable can't be resolved, so the path stays as logged.
+ */
+function targetOf(path: string, cwd: string | undefined): string {
+  const home = /^(?:\$HOME|\$\{HOME\})(?=\/|$)/.exec(path)
+  if (home) return `~${path.slice(home[0].length)}`
+  if (path.startsWith('~')) return path
+  if (isAbsolute(path)) return resolve(path)
+  if (!cwd || path.includes('$')) return path
+  return cwd.startsWith('~') ? `${cwd}/${path}` : resolve(cwd, path)
+}
+
+function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, root?: string, cwd?: string): ToolCall {
   const name = e.name ?? ''
   const input = e.input as Record<string, unknown> | string | undefined
   const command = shellLine(input)
   const reads: string[] = []
   const writes: string[] = []
+  const targets: string[] = []
+  // The directory the call ran in: the log's, else the session's as the caller knows it. Codex's
+  // exec_command can name its own, relative to that.
+  const logged = e.cwd ?? stream.cwd ?? cwd
+  const workdir = input && typeof input === 'object' && typeof input.workdir === 'string' ? input.workdir : undefined
+  const at = workdir === undefined ? logged : targetOf(workdir, logged)
   if (command !== undefined) {
+    // A `cd` moves the commands after it; one to a directory this can't place leaves theirs unknown.
+    let dir: string | undefined = at
     for (const c of shellCommands(command)) {
       reads.push(...readsOf(c))
-      writes.push(...writesOf(c))
+      const written = writesOf(c)
+      writes.push(...written)
+      targets.push(...written.map((p) => targetOf(p, dir)))
+      const { program, args } = programOf(c.words)
+      if (program === 'cd') {
+        // `cd -` goes back to a directory this doesn't track.
+        const arg = args.find((a) => a === '-' || !a.startsWith('-')) ?? '~'
+        const to = arg === '-' ? '' : targetOf(arg, dir)
+        dir = isAbsolute(to) || to.startsWith('~') ? to : undefined
+      }
     }
   }
-  if (typeof input === 'string') writes.push(...patchFiles(input))
+  const files: string[] = []
+  if (typeof input === 'string') files.push(...patchFiles(input))
   else if (input && typeof input === 'object') {
     const path = input.file_path ?? input.notebook_path
     if (typeof path === 'string' && name === 'Read') reads.push(path)
-    if (typeof path === 'string' && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) writes.push(path)
+    if (typeof path === 'string' && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) files.push(path)
     if (name === 'Grep' && typeof input.path === 'string') reads.push(input.path)
-    if (typeof input.input === 'string') writes.push(...patchFiles(input.input))
+    if (typeof input.input === 'string') files.push(...patchFiles(input.input))
   }
+  writes.push(...files)
+  targets.push(...files.map((p) => targetOf(p, at)))
   const local = (p: string) => {
     const path = root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p
     return path.replace(/^(\.\/)+/, '')
@@ -365,19 +421,19 @@ function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, roo
   return {
     ts: e.ts, log: stream.id, worker: !!stream.subagent, name, input: e.text,
     ...(command !== undefined && { command }), ...(e.result !== undefined && { result: e.result }),
-    reads: reads.map(local), writes: writes.map(local),
+    reads: reads.map(local), writes: writes.map(local), targets,
     spawn: /^(Task|Agent|spawn_agent)$/.test(name),
   }
 }
 
 /** The review's tool calls, in time order, from the parts of the logs that joined it. */
-export function traceOf(slices: ReviewSlice[], root?: string): Trace {
+export function traceOf(slices: ReviewSlice[], root?: string, cwd?: string): Trace {
   // A stage session starts in its prompt's stage, and a claim moves it on: at Standard, explain and plan share one.
   const calls = slices.flatMap(({ stream, events, stage: launched }) => {
     let stage = launched
     return events.flatMap((e) => {
       if (e.kind !== 'call') return []
-      const call = toolCall(e, stream, root)
+      const call = toolCall(e, stream, root, cwd)
       if (launched) stage = claimedStage(call.command ?? '', undefined, printed(call.result))?.stage ?? stage
       return [{ ...call, ...(stage ? { stage } : {}) }]
     })
@@ -388,10 +444,13 @@ export function traceOf(slices: ReviewSlice[], root?: string): Trace {
   }
 }
 
-/** A run's trace: the logs `reviewkit usage` attributes to it. `null` when none did. */
-export function readTrace(streams: LogStream[], pr: Stem, root?: string, run?: Pick<Run, 'id' | 'mode' | 'config' | 'createdAt'>): Trace | null {
+/**
+ * A run's trace: the logs `reviewkit usage` attributes to it. `null` when none
+ * did. `cwd`: where a call whose log doesn't say ran.
+ */
+export function readTrace(streams: LogStream[], pr: Stem, root?: string, run?: Pick<Run, 'id' | 'mode' | 'config' | 'createdAt'>, cwd?: string): Trace | null {
   const review = reviewSlices(streams, pr, run?.createdAt, run)
-  return review ? traceOf(review.slices, root) : null
+  return review ? traceOf(review.slices, root, cwd) : null
 }
 
 // ---- the rules ----
@@ -667,10 +726,31 @@ export function workerLifecycle(trace: Trace): Violation[] {
   })
 }
 
-/** Every rule, violations in time order. */
-export function checkTrace(trace: Trace, isTest = testPath(), { planRan = true }: { planRan?: boolean } = {}): Violation[] {
+/** Devices a write to isn't a file: `/dev/shm/x` is one. */
+const DEVICE = /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/
+
+/**
+ * A headless review writes only in its workspace (#105): a shell redirect,
+ * `tee`, a patch or a file tool aimed anywhere else is reported, with where it
+ * pointed. `/dev/null` and the like aren't files. A path built from a variable
+ * other than `$HOME` can't be resolved, and a relative one whose directory the
+ * log doesn't give (or a `cd` made unknowable) can't either: neither is
+ * reported. `workspace` may be given as a link; its real path counts too.
+ */
+export function outsideWorkspace(trace: Trace, workspace: string): Violation[] {
+  const roots = new Set([resolve(workspace)])
+  try { roots.add(realpathSync(workspace)) } catch { /* gone after cleanup: the path as given */ }
+  const inside = (p: string) => [...roots].some((r) => p === r || p.startsWith(`${r}/`))
+  return trace.calls.flatMap((c) => c.targets
+    .filter((p) => (p.startsWith('~') || isAbsolute(p)) && !DEVICE.test(p) && !inside(p))
+    .map((p) => violation('outside-workspace', c, `${c.worker ? 'a subagent' : 'the session'} wrote ${p}, outside the workspace ${workspace}${c.command ? `: ${c.command}` : ''}`)))
+}
+
+/** Every rule, violations in time order. `workspace`: a headless run's, whose writes must stay in it. */
+export function checkTrace(trace: Trace, isTest = testPath(), { planRan = true, workspace }: { planRan?: boolean; workspace?: string } = {}): Violation[] {
   // A run that never planned (Lite) has no blind plan to protect.
-  return [...(planRan ? blindPlan(trace, isTest) : []), ...blindParaphrase(trace), ...secondParaphrase(trace), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace)]
+  return [...(planRan ? blindPlan(trace, isTest) : []), ...blindParaphrase(trace), ...secondParaphrase(trace), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace),
+    ...(workspace ? outsideWorkspace(trace, workspace) : [])]
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
 }
 
@@ -680,9 +760,11 @@ export function main({ positionals, values }: Args): void {
   const { db, run, root } = openRun(positionals[0])
   let planRan: boolean
   try { planRan = stagesOf(db, run.key).find((row) => row.stage === 'plan')?.state !== 'skipped' } finally { db.close() }
-  const trace = readTrace(readStreams(root, run), stemOf(run), root, run)
+  // A headless session runs in the run's workspace; an interactive one, which may write elsewhere, in the repository.
+  const workspace = run.mode === 'headless' ? join(root, run.workspace) : undefined
+  const trace = readTrace(readStreams(root, run), stemOf(run), root, run, workspace ?? root)
   if (!trace) throw new Error(`no session logs found for run ${run.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`)
-  const violations = checkTrace(trace, testPath(projectConfigOf(run)), { planRan })
+  const violations = checkTrace(trace, testPath(projectConfigOf(run)), { planRan, workspace })
   const workers = trace.logs.filter((l) => l.worker).length
   const subagents = subagentPlan(trace)
   const inline = Object.entries(specModes(trace)).flatMap(([stage, mode]) => (mode === 'inline' ? [stage] : []))

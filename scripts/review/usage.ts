@@ -75,6 +75,8 @@ export type LogEvent =
     kind: 'call'; ts: string; text: string; msg?: string; /** The start of what the call printed, when the log has it. */ result?: string
     /** The tool's name and its arguments as logged, for `trace-check`. */
     name?: string; input?: unknown
+    /** The directory the call ran in, when the log says (Claude logs it on every line). */
+    cwd?: string
   }
   | { kind: 'usage'; ts: string; model: string; tokens: Tokens; msg?: string; /** A server-side tool's own model call inside the message (Claude's `advisor`), counted apart. */ role?: string }
 
@@ -236,7 +238,7 @@ export function parseClaudeLog(text: string, id: string): LogStream[] {
     }
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type !== 'tool_use') continue
-      const call = { kind: 'call' as const, ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid, name: String(b.name ?? ''), input: b.input }
+      const call = { kind: 'call' as const, ts, text: JSON.stringify(b.input ?? {}), msg: m.id ?? d.requestId ?? d.uuid, name: String(b.name ?? ''), input: b.input, ...(typeof d.cwd === 'string' ? { cwd: d.cwd } : {}) }
       if (typeof b.id === 'string') callById.set(b.id, call)
       stream(d).events.push(call)
     }

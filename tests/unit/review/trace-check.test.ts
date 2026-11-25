@@ -9,6 +9,7 @@ import {
   INLINE_REASON_FLAG,
   inlineReasons,
   noPolling,
+  outsideWorkspace,
   printed,
   readTrace,
   shellCommands,
@@ -17,6 +18,7 @@ import {
   specsOf,
   subagentPlan,
   subagentStages,
+  traceOf,
   workerLifecycle,
   type Rule,
   type ToolCall,
@@ -92,7 +94,7 @@ describe.each(HOSTS)('%s logs', (host) => {
   })
 })
 
-const call = (over: Partial<ToolCall>): ToolCall => ({ ts: '2026-11-10T12:00:00.000Z', log: 'main', worker: false, name: 'Bash', input: JSON.stringify({ command: over.command }), reads: [], writes: [], spawn: false, ...over })
+const call = (over: Partial<ToolCall>): ToolCall => ({ ts: '2026-11-10T12:00:00.000Z', log: 'main', worker: false, name: 'Bash', input: JSON.stringify({ command: over.command }), reads: [], writes: [], targets: [], spawn: false, ...over })
 const trace = (calls: ToolCall[]): Trace => ({ calls, logs: [...new Set(calls.map((c) => c.log))].map((id) => ({ id, worker: calls.some((c) => c.log === id && c.worker), end: calls.filter((c) => c.log === id).at(-1)!.ts })) })
 
 describe('shell payloads', () => {
@@ -288,6 +290,73 @@ describe('one headless session per stage (#91)', () => {
     ...session('audit', [claim('audit'), ['Read', { file_path: `${ws}/tests.diff` }], submit('audit')]),
     ...session('report', [claim('report'), submit('report')]),
   ], 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created })!
+
+  it('reports a headless session\'s writes outside its workspace (#105)', () => {
+    const escapes: [string, object][] = [
+      // Yardmaster PR 197's explain session, as #105 found it.
+      ['Bash', { command: 'reviewkit submit 7-1 explain --attempt a --host claude > ../../../../../submit-explain.json' }],
+      ['Write', { file_path: '/home/u/.bashrc', content: 'x' }],
+      ['Bash', { command: 'reviewkit status 7-1 | tee ~/.ssh/authorized_keys' }],
+    ]
+    const kept: [string, object][] = [
+      ['Bash', { command: 'printf x > notes.md; git show a:b 2>/dev/null >"$OUT"' }],
+      ['Bash', { command: `printf x >> ${ws}/explain.md` }],
+    ]
+    const headless = (cwd?: string) => readTrace(session('explain', [claim('explain'), ...escapes, ...kept, submit('explain')]), 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created }, cwd)!
+    // A stage session runs in the workspace: where its log doesn't say, the caller gives it.
+    const trace = headless(ws)
+    const found = outsideWorkspace(trace, ws)
+    expect(found.map((v) => v.rule)).toEqual(['outside-workspace', 'outside-workspace', 'outside-workspace'])
+    expect(found.map((v) => v.detail)).toEqual([
+      `the session wrote /submit-explain.json, outside the workspace ${ws}: ${(escapes[0][1] as { command: string }).command}`,
+      `the session wrote /home/u/.bashrc, outside the workspace ${ws}`,
+      `the session wrote ~/.ssh/authorized_keys, outside the workspace ${ws}: reviewkit status 7-1 | tee ~/.ssh/authorized_keys`,
+    ])
+    expect(checkTrace(trace, undefined, { workspace: ws }).filter((v) => v.rule === 'outside-workspace')).toEqual(found)
+    // Without the session's directory, a relative write can't be placed, so it isn't reported.
+    expect(outsideWorkspace(headless(), ws)).toHaveLength(2)
+    // A run that keeps every rule wrote only in its workspace.
+    expect(outsideWorkspace(review([paraphrase, intent]), ws)).toEqual([])
+  })
+
+  it('finds the writes the first headless guard missed, and places them (#105 review)', () => {
+    const steps: [string, object][] = [
+      // A comment hid the next line from the guard; the shell ran it.
+      ['Bash', { command: "git show HEAD >/dev/null #'\ngit show -s HEAD > ../../x\n#'" }],
+      // ANSI-C quoting: \' doesn't end the word.
+      ['Bash', { command: "git show -s --format=$'{\"a\":1}\\'' HEAD > ../OUT #'" }],
+      ['Bash', { command: 'printf x > ~root/.profile' }],
+      ['Bash', { command: 'printf x > /dev/shm/x; printf x > /dev/null 2>/dev/fd/2' }],
+      ['Bash', { command: 'cd /tmp && printf x > y; cd - && printf x > z' }],
+    ]
+    const trace = readTrace(session('explain', [claim('explain'), ...steps]), 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created }, ws)!
+    expect(trace.calls.slice(1).map((c) => c.targets)).toEqual([
+      ['/dev/null', '/repo/.review/pr-7/x'], ['/repo/.review/pr-7/runs/OUT'], ['~root/.profile'], ['/dev/shm/x', '/dev/null', '/dev/fd/2'],
+      // After `cd -` the directory is unknown, so z stays as written.
+      ['/tmp/y', 'z'],
+    ])
+    expect(outsideWorkspace(trace, ws).map((v) => v.detail.split(',')[0])).toEqual([
+      'the session wrote /repo/.review/pr-7/x', 'the session wrote /repo/.review/pr-7/runs/OUT', 'the session wrote ~root/.profile',
+      'the session wrote /dev/shm/x', 'the session wrote /tmp/y',
+    ])
+  })
+
+  it('places a Codex call by its workdir, relative to the session\'s directory', () => {
+    const stream = parseCodexLog([
+      { timestamp: 't0', type: 'session_meta', payload: { id: 'thread-1', cwd: ws } },
+      { timestamp: 't1', type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'c', arguments: JSON.stringify({ cmd: 'printf x > out.json', workdir: '../..' }) } },
+    ].map((x) => JSON.stringify(x)).join('\n'), 'codex.jsonl')
+    const trace = traceOf([{ stream, events: stream.events, main: true }], '/repo')
+    expect(trace.calls.map((c) => c.targets)).toEqual([['/repo/.review/pr-7/out.json']])
+  })
+
+  it('places a relative write by the directory Claude logged for the call', () => {
+    const line = (cwd: string, i: number) => JSON.stringify({ type: 'assistant', timestamp: `t${i}`, cwd, message: { id: `m${i}`, content: [{ type: 'tool_use', id: `c${i}`, name: 'Bash', input: { command: 'printf x > out.json' } }] } })
+    const [stream] = parseClaudeLog([line(ws, 0), line('/repo', 1)].join('\n'), 'main.jsonl')
+    const trace = traceOf([{ stream, events: stream.events, main: true }], '/repo', '/elsewhere')
+    expect(trace.calls.map((c) => c.targets)).toEqual([[`${ws}/out.json`], ['/repo/out.json']])
+    expect(outsideWorkspace(trace, ws).map((v) => v.detail)).toEqual([`the session wrote /repo/out.json, outside the workspace ${ws}: printf x > out.json`])
+  })
 
   it('reads every stage session as a coordinator log and keeps every rule', () => {
     const trace = review([paraphrase, intent])

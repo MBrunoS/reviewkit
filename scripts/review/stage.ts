@@ -269,6 +269,9 @@ const ALL_REVIEWS_FLAGS = ['verbose', 'csv', 'html', 'open', 'out', 'since', 'pr
  */
 export function status({ positionals, values }: Args): void {
   const oneRun = (['line', 'record'] as const).find((flag) => values[flag] !== undefined)
+  // A headless session may run status, but not write or open a file with it (#105).
+  const writes = (['out', 'open', 'html'] as const).find((flag) => values[flag] !== undefined)
+  if (writes && process.env.REVIEWKIT_HEADLESS_RUN) usageError(`reviewkit status: --${writes} writes or opens a file, which a headless review doesn't do`)
   if (!positionals.length) {
     if (oneRun) usageError(`reviewkit status: --${oneRun} needs a PR or run`)
     if (ALL_REVIEWS_FLAGS.some((flag) => values[flag] !== undefined) || values.json) return statsMain({ positionals, values })

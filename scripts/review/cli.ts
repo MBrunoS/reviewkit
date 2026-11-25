@@ -231,6 +231,12 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { rates: value, json: flag },
     load: () => import('./compare'),
   },
+  'headless-guard': {
+    usage: 'headless-guard',
+    summary: "headless Claude's PreToolUse hook: refuses a Bash call that could write a file or run a second command",
+    audience: 'hidden',
+    load: () => import('./bash-guard'),
+  },
   root: {
     usage: 'root',
     summary: 'print where the tool is installed',
