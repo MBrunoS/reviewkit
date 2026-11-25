@@ -446,4 +446,18 @@ describe('housekeeping at run start', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it('is due once the interval passes even when the stamp carries a fraction of a millisecond', () => {
+    const root = mkdtempSync(join(tmpdir(), 'reviewkit-housekeeping-'))
+    try {
+      markHousekeeping(root)
+      // A stamp written at 1000.6ms, read by Date.now() as 1000ms, is not 0.6ms in the future.
+      const written = 1_700_000_000_000.6
+      utimesSync(join(root, '.review', '.housekeeping'), written / 1000, written / 1000)
+      expect(housekeepingDue(root, Math.floor(written) + HOUSEKEEPING_INTERVAL_MS)).toBe(true)
+      expect(housekeepingDue(root, Math.floor(written) + HOUSEKEEPING_INTERVAL_MS - 1)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
