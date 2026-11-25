@@ -319,6 +319,37 @@ describe('one headless session per stage (#91)', () => {
     expect(outsideWorkspace(review([paraphrase, intent]), ws)).toEqual([])
   })
 
+  it('finds the writes the first headless guard missed, and places them (#105 review)', () => {
+    const steps: [string, object][] = [
+      // A comment hid the next line from the guard; the shell ran it.
+      ['Bash', { command: "git show HEAD >/dev/null #'\ngit show -s HEAD > ../../x\n#'" }],
+      // ANSI-C quoting: \' doesn't end the word.
+      ['Bash', { command: "git show -s --format=$'{\"a\":1}\\'' HEAD > ../OUT #'" }],
+      ['Bash', { command: 'printf x > ~root/.profile' }],
+      ['Bash', { command: 'printf x > /dev/shm/x; printf x > /dev/null 2>/dev/fd/2' }],
+      ['Bash', { command: 'cd /tmp && printf x > y; cd - && printf x > z' }],
+    ]
+    const trace = readTrace(session('explain', [claim('explain'), ...steps]), 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created }, ws)!
+    expect(trace.calls.slice(1).map((c) => c.targets)).toEqual([
+      ['/dev/null', '/repo/.review/pr-7/x'], ['/repo/.review/pr-7/runs/OUT'], ['~root/.profile'], ['/dev/shm/x', '/dev/null', '/dev/fd/2'],
+      // After `cd -` the directory is unknown, so z stays as written.
+      ['/tmp/y', 'z'],
+    ])
+    expect(outsideWorkspace(trace, ws).map((v) => v.detail.split(',')[0])).toEqual([
+      'the session wrote /repo/.review/pr-7/x', 'the session wrote /repo/.review/pr-7/runs/OUT', 'the session wrote ~root/.profile',
+      'the session wrote /dev/shm/x', 'the session wrote /tmp/y',
+    ])
+  })
+
+  it('places a Codex call by its workdir, relative to the session\'s directory', () => {
+    const stream = parseCodexLog([
+      { timestamp: 't0', type: 'session_meta', payload: { id: 'thread-1', cwd: ws } },
+      { timestamp: 't1', type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'c', arguments: JSON.stringify({ cmd: 'printf x > out.json', workdir: '../..' }) } },
+    ].map((x) => JSON.stringify(x)).join('\n'), 'codex.jsonl')
+    const trace = traceOf([{ stream, events: stream.events, main: true }], '/repo')
+    expect(trace.calls.map((c) => c.targets)).toEqual([['/repo/.review/pr-7/out.json']])
+  })
+
   it('places a relative write by the directory Claude logged for the call', () => {
     const line = (cwd: string, i: number) => JSON.stringify({ type: 'assistant', timestamp: `t${i}`, cwd, message: { id: `m${i}`, content: [{ type: 'tool_use', id: `c${i}`, name: 'Bash', input: { command: 'printf x > out.json' } }] } })
     const [stream] = parseClaudeLog([line(ws, 0), line('/repo', 1)].join('\n'), 'main.jsonl')

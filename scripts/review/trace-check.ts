@@ -120,7 +120,24 @@ export function shellCommands(line: string): ShellCommand[] {
   }
   for (let i = 0; i < line.length; i++) {
     const c = line[i]
-    if (c === "'") {
+    if (c === '#' && word === null) {
+      // A comment, to the end of the line: the shell runs the next line, whatever quote or heredoc the comment holds.
+      const j = line.indexOf('\n', i)
+      i = (j < 0 ? line.length : j) - 1
+    } else if (c === '$' && line[i + 1] === "'") {
+      // ANSI-C quoting: a backslash escapes the next character, \' included.
+      let j = i + 2
+      let v = ''
+      while (j < line.length && line[j] !== "'") {
+        if (line[j] === '\\' && j + 1 < line.length) {
+          const e = line[j + 1]
+          v += e === 'n' ? '\n' : e === 't' ? '\t' : e
+          j += 2
+        } else v += line[j++]
+      }
+      word = (word ?? '') + v
+      i = j
+    } else if (c === "'") {
       const j = line.indexOf("'", i + 1)
       word = (word ?? '') + line.slice(i + 1, j < 0 ? undefined : j)
       i = j < 0 ? line.length : j
@@ -344,14 +361,17 @@ const patchFiles = (patch: string) => [...unescapeLines(patch).matchAll(/^\*\*\*
 
 /**
  * Where a written path points: absolute against `cwd`, the directory the call
- * ran in. `~` and `$HOME` count as the home folder; another variable can't be
- * resolved, so the path stays as logged.
+ * ran in. A path in a home folder (`~`, `~user`, `$HOME`) stays under `~`, and
+ * so does one relative to a `cwd` there: it is outside any workspace this
+ * checks. Another variable can't be resolved, so the path stays as logged.
  */
 function targetOf(path: string, cwd: string | undefined): string {
-  const home = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/.exec(path)
+  const home = /^(?:\$HOME|\$\{HOME\})(?=\/|$)/.exec(path)
   if (home) return `~${path.slice(home[0].length)}`
+  if (path.startsWith('~')) return path
   if (isAbsolute(path)) return resolve(path)
-  return cwd && !path.includes('$') ? resolve(cwd, path) : path
+  if (!cwd || path.includes('$')) return path
+  return cwd.startsWith('~') ? `${cwd}/${path}` : resolve(cwd, path)
 }
 
 function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, root?: string, cwd?: string): ToolCall {
@@ -360,23 +380,40 @@ function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, roo
   const command = shellLine(input)
   const reads: string[] = []
   const writes: string[] = []
+  const targets: string[] = []
+  // The directory the call ran in: the log's, else the session's as the caller knows it. Codex's
+  // exec_command can name its own, relative to that.
+  const logged = e.cwd ?? stream.cwd ?? cwd
+  const workdir = input && typeof input === 'object' && typeof input.workdir === 'string' ? input.workdir : undefined
+  const at = workdir === undefined ? logged : targetOf(workdir, logged)
   if (command !== undefined) {
+    // A `cd` moves the commands after it; one to a directory this can't place leaves theirs unknown.
+    let dir: string | undefined = at
     for (const c of shellCommands(command)) {
       reads.push(...readsOf(c))
-      writes.push(...writesOf(c))
+      const written = writesOf(c)
+      writes.push(...written)
+      targets.push(...written.map((p) => targetOf(p, dir)))
+      const { program, args } = programOf(c.words)
+      if (program === 'cd') {
+        // `cd -` goes back to a directory this doesn't track.
+        const arg = args.find((a) => a === '-' || !a.startsWith('-')) ?? '~'
+        const to = arg === '-' ? '' : targetOf(arg, dir)
+        dir = isAbsolute(to) || to.startsWith('~') ? to : undefined
+      }
     }
   }
-  if (typeof input === 'string') writes.push(...patchFiles(input))
+  const files: string[] = []
+  if (typeof input === 'string') files.push(...patchFiles(input))
   else if (input && typeof input === 'object') {
     const path = input.file_path ?? input.notebook_path
     if (typeof path === 'string' && name === 'Read') reads.push(path)
-    if (typeof path === 'string' && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) writes.push(path)
+    if (typeof path === 'string' && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) files.push(path)
     if (name === 'Grep' && typeof input.path === 'string') reads.push(input.path)
-    if (typeof input.input === 'string') writes.push(...patchFiles(input.input))
+    if (typeof input.input === 'string') files.push(...patchFiles(input.input))
   }
-  // Codex's exec_command can name its own directory; else the log's, else the session's as the caller knows it.
-  const workdir = input && typeof input === 'object' && typeof input.workdir === 'string' ? input.workdir : undefined
-  const at = workdir ?? e.cwd ?? stream.cwd ?? cwd
+  writes.push(...files)
+  targets.push(...files.map((p) => targetOf(p, at)))
   const local = (p: string) => {
     const path = root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p
     return path.replace(/^(\.\/)+/, '')
@@ -384,7 +421,7 @@ function toolCall(e: Extract<LogEvent, { kind: 'call' }>, stream: LogStream, roo
   return {
     ts: e.ts, log: stream.id, worker: !!stream.subagent, name, input: e.text,
     ...(command !== undefined && { command }), ...(e.result !== undefined && { result: e.result }),
-    reads: reads.map(local), writes: writes.map(local), targets: writes.map((p) => targetOf(p, at)),
+    reads: reads.map(local), writes: writes.map(local), targets,
     spawn: /^(Task|Agent|spawn_agent)$/.test(name),
   }
 }
@@ -689,20 +726,23 @@ export function workerLifecycle(trace: Trace): Violation[] {
   })
 }
 
+/** Devices a write to isn't a file: `/dev/shm/x` is one. */
+const DEVICE = /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/
+
 /**
  * A headless review writes only in its workspace (#105): a shell redirect,
  * `tee`, a patch or a file tool aimed anywhere else is reported, with where it
  * pointed. `/dev/null` and the like aren't files. A path built from a variable
  * other than `$HOME` can't be resolved, and a relative one whose directory the
- * log doesn't give can't either: neither is reported. `workspace` may be given
- * as a link; its real path counts too.
+ * log doesn't give (or a `cd` made unknowable) can't either: neither is
+ * reported. `workspace` may be given as a link; its real path counts too.
  */
 export function outsideWorkspace(trace: Trace, workspace: string): Violation[] {
   const roots = new Set([resolve(workspace)])
   try { roots.add(realpathSync(workspace)) } catch { /* gone after cleanup: the path as given */ }
   const inside = (p: string) => [...roots].some((r) => p === r || p.startsWith(`${r}/`))
   return trace.calls.flatMap((c) => c.targets
-    .filter((p) => (p.startsWith('~') || isAbsolute(p)) && !p.startsWith('/dev/') && !inside(p))
+    .filter((p) => (p.startsWith('~') || isAbsolute(p)) && !DEVICE.test(p) && !inside(p))
     .map((p) => violation('outside-workspace', c, `${c.worker ? 'a subagent' : 'the session'} wrote ${p}, outside the workspace ${workspace}${c.command ? `: ${c.command}` : ''}`)))
 }
 

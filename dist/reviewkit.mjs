@@ -13553,7 +13553,7 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link).replace(opts.localHead ? LOCAL_LOCATION : /(?!)/g, (span, _fence, label) => isLocalLocation(label) ? "" : span);
   const deleted = [.../* @__PURE__ */ new Set([
     ...withoutCitations.match(DELETED_FILES) ?? [],
-    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename5]) => basename5)
+    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename4]) => basename4)
   ])];
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(", ")}. Put what matters in the report itself`);
@@ -17939,7 +17939,22 @@ function shellCommands(line) {
   };
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (c === "'") {
+    if (c === "#" && word2 === null) {
+      const j = line.indexOf("\n", i);
+      i = (j < 0 ? line.length : j) - 1;
+    } else if (c === "$" && line[i + 1] === "'") {
+      let j = i + 2;
+      let v = "";
+      while (j < line.length && line[j] !== "'") {
+        if (line[j] === "\\" && j + 1 < line.length) {
+          const e = line[j + 1];
+          v += e === "n" ? "\n" : e === "t" ? "	" : e;
+          j += 2;
+        } else v += line[j++];
+      }
+      word2 = (word2 ?? "") + v;
+      i = j;
+    } else if (c === "'") {
       const j = line.indexOf("'", i + 1);
       word2 = (word2 ?? "") + line.slice(i + 1, j < 0 ? void 0 : j);
       i = j < 0 ? line.length : j;
@@ -18102,10 +18117,12 @@ function shellLine(input) {
   return c.map((a) => /[\s'"]/.test(a) ? `'${a.replace(/'/g, `'\\''`)}'` : a).join(" ");
 }
 function targetOf(path, cwd) {
-  const home = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/.exec(path);
+  const home = /^(?:\$HOME|\$\{HOME\})(?=\/|$)/.exec(path);
   if (home) return `~${path.slice(home[0].length)}`;
+  if (path.startsWith("~")) return path;
   if (isAbsolute4(path)) return resolve3(path);
-  return cwd && !path.includes("$") ? resolve3(cwd, path) : path;
+  if (!cwd || path.includes("$")) return path;
+  return cwd.startsWith("~") ? `${cwd}/${path}` : resolve3(cwd, path);
 }
 function toolCall(e, stream, root, cwd) {
   const name = e.name ?? "";
@@ -18113,22 +18130,36 @@ function toolCall(e, stream, root, cwd) {
   const command = shellLine(input);
   const reads = [];
   const writes = [];
+  const targets = [];
+  const logged = e.cwd ?? stream.cwd ?? cwd;
+  const workdir = input && typeof input === "object" && typeof input.workdir === "string" ? input.workdir : void 0;
+  const at2 = workdir === void 0 ? logged : targetOf(workdir, logged);
   if (command !== void 0) {
+    let dir = at2;
     for (const c of shellCommands(command)) {
       reads.push(...readsOf(c));
-      writes.push(...writesOf(c));
+      const written = writesOf(c);
+      writes.push(...written);
+      targets.push(...written.map((p) => targetOf(p, dir)));
+      const { program, args } = programOf(c.words);
+      if (program === "cd") {
+        const arg = args.find((a) => a === "-" || !a.startsWith("-")) ?? "~";
+        const to = arg === "-" ? "" : targetOf(arg, dir);
+        dir = isAbsolute4(to) || to.startsWith("~") ? to : void 0;
+      }
     }
   }
-  if (typeof input === "string") writes.push(...patchFiles(input));
+  const files = [];
+  if (typeof input === "string") files.push(...patchFiles(input));
   else if (input && typeof input === "object") {
     const path = input.file_path ?? input.notebook_path;
     if (typeof path === "string" && name === "Read") reads.push(path);
-    if (typeof path === "string" && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) writes.push(path);
+    if (typeof path === "string" && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) files.push(path);
     if (name === "Grep" && typeof input.path === "string") reads.push(input.path);
-    if (typeof input.input === "string") writes.push(...patchFiles(input.input));
+    if (typeof input.input === "string") files.push(...patchFiles(input.input));
   }
-  const workdir = input && typeof input === "object" && typeof input.workdir === "string" ? input.workdir : void 0;
-  const at2 = workdir ?? e.cwd ?? stream.cwd ?? cwd;
+  writes.push(...files);
+  targets.push(...files.map((p) => targetOf(p, at2)));
   const local = (p) => {
     const path = root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p;
     return path.replace(/^(\.\/)+/, "");
@@ -18143,7 +18174,7 @@ function toolCall(e, stream, root, cwd) {
     ...e.result !== void 0 && { result: e.result },
     reads: reads.map(local),
     writes: writes.map(local),
-    targets: writes.map((p) => targetOf(p, at2)),
+    targets,
     spawn: /^(Task|Agent|spawn_agent)$/.test(name)
   };
 }
@@ -18321,7 +18352,7 @@ function outsideWorkspace(trace, workspace) {
   } catch {
   }
   const inside = (p) => [...roots].some((r) => p === r || p.startsWith(`${r}/`));
-  return trace.calls.flatMap((c) => c.targets.filter((p) => (p.startsWith("~") || isAbsolute4(p)) && !p.startsWith("/dev/") && !inside(p)).map((p) => violation("outside-workspace", c, `${c.worker ? "a subagent" : "the session"} wrote ${p}, outside the workspace ${workspace}${c.command ? `: ${c.command}` : ""}`)));
+  return trace.calls.flatMap((c) => c.targets.filter((p) => (p.startsWith("~") || isAbsolute4(p)) && !DEVICE.test(p) && !inside(p)).map((p) => violation("outside-workspace", c, `${c.worker ? "a subagent" : "the session"} wrote ${p}, outside the workspace ${workspace}${c.command ? `: ${c.command}` : ""}`)));
 }
 function checkTrace(trace, isTest = testPath(), { planRan = true, workspace } = {}) {
   return [
@@ -18366,7 +18397,7 @@ function main13({ positionals, values: values2 }) {
   }
   if (violations.length) process.exitCode = 1;
 }
-var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape2, unescapeLines, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, violation, testPath, SUBAGENT_STAGES, EXPLAIN_SKILL, writesParaphrase, EXPLAIN_SKIPPED, INLINE_REASON_FLAG, REPEATS;
+var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape2, unescapeLines, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, violation, testPath, SUBAGENT_STAGES, EXPLAIN_SKILL, writesParaphrase, EXPLAIN_SKIPPED, INLINE_REASON_FLAG, REPEATS, DEVICE;
 var init_trace_check = __esm({
   "scripts/review/trace-check.ts"() {
     "use strict";
@@ -18396,6 +18427,7 @@ var init_trace_check = __esm({
     EXPLAIN_SKIPPED = new RegExp(String.raw`${CLI}\s+stage\s+skip\s+\d+-\d+\s+explain\b`);
     INLINE_REASON_FLAG = "--inline-reason";
     REPEATS = 3;
+    DEVICE = /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/;
   }
 });
 
@@ -37831,122 +37863,157 @@ var init_doctor = __esm({
 var bash_guard_exports = {};
 __export(bash_guard_exports, {
   bashRefusal: () => bashRefusal,
-  main: () => main23
+  main: () => main23,
+  parsePipeline: () => parsePipeline
 });
 import { readFileSync as readFileSync29 } from "node:fs";
-import { basename as basename4 } from "node:path";
+import { join as join30 } from "node:path";
 function wordAt(line, at2) {
-  let i = at2;
-  while (line[i] === " " || line[i] === "	") i++;
-  let word2 = "";
+  let text3 = "";
   let quoted = false;
-  for (; i < line.length; i++) {
+  let i = at2;
+  while (i < line.length) {
     const c = line[i];
-    if (c === "'" || c === '"') {
-      const j = line.indexOf(c, i + 1);
-      if (j < 0) throw new Error("an unclosed quote");
-      word2 += line.slice(i + 1, j);
-      quoted = true;
-      i = j;
-    } else if (c === "\\" && i + 1 < line.length) {
-      word2 += line[++i];
-      quoted = true;
-    } else if (/[\s;&|<>()`]/.test(c)) break;
-    else word2 += c;
-  }
-  return { word: word2, end: i, quoted };
-}
-function syntaxRefusal(line) {
-  const heredocs = [];
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    const next2 = line[i + 1];
+    if (c === " " || c === "	" || c === "\n" || c === "|" || c === "<" || c === ">" || c === ";" || c === "&" || c === "(" || c === ")") break;
     if (c === "'") {
       const j = line.indexOf("'", i + 1);
-      if (j < 0) return "it has an unclosed quote";
-      i = j;
+      if (j < 0) refuse2("it has an unclosed quote");
+      text3 += line.slice(i + 1, j);
+      quoted = true;
+      i = j + 1;
     } else if (c === '"') {
       let j = i + 1;
       for (; j < line.length && line[j] !== '"'; j++) {
-        if (line[j] === "\\") j++;
-        else if (line[j] === "`" || line[j] === "$" && line[j + 1] === "(") return "it substitutes a command inside double quotes";
-        else if (line.startsWith("${(", j)) return "it uses a zsh parameter flag inside double quotes";
+        if (line[j] === "\\" && '$`"\\\n'.includes(line[j + 1] ?? "")) {
+          if (line[j + 1] !== "\n") text3 += line[j + 1];
+          j++;
+        } else if (line[j] === "$" || line[j] === "`") refuse2(`it expands ${line[j]} inside double quotes`);
+        else text3 += line[j];
       }
-      if (j >= line.length) return "it has an unclosed quote";
-      i = j;
+      if (j >= line.length) refuse2("it has an unclosed quote");
+      quoted = true;
+      i = j + 1;
     } else if (c === "\\") {
+      if (i + 1 >= line.length) refuse2("it ends with a backslash");
+      if (line[i + 1] !== "\n") {
+        text3 += line[i + 1];
+        quoted = true;
+      }
+      i += 2;
+    } else if (PLAIN.test(c)) {
+      if (c === "=" && i === at2) refuse2("it starts a word with =");
+      text3 += c;
       i++;
-    } else if (c === "`" || c === "$" && next2 === "(") {
-      return "it substitutes a command";
-    } else if (c === ";") {
-      return "it chains commands with ;";
-    } else if (c === "&") {
-      if (next2 === "&") return "it chains commands with &&";
-      if (next2 === ">") {
-        const { word: word2 } = wordAt(line, i + (line[i + 2] === ">" ? 3 : 2));
-        if (!SINKS.has(word2)) return `it redirects output to ${word2 || "a file"}`;
-        i++;
-        continue;
-      }
-      return "it runs a command in the background with &";
-    } else if (c === "|") {
-      if (next2 === "|") return "it chains commands with ||";
-      if (next2 === "&") return "it pipes with |&";
-    } else if (c === "(" || c === ")") {
-      return line[i - 1] === "<" || line[i - 1] === ">" ? "it substitutes a process" : "it runs a subshell";
-    } else if (c === ">") {
-      let at2 = i + 1;
-      if (line[at2] === ">" || line[at2] === "|") at2++;
-      if (line[at2] === "(") return "it substitutes a process";
-      const dup = line[at2] === "&";
-      const { word: word2, end } = wordAt(line, dup ? at2 + 1 : at2);
-      if (!(dup && /^(?:\d+|-)$/.test(word2)) && !SINKS.has(word2)) return `it redirects output to ${word2 || "a file"}`;
-      i = end - 1;
-    } else if (c === "<") {
-      if (next2 === ">") return "it opens a file for writing with <>";
-      if (next2 === "(") return "it substitutes a process";
-      if (next2 === "<" && line[i + 2] === "<") {
-        i += 2;
-      } else if (next2 === "<") {
-        const strip = line[i + 2] === "-";
-        const { word: word2, end, quoted } = wordAt(line, i + (strip ? 3 : 2));
-        if (!word2) return "it has a heredoc without a delimiter";
-        heredocs.push({ delimiter: word2, strip, expands: !quoted });
-        i = end - 1;
-      }
-    } else if (c === "\n") {
+    } else refuse2(c === "#" ? "it has a comment" : `it uses ${c} outside quotes`);
+  }
+  return { text: text3, end: i, quoted };
+}
+function parsePipeline(line) {
+  const commands = [[]];
+  const heredocs = [];
+  let last = { end: -1, number: false };
+  const skip = (at2) => {
+    let i2 = at2;
+    while (line[i2] === " " || line[i2] === "	") i2++;
+    return i2;
+  };
+  const target = (at2) => {
+    const word2 = wordAt(line, skip(at2));
+    if (!word2.text && !word2.quoted) refuse2("it has a redirect without a target");
+    return word2;
+  };
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    const next2 = line[i + 1];
+    if (c === " " || c === "	") {
+      i++;
+      continue;
+    }
+    if (c === "\n") {
       if (!heredocs.length) {
-        if (line.slice(i).trim()) return "it runs more than one command";
+        if (line.slice(i).trim()) refuse2("it runs more than one command");
         break;
       }
       let j = i + 1;
       for (const { delimiter: delimiter2, strip, expands } of heredocs.splice(0)) {
         for (; ; ) {
-          if (j >= line.length) break;
+          if (j >= line.length) refuse2(`its heredoc has no ${delimiter2} line`);
           const k = line.indexOf("\n", j);
           const text3 = line.slice(j, k < 0 ? void 0 : k);
           j = k < 0 ? line.length : k + 1;
-          if ((strip ? text3.replace(/^\t+/, "") : text3) === delimiter2) break;
-          if (expands && /`|\$\(|\$\{\(/.test(text3.replace(/\\[\\`$]/g, ""))) return "it substitutes a command inside a heredoc";
+          if (text3.trim() === delimiter2 || strip && text3.replace(/^\t+/, "") === delimiter2) break;
+          if (expands && /[$`]/.test(text3.replace(/\\[\\$`]/g, ""))) refuse2("it substitutes inside a heredoc; quote its delimiter");
         }
       }
-      if (line.slice(j).trim()) return "it runs more than one command";
+      if (line.slice(j).trim()) refuse2("it runs more than one command");
       break;
     }
+    if (c === "|") {
+      if (next2 === "|") refuse2("it chains commands with ||");
+      if (next2 === "&") refuse2("it pipes with |&");
+      if (!commands.at(-1).length) refuse2("it has an empty part of a pipeline");
+      commands.push([]);
+      i++;
+      continue;
+    }
+    if (c === ">" || c === "<" || c === "&" && next2 === ">") {
+      if (last.end === i && last.number) commands.at(-1).pop();
+      if (c === "<") {
+        if (next2 === ">") refuse2("it opens a file for writing with <>");
+        if (next2 === "(") refuse2("it substitutes a process");
+        if (next2 === "&") {
+          const word3 = target(i + 2);
+          if (!/^(?:\d+|-)$/.test(word3.text)) refuse2(`it reads descriptor ${word3.text}`);
+          i = word3.end;
+        } else if (next2 === "<" && line[i + 2] === "<") {
+          i = target(i + 3).end;
+        } else if (next2 === "<") {
+          const strip = line[i + 2] === "-";
+          const word3 = target(i + (strip ? 3 : 2));
+          heredocs.push({ delimiter: word3.text, strip, expands: !word3.quoted });
+          i = word3.end;
+        } else i = target(i + 1).end;
+      } else {
+        let at2 = c === "&" ? i + 2 : i + 1;
+        if (line[at2] === ">" || line[at2] === "|") at2++;
+        if (line[at2] === "(") refuse2("it substitutes a process");
+        const dup = c === ">" && line[at2] === "&";
+        const word3 = target(dup ? at2 + 1 : at2);
+        if (!(dup && /^(?:\d+|-)$/.test(word3.text)) && !SINKS.has(word3.text)) refuse2(`it redirects output to ${word3.text}`);
+        i = word3.end;
+      }
+      last = { end: -1, number: false };
+      continue;
+    }
+    if (c === ";") refuse2("it chains commands with ;");
+    if (c === "&") refuse2(next2 === "&" ? "it chains commands with &&" : "it runs a command in the background with &");
+    if (c === "(" || c === ")") refuse2("it runs a subshell");
+    const word2 = wordAt(line, i);
+    commands.at(-1).push(word2.text);
+    last = { end: word2.end, number: !word2.quoted && /^\d+$/.test(word2.text) };
+    i = word2.end;
   }
-  return void 0;
+  if (heredocs.length) refuse2("its heredoc has no body");
+  if (commands.some((words) => !words.length)) refuse2(commands.length > 1 ? "it has an empty part of a pipeline" : "it runs nothing");
+  return commands;
 }
-function commandRefusal(words, piped) {
-  if (words.length && /^[A-Za-z_]\w*\+?=/.test(words[0])) return `it sets ${words[0].split("=")[0]} for the command`;
-  const { program, args } = programOf(words);
-  if (!program) return void 0;
-  if (program !== basename4(words[0] ?? "")) return `it runs ${program} through ${words[0]}`;
-  if (program === "tee") return "it writes a file with tee";
-  if (piped && !FILTERS.has(program)) return `${program} can't be part of a pipeline here`;
+function commandRefusal(words, cli) {
+  const [first, ...args] = words;
+  if (/^[A-Za-z_]\w*\+?=/.test(first)) return `it sets ${first.split("=")[0]} for the command`;
+  const program = first === cli ? "reviewkit" : first;
+  if (!PROGRAMS.has(program)) return `it runs ${first}; a headless review runs only ${[...PROGRAMS].join(", ")} (the CLI by its own path)`;
   if (program === "git") {
-    if (args[0]?.startsWith("-")) return `it passes git the global option ${args[0]}`;
-    const option = args.find((a) => /^--output(?:=|$)|^--open-files-in-pager|^-O/.test(a));
-    if (option) return `git ${option.split("=")[0]} writes a file or runs a program`;
+    const [sub, ...rest] = args;
+    if (!GIT_SUBCOMMANDS.has(sub ?? "")) return `it runs git ${sub ?? ""}; a headless review runs only git ${[...GIT_SUBCOMMANDS].join(", ")}`;
+    for (const arg of rest) {
+      if (arg === "--") break;
+      const name = arg.split("=")[0];
+      if (name.startsWith("--") && name.length > 3 && GIT_LONG.some((option) => option.startsWith(name) || name.startsWith(option))) {
+        return `git ${name} writes a file or runs a program`;
+      }
+      if (/^-[^-]/.test(arg) && arg.includes("O")) return `git ${arg} (-O) runs a program`;
+    }
   }
   if (program === "reviewkit") {
     const option = args.find((a) => /^--(?:out|open|html)(?:=|$)/.test(a));
@@ -37954,15 +38021,17 @@ function commandRefusal(words, piped) {
   }
   return void 0;
 }
-function bashRefusal(line) {
-  const syntax = syntaxRefusal(line);
-  if (syntax) return syntax;
-  const commands = shellCommands(line);
-  for (const { words } of commands) {
-    const reason = commandRefusal(words, commands.length > 1);
-    if (reason) return reason;
+function bashRefusal(line, cli = join30(toolRoot(), "bin", "reviewkit")) {
+  try {
+    for (const words of parsePipeline(line)) {
+      const reason = commandRefusal(words, cli);
+      if (reason) return reason;
+    }
+    return void 0;
+  } catch (error) {
+    if (error instanceof Refusal) return error.message;
+    throw error;
   }
-  return void 0;
 }
 function main23() {
   let refusal2;
@@ -37978,25 +38047,33 @@ function main23() {
   console.error(`ReviewKit refused this command in a headless review: ${refusal2}. ${INSTEAD}`);
   process.exit(2);
 }
-var FILTERS, SINKS, INSTEAD;
+var PROGRAMS, GIT_SUBCOMMANDS, GIT_LONG, SINKS, PLAIN, INSTEAD, Refusal, refuse2;
 var init_bash_guard = __esm({
   "scripts/review/bash-guard.ts"() {
     "use strict";
-    init_trace_check();
-    FILTERS = /* @__PURE__ */ new Set(["printf", "echo", "cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "cut", "tr", "jq", "nl", "git", "reviewkit"]);
+    init_cli();
+    PROGRAMS = /* @__PURE__ */ new Set(["reviewkit", "git", "printf", "echo", "cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "cut", "tr", "jq", "nl", "ls", "pwd"]);
+    GIT_SUBCOMMANDS = /* @__PURE__ */ new Set(["show", "cat-file", "grep", "ls-tree", "diff"]);
+    GIT_LONG = ["--output", "--open-files-in-pager"];
     SINKS = /* @__PURE__ */ new Set(["/dev/null", "/dev/stdout", "/dev/stderr"]);
-    INSTEAD = `Run each command on its own, with no redirect, substitution or chaining: write files in the workspace with Write or Edit, and pass JSON on stdin with printf '%s' '[\u2026]' | "<cli>" \u2026 --json.`;
+    PLAIN = /[A-Za-z0-9_@%+=:,./~^*?[\]-]/;
+    INSTEAD = `Run one command, or a pipe of them, with no redirect, substitution, chaining or comment: write files in the workspace with Write or Edit, read them with Read, and pass JSON on stdin with printf '%s' '[\u2026]' | "<cli>" \u2026 --json.`;
+    Refusal = class extends Error {
+    };
+    refuse2 = (reason) => {
+      throw new Refusal(reason);
+    };
   }
 });
 
 // scripts/review/cli.ts
 import { existsSync as existsSync25 } from "node:fs";
-import { dirname as dirname10, join as join30 } from "node:path";
+import { dirname as dirname10, join as join31 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 function toolRoot(from = dirname10(fileURLToPath(import.meta.url))) {
   for (let dir = from; ; dir = dirname10(dir)) {
-    if (existsSync25(join30(dir, "skills"))) return dir;
+    if (existsSync25(join31(dir, "skills"))) return dir;
     if (dirname10(dir) === dir) return from;
   }
 }
