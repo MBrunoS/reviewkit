@@ -27,9 +27,6 @@ export interface TestingCase {
   manualCheck?: string
 }
 
-/** The report-prose.json fields a testing run's report stage writes. */
-export const TESTING_PROSE_FIELDS = ['summary', 'cases', 'manualChecks', 'header', 'notes', 'usage'] as const
-
 type Outcome = 'failed' | 'worked' | 'unclear' | 'person' | 'untested'
 const OUTCOME_WORDS: Record<Outcome, string> = { failed: 'Failed', worked: 'Worked', unclear: "Couldn't tell", person: 'Left for a person', untested: 'Not tested' }
 const RISKS = ['H', 'M', 'L']

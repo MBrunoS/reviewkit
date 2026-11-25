@@ -32,6 +32,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 import { usageError, type Args } from './args'
 import { workspaceOwner } from './repo'
+import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
 import { loadSettings, type Retention } from './settings'
 import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, targetKeyOf, targetNumber, transaction, type Db } from './state'
@@ -407,7 +408,7 @@ export async function main({ positionals, values }: Args): Promise<void> {
   const keepExecute = values['keep-execute'] === true
   const keepReview = values['keep-review'] === true
   const dryRun = values['dry-run'] === true
-  const root = git(['rev-parse', '--show-toplevel'])
+  const root = repoRoot()
 
   if (retention) {
     if (trim || all || history || positionals.length || keepAudit || keepExecute || keepReview) {

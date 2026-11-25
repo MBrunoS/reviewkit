@@ -17,11 +17,11 @@
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { execFileSync } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
 import { LEVELS, type ReviewLevel } from './depth'
+import { repoRoot } from './run-context'
 import type { Run } from './state'
 import { kindOf } from './target'
 import { independent, knownModel } from './verification'
@@ -474,7 +474,7 @@ export function main({ positionals, values }: Args): void {
   } else if (values.json) usageError('usage: reviewkit settings [init | set --json]')
   let root: string | undefined
   try {
-    root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    root = repoRoot()
   } catch {
     root = undefined
   }
