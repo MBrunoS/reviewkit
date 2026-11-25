@@ -213,10 +213,12 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
   /** A source location: a GitHub blob link at the reviewed revision, or `path:line` for a head GitHub doesn't have. */
   const source = (path: string, start: number, end: number, at: 'head' | 'base' = 'head') => {
     const label = `${path}:${start}${end !== start ? `-${end}` : ''}`
-    if (local || !linkable(origin)) return `<code class="where">${esc(label)}</code>`
-    const encoded = path.split('/').map((part) => encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
+    const plain = `<code class="where">${esc(label)}</code>`
+    if (local || !linkable(origin)) return plain
+    // encodeURIComponent leaves ( ) and ', which link() would refuse.
+    const encoded = path.split('/').map((part) => encodeURIComponent(part).replace(/[()']/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/')
     const href = `${origin}/${subject.repository}/blob/${subject[at]}/${encoded}#L${start}${end !== start ? `-L${end}` : ''}`
-    return link(href, esc(label), ' class="where"')
+    return linkable(href) ? link(href, esc(label), ' class="where"') : plain
   }
   /** A review thread: a link only to an http(s) address on the review's own host; otherwise its address as text. */
   const thread = (href: string) => linkable(href) && href.toLowerCase().startsWith(`${origin.toLowerCase()}/`) ? link(href, 'review thread') : `review thread <code>${esc(href)}</code>`

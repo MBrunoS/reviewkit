@@ -2842,6 +2842,73 @@ esac`)
     expect(artifact(id, 'report.md')).toContain('Stronger verification: skipped (no finding had an independent stronger model)')
   })
 
+  it('verifies with the settings the run saved at start, and an older run with the current settings', () => {
+    const head = taskCommit(12)
+    const config = {
+      schema: 1, version: '0.0.0', host: null, diffBytes: 1, subagents: true,
+      stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
+    } as NonNullable<StartRun['config']>
+    const { id, key } = seed({ base: head, head, level: 'deep', config })
+    intent(id)
+    const saved = JSON.parse(addFinding(id).stdout)
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: { ...details, sourceModels: ['gpt-6-luna'] } },
+    }))
+    const verifyInput = () => {
+      const result = run('report', id, '--verification-input', '--host', 'codex')
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout) as { model: string | null; candidates: { findingId: string }[] }
+    }
+    /** A run started before run settings were saved. */
+    const forgetSettings = () => {
+      const { db } = openState()
+      try { db.prepare('UPDATE runs SET config_json = NULL WHERE key = ?').run(key) } finally { db.close() }
+    }
+    expect(verifyInput()).toMatchObject({ model: 'gpt-6.1-sol', candidates: [{ findingId: saved.findingId }] })
+
+    // Settings changed after run start: the run still verifies, on the model it saved.
+    expect(invoke(['settings', 'set', '--json'], '{"subagents":false,"stages":{"verifyFindings":false},"models":{"codex":{"explainDeep":"gpt-6.2-sol"}}}').status).toBe(0)
+    expect(verifyInput()).toMatchObject({ model: 'gpt-6.1-sol', candidates: [{ findingId: saved.findingId }] })
+    step('report', id)
+    expect(JSON.parse(artifact(id, 'review.json')).verification.notRun).toBe('no verifier result was recorded')
+
+    // Without saved settings, the current ones decide.
+    forgetSettings()
+    expect(verifyInput()).toEqual({ model: null, candidates: [] })
+    step('report', id)
+    expect(JSON.parse(artifact(id, 'review.json')).verification.notRun).toMatch(/turned off/)
+    expect(invoke(['settings', 'set', '--json'], '{"subagents":true,"stages":{"verifyFindings":true}}').status).toBe(0)
+    expect(verifyInput()).toMatchObject({ model: 'gpt-6.2-sol', candidates: [{ findingId: saved.findingId }] })
+  })
+
+  it("builds an older workspace's reading guide from the run's saved config, not the checkout's", () => {
+    const base = taskCommit(10)
+    const head = taskCommit(12)
+    const project = mergeConfig({ paths: { generated: ['^src/task\\.ts$'] } })
+    const config = {
+      schema: 1, version: '0.0.0', host: null, diffBytes: 1, subagents: true, project,
+      stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
+    } as NonNullable<StartRun['config']>
+    const { id, key } = seed({ base, head, level: 'deep', config })
+    intent(id)
+    write(id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
+    // The checkout's config changed after run start; the workspace has no meta.json reading files.
+    mkdirSync(join(repo, '.reviewkit'), { recursive: true })
+    writeFileSync(join(repo, '.reviewkit', 'config.json'), JSON.stringify({ paths: { docs: ['^src/task\\.ts$'] } }))
+    const kind = () => {
+      step('report', id)
+      return JSON.parse(artifact(id, 'review.json')).readingGuide.find((entry: { path: string }) => entry.path === 'src/task.ts').kind
+    }
+    expect(kind()).toBe('generated')
+    // A run without a saved config uses the checkout's (the guide the first render saved aside).
+    const { db } = openState()
+    try {
+      db.prepare('UPDATE runs SET config_json = NULL WHERE key = ?').run(key)
+      db.prepare('DELETE FROM review_records WHERE run = ?').run(key)
+    } finally { db.close() }
+    expect(kind()).toBe('docs')
+  })
+
   it('verifies one batch against pinned code and retains disputes outside the verdict', () => {
     const head = taskCommit(12)
     const { id } = seed({ base: head, head, level: 'deep' })
@@ -5403,7 +5470,16 @@ else process.stdout.write(JSON.stringify({ state: ${JSON.stringify(state)}, head
 
   it('refuses to render, close out or export a legacy export instead of inventing content', () => {
     refused(/standalone rendering needs a complete v0\.7 review/, 'render', legacyFile)
-    refused(/delivery needs v0\.7; older exports need their saved report/, 'closeout', legacyFile)
-    refused(/delivery needs v0\.7; older exports need their saved report/, 'export', legacyFile, '--sarif')
+    refused(/delivery needs a v0\.7 or later review; older exports need their saved report$/m, 'closeout', legacyFile)
+    refused(/delivery needs a v0\.7 or later review; older exports need their saved report$/m, 'export', legacyFile, '--sarif')
+  })
+
+  it('refuses to close out or export a run whose saved review predates v0.7, and names its saved report', () => {
+    const { id, key } = seed()
+    const { db } = openState()
+    try { saveReviewRecord(db, key, { review: JSON.parse(readFileSync(legacyFile, 'utf8')), markdown: '# Review\n' }) } finally { db.close() }
+    const expected = `delivery needs a v0.7 or later review; older exports need their saved report (reviewkit report ${id} --show)`
+    refused(expected, 'closeout', id)
+    refused(expected, 'export', id, '--sarif')
   })
 })

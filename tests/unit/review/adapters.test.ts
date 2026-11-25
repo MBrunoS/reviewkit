@@ -1,5 +1,6 @@
 import { sarifOf, checkOf, inlineReviewOf, inlineProblems } from '../../../scripts/review/adapters'
 import { closeoutLines } from '../../../scripts/review/delivery'
+import { renderReview } from '../../../scripts/review/report'
 import fixture from '../../fixtures/reviews-v0.7/pr.json'
 import type { CodeFinding, Review } from '../../../scripts/review/check-review'
 
@@ -48,4 +49,14 @@ it('prints fixed closeout lines, every ask once, and a command for the full repo
   expect(text).toContain('- Should fix [H]: A retry can save twice (src/task.ts:12)')
   expect(text).toContain('Full report: /tmp/report.md')
   expect(text).toContain('reviewkit report 7-1 --show')
+})
+
+it('counts one of each category in the singular, in the closeout and the report heading', () => {
+  const input = review()
+  input.verdict = { ...input.verdict, blocking: true, counts: { Blocker: 1, 'Should fix': 1, 'Test improvement': 1, 'Follow-up': 1 } }
+  const line = '1 blocker · 1 should fix · 1 test improvement · 1 follow-up'
+  expect(closeoutLines(input)).toContain(`${line}: recommend requesting changes`)
+  expect(renderReview(input)).toContain(`**${line}**: recommend requesting changes`)
+  input.verdict.counts = { Blocker: 2, 'Should fix': 0, 'Test improvement': 2, 'Follow-up': 0 }
+  expect(closeoutLines(input)).toContain('2 blockers · 0 should fix · 2 test improvements · 0 follow-ups')
 })

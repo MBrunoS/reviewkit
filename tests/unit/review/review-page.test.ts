@@ -112,6 +112,19 @@ describe('review page', () => {
     expect(page).toContain('Revert check: no result')
   })
 
+  it('links a path with an apostrophe, and cites one it cannot link as code', () => {
+    const review = codeReview()
+    const finding = review.findings[0] as Extract<Review['findings'][number], { path: string }>
+    finding.path = "src/it's.ts"
+    const page = renderReviewPage(reviewPageDoc(review, meta(), NOW))
+    expect(hrefs(page)).toContain('https://github.com/example/tasks/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/it%27s.ts#L12')
+    // A repository name the data made unsafe never becomes a link, but keeps the location's styling.
+    review.subject.repository = 'example/<x>'
+    const unsafe = renderReviewPage(reviewPageDoc(review, meta(), NOW))
+    expect(hrefs(unsafe).filter((href) => href.includes('/blob/'))).toEqual([])
+    expect(unsafe).toContain('<code class="where">src/it&#39;s.ts:12</code>')
+  })
+
   it('cites path:line for a head GitHub does not have, and says what was never recorded', () => {
     const review = codeReview()
     review.presentation!.localHead = review.subject.head
