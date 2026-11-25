@@ -115,3 +115,27 @@ it('reads quoted, deleted, binary and mode-only paths from git', () => {
     expect(files['tool.sh']).toMatchObject({ opaque: true, changed: 0 })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+it('captures removals in replacement diffs before classifying documentation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'reviewkit-reading-'))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  const commit = () => {
+    git('add', '.')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Docs')
+    return git('rev-parse', 'HEAD')
+  }
+  try {
+    git('init', '--quiet')
+    writeFileSync(join(root, 'README.md'), 'First rule.\nSecond rule.\nThird rule.\n')
+    const base = commit()
+    writeFileSync(join(root, 'README.md'), 'Replacement rule.\n')
+    const head = commit()
+    const files = readingFiles(root, base, head, DEFAULT_CONFIG, '')
+    expect(files).toMatchObject([{ path: 'README.md', removed: true, changed: 4, at: 'head' }])
+    expect(buildReadingGuide(files, {})[0].group).toBe('Read closely')
+    writeFileSync(join(root, 'README.md'), 'Replacement rule.\nAdditional rule.\n')
+    const added = readingFiles(root, head, commit(), DEFAULT_CONFIG, '')
+    expect(added[0].removed).toBe(false)
+    expect(buildReadingGuide(added, {})[0].group).toBe('Safe to skip')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

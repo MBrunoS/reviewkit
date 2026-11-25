@@ -1,4 +1,4 @@
-import { carryChecklist, checklistMarkdown, manualCheckProblems, checklistProblems, type ManualCheck } from '../../../scripts/review/manual-checklist'
+import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistResults, manualCheckProblems, checklistProblems, type ManualCheck } from '../../../scripts/review/manual-checklist'
 
 const check: ManualCheck = {
   id: 'M1', title: 'Retry while offline', risk: 'H', kind: 'web',
@@ -40,4 +40,25 @@ it('keeps recorded results and added sections when check definitions change', ()
   expect(carried.match(/\*\*Result:\*\* pending/g)).toHaveLength(1)
   expect(carried).toContain('## Prepared environment\nDirectory: /tmp/app')
   expect(checklistProblems(carried, [edited, other])).toEqual([])
+})
+
+it('imports multiline human results into the JSON source and honors explicit chat results', () => {
+  const markdown = checklistMarkdown('Task', [check]).replace('**Result:** pending', '**Result:** pass').replace('**Notes:**', '**Notes:** First observation.\nSecond observation.')
+  expect(checklistResults([check], markdown)[0].result).toEqual({ status: 'pass', notes: 'First observation.\nSecond observation.' })
+  const updated = { ...check, result: { status: 'fail' as const, notes: 'Newer chat result.' } }
+  expect(checklistResults([updated], markdown)[0].result).toEqual(updated.result)
+  expect(checklistProblems(markdown, [updated])).toEqual([])
+})
+
+it('refreshes only matching result fields and preserves imported escaped notes on rerender', () => {
+  const other = { ...check, id: 'M2' }
+  const completed = { ...check, result: { status: 'fail' as const, notes: 'Retry *failed* with $&.\nMore detail.' } }
+  const preparation = '\n## Prepared environment\nInstall: ready.\n'
+  const markdown = checklistMarkdown('Task', [check, other]) + preparation
+  const updated = updateChecklistResults(markdown, [completed, other])
+  expect(updated).toContain('**Result:** fail')
+  expect(updated).toContain('**Result:** pending')
+  expect(updated).toContain(preparation)
+  expect(updated).toContain('**Notes:** Retry \\*failed\\* with $&amp;.\nMore detail.')
+  expect(updateChecklistResults(updated, checklistResults([check, other], updated))).toBe(updated)
 })

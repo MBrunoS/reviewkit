@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReviewKit review v0.1–v0.6",
+  "title": "ReviewKit review v0.1\u2013v0.7",
   "type": "object",
   "required": [
     "specVersion",
@@ -14,31 +14,176 @@
   ],
   "allOf": [
     {
-      "if": { "properties": { "specVersion": { "const": "0.2" } } },
-      "then": { "required": ["scope"] }
+      "if": {
+        "properties": {
+          "specVersion": {
+            "const": "0.2"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "scope"
+        ]
+      }
     },
     {
-      "if": { "properties": { "specVersion": { "enum": ["0.3", "0.4", "0.5", "0.6"] } } },
-      "then": { "required": ["verification"] }
+      "if": {
+        "properties": {
+          "specVersion": {
+            "enum": [
+              "0.3",
+              "0.4",
+              "0.5",
+              "0.6",
+              "0.7"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "verification"
+        ]
+      }
     },
     {
-      "if": { "properties": { "specVersion": { "enum": ["0.5", "0.6"] } } },
-      "then": { "required": ["level", "coverage"], "properties": { "coverage": { "type": "object", "required": ["skipped"] } } }
+      "if": {
+        "properties": {
+          "specVersion": {
+            "enum": [
+              "0.5",
+              "0.6",
+              "0.7"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "level",
+          "coverage"
+        ],
+        "properties": {
+          "coverage": {
+            "type": "object",
+            "required": [
+              "skipped"
+            ]
+          }
+        }
+      }
     },
     {
-      "if": { "properties": { "specVersion": { "const": "0.6" } } },
-      "then": { "properties": { "subject": { "type": "object", "required": ["kind"] } } },
-      "else": { "properties": { "subject": { "type": "object", "required": ["pullRequest"], "not": { "required": ["kind"] } } } }
+      "if": {
+        "properties": {
+          "specVersion": {
+            "enum": [
+              "0.6",
+              "0.7"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "type": "object",
+            "required": [
+              "kind"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "subject": {
+            "type": "object",
+            "required": [
+              "pullRequest"
+            ],
+            "not": {
+              "required": [
+                "kind"
+              ]
+            }
+          }
+        }
+      }
     },
     {
       "if": {
         "anyOf": [
-          { "properties": { "specVersion": { "const": "0.1" } } },
-          { "not": { "required": ["scope"] } }
+          {
+            "properties": {
+              "specVersion": {
+                "const": "0.1"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "scope"
+              ]
+            }
+          }
         ]
       },
       "then": {
-        "properties": { "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } } }
+        "properties": {
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/finding"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "specVersion": {
+            "const": "0.7"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "title",
+          "summary",
+          "changes",
+          "readingGuide",
+          "manualChecks",
+          "presentation"
+        ],
+        "properties": {
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "if": {
+                "properties": {
+                  "category": {
+                    "enum": [
+                      "Blocker",
+                      "Should fix"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "title",
+                  "what",
+                  "reason",
+                  "fix"
+                ]
+              }
+            }
+          }
+        }
       }
     }
   ],
@@ -50,12 +195,19 @@
         "0.3",
         "0.4",
         "0.5",
-        "0.6"
+        "0.6",
+        "0.7"
       ]
     },
     "level": {
       "description": "v0.5. The review level the run used. quick appears only on runs from before Lite.",
-      "enum": ["lite", "standard", "deep", "ultra", "quick"]
+      "enum": [
+        "lite",
+        "standard",
+        "deep",
+        "ultra",
+        "quick"
+      ]
     },
     "reviewId": {
       "type": "string",
@@ -90,13 +242,34 @@
         "base",
         "head"
       ],
-      "if": { "properties": { "kind": { "const": "pullRequest" } } },
-      "then": { "required": ["pullRequest"] },
-      "else": { "not": { "required": ["pullRequest"] } },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "pullRequest"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "pullRequest"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "pullRequest"
+          ]
+        }
+      },
       "properties": {
         "kind": {
           "description": "v0.6. What the review looked at: a pull request, one commit, a commit range, or uncommitted work. Earlier versions review pull requests only.",
-          "enum": ["pullRequest", "commit", "range", "uncommitted"]
+          "enum": [
+            "pullRequest",
+            "commit",
+            "range",
+            "uncommitted"
+          ]
         },
         "repository": {
           "type": "string",
@@ -178,14 +351,30 @@
         "fastApproval": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["outcome", "reasons"],
+          "required": [
+            "outcome",
+            "reasons"
+          ],
           "properties": {
-            "outcome": { "enum": ["ready", "closer-look"] },
+            "outcome": {
+              "enum": [
+                "ready",
+                "closer-look"
+              ]
+            },
             "reasons": {
               "type": "array",
               "uniqueItems": true,
               "items": {
-                "enum": ["blocker", "should-fix", "unchecked-claim", "removed-behaviour", "risky-signal", "incomplete-review", "uncovered-change"]
+                "enum": [
+                  "blocker",
+                  "should-fix",
+                  "unchecked-claim",
+                  "removed-behaviour",
+                  "risky-signal",
+                  "incomplete-review",
+                  "uncovered-change"
+                ]
               }
             }
           }
@@ -237,8 +426,12 @@
       "type": "array",
       "items": {
         "oneOf": [
-          { "$ref": "#/$defs/finding" },
-          { "$ref": "#/$defs/scopeFinding" }
+          {
+            "$ref": "#/$defs/finding"
+          },
+          {
+            "$ref": "#/$defs/scopeFinding"
+          }
         ]
       }
     },
@@ -262,38 +455,91 @@
     },
     "verification": {
       "type": "object",
-      "required": ["checked", "refuted"],
+      "required": [
+        "checked",
+        "refuted"
+      ],
       "properties": {
-        "checked": { "type": "integer", "minimum": 0 },
-        "refuted": { "type": "integer", "minimum": 0 },
-        "scope": { "const": "all" },
-        "model": { "type": ["string", "null"], "minLength": 1 },
-        "notRun": { "type": "string", "minLength": 1 },
+        "checked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refuted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scope": {
+          "const": "all"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "notRun": {
+          "type": "string",
+          "minLength": 1
+        },
         "excluded": {
           "type": "object",
-          "required": ["unknownAttribution"],
+          "required": [
+            "unknownAttribution"
+          ],
           "properties": {
-            "unknownAttribution": { "type": "integer", "minimum": 0 },
-            "modelOverlap": { "type": "integer", "minimum": 0 }
+            "unknownAttribution": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "modelOverlap": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         }
       }
     },
     "coverage": {
       "type": "object",
-      "required": ["complete", "unchecked"],
+      "required": [
+        "complete",
+        "unchecked"
+      ],
       "properties": {
-        "complete": { "type": "boolean" },
+        "complete": {
+          "type": "boolean"
+        },
         "unchecked": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["stage", "what", "reason", "required"],
+            "required": [
+              "stage",
+              "what",
+              "reason",
+              "required"
+            ],
             "properties": {
-              "stage": { "type": "string", "minLength": 1 },
-              "what": { "type": "string", "minLength": 1 },
-              "reason": { "enum": ["limit", "budget", "blocked", "headless"] },
-              "required": { "type": "boolean" }
+              "stage": {
+                "type": "string",
+                "minLength": 1
+              },
+              "what": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "enum": [
+                  "limit",
+                  "budget",
+                  "blocked",
+                  "headless"
+                ]
+              },
+              "required": {
+                "type": "boolean"
+              }
             }
           }
         },
@@ -302,20 +548,47 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["stage", "reason"],
+            "required": [
+              "stage",
+              "reason"
+            ],
             "properties": {
-              "stage": { "type": "string", "minLength": 1 },
-              "reason": { "type": "string" }
+              "stage": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string"
+              }
             }
           }
         },
         "budget": {
           "type": "object",
-          "required": ["tokens", "used", "decision"],
+          "required": [
+            "tokens",
+            "used",
+            "decision"
+          ],
           "properties": {
-            "tokens": { "type": "integer", "minimum": 1 },
-            "used": { "type": ["integer", "null"], "minimum": 0 },
-            "decision": { "enum": ["continue", "finish", null] }
+            "tokens": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "used": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "decision": {
+              "enum": [
+                "continue",
+                "finish",
+                null
+              ]
+            }
           }
         }
       }
@@ -345,26 +618,182 @@
           }
         }
       }
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/change"
+      }
+    },
+    "readingGuide": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/readingEntry"
+      }
+    },
+    "manualChecks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/manualCheck"
+      }
+    },
+    "presentation": {
+      "type": "object",
+      "required": [
+        "stageNotes",
+        "scopeUnknown"
+      ],
+      "properties": {
+        "stageNotes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "scopeUnknown": {
+          "type": "boolean"
+        },
+        "header": {
+          "type": "string",
+          "minLength": 1
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1
+        },
+        "usage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trivial": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exclusions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mechanical": {
+          "type": "string",
+          "minLength": 1
+        },
+        "localHead": {
+          "type": "string",
+          "minLength": 1
+        },
+        "changesLabel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "settled": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "what"
+            ],
+            "properties": {
+              "what": {
+                "type": "string",
+                "minLength": 1
+              },
+              "thread": {
+                "type": "string",
+                "minLength": 1
+              },
+              "nonFinding": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "explainerDisagreements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "summaryNotes": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   },
   "$defs": {
     "scopeFinding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["findingId", "category", "risk", "rule", "evidence"],
+      "required": [
+        "findingId",
+        "category",
+        "risk",
+        "rule",
+        "evidence"
+      ],
       "properties": {
-        "findingId": { "$ref": "#/$defs/finding/properties/findingId" },
-        "category": { "const": "Should fix" },
-        "risk": { "const": "M" },
-        "rule": { "const": "scope:expected-paths" },
+        "findingId": {
+          "$ref": "#/$defs/finding/properties/findingId"
+        },
+        "category": {
+          "const": "Should fix"
+        },
+        "risk": {
+          "const": "M"
+        },
+        "rule": {
+          "const": "scope:expected-paths"
+        },
         "evidence": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "text"],
+          "required": [
+            "kind",
+            "text"
+          ],
           "properties": {
-            "kind": { "const": "proof" },
-            "text": { "type": "string", "minLength": 1 }
+            "kind": {
+              "const": "proof"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            }
           }
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "what": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fix": {
+          "type": "string",
+          "minLength": 1
+        },
+        "draft": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -481,19 +910,35 @@
         "sourceModels": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "sourceStages": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "enum": ["plan", "audit", "explain", "nearby", "execute", "lenses", "report"] }
+          "items": {
+            "enum": [
+              "plan",
+              "audit",
+              "explain",
+              "nearby",
+              "execute",
+              "lenses",
+              "report"
+            ]
+          }
         },
         "removedBehaviour": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "integer", "minimum": 1 }
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
         },
         "verification": {
           "type": "object",
@@ -512,10 +957,288 @@
                 "disputed"
               ]
             },
-            "reason": { "type": "string", "minLength": 1 }
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "what": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fix": {
+          "type": "string",
+          "minLength": 1
+        },
+        "draft": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "changeLocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "startLine",
+        "endLine",
+        "revision"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\x00]+(?<!/)$"
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "revision": {
+          "enum": [
+            "head",
+            "base"
+          ]
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "change",
+        "locations",
+        "explainedBy"
+      ],
+      "properties": {
+        "change": {
+          "type": "string",
+          "minLength": 1
+        },
+        "locations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/changeLocation"
+          }
+        },
+        "explainedBy": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "readingEntry": {
+      "type": "object",
+      "required": [
+        "path",
+        "kind",
+        "line",
+        "at",
+        "changed",
+        "removed",
+        "risk",
+        "excluded",
+        "group",
+        "evidence"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\x00]+(?<!/)$"
+        },
+        "kind": {
+          "enum": [
+            "source",
+            "test",
+            "docs",
+            "generated",
+            "config"
+          ]
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "at": {
+          "enum": [
+            "head",
+            "base"
+          ]
+        },
+        "changed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "boolean"
+        },
+        "risk": {
+          "type": "boolean"
+        },
+        "excluded": {
+          "type": "boolean"
+        },
+        "opaque": {
+          "type": "boolean"
+        },
+        "group": {
+          "enum": [
+            "Read closely",
+            "Skim",
+            "Safe to skip"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "manualCheck": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "risk",
+        "kind",
+        "startingState",
+        "steps",
+        "expected",
+        "breakCondition",
+        "result"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^M[1-9][0-9]*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "risk": {
+          "enum": [
+            "H",
+            "M",
+            "L"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "web",
+            "device",
+            "staging"
+          ]
+        },
+        "startingState": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "breakCondition": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "steps",
+                "expected"
+              ],
+              "properties": {
+                "steps": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "expected": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "notApplicable"
+              ],
+              "properties": {
+                "notApplicable": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "notes"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "skip"
+              ]
+            },
+            "notes": {
+              "type": "string"
+            },
+            "checkedBy": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       }
     }
-  }
+  },
+  "$id": "https://raw.githubusercontent.com/MBrunoS/reviewkit/main/spec/review.schema.json"
 }

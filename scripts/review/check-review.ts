@@ -9,18 +9,21 @@ import type { StoredLevel } from './depth'
 import { parseRunId } from './runs'
 import { kindOf, short, type TargetKind } from './target'
 import { openRun } from './run-context'
-import { fastApprovalMarkdownProblems, GITHUB_ORIGIN } from './check-report'
+import { fastApprovalMarkdownProblems, GITHUB_ORIGIN, isTrivialReport, reportProblems } from './check-report'
 import { matchesPath, pathPattern, scopeFinding, type Scope } from './scope'
 import { artifactsOf, reviewRecordOf, sha256, type Db, type Run } from './state'
 import { uncheckedOf } from './evidence'
 import { FAST_APPROVAL_REASONS, fastApprovalForRun, fastApprovalInput, type FastApproval } from './fast-approval'
 import { independent, isVerificationClaim, knownModel, knownSourceModels, modelName, type FindingVerification } from './verification'
+import type { FindingText, ReviewContent } from './review-content'
+import { renderReview } from './report'
+import { manualCheckProblems } from './manual-checklist'
 
 type Evidence =
   | { kind: 'claim' | 'proof'; text: string }
   | { kind: 'red-green'; text: string; base: string; head: string }
 
-export type CodeFinding = Omit<Finding, 'evidence'> & {
+export type CodeFinding = Omit<Finding, 'evidence'> & FindingText & {
   evidence: Evidence
   sourceModels?: string[]
   /** The stages that raised the finding, when recorded. Absent for findings of older reviews: unattributed. */
@@ -29,10 +32,10 @@ export type CodeFinding = Omit<Finding, 'evidence'> & {
   removedBehaviour?: number[]
   verification?: Omit<FindingVerification, 'reason'> & { reason?: string }
 }
-type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>>
+type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>> & FindingText
 
-export interface Review {
-  specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5' | '0.6'
+export interface Review extends Partial<ReviewContent> {
+  specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5' | '0.6' | '0.7'
   reviewId: string
   supersedes?: string
   phase: 'draft' | 'final'
@@ -86,7 +89,7 @@ export function subjectLabel({ kind, pullRequest, base, head }: Review['subject'
 }
 
 /** v0.3 and later exclude disputed findings from the verdict and carry verification. */
-const currentSpec = (version: Review['specVersion']) => version === '0.3' || version === '0.4' || version === '0.5' || version === '0.6'
+const currentSpec = (version: Review['specVersion']) => ['0.3', '0.4', '0.5', '0.6', '0.7'].includes(version)
 
 export function verdictOf(
   findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[],
@@ -110,6 +113,28 @@ export function reviewProblems(input: unknown): string[] {
   const { findings, subject, verdict } = input
   const expected = verdictOf(findings, !currentSpec(input.specVersion))
   const problems: string[] = []
+  if (input.specVersion === '0.7') {
+    const guide = input.readingGuide!
+    if (new Set(guide.map((entry) => entry.path)).size !== guide.length) problems.push('readingGuide paths must be unique')
+    for (const entry of guide) {
+      if (entry.group === 'Safe to skip' && !entry.evidence.length) problems.push(`${entry.path}: Safe to skip requires evidence`)
+      if (findings.some((finding) => 'path' in finding && finding.path === entry.path) && entry.group !== 'Read closely') problems.push(`${entry.path}: findings require Read closely`)
+    }
+    for (const change of input.changes!) for (const point of change.locations) {
+      if (point.startLine > point.endLine) problems.push('change location line range is reversed')
+    }
+    problems.push(...manualCheckProblems(input.manualChecks))
+    if (new Set(input.manualChecks!.map((check) => check.id)).size !== input.manualChecks!.length) problems.push('manual check ids must be unique')
+    if (!input.presentation!.trivial && (!input.summary!.length || !input.changes!.length)) problems.push('regular v0.7 reviews need summary bullets and changes')
+    if (input.presentation!.localHead !== undefined && input.presentation!.localHead !== subject.head) problems.push('presentation.localHead must match subject.head')
+    if (input.presentation!.trivial && findings.length) problems.push('a trivial review cannot have findings')
+    if (input.presentation!.trivial && !isTrivialReport(input.presentation!.trivial!)) problems.push('presentation.trivial must be a single Trivial line')
+    if (input.phase === 'final' && /^\*\*Hand-off:\*\* pending/m.test(input.presentation!.header ?? '')) problems.push('a final review cannot have a pending hand-off')
+    if (!input.presentation!.trivial && !problems.length) problems.push(...reportProblems(renderReview(input), () => true, {
+      origin: subject.origin, fastApproval: verdict.fastApproval, manualChecks: input.manualChecks,
+      ...(input.presentation!.localHead || subject.kind === 'uncommitted' ? { localHead: subject.head, refuseLinks: true } : {}),
+    }))
+  }
   if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk ||
       CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
     problems.push('verdict does not agree with findings')
@@ -117,7 +142,7 @@ export function reviewProblems(input: unknown): string[] {
   if (verdict.fastApproval) {
     const { outcome, reasons } = verdict.fastApproval
     const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason))
-    if (input.specVersion !== '0.6' || input.level !== 'lite' || subject.kind !== 'pullRequest') {
+    if (!['0.6', '0.7'].includes(input.specVersion) || input.level !== 'lite' || subject.kind !== 'pullRequest') {
       problems.push('verdict.fastApproval requires a Lite pull request review')
     }
     if (!isDeepStrictEqual(ordered, reasons) ||
@@ -130,7 +155,7 @@ export function reviewProblems(input: unknown): string[] {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
   if (input.coverage) {
-    if (!['0.4', '0.5', '0.6'].includes(input.specVersion)) problems.push('coverage requires specVersion 0.4 or later')
+    if (!['0.4', '0.5', '0.6', '0.7'].includes(input.specVersion)) problems.push('coverage requires specVersion 0.4 or later')
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push('coverage.complete must be false exactly when required work went unchecked')
     }
@@ -180,6 +205,9 @@ export function reviewProblems(input: unknown): string[] {
     }
   }
   for (const f of findings) {
+    if (input.specVersion === '0.7' && ['Blocker', 'Should fix'].includes(f.category)) {
+      for (const key of ['title', 'what', 'reason', 'fix'] as const) if (!f[key]?.trim()) problems.push(`${f.findingId}: ${key} must contain meaningful text`)
+    }
     if (!('path' in f)) continue
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     const verification = f.verification
@@ -232,7 +260,7 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     problems.push('review.json scope differs from the recorded run')
   }
   const drift = scopeFinding(run.scope, review.subject.repository, run.pr, review.subject.origin ?? GITHUB_ORIGIN)
-  if (!isDeepStrictEqual(review.findings.filter((f) => !('path' in f)), drift ? [drift] : [])) {
+  if (!isDeepStrictEqual(review.findings.filter((f) => !('path' in f)).map(({ findingId, category, risk, rule, evidence }) => ({ findingId, category, risk, rule, evidence })), drift ? [drift] : [])) {
     problems.push('scope finding differs from the recorded run')
   }
   if (fastApprovalInput(run) || review.verdict.fastApproval) {
@@ -246,6 +274,9 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     if (existsSync(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync(path, 'utf8'), expectedApproval))
   }
   const savedFindings = review.findings.filter((f) => 'path' in f)
+  if (review.specVersion === '0.7' && existsSync(join(ws, 'report.md')) && readFileSync(join(ws, 'report.md'), 'utf8') !== renderReview(review)) {
+    problems.push('report.md is not the rendered view of review.json')
+  }
   const current = findingsOf(db, run.key)
   if (current.length !== savedFindings.length || current.some((row, i) => {
     const saved = savedFindings[i]

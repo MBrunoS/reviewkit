@@ -75,7 +75,7 @@ You don't have to remember these. Ask the agent in your own words, such as "revi
 
 **Reviewing again.** Once a PR has a finished review, reviewing it again covers only the commits pushed since then, and rechecks the earlier review's open findings. Add `--full` (or ask for a full review) to review the whole PR again. If you haven't pushed your fixes yet, nothing starts, and it says how to review them: push them, or review local commits with `--range` or uncommitted changes with `--uncommitted`.
 
-A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent prints it in full at the end. The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
+A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent relays the CLI’s verdict, asks and report location at the end. `reviewkit report <run> --show` prints the full report. The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
 
 What happens during a review: `how-it-works.md`. How to read the result: `the-report.md`.
 
@@ -185,6 +185,16 @@ jobs:
 ```
 
 For Claude Code, install its CLI, select `host: claude` and pass `ANTHROPIC_API_KEY` from your repository's secrets. On an event with a known PR head, pass it as the action's `head` input so a superseded event cannot review a different commit.
+
+### Optional GitHub delivery
+
+The headless Action accepts `sarif: 'true'` to export and upload SARIF with `github/codeql-action/upload-sarif@v4`, and `github-check: 'true'` to create an advisory check whose conclusion is always neutral. Both default to false. The report summary is rendered from review.json. The Action also exposes the generated SARIF path as its sarif output and includes it in the review artifact.
+
+For SARIF, grant the workflow `security-events: write` (and `actions: read` for private repositories when needed by upload-sarif), and enable supported code scanning. The Action pins upload-sarif's ref to `refs/pull/<N>/head` and sha to the reviewed commit. Because the uploader reads Git HEAD before its sha input, the Action also supplies a temporary worktree pinned to that commit, created with `--no-checkout` and removed after upload. No reviewed files are checked out or executed. This keeps a workflow_dispatch invocation from attaching findings to the default branch's GITHUB_SHA. GitHub's uploader ignores these overrides for fork PRs; keep publishing off when the fork's token/event context cannot support it. Findings outside GitHub's changed-line scope may only appear in code scanning. For a neutral check, grant `checks: write` to the supplied GitHub Actions/App token. Inline review publishing is an explicit CLI action and needs `pull-requests: write`.
+
+Live verification on 2026-11-25: [the disposable publication workflow](https://github.com/MBrunoS/reviewkit-publication-probe-20261125/actions/runs/45627764853) passed all four combinations of the SARIF and check inputs with a workflow token granting `checks: write` and `security-events: write`. It used synthetic Phase A output and the real composite publication steps, asserted neutral checks and processed SARIF analyses on the PR head rather than the workflow SHA, and checked disabled-input controls. The original action at `4d1e39b` reproduced the SARIF checkout-SHA mismatch; the verified action includes the temporary-worktree fix.
+
+Fork pull requests commonly receive read-only tokens, so publish from a trusted authorized workflow or leave these inputs off. Do not run untrusted PR code with write credentials or use pull_request_target to execute PR code. These switches deliver the validated review; they do not run app tests or submit a human review. See [the adapter contract](review-spec.md#delivery-adapters).
 
 ### Declare a PR's expected paths
 

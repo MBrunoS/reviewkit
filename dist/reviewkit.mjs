@@ -4077,7 +4077,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve5.call(this, root, ref);
+      let _sch = resolve6.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a = root.localRefs) === null || _a === void 0 ? void 0 : _a[ref];
         const { schemaId } = this.opts;
@@ -4104,7 +4104,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve5(root, ref) {
+    function resolve6(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -4958,17 +4958,17 @@ var require_fast_uri = __commonJS({
       }
       return stringScheme;
     }
-    function normalize2(uri, options) {
-      if (typeof uri === "string") {
-        uri = /** @type {T} */
-        normalizeString(uri, options);
-      } else if (typeof uri === "object") {
-        uri = /** @type {T} */
-        parse2(serialize(uri, options), options);
+    function normalize2(uri2, options) {
+      if (typeof uri2 === "string") {
+        uri2 = /** @type {T} */
+        normalizeString(uri2, options);
+      } else if (typeof uri2 === "object") {
+        uri2 = /** @type {T} */
+        parse2(serialize(uri2, options), options);
       }
-      return uri;
+      return uri2;
     }
-    function resolve5(baseURI, relativeURI, options) {
+    function resolve6(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -5191,7 +5191,7 @@ var require_fast_uri = __commonJS({
     function isHostOnlyURL(url) {
       return url.username === "" && url.password === "" && url.port === "" && url.pathname === "/" && url.search === "" && url.hash === "" && url.hostname !== "";
     }
-    function parseWithStatus(uri, opts) {
+    function parseWithStatus(uri2, opts) {
       const options = Object.assign({}, opts);
       const parsed = {
         scheme: void 0,
@@ -5211,17 +5211,17 @@ var require_fast_uri = __commonJS({
       let isIP = false;
       if (options.reference === "suffix") {
         if (options.scheme) {
-          uri = options.scheme + ":" + uri;
+          uri2 = options.scheme + ":" + uri2;
         } else {
-          uri = "//" + uri;
+          uri2 = "//" + uri2;
         }
       }
-      const authorityMatch = uri.match(AUTHORITY_PREFIX);
+      const authorityMatch = uri2.match(AUTHORITY_PREFIX);
       if (authorityMatch !== null && authorityMatch[1].indexOf("\\") !== -1) {
         parsed.error = "URI authority must not contain a literal backslash.";
         malformedAuthorityOrPort = true;
       }
-      const introducerMatch = uri.match(AUTHORITY_INTRODUCER_REGION);
+      const introducerMatch = uri2.match(AUTHORITY_INTRODUCER_REGION);
       if (introducerMatch !== null) {
         const region = introducerMatch[1];
         const normalizedRegion = region.replace(/[\t\n\r]/g, "");
@@ -5235,7 +5235,7 @@ var require_fast_uri = __commonJS({
           }
         }
       }
-      const matches = uri.match(URI_PARSE);
+      const matches = uri2.match(URI_PARSE);
       if (matches) {
         parsed.scheme = matches[1];
         parsed.userinfo = matches[3];
@@ -5297,7 +5297,7 @@ var require_fast_uri = __commonJS({
         if (!malformedIPLiteral) {
           malformedHost = canonicalizeHost(parsed, options, schemeHandler, isIP);
         }
-        if (uri.indexOf("%") !== -1 && parsed.host !== void 0 && !malformedIPLiteral) {
+        if (uri2.indexOf("%") !== -1 && parsed.host !== void 0 && !malformedIPLiteral) {
           let host = isIP ? parsed.host : normalizePercentEncoding(parsed.host, true);
           if (!isIP) {
             host = normalizePercentEncoding(host.toLowerCase());
@@ -5326,16 +5326,16 @@ var require_fast_uri = __commonJS({
       }
       return { parsed, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme };
     }
-    function parse2(uri, opts) {
-      return parseWithStatus(uri, opts).parsed;
+    function parse2(uri2, opts) {
+      return parseWithStatus(uri2, opts).parsed;
     }
-    function normalizeString(uri, opts) {
-      return normalizeStringWithStatus(uri, opts).normalized;
+    function normalizeString(uri2, opts) {
+      return normalizeStringWithStatus(uri2, opts).normalized;
     }
-    function normalizeStringWithStatus(uri, opts) {
-      const { parsed, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme } = parseWithStatus(uri, opts);
+    function normalizeStringWithStatus(uri2, opts) {
+      const { parsed, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme } = parseWithStatus(uri2, opts);
       return {
-        normalized: malformedAuthorityOrPort || malformedPercentEncoding || malformedSchemeSpecific || malformedHost || malformedScheme ? uri : serialize(parsed, opts),
+        normalized: malformedAuthorityOrPort || malformedPercentEncoding || malformedSchemeSpecific || malformedHost || malformedScheme ? uri2 : serialize(parsed, opts),
         malformedAuthorityOrPort,
         malformedPercentEncoding,
         malformedSchemeSpecific,
@@ -5343,13 +5343,13 @@ var require_fast_uri = __commonJS({
         malformedScheme
       };
     }
-    function normalizeComparableURI(uri, opts) {
-      if (typeof uri !== "string" && typeof uri !== "object") {
+    function normalizeComparableURI(uri2, opts) {
+      if (typeof uri2 !== "string" && typeof uri2 !== "object") {
         return void 0;
       }
       let value2;
       try {
-        value2 = typeof uri === "string" ? uri : serialize(uri, opts);
+        value2 = typeof uri2 === "string" ? uri2 : serialize(uri2, opts);
       } catch {
         return void 0;
       }
@@ -5359,7 +5359,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize: normalize2,
-      resolve: resolve5,
+      resolve: resolve6,
       resolveComponent,
       equal,
       serialize,
@@ -5376,9 +5376,9 @@ var require_uri = __commonJS({
   "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/uri.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    var uri = require_fast_uri();
-    uri.code = 'require("ajv/dist/runtime/uri").default';
-    exports.default = uri;
+    var uri2 = require_fast_uri();
+    uri2.code = 'require("ajv/dist/runtime/uri").default';
+    exports.default = uri2;
   }
 });
 
@@ -8037,7 +8037,7 @@ var init_review_schema = __esm({
   "spec/review.schema.json"() {
     review_schema_default = {
       $schema: "http://json-schema.org/draft-07/schema#",
-      title: "ReviewKit review v0.1\u2013v0.6",
+      title: "ReviewKit review v0.1\u2013v0.7",
       type: "object",
       required: [
         "specVersion",
@@ -8051,31 +8051,176 @@ var init_review_schema = __esm({
       ],
       allOf: [
         {
-          if: { properties: { specVersion: { const: "0.2" } } },
-          then: { required: ["scope"] }
+          if: {
+            properties: {
+              specVersion: {
+                const: "0.2"
+              }
+            }
+          },
+          then: {
+            required: [
+              "scope"
+            ]
+          }
         },
         {
-          if: { properties: { specVersion: { enum: ["0.3", "0.4", "0.5", "0.6"] } } },
-          then: { required: ["verification"] }
+          if: {
+            properties: {
+              specVersion: {
+                enum: [
+                  "0.3",
+                  "0.4",
+                  "0.5",
+                  "0.6",
+                  "0.7"
+                ]
+              }
+            }
+          },
+          then: {
+            required: [
+              "verification"
+            ]
+          }
         },
         {
-          if: { properties: { specVersion: { enum: ["0.5", "0.6"] } } },
-          then: { required: ["level", "coverage"], properties: { coverage: { type: "object", required: ["skipped"] } } }
+          if: {
+            properties: {
+              specVersion: {
+                enum: [
+                  "0.5",
+                  "0.6",
+                  "0.7"
+                ]
+              }
+            }
+          },
+          then: {
+            required: [
+              "level",
+              "coverage"
+            ],
+            properties: {
+              coverage: {
+                type: "object",
+                required: [
+                  "skipped"
+                ]
+              }
+            }
+          }
         },
         {
-          if: { properties: { specVersion: { const: "0.6" } } },
-          then: { properties: { subject: { type: "object", required: ["kind"] } } },
-          else: { properties: { subject: { type: "object", required: ["pullRequest"], not: { required: ["kind"] } } } }
+          if: {
+            properties: {
+              specVersion: {
+                enum: [
+                  "0.6",
+                  "0.7"
+                ]
+              }
+            }
+          },
+          then: {
+            properties: {
+              subject: {
+                type: "object",
+                required: [
+                  "kind"
+                ]
+              }
+            }
+          },
+          else: {
+            properties: {
+              subject: {
+                type: "object",
+                required: [
+                  "pullRequest"
+                ],
+                not: {
+                  required: [
+                    "kind"
+                  ]
+                }
+              }
+            }
+          }
         },
         {
           if: {
             anyOf: [
-              { properties: { specVersion: { const: "0.1" } } },
-              { not: { required: ["scope"] } }
+              {
+                properties: {
+                  specVersion: {
+                    const: "0.1"
+                  }
+                }
+              },
+              {
+                not: {
+                  required: [
+                    "scope"
+                  ]
+                }
+              }
             ]
           },
           then: {
-            properties: { findings: { type: "array", items: { $ref: "#/$defs/finding" } } }
+            properties: {
+              findings: {
+                type: "array",
+                items: {
+                  $ref: "#/$defs/finding"
+                }
+              }
+            }
+          }
+        },
+        {
+          if: {
+            properties: {
+              specVersion: {
+                const: "0.7"
+              }
+            }
+          },
+          then: {
+            required: [
+              "title",
+              "summary",
+              "changes",
+              "readingGuide",
+              "manualChecks",
+              "presentation"
+            ],
+            properties: {
+              findings: {
+                type: "array",
+                items: {
+                  type: "object",
+                  if: {
+                    properties: {
+                      category: {
+                        enum: [
+                          "Blocker",
+                          "Should fix"
+                        ]
+                      }
+                    }
+                  },
+                  then: {
+                    required: [
+                      "title",
+                      "what",
+                      "reason",
+                      "fix"
+                    ]
+                  }
+                }
+              }
+            }
           }
         }
       ],
@@ -8087,12 +8232,19 @@ var init_review_schema = __esm({
             "0.3",
             "0.4",
             "0.5",
-            "0.6"
+            "0.6",
+            "0.7"
           ]
         },
         level: {
           description: "v0.5. The review level the run used. quick appears only on runs from before Lite.",
-          enum: ["lite", "standard", "deep", "ultra", "quick"]
+          enum: [
+            "lite",
+            "standard",
+            "deep",
+            "ultra",
+            "quick"
+          ]
         },
         reviewId: {
           type: "string",
@@ -8127,13 +8279,34 @@ var init_review_schema = __esm({
             "base",
             "head"
           ],
-          if: { properties: { kind: { const: "pullRequest" } } },
-          then: { required: ["pullRequest"] },
-          else: { not: { required: ["pullRequest"] } },
+          if: {
+            properties: {
+              kind: {
+                const: "pullRequest"
+              }
+            }
+          },
+          then: {
+            required: [
+              "pullRequest"
+            ]
+          },
+          else: {
+            not: {
+              required: [
+                "pullRequest"
+              ]
+            }
+          },
           properties: {
             kind: {
               description: "v0.6. What the review looked at: a pull request, one commit, a commit range, or uncommitted work. Earlier versions review pull requests only.",
-              enum: ["pullRequest", "commit", "range", "uncommitted"]
+              enum: [
+                "pullRequest",
+                "commit",
+                "range",
+                "uncommitted"
+              ]
             },
             repository: {
               type: "string",
@@ -8215,14 +8388,30 @@ var init_review_schema = __esm({
             fastApproval: {
               type: "object",
               additionalProperties: false,
-              required: ["outcome", "reasons"],
+              required: [
+                "outcome",
+                "reasons"
+              ],
               properties: {
-                outcome: { enum: ["ready", "closer-look"] },
+                outcome: {
+                  enum: [
+                    "ready",
+                    "closer-look"
+                  ]
+                },
                 reasons: {
                   type: "array",
                   uniqueItems: true,
                   items: {
-                    enum: ["blocker", "should-fix", "unchecked-claim", "removed-behaviour", "risky-signal", "incomplete-review", "uncovered-change"]
+                    enum: [
+                      "blocker",
+                      "should-fix",
+                      "unchecked-claim",
+                      "removed-behaviour",
+                      "risky-signal",
+                      "incomplete-review",
+                      "uncovered-change"
+                    ]
                   }
                 }
               }
@@ -8274,8 +8463,12 @@ var init_review_schema = __esm({
           type: "array",
           items: {
             oneOf: [
-              { $ref: "#/$defs/finding" },
-              { $ref: "#/$defs/scopeFinding" }
+              {
+                $ref: "#/$defs/finding"
+              },
+              {
+                $ref: "#/$defs/scopeFinding"
+              }
             ]
           }
         },
@@ -8299,38 +8492,91 @@ var init_review_schema = __esm({
         },
         verification: {
           type: "object",
-          required: ["checked", "refuted"],
+          required: [
+            "checked",
+            "refuted"
+          ],
           properties: {
-            checked: { type: "integer", minimum: 0 },
-            refuted: { type: "integer", minimum: 0 },
-            scope: { const: "all" },
-            model: { type: ["string", "null"], minLength: 1 },
-            notRun: { type: "string", minLength: 1 },
+            checked: {
+              type: "integer",
+              minimum: 0
+            },
+            refuted: {
+              type: "integer",
+              minimum: 0
+            },
+            scope: {
+              const: "all"
+            },
+            model: {
+              type: [
+                "string",
+                "null"
+              ],
+              minLength: 1
+            },
+            notRun: {
+              type: "string",
+              minLength: 1
+            },
             excluded: {
               type: "object",
-              required: ["unknownAttribution"],
+              required: [
+                "unknownAttribution"
+              ],
               properties: {
-                unknownAttribution: { type: "integer", minimum: 0 },
-                modelOverlap: { type: "integer", minimum: 0 }
+                unknownAttribution: {
+                  type: "integer",
+                  minimum: 0
+                },
+                modelOverlap: {
+                  type: "integer",
+                  minimum: 0
+                }
               }
             }
           }
         },
         coverage: {
           type: "object",
-          required: ["complete", "unchecked"],
+          required: [
+            "complete",
+            "unchecked"
+          ],
           properties: {
-            complete: { type: "boolean" },
+            complete: {
+              type: "boolean"
+            },
             unchecked: {
               type: "array",
               items: {
                 type: "object",
-                required: ["stage", "what", "reason", "required"],
+                required: [
+                  "stage",
+                  "what",
+                  "reason",
+                  "required"
+                ],
                 properties: {
-                  stage: { type: "string", minLength: 1 },
-                  what: { type: "string", minLength: 1 },
-                  reason: { enum: ["limit", "budget", "blocked", "headless"] },
-                  required: { type: "boolean" }
+                  stage: {
+                    type: "string",
+                    minLength: 1
+                  },
+                  what: {
+                    type: "string",
+                    minLength: 1
+                  },
+                  reason: {
+                    enum: [
+                      "limit",
+                      "budget",
+                      "blocked",
+                      "headless"
+                    ]
+                  },
+                  required: {
+                    type: "boolean"
+                  }
                 }
               }
             },
@@ -8339,20 +8585,47 @@ var init_review_schema = __esm({
               type: "array",
               items: {
                 type: "object",
-                required: ["stage", "reason"],
+                required: [
+                  "stage",
+                  "reason"
+                ],
                 properties: {
-                  stage: { type: "string", minLength: 1 },
-                  reason: { type: "string" }
+                  stage: {
+                    type: "string",
+                    minLength: 1
+                  },
+                  reason: {
+                    type: "string"
+                  }
                 }
               }
             },
             budget: {
               type: "object",
-              required: ["tokens", "used", "decision"],
+              required: [
+                "tokens",
+                "used",
+                "decision"
+              ],
               properties: {
-                tokens: { type: "integer", minimum: 1 },
-                used: { type: ["integer", "null"], minimum: 0 },
-                decision: { enum: ["continue", "finish", null] }
+                tokens: {
+                  type: "integer",
+                  minimum: 1
+                },
+                used: {
+                  type: [
+                    "integer",
+                    "null"
+                  ],
+                  minimum: 0
+                },
+                decision: {
+                  enum: [
+                    "continue",
+                    "finish",
+                    null
+                  ]
+                }
               }
             }
           }
@@ -8382,26 +8655,182 @@ var init_review_schema = __esm({
               }
             }
           }
+        },
+        title: {
+          type: "string",
+          minLength: 1
+        },
+        summary: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1
+          }
+        },
+        changes: {
+          type: "array",
+          items: {
+            $ref: "#/$defs/change"
+          }
+        },
+        readingGuide: {
+          type: "array",
+          items: {
+            $ref: "#/$defs/readingEntry"
+          }
+        },
+        manualChecks: {
+          type: "array",
+          items: {
+            $ref: "#/$defs/manualCheck"
+          }
+        },
+        presentation: {
+          type: "object",
+          required: [
+            "stageNotes",
+            "scopeUnknown"
+          ],
+          properties: {
+            stageNotes: {
+              type: "array",
+              items: {
+                type: "string",
+                minLength: 1
+              }
+            },
+            scopeUnknown: {
+              type: "boolean"
+            },
+            header: {
+              type: "string",
+              minLength: 1
+            },
+            notes: {
+              type: "string",
+              minLength: 1
+            },
+            usage: {
+              type: "string",
+              minLength: 1
+            },
+            trivial: {
+              type: "string",
+              minLength: 1
+            },
+            exclusions: {
+              type: "string",
+              minLength: 1
+            },
+            mechanical: {
+              type: "string",
+              minLength: 1
+            },
+            localHead: {
+              type: "string",
+              minLength: 1
+            },
+            changesLabel: {
+              type: "string",
+              minLength: 1
+            },
+            settled: {
+              type: "array",
+              items: {
+                type: "object",
+                required: [
+                  "what"
+                ],
+                properties: {
+                  what: {
+                    type: "string",
+                    minLength: 1
+                  },
+                  thread: {
+                    type: "string",
+                    minLength: 1
+                  },
+                  nonFinding: {
+                    type: "string",
+                    minLength: 1
+                  }
+                }
+              }
+            },
+            explainerDisagreements: {
+              type: "array",
+              items: {
+                type: "string",
+                minLength: 1
+              }
+            },
+            summaryNotes: {
+              type: "string",
+              minLength: 1
+            }
+          }
         }
       },
       $defs: {
         scopeFinding: {
           type: "object",
           additionalProperties: false,
-          required: ["findingId", "category", "risk", "rule", "evidence"],
+          required: [
+            "findingId",
+            "category",
+            "risk",
+            "rule",
+            "evidence"
+          ],
           properties: {
-            findingId: { $ref: "#/$defs/finding/properties/findingId" },
-            category: { const: "Should fix" },
-            risk: { const: "M" },
-            rule: { const: "scope:expected-paths" },
+            findingId: {
+              $ref: "#/$defs/finding/properties/findingId"
+            },
+            category: {
+              const: "Should fix"
+            },
+            risk: {
+              const: "M"
+            },
+            rule: {
+              const: "scope:expected-paths"
+            },
             evidence: {
               type: "object",
               additionalProperties: false,
-              required: ["kind", "text"],
+              required: [
+                "kind",
+                "text"
+              ],
               properties: {
-                kind: { const: "proof" },
-                text: { type: "string", minLength: 1 }
+                kind: {
+                  const: "proof"
+                },
+                text: {
+                  type: "string",
+                  minLength: 1
+                }
               }
+            },
+            title: {
+              type: "string",
+              minLength: 1
+            },
+            what: {
+              type: "string",
+              minLength: 1
+            },
+            reason: {
+              type: "string",
+              minLength: 1
+            },
+            fix: {
+              type: "string",
+              minLength: 1
+            },
+            draft: {
+              type: "string",
+              minLength: 1
             }
           }
         },
@@ -8518,19 +8947,35 @@ var init_review_schema = __esm({
             sourceModels: {
               type: "array",
               minItems: 1,
-              items: { type: "string", minLength: 1 }
+              items: {
+                type: "string",
+                minLength: 1
+              }
             },
             sourceStages: {
               type: "array",
               minItems: 1,
               uniqueItems: true,
-              items: { enum: ["plan", "audit", "explain", "nearby", "execute", "lenses", "report"] }
+              items: {
+                enum: [
+                  "plan",
+                  "audit",
+                  "explain",
+                  "nearby",
+                  "execute",
+                  "lenses",
+                  "report"
+                ]
+              }
             },
             removedBehaviour: {
               type: "array",
               minItems: 1,
               uniqueItems: true,
-              items: { type: "integer", minimum: 1 }
+              items: {
+                type: "integer",
+                minimum: 1
+              }
             },
             verification: {
               type: "object",
@@ -8549,12 +8994,290 @@ var init_review_schema = __esm({
                     "disputed"
                   ]
                 },
-                reason: { type: "string", minLength: 1 }
+                reason: {
+                  type: "string",
+                  minLength: 1
+                }
+              }
+            },
+            title: {
+              type: "string",
+              minLength: 1
+            },
+            what: {
+              type: "string",
+              minLength: 1
+            },
+            reason: {
+              type: "string",
+              minLength: 1
+            },
+            fix: {
+              type: "string",
+              minLength: 1
+            },
+            draft: {
+              type: "string",
+              minLength: 1
+            }
+          }
+        },
+        changeLocation: {
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "path",
+            "startLine",
+            "endLine",
+            "revision"
+          ],
+          properties: {
+            path: {
+              type: "string",
+              minLength: 1,
+              pattern: "^(?!/)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\x00]+(?<!/)$"
+            },
+            startLine: {
+              type: "integer",
+              minimum: 1,
+              maximum: 9007199254740991
+            },
+            endLine: {
+              type: "integer",
+              minimum: 1,
+              maximum: 9007199254740991
+            },
+            revision: {
+              enum: [
+                "head",
+                "base"
+              ]
+            }
+          }
+        },
+        change: {
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "change",
+            "locations",
+            "explainedBy"
+          ],
+          properties: {
+            change: {
+              type: "string",
+              minLength: 1
+            },
+            locations: {
+              type: "array",
+              minItems: 1,
+              items: {
+                $ref: "#/$defs/changeLocation"
+              }
+            },
+            explainedBy: {
+              type: "string",
+              minLength: 1
+            }
+          }
+        },
+        readingEntry: {
+          type: "object",
+          required: [
+            "path",
+            "kind",
+            "line",
+            "at",
+            "changed",
+            "removed",
+            "risk",
+            "excluded",
+            "group",
+            "evidence"
+          ],
+          properties: {
+            path: {
+              type: "string",
+              minLength: 1,
+              pattern: "^(?!/)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\x00]+(?<!/)$"
+            },
+            kind: {
+              enum: [
+                "source",
+                "test",
+                "docs",
+                "generated",
+                "config"
+              ]
+            },
+            line: {
+              type: "integer",
+              minimum: 1,
+              maximum: 9007199254740991
+            },
+            at: {
+              enum: [
+                "head",
+                "base"
+              ]
+            },
+            changed: {
+              type: "integer",
+              minimum: 0
+            },
+            removed: {
+              type: "boolean"
+            },
+            risk: {
+              type: "boolean"
+            },
+            excluded: {
+              type: "boolean"
+            },
+            opaque: {
+              type: "boolean"
+            },
+            group: {
+              enum: [
+                "Read closely",
+                "Skim",
+                "Safe to skip"
+              ]
+            },
+            evidence: {
+              type: "array",
+              minItems: 1,
+              items: {
+                type: "string",
+                minLength: 1
+              }
+            },
+            why: {
+              type: "string",
+              minLength: 1
+            }
+          }
+        },
+        manualCheck: {
+          type: "object",
+          required: [
+            "id",
+            "title",
+            "risk",
+            "kind",
+            "startingState",
+            "steps",
+            "expected",
+            "breakCondition",
+            "result"
+          ],
+          properties: {
+            id: {
+              type: "string",
+              pattern: "^M[1-9][0-9]*$"
+            },
+            title: {
+              type: "string",
+              minLength: 1
+            },
+            risk: {
+              enum: [
+                "H",
+                "M",
+                "L"
+              ]
+            },
+            kind: {
+              enum: [
+                "web",
+                "device",
+                "staging"
+              ]
+            },
+            startingState: {
+              type: "string",
+              minLength: 1
+            },
+            steps: {
+              type: "array",
+              minItems: 1,
+              items: {
+                type: "string",
+                minLength: 1
+              }
+            },
+            expected: {
+              type: "string",
+              minLength: 1
+            },
+            breakCondition: {
+              oneOf: [
+                {
+                  type: "object",
+                  required: [
+                    "steps",
+                    "expected"
+                  ],
+                  properties: {
+                    steps: {
+                      type: "array",
+                      minItems: 1,
+                      items: {
+                        type: "string",
+                        minLength: 1
+                      }
+                    },
+                    expected: {
+                      type: "string",
+                      minLength: 1
+                    }
+                  },
+                  additionalProperties: false
+                },
+                {
+                  type: "object",
+                  required: [
+                    "notApplicable"
+                  ],
+                  properties: {
+                    notApplicable: {
+                      type: "string",
+                      minLength: 1
+                    }
+                  },
+                  additionalProperties: false
+                }
+              ]
+            },
+            result: {
+              type: "object",
+              additionalProperties: false,
+              required: [
+                "status",
+                "notes"
+              ],
+              properties: {
+                status: {
+                  enum: [
+                    "pending",
+                    "pass",
+                    "fail",
+                    "skip"
+                  ]
+                },
+                notes: {
+                  type: "string"
+                },
+                checkedBy: {
+                  type: "string",
+                  minLength: 1
+                }
               }
             }
           }
         }
-      }
+      },
+      $id: "https://raw.githubusercontent.com/MBrunoS/reviewkit/main/spec/review.schema.json"
     };
   }
 });
@@ -9778,8 +10501,8 @@ function main3({ positionals, values: values2 }) {
   const by = typeof values2.by === "string" ? values2.by : void 0;
   const add2 = action === "add" && positionals.length === 2 && values2.json && !stage && environment === void 0 && by === void 0;
   const list = action === "list" && positionals.length === 2 && stage !== void 0 && by === void 0;
-  const resolve5 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values2.json;
-  if (!add2 && !list && !resolve5) usageError(`usage: reviewkit ${USAGE}`);
+  const resolve6 = action === "resolve" && positionals.length === 3 && stage !== void 0 && by !== void 0 && !values2.json;
+  if (!add2 && !list && !resolve6) usageError(`usage: reviewkit ${USAGE}`);
   if (stage !== void 0 && !isStage(stage)) usageError(`not a stage: ${stage}`);
   let input;
   if (add2) {
@@ -9801,7 +10524,7 @@ function main3({ positionals, values: values2 }) {
       console.log(JSON.stringify(input.batch ? saved : saved[0]));
       return;
     }
-    if (resolve5) {
+    if (resolve6) {
       console.log(JSON.stringify(resolveUnchecked(db, repo, id, target, stage, by, git2, environment)));
       return;
     }
@@ -10084,7 +10807,7 @@ function readingFiles(root, base, head, config, notes, excluded = []) {
       changed: (Number(added) || 0) + (Number(removed) || 0),
       line: Math.max(1, change?.hunks[0]?.[at2 === "base" ? "oldStart" : "newStart"] ?? 1),
       at: at2,
-      removed: at2 === "base" || Boolean(change?.hunks.some((h) => h.oldCount > 0 && h.newCount === 0)),
+      removed: at2 === "base" || Number(removed) > 0,
       opaque: added === "-" || removed === "-" || Number(added) === 0 && Number(removed) === 0,
       risk: chooseDepth(0, [path], riskPatterns(notes)).risk,
       excluded: excluded.includes(path)
@@ -10180,6 +10903,7 @@ function manualCheckProblems(value2) {
     if (!["web", "device", "staging"].includes(String(item.kind))) problems.push(`${prefix}.kind must be web, device or staging`);
     if (!steps(item.steps)) problems.push(`${prefix}.steps must list exact actions`);
     const broken = item.breakCondition;
+    if (item.result !== void 0 && (!record(item.result) || !["pending", "pass", "fail", "skip"].includes(String(item.result.status)) || typeof item.result.notes !== "string" || item.result.checkedBy !== void 0 && !text2(item.result.checkedBy))) problems.push(`${prefix}.result needs status and notes`);
     if (!record(broken) || ("notApplicable" in broken ? !text2(broken.notApplicable) : !steps(broken.steps) || !text2(broken.expected))) {
       problems.push(`${prefix}.breakCondition needs steps and expected, or a concrete notApplicable reason`);
     }
@@ -10204,17 +10928,40 @@ function checklistMarkdown(title, checks) {
         ...check.breakCondition.steps.map((step, i) => `${i + 1}. ${plain(step)}`),
         `**Expected invariant:** ${plain(check.breakCondition.expected)}`
       ],
-      "**Result:** pending",
-      "**Notes:**"
+      `**Result:** ${check.result?.status ?? "pending"}`,
+      `**Notes:** ${plain(check.result?.notes ?? "")}`
     ].join("\n"))
   ].join("\n\n") + "\n";
+}
+function checklistResults(checks, markdown) {
+  return checks.map((check) => {
+    if (check.result && check.result.status !== "pending") return check;
+    const body = new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(markdown)?.[1] ?? "";
+    const status2 = /^\*\*Result:\*\*\s*(pending|pass|fail|skip)\b/im.exec(body)?.[1]?.toLowerCase();
+    if (!status2) return check;
+    const notes = /^\*\*Notes:\*\*[ \t]*([\s\S]*)/m.exec(body)?.[1]?.trim() ?? "";
+    return { ...check, result: { status: status2, notes } };
+  });
+}
+function updateChecklistResults(markdown, checks) {
+  for (const check of checks) {
+    const result = check.result;
+    if (!result) continue;
+    markdown = markdown.replace(
+      new RegExp(`(^## ${check.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m"),
+      (_section, heading, body) => heading + body.replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`).replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes) => notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}
+
+`)
+    );
+  }
+  return markdown;
 }
 function checklistProblems(markdown, checks) {
   return checks.flatMap((check) => {
     const sections = [...markdown.matchAll(new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "gm"))];
     if (sections.length !== 1) return [`checklist.md must contain exactly one ${check.id} check`];
     const body = sections[0][1];
-    const expected = checklistMarkdown("", [check]).split(`## ${check.id}: `)[1].split("\n").slice(1).filter((line) => line && !line.startsWith("**Result:**") && !line.startsWith("**Notes:**"));
+    const expected = checklistMarkdown("", [{ ...check, result: void 0 }]).split(`## ${check.id}: `)[1].split("\n").slice(1).filter((line) => line && !line.startsWith("**Result:**") && !line.startsWith("**Notes:**"));
     return expected.every((line) => body.includes(line)) && /\*\*Result:\*\*/.test(body) && /\*\*Notes:\*\*/.test(body) ? [] : [`checklist.md ${check.id} is missing its starting state, steps, expected result, broken condition or result fields`];
   });
 }
@@ -10236,7 +10983,7 @@ function carryChecklist(previous, fresh) {
 ${extras.map((section) => section.trimEnd()).join("\n\n")}
 ` : carried;
 }
-var record, text2, steps, plain, sectionsOf, checkIdOf;
+var record, text2, steps, pendingChecks, plain, sectionsOf, checkIdOf;
 var init_manual_checklist = __esm({
   "scripts/review/manual-checklist.ts"() {
     "use strict";
@@ -10244,2258 +10991,17 @@ var init_manual_checklist = __esm({
     record = (value2) => Boolean(value2) && typeof value2 === "object" && !Array.isArray(value2);
     text2 = (value2) => typeof value2 === "string" && Boolean(value2.trim()) && value2.length <= 2e3 && !/[\r\n]/.test(value2) && !copiedTextProblem(value2);
     steps = (value2) => Array.isArray(value2) && value2.length > 0 && value2.every(text2);
+    pendingChecks = (checks = []) => checks.filter((check) => !check.result || ["pending", "skip"].includes(check.result.status));
     plain = (value2) => value2.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
     sectionsOf = (markdown) => [...markdown.matchAll(/^## [^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm)].map(([text3]) => text3);
     checkIdOf = (section) => /^## (M[1-9]\d*): /.exec(section)?.[1];
   }
 });
 
-// scripts/review/fast-approval.ts
-function addedLines(diff) {
-  return filesOf(diff).flatMap(({ to, hunks }) => {
-    const lines = hunks.flatMap(({ newStart, newCount }) => newCount > 0 ? [[newStart, newStart + newCount - 1]] : []);
-    return to && lines.length ? [{ path: to, lines }] : [];
-  });
-}
-function fastApprovalInput(run2) {
-  if (run2.level !== "lite" || !isPrTarget(run2.target) || run2.config?.routing?.source !== "automatic" || run2.config.routing.automatic !== "lite") return void 0;
-  return run2.config.fastApproval;
-}
-function fastApprovalChecks(value2) {
-  if (!isRecord(value2) || value2.claims !== "checked" && value2.claims !== "unchecked" || value2.risk !== "clear" && value2.risk !== "found" || value2.removedBehaviour !== "clear" && value2.removedBehaviour !== "found" || !Array.isArray(value2.testCoverage)) return void 0;
-  const testCoverage = [];
-  for (const location2 of value2.testCoverage) {
-    if (!isRecord(location2)) return void 0;
-    const { path, startLine, endLine, testPath: testPath2, testLine } = location2;
-    if (typeof path !== "string" || !isLine(startLine) || !isLine(endLine) || endLine < startLine || typeof testPath2 !== "string" || !isLine(testLine)) return void 0;
-    testCoverage.push({ path, startLine, endLine, testPath: testPath2, testLine });
-  }
-  return { claims: value2.claims, risk: value2.risk, removedBehaviour: value2.removedBehaviour, testCoverage };
-}
-function contains(coverage, path, start, end) {
-  return coverage.some((file) => file.path === path && file.lines.some(([first, last]) => start >= first && end <= last));
-}
-function allChangesCovered(input, checks) {
-  if (!checks || !input.sourceLines.length || !input.testLines.length) return false;
-  const cited = [];
-  for (const { path, startLine, endLine, testPath: testPath2, testLine } of checks.testCoverage) {
-    if (!contains(input.sourceLines, path, startLine, endLine) || !contains(input.testLines, testPath2, testLine, testLine)) return false;
-    cited.push({ path, lines: [[startLine, endLine]] });
-  }
-  const covered = unionCoverage([cited]);
-  return input.sourceLines.every(({ path, lines }) => lines.every(([start, end]) => contains(covered, path, start, end)));
-}
-function fastApprovalOf(input, rawChecks, findings, unchecked) {
-  const checks = fastApprovalChecks(rawChecks);
-  const reasons = [];
-  if (findings.some(({ category }) => category === "Blocker")) reasons.push("blocker");
-  if (findings.some(({ category }) => category === "Should fix")) reasons.push("should-fix");
-  if (input.claimsIncomplete || checks?.claims !== "checked" || findings.some(({ rule }) => rule === "claims")) reasons.push("unchecked-claim");
-  if (input.removedBehaviour || checks?.removedBehaviour === "found" || findings.some(({ removedBehaviour }) => removedBehaviour?.length)) reasons.push("removed-behaviour");
-  if (input.riskySignal || checks?.risk === "found") reasons.push("risky-signal");
-  if (input.incomplete || unchecked || checks === void 0) reasons.push("incomplete-review");
-  if (!allChangesCovered(input, checks)) reasons.push("uncovered-change");
-  return { outcome: reasons.length ? "closer-look" : "ready", reasons };
-}
-function fastApprovalForRun(run2, prose, findings, unchecked) {
-  const input = fastApprovalInput(run2);
-  if (input === void 0) return void 0;
-  return fastApprovalOf({ ...input, riskySignal: input.riskySignal || Boolean(prose?.header) }, prose?.liteChecks, findings, unchecked);
-}
-function fastApprovalLine(verdict) {
-  if (verdict.outcome === "ready") {
-    return "**Looks ready for a quick approval** \u2014 Lite checked the PR\u2019s claims and linked the changed lines to changed tests, with no Blocker, Should fix, removed behaviour or risk signal.";
-  }
-  const reason = verdict.reasons[0];
-  const suggestion = verdict.reasons.some((reason2) => reason2 !== "blocker" && reason2 !== "should-fix") ? " Rerun with `--standard` for a deeper review." : "";
-  return `**Needs a closer look** \u2014 ${reasonText[reason]}.${suggestion}`;
-}
-var FAST_APPROVAL_REASONS, isRecord, isLine, reasonText, FAST_APPROVAL_HEADING;
-var init_fast_approval = __esm({
-  "scripts/review/fast-approval.ts"() {
-    "use strict";
-    init_lite_misses();
-    init_target();
-    FAST_APPROVAL_REASONS = [
-      "blocker",
-      "should-fix",
-      "unchecked-claim",
-      "removed-behaviour",
-      "risky-signal",
-      "incomplete-review",
-      "uncovered-change"
-    ];
-    isRecord = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
-    isLine = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 > 0;
-    reasonText = {
-      blocker: "the review found a Blocker",
-      "should-fix": "the review found a Should fix",
-      "unchecked-claim": "a PR claim is unchecked or unsupported",
-      "removed-behaviour": "the diff signals removed behaviour",
-      "risky-signal": "the review flagged a risk signal",
-      "incomplete-review": "part of the review is incomplete",
-      "uncovered-change": "the review could not link all changed lines to changed tests"
-    };
-    FAST_APPROVAL_HEADING = /^\*\*(?:Looks ready for a quick approval|Needs a closer look)\*\* — /;
-  }
-});
-
-// scripts/review/check-report.ts
-var check_report_exports = {};
-__export(check_report_exports, {
-  GITHUB_ORIGIN: () => GITHUB_ORIGIN,
-  REMOVED_VERDICTS: () => REMOVED_VERDICTS,
-  citationsOf: () => citationsOf,
-  copiedTextProblem: () => copiedTextProblem,
-  fastApprovalMarkdownProblems: () => fastApprovalMarkdownProblems,
-  gapLinks: () => gapLinks,
-  isGap: () => isGap,
-  isPublished: () => isPublished,
-  isTrivialReport: () => isTrivialReport,
-  lengthWarning: () => lengthWarning,
-  main: () => main4,
-  markdownProblems: () => markdownProblems,
-  removedBehaviourVerdicts: () => removedBehaviourVerdicts,
-  reportProblems: () => reportProblems,
-  subjectFromIntent: () => subjectFromIntent,
-  titleOf: () => titleOf
-});
-import { execFileSync as execFileSync7 } from "node:child_process";
-import { existsSync as existsSync7, readFileSync as readFileSync9 } from "node:fs";
-import { join as join7 } from "node:path";
-function copiedTextProblem(text3) {
-  const id = PLAN_ID.exec(text3.replace(/`[^`]*`/g, ""));
-  if (id) return `names plan case ID "${id[0]}", which means nothing in the report once plan.md is gone: describe the case instead`;
-  const file = text3.match(DELETED_FILES);
-  if (file) return `names ${file[0]}, which the trim deletes: say what it holds instead`;
-  return void 0;
-}
-function subjectFromIntent(intent) {
-  const [rawHeading, urlLine] = intent.split(/\r?\n/, 2);
-  const heading = rawHeading.replace(/^(# [^:<]*: )<(untrusted_(?:pr_title|commit_subject|stated_intent)_[a-f0-9-]{36})>(.*)<\/\2>$/, "$1$3");
-  const url = URL.parse(urlLine?.split(/\s+/, 1)[0] ?? "");
-  if (!url || url.protocol !== "https:" || url.username || url.password) return;
-  const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:pull\/([1-9]\d*)|commit\/[a-f0-9]{40}|compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40})\/?$/.exec(url.pathname);
-  if (!match) return;
-  const pr = /^# PR #([1-9]\d*): /.exec(heading);
-  if (match[2] === void 0 !== (pr === null) || pr && pr[1] !== match[2]) return;
-  return { heading, origin: url.origin, repository: match[1], ...match[2] ? { number: Number(match[2]) } : {} };
-}
-function hasGithubLocations(cell, origin, localHead, refuseLinks = false) {
-  const links = [...cell.matchAll(GITHUB_LINK)];
-  const spans = localHead ? [...cell.matchAll(LOCAL_LOCATION)] : [];
-  let remainder = cell.replace(GITHUB_LINK, "");
-  if (localHead) remainder = remainder.replace(LOCAL_LOCATION, "");
-  remainder = remainder.replace(/<br\s*\/?\s*>/gi, "").replace(/[\s,;]/g, "");
-  if (!(links.length + spans.length) || remainder) return false;
-  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !(refuseLinks && atCommit(href, localHead))) && spans.every(([, , label]) => isLocalLocation(label));
-}
-function isLocalLocation(label) {
-  const location2 = /^(\S(?:.*\S)?):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
-  return location2 !== null && (!location2[3] || Number(location2[3]) >= Number(location2[2]));
-}
-function isGithubLocation(label, href, origin) {
-  const location2 = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
-  if (!location2 || !href.startsWith(origin + "/")) return false;
-  const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length));
-  if (!target) return false;
-  const path = location2[1].replace(/\\([\\\x60\[\]*_])/g, "$1").replace(/&(amp|lt|gt);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">" })[entity]);
-  try {
-    return path === decodeURIComponent(target[1]) && location2[2] === target[2] && location2[3] === target[3] && (!location2[3] || Number(location2[3]) >= Number(location2[2]));
-  } catch {
-    return false;
-  }
-}
-function removedBehaviourVerdicts(explain) {
-  const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain);
-  if (!m) return [];
-  return m[1].split("\n").filter((l) => /^\|/.test(l)).slice(2).map((row) => {
-    const cells = row.split("|").slice(1, -1).map((c) => c.trim());
-    const cell = (cells[cells.length - 1] ?? "").replace(/\*+/g, "").replace(/^_+/, "");
-    const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()));
-    return { verdict: verdict ?? cell, known: Boolean(verdict) };
-  });
-}
-function fastApprovalMarkdownProblems(report, expected) {
-  const lines = report.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const shown = lines.filter((line) => FAST_APPROVAL_HEADING.test(line));
-  if (!expected) return shown.length ? ["unexpected Lite fast-approval line"] : [];
-  const verdictIndex = lines.findIndex((line) => /^\*\*\d+ blockers? · \d+ should fix/.test(line));
-  if (shown.length !== 1 || shown[0] !== fastApprovalLine(expected) || verdictIndex < 0 || lines[verdictIndex + 1] !== shown[0]) {
-    return ["the Lite fast-approval line does not agree with the recorded checks, findings or signals"];
-  }
-  return [];
-}
-function reportProblems(report, draftExists = () => true, opts = {}) {
-  const problems = fastApprovalMarkdownProblems(report, opts.fastApproval);
-  if (opts.manualChecks?.length && !/^## Check manually\s*\n\[Manual testing checklist\]\(checklist\.md\)/m.test(report)) {
-    problems.push("Check manually must link checklist.md for the recorded manual checks");
-  }
-  if (opts.guide) {
-    problems.push(...guideProblems(report, opts.guide.entries, opts.guide.location, opts.guide.why));
-    const verdict = report.indexOf("**:");
-    const guide = report.indexOf("## Reading guide");
-    if (guide >= 0 && (guide < verdict || /\n## /.test(report.slice(verdict, guide)))) problems.push("Reading guide must be the first section after the verdict");
-  }
-  if (opts.explain !== void 0) {
-    const rows = removedBehaviourVerdicts(opts.explain);
-    const unknown = rows.filter((r) => !r.known);
-    if (unknown.length) {
-      problems.push(
-        `explain.md "Removed behaviour" has verdicts outside ${REMOVED_VERDICTS.join(" / ")}: ${unknown.map((r) => `"${r.verdict.slice(0, 40)}"`).join(", ")}. Fix explain.md first`
-      );
-    }
-    const gaps = rows.filter((r) => isGap(r.verdict)).length;
-    const header = /Removed behaviour: (\d+) not fully replaced/.exec(report);
-    if (rows.length && !header) {
-      problems.push(`the header must say "Removed behaviour: ${gaps} not fully replaced" (from explain.md)`);
-    } else if (header && Number(header[1]) !== gaps) {
-      problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`);
-    }
-    const gapRows = rows.flatMap((r, i) => isGap(r.verdict) ? [i + 1] : []);
-    if (opts.gapLinks) {
-      const linked = /* @__PURE__ */ new Set([...opts.gapLinks.covered, ...opts.gapLinks.disputed]);
-      const unlinked = gapRows.filter((row) => !linked.has(row));
-      if (unlinked.length) {
-        problems.push(
-          `explain.md "Removed behaviour" row(s) ${unlinked.join(", ")} not fully replaced, but no Blocker or Should fix covers them. Write a finding for each gap and list its rows in details[ID].removedBehaviour. A gap the code shows is a finding, never only a "Check manually" item`
-        );
-      }
-    } else {
-      const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report);
-      if (gapRows.length && counts && Number(counts[1]) + Number(counts[2]) === 0) {
-        problems.push(
-          `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`
-        );
-      }
-    }
-  }
-  if (opts.final && /^\*\*Hand-off:\*\* pending/m.test(report)) {
-    problems.push(`the hand-off is still pending: merge the reviewer's checklist results ("## Checked by hand") and remove the "Hand-off: pending" line`);
-  }
-  if (!/^\*\*\d+ blockers? · \d+ should fix · \d+ test improvements? · \d+ follow-ups?\*\*/m.test(report)) {
-    problems.push('missing the verdict line ("**n blockers \xB7 n should fix \xB7 n test improvements \xB7 n follow-ups**: \u2026")');
-  }
-  const section = (heading) => {
-    const m = new RegExp(`^## ${heading}\\s*$([\\s\\S]*?)(?=^## |^---|$(?![\\s\\S]))`, "m").exec(report);
-    return m ? m[1].trim() : void 0;
-  };
-  const what = section("What this PR does");
-  if (what === void 0) problems.push('missing "## What this PR does"');
-  else if (!/^- \S/m.test(what)) problems.push('"## What this PR does" has no bullets');
-  const how = section("How it's built");
-  if (how === void 0) problems.push(`missing "## How it's built"`);
-  else {
-    const rows = how.split("\n").filter((line) => /^\|/.test(line)).slice(2);
-    if (!rows.length) problems.push(`"## How it's built" has no table rows`);
-    rows.forEach((row, i) => {
-      if (!hasGithubLocations(row.split("|")[2]?.trim() ?? "", opts.origin ?? GITHUB_ORIGIN, opts.localHead, opts.refuseLinks)) {
-        problems.push(opts.localHead && !opts.refuseLinks ? `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line, or the full path:line in backticks` : opts.localHead ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the reviewed commit ${opts.localHead.slice(0, 12)} is not on GitHub; link removed code at the base commit` : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`);
-      }
-    });
-  }
-  for (const [heading, reason] of [["Blockers", "Why this is a blocker"], ["Should fix", "Why ask before approving"]]) {
-    const findings = section(heading);
-    if (!findings) continue;
-    const entries = findings.match(/^(?:\d+\. |- )\S[\s\S]*?(?=^(?:\d+\. |- )|$(?![\s\S]))/gm) ?? [];
-    if (!entries.length) problems.push(`"## ${heading}" has no finding list`);
-    entries.forEach((entry, i) => {
-      for (const field of ["What happens", "Evidence", reason, "Fix"]) {
-        if (!new RegExp(`\\*\\*${field}:\\*\\*[ \\t]+(?!\\*\\*)\\S`).test(entry)) {
-          problems.push(`"## ${heading}" finding ${i + 1}: missing or empty "${field}:". Each finding must stand alone as a PR comment`);
-        }
-      }
-    });
-  }
-  if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, "").replace(/<br\s*\/?\s*>/gi, ""))) {
-    problems.push("still contains template placeholders like <finding>");
-  }
-  if (opts.localHead && opts.refuseLinks) {
-    const unreachable = [...report.matchAll(GITHUB_LINK)].filter(([, , href]) => atCommit(href, opts.localHead));
-    if (unreachable.length) {
-      problems.push(`links to the reviewed commit ${opts.localHead.slice(0, 12)} on GitHub, which does not have it: ${unreachable.map(([link]) => link).join(", ")}. Write the location as \`path:line\``);
-    }
-  }
-  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link).replace(opts.localHead ? LOCAL_LOCATION : /(?!)/g, (span, _fence, label) => isLocalLocation(label) ? "" : span);
-  const deleted = [.../* @__PURE__ */ new Set([
-    ...withoutCitations.match(DELETED_FILES) ?? [],
-    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename4]) => basename4)
-  ])];
-  if (deleted.length) {
-    problems.push(`points at files the trim deletes: ${deleted.join(", ")}. Put what matters in the report itself`);
-  }
-  const planId = PLAN_ID.exec(report.replace(/`[^`]*`/g, ""));
-  if (planId) problems.push(`uses plan case IDs like "${planId[0]}", which mean nothing once plan.md is gone. Describe the case`);
-  for (const m of report.matchAll(/issues\/([\w.-]+\.md)/g)) {
-    if (!draftExists(m[1])) problems.push(`names issues/${m[1]}, which doesn't exist. Use the filed issue's URL`);
-  }
-  return problems;
-}
-function gapLinks(findings) {
-  const links = { covered: [], disputed: [] };
-  for (const f of findings) {
-    if (f.category !== "Blocker" && f.category !== "Should fix") continue;
-    const rows = Array.isArray(f.removedBehaviour) ? f.removedBehaviour.filter((row) => Number.isInteger(row)) : [];
-    links[f.verification?.outcome === "disputed" ? "disputed" : "covered"].push(...rows);
-  }
-  return links;
-}
-function recordedLinks(ws) {
-  const file = join7(ws, "review.json");
-  if (!existsSync7(file)) return void 0;
-  try {
-    const { findings } = JSON.parse(readFileSync9(file, "utf8"));
-    return gapLinks(Array.isArray(findings) ? findings : []);
-  } catch {
-    return { covered: [], disputed: [] };
-  }
-}
-function markdownProblems(ws, report, opts) {
-  if (opts.final && isTrivialReport(report)) return fastApprovalMarkdownProblems(report, opts.fastApproval);
-  const explainFile = join7(ws, "explain.md");
-  return reportProblems(report, (name) => existsSync7(join7(ws, "issues", name)), {
-    ...opts,
-    gapLinks: opts.gapLinks ?? recordedLinks(ws),
-    // explain.md may be deleted by the trim, after the check has already run.
-    explain: existsSync7(explainFile) ? readFileSync9(explainFile, "utf8") : void 0
-  });
-}
-function isPublished(root, commit) {
-  try {
-    return execFileSync7("git", ["for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)", "refs/remotes/", "refs/review/pr-*"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"]
-    }).trim() !== "";
-  } catch {
-    return false;
-  }
-}
-function citationsOf(run2) {
-  const kind = kindOf(run2.target);
-  if (kind === "pr") return {};
-  return { localHead: run2.head, refuseLinks: kind === "uncommitted" || !isPublished(run2.root, run2.head) };
-}
-function lengthWarning(level, report) {
-  if (level !== "standard" || isTrivialReport(report)) return null;
-  const lines = report.split(/\r?\n/).filter((line) => line.trim()).length;
-  return lines > STANDARD_OUTPUT.reportLines ? `report.md has ${lines} lines, past Standard's target of ${STANDARD_OUTPUT.reportLines}: shorten evidence and fix text, and move overflow to Also noted` : null;
-}
-function main4({ positionals, values: values2 }) {
-  if (positionals.length !== 1) {
-    console.error("usage: reviewkit check report <run> [--final|--trivial]");
-    process.exit(2);
-  }
-  const { db, run: run2 } = openRun(positionals[0]);
-  const ws = join7(run2.root, run2.workspace);
-  const file = join7(ws, "report.md");
-  if (!existsSync7(file)) {
-    console.error(`no report at ${file}`);
-    process.exit(2);
-  }
-  const report = readFileSync9(file, "utf8");
-  const intentFile = join7(ws, "intent.md");
-  const exportFile = join7(ws, "review.json");
-  const origin = existsSync7(intentFile) ? subjectFromIntent(readFileSync9(intentFile, "utf8"))?.origin : existsSync7(exportFile) ? JSON.parse(readFileSync9(exportFile, "utf8")).subject?.origin : void 0;
-  let fastApproval;
-  if (fastApprovalInput(run2)) {
-    const record3 = reviewRecordOf(db, run2.key);
-    const prose = record3 && "prose" in record3 ? record3.prose : void 0;
-    const findings = findingsOf(db, run2.key).map(({ findingId, category, rule }) => ({
-      category,
-      rule,
-      removedBehaviour: prose?.details?.[findingId]?.removedBehaviour
-    }));
-    if (run2.scope?.outsidePaths.length) findings.push({ category: "Should fix", rule: "scope:expected-paths", removedBehaviour: void 0 });
-    fastApproval = fastApprovalForRun(run2, prose, findings, uncheckedOf(db, run2.key).length > 0);
-  }
-  const saved = reviewRecordOf(db, run2.key);
-  const guide = saved && "prose" in saved && saved.readingGuide ? {
-    entries: saved.readingGuide,
-    location: guideLocation(saved.review.subject, saved.localHead !== void 0 || saved.review.subject.kind === "uncommitted"),
-    why: saved.prose.focusReasons
-  } : void 0;
-  const manualChecks = saved && "prose" in saved ? saved.prose.manualChecks : void 0;
-  const manualProblems = manualChecks?.length ? existsSync7(join7(ws, "checklist.md")) ? checklistProblems(readFileSync9(join7(ws, "checklist.md"), "utf8"), manualChecks) : ["missing checklist.md for the report\u2019s manual checks"] : [];
-  db.close();
-  const problems = manualProblems.concat(values2.trivial ? report.trim() ? fastApprovalMarkdownProblems(report, fastApproval) : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin, fastApproval, guide, manualChecks, ...citationsOf(run2) }));
-  if (problems.length) {
-    console.error(`report.md is incomplete:
-${problems.map((p) => `- ${p}`).join("\n")}`);
-    process.exit(1);
-  }
-  const long = values2.trivial ? null : lengthWarning(run2.level, report);
-  if (long) console.error(`warning: ${long}`);
-  console.log("report.md ok");
-}
-var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, titleOf, LOCAL_LOCATION, atCommit, REMOVED_VERDICTS, isGap, isTrivialReport;
-var init_check_report = __esm({
-  "scripts/review/check-report.ts"() {
-    "use strict";
-    init_run_context();
-    init_target();
-    init_depth();
-    init_evidence();
-    init_findings();
-    init_state();
-    init_reading_guide();
-    init_manual_checklist();
-    init_fast_approval();
-    DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
-    VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
-    PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
-    GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
-    GITHUB_ORIGIN = "https://github.com";
-    titleOf = (heading) => heading.replace(/^# [^:]*: /, "");
-    LOCAL_LOCATION = /(?<!`)(`+)(?!`)[ ]?([^\r\n]+?)[ ]?(?<!`)\1(?!`)/g;
-    atCommit = (href, commit) => commit !== void 0 && new RegExp(`/(?:blob|tree|commit)/${commit}(?:[/#?]|$)`).test(href);
-    REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
-    isGap = (v) => v === "Fewer situations" || v === "Dropped, not explained";
-    isTrivialReport = (report) => /^Trivial: [^\r\n]+$/.test(report.trim());
-  }
-});
-
-// scripts/review/check-review.ts
-var check_review_exports = {};
-__export(check_review_exports, {
-  SUBJECT_KINDS: () => SUBJECT_KINDS,
-  checkRunReview: () => checkRunReview,
-  hasStructuredReview: () => hasStructuredReview,
-  main: () => main5,
-  reviewProblems: () => reviewProblems,
-  subjectLabel: () => subjectLabel,
-  validateReviewArtifacts: () => validateReviewArtifacts,
-  verdictOf: () => verdictOf
-});
-import { existsSync as existsSync8, lstatSync, readFileSync as readFileSync10 } from "node:fs";
-import { join as join8 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-function subjectLabel({ kind, pullRequest, base, head }) {
-  switch (kind ?? "pullRequest") {
-    case "pullRequest":
-      return `PR #${pullRequest}`;
-    case "commit":
-      return `commit ${short(head)}`;
-    case "range":
-      return `range ${short(base)}..${short(head)}`;
-    case "uncommitted":
-      return `uncommitted changes on ${short(base)}`;
-  }
-}
-function verdictOf(findings, includeDisputed = false) {
-  const active = includeDisputed ? findings : findings.filter((finding) => finding.verification?.outcome !== "disputed");
-  const counts = { Blocker: 0, "Should fix": 0, "Test improvement": 0, "Follow-up": 0 };
-  for (const finding of active) counts[finding.category]++;
-  return {
-    counts,
-    blocking: counts.Blocker > 0,
-    risk: RISKS.find((risk) => active.some((finding) => finding.risk === risk)) ?? "L"
-  };
-}
-function reviewProblems(input) {
-  validate ??= new import_ajv.default({ allErrors: true }).compile(review_schema_default);
-  if (!validate(input)) return (validate.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message}`);
-  const { findings, subject, verdict } = input;
-  const expected = verdictOf(findings, !currentSpec(input.specVersion));
-  const problems = [];
-  if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk || CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
-    problems.push("verdict does not agree with findings");
-  }
-  if (verdict.fastApproval) {
-    const { outcome, reasons } = verdict.fastApproval;
-    const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason));
-    if (input.specVersion !== "0.6" || input.level !== "lite" || subject.kind !== "pullRequest") {
-      problems.push("verdict.fastApproval requires a Lite pull request review");
-    }
-    if (!isDeepStrictEqual2(ordered, reasons) || outcome === "ready" !== (reasons.length === 0) || reasons.includes("blocker") !== findings.some(({ category }) => category === "Blocker") || reasons.includes("should-fix") !== findings.some(({ category }) => category === "Should fix") || outcome === "ready" && (input.coverage?.unchecked.length || input.coverage?.complete === false)) {
-      problems.push("verdict.fastApproval does not agree with findings or coverage");
-    }
-  }
-  if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push("finding ids must be unique");
-  if (input.coverage) {
-    if (!["0.4", "0.5", "0.6"].includes(input.specVersion)) problems.push("coverage requires specVersion 0.4 or later");
-    if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
-      problems.push("coverage.complete must be false exactly when required work went unchecked");
-    }
-  }
-  if (currentSpec(input.specVersion) && input.verification) {
-    const { model, notRun, excluded } = input.verification;
-    const allFindings = input.verification.scope === "all";
-    if (allFindings && input.level !== "ultra") problems.push("verification scope all requires Ultra");
-    const checked = findings.filter((f) => "path" in f && f.verification);
-    const refuted = checked.filter((f) => "path" in f && f.verification?.outcome === "disputed");
-    if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
-      problems.push("verification counts do not agree with findings");
-    }
-    if (model === void 0 === (notRun === void 0) && (model !== void 0 || checked.length > 0)) {
-      problems.push("verification needs either the verifier model or the reason it did not run");
-    }
-    if (model === void 0 || model === null ? checked.length > 0 : checked.some((f) => "path" in f && modelName(f.verification.model) !== modelName(model))) {
-      problems.push("finding verifications must come from the recorded verifier model");
-    }
-    if (excluded) {
-      const claims = findings.filter((f) => "path" in f && (allFindings || isVerificationClaim(f.category, f.evidence.kind)));
-      const known = claims.filter((f) => knownSourceModels(f.sourceModels));
-      const overlap = model === void 0 ? void 0 : model === null ? known.length : known.filter((f) => !independent(model, f)).length;
-      const scoped = input.level === "standard";
-      const agrees = (count, all) => scoped ? count === void 0 === (all === void 0) && (count ?? 0) <= (all ?? 0) : count === all;
-      if (!agrees(excluded.unknownAttribution, claims.length - known.length) || !agrees(excluded.modelOverlap, overlap)) {
-        problems.push("verification exclusions do not agree with findings");
-      }
-    }
-  }
-  if (input.confirmedBy && (input.phase !== "final" || input.mode !== "interactive")) {
-    problems.push("confirmedBy requires a final interactive review");
-  }
-  if (input.scope && input.specVersion !== "0.1") {
-    const { expectedPaths: expectedPaths2, outsidePaths } = input.scope;
-    if (!expectedPaths2.length || !expectedPaths2.every(pathPattern) || outsidePaths.some((path) => expectedPaths2.some((pattern) => matchesPath(path, pattern)))) {
-      problems.push("scope must contain valid expected paths and changed paths outside them");
-    }
-    if (findings.filter((f) => !("path" in f)).length !== Number(outsidePaths.length > 0)) {
-      problems.push("scope finding does not agree with scope");
-    }
-  }
-  for (const f of findings) {
-    if (!("path" in f)) continue;
-    if (f.category === "Blocker" && f.evidence.kind === "claim") problems.push(`${f.findingId}: a Blocker needs proof`);
-    const verification = f.verification;
-    if (currentSpec(input.specVersion) && verification) {
-      if (input.level !== "ultra" || input.verification?.scope !== "all") {
-        if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
-        if (f.evidence.kind !== "claim") problems.push(`${f.findingId}: only claim evidence can have verification`);
-      }
-      if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`);
-      else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
-        problems.push(`${f.findingId}: the verifier model must differ from the source models`);
-      }
-      if (!knownModel(verification.model)) problems.push(`${f.findingId}: verification requires a known verifier model`);
-    }
-    if (f.startLine > f.endLine) problems.push(`${f.findingId}: line range is reversed`);
-    if (f.evidence.kind === "red-green" && (f.evidence.base !== subject.base || f.evidence.head !== subject.head)) {
-      problems.push(`${f.findingId}: red-green evidence must pin the review base and head`);
-    }
-  }
-  return problems;
-}
-function runReviewProblems(db, run2, review, final = false) {
-  const problems = [];
-  const kind = review.subject.kind ?? "pullRequest";
-  if (review.reviewId !== run2.id || kind !== SUBJECT_KINDS[kindOf(run2.target)] || kind === "pullRequest" && review.subject.pullRequest !== run2.pr || review.subject.head !== run2.head || review.subject.base !== run2.base) {
-    problems.push("review.json belongs to a different run");
-  }
-  if (final && review.phase !== "final") problems.push("render the final review with reviewkit report --final");
-  if (review.level !== void 0 && review.level !== run2.level) problems.push(`review.json level ${review.level} differs from the run's level ${run2.level}`);
-  if (run2.mode === "headless") {
-    if (review.phase === "draft" && review.mode !== "headless") problems.push("a headless draft must declare mode: headless");
-    if (review.phase === "final" && (review.mode !== "interactive" || !review.confirmedBy?.trim())) {
-      problems.push("a final review of a headless run requires confirmedBy and mode: interactive");
-    }
-  }
-  const ws = join8(run2.root, run2.workspace);
-  const artifacts = new Map(artifactsOf(db, run2.key).map(({ path, sha256: sha2562 }) => [path, sha2562]));
-  for (const file of ["report.md", "review.json"]) {
-    try {
-      if (artifacts.get(file) === sha256(join8(ws, file))) continue;
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    problems.push(`${file} differs from the rendered review`);
-  }
-  if (run2.scope !== void 0 && !isDeepStrictEqual2(run2.scope ?? void 0, review.scope)) {
-    problems.push("review.json scope differs from the recorded run");
-  }
-  const drift = scopeFinding(run2.scope, review.subject.repository, run2.pr, review.subject.origin ?? GITHUB_ORIGIN);
-  if (!isDeepStrictEqual2(review.findings.filter((f) => !("path" in f)), drift ? [drift] : [])) {
-    problems.push("scope finding differs from the recorded run");
-  }
-  if (fastApprovalInput(run2) || review.verdict.fastApproval) {
-    const record3 = reviewRecordOf(db, run2.key);
-    const prose = record3 && "prose" in record3 ? record3.prose : void 0;
-    const expectedApproval = fastApprovalForRun(run2, prose, review.findings, uncheckedOf(db, run2.key).length > 0);
-    if (!isDeepStrictEqual2(expectedApproval, review.verdict.fastApproval)) {
-      problems.push("verdict.fastApproval differs from the recorded Lite checks, findings or signals");
-    }
-    const path = join8(ws, "report.md");
-    if (existsSync8(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync10(path, "utf8"), expectedApproval));
-  }
-  const savedFindings = review.findings.filter((f) => "path" in f);
-  const current = findingsOf(db, run2.key);
-  if (current.length !== savedFindings.length || current.some((row, i) => {
-    const saved = savedFindings[i];
-    return Object.entries(row).some(([key, value2]) => (key === "evidence" ? saved.evidence.text : saved[key]) !== value2);
-  })) problems.push("findings changed after rendering; render the review again");
-  return problems;
-}
-function hasStructuredReview(db, run2) {
-  const ws = join8(run2.root, run2.workspace);
-  return ["report-prose.json", "review.json"].some((file) => existsSync8(join8(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
-}
-function checkRunReview(db, run2, final = false) {
-  const review = JSON.parse(readFileSync10(join8(run2.root, run2.workspace, "review.json"), "utf8"));
-  const problems = reviewProblems(review);
-  return problems.length ? problems : runReviewProblems(db, run2, review, final);
-}
-function validateReviewArtifacts(db, run2) {
-  const workspace = join8(run2.root, run2.workspace);
-  const report = join8(workspace, "report.md");
-  const review = join8(workspace, "review.json");
-  if (![report, review].every((file) => lstatSync(file).isFile())) throw new Error("report artifacts must be regular files");
-  const exported = JSON.parse(readFileSync10(review, "utf8"));
-  const problems = reviewProblems(exported);
-  if (!problems.length) problems.push(...runReviewProblems(db, run2, exported));
-  if (problems.length) throw new Error(problems.join("\n"));
-  return { report, review, phase: exported.phase, mode: exported.mode, complete: exported.coverage?.complete ?? null };
-}
-function main5({ positionals }) {
-  if (positionals.length !== 1) usageError("usage: reviewkit check review <run|file>");
-  const [target] = positionals;
-  const opened = parseRunId(target) ? openRun(target) : void 0;
-  try {
-    const problems = opened ? checkRunReview(opened.db, opened.run) : reviewProblems(JSON.parse(readFileSync10(target, "utf8")));
-    if (problems.length) throw new Error(problems.join("\n"));
-    console.log("review.json ok");
-  } catch (error) {
-    console.error(`reviewkit check review: ${error.message}`);
-    process.exitCode = 1;
-  } finally {
-    opened?.db.close();
-  }
-}
-var import_ajv, SUBJECT_KINDS, currentSpec, validate;
-var init_check_review = __esm({
-  "scripts/review/check-review.ts"() {
-    "use strict";
-    import_ajv = __toESM(require_ajv(), 1);
-    init_review_schema();
-    init_args();
-    init_findings();
-    init_runs();
-    init_target();
-    init_run_context();
-    init_check_report();
-    init_scope();
-    init_state();
-    init_evidence();
-    init_fast_approval();
-    init_verification();
-    SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", uncommitted: "uncommitted" };
-    currentSpec = (version) => version === "0.3" || version === "0.4" || version === "0.5" || version === "0.6";
-  }
-});
-
-// scripts/review/ultra-lenses.ts
-function enabledLenses(level, settings) {
-  return level === "ultra" ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
-}
-function lensOutputProblem(text3, enabled) {
-  const lines = text3.split(/\r?\n/);
-  const headings = lines.flatMap((line, index) => {
-    const match = /^## (.+?)\s*$/.exec(line);
-    return match ? [{ name: match[1], index }] : [];
-  });
-  if (headings.length !== enabled.length || headings.some(({ name }, i) => name !== enabled[i])) {
-    return `lenses.md needs one level-two section for each enabled lens, in order: ${enabled.join(", ")}`;
-  }
-  for (const [i, { name, index }] of headings.entries()) {
-    if (!lines.slice(index + 1, headings[i + 1]?.index).some((line) => line.trim() && !/^\s*#/.test(line))) {
-      return `lenses.md needs a result or scope note under "## ${name}"`;
-    }
-  }
-}
-var ULTRA_LENSES;
-var init_ultra_lenses = __esm({
-  "scripts/review/ultra-lenses.ts"() {
-    "use strict";
-    ULTRA_LENSES = [
-      { key: "securityLens", name: "Security" },
-      { key: "dataLens", name: "Data" },
-      { key: "migrationsLens", name: "Migrations" }
-    ];
-  }
-});
-
-// scripts/review/state.ts
-import { createHash as createHash5, randomUUID as randomUUID2 } from "node:crypto";
-import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
-import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync11, readlinkSync } from "node:fs";
-import { dirname as dirname3, join as join9 } from "node:path";
-function projectConfigOf(run2) {
-  return run2.config?.project ? mergeConfig(run2.config.project) : loadConfig(run2.root);
-}
-function publicRunConfig(config) {
-  if (!config) return null;
-  const { project: _project, ...settings } = config;
-  return settings;
-}
-function reviewRecordOf(db, key) {
-  const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
-  return row && JSON.parse(row.record);
-}
-function saveReviewRecord(db, key, record3) {
-  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
-}
-function reviewRecords(db) {
-  db.exec(`
-    CREATE TABLE review_records (
-      run INTEGER PRIMARY KEY REFERENCES runs(key) ON DELETE CASCADE,
-      record TEXT NOT NULL
-    );
-    CREATE INDEX run_baselines ON runs (repo, previous) WHERE previous IS NOT NULL;
-  `);
-  for (const row of db.prepare("SELECT * FROM runs WHERE state = 'finished'").iterate()) {
-    const run2 = toRun(row);
-    const record3 = readLegacyReview(run2);
-    if (record3.review || record3.markdown !== void 0) saveReviewRecord(db, run2.key, record3);
-  }
-}
-function readLegacyReview(run2) {
-  const ws = join9(run2.root, run2.workspace);
-  let review;
-  let markdown;
-  try {
-    const parsed = JSON.parse(readFileSync11(join9(ws, "review.json"), "utf8"));
-    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
-  } catch (error) {
-    if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
-      console.warn(`reviewkit: could not import review.json for run ${run2.id}: ${error.message}`);
-    }
-  }
-  try {
-    markdown = readFileSync11(join9(ws, "report.md"), "utf8");
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      console.warn(`reviewkit: could not import report.md for run ${run2.id}: ${error.message}`);
-    }
-  }
-  return { review, markdown };
-}
-function openDb(path) {
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-  mkdirSync3(dirname3(path), { recursive: true });
-  const db = new DatabaseSync(path);
-  const schemaVersion = () => db.prepare("PRAGMA user_version").get().user_version;
-  try {
-    db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
-    enableWal(db);
-    if (schemaVersion() !== SCHEMA_VERSION) {
-      transaction(db, () => {
-        const version = schemaVersion();
-        if (version === SCHEMA_VERSION) return;
-        if (version !== 0 && (version < PER_USER_SCHEMA_VERSION || version > SCHEMA_VERSION)) {
-          throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. Use a compatible ReviewKit version or move the database aside to start over`);
-        }
-        if (version === 0) db.exec(SCHEMA);
-        if (version < REVIEW_RECORDS_SCHEMA_VERSION) reviewRecords(db);
-        if (version < PR_CLEANUP_SCHEMA_VERSION) db.exec(`
-          CREATE TABLE pr_cleanup (
-            repo INTEGER NOT NULL REFERENCES repos (id),
-            pr INTEGER NOT NULL,
-            pid INTEGER NOT NULL,
-            PRIMARY KEY (repo, pr)
-          );
-        `);
-        if (version < USAGE_COLLECTIONS_SCHEMA_VERSION) db.exec(`
-          ALTER TABLE runs ADD COLUMN config_json TEXT;
-          CREATE TABLE usage_collections (
-            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
-            record TEXT NOT NULL
-          );
-        `);
-        if (version < EVIDENCE_SCHEMA_VERSION) db.exec(`
-          CREATE TABLE evidence (
-            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
-            evidence_id TEXT NOT NULL,
-            stage TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK (kind IN ('source', 'command', 'unchecked')),
-            test INTEGER NOT NULL,
-            record TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (run, evidence_id)
-          );
-          CREATE TABLE run_budgets (
-            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
-            tokens INTEGER,
-            decision TEXT CHECK (decision IN ('continue', 'finish')),
-            used INTEGER,
-            updated_at TEXT NOT NULL
-          );
-        `);
-        if (version < FINDING_STATUS_SCHEMA_VERSION) db.exec(`
-          ALTER TABLE runs ADD COLUMN findings_tracked_at TEXT;
-          CREATE TABLE finding_status (
-            id INTEGER PRIMARY KEY,
-            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
-            finding_id TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK (kind IN ('lifecycle', 'decision')),
-            status TEXT NOT NULL CHECK (status IN ('new', 'still there', 'resolved', 'filed', 'dismissed')),
-            track TEXT,
-            fingerprint TEXT NOT NULL,
-            rule TEXT NOT NULL,
-            path TEXT,
-            start_line INTEGER,
-            end_line INTEGER,
-            quote TEXT,
-            evidence TEXT,
-            models TEXT NOT NULL,
-            reason TEXT,
-            created_at TEXT NOT NULL,
-            CHECK ((kind = 'lifecycle') = (status IN ('new', 'still there', 'resolved')))
-          );
-          CREATE INDEX finding_status_run ON finding_status (run, kind);
-        `);
-        if (version < RUN_ESTIMATES_SCHEMA_VERSION) db.exec(`
-          CREATE TABLE run_estimates (
-            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
-            record TEXT NOT NULL
-          );
-        `);
-        if (version < RUN_OWNERSHIP_SCHEMA_VERSION) db.exec(`
-          ALTER TABLE runs ADD COLUMN coordinator_session TEXT;
-          ALTER TABLE runs ADD COLUMN waiting_for TEXT;
-          ALTER TABLE runs ADD COLUMN disposition TEXT;
-          ALTER TABLE runs ADD COLUMN disposition_at TEXT;
-          ALTER TABLE runs ADD COLUMN disposition_detail TEXT;
-          ALTER TABLE runs ADD COLUMN replaced_by TEXT;
-        `);
-        if (version < RUN_SETUP_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_pid INTEGER");
-        if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_scope TEXT");
-        if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec(`
-          ALTER TABLE stages ADD COLUMN attempt TEXT;
-          ALTER TABLE stages ADD COLUMN claimed_by TEXT;
-          ALTER TABLE stages ADD COLUMN attempt_bound INTEGER NOT NULL DEFAULT 0;
-        `);
-        if (version < INLINE_REASON_SCHEMA_VERSION) db.exec("ALTER TABLE stages ADD COLUMN inline_reason TEXT");
-        if (version < TARGETS_SCHEMA_VERSION) db.exec(`
-          ALTER TABLE runs ADD COLUMN target TEXT;
-          CREATE TABLE targets (
-            id INTEGER PRIMARY KEY,
-            repo INTEGER NOT NULL REFERENCES repos (id),
-            key TEXT NOT NULL,
-            UNIQUE (repo, key)
-          );
-        `);
-        if (version < DISMISSAL_KINDS_SCHEMA_VERSION) {
-          db.exec("ALTER TABLE finding_status ADD COLUMN dismissal_kind TEXT CHECK (dismissal_kind IN ('contradicted', 'decided', 'not-worth-it'))");
-        }
-        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
-      });
-    }
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-  return db;
-}
-function ensureRepo(db, key) {
-  const find = () => db.prepare("SELECT id FROM repos WHERE key = ?").get(key)?.id;
-  const found = find();
-  if (found !== void 0) return found;
-  db.prepare("INSERT INTO repos (key, created_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING").run(key, now());
-  return find();
-}
-function targetNumber(db, repo, key, create = false) {
-  const pr = prOf(key);
-  if (pr !== void 0) return pr;
-  const find = () => db.prepare("SELECT id FROM targets WHERE repo = ? AND key = ?").get(repo, key)?.id;
-  let id = find();
-  if (id === void 0 && create) {
-    db.prepare("INSERT INTO targets (repo, key) VALUES (?, ?) ON CONFLICT (repo, key) DO NOTHING").run(repo, key);
-    id = find();
-  }
-  return id === void 0 ? void 0 : -id;
-}
-function targetKeyOf(db, repo, pr) {
-  if (pr > 0) return prKey(pr);
-  return db.prepare("SELECT key FROM targets WHERE repo = ? AND id = ?").get(repo, -pr)?.key;
-}
-function openRepoDb(root) {
-  const key = repoKey(root);
-  const db = openDb(dbPath());
-  try {
-    return { db, repo: ensureRepo(db, key) };
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-}
-function enableWal(db) {
-  const deadline = Date.now() + 5e3;
-  const pause = new Int32Array(new SharedArrayBuffer(4));
-  for (; ; ) {
-    try {
-      db.exec("PRAGMA journal_mode = WAL;");
-      return;
-    } catch (error) {
-      const code = (error.errcode ?? 0) & 255;
-      if (code !== 5 && code !== 6 || Date.now() >= deadline) throw error;
-      Atomics.wait(pause, 0, 0, 25);
-    }
-  }
-}
-function transaction(db, fn) {
-  const depth = openTransactions.get(db) ?? 0;
-  if (depth) {
-    openTransactions.set(db, depth + 1);
-    try {
-      return fn();
-    } finally {
-      openTransactions.set(db, depth);
-    }
-  }
-  db.exec("BEGIN IMMEDIATE");
-  openTransactions.set(db, 1);
-  try {
-    const result = fn();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  } finally {
-    openTransactions.delete(db);
-  }
-}
-function addAll(db, items, batch, add2) {
-  return transaction(db, () => items.map((item, i) => {
-    try {
-      return add2(item);
-    } catch (error) {
-      if (batch && error instanceof Refused) throw new Refused(`item ${i + 1} of ${items.length}: ${error.message}`);
-      throw error;
-    }
-  }));
-}
-function getRun(db, repo, id) {
-  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
-  return row && toRun(row);
-}
-function runByKey(db, key) {
-  const row = db.prepare("SELECT * FROM runs WHERE key = ?").get(key);
-  return row && toRun(row);
-}
-function runsOf(db, repo, pr) {
-  return db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC").all(repo, pr).map(toRun);
-}
-function stagesOf(db, run2) {
-  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?").all(run2);
-  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
-    const r = rows.find((row) => row.stage === stage);
-    return {
-      stage,
-      state: r?.state ?? "pending",
-      reason: r?.reason ?? null,
-      startedAt: r?.started_at ?? null,
-      endedAt: r?.ended_at ?? null,
-      model: r?.model ?? null,
-      attempt: r?.attempt ?? null,
-      claimedBy: r?.claimed_by ?? null,
-      attemptBound: r?.attempt_bound === 1,
-      inlineReason: r?.inline_reason ?? null
-    };
-  });
-}
-function reportDone(db, key) {
-  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
-}
-function reviewOfHead(db, repo, pr, head) {
-  const row = db.prepare(
-    `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
-     LEFT JOIN stages s ON s.run = r.key AND s.stage = 'report'
-     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished')
-       AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
-     ORDER BY reviewed DESC, r.seq DESC LIMIT 1`
-  ).get(repo, pr, head, Date.now());
-  if (row?.reviewed) return { reviewed: toRun(row) };
-  if (db.prepare("SELECT 1 FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 1").get(repo, pr, head)) {
-    return { skipped: "reviewed", head };
-  }
-  if (row?.state === "active") return { active: toRun(row) };
-}
-function completeReview(db, { repo, pr, head }) {
-  db.prepare(
-    "INSERT INTO review_queue (repo, pr, head, completed) VALUES (?, ?, ?, 1) ON CONFLICT (repo, pr, head) DO UPDATE SET completed = 1"
-  ).run(repo, pr, head);
-}
-function renewHeadlessLease(db, run2, session) {
-  const at2 = Date.now();
-  return db.prepare(
-    "UPDATE runs SET headless_lease_until = ? WHERE key = ? AND state = 'active' AND headless_lease_until > ? AND coordinator_session IS ?"
-  ).run(at2 + HEADLESS_LEASE_MS, run2, at2, session ?? null).changes === 1;
-}
-function publishHeadlessReview(db, key, validate2, session) {
-  return transaction(db, () => {
-    const run2 = runByKey(db, key);
-    if (run2?.state !== "active" || run2.headlessLeaseUntil === void 0 || run2.headlessLeaseUntil <= Date.now() || run2.coordinatorSession !== session) {
-      throw new Refused(`run ${run2?.id ?? key} lost its headless claim`);
-    }
-    const output = validate2(run2);
-    completeReview(db, run2);
-    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL, waiting_for = 'reviewer' WHERE key = ?").run(key);
-    return output;
-  });
-}
-function releaseHeadlessClaim(db, key, session, reason, detail, invalidReport = false) {
-  transaction(db, () => {
-    const run2 = runByKey(db, key);
-    if (run2?.state !== "active" || run2.headlessLeaseUntil === void 0 || run2.coordinatorSession !== session) return;
-    const expired = leaseExpired(run2);
-    interruptRun(db, key, expired ? "interrupted" : reason, expired ? "Headless coordinator lease expired" : detail);
-    if (invalidReport) {
-      db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND stage = 'report' AND state = 'done'").run(detail, now(), key);
-    }
-  });
-}
-function resumeHeadlessRun(db, repo, id, session) {
-  return transaction(db, () => {
-    const run2 = getRun(db, repo, id);
-    if (!run2 || run2.mode !== "headless" || run2.state !== "interrupted" && !(run2.state === "active" && leaseExpired(run2))) {
-      throw new Refused(`run ${id} has no interrupted headless attempt to resume`);
-    }
-    if (prCleanupInProgress(db, repo, run2.pr)) throw new Refused(`PR #${run2.pr} is being cleaned up; retry after cleanup`);
-    const preparing = preparingRun(db, repo, run2.pr, run2);
-    if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`);
-    if (reviewOfHead(db, repo, run2.pr, run2.head)) throw new Refused(`PR #${run2.pr} already has an active or completed review of this head`);
-    if (run2.state === "active") interruptRun(db, run2.key, "interrupted", "Headless coordinator lease expired");
-    db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?,
-      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(Date.now() + HEADLESS_LEASE_MS, session, run2.key);
-    return runByKey(db, run2.key);
-  });
-}
-function enqueueReviews(db, repo, open, selected) {
-  return transaction(db, () => {
-    const openHeads = new Map(open.map(({ pr, head }) => [pr, head]));
-    const selectedPrs = new Set(selected.map(({ pr }) => pr));
-    const enqueue = db.prepare("INSERT OR IGNORE INTO review_queue (repo, pr, head) VALUES (?, ?, ?)");
-    const remove = db.prepare("DELETE FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 0");
-    for (const { pr, head } of selected) enqueue.run(repo, pr, head);
-    const pending = db.prepare("SELECT pr, head FROM review_queue WHERE repo = ? AND completed = 0 ORDER BY rowid").all(repo);
-    return pending.filter(({ pr, head }) => {
-      if (openHeads.get(pr) === head) return selectedPrs.has(pr);
-      remove.run(repo, pr, head);
-      return false;
-    });
-  });
-}
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = error.code;
-    if (code === "ESRCH") return false;
-    if (code === "EPERM") return true;
-    throw error;
-  }
-}
-function localPidScope() {
-  try {
-    const boot = readFileSync11("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    const namespace = readlinkSync("/proc/self/ns/pid");
-    return `${boot}/${namespace}`;
-  } catch {
-    return null;
-  }
-}
-function preparingRun(db, repo, pr, scope) {
-  const rows = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq").all(repo, pr);
-  const local = rows.length ? localPidScope() : null;
-  for (const row of rows) {
-    if (scope && (row.head !== scope.head || row.base !== scope.base && row.mode !== "headless" && scope.mode !== "headless")) continue;
-    const pending = toRun(row);
-    const dead = local !== null && row.setup_scope === local && row.setup_pid !== null && !processAlive(row.setup_pid);
-    if (!setupExpired(pending) && !dead) return pending;
-    abandonRun(db, row.key, "setup failed", dead ? "Workspace installer stopped" : "Workspace reservation expired");
-  }
-}
-function startRun(db, start, opts = {}) {
-  const { repo, pr } = start;
-  const target = start.target ?? prKey(pr);
-  const reservation = transaction(db, () => {
-    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`${describeTarget(target)} is being cleaned up; retry run start`);
-    const preparing = preparingRun(db, repo, pr, start);
-    if (preparing) return { active: preparing };
-    const expired = db.prepare(
-      "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?"
-    ).all(repo, start.pr, start.head, Date.now());
-    for (const { key: key2 } of expired) interruptRun(db, key2, "interrupted", "Headless coordinator lease expired");
-    if (start.mode === "headless") {
-      const existing = reviewOfHead(db, repo, start.pr, start.head);
-      if (existing) return existing;
-    }
-    const owner = db.prepare(
-      "SELECT * FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until IS NOT NULL ORDER BY seq DESC LIMIT 1"
-    ).get(repo, start.pr, start.head);
-    if (owner) return { active: toRun(owner) };
-    const active = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND base = ? AND head = ? AND state = 'active'").get(repo, start.pr, start.base, start.head);
-    const selected = opts.replaceRun === void 0 ? void 0 : getRun(db, repo, opts.replaceRun);
-    if (opts.replaceRun !== void 0 && (!selected || selected.pr !== start.pr || selected.replacedBy || selected.state !== "active" && selected.disposition !== "cancelled")) {
-      throw new Refused(`run ${opts.replaceRun} is not an active or cancelled replacement target for ${describeTarget(target)}`);
-    }
-    if (active && (selected ? active.key !== selected.key : !opts.replace)) return { active: toRun(active) };
-    const replacement2 = selected ?? (active && toRun(active));
-    if (replacement2?.state === "active" && (replacement2.headlessLeaseUntil !== void 0 || replacement2.coordinatorSession !== void 0 && replacement2.coordinatorSession !== start.coordinatorSession)) {
-      return { active: replacement2 };
-    }
-    if (start.incremental && start.previous && !db.prepare("SELECT 1 FROM runs WHERE repo = ? AND id = ?").get(repo, start.previous)) {
-      throw new Refused(`baseline run ${start.previous} was removed while preparing this review; retry run start`);
-    }
-    const { seq } = db.prepare(
-      "INSERT INTO run_sequences (repo, pr, seq) VALUES (?, ?, 1) ON CONFLICT (repo, pr) DO UPDATE SET seq = seq + 1 RETURNING seq"
-    ).get(repo, start.pr);
-    const id = runId(target, seq);
-    const createdAt = new Date(Date.now()).toISOString();
-    const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, target, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key"
-    ).get(
-      repo,
-      id,
-      start.pr,
-      start.target ?? null,
-      seq,
-      start.root,
-      start.base,
-      start.mergeBase,
-      start.head,
-      start.level,
-      start.incremental ? 1 : 0,
-      start.previous,
-      createdAt,
-      start.scope === void 0 ? null : JSON.stringify(start.scope),
-      start.mode ?? "interactive",
-      start.config ? JSON.stringify(start.config) : null,
-      start.coordinatorSession ?? null,
-      start.waitingFor ?? null,
-      process.pid,
-      localPidScope()
-    );
-    if (start.level === "ultra" && start.config?.stages.secondExplain && !start.skip["second-explain"]) {
-      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key);
-    }
-    if (enabledLenses(start.level, start.config?.stages).length && !start.skip.lenses) {
-      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'lenses', 'pending')").run(key);
-    }
-    for (const [stage, reason] of Object.entries(start.skip)) {
-      db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now());
-    }
-    return { reserved: runByKey(db, key), replacement: replacement2, replacementStages: replacement2 && stagesOf(db, replacement2.key) };
-  });
-  if (!("reserved" in reservation)) return reservation;
-  const { reserved, replacement, replacementStages } = reservation;
-  try {
-    opts.install?.(reserved);
-    return transaction(db, () => {
-      const pending = runByKey(db, reserved.key);
-      if (pending?.disposition === "cancelled") throw new Refused(`run ${reserved.id} was cancelled during workspace setup`);
-      if (pending?.state !== "preparing" || setupExpired(pending) || prCleanupInProgress(db, repo, pr)) {
-        throw new Refused(`workspace reservation for run ${reserved.id} was lost; retry run start`);
-      }
-      if (replacement) {
-        const current = runByKey(db, replacement.key);
-        if (!current || current.state !== replacement.state || current.coordinatorSession !== replacement.coordinatorSession || current.waitingFor !== replacement.waitingFor || current.replacedBy !== replacement.replacedBy || !isDeepStrictEqual3(stagesOf(db, current.key), replacementStages)) {
-          throw new Refused(`replacement target ${replacement.id} changed during setup; check status and retry`);
-        }
-        if (current.state === "active") abandonRun(db, current.key, "replaced");
-        db.prepare("UPDATE runs SET replaced_by = ? WHERE key = ?").run(reserved.id, current.key);
-      }
-      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL, headless_lease_until = ? WHERE key = ?").run(start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key);
-      return { started: runByKey(db, reserved.key) };
-    });
-  } catch (error) {
-    try {
-      abandonRun(db, reserved.key, "setup failed", error.message);
-    } catch (cleanupError) {
-      console.warn(`reviewkit: could not record setup failure for run ${reserved.id}: ${cleanupError.message}`);
-    }
-    throw error;
-  }
-}
-function abandonRun(db, run2, disposition, detail) {
-  transaction(db, () => {
-    const at2 = now();
-    const updated = db.prepare(`UPDATE runs SET state = 'abandoned', finished_at = ?, disposition = ?, disposition_at = ?,
-      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL, setup_scope = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`).run(at2, disposition, at2, detail ?? null, run2);
-    if (updated.changes) interruptStages(db, run2, `Run ${disposition}`, at2);
-  });
-}
-function interruptStages(db, key, detail, at2) {
-  db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at2, key);
-}
-function interruptRun(db, key, disposition, detail) {
-  const at2 = now();
-  interruptStages(db, key, detail, at2);
-  db.prepare("UPDATE runs SET state = 'interrupted', disposition = ?, disposition_at = ?, disposition_detail = ? WHERE key = ?").run(disposition, at2, detail, key);
-}
-function coordinatorWait(run2) {
-  if (run2.coordinatorSession || run2.level === "ultra" && run2.waitingFor === "confirmation") return run2.waitingFor;
-}
-function assertCoordinator(run2, session) {
-  if (run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) throw new Refused("another coordinator owns this run");
-  if (leaseExpired(run2)) throw new Refused("the headless claim expired; resume the interrupted run or start a new review");
-  const waiting = coordinatorWait(run2);
-  if (waiting) throw new Refused(`run ${run2.id} is waiting for ${waiting}; resume it first`);
-}
-function cancelRun(db, key) {
-  return transaction(db, () => {
-    const run2 = runByKey(db, key);
-    if (run2?.state === "abandoned" && run2.disposition === "cancelled") return run2;
-    if (!run2 || run2.state !== "active" && run2.state !== "interrupted" && run2.state !== "preparing") throw new Refused("only an active, preparing or interrupted run can be cancelled");
-    abandonRun(db, key, "cancelled");
-    return runByKey(db, key);
-  });
-}
-function hasRunningStage(db, key) {
-  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND state = 'running' LIMIT 1").get(key) !== void 0;
-}
-function waitForReviewer(db, key, session, waitingFor) {
-  return transaction(db, () => {
-    const run2 = runByKey(db, key);
-    if (run2?.state !== "active" || run2.headlessLeaseUntil !== void 0 || run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) {
-      throw new Refused("only the current interactive coordinator can mark this run waiting");
-    }
-    if (run2.coordinatorSession === void 0 && hasRunningStage(db, key)) {
-      throw new Refused(`run ${run2.id} has running work; after confirming the workers stopped, use run resume ${run2.id} --recover unowned`);
-    }
-    db.prepare("UPDATE runs SET waiting_for = ?, coordinator_session = ? WHERE key = ?").run(waitingFor, session, key);
-    return runByKey(db, key);
-  });
-}
-function resumeRun(db, key, session, recover) {
-  return transaction(db, () => {
-    const run2 = runByKey(db, key);
-    if (run2?.state !== "active" || run2.headlessLeaseUntil !== void 0) throw new Refused("only an active interactive run or published headless draft can be resumed here");
-    const previous = run2.coordinatorSession ?? "unowned";
-    if (recover !== void 0 && (recover !== previous || recover === session)) {
-      throw new Refused("the expected previous coordinator does not match; check status before recovering");
-    }
-    const takingOver = run2.coordinatorSession !== session;
-    if (takingOver && recover === void 0 && (run2.coordinatorSession || hasRunningStage(db, key))) {
-      throw new Refused(`run ${run2.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`);
-    }
-    if (takingOver && recover !== void 0) interruptStages(db, key, "Coordinator ownership interrupted", now());
-    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL,
-      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, key);
-    return runByKey(db, key);
-  });
-}
-function checkStep(db, key, action, stage, { session, attempt } = {}) {
-  const run2 = runByKey(db, key);
-  if (!run2) throw new Refused("the run was removed while this step ran. `reviewkit status <pr>` lists a PR's runs");
-  if (run2.state === "active") {
-    assertCoordinator(run2, session);
-    if (run2.headlessLeaseUntil !== void 0 && stage === "finish") throw new Refused("wait for the headless launcher to validate Phase A");
-  }
-  if (run2.state === "abandoned" && run2.disposition) throw new Refused(`this run was ${run2.disposition}`);
-  const stages = stagesOf(db, key);
-  const why = refusal(run2.state, stages, action, stage);
-  if (why) throw new Refused(why);
-  const current = stages.find((s) => s.stage === stage);
-  if (!current) throw new Refused(`${stage} is not configured for this run`);
-  if (attempt === void 0 && (action === "done" || action === "fail") && current.attemptBound) {
-    throw new Refused(`${stage} was claimed with work as attempt ${current.attempt}; pass --attempt to ${action === "done" ? "submit" : "fail"} it, so a stale worker can't settle a later attempt`);
-  }
-  if (attempt !== void 0 && (action === "done" || action === "fail") && current.attempt !== attempt) {
-    throw new Refused(current.attempt === null ? `${stage} is running without a recorded attempt (begun before attempts were recorded); once its worker has stopped, take it over with \`work ${run2.id} --host <host> --stage ${stage} --adopt\`` : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`);
-  }
-  return { run: run2, stages };
-}
-function stageStep(db, key, action, stage, reason, { beforeDone, model, session, attempt, claimedBy, bound, inlineReason } = {}) {
-  return transaction(db, () => {
-    const { run: run2, stages } = checkStep(db, key, action, stage, { session, attempt });
-    if (action === "skip" && stages.find((s) => s.stage === stage).state === "skipped") return run2;
-    if (action === "done") beforeDone?.(run2);
-    const state = AFTER[action];
-    const at2 = now();
-    const begin = action === "begin";
-    db.prepare(
-      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
-         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model,
-         inline_reason = excluded.inline_reason,
-         attempt = CASE WHEN ? THEN excluded.attempt ELSE attempt END,
-         claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END,
-         attempt_bound = CASE WHEN ? THEN excluded.attempt_bound ELSE attempt_bound END`
-    ).run(
-      key,
-      stage,
-      state,
-      reason ?? (action === "fail" ? "Stage failed" : null),
-      begin ? at2 : null,
-      begin ? null : at2,
-      action === "done" ? model ?? null : null,
-      begin ? attempt ?? randomUUID2() : null,
-      begin ? claimedBy ?? null : null,
-      begin && bound ? 1 : 0,
-      action === "done" ? inlineReason ?? null : null,
-      begin ? 1 : 0,
-      begin ? 1 : 0,
-      begin ? 1 : 0
-    );
-    if (action === "done" && stage === "finish") {
-      db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at2, key);
-    }
-    if (action === "done" && stage === "report" && run2.mode === "interactive") completeReview(db, run2);
-    return runByKey(db, key);
-  });
-}
-function checkAdopt(db, key, stage, session) {
-  try {
-    return checkStep(db, key, "done", stage, { session }).run;
-  } catch (error) {
-    throw new Refused(error.message.replace(/\. Run `reviewkit stage begin` first$/, "; only a running stage can be adopted"));
-  }
-}
-function adoptStage(db, key, stage, session, attempt) {
-  return transaction(db, () => {
-    const run2 = checkAdopt(db, key, stage, session);
-    db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?").run(attempt, key, stage);
-    return run2;
-  });
-}
-function recordArtifacts(db, run2, files) {
-  recordArtifactHashes(db, run2, hashArtifacts(join9(run2.root, run2.workspace), files));
-}
-function hashArtifacts(directory, files) {
-  return files.flatMap((path) => {
-    const file = join9(directory, path);
-    return existsSync9(file) ? [{ path, sha256: sha256(file) }] : [];
-  });
-}
-function recordArtifactHashes(db, run2, artifacts) {
-  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
-  for (const artifact of artifacts) save2.run(run2.key, artifact.path, artifact.sha256);
-}
-function artifactsOf(db, run2) {
-  return db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path").all(run2);
-}
-function lastFinished(db, repo, pr) {
-  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(repo, pr);
-  return row && toRun(row);
-}
-function usageCollectionOf(db, run2) {
-  const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run2);
-  const record3 = row && JSON.parse(row.record);
-  return record3?.schema === 1 ? record3 : void 0;
-}
-function saveUsageCollection(db, run2, record3) {
-  db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(record3));
-}
-function recordUsage(db, run2, sample) {
-  db.prepare(
-    "INSERT INTO usage (run, level, diff_bytes, input_tokens) VALUES (?, ?, ?, ?) ON CONFLICT (run) DO UPDATE SET level = excluded.level, diff_bytes = excluded.diff_bytes, input_tokens = excluded.input_tokens"
-  ).run(run2, sample.level, sample.diffBytes, sample.inputTokens);
-}
-function usageOf(db, run2) {
-  const row = db.prepare("SELECT level, diff_bytes, input_tokens FROM usage WHERE run = ?").get(run2);
-  return row && { level: row.level, diffBytes: row.diff_bytes, inputTokens: row.input_tokens };
-}
-function usageHistory(db, repo, except) {
-  const rows = db.prepare(
-    `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
-       WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
-         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished')`
-  ).all(repo, except ?? null);
-  return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
-}
-function stageHistory(db, repo) {
-  const rows = db.prepare(
-    `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
-     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL ORDER BY r.pr, r.seq DESC`
-  ).all(repo);
-  const seen = /* @__PURE__ */ new Set();
-  const samples = [];
-  const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'");
-  for (const row of rows) {
-    const record3 = JSON.parse(row.record);
-    const config = JSON.parse(row.config_json);
-    const kind = `${row.pr}:${row.incremental}`;
-    if (seen.has(kind) || record3.schema !== 1 || !record3.summary?.rows.length || record3.phase === "draft" || !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue;
-    seen.add(kind);
-    const level = row.level;
-    samples.push({
-      pr: row.pr,
-      level,
-      incremental: row.incremental === 1,
-      diffBytes: config.diffBytes,
-      explainInline: config.explainInline ?? (!config.subagents || inlineExplanationBefore86(level, config.diffBytes)),
-      done: done.all(row.key).map(({ stage }) => stage),
-      rows: record3.summary.rows
-    });
-  }
-  return samples;
-}
-function runEstimateOf(db, run2) {
-  const row = db.prepare("SELECT record FROM run_estimates WHERE run = ?").get(run2);
-  const record3 = row && JSON.parse(row.record);
-  return record3?.schema === 1 ? record3 : void 0;
-}
-function saveRunEstimate(db, run2, estimate) {
-  db.prepare("INSERT INTO run_estimates (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(estimate));
-}
-function finishedRuns(db, repo) {
-  const rows = db.prepare(`
-    SELECT r.*, COALESCE(
-      json_array_length(rr.record, '$.review.findings'),
-      (SELECT COUNT(*) FROM findings f WHERE f.run = r.key)
-    ) AS finding_count
-    FROM runs r LEFT JOIN review_records rr ON rr.run = r.key
-    WHERE r.repo = ? AND r.state = 'finished'
-    ORDER BY r.finished_at DESC, r.seq DESC, r.key DESC
-  `).all(repo);
-  return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
-}
-function runFilterSql({ repo, pr, since }, alias = "r") {
-  const clauses = [`${alias}.state = 'finished'`];
-  const params = [];
-  for (const [column, value2] of [["repo", repo], ["pr", pr]]) {
-    if (value2 === void 0) continue;
-    clauses.push(`${alias}.${column} = ?`);
-    params.push(value2);
-  }
-  if (since !== void 0) {
-    clauses.push(`${alias}.finished_at >= ?`);
-    params.push(since);
-  }
-  return { where: clauses.join(" AND "), params };
-}
-function finishedRunsWhere(db, filter) {
-  const { where, params } = runFilterSql(filter);
-  const rows = db.prepare(`
-    SELECT r.*, p.key AS repository FROM runs r JOIN repos p ON p.id = r.repo
-    WHERE ${where} ORDER BY r.finished_at, p.key, r.pr, r.seq
-  `).all(...params);
-  return rows.map((row) => ({ ...toRun(row), repository: row.repository }));
-}
-function retentionCandidates(db, repo, open, policy, except) {
-  const at2 = Date.now();
-  const rows = db.prepare(`
-    SELECT r.*,
-      ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
-      MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
-      EXISTS (SELECT 1 FROM runs successor
-              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
-    FROM runs r WHERE r.repo = ? AND r.state = 'finished'
-    ORDER BY r.pr, rank
-  `).all(repo);
-  return rows.filter((row) => {
-    if (row.baseline || row.rank === 1 && (open.has(row.pr) || row.pr < 0) || row.pr === except && row.seq === row.newest_seq) return false;
-    return policy.perPr !== void 0 && row.rank > policy.perPr || policy.days !== void 0 && row.finished_at !== null && Date.parse(row.finished_at) < at2 - policy.days * 864e5;
-  }).map(toRun);
-}
-function prCleanupInProgress(db, repo, pr) {
-  const claim2 = db.prepare("SELECT pid FROM pr_cleanup WHERE repo = ? AND pr = ?").get(repo, pr);
-  if (!claim2) return false;
-  try {
-    process.kill(claim2.pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code !== "ESRCH") throw error;
-    releasePrCleanup(db, repo, pr, claim2.pid);
-    return false;
-  }
-}
-function claimPrCleanup(db, repo, pr, protectActive) {
-  return transaction(db, () => {
-    if (prCleanupInProgress(db, repo, pr) || preparingRun(db, repo, pr)) return false;
-    if (protectActive && db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active'").get(repo, pr)) return false;
-    db.prepare("INSERT INTO pr_cleanup (repo, pr, pid) VALUES (?, ?, ?)").run(repo, pr, process.pid);
-    return true;
-  });
-}
-function releasePrCleanup(db, repo, pr, pid = process.pid) {
-  db.prepare("DELETE FROM pr_cleanup WHERE repo = ? AND pr = ? AND pid = ?").run(repo, pr, pid);
-}
-function deleteFinishedRun(db, run2) {
-  db.prepare("DELETE FROM runs WHERE key = ? AND state = 'finished'").run(run2.key);
-}
-function deletePrs(db, repo, root, prs, history) {
-  return Number(db.prepare(`
-    DELETE FROM runs WHERE repo = ? AND root = ? AND pr IN (SELECT value FROM json_each(?))
-      AND (? OR state <> 'finished')
-  `).run(repo, root, JSON.stringify(prs), Number(history)).changes);
-}
-function recordedPrs(db, repo, root, history) {
-  return db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? AND (? OR state <> 'finished') ORDER BY pr").all(repo, root, Number(history)).map((r) => r.pr);
-}
-function purgeable(db, repo, history) {
-  const count = (finished) => db.prepare(
-    `SELECT COUNT(*) AS n FROM runs WHERE repo = ? AND (state = 'finished') = ?`
-  ).get(repo, finished ? 1 : 0).n;
-  return { unfinished: count(false), finished: history ? count(true) : 0 };
-}
-function purgeRepo(db, repo, history) {
-  transaction(db, () => {
-    if (history) {
-      db.prepare("DELETE FROM runs WHERE repo = ?").run(repo);
-      db.prepare("DELETE FROM review_queue WHERE repo = ?").run(repo);
-    } else {
-      db.prepare("DELETE FROM runs WHERE repo = ? AND state <> 'finished'").run(repo);
-      db.prepare("DELETE FROM review_queue WHERE repo = ? AND completed = 0").run(repo);
-    }
-  });
-}
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
-var init_state = __esm({
-  "scripts/review/state.ts"() {
-    "use strict";
-    init_check_review();
-    init_config();
-    init_depth();
-    init_repo();
-    init_ultra_lenses();
-    init_target();
-    init_runs();
-    SCHEMA = `
-CREATE TABLE repos (
-  id INTEGER PRIMARY KEY,
-  key TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL
-);
-CREATE TABLE runs (
-  key INTEGER PRIMARY KEY,
-  repo INTEGER NOT NULL REFERENCES repos (id),
-  id TEXT NOT NULL,
-  pr INTEGER NOT NULL,
-  seq INTEGER NOT NULL,
-  root TEXT NOT NULL,
-  base TEXT NOT NULL,
-  merge_base TEXT NOT NULL,
-  head TEXT NOT NULL,
-  level TEXT NOT NULL,
-  incremental INTEGER NOT NULL,
-  previous TEXT,
-  state TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  finished_at TEXT,
-  scope_json TEXT,
-  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'headless')),
-  headless_lease_until INTEGER,
-  UNIQUE (repo, id),
-  UNIQUE (repo, pr, seq)
-);
-CREATE UNIQUE INDEX one_active_run ON runs (repo, pr, base, head) WHERE state = 'active';
-CREATE INDEX runs_pr_head ON runs (repo, pr, head);
-CREATE TABLE stages (
-  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
-  stage TEXT NOT NULL,
-  state TEXT NOT NULL,
-  reason TEXT,
-  started_at TEXT,
-  ended_at TEXT,
-  model TEXT,
-  PRIMARY KEY (run, stage)
-);
-CREATE TABLE artifacts (
-  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
-  path TEXT NOT NULL,
-  sha256 TEXT NOT NULL,
-  PRIMARY KEY (run, path)
-);
-CREATE TABLE usage (
-  run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
-  level TEXT NOT NULL,
-  diff_bytes INTEGER NOT NULL,
-  input_tokens INTEGER NOT NULL
-);
-CREATE TABLE findings (
-  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
-  finding_id TEXT NOT NULL,
-  category TEXT NOT NULL,
-  risk TEXT NOT NULL,
-  path TEXT NOT NULL,
-  start_line INTEGER NOT NULL,
-  end_line INTEGER NOT NULL,
-  quote TEXT NOT NULL,
-  rule TEXT NOT NULL,
-  evidence TEXT NOT NULL,
-  PRIMARY KEY (run, finding_id)
-);
-CREATE TABLE review_queue (
-  repo INTEGER NOT NULL REFERENCES repos (id),
-  pr INTEGER NOT NULL,
-  head TEXT NOT NULL,
-  completed INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (repo, pr, head)
-);
-CREATE TABLE run_sequences (
-  repo INTEGER NOT NULL REFERENCES repos (id),
-  pr INTEGER NOT NULL,
-  seq INTEGER NOT NULL,
-  PRIMARY KEY (repo, pr)
-);
-`;
-    PER_USER_SCHEMA_VERSION = 9;
-    REVIEW_RECORDS_SCHEMA_VERSION = 10;
-    PR_CLEANUP_SCHEMA_VERSION = 11;
-    USAGE_COLLECTIONS_SCHEMA_VERSION = 12;
-    EVIDENCE_SCHEMA_VERSION = 13;
-    FINDING_STATUS_SCHEMA_VERSION = 14;
-    RUN_ESTIMATES_SCHEMA_VERSION = 15;
-    RUN_OWNERSHIP_SCHEMA_VERSION = 16;
-    RUN_SETUP_SCHEMA_VERSION = 17;
-    SETUP_SCOPE_SCHEMA_VERSION = 18;
-    STAGE_ATTEMPTS_SCHEMA_VERSION = 19;
-    INLINE_REASON_SCHEMA_VERSION = 20;
-    TARGETS_SCHEMA_VERSION = 21;
-    DISMISSAL_KINDS_SCHEMA_VERSION = 22;
-    SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION;
-    openTransactions = /* @__PURE__ */ new WeakMap();
-    now = () => (/* @__PURE__ */ new Date()).toISOString();
-    toRun = (r) => ({
-      key: r.key,
-      repo: r.repo,
-      id: r.id,
-      pr: r.pr,
-      target: r.target ?? prKey(r.pr),
-      seq: r.seq,
-      root: r.root,
-      base: r.base,
-      mergeBase: r.merge_base,
-      head: r.head,
-      level: r.level,
-      incremental: r.incremental === 1,
-      mode: r.mode,
-      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
-      coordinatorSession: r.coordinator_session ?? void 0,
-      waitingFor: r.waiting_for ?? void 0,
-      disposition: r.disposition ?? void 0,
-      dispositionAt: r.disposition_at ?? void 0,
-      dispositionDetail: r.disposition_detail ?? void 0,
-      replacedBy: r.replaced_by ?? void 0,
-      previous: r.previous,
-      ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
-      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
-      state: r.state,
-      createdAt: r.created_at,
-      finishedAt: r.finished_at,
-      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
-    });
-    HEADLESS_LEASE_MS = 12e4;
-    HEADLESS_HEARTBEAT_MS = 2e4;
-    SETUP_TIMEOUT_MS = 12e4;
-    setupExpired = ({ createdAt }) => Date.now() - Date.parse(createdAt) >= SETUP_TIMEOUT_MS;
-    Refused = class extends Error {
-    };
-    leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
-    sha256 = (path) => createHash5("sha256").update(readFileSync11(path)).digest("hex");
-    workspaceFrom = (run2, root) => run2.root === root ? run2.workspace : join9(run2.root, run2.workspace);
-  }
-});
-
-// scripts/review/purge.ts
-var purge_exports = {};
-__export(purge_exports, {
-  main: () => main6
-});
-import { execFileSync as execFileSync8, spawnSync } from "node:child_process";
-import { existsSync as existsSync10, readdirSync, readFileSync as readFileSync12, realpathSync as realpathSync3, rmSync as rmSync2 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join as join10 } from "node:path";
-function main6({ values: values2 }) {
-  const dryRun = values2["dry-run"] === true;
-  const history = values2.history === true;
-  const git2 = (args, cwd) => execFileSync8("git", args, { cwd, encoding: "utf8", stdio: noInput() }).trim();
-  const root = git2(["rev-parse", "--show-toplevel"]);
-  const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
-  const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
-  const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf("/") + 1)));
-  const commonDir = realpathSync3(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"], root));
-  const tempEntries = (existsSync10(tmpdir()) ? readdirSync(tmpdir()).filter(isOurs).map((n) => join10(tmpdir(), n)) : []).filter((p) => {
-    const owner = worktreeOwner(p);
-    return owner === void 0 ? olderThan(p, 60 * 60 * 1e3) : owner === commonDir;
-  });
-  const workspaces = worktrees.map((wt) => join10(wt, ".review")).filter(existsSync10);
-  const folders = workspaces.flatMap(
-    (ws) => readdirSync(ws).flatMap((d) => {
-      const runs2 = join10(ws, d, "runs");
-      return [d, ...existsSync10(runs2) ? readdirSync(runs2).map((r) => join10(d, "runs", r)) : []].map((f) => ({ ws, f }));
-    })
-  );
-  const appPids = folders.map(({ ws, f }) => join10(ws, f, "app.pids")).filter(existsSync10);
-  const { db, repo } = openRepoDb(root);
-  const runs = purgeable(db, repo, history);
-  const records = [
-    ...runs.unfinished ? [`${runs.unfinished} unfinished run${runs.unfinished === 1 ? "" : "s"}`] : [],
-    ...runs.finished ? [`${runs.finished} finished run${runs.finished === 1 ? "" : "s"}, with usage and findings`] : []
-  ];
-  const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
-  const unfiled = folders.filter(({ ws, f }) => existsSync10(join10(ws, f, "issues"))).flatMap(({ ws, f }) => {
-    const dir = join10(ws, f, "issues");
-    const drafts = Object.fromEntries(readdirSync(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync12(join10(dir, n), "utf8")]));
-    return unfiledDrafts(drafts).map((n) => `${f}/issues/${n}`);
-  });
-  const plan = [
-    ["local app processes", appPids],
-    ["temp worktrees", [.../* @__PURE__ */ new Set([...tempWorktrees, ...tempEntries])]],
-    ["review workspaces", workspaces.map((ws) => `${ws} (${readdirSync(ws).join(", ") || "empty"})`)],
-    ["review refs", refs],
-    [history ? "this repo's recorded runs" : "this repo's unfinished runs (finished runs stay; --history removes them)", records]
-  ];
-  const total = plan.reduce((n, [, items]) => n + items.length, 0);
-  if (!total) {
-    db.close();
-    console.log("nothing to purge");
-    process.exit(0);
-  }
-  for (const [what, items] of plan) {
-    if (items.length) console.log(`${dryRun ? "would remove" : "removing"} ${what}:
-${items.map((i) => `  - ${i}`).join("\n")}`);
-  }
-  if (unfiled.length) console.log(`unfiled issue drafts that go with them:
-${unfiled.map((f) => `  - ${f}`).join("\n")}`);
-  if (dryRun) {
-    db.close();
-    process.exit(0);
-  }
-  const failures = [];
-  const attempt = (what, fn) => {
-    try {
-      fn();
-    } catch (e) {
-      failures.push(`${what}: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
-    }
-  };
-  for (const p of appPids) attempt(p, () => stopPids(p, () => {
-  }));
-  for (const wt of tempWorktrees) attempt(`worktree ${wt}`, () => spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" }));
-  attempt("git worktree prune", () => git2(["worktree", "prune"], root));
-  for (const p of tempEntries) attempt(p, () => rmSync2(p, { recursive: true, force: true }));
-  for (const r of refs) attempt(`ref ${r}`, () => git2(["update-ref", "-d", r], root));
-  for (const ws of workspaces) attempt(ws, () => rmSync2(ws, { recursive: true, force: true }));
-  attempt("recorded runs", () => purgeRepo(db, repo, history));
-  db.close();
-  if (failures.length) {
-    console.error(`
-purge incomplete; these failed (rerun to retry):
-${failures.map((f) => `  - ${f}`).join("\n")}`);
-    process.exit(1);
-  }
-  console.log("\npurged");
-}
-var init_purge = __esm({
-  "scripts/review/purge.ts"() {
-    "use strict";
-    init_state();
-    init_cleanup();
-    init_spawn();
-  }
-});
-
-// scripts/review/cleanup.ts
-var cleanup_exports = {};
-__export(cleanup_exports, {
-  APP_WORKTREE_PREFIX: () => APP_WORKTREE_PREFIX,
-  HOUSEKEEPING_INTERVAL_MS: () => HOUSEKEEPING_INTERVAL_MS,
-  REVERT_WORKTREE_PREFIX: () => REVERT_WORKTREE_PREFIX,
-  housekeepingDue: () => housekeepingDue,
-  main: () => main7,
-  markHousekeeping: () => markHousekeeping,
-  olderThan: () => olderThan,
-  pruneRevertWorktrees: () => pruneRevertWorktrees,
-  removeClosedPrs: () => removeClosedPrs,
-  removePr: () => removePr,
-  selectPrs: () => selectPrs,
-  stopApp: () => stopApp,
-  stopPids: () => stopPids,
-  trimRun: () => trimRun,
-  unfiledDrafts: () => unfiledDrafts,
-  worktreeOwner: () => worktreeOwner
-});
-import { execFileSync as execFileSync9, spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync11, mkdirSync as mkdirSync4, readdirSync as readdirSync2, readFileSync as readFileSync13, realpathSync as realpathSync4, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { tmpdir as tmpdir2 } from "node:os";
-import { basename, dirname as dirname4, join as join11, resolve as resolve2 } from "node:path";
-function unfiledDrafts(drafts) {
-  return Object.entries(drafts).filter(([, body]) => !/^Filed: https?:\/\/\S+/m.test(body)).map(([name]) => name).sort();
-}
-function selectPrs(local, opts) {
-  if (opts.explicit.length) return opts.explicit;
-  if (opts.all) return local;
-  if (!opts.open) return [];
-  return local.filter((n) => n > 0 && !opts.open.has(n) && n !== opts.except);
-}
-function olderThan(p, ms2) {
-  try {
-    return Date.now() - statSync3(p).mtimeMs > ms2;
-  } catch {
-    return true;
-  }
-}
-function worktreeOwner(p) {
-  try {
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync13(join11(p, ".git"), "utf8"));
-    if (!m) return void 0;
-    const gitdir = resolve2(p, m[1].trim());
-    if (basename(dirname4(gitdir)) !== "worktrees") return void 0;
-    return realpathSync4(dirname4(dirname4(gitdir)));
-  } catch {
-    return void 0;
-  }
-}
-function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
-  const ours = (name) => name.startsWith(REVERT_WORKTREE_PREFIX);
-  let removed = 0;
-  const stale = (p) => olderThan(p, minAgeMs);
-  const listed2 = git(["worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)).filter((p) => ours(p.slice(p.lastIndexOf("/") + 1)) && stale(p));
-  for (const p of listed2) {
-    if (existsSync11(join11(p, ".git"))) git(["worktree", "remove", "--force", p]);
-    else rmSync3(p, { recursive: true, force: true });
-    removed++;
-  }
-  git(["worktree", "prune"]);
-  let commonDir;
-  for (const name of existsSync11(tmpdir2()) ? readdirSync2(tmpdir2()) : []) {
-    if (!ours(name) || !stale(join11(tmpdir2(), name))) continue;
-    const path = join11(tmpdir2(), name);
-    const owner = worktreeOwner(path);
-    if (owner !== void 0 && owner !== (commonDir ??= realpathSync4(git(["rev-parse", "--path-format=absolute", "--git-common-dir"])))) continue;
-    rmSync3(path, { recursive: true, force: true });
-    if (!listed2.some((p) => p.endsWith(name))) removed++;
-  }
-  if (removed) log(`pruned ${removed} leftover review worktree(s)`);
-  return removed;
-}
-function localPrs(root, history = false) {
-  const reviewDir = join11(root, ".review");
-  const { db, repo } = openRepoDb(root);
-  try {
-    const numbered = (keys) => keys.filter(isTargetKey).map((key) => targetNumber(db, repo, key, true));
-    const workspaces = numbered(existsSync11(reviewDir) ? readdirSync2(reviewDir) : []);
-    const refs = numbered(git(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").map((r) => r.slice("refs/review/".length)));
-    const recorded = recordedPrs(db, repo, root, history);
-    return { refs, all: [.../* @__PURE__ */ new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) };
-  } finally {
-    db.close();
-  }
-}
-function nameOf(root, n, opened) {
-  if (n > 0) return prKey(n);
-  const { db, repo } = opened ?? openRepoDb(root);
-  try {
-    const key = targetKeyOf(db, repo, n);
-    if (!key) throw new Error(`no review target numbered ${n} in this repository`);
-    return key;
-  } finally {
-    if (!opened) db.close();
-  }
-}
-function runFolders(root, name) {
-  const pr = join11(root, ".review", name);
-  const runs = join11(pr, "runs");
-  return [pr, ...existsSync11(runs) ? readdirSync2(runs).map((d) => join11(runs, d)) : []];
-}
-function draftsIn(ws) {
-  const dir = join11(ws, "issues");
-  if (!existsSync11(dir)) return {};
-  return Object.fromEntries(
-    readdirSync2(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync13(join11(dir, f), "utf8")])
-  );
-}
-function stopPids(file, log = console.log) {
-  if (!existsSync11(file)) return;
-  const pids = readFileSync13(file, "utf8").split("\n").map(Number).filter((p) => Number.isInteger(p) && p > 0);
-  for (const pid of pids) {
-    for (const target of [-pid, pid]) {
-      try {
-        process.kill(target, "SIGTERM");
-        log(`stopped app process ${pid}`);
-        break;
-      } catch {
-      }
-    }
-  }
-  rmSync3(file, { force: true });
-}
-function stopApp(root, name, log = console.log, activeRuns = []) {
-  const protectedSeqs = new Set(activeRuns.flatMap((id) => {
-    const seq = parseRunId(id)?.seq;
-    return seq === void 0 ? [] : [String(seq)];
-  }));
-  for (const folder of runFolders(root, name).filter((folder2) => !protectedSeqs.has(basename(folder2)))) {
-    stopPids(join11(folder, "app.pids"), log);
-    const marker = join11(folder, "app-preparation.json");
-    if (!existsSync11(marker)) continue;
-    try {
-      const prepared = JSON.parse(readFileSync13(marker, "utf8"));
-      const expected = join11(tmpdir2(), `${APP_WORKTREE_PREFIX}${prepared.run}`);
-      if (typeof prepared.run !== "string" || String(parseRunId(prepared.run)?.seq) !== basename(folder) || prepared.path !== expected || worktreeOwner(expected) !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) continue;
-      spawnSync2("git", ["worktree", "remove", "--force", expected], { cwd: root, stdio: "ignore" });
-    } catch {
-    }
-  }
-  const wt = join11(tmpdir2(), `${APP_WORKTREE_PREFIX}${prOf(name) ?? name}`);
-  if (activeRuns.length || !existsSync11(wt)) return;
-  const owner = worktreeOwner(wt);
-  if (owner !== void 0 && owner !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) return;
-  spawnSync2("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
-  rmSync3(wt, { recursive: true, force: true });
-}
-function removePr(root, n, log = console.log, { history = false, protectActive = false, foreign = false } = {}) {
-  const name = nameOf(root, n);
-  const ws = join11(root, ".review", name);
-  const owner = workspaceOwner(ws);
-  if (owner.owner === "foreign" && !foreign) {
-    log(`${name}: kept, its runs are recorded in another state database (${owner.path}); \`reviewkit cleanup ${prOf(name) ?? name}\` removes it anyway`);
-    return false;
-  }
-  const { db, repo } = openRepoDb(root);
-  let unfiled;
-  try {
-    if (!claimPrCleanup(db, repo, n, protectActive)) {
-      if (!protectActive) log(`${name}: cleanup deferred while workspace setup or another cleanup is in progress`);
-      return false;
-    }
-    try {
-      const local = localPrs(root, history);
-      if (!local.all.includes(n)) {
-        if (!protectActive) log(`${name}: nothing to remove`);
-        return false;
-      }
-      unfiled = runFolders(root, name).flatMap((folder) => unfiledDrafts(draftsIn(folder)));
-      if (local.refs.includes(n)) deleteRef(root, name);
-      stopApp(root, name, log);
-      rmSync3(ws, { recursive: true, force: true });
-      deletePrs(db, repo, root, [n], history);
-    } finally {
-      releasePrCleanup(db, repo, n);
-    }
-  } finally {
-    db.close();
-  }
-  log(`removed ${name}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(", ")})` : ""}`);
-  return true;
-}
-function trimRun(root, id, log = console.log, opts = {}) {
-  const { db, repo } = openRepoDb(root);
-  const run2 = getRun(db, repo, id);
-  if (!run2) throw new Error(`no run ${id} in this repository`);
-  const ws = join11(run2.root, run2.workspace);
-  const results = ["report.md", ...opts.keepAudit ? ["audit.md"] : [], ...opts.keepExecute ? ["execute.md"] : []];
-  const kept = [...results, "review.json", "checklist.md", ...opts.keepReview ? ["plan.md", "explain.md"] : []];
-  if (opts.dryRun) {
-    log(`would trim run ${id} to ${kept.join(" / ")} + unfiled issue drafts`);
-    return;
-  }
-  if (!results.some((file) => existsSync11(join11(ws, file)))) {
-    throw new Error(`refusing to trim run ${id}: no ${results.join(" or ")} at ${ws}`);
-  }
-  const activeOthers = runsOf(db, repo, run2.pr).filter((r) => r.id !== id && r.state === "active").map((r) => r.id);
-  const othersActive = activeOthers.length > 0;
-  stopApp(run2.root, run2.target, log, activeOthers);
-  if (!othersActive && localPrs(run2.root).refs.includes(run2.pr)) deleteRef(run2.root, run2.target);
-  const unfiled = new Set(unfiledDrafts(draftsIn(ws)));
-  for (const entry of existsSync11(ws) ? readdirSync2(ws) : []) {
-    if (kept.includes(entry)) continue;
-    if (entry === "issues" && unfiled.size) {
-      for (const f of readdirSync2(join11(ws, "issues"))) {
-        if (!unfiled.has(f)) rmSync3(join11(ws, "issues", f), { recursive: true, force: true });
-      }
-      continue;
-    }
-    rmSync3(join11(ws, entry), { recursive: true, force: true });
-  }
-  log(`trimmed run ${id} to ${kept.filter((file) => existsSync11(join11(ws, file))).join(" + ")}${existsSync11(join11(ws, "issues")) ? " + unfiled issue drafts" : ""}`);
-}
-function openPrs(root, log, env = process.env) {
-  const r = spawnSync2("gh", ["pr", "list", "--state", "open", "--limit", "1000", "--json", "number", "--jq", ".[].number"], {
-    cwd: root,
-    stdio: noInput("pipe"),
-    encoding: "utf8",
-    timeout: 3e4,
-    env
-  });
-  if (r.status !== 0) {
-    const reason = r.error?.message || r.stderr.trim() || `gh exited with status ${r.status}`;
-    log(`cleanup skipped: could not list open PRs; no reviews were removed. ${reason}`);
-    return null;
-  }
-  const numbers = r.stdout.trim().split(/\s+/).filter(Boolean);
-  if (numbers.length >= 1e3 || numbers.some((n) => !/^[1-9]\d*$/.test(n))) {
-    log("cleanup skipped: could not get a complete list of open PRs");
-    return null;
-  }
-  return new Set(numbers.map(Number));
-}
-function applyRetention(root, open, policy, dryRun, log, except) {
-  const { db, repo } = openRepoDb(root);
-  try {
-    const select = () => retentionCandidates(db, repo, open, policy, except);
-    const candidates = dryRun ? select() : transaction(db, () => {
-      const runs = select();
-      for (const run2 of runs) deleteFinishedRun(db, run2);
-      return runs;
-    });
-    for (const run2 of candidates) {
-      if (!dryRun) {
-        const workspace = join11(run2.root, run2.workspace);
-        stopPids(join11(workspace, "app.pids"), log);
-        rmSync3(workspace, { recursive: true, force: true });
-      }
-      log(`${dryRun ? "would prune" : "pruned"} run ${run2.id}`);
-    }
-    return candidates.length;
-  } finally {
-    db.close();
-  }
-}
-function removeClosedPrs(root, except, log = console.log, policy = {}, env = process.env, sinceLast = false) {
-  const local = localPrs(root).all.filter((n) => n > 0 && n !== except);
-  if (!local.length && !hasRetention(policy)) return true;
-  const open = openPrs(root, log, env);
-  if (!open) return false;
-  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true });
-  if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : void 0);
-  return true;
-}
-function housekeepingDue(root, now2 = Date.now(), interval = HOUSEKEEPING_INTERVAL_MS) {
-  try {
-    return now2 - statSync3(housekeepingStamp(root)).mtimeMs >= interval;
-  } catch {
-    return true;
-  }
-}
-function markHousekeeping(root) {
-  mkdirSync4(join11(root, ".review"), { recursive: true });
-  writeFileSync3(housekeepingStamp(root), (/* @__PURE__ */ new Date()).toISOString() + "\n");
-}
-async function main7({ positionals, values: values2 }) {
-  if (values2.purge === true) {
-    const other = ["all", "retention", "trim", "keep-audit", "keep-execute", "keep-review"].find((name) => values2[name] === true);
-    if (positionals.length || other) usageError(`reviewkit cleanup --purge takes only --history and --dry-run${other ? `, not --${other}` : ""}`);
-    return (await Promise.resolve().then(() => (init_purge(), purge_exports))).main({ positionals, values: values2 });
-  }
-  const all = values2.all === true;
-  const history = values2.history === true;
-  const trim = values2.trim === true;
-  const retention = values2.retention === true;
-  const keepAudit = values2["keep-audit"] === true;
-  const keepExecute = values2["keep-execute"] === true;
-  const keepReview = values2["keep-review"] === true;
-  const dryRun = values2["dry-run"] === true;
-  const root = git(["rev-parse", "--show-toplevel"]);
-  if (retention) {
-    if (trim || all || history || positionals.length || keepAudit || keepExecute || keepReview) {
-      usageError("usage: reviewkit cleanup --retention [--dry-run]");
-    }
-    const policy = loadSettings().retention;
-    if (!hasRetention(policy)) {
-      console.log("nothing to prune: no retention limits configured");
-      return;
-    }
-    const open2 = openPrs(root, console.warn);
-    if (!open2) {
-      process.exitCode = 1;
-      return;
-    }
-    if (!applyRetention(root, open2, policy, dryRun, console.log)) console.log("nothing to prune");
-    return;
-  }
-  if (history && (trim || all || !positionals.length)) usageError("reviewkit cleanup: --history needs explicit PR numbers or target keys");
-  if (trim) {
-    const notRun = positionals.find((a) => !parseRunId(a));
-    if (!positionals.length || notRun !== void 0) usageError(`reviewkit cleanup --trim needs run ids, like 42-1${notRun ? `; not a run id: ${notRun}` : ""}`);
-    for (const id of positionals) trimRun(root, id, console.log, { dryRun, keepAudit, keepExecute, keepReview });
-    process.exit(0);
-  }
-  if (keepAudit || keepExecute || keepReview) usageError("reviewkit cleanup: --keep-* only go with --trim");
-  const notPr = positionals.find((a) => !/^\d+$/.test(a) && !isTargetKey(a));
-  if (notPr !== void 0) usageError(`reviewkit cleanup: not a PR number or target key: ${notPr}`);
-  const explicit = numberTargets(root, positionals);
-  const local = localPrs(root, history).all;
-  let open = null;
-  if (!explicit.length && !all && local.some((n) => n > 0)) {
-    open = openPrs(root, console.warn);
-    if (!open) process.exit(1);
-  }
-  if (!dryRun) pruneRevertWorktrees();
-  const snapshots = explicit.length || all ? [] : local.filter((n) => n < 0 && nameOf(root, n).startsWith("uncommitted-"));
-  const targets = [...selectPrs(local, { explicit, all, open }), ...snapshots];
-  for (const n of targets) {
-    const name = nameOf(root, n);
-    const kept = !explicit.includes(n) && workspaceOwner(join11(root, ".review", name)).owner === "foreign";
-    if (dryRun) console.log(!local.includes(n) ? `${name}: nothing to remove` : kept ? `would keep ${name}: its runs are recorded in another state database` : `would remove ${name}${history ? " including finished reviews" : ""}${snapshots.includes(n) ? " unless a run of it is active" : ""}`);
-    else removePr(root, n, console.log, { history, foreign: explicit.includes(n), protectActive: snapshots.includes(n) });
-  }
-  if (!targets.length) console.log(local.length ? "nothing to remove: every reviewed PR is still open" : "nothing to remove");
-}
-function numberTargets(root, names) {
-  if (names.every((name) => /^\d+$/.test(name))) return names.map(Number);
-  const { db, repo } = openRepoDb(root);
-  try {
-    return names.map((name) => /^\d+$/.test(name) ? Number(name) : targetNumber(db, repo, name, true));
-  } finally {
-    db.close();
-  }
-}
-var REVERT_WORKTREE_PREFIX, APP_WORKTREE_PREFIX, git, deleteRef, hasRetention, HOUSEKEEPING_INTERVAL_MS, housekeepingStamp;
-var init_cleanup = __esm({
-  "scripts/review/cleanup.ts"() {
-    "use strict";
-    init_args();
-    init_repo();
-    init_runs();
-    init_settings();
-    init_state();
-    init_target();
-    init_spawn();
-    REVERT_WORKTREE_PREFIX = "reviewkit-revert-";
-    APP_WORKTREE_PREFIX = "reviewkit-app-";
-    git = (args, root) => execFileSync9("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
-    deleteRef = (root, name) => git(["update-ref", "-d", `refs/review/${name}`], root);
-    hasRetention = ({ days, perPr }) => days !== void 0 || perPr !== void 0;
-    HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
-    housekeepingStamp = (root) => join11(root, ".review", ".housekeeping");
-  }
-});
-
-// scripts/review/signals.ts
-function parseDiff(diff) {
-  const files = [];
-  let cur;
-  let baseLine = 0;
-  let context = "";
-  for (const line of diff.split("\n")) {
-    const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-    if (header) {
-      cur = { path: header[2], added: [], removed: [], hunkContexts: [], removedAt: [], addedAt: [], deleted: false };
-      files.push(cur);
-      continue;
-    }
-    if (!cur) continue;
-    if (line.startsWith("deleted file mode")) cur.deleted = true;
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$/.exec(line);
-    if (hunk) {
-      baseLine = Number(hunk[1]);
-      context = hunk[2] ?? "";
-      if (context) cur.hunkContexts.push(context);
-      continue;
-    }
-    if (line.startsWith("+")) {
-      cur.added.push(line.slice(1));
-      cur.addedAt.push({ text: line.slice(1), context });
-    } else if (line.startsWith("-")) {
-      cur.removed.push(line.slice(1));
-      cur.removedAt.push({ line: baseLine, text: line.slice(1), context });
-      baseLine++;
-    } else if (line.startsWith(" ")) baseLine++;
-  }
-  return files;
-}
-function removedBlocks(files) {
-  const code = files.filter((f) => isCode(f.path));
-  const addedWhere = /* @__PURE__ */ new Map();
-  for (const f of code) {
-    for (const a of f.addedAt) {
-      const key = normalize(a.text);
-      if (!addedWhere.has(key)) addedWhere.set(key, /* @__PURE__ */ new Set());
-      addedWhere.get(key).add(`${f.path} \u203A ${declName(a.context)}`);
-    }
-  }
-  const blocks = [];
-  for (const f of code) {
-    if (f.deleted) {
-      const kept = f.removedAt.filter((r) => !isNoise(r.text));
-      if (kept.length) {
-        blocks.push({ path: f.path, from: 1, to: f.removedAt.length, context: "(file deleted)", lines: kept.map((r) => r.text), reappearsIn: [] });
-      }
-      continue;
-    }
-    let run2;
-    for (const r of f.removedAt) {
-      if (isNoise(r.text)) continue;
-      const here = `${f.path} \u203A ${declName(r.context)}`;
-      const where = addedWhere.get(normalize(r.text)) ?? /* @__PURE__ */ new Set();
-      if (where.has(here)) continue;
-      if (run2 && r.context === run2.context && r.line - run2.to <= 3) {
-        run2.to = r.line;
-        run2.lines.push(r.text);
-      } else {
-        run2 = { path: f.path, from: r.line, to: r.line, context: r.context, lines: [r.text], reappearsIn: [] };
-        blocks.push(run2);
-      }
-      for (const w of where) if (!run2.reappearsIn.includes(w)) run2.reappearsIn.push(w);
-    }
-  }
-  return blocks;
-}
-function envNames(lines) {
-  const names = /* @__PURE__ */ new Set();
-  for (const l of lines) for (const m of l.matchAll(ENV_RE)) names.add(m.slice(1).find(Boolean));
-  return names;
-}
-function applyRule(rule, files) {
-  const inScope = files.filter((f) => new RegExp(rule.files).test(f.path));
-  const added = rule.added ? new RegExp(rule.added) : void 0;
-  const hits = added ? inScope.flatMap((f) => f.added.filter((l) => added.test(l)).map((l) => `${f.path}: ${l.trim().slice(0, 160)}`)) : inScope.map((f) => f.path);
-  const unlessFiles = rule.unlessFiles ? new RegExp(rule.unlessFiles) : void 0;
-  const unlessLines = rule.unlessLines ? new RegExp(rule.unlessLines) : void 0;
-  const covered = unlessFiles && files.some((f) => unlessFiles.test(f.path)) || unlessLines && files.some((f) => [...f.added, ...f.removed].some((l) => unlessLines.test(l)));
-  return { title: rule.title, hits, warning: hits.length && rule.note && !covered ? rule.note : void 0 };
-}
-function extractSignals(files, rules = []) {
-  const code = files.filter((f) => isCode(f.path));
-  const added = code.flatMap((f) => f.added);
-  const removed = code.flatMap((f) => f.removed);
-  const envAdded = envNames(added);
-  const envRemoved = envNames(removed);
-  const changedSymbols = [];
-  for (const f of code) {
-    const names = /* @__PURE__ */ new Set();
-    for (const l of [...f.added, ...f.removed]) {
-      const name = firstGroup(DECL_RE.exec(l));
-      if (name) names.add(name);
-    }
-    for (const c of f.hunkContexts) {
-      const name = firstGroup(CONTEXT_DECL_RE.exec(c));
-      if (name) names.add(name);
-    }
-    for (const name of names) changedSymbols.push({ path: f.path, name });
-  }
-  return {
-    envVarsAdded: [...envAdded].filter((n) => !envRemoved.has(n)).sort(),
-    envVarsRemoved: [...envRemoved].filter((n) => !envAdded.has(n)).sort(),
-    rules: rules.map((r) => applyRule(r, files)),
-    changedSymbols
-  };
-}
-function removedSurfaces(files) {
-  const surface = /^\s*(?:export\s|(?:[\w.]+\.)?(?:get|post|put|patch|delete|route|all)\s*\(\s*['"`])/;
-  return files.filter((file) => isCode(file.path)).flatMap((file) => {
-    const additions = new Set(file.added.map(normalize));
-    return file.removedAt.filter((line) => surface.test(line.text) && !additions.has(normalize(line.text))).map((line) => `\`${file.path}:${line.line}\` \`${line.text.trim().slice(0, 160)}\``);
-  });
-}
-var isNoise, normalize, declName, ENV_RE, DECL_RE, CONTEXT_DECL_RE, firstGroup, isCode;
-var init_signals = __esm({
-  "scripts/review/signals.ts"() {
-    "use strict";
-    isNoise = (l) => {
-      const t = l.trim();
-      return !/[A-Za-z0-9]/.test(t) || /^(\/\/|\/\*|\*|#|import\s|from\s+\S+\s+import\s|use\s|package\s|require(_relative)?[\s(]|export\s+(\*|\{)|\}\s*from\s)/.test(t) || /^(return|else|break|continue|try|finally|default:)\s*[;{]?$/.test(t);
-    };
-    normalize = (l) => l.replace(/\s+/g, " ").trim().replace(/[;,]$/, "");
-    declName = (context) => firstGroup(CONTEXT_DECL_RE.exec(context)) ?? context.trim().slice(0, 40);
-    ENV_RE = /process\.env\.([A-Z][A-Z0-9_]+)|process\.env\[['"]([A-Z][A-Z0-9_]+)['"]\]|import\.meta\.env\.([A-Z][A-Z0-9_]+)|os\.environ(?:\.get)?[\[(]\s*['"]([A-Z][A-Z0-9_]+)['"]|os\.getenv\(\s*['"]([A-Z][A-Z0-9_]+)['"]|os\.(?:Getenv|LookupEnv)\(\s*"([A-Z][A-Z0-9_]+)"|ENV(?:\.fetch\(|\[)\s*['"]([A-Z][A-Z0-9_]+)['"]|env::var\(\s*"([A-Z][A-Z0-9_]+)"|getenv\(\s*['"]([A-Z][A-Z0-9_]+)['"]/g;
-    DECL_RE = new RegExp(
-      [
-        /^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/.source,
-        /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/.source,
-        /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)/.source,
-        /^type\s+([A-Z]\w*)\s/.source,
-        /^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z_]\w*)/.source
-      ].join("|")
-    );
-    CONTEXT_DECL_RE = /(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class|def|func(?:\s+\([^)]*\))?|fn)\s+([A-Za-z_$][\w$]*)/;
-    firstGroup = (m) => m?.slice(1).find(Boolean);
-    isCode = (p) => /\.([cm]?[jt]sx?|py|go|rb|ex|exs|rs|java|kt|swift|php|cs|scala|vue|svelte)$/.test(p);
-  }
-});
-
 // scripts/review/rates.ts
-import { readFileSync as readFileSync14 } from "node:fs";
+import { readFileSync as readFileSync9 } from "node:fs";
 function ratesFrom(path) {
-  const data = JSON.parse(readFileSync14(path, "utf8"));
+  const data = JSON.parse(readFileSync9(path, "utf8"));
   const date = data?.asOf && Date.parse(data.asOf);
   if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
     throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
@@ -12526,9 +11032,9 @@ var init_rates = __esm({
 });
 
 // scripts/review/usage.ts
-import { existsSync as existsSync12, readdirSync as readdirSync3, readFileSync as readFileSync15, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync7, readdirSync, readFileSync as readFileSync10, statSync as statSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join12 } from "node:path";
+import { join as join7 } from "node:path";
 function parseJsonl(text3) {
   const out = [];
   for (const line of text3.split("\n")) {
@@ -12958,8 +11464,8 @@ function summarize(streams, pr, startedBy, run2) {
   };
   const timelines = /* @__PURE__ */ new Map();
   for (const slice of review.slices) {
-    const { stream: s, events, main: main22 } = slice;
-    const first = slice.stage ?? (main22 ? "setup" : null);
+    const { stream: s, events, main: main23 } = slice;
+    const first = slice.stage ?? (main23 ? "setup" : null);
     const timeline = first && events.length ? [[events[0].ts, first]] : [];
     timelines.set(slice, timeline);
     let stage = first;
@@ -13156,15 +11662,15 @@ function estimateAgainstActual(estimate, s) {
 function walk(dir, keep, since, out = []) {
   let names;
   try {
-    names = readdirSync3(dir);
+    names = readdirSync(dir);
   } catch {
     return out;
   }
   for (const name of names) {
-    const p = join12(dir, name);
+    const p = join7(dir, name);
     let st;
     try {
-      st = statSync4(p);
+      st = statSync3(p);
     } catch {
       continue;
     }
@@ -13183,18 +11689,18 @@ function claudeLogCwd(text3) {
   }
 }
 function findLogs(repoRoot2, since, env = process.env) {
-  const claudeRoot = join12(env.CLAUDE_CONFIG_DIR || join12(homedir3(), ".claude"), "projects");
+  const claudeRoot = join7(env.CLAUDE_CONFIG_DIR || join7(homedir3(), ".claude"), "projects");
   const prefix = claudeProjectDir(repoRoot2);
   const candidates = [];
-  if (existsSync12(claudeRoot)) {
-    for (const name of readdirSync3(claudeRoot)) {
-      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join12(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
+  if (existsSync7(claudeRoot)) {
+    for (const name of readdirSync(claudeRoot)) {
+      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join7(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
     }
   }
-  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync15(p, "utf8")), repoRoot2));
-  const codexRoot = join12(env.CODEX_HOME || join12(homedir3(), ".codex"), "sessions");
+  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync10(p, "utf8")), repoRoot2));
+  const codexRoot = join7(env.CODEX_HOME || join7(homedir3(), ".codex"), "sessions");
   const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
-    const first = readFileSync15(p, "utf8").split("\n", 1)[0];
+    const first = readFileSync10(p, "utf8").split("\n", 1)[0];
     try {
       return inRepo(JSON.parse(first)?.payload?.cwd, repoRoot2);
     } catch {
@@ -13269,14 +11775,14 @@ function readStreams(root, run2) {
   const day = 24 * 60 * 60 * 1e3;
   const logs = findLogs(root, run2 ? Date.parse(run2.createdAt) - day : Date.now() - 30 * day);
   return [
-    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync15(p, "utf8"), p)),
-    ...logs.codex.map((p) => parseCodexLog(readFileSync15(p, "utf8"), p))
+    ...logs.claude.flatMap((p) => parseClaudeLog(readFileSync10(p, "utf8"), p)),
+    ...logs.codex.map((p) => parseCodexLog(readFileSync10(p, "utf8"), p))
   ];
 }
 function readUsage(root, pr, run2) {
   return summarize(readStreams(root, run2), pr, run2?.createdAt, run2);
 }
-function main8({ positionals, values: values2 }) {
+function main4({ positionals, values: values2 }) {
   const target = positionals[0];
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) {
     usageError("usage: reviewkit status <run|pr|target> --verbose [--line | --json] [--record]");
@@ -13291,7 +11797,7 @@ function main8({ positionals, values: values2 }) {
     console.error(`reviewkit status: no run ${target} in this repository`);
     process.exit(1);
   }
-  const workspace = run2 ? readJson(join12(run2.root, run2.workspace, "meta.json")) : void 0;
+  const workspace = run2 ? readJson(join7(run2.root, run2.workspace, "meta.json")) : void 0;
   const live2 = run2 ? collectUsage(db, run2) : void 0;
   const stored = run2 ? usageCollectionOf(db, run2.key) : void 0;
   const collection = run2 && live2 && values2.record ? recordCollection(db, run2, live2, { diffBytes: workspace?.diffBytes }) : live2 && preferStored(stored, live2) ? stored : live2;
@@ -13379,107 +11885,6 @@ var init_usage = __esm({
   }
 });
 
-// scripts/review/estimate.ts
-function stagesToEstimate(skip, secondExplain = false, lenses = false) {
-  const skipped = new Set(Array.isArray(skip) ? skip : Object.keys(skip));
-  return STAGES2.filter((stage) => !skipped.has(stage) && (stage !== "second-explain" || secondExplain) && (stage !== "lenses" || lenses));
-}
-function estimateReview(input) {
-  const { level, incremental, diffBytes, explainInline, history, stageHistory: stageHistory2, rates } = input;
-  const skipped = (Array.isArray(input.skip) ? input.skip : Object.keys(input.skip)).filter((stage) => runStage(stage));
-  const comparable = stageHistory2.filter((sample) => sample.level === level && sample.incremental === incremental);
-  const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage) => {
-    const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
-      const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
-      const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens3 }) => ({ agent, model, tokens: scaled(tokens3, by) }));
-      return { rows, input: inputOf(sum(rows)) };
-    }).sort((a, b) => a.input - b.input);
-    const median3 = candidates[Math.floor(candidates.length / 2)];
-    return { stage, samples: candidates.length, tokens: median3 ? sum(median3.rows) : null, rows: median3?.rows ?? [] };
-  });
-  const missingStages = stages.filter(({ tokens: tokens3 }) => tokens3 === null).map(({ stage }) => stage);
-  const whole = estimateInput(level, diffBytes, history);
-  const known = stages.filter(({ tokens: tokens3 }) => tokens3);
-  const knownInput = Math.ceil(inputOf(sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 })))) / 1e3) * 1e3;
-  const basis = !known.length ? "total" : missingStages.length ? "fallback" : "stages";
-  const inputTokens = basis === "stages" ? knownInput : Math.max(whole.inputTokens, basis === "fallback" ? knownInput : 0);
-  const tokens2 = basis === "stages" ? sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 }))) : null;
-  const estimate = {
-    schema: 1,
-    madeAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
-    level,
-    incremental,
-    diffBytes,
-    explainInline,
-    skipped,
-    basis,
-    inputTokens,
-    samples: basis === "stages" ? Math.min(...stages.map(({ samples }) => samples)) : whole.samples,
-    tokens: tokens2,
-    stages,
-    missingStages,
-    wholeReview: { inputTokens: whole.inputTokens, samples: whole.samples },
-    ...confirmation(inputTokens, level, diffBytes, history)
-  };
-  if (rates) {
-    const rows = stages.flatMap(({ rows: rows2 }) => rows2);
-    const cost = basis === "stages" ? estimateCost({ rows }, rates) : { amount: null, missingModels: [] };
-    estimate.cost = {
-      currency: rates.currency,
-      source: rates.source,
-      asOf: rates.asOf,
-      amount: cost.amount,
-      unavailable: basis !== "stages" ? `no per-stage history for ${missingStages.join(", ")}` : cost.missingModels.length ? `no rates for ${cost.missingModels.join(", ")}` : cost.amount === null ? "no recorded tokens" : null,
-      missingModels: cost.missingModels,
-      models: [...new Set(rows.map(({ model }) => model))].sort()
-    };
-  }
-  return estimate;
-}
-function describeEstimate(estimate) {
-  const { basis, inputTokens, usual, wholeReview, tokens: tokens2, stages, missingStages, cost } = estimate;
-  const scope = estimate.incremental ? "incremental" : "full";
-  const where = `${levelName(estimate.level)} ${scope} review(s)`;
-  const head = `Estimated input: ~${inputTokens.toLocaleString("en-US")} tokens${usual ? `, ${usual}` : ""}`;
-  const whole = wholeReview.samples ? `whole-review model, ${wholeReview.samples === 1 ? "provisional, " : ""}from ${wholeReview.samples} past full review(s) at this level` : "rough guess: no past review at this level to compare";
-  const lines = [`${head} (${basis === "stages" ? `sum of ${stages.length} stages from per-stage history of past ${where}` : basis === "fallback" ? `whole-review fallback: some stages have no per-stage history from past ${where}` : `${whole}; no per-stage history from ${where} here yet`})`];
-  if (tokens2) {
-    lines.push(`  Uncached input ~${formatK(tokens2.input)}, cache writes ~${formatK(tokens2.cacheWrite)}, cache reads ~${formatK(tokens2.cacheRead)}, output ~${formatK(tokens2.output)}`);
-  }
-  if (basis !== "total") {
-    lines.push(`  By stage: ${stages.map(({ stage, samples, tokens: tokens3 }) => tokens3 ? `${stage} ~${formatK(inputOf(tokens3))} (${samplesText(samples)})` : `${stage} no history`).join(", ")}`);
-  }
-  if (basis === "fallback") {
-    const known = stages.reduce((total, { tokens: tokens3 }) => total + (tokens3 ? inputOf(tokens3) : 0), 0);
-    lines.push(`  No comparable history for ${missingStages.join(", ")}: the total is the larger of the whole-review model (~${wholeReview.inputTokens.toLocaleString("en-US")}; ${whole}) and the stages with history (~${formatK(known)}). Token categories are unavailable.`);
-  }
-  if (cost) {
-    lines.push(cost.amount === null ? `  API-equivalent estimate unavailable: ${cost.unavailable}.` : `  API-equivalent estimate: ~${formatAmount(cost.amount)} ${cost.currency} at rates from ${cost.source} (${cost.asOf}), assuming the models past runs used (${cost.models.join(", ")}). Not a subscription charge.`);
-  }
-  return lines;
-}
-var zero3, sum, scaled, runStage, routed, formatK, samplesText;
-var init_estimate = __esm({
-  "scripts/review/estimate.ts"() {
-    "use strict";
-    init_depth();
-    init_rates();
-    init_runs();
-    init_usage();
-    zero3 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
-    sum = (rows) => {
-      const total = zero3();
-      for (const { tokens: tokens2 } of rows) for (const kind of tokenKinds) total[kind] += tokens2[kind];
-      return total;
-    };
-    scaled = (tokens2, by) => Object.fromEntries(tokenKinds.map((kind) => [kind, Math.round(tokens2[kind] * by)]));
-    runStage = (stage) => STAGES.includes(stage);
-    routed = (stage) => stage === "explain" || stage === "nearby";
-    formatK = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
-    samplesText = (n) => `${n} sample${n === 1 ? ", provisional" : "s"}`;
-  }
-});
-
 // scripts/review/budget.ts
 var budget_exports = {};
 __export(budget_exports, {
@@ -13492,7 +11897,7 @@ __export(budget_exports, {
   continueBudget: () => continueBudget,
   describeBudget: () => describeBudget,
   finishBudget: () => finishBudget,
-  main: () => main9,
+  main: () => main5,
   measureFromLogs: () => measureFromLogs,
   skipReason: () => skipReason,
   tokensOf: () => tokensOf
@@ -13597,7 +12002,7 @@ function describeBudget(status2, id) {
   lines.push(...status2.gaps.map((gap) => `  ${gap}`));
   return lines.join("\n");
 }
-function main9({ positionals, values: values2 }) {
+function main5({ positionals, values: values2 }) {
   const raise = typeof values2.continue === "string" ? values2.continue : void 0;
   if (positionals.length !== 1 || raise !== void 0 && values2.finish) {
     usageError("usage: reviewkit budget <run> [--json] | budget <run> --continue <tokens> | budget <run> --finish");
@@ -13652,6 +12057,242 @@ var init_budget = __esm({
   }
 });
 
+// scripts/review/ultra-lenses.ts
+function enabledLenses(level, settings) {
+  return level === "ultra" ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
+}
+function lensOutputProblem(text3, enabled) {
+  const lines = text3.split(/\r?\n/);
+  const headings = lines.flatMap((line, index) => {
+    const match = /^## (.+?)\s*$/.exec(line);
+    return match ? [{ name: match[1], index }] : [];
+  });
+  if (headings.length !== enabled.length || headings.some(({ name }, i) => name !== enabled[i])) {
+    return `lenses.md needs one level-two section for each enabled lens, in order: ${enabled.join(", ")}`;
+  }
+  for (const [i, { name, index }] of headings.entries()) {
+    if (!lines.slice(index + 1, headings[i + 1]?.index).some((line) => line.trim() && !/^\s*#/.test(line))) {
+      return `lenses.md needs a result or scope note under "## ${name}"`;
+    }
+  }
+}
+var ULTRA_LENSES;
+var init_ultra_lenses = __esm({
+  "scripts/review/ultra-lenses.ts"() {
+    "use strict";
+    ULTRA_LENSES = [
+      { key: "securityLens", name: "Security" },
+      { key: "dataLens", name: "Data" },
+      { key: "migrationsLens", name: "Migrations" }
+    ];
+  }
+});
+
+// scripts/review/review-content.ts
+function parseSummary(markdown, subject) {
+  markdown = markdown.replace(/^## Focus\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm, "");
+  const intro = markdown.split(/^## /m)[0];
+  const summary = [...intro.matchAll(/^- (.+)$/gm)].map((match) => match[1]);
+  const body = /^## How it's built\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(markdown)?.[1] ?? "";
+  const rows = body.split("\n").filter((row) => /^\|/.test(row));
+  const changes = rows.slice(2).map((row) => {
+    const [change, where = "", explainedBy = ""] = cells(row);
+    const locations2 = [];
+    const remaining = where.replace(/\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)|(`+)[ ]?([^\n]+?)[ ]?\3/g, (_all, label, href, _fence, local) => {
+      const decoded = unescape((label ?? local).trim());
+      const point = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(decoded);
+      if (!point) throw new Error("How it's built: every Where location needs its full path:line");
+      const [, path, start, end = start] = point;
+      let revision = "head";
+      if (href) {
+        const url = new URL(href);
+        const prefix = `/${subject.repository}/blob/`;
+        const parts = url.pathname.slice(prefix.length).split("/");
+        const sha = parts.shift();
+        if (url.origin !== (subject.origin ?? "https://github.com") || !url.pathname.startsWith(prefix) || sha !== subject.head && sha !== subject.base || decodeURIComponent(parts.join("/")) !== path || url.hash !== `#L${start}${point[3] ? `-L${end}` : ""}` || url.search) {
+          throw new Error("How it's built: every Where location must be a GitHub commit permalink matching the pinned repository, revision, path and lines");
+        }
+        revision = sha === subject.head ? "head" : "base";
+      }
+      locations2.push({ path, startLine: Number(start), endLine: Number(end), revision });
+      return "";
+    }).replace(/<br\s*\/?\s*>|[\s,;]/gi, "");
+    if (remaining || !locations2.length) throw new Error("How it's built: every Where location must be a pinned permalink or a full path:line in backticks");
+    return { change, locations: locations2, explainedBy };
+  });
+  const introNotes = intro.replace(/^- .+$/gm, "").trim();
+  const other = markdown.slice(intro.length).replace(/^## How it's built\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/m, "").trim();
+  const tableNotes = body.split("\n").filter((row) => !/^\|/.test(row)).join("\n").trim();
+  const summaryNotes = [introNotes, tableNotes, other].filter(Boolean).join("\n\n");
+  return { summary, changes, changesLabel: cells(rows[0] ?? "")[2] ?? "Explained by", ...summaryNotes ? { summaryNotes } : {} };
+}
+function sourceLocation(subject, point, local) {
+  const { path, startLine, endLine, revision } = point;
+  const label = `${path}:${startLine}${startLine === endLine ? "" : `-${endLine}`}`;
+  if (local) {
+    const fence = "`".repeat(Math.max(0, ...Array.from(label.matchAll(/`+/g), ([s]) => s.length)) + 1);
+    return label.includes("`") ? `${fence} ${label} ${fence}` : `${fence}${label}${fence}`;
+  }
+  const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
+  return `[${plain2(label)}](${subject.origin ?? "https://github.com"}/${subject.repository}/blob/${subject[revision]}/${encoded}#L${startLine}${startLine === endLine ? "" : `-L${endLine}`})`;
+}
+function summaryMarkdown(content, subject, local) {
+  return content.summary.map((bullet) => `- ${bullet}`).join("\n") + `
+
+## How it's built
+
+| Change | Where | ${content.changesLabel ?? "Explained by"} |
+| --- | --- | --- |
+` + content.changes.map((change) => `| ${change.change} | ${change.locations.map((point) => sourceLocation(subject, point, local)).join(", ")} | ${change.explainedBy} |`).join("\n") + (content.summaryNotes ? `
+
+${content.summaryNotes}` : "");
+}
+function completeReview(record3) {
+  const { review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide } = record3;
+  const content = prose.trivial ? { summary: [], changes: [], changesLabel: "Explained by" } : parseSummary(prose.summary ?? "", review.subject);
+  return {
+    ...review,
+    specVersion: "0.7",
+    title,
+    summary: content.summary,
+    changes: content.changes,
+    readingGuide: (readingGuide ?? []).map((entry) => ({ ...entry, ...prose.focusReasons?.[entry.path] ? { why: prose.focusReasons[entry.path] } : {} })),
+    manualChecks: (prose.manualChecks ?? []).map((check) => ({ ...check, result: check.result ?? { status: "pending", notes: "" } })),
+    findings: review.findings.map((finding) => {
+      const details = "path" in finding ? prose.details?.[finding.findingId] ?? {} : SCOPE_TEXT;
+      return {
+        ...finding,
+        title: details.title ?? finding.rule,
+        what: details.what,
+        reason: details.reason,
+        fix: details.fix,
+        ...details.draft ? { draft: details.draft } : {},
+        ...details.overrides ? { overrides: details.overrides } : {}
+      };
+    }),
+    presentation: {
+      stageNotes: stageNotes.filter(Boolean),
+      scopeUnknown,
+      exclusions,
+      localHead,
+      mechanical,
+      header: prose.header,
+      notes: prose.notes,
+      usage: prose.usage,
+      trivial: prose.trivial,
+      settled: prose.settled,
+      explainerDisagreements: prose.explainerDisagreements,
+      changesLabel: content.changesLabel,
+      summaryNotes: "summaryNotes" in content ? content.summaryNotes : void 0
+    }
+  };
+}
+var unescape, cells, plain2, SCOPE_TEXT;
+var init_review_content = __esm({
+  "scripts/review/review-content.ts"() {
+    "use strict";
+    unescape = (value2) => value2.replace(/\\([\\`*_\[\]])/g, "$1").replace(/&(amp|lt|gt);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">" })[entity]);
+    cells = (row) => row.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim());
+    plain2 = (value2) => value2.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    SCOPE_TEXT = {
+      title: "Changes outside the stated scope",
+      what: "The pull request changes files outside the expected path list.",
+      reason: "The extra changes extend the review beyond the stated intent.",
+      fix: "Move the extra changes into a separate pull request or update the expected paths and explain the expanded scope."
+    };
+  }
+});
+
+// scripts/review/fast-approval.ts
+function addedLines(diff) {
+  return filesOf(diff).flatMap(({ to, hunks }) => {
+    const lines = hunks.flatMap(({ newStart, newCount }) => newCount > 0 ? [[newStart, newStart + newCount - 1]] : []);
+    return to && lines.length ? [{ path: to, lines }] : [];
+  });
+}
+function fastApprovalInput(run2) {
+  if (run2.level !== "lite" || !isPrTarget(run2.target) || run2.config?.routing?.source !== "automatic" || run2.config.routing.automatic !== "lite") return void 0;
+  return run2.config.fastApproval;
+}
+function fastApprovalChecks(value2) {
+  if (!isRecord(value2) || value2.claims !== "checked" && value2.claims !== "unchecked" || value2.risk !== "clear" && value2.risk !== "found" || value2.removedBehaviour !== "clear" && value2.removedBehaviour !== "found" || !Array.isArray(value2.testCoverage)) return void 0;
+  const testCoverage = [];
+  for (const location2 of value2.testCoverage) {
+    if (!isRecord(location2)) return void 0;
+    const { path, startLine, endLine, testPath: testPath2, testLine } = location2;
+    if (typeof path !== "string" || !isLine(startLine) || !isLine(endLine) || endLine < startLine || typeof testPath2 !== "string" || !isLine(testLine)) return void 0;
+    testCoverage.push({ path, startLine, endLine, testPath: testPath2, testLine });
+  }
+  return { claims: value2.claims, risk: value2.risk, removedBehaviour: value2.removedBehaviour, testCoverage };
+}
+function contains(coverage, path, start, end) {
+  return coverage.some((file) => file.path === path && file.lines.some(([first, last]) => start >= first && end <= last));
+}
+function allChangesCovered(input, checks) {
+  if (!checks || !input.sourceLines.length || !input.testLines.length) return false;
+  const cited = [];
+  for (const { path, startLine, endLine, testPath: testPath2, testLine } of checks.testCoverage) {
+    if (!contains(input.sourceLines, path, startLine, endLine) || !contains(input.testLines, testPath2, testLine, testLine)) return false;
+    cited.push({ path, lines: [[startLine, endLine]] });
+  }
+  const covered = unionCoverage([cited]);
+  return input.sourceLines.every(({ path, lines }) => lines.every(([start, end]) => contains(covered, path, start, end)));
+}
+function fastApprovalOf(input, rawChecks, findings, unchecked) {
+  const checks = fastApprovalChecks(rawChecks);
+  const reasons = [];
+  if (findings.some(({ category }) => category === "Blocker")) reasons.push("blocker");
+  if (findings.some(({ category }) => category === "Should fix")) reasons.push("should-fix");
+  if (input.claimsIncomplete || checks?.claims !== "checked" || findings.some(({ rule }) => rule === "claims")) reasons.push("unchecked-claim");
+  if (input.removedBehaviour || checks?.removedBehaviour === "found" || findings.some(({ removedBehaviour }) => removedBehaviour?.length)) reasons.push("removed-behaviour");
+  if (input.riskySignal || checks?.risk === "found") reasons.push("risky-signal");
+  if (input.incomplete || unchecked || checks === void 0) reasons.push("incomplete-review");
+  if (!allChangesCovered(input, checks)) reasons.push("uncovered-change");
+  return { outcome: reasons.length ? "closer-look" : "ready", reasons };
+}
+function fastApprovalForRun(run2, prose, findings, unchecked) {
+  const input = fastApprovalInput(run2);
+  if (input === void 0) return void 0;
+  return fastApprovalOf({ ...input, riskySignal: input.riskySignal || Boolean(prose?.header) }, prose?.liteChecks, findings, unchecked);
+}
+function fastApprovalLine(verdict) {
+  if (verdict.outcome === "ready") {
+    return "**Looks ready for a quick approval** \u2014 Lite checked the PR\u2019s claims and linked the changed lines to changed tests, with no Blocker, Should fix, removed behaviour or risk signal.";
+  }
+  const reason = verdict.reasons[0];
+  const suggestion = verdict.reasons.some((reason2) => reason2 !== "blocker" && reason2 !== "should-fix") ? " Rerun with `--standard` for a deeper review." : "";
+  return `**Needs a closer look** \u2014 ${reasonText[reason]}.${suggestion}`;
+}
+var FAST_APPROVAL_REASONS, isRecord, isLine, reasonText, FAST_APPROVAL_HEADING;
+var init_fast_approval = __esm({
+  "scripts/review/fast-approval.ts"() {
+    "use strict";
+    init_lite_misses();
+    init_target();
+    FAST_APPROVAL_REASONS = [
+      "blocker",
+      "should-fix",
+      "unchecked-claim",
+      "removed-behaviour",
+      "risky-signal",
+      "incomplete-review",
+      "uncovered-change"
+    ];
+    isRecord = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
+    isLine = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 > 0;
+    reasonText = {
+      blocker: "the review found a Blocker",
+      "should-fix": "the review found a Should fix",
+      "unchecked-claim": "a PR claim is unchecked or unsupported",
+      "removed-behaviour": "the diff signals removed behaviour",
+      "risky-signal": "the review flagged a risk signal",
+      "incomplete-review": "part of the review is incomplete",
+      "uncovered-change": "the review could not link all changed lines to changed tests"
+    };
+    FAST_APPROVAL_HEADING = /^\*\*(?:Looks ready for a quick approval|Needs a closer look)\*\* — /;
+  }
+});
+
 // scripts/review/report.ts
 var report_exports = {};
 __export(report_exports, {
@@ -13666,17 +12307,18 @@ __export(report_exports, {
   inlineNote: () => inlineNote,
   isNoneNote: () => isNoneNote,
   localHeadNote: () => localHeadNote,
-  main: () => main10,
+  main: () => main6,
   mechanicalSection: () => mechanicalSection,
   needsDeep: () => needsDeep,
   renderRecord: () => renderRecord,
   renderReport: () => renderReport,
+  renderReview: () => renderReview,
   requireHumanConfirmation: () => requireHumanConfirmation
 });
-import { execFileSync as execFileSync10 } from "node:child_process";
-import { randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync13, readFileSync as readFileSync16, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join13 } from "node:path";
+import { execFileSync as execFileSync7 } from "node:child_process";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { existsSync as existsSync8, readFileSync as readFileSync11, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join8 } from "node:path";
 function isNoneNote(line) {
   const text3 = line.replace(/^[\s_*`]+|[\s_*`]+$/g, "");
   return /^\(\s*(?:none|nothing|n\/a)\b/i.test(text3) || /^(?:none|n\/a)(?:[\s.:;,!—–-]*$|\s*[:—–-]|\s*\()/i.test(text3) || /^nothing\b/i.test(text3) || /^no (?:further |other |additional |more )?(?:risks?|leads?|concerns?|items?|issues?)\b/i.test(text3);
@@ -13693,18 +12335,18 @@ function deepReasons(blockers, gaps, outputs = {}) {
   ];
 }
 function deepSuggestion(reasons) {
-  return reasons.length ? `Deep suggested: ${plain2(reasons.join("; "))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.` : null;
+  return reasons.length ? `Deep suggested: ${plain3(reasons.join("; "))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.` : null;
 }
 function inlineNote(stages) {
   const inline = stages.filter((row) => row.inlineReason);
-  return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain2(row.inlineReason)})`).join(", ")}` : "";
+  return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain3(row.inlineReason)})`).join(", ")}` : "";
 }
 function mutationNote(run2, ws) {
   if (run2.level !== "ultra") return "";
   const stage = mutationStage(run2);
   if (!stage.run) return `Mutation check: skipped (${stage.reason ?? "disabled"})`;
   try {
-    const result = JSON.parse(readFileSync16(join13(ws, "mutation-check.json"), "utf8"));
+    const result = JSON.parse(readFileSync11(join8(ws, "mutation-check.json"), "utf8"));
     if (result.base === run2.base && result.head === run2.head && !result.failed) {
       if (result.applicable === false) return "Mutation check: no eligible test or mutation ran";
       const { ran, skippedByCap, skippedByTime, verdicts } = result;
@@ -13719,7 +12361,7 @@ function mutationNote(run2, ws) {
   return "Mutation check: results unavailable";
 }
 function readProse(ws) {
-  const prose = JSON.parse(readFileSync16(join13(ws, "report-prose.json"), "utf8"));
+  const prose = JSON.parse(readFileSync11(join8(ws, "report-prose.json"), "utf8"));
   if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("report-prose.json must be an object");
   for (const field of ["summary", "header", "notes", "usage", "trivial"]) {
     const text3 = prose[field];
@@ -13756,7 +12398,7 @@ function checkCitations(root, head, findings) {
     const location2 = `${path}:${startLine}-${endLine}`;
     if (!files.has(path)) {
       try {
-        const blob = execFileSync10("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+        const blob = execFileSync7("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
         files.set(path, blob.replace(/\n$/, "").split("\n"));
       } catch {
         throw new Error(`${location2}: cannot read the file at ${head}`);
@@ -13776,7 +12418,7 @@ function location(review, { path, startLine, endLine }, local) {
   if (local) return codeSpan(`${path}:${startLine}${range}`);
   const urlRange = range ? `-L${endLine}` : "";
   const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
-  return `[${plain2(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`;
+  return `[${plain3(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`;
 }
 function codeSpan(text3) {
   const fence = "`".repeat(Math.max(0, ...Array.from(text3.matchAll(/`+/g), ([run2]) => run2.length)) + 1);
@@ -13804,14 +12446,14 @@ function validateRenderInputs({ review, prose }) {
 function settledSources(ws, target, subject) {
   return {
     ...isPrTarget(target) && subject.number !== void 0 ? { prUrl: `${subject.origin}/${subject.repository}/pull/${subject.number}` } : {},
-    ...readIfThere(join13(ws, COMMENTS_FILE)) !== void 0 ? { comments: readIfThere(join13(ws, COMMENTS_FILE)) } : {},
-    ...readIfThere(join13(ws, NON_FINDINGS_FILE)) !== void 0 ? { nonFindings: readIfThere(join13(ws, NON_FINDINGS_FILE)) } : {}
+    ...readIfThere(join8(ws, COMMENTS_FILE)) !== void 0 ? { comments: readIfThere(join8(ws, COMMENTS_FILE)) } : {},
+    ...readIfThere(join8(ws, NON_FINDINGS_FILE)) !== void 0 ? { nonFindings: readIfThere(join8(ws, NON_FINDINGS_FILE)) } : {}
   };
 }
 function exclusionNote(exclude) {
   if (!exclude?.files.length) return void 0;
   const count = exclude.files.length;
-  return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain2(exclude.patterns.join(", "))}).`;
+  return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain3(exclude.patterns.join(", "))}).`;
 }
 function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }) {
   if (prose.trivial) {
@@ -13822,7 +12464,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const asks = counts["Should fix"];
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
   const countLine = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
-  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain2(title)}
+  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain3(title)}
 **${countLine}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
   const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
@@ -13840,17 +12482,12 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
     const entries = [];
     for (const f of rankedFindings(review, category)) {
       const code = "path" in f;
-      const details = code ? prose.details?.[f.findingId] : {
-        title: "Changes outside the stated scope",
-        what: "The pull request changes files outside the expected path list.",
-        reason: "The extra changes extend the review beyond the stated intent.",
-        fix: "Move the extra changes into a separate pull request or update the expected paths and explain the expanded scope."
-      };
-      const label = plain2(details?.title ?? f.rule);
+      const details = prose.details?.[f.findingId] ?? (!code ? SCOPE_TEXT : void 0);
+      const label = plain3(details?.title ?? f.rule);
       const overrides = code && prose.details?.[f.findingId]?.overrides;
-      const evidence = code ? `${location(review, f, local)} \xB7 ${plain2(f.evidence.text)}${overrides ? ` \xB7 ${overridesNote(overrides)}` : ""}` : plain2(f.evidence.text).replaceAll(".", "\\.").replace(/\bP(?=\d{1,2}\b)/g, "&#80;");
+      const evidence = code ? `${location(review, f, local)} \xB7 ${plain3(f.evidence.text)}${overrides ? ` \xB7 ${overridesNote(overrides)}` : ""}` : plain3(f.evidence.text).replaceAll(".", "\\.").replace(/\bP(?=\d{1,2}\b)/g, "&#80;");
       if (code && f.verification?.outcome === "disputed") {
-        overflow.push(`- ${category} [${f.risk}]: **Disputed** \xB7 ${label} \xB7 ${evidence} \xB7 ${plain2(f.verification.reason ?? "")}`);
+        overflow.push(`- ${category} [${f.risk}]: **Disputed** \xB7 ${label} \xB7 ${evidence} \xB7 ${plain3(f.verification.reason ?? "")}`);
       } else if (entries.length >= CAPS[i]) {
         overflow.push(`- ${category} [${f.risk}]: ${label} \xB7 ${evidence}`);
       } else if (i < 2) {
@@ -13858,10 +12495,10 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
         const reason = i === 0 ? "Why this is a blocker" : "Why ask before approving";
         entries.push([
           `- **[${f.risk}] ${label}**`,
-          `  **What happens:** ${plain2(what)}`,
+          `  **What happens:** ${plain3(what)}`,
           `  **Evidence:** ${evidence}`,
-          `  **${reason}:** ${plain2(why)}`,
-          `  **Fix:** ${plain2(fix)}`
+          `  **${reason}:** ${plain3(why)}`,
+          `  **Fix:** ${plain3(fix)}`
         ].join("\n"));
       } else {
         entries.push(`- **[${f.risk}] ${label}**: ${evidence}${details?.draft ? ` \xB7 ${details.draft}` : ""}`);
@@ -13875,6 +12512,7 @@ ${entries.join("\n")}`);
   }
   overflow.push(...(prose.settled ?? []).map(settledNote));
   const disagreements = prose.explainerDisagreements ?? [];
+  const pending = pendingChecks(prose.manualChecks);
   const sections = [
     heading,
     fastApproval ?? prose.header,
@@ -13887,10 +12525,10 @@ ${readingGuide ? orderExplanation(prose.summary ?? "", readingGuide) : prose.sum
     ...otherFindings,
     mechanical,
     prose.notes,
-    prose.manualChecks?.length ? `## Check manually
-[Manual testing checklist](checklist.md): ${prose.manualChecks.length} checks with starting states, steps and expected results.` : void 0,
+    pending.length ? `## Check manually
+[Manual testing checklist](checklist.md): ${pending.length} checks with starting states, steps and expected results.` : void 0,
     disagreements.length ? `## Explainer disagreements
-${disagreements.map((lead) => `- ${plain2(lead)}`).join("\n")}` : void 0,
+${disagreements.map((lead) => `- ${plain3(lead)}`).join("\n")}` : void 0,
     overflow.length ? `## Also noted
 ${overflow.join("\n")}` : void 0,
     prose.usage
@@ -13909,31 +12547,59 @@ ${lines.join("\n")}`;
 }
 function readMeta(ws) {
   try {
-    return JSON.parse(readFileSync16(join13(ws, "meta.json"), "utf8"));
+    return JSON.parse(readFileSync11(join8(ws, "meta.json"), "utf8"));
   } catch {
     return void 0;
   }
 }
 function overridesNote({ thread, nonFinding }) {
-  return thread ? `Raised again over an earlier [review thread](${thread})` : `Overrides non-finding: ${plain2(nonFinding ?? "")}`;
+  return thread ? `Raised again over an earlier [review thread](${thread})` : `Overrides non-finding: ${plain3(nonFinding ?? "")}`;
 }
 function settledNote({ what, thread, nonFinding }) {
-  return thread ? `- Already raised in review: ${plain2(what)} \xB7 [review thread](${thread})` : `- Not a problem here, per non-findings entry \u201C${plain2(nonFinding ?? "")}\u201D: ${plain2(what)}`;
+  return thread ? `- Already raised in review: ${plain3(what)} \xB7 [review thread](${thread})` : `- Not a problem here, per non-findings entry \u201C${plain3(nonFinding ?? "")}\u201D: ${plain3(what)}`;
 }
 function renderRecord(record3) {
+  if (record3.review?.specVersion === "0.7") return renderReview(record3.review);
   return "prose" in record3 ? render(record3) : record3.markdown;
+}
+function renderReview(review) {
+  if (review.specVersion !== "0.7" || !review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
+    throw new Error("standalone rendering needs a complete v0.7 review; older exports need their saved report");
+  }
+  const { presentation, readingGuide } = review;
+  const details = Object.fromEntries(review.findings.map((finding) => [finding.findingId, {
+    title: finding.title,
+    what: finding.what,
+    reason: finding.reason,
+    fix: finding.fix,
+    draft: finding.draft,
+    overrides: finding.overrides
+  }]));
+  return render({
+    review,
+    title: review.title,
+    ...presentation,
+    readingGuide,
+    prose: {
+      ...presentation,
+      details,
+      manualChecks: review.manualChecks,
+      summary: summaryMarkdown({ summary: review.summary, changes: review.changes, changesLabel: presentation.changesLabel, summaryNotes: presentation.summaryNotes }, review.subject, presentation.localHead !== void 0 || review.subject.kind === "uncommitted"),
+      focusReasons: Object.fromEntries(readingGuide.filter((entry) => entry.why).map((entry) => [entry.path, entry.why]))
+    }
+  });
 }
 function publish(ws, report, review, checklist) {
   const files = [...checklist === void 0 ? [] : [["checklist.md", checklist]], ["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
-  const suffix = `.${randomUUID3()}.tmp`;
+  const suffix = `.${randomUUID2()}.tmp`;
   try {
-    for (const [file, contents] of files) writeFileSync4(join13(ws, file + suffix), contents, { flag: "wx" });
-    for (const [file] of files) renameSync2(join13(ws, file + suffix), join13(ws, file));
+    for (const [file, contents] of files) writeFileSync3(join8(ws, file + suffix), contents, { flag: "wx" });
+    for (const [file] of files) renameSync2(join8(ws, file + suffix), join8(ws, file));
   } finally {
-    for (const [file] of files) rmSync4(join13(ws, file + suffix), { force: true });
+    for (const [file] of files) rmSync2(join8(ws, file + suffix), { force: true });
   }
 }
-function main10({ positionals, values: values2 }) {
+function main6({ positionals, values: values2 }) {
   const host = values2.host;
   const validHost = host === "claude" || host === "codex";
   if (positionals.length !== 1 || [values2.final, values2.show, values2["verification-input"]].filter(Boolean).length > 1 || (values2["verification-input"] ? !validHost : host !== void 0)) {
@@ -13964,13 +12630,13 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const run2 = getRun(db, repo, id);
     if (!run2) throw new Error(`no run ${id} in this repository`);
     if (run2.state !== "active") throw new Error(`run ${id} is ${run2.state}`);
-    const ws = join13(run2.root, run2.workspace);
-    const intentFile = join13(ws, "intent.md");
-    const subject = existsSync13(intentFile) ? subjectFromIntent(readFileSync16(intentFile, "utf8")) : void 0;
-    const reportFile = join13(ws, "report.md");
-    if (values2.final && existsSync13(reportFile) && !hasStructuredReview(db, run2)) {
+    const ws = join8(run2.root, run2.workspace);
+    const intentFile = join8(ws, "intent.md");
+    const subject = existsSync8(intentFile) ? subjectFromIntent(readFileSync11(intentFile, "utf8")) : void 0;
+    const reportFile = join8(ws, "report.md");
+    if (values2.final && existsSync8(reportFile) && !hasStructuredReview(db, run2)) {
       if (fastApprovalInput(run2)) throw new Error("an opt-in Lite verdict requires a structured report");
-      const report2 = readFileSync16(reportFile, "utf8");
+      const report2 = readFileSync11(reportFile, "utf8");
       const issues2 = markdownProblems(ws, report2, { final: true, origin: subject?.origin, ...citationsOf(run2) });
       if (issues2.length) throw new Error(issues2.join("\n"));
       saveReviewRecord(db, run2.key, { markdown: report2 });
@@ -13990,8 +12656,8 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       requireHumanConfirmation(ws, prose);
     }
     const findings = findingsOf(db, run2.key);
-    const explainFile = join13(ws, "explain.md");
-    const explain = existsSync13(explainFile) ? readFileSync16(explainFile, "utf8") : void 0;
+    const explainFile = join8(ws, "explain.md");
+    const explain = existsSync8(explainFile) ? readFileSync11(explainFile, "utf8") : void 0;
     const removals = removedBehaviourVerdicts(explain ?? "");
     const gaps = removals.filter((r) => isGap(r.verdict));
     for (const finding of findings) {
@@ -14028,7 +12694,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       if (!verifyStage?.run || allFindings && selectedHost !== host) return JSON.stringify({ model: null, candidates: [] });
       const batch = selectVerificationBatch(allFindings ? strongModels : verificationModels(settings, host), candidates);
       const citations2 = checkCitations(run2.root, run2.head, batch.candidates);
-      const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join13(ws, file)).filter((file) => existsSync13(file));
+      const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join8(ws, file)).filter((file) => existsSync8(file));
       return JSON.stringify({
         model: batch.model,
         ...allFindings ? { scope: "all" } : {},
@@ -14112,8 +12778,6 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
         ...budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}
       }
     };
-    const problems = reviewProblems(review);
-    if (problems.length) throw new Error(problems.join("\n"));
     checkCitations(run2.root, run2.head, findings);
     const skipped = skippedStages;
     const stageNotes = [
@@ -14123,21 +12787,21 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       run2.level === "ultra" && run2.config?.stages.higherLimits && stages.some((row) => row.stage === "plan" && row.state === "done") ? "Ultra: higher investigation limits enabled" : "",
       run2.level === "ultra" && run2.config?.stages.fullCallChains && stages.some((row) => row.stage === "explain" && row.state === "done") ? "Ultra: full call-chain analysis" : "",
       run2.level === "ultra" && run2.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === "audit" && row.state === "done") ? "Ultra: medium-risk condition variants considered" : "",
-      secondExplain ? `Second explainer: ran on ${plain2(secondExplain.model ?? "unknown model")}` : "",
+      secondExplain ? `Second explainer: ran on ${plain3(secondExplain.model ?? "unknown model")}` : "",
       stages.some(({ stage, state }) => stage === "lenses" && state === "done") ? `Ultra lenses: ${enabledLenses(run2.level, run2.config?.stages).join(", ")}` : "",
       removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
-      run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain2(s.reason ?? "")})`).join(", ")}` : "",
+      run2.level === "lite" ? LITE_NOTE : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain3(s.reason ?? "")})`).join(", ")}` : "",
       run2.level === "standard" && !prose.trivial ? STANDARD_NOTE : "",
       run2.level === "standard" && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
-        plan: readIfThere(join13(ws, "plan.md")),
+        plan: readIfThere(join8(ws, "plan.md")),
         explain,
-        audit: readIfThere(join13(ws, "audit.md"))
+        audit: readIfThere(join8(ws, "audit.md"))
       })) ?? "" : "",
       inlineNote(stages),
       budgetNote(db, run2),
-      unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain2(item.what)).join("; ")})` : "",
-      unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain2(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
-      allFindings && verifierModel === null ? "Stronger verification: skipped (no finding had an independent stronger model)" : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain2(verifierModel)}, ${refuted} refuted` : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `${allFindings ? "Stronger" : "Independent"} verification: not run (${plain2(notRun)})` : "",
+      unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain3(item.what)).join("; ")})` : "",
+      unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain3(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
+      allFindings && verifierModel === null ? "Stronger verification: skipped (no finding had an independent stronger model)" : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain3(verifierModel)}, ${refuted} refuted` : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `${allFindings ? "Stronger" : "Independent"} verification: not run (${plain3(notRun)})` : "",
       hasExclusions ? `Excluded from verification: ${[
         `${excluded.unknownAttribution} with unknown producer attribution`,
         ...excluded.modelOverlap === void 0 ? [] : [`${excluded.modelOverlap} with model overlap`]
@@ -14148,7 +12812,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const mechanical = mechanicalSection(meta?.mechanical);
     const files = meta?.readingFiles ?? (saved && "prose" in saved && !meta ? saved.readingGuide : void 0) ?? (() => {
       try {
-        return readingFiles(run2.root, run2.base, run2.head, loadConfig(run2.root), readIfThere(join13(ws, "project.md")) ?? "", run2.config?.exclude?.files);
+        return readingFiles(run2.root, run2.base, run2.head, loadConfig(run2.root), readIfThere(join8(ws, "project.md")) ?? "", run2.config?.exclude?.files);
       } catch {
         return void 0;
       }
@@ -14159,7 +12823,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       concerns: [
         ...(run2.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
         ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
-        ...guideConcerns(readIfThere(join13(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
+        ...guideConcerns(readIfThere(join8(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
       ],
       unchecked: unchecked.map((item) => item.what)
     });
@@ -14167,21 +12831,21 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       throw new Error("focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)");
     }
     const record3 = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
+    const previousChecklist = readIfThere(join8(ws, "checklist.md"));
+    if (previousChecklist !== void 0 && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist);
     const checks = prose.manualChecks ?? [];
-    const previousChecklist = readIfThere(join13(ws, "checklist.md"));
     if (checks.length && previousChecklist !== void 0 && saved && "prose" in saved && JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)) {
       const problems2 = checklistProblems(previousChecklist, checks);
       if (problems2.length) throw new Error(problems2.join("\n"));
     }
     const fresh = () => checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks);
-    const checklist = !checks.length ? void 0 : previousChecklist === void 0 ? fresh() : checklistProblems(previousChecklist, checks).length === 0 ? previousChecklist : carryChecklist(previousChecklist, fresh());
+    const checklist = !checks.length ? void 0 : previousChecklist === void 0 ? fresh() : checklistProblems(previousChecklist, checks).length === 0 ? updateChecklistResults(previousChecklist, checks) : updateChecklistResults(carryChecklist(previousChecklist, fresh()), checks);
     if (checklist !== void 0) {
       const problems2 = checklistProblems(checklist, checks);
       if (problems2.length) throw new Error(problems2.join("\n"));
     }
     validateRenderInputs(record3);
-    const report = render(record3);
-    const issues = prose.trivial ? [] : markdownProblems(ws, report, {
+    const viewOptions = {
       final: values2.final === true,
       origin,
       ...citations,
@@ -14189,7 +12853,14 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       fastApproval: fastApproval ?? null,
       guide: readingGuide ? { entries: readingGuide, location: guideLocation(review.subject, Boolean(local.localHead) || review.subject.kind === "uncommitted"), why: prose.focusReasons } : void 0,
       manualChecks: checks
-    });
+    };
+    const authoredProblems = prose.trivial ? [] : markdownProblems(ws, render(record3), viewOptions);
+    if (authoredProblems.length) throw new Error(authoredProblems.join("\n"));
+    Object.assign(review, completeReview(record3));
+    const problems = reviewProblems(review);
+    if (problems.length) throw new Error(problems.join("\n"));
+    const report = renderReview(review);
+    const issues = prose.trivial ? [] : markdownProblems(ws, report, viewOptions);
     if (issues.length) throw new Error(issues.join("\n"));
     publish(ws, report, review, checklist);
     recordArtifacts(db, run2, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
@@ -14197,7 +12868,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
   });
 }
-var PROSE_FIELDS, FINDING_PROSE_FIELDS, STANDARD_NOTE, readIfThere, NEEDS_DEEP_BY, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain2, generatedHeading, excerpt, LOCATIONS_SHOWN, locations, renameName;
+var PROSE_FIELDS, FINDING_PROSE_FIELDS, STANDARD_NOTE, readIfThere, NEEDS_DEEP_BY, SECTIONS, CAPS, HEADLESS_NOTE, LITE_NOTE, plain3, generatedHeading, excerpt, LOCATIONS_SHOWN, locations, renameName;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -14216,6 +12887,7 @@ var init_report = __esm({
     init_config();
     init_reading_guide();
     init_manual_checklist();
+    init_review_content();
     init_depth();
     init_fast_approval();
     init_state();
@@ -14224,7 +12896,7 @@ var init_report = __esm({
     PROSE_FIELDS = ["summary", "focusReasons", "manualChecks", "header", "notes", "details", "settled", "explainerDisagreements", "usage", "trivial"];
     FINDING_PROSE_FIELDS = ["title", "what", "reason", "fix", "draft", "evidenceKind", "sourceModels", "sourceStages", "removedBehaviour", "raisedAs", "overrides"];
     STANDARD_NOTE = "Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.";
-    readIfThere = (path) => existsSync13(path) ? readFileSync16(path, "utf8") : void 0;
+    readIfThere = (path) => existsSync8(path) ? readFileSync11(path, "utf8") : void 0;
     NEEDS_DEEP_BY = [
       { stage: "plan", who: "the planner" },
       { stage: "explain", who: "the explainer" },
@@ -14234,12 +12906,2271 @@ var init_report = __esm({
     CAPS = [Infinity, 5, 3, 3];
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     LITE_NOTE = "Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.";
-    plain2 = (text3) => text3.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
+    plain3 = (text3) => text3.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
     generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text3) => text3.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
     locations = (at2) => at2.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at2.length > LOCATIONS_SHOWN ? ` and ${at2.length - LOCATIONS_SHOWN} more` : "");
     renameName = ({ substitutions }) => substitutions.slice(0, 3).map(({ from, to, count }) => `${codeSpan(`${from} \u2192 ${to}`)}${substitutions.length > 1 ? ` (${count})` : ""}`).join(", ") + (substitutions.length > 3 ? ` and ${substitutions.length - 3} more` : "");
+  }
+});
+
+// scripts/review/check-report.ts
+var check_report_exports = {};
+__export(check_report_exports, {
+  GITHUB_ORIGIN: () => GITHUB_ORIGIN,
+  REMOVED_VERDICTS: () => REMOVED_VERDICTS,
+  citationsOf: () => citationsOf,
+  copiedTextProblem: () => copiedTextProblem,
+  fastApprovalMarkdownProblems: () => fastApprovalMarkdownProblems,
+  gapLinks: () => gapLinks,
+  isGap: () => isGap,
+  isPublished: () => isPublished,
+  isTrivialReport: () => isTrivialReport,
+  lengthWarning: () => lengthWarning,
+  main: () => main7,
+  markdownProblems: () => markdownProblems,
+  removedBehaviourVerdicts: () => removedBehaviourVerdicts,
+  reportProblems: () => reportProblems,
+  subjectFromIntent: () => subjectFromIntent,
+  titleOf: () => titleOf
+});
+import { execFileSync as execFileSync8 } from "node:child_process";
+import { existsSync as existsSync9, readFileSync as readFileSync12 } from "node:fs";
+import { join as join9 } from "node:path";
+function copiedTextProblem(text3) {
+  const id = PLAN_ID.exec(text3.replace(/`[^`]*`/g, ""));
+  if (id) return `names plan case ID "${id[0]}", which means nothing in the report once plan.md is gone: describe the case instead`;
+  const file = text3.match(DELETED_FILES);
+  if (file) return `names ${file[0]}, which the trim deletes: say what it holds instead`;
+  return void 0;
+}
+function subjectFromIntent(intent) {
+  const [rawHeading, urlLine] = intent.split(/\r?\n/, 2);
+  const heading = rawHeading.replace(/^(# [^:<]*: )<(untrusted_(?:pr_title|commit_subject|stated_intent)_[a-f0-9-]{36})>(.*)<\/\2>$/, "$1$3");
+  const url = URL.parse(urlLine?.split(/\s+/, 1)[0] ?? "");
+  if (!url || url.protocol !== "https:" || url.username || url.password) return;
+  const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:pull\/([1-9]\d*)|commit\/[a-f0-9]{40}|compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40})\/?$/.exec(url.pathname);
+  if (!match) return;
+  const pr = /^# PR #([1-9]\d*): /.exec(heading);
+  if (match[2] === void 0 !== (pr === null) || pr && pr[1] !== match[2]) return;
+  return { heading, origin: url.origin, repository: match[1], ...match[2] ? { number: Number(match[2]) } : {} };
+}
+function hasGithubLocations(cell, origin, localHead, refuseLinks = false) {
+  const links = [...cell.matchAll(GITHUB_LINK)];
+  const spans = localHead ? [...cell.matchAll(LOCAL_LOCATION)] : [];
+  let remainder = cell.replace(GITHUB_LINK, "");
+  if (localHead) remainder = remainder.replace(LOCAL_LOCATION, "");
+  remainder = remainder.replace(/<br\s*\/?\s*>/gi, "").replace(/[\s,;]/g, "");
+  if (!(links.length + spans.length) || remainder) return false;
+  return links.every(([, label, href]) => isGithubLocation(label, href, origin) && !(refuseLinks && atCommit(href, localHead))) && spans.every(([, , label]) => isLocalLocation(label));
+}
+function isLocalLocation(label) {
+  const location2 = /^(\S(?:.*\S)?):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
+  return location2 !== null && (!location2[3] || Number(location2[3]) >= Number(location2[2]));
+}
+function isGithubLocation(label, href, origin) {
+  const location2 = /^(.+):([1-9]\d*)(?:-([1-9]\d*))?$/.exec(label);
+  if (!location2 || !href.startsWith(origin + "/")) return false;
+  const target = /^\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/(.+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(href.slice(origin.length));
+  if (!target) return false;
+  const path = location2[1].replace(/\\([\\\x60\[\]*_])/g, "$1").replace(/&(amp|lt|gt);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">" })[entity]);
+  try {
+    return path === decodeURIComponent(target[1]) && location2[2] === target[2] && location2[3] === target[3] && (!location2[3] || Number(location2[3]) >= Number(location2[2]));
+  } catch {
+    return false;
+  }
+}
+function removedBehaviourVerdicts(explain) {
+  const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain);
+  if (!m) return [];
+  return m[1].split("\n").filter((l) => /^\|/.test(l)).slice(2).map((row) => {
+    const cells2 = row.split("|").slice(1, -1).map((c) => c.trim());
+    const cell = (cells2[cells2.length - 1] ?? "").replace(/\*+/g, "").replace(/^_+/, "");
+    const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()));
+    return { verdict: verdict ?? cell, known: Boolean(verdict) };
+  });
+}
+function fastApprovalMarkdownProblems(report, expected) {
+  const lines = report.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const shown = lines.filter((line) => FAST_APPROVAL_HEADING.test(line));
+  if (!expected) return shown.length ? ["unexpected Lite fast-approval line"] : [];
+  const verdictIndex = lines.findIndex((line) => /^\*\*\d+ blockers? · \d+ should fix/.test(line));
+  if (shown.length !== 1 || shown[0] !== fastApprovalLine(expected) || verdictIndex < 0 || lines[verdictIndex + 1] !== shown[0]) {
+    return ["the Lite fast-approval line does not agree with the recorded checks, findings or signals"];
+  }
+  return [];
+}
+function reportProblems(report, draftExists = () => true, opts = {}) {
+  const problems = fastApprovalMarkdownProblems(report, opts.fastApproval);
+  if (pendingChecks(opts.manualChecks).length && !/^## Check manually\s*\n\[Manual testing checklist\]\(checklist\.md\)/m.test(report)) {
+    problems.push("Check manually must link checklist.md for the recorded manual checks");
+  }
+  if (opts.guide) {
+    problems.push(...guideProblems(report, opts.guide.entries, opts.guide.location, opts.guide.why));
+    const verdict = report.indexOf("**:");
+    const guide = report.indexOf("## Reading guide");
+    if (guide >= 0 && (guide < verdict || /\n## /.test(report.slice(verdict, guide)))) problems.push("Reading guide must be the first section after the verdict");
+  }
+  if (opts.explain !== void 0) {
+    const rows = removedBehaviourVerdicts(opts.explain);
+    const unknown = rows.filter((r) => !r.known);
+    if (unknown.length) {
+      problems.push(
+        `explain.md "Removed behaviour" has verdicts outside ${REMOVED_VERDICTS.join(" / ")}: ${unknown.map((r) => `"${r.verdict.slice(0, 40)}"`).join(", ")}. Fix explain.md first`
+      );
+    }
+    const gaps = rows.filter((r) => isGap(r.verdict)).length;
+    const header = /Removed behaviour: (\d+) not fully replaced/.exec(report);
+    if (rows.length && !header) {
+      problems.push(`the header must say "Removed behaviour: ${gaps} not fully replaced" (from explain.md)`);
+    } else if (header && Number(header[1]) !== gaps) {
+      problems.push(`the header says ${header[1]} removed behaviour(s) not fully replaced, explain.md has ${gaps}`);
+    }
+    const gapRows = rows.flatMap((r, i) => isGap(r.verdict) ? [i + 1] : []);
+    if (opts.gapLinks) {
+      const linked = /* @__PURE__ */ new Set([...opts.gapLinks.covered, ...opts.gapLinks.disputed]);
+      const unlinked = gapRows.filter((row) => !linked.has(row));
+      if (unlinked.length) {
+        problems.push(
+          `explain.md "Removed behaviour" row(s) ${unlinked.join(", ")} not fully replaced, but no Blocker or Should fix covers them. Write a finding for each gap and list its rows in details[ID].removedBehaviour. A gap the code shows is a finding, never only a "Check manually" item`
+        );
+      }
+    } else {
+      const counts = /^\*\*(\d+) blockers? · (\d+) should fix/m.exec(report);
+      if (gapRows.length && counts && Number(counts[1]) + Number(counts[2]) === 0) {
+        problems.push(
+          `explain.md found ${gaps} removed behaviour(s) not fully replaced, but the report has no Blocker or Should fix. A gap the code shows is a finding, never only a "Check manually" item`
+        );
+      }
+    }
+  }
+  if (opts.final && /^\*\*Hand-off:\*\* pending/m.test(report)) {
+    problems.push(`the hand-off is still pending: merge the reviewer's checklist results ("## Checked by hand") and remove the "Hand-off: pending" line`);
+  }
+  if (!/^\*\*\d+ blockers? · \d+ should fix · \d+ test improvements? · \d+ follow-ups?\*\*/m.test(report)) {
+    problems.push('missing the verdict line ("**n blockers \xB7 n should fix \xB7 n test improvements \xB7 n follow-ups**: \u2026")');
+  }
+  const section = (heading) => {
+    const m = new RegExp(`^## ${heading}\\s*$([\\s\\S]*?)(?=^## |^---|$(?![\\s\\S]))`, "m").exec(report);
+    return m ? m[1].trim() : void 0;
+  };
+  const what = section("What this PR does");
+  if (what === void 0) problems.push('missing "## What this PR does"');
+  else if (!/^- \S/m.test(what)) problems.push('"## What this PR does" has no bullets');
+  const how = section("How it's built");
+  if (how === void 0) problems.push(`missing "## How it's built"`);
+  else {
+    const rows = how.split("\n").filter((line) => /^\|/.test(line)).slice(2);
+    if (!rows.length) problems.push(`"## How it's built" has no table rows`);
+    rows.forEach((row, i) => {
+      if (!hasGithubLocations(row.split("|")[2]?.trim() ?? "", opts.origin ?? GITHUB_ORIGIN, opts.localHead, opts.refuseLinks)) {
+        problems.push(opts.localHead && !opts.refuseLinks ? `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line, or the full path:line in backticks` : opts.localHead ? `"## How it's built" row ${i + 1}: every Where location must be the full path:line in backticks (\`src/a.ts:12\`), since the reviewed commit ${opts.localHead.slice(0, 12)} is not on GitHub; link removed code at the base commit` : `"## How it's built" row ${i + 1}: every Where location must be a GitHub commit permalink labelled with the matching full path:line`);
+      }
+    });
+  }
+  for (const [heading, reason] of [["Blockers", "Why this is a blocker"], ["Should fix", "Why ask before approving"]]) {
+    const findings = section(heading);
+    if (!findings) continue;
+    const entries = findings.match(/^(?:\d+\. |- )\S[\s\S]*?(?=^(?:\d+\. |- )|$(?![\s\S]))/gm) ?? [];
+    if (!entries.length) problems.push(`"## ${heading}" has no finding list`);
+    entries.forEach((entry, i) => {
+      for (const field of ["What happens", "Evidence", reason, "Fix"]) {
+        if (!new RegExp(`\\*\\*${field}:\\*\\*[ \\t]+(?!\\*\\*)\\S`).test(entry)) {
+          problems.push(`"## ${heading}" finding ${i + 1}: missing or empty "${field}:". Each finding must stand alone as a PR comment`);
+        }
+      }
+    });
+  }
+  if (/<[a-z0-9][^<>\n]*>/i.test(report.replace(/`[^`]*`/g, "").replace(/<br\s*\/?\s*>/gi, ""))) {
+    problems.push("still contains template placeholders like <finding>");
+  }
+  if (opts.localHead && opts.refuseLinks) {
+    const unreachable = [...report.matchAll(GITHUB_LINK)].filter(([, , href]) => atCommit(href, opts.localHead));
+    if (unreachable.length) {
+      problems.push(`links to the reviewed commit ${opts.localHead.slice(0, 12)} on GitHub, which does not have it: ${unreachable.map(([link]) => link).join(", ")}. Write the location as \`path:line\``);
+    }
+  }
+  const withoutCitations = report.replace(GITHUB_LINK, (link, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link).replace(opts.localHead ? LOCAL_LOCATION : /(?!)/g, (span, _fence, label) => isLocalLocation(label) ? "" : span);
+  const deleted = [.../* @__PURE__ */ new Set([
+    ...withoutCitations.match(DELETED_FILES) ?? [],
+    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename4]) => basename4)
+  ])];
+  if (deleted.length) {
+    problems.push(`points at files the trim deletes: ${deleted.join(", ")}. Put what matters in the report itself`);
+  }
+  const planId = PLAN_ID.exec(report.replace(/`[^`]*`/g, ""));
+  if (planId) problems.push(`uses plan case IDs like "${planId[0]}", which mean nothing once plan.md is gone. Describe the case`);
+  for (const m of report.matchAll(/issues\/([\w.-]+\.md)/g)) {
+    if (!draftExists(m[1])) problems.push(`names issues/${m[1]}, which doesn't exist. Use the filed issue's URL`);
+  }
+  return problems;
+}
+function gapLinks(findings) {
+  const links = { covered: [], disputed: [] };
+  for (const f of findings) {
+    if (f.category !== "Blocker" && f.category !== "Should fix") continue;
+    const rows = Array.isArray(f.removedBehaviour) ? f.removedBehaviour.filter((row) => Number.isInteger(row)) : [];
+    links[f.verification?.outcome === "disputed" ? "disputed" : "covered"].push(...rows);
+  }
+  return links;
+}
+function recordedLinks(ws) {
+  const file = join9(ws, "review.json");
+  if (!existsSync9(file)) return void 0;
+  try {
+    const { findings } = JSON.parse(readFileSync12(file, "utf8"));
+    return gapLinks(Array.isArray(findings) ? findings : []);
+  } catch {
+    return { covered: [], disputed: [] };
+  }
+}
+function markdownProblems(ws, report, opts) {
+  if (opts.final && isTrivialReport(report)) return fastApprovalMarkdownProblems(report, opts.fastApproval);
+  const explainFile = join9(ws, "explain.md");
+  return reportProblems(report, (name) => existsSync9(join9(ws, "issues", name)), {
+    ...opts,
+    gapLinks: opts.gapLinks ?? recordedLinks(ws),
+    // explain.md may be deleted by the trim, after the check has already run.
+    explain: existsSync9(explainFile) ? readFileSync12(explainFile, "utf8") : void 0
+  });
+}
+function isPublished(root, commit) {
+  try {
+    return execFileSync8("git", ["for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)", "refs/remotes/", "refs/review/pr-*"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    }).trim() !== "";
+  } catch {
+    return false;
+  }
+}
+function citationsOf(run2) {
+  const kind = kindOf(run2.target);
+  if (kind === "pr") return {};
+  return { localHead: run2.head, refuseLinks: kind === "uncommitted" || !isPublished(run2.root, run2.head) };
+}
+function lengthWarning(level, report) {
+  if (level !== "standard" || isTrivialReport(report)) return null;
+  const lines = report.split(/\r?\n/).filter((line) => line.trim()).length;
+  return lines > STANDARD_OUTPUT.reportLines ? `report.md has ${lines} lines, past Standard's target of ${STANDARD_OUTPUT.reportLines}: shorten evidence and fix text, and move overflow to Also noted` : null;
+}
+function main7({ positionals, values: values2 }) {
+  if (positionals.length !== 1) {
+    console.error("usage: reviewkit check report <run> [--final|--trivial]");
+    process.exit(2);
+  }
+  const { db, run: run2 } = openRun(positionals[0]);
+  const ws = join9(run2.root, run2.workspace);
+  const file = join9(ws, "report.md");
+  if (!existsSync9(file)) {
+    console.error(`no report at ${file}`);
+    process.exit(2);
+  }
+  const report = readFileSync12(file, "utf8");
+  const intentFile = join9(ws, "intent.md");
+  const exportFile = join9(ws, "review.json");
+  const origin = existsSync9(intentFile) ? subjectFromIntent(readFileSync12(intentFile, "utf8"))?.origin : existsSync9(exportFile) ? JSON.parse(readFileSync12(exportFile, "utf8")).subject?.origin : void 0;
+  let fastApproval;
+  if (fastApprovalInput(run2)) {
+    const record3 = reviewRecordOf(db, run2.key);
+    const prose = record3 && "prose" in record3 ? record3.prose : void 0;
+    const findings = findingsOf(db, run2.key).map(({ findingId, category, rule }) => ({
+      category,
+      rule,
+      removedBehaviour: prose?.details?.[findingId]?.removedBehaviour
+    }));
+    if (run2.scope?.outsidePaths.length) findings.push({ category: "Should fix", rule: "scope:expected-paths", removedBehaviour: void 0 });
+    fastApproval = fastApprovalForRun(run2, prose, findings, uncheckedOf(db, run2.key).length > 0);
+  }
+  const saved = reviewRecordOf(db, run2.key);
+  const guide = saved && "prose" in saved && saved.readingGuide ? {
+    entries: saved.readingGuide,
+    location: guideLocation(saved.review.subject, saved.localHead !== void 0 || saved.review.subject.kind === "uncommitted"),
+    why: saved.prose.focusReasons
+  } : void 0;
+  const manualChecks = saved && "prose" in saved ? saved.prose.manualChecks : void 0;
+  const manualProblems = manualChecks?.length ? existsSync9(join9(ws, "checklist.md")) ? checklistProblems(readFileSync12(join9(ws, "checklist.md"), "utf8"), manualChecks) : ["missing checklist.md for the report\u2019s manual checks"] : [];
+  db.close();
+  if (existsSync9(exportFile)) {
+    const exported = JSON.parse(readFileSync12(exportFile, "utf8"));
+    if (exported.specVersion === "0.7" && report !== renderReview(exported)) manualProblems.push("report.md differs from the rendered view of review.json");
+  }
+  const problems = manualProblems.concat(values2.trivial ? report.trim() ? fastApprovalMarkdownProblems(report, fastApproval) : ["report.md is empty"] : markdownProblems(ws, report, { final: values2.final === true, origin, fastApproval, guide, manualChecks, ...citationsOf(run2) }));
+  if (problems.length) {
+    console.error(`report.md is incomplete:
+${problems.map((p) => `- ${p}`).join("\n")}`);
+    process.exit(1);
+  }
+  const long = values2.trivial ? null : lengthWarning(run2.level, report);
+  if (long) console.error(`warning: ${long}`);
+  console.log("report.md ok");
+}
+var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, titleOf, LOCAL_LOCATION, atCommit, REMOVED_VERDICTS, isGap, isTrivialReport;
+var init_check_report = __esm({
+  "scripts/review/check-report.ts"() {
+    "use strict";
+    init_run_context();
+    init_target();
+    init_depth();
+    init_evidence();
+    init_findings();
+    init_state();
+    init_reading_guide();
+    init_manual_checklist();
+    init_report();
+    init_fast_approval();
+    DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
+    VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
+    PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
+    GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
+    GITHUB_ORIGIN = "https://github.com";
+    titleOf = (heading) => heading.replace(/^# [^:]*: /, "");
+    LOCAL_LOCATION = /(?<!`)(`+)(?!`)[ ]?([^\r\n]+?)[ ]?(?<!`)\1(?!`)/g;
+    atCommit = (href, commit) => commit !== void 0 && new RegExp(`/(?:blob|tree|commit)/${commit}(?:[/#?]|$)`).test(href);
+    REMOVED_VERDICTS = ["Replaced", "Fewer situations", "Dropped on purpose", "Dropped, not explained", "Mechanical"];
+    isGap = (v) => v === "Fewer situations" || v === "Dropped, not explained";
+    isTrivialReport = (report) => /^Trivial: [^\r\n]+$/.test(report.trim());
+  }
+});
+
+// scripts/review/check-review.ts
+var check_review_exports = {};
+__export(check_review_exports, {
+  SUBJECT_KINDS: () => SUBJECT_KINDS,
+  checkRunReview: () => checkRunReview,
+  hasStructuredReview: () => hasStructuredReview,
+  main: () => main8,
+  reviewProblems: () => reviewProblems,
+  subjectLabel: () => subjectLabel,
+  validateReviewArtifacts: () => validateReviewArtifacts,
+  verdictOf: () => verdictOf
+});
+import { existsSync as existsSync10, lstatSync, readFileSync as readFileSync13 } from "node:fs";
+import { join as join10 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
+function subjectLabel({ kind, pullRequest, base, head }) {
+  switch (kind ?? "pullRequest") {
+    case "pullRequest":
+      return `PR #${pullRequest}`;
+    case "commit":
+      return `commit ${short(head)}`;
+    case "range":
+      return `range ${short(base)}..${short(head)}`;
+    case "uncommitted":
+      return `uncommitted changes on ${short(base)}`;
+  }
+}
+function verdictOf(findings, includeDisputed = false) {
+  const active2 = includeDisputed ? findings : findings.filter((finding) => finding.verification?.outcome !== "disputed");
+  const counts = { Blocker: 0, "Should fix": 0, "Test improvement": 0, "Follow-up": 0 };
+  for (const finding of active2) counts[finding.category]++;
+  return {
+    counts,
+    blocking: counts.Blocker > 0,
+    risk: RISKS.find((risk) => active2.some((finding) => finding.risk === risk)) ?? "L"
+  };
+}
+function reviewProblems(input) {
+  validate ??= new import_ajv.default({ allErrors: true }).compile(review_schema_default);
+  if (!validate(input)) return (validate.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message}`);
+  const { findings, subject, verdict } = input;
+  const expected = verdictOf(findings, !currentSpec(input.specVersion));
+  const problems = [];
+  if (input.specVersion === "0.7") {
+    const guide = input.readingGuide;
+    if (new Set(guide.map((entry) => entry.path)).size !== guide.length) problems.push("readingGuide paths must be unique");
+    for (const entry of guide) {
+      if (entry.group === "Safe to skip" && !entry.evidence.length) problems.push(`${entry.path}: Safe to skip requires evidence`);
+      if (findings.some((finding) => "path" in finding && finding.path === entry.path) && entry.group !== "Read closely") problems.push(`${entry.path}: findings require Read closely`);
+    }
+    for (const change of input.changes) for (const point of change.locations) {
+      if (point.startLine > point.endLine) problems.push("change location line range is reversed");
+    }
+    problems.push(...manualCheckProblems(input.manualChecks));
+    if (new Set(input.manualChecks.map((check) => check.id)).size !== input.manualChecks.length) problems.push("manual check ids must be unique");
+    if (!input.presentation.trivial && (!input.summary.length || !input.changes.length)) problems.push("regular v0.7 reviews need summary bullets and changes");
+    if (input.presentation.localHead !== void 0 && input.presentation.localHead !== subject.head) problems.push("presentation.localHead must match subject.head");
+    if (input.presentation.trivial && findings.length) problems.push("a trivial review cannot have findings");
+    if (input.presentation.trivial && !isTrivialReport(input.presentation.trivial)) problems.push("presentation.trivial must be a single Trivial line");
+    if (input.phase === "final" && /^\*\*Hand-off:\*\* pending/m.test(input.presentation.header ?? "")) problems.push("a final review cannot have a pending hand-off");
+    if (!input.presentation.trivial && !problems.length) problems.push(...reportProblems(renderReview(input), () => true, {
+      origin: subject.origin,
+      fastApproval: verdict.fastApproval,
+      manualChecks: input.manualChecks,
+      ...input.presentation.localHead || subject.kind === "uncommitted" ? { localHead: subject.head, refuseLinks: true } : {}
+    }));
+  }
+  if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk || CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
+    problems.push("verdict does not agree with findings");
+  }
+  if (verdict.fastApproval) {
+    const { outcome, reasons } = verdict.fastApproval;
+    const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason));
+    if (!["0.6", "0.7"].includes(input.specVersion) || input.level !== "lite" || subject.kind !== "pullRequest") {
+      problems.push("verdict.fastApproval requires a Lite pull request review");
+    }
+    if (!isDeepStrictEqual2(ordered, reasons) || outcome === "ready" !== (reasons.length === 0) || reasons.includes("blocker") !== findings.some(({ category }) => category === "Blocker") || reasons.includes("should-fix") !== findings.some(({ category }) => category === "Should fix") || outcome === "ready" && (input.coverage?.unchecked.length || input.coverage?.complete === false)) {
+      problems.push("verdict.fastApproval does not agree with findings or coverage");
+    }
+  }
+  if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push("finding ids must be unique");
+  if (input.coverage) {
+    if (!["0.4", "0.5", "0.6", "0.7"].includes(input.specVersion)) problems.push("coverage requires specVersion 0.4 or later");
+    if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
+      problems.push("coverage.complete must be false exactly when required work went unchecked");
+    }
+  }
+  if (currentSpec(input.specVersion) && input.verification) {
+    const { model, notRun, excluded } = input.verification;
+    const allFindings = input.verification.scope === "all";
+    if (allFindings && input.level !== "ultra") problems.push("verification scope all requires Ultra");
+    const checked = findings.filter((f) => "path" in f && f.verification);
+    const refuted = checked.filter((f) => "path" in f && f.verification?.outcome === "disputed");
+    if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
+      problems.push("verification counts do not agree with findings");
+    }
+    if (model === void 0 === (notRun === void 0) && (model !== void 0 || checked.length > 0)) {
+      problems.push("verification needs either the verifier model or the reason it did not run");
+    }
+    if (model === void 0 || model === null ? checked.length > 0 : checked.some((f) => "path" in f && modelName(f.verification.model) !== modelName(model))) {
+      problems.push("finding verifications must come from the recorded verifier model");
+    }
+    if (excluded) {
+      const claims = findings.filter((f) => "path" in f && (allFindings || isVerificationClaim(f.category, f.evidence.kind)));
+      const known = claims.filter((f) => knownSourceModels(f.sourceModels));
+      const overlap = model === void 0 ? void 0 : model === null ? known.length : known.filter((f) => !independent(model, f)).length;
+      const scoped = input.level === "standard";
+      const agrees = (count, all) => scoped ? count === void 0 === (all === void 0) && (count ?? 0) <= (all ?? 0) : count === all;
+      if (!agrees(excluded.unknownAttribution, claims.length - known.length) || !agrees(excluded.modelOverlap, overlap)) {
+        problems.push("verification exclusions do not agree with findings");
+      }
+    }
+  }
+  if (input.confirmedBy && (input.phase !== "final" || input.mode !== "interactive")) {
+    problems.push("confirmedBy requires a final interactive review");
+  }
+  if (input.scope && input.specVersion !== "0.1") {
+    const { expectedPaths: expectedPaths2, outsidePaths } = input.scope;
+    if (!expectedPaths2.length || !expectedPaths2.every(pathPattern) || outsidePaths.some((path) => expectedPaths2.some((pattern) => matchesPath(path, pattern)))) {
+      problems.push("scope must contain valid expected paths and changed paths outside them");
+    }
+    if (findings.filter((f) => !("path" in f)).length !== Number(outsidePaths.length > 0)) {
+      problems.push("scope finding does not agree with scope");
+    }
+  }
+  for (const f of findings) {
+    if (input.specVersion === "0.7" && ["Blocker", "Should fix"].includes(f.category)) {
+      for (const key of ["title", "what", "reason", "fix"]) if (!f[key]?.trim()) problems.push(`${f.findingId}: ${key} must contain meaningful text`);
+    }
+    if (!("path" in f)) continue;
+    if (f.category === "Blocker" && f.evidence.kind === "claim") problems.push(`${f.findingId}: a Blocker needs proof`);
+    const verification = f.verification;
+    if (currentSpec(input.specVersion) && verification) {
+      if (input.level !== "ultra" || input.verification?.scope !== "all") {
+        if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
+        if (f.evidence.kind !== "claim") problems.push(`${f.findingId}: only claim evidence can have verification`);
+      }
+      if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`);
+      else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
+        problems.push(`${f.findingId}: the verifier model must differ from the source models`);
+      }
+      if (!knownModel(verification.model)) problems.push(`${f.findingId}: verification requires a known verifier model`);
+    }
+    if (f.startLine > f.endLine) problems.push(`${f.findingId}: line range is reversed`);
+    if (f.evidence.kind === "red-green" && (f.evidence.base !== subject.base || f.evidence.head !== subject.head)) {
+      problems.push(`${f.findingId}: red-green evidence must pin the review base and head`);
+    }
+  }
+  return problems;
+}
+function runReviewProblems(db, run2, review, final = false) {
+  const problems = [];
+  const kind = review.subject.kind ?? "pullRequest";
+  if (review.reviewId !== run2.id || kind !== SUBJECT_KINDS[kindOf(run2.target)] || kind === "pullRequest" && review.subject.pullRequest !== run2.pr || review.subject.head !== run2.head || review.subject.base !== run2.base) {
+    problems.push("review.json belongs to a different run");
+  }
+  if (final && review.phase !== "final") problems.push("render the final review with reviewkit report --final");
+  if (review.level !== void 0 && review.level !== run2.level) problems.push(`review.json level ${review.level} differs from the run's level ${run2.level}`);
+  if (run2.mode === "headless") {
+    if (review.phase === "draft" && review.mode !== "headless") problems.push("a headless draft must declare mode: headless");
+    if (review.phase === "final" && (review.mode !== "interactive" || !review.confirmedBy?.trim())) {
+      problems.push("a final review of a headless run requires confirmedBy and mode: interactive");
+    }
+  }
+  const ws = join10(run2.root, run2.workspace);
+  const artifacts = new Map(artifactsOf(db, run2.key).map(({ path, sha256: sha2562 }) => [path, sha2562]));
+  for (const file of ["report.md", "review.json"]) {
+    try {
+      if (artifacts.get(file) === sha256(join10(ws, file))) continue;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    problems.push(`${file} differs from the rendered review`);
+  }
+  if (run2.scope !== void 0 && !isDeepStrictEqual2(run2.scope ?? void 0, review.scope)) {
+    problems.push("review.json scope differs from the recorded run");
+  }
+  const drift = scopeFinding(run2.scope, review.subject.repository, run2.pr, review.subject.origin ?? GITHUB_ORIGIN);
+  if (!isDeepStrictEqual2(review.findings.filter((f) => !("path" in f)).map(({ findingId, category, risk, rule, evidence }) => ({ findingId, category, risk, rule, evidence })), drift ? [drift] : [])) {
+    problems.push("scope finding differs from the recorded run");
+  }
+  if (fastApprovalInput(run2) || review.verdict.fastApproval) {
+    const record3 = reviewRecordOf(db, run2.key);
+    const prose = record3 && "prose" in record3 ? record3.prose : void 0;
+    const expectedApproval = fastApprovalForRun(run2, prose, review.findings, uncheckedOf(db, run2.key).length > 0);
+    if (!isDeepStrictEqual2(expectedApproval, review.verdict.fastApproval)) {
+      problems.push("verdict.fastApproval differs from the recorded Lite checks, findings or signals");
+    }
+    const path = join10(ws, "report.md");
+    if (existsSync10(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync13(path, "utf8"), expectedApproval));
+  }
+  const savedFindings = review.findings.filter((f) => "path" in f);
+  if (review.specVersion === "0.7" && existsSync10(join10(ws, "report.md")) && readFileSync13(join10(ws, "report.md"), "utf8") !== renderReview(review)) {
+    problems.push("report.md is not the rendered view of review.json");
+  }
+  const current = findingsOf(db, run2.key);
+  if (current.length !== savedFindings.length || current.some((row, i) => {
+    const saved = savedFindings[i];
+    return Object.entries(row).some(([key, value2]) => (key === "evidence" ? saved.evidence.text : saved[key]) !== value2);
+  })) problems.push("findings changed after rendering; render the review again");
+  return problems;
+}
+function hasStructuredReview(db, run2) {
+  const ws = join10(run2.root, run2.workspace);
+  return ["report-prose.json", "review.json"].some((file) => existsSync10(join10(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
+}
+function checkRunReview(db, run2, final = false) {
+  const review = JSON.parse(readFileSync13(join10(run2.root, run2.workspace, "review.json"), "utf8"));
+  const problems = reviewProblems(review);
+  return problems.length ? problems : runReviewProblems(db, run2, review, final);
+}
+function validateReviewArtifacts(db, run2) {
+  const workspace = join10(run2.root, run2.workspace);
+  const report = join10(workspace, "report.md");
+  const review = join10(workspace, "review.json");
+  if (![report, review].every((file) => lstatSync(file).isFile())) throw new Error("report artifacts must be regular files");
+  const exported = JSON.parse(readFileSync13(review, "utf8"));
+  const problems = reviewProblems(exported);
+  if (!problems.length) problems.push(...runReviewProblems(db, run2, exported));
+  if (problems.length) throw new Error(problems.join("\n"));
+  return { report, review, phase: exported.phase, mode: exported.mode, complete: exported.coverage?.complete ?? null };
+}
+function main8({ positionals }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit check review <run|file>");
+  const [target] = positionals;
+  const opened = parseRunId(target) ? openRun(target) : void 0;
+  try {
+    const problems = opened ? checkRunReview(opened.db, opened.run) : reviewProblems(JSON.parse(readFileSync13(target, "utf8")));
+    if (problems.length) throw new Error(problems.join("\n"));
+    console.log("review.json ok");
+  } catch (error) {
+    console.error(`reviewkit check review: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    opened?.db.close();
+  }
+}
+var import_ajv, SUBJECT_KINDS, currentSpec, validate;
+var init_check_review = __esm({
+  "scripts/review/check-review.ts"() {
+    "use strict";
+    import_ajv = __toESM(require_ajv(), 1);
+    init_review_schema();
+    init_args();
+    init_findings();
+    init_runs();
+    init_target();
+    init_run_context();
+    init_check_report();
+    init_scope();
+    init_state();
+    init_evidence();
+    init_fast_approval();
+    init_verification();
+    init_report();
+    init_manual_checklist();
+    SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", uncommitted: "uncommitted" };
+    currentSpec = (version) => ["0.3", "0.4", "0.5", "0.6", "0.7"].includes(version);
+  }
+});
+
+// scripts/review/state.ts
+import { createHash as createHash5, randomUUID as randomUUID3 } from "node:crypto";
+import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
+import { existsSync as existsSync11, mkdirSync as mkdirSync3, readFileSync as readFileSync14, readlinkSync } from "node:fs";
+import { dirname as dirname3, join as join11 } from "node:path";
+function projectConfigOf(run2) {
+  return run2.config?.project ? mergeConfig(run2.config.project) : loadConfig(run2.root);
+}
+function publicRunConfig(config) {
+  if (!config) return null;
+  const { project: _project, ...settings } = config;
+  return settings;
+}
+function reviewRecordOf(db, key) {
+  const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
+  return row && JSON.parse(row.record);
+}
+function saveReviewRecord(db, key, record3) {
+  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
+}
+function reviewRecords(db) {
+  db.exec(`
+    CREATE TABLE review_records (
+      run INTEGER PRIMARY KEY REFERENCES runs(key) ON DELETE CASCADE,
+      record TEXT NOT NULL
+    );
+    CREATE INDEX run_baselines ON runs (repo, previous) WHERE previous IS NOT NULL;
+  `);
+  for (const row of db.prepare("SELECT * FROM runs WHERE state = 'finished'").iterate()) {
+    const run2 = toRun(row);
+    const record3 = readLegacyReview(run2);
+    if (record3.review || record3.markdown !== void 0) saveReviewRecord(db, run2.key, record3);
+  }
+}
+function readLegacyReview(run2) {
+  const ws = join11(run2.root, run2.workspace);
+  let review;
+  let markdown;
+  try {
+    const parsed = JSON.parse(readFileSync14(join11(ws, "review.json"), "utf8"));
+    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
+      console.warn(`reviewkit: could not import review.json for run ${run2.id}: ${error.message}`);
+    }
+  }
+  try {
+    markdown = readFileSync14(join11(ws, "report.md"), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      console.warn(`reviewkit: could not import report.md for run ${run2.id}: ${error.message}`);
+    }
+  }
+  return { review, markdown };
+}
+function openDb(path) {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  mkdirSync3(dirname3(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  const schemaVersion = () => db.prepare("PRAGMA user_version").get().user_version;
+  try {
+    db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+    enableWal(db);
+    if (schemaVersion() !== SCHEMA_VERSION) {
+      transaction(db, () => {
+        const version = schemaVersion();
+        if (version === SCHEMA_VERSION) return;
+        if (version !== 0 && (version < PER_USER_SCHEMA_VERSION || version > SCHEMA_VERSION)) {
+          throw new Error(`${path} has schema ${version}, and this ReviewKit uses ${SCHEMA_VERSION}. Use a compatible ReviewKit version or move the database aside to start over`);
+        }
+        if (version === 0) db.exec(SCHEMA);
+        if (version < REVIEW_RECORDS_SCHEMA_VERSION) reviewRecords(db);
+        if (version < PR_CLEANUP_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE pr_cleanup (
+            repo INTEGER NOT NULL REFERENCES repos (id),
+            pr INTEGER NOT NULL,
+            pid INTEGER NOT NULL,
+            PRIMARY KEY (repo, pr)
+          );
+        `);
+        if (version < USAGE_COLLECTIONS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN config_json TEXT;
+          CREATE TABLE usage_collections (
+            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+            record TEXT NOT NULL
+          );
+        `);
+        if (version < EVIDENCE_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE evidence (
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            evidence_id TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('source', 'command', 'unchecked')),
+            test INTEGER NOT NULL,
+            record TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (run, evidence_id)
+          );
+          CREATE TABLE run_budgets (
+            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+            tokens INTEGER,
+            decision TEXT CHECK (decision IN ('continue', 'finish')),
+            used INTEGER,
+            updated_at TEXT NOT NULL
+          );
+        `);
+        if (version < FINDING_STATUS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN findings_tracked_at TEXT;
+          CREATE TABLE finding_status (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            finding_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('lifecycle', 'decision')),
+            status TEXT NOT NULL CHECK (status IN ('new', 'still there', 'resolved', 'filed', 'dismissed')),
+            track TEXT,
+            fingerprint TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            path TEXT,
+            start_line INTEGER,
+            end_line INTEGER,
+            quote TEXT,
+            evidence TEXT,
+            models TEXT NOT NULL,
+            reason TEXT,
+            created_at TEXT NOT NULL,
+            CHECK ((kind = 'lifecycle') = (status IN ('new', 'still there', 'resolved')))
+          );
+          CREATE INDEX finding_status_run ON finding_status (run, kind);
+        `);
+        if (version < RUN_ESTIMATES_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE run_estimates (
+            run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+            record TEXT NOT NULL
+          );
+        `);
+        if (version < RUN_OWNERSHIP_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN coordinator_session TEXT;
+          ALTER TABLE runs ADD COLUMN waiting_for TEXT;
+          ALTER TABLE runs ADD COLUMN disposition TEXT;
+          ALTER TABLE runs ADD COLUMN disposition_at TEXT;
+          ALTER TABLE runs ADD COLUMN disposition_detail TEXT;
+          ALTER TABLE runs ADD COLUMN replaced_by TEXT;
+        `);
+        if (version < RUN_SETUP_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_pid INTEGER");
+        if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec("ALTER TABLE runs ADD COLUMN setup_scope TEXT");
+        if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE stages ADD COLUMN attempt TEXT;
+          ALTER TABLE stages ADD COLUMN claimed_by TEXT;
+          ALTER TABLE stages ADD COLUMN attempt_bound INTEGER NOT NULL DEFAULT 0;
+        `);
+        if (version < INLINE_REASON_SCHEMA_VERSION) db.exec("ALTER TABLE stages ADD COLUMN inline_reason TEXT");
+        if (version < TARGETS_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN target TEXT;
+          CREATE TABLE targets (
+            id INTEGER PRIMARY KEY,
+            repo INTEGER NOT NULL REFERENCES repos (id),
+            key TEXT NOT NULL,
+            UNIQUE (repo, key)
+          );
+        `);
+        if (version < DISMISSAL_KINDS_SCHEMA_VERSION) {
+          db.exec("ALTER TABLE finding_status ADD COLUMN dismissal_kind TEXT CHECK (dismissal_kind IN ('contradicted', 'decided', 'not-worth-it'))");
+        }
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+      });
+    }
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  return db;
+}
+function ensureRepo(db, key) {
+  const find = () => db.prepare("SELECT id FROM repos WHERE key = ?").get(key)?.id;
+  const found = find();
+  if (found !== void 0) return found;
+  db.prepare("INSERT INTO repos (key, created_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING").run(key, now());
+  return find();
+}
+function targetNumber(db, repo, key, create = false) {
+  const pr = prOf(key);
+  if (pr !== void 0) return pr;
+  const find = () => db.prepare("SELECT id FROM targets WHERE repo = ? AND key = ?").get(repo, key)?.id;
+  let id = find();
+  if (id === void 0 && create) {
+    db.prepare("INSERT INTO targets (repo, key) VALUES (?, ?) ON CONFLICT (repo, key) DO NOTHING").run(repo, key);
+    id = find();
+  }
+  return id === void 0 ? void 0 : -id;
+}
+function targetKeyOf(db, repo, pr) {
+  if (pr > 0) return prKey(pr);
+  return db.prepare("SELECT key FROM targets WHERE repo = ? AND id = ?").get(repo, -pr)?.key;
+}
+function openRepoDb(root) {
+  const key = repoKey(root);
+  const db = openDb(dbPath());
+  try {
+    return { db, repo: ensureRepo(db, key) };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+function enableWal(db) {
+  const deadline = Date.now() + 5e3;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (; ; ) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL;");
+      return;
+    } catch (error) {
+      const code = (error.errcode ?? 0) & 255;
+      if (code !== 5 && code !== 6 || Date.now() >= deadline) throw error;
+      Atomics.wait(pause, 0, 0, 25);
+    }
+  }
+}
+function transaction(db, fn) {
+  const depth = openTransactions.get(db) ?? 0;
+  if (depth) {
+    openTransactions.set(db, depth + 1);
+    try {
+      return fn();
+    } finally {
+      openTransactions.set(db, depth);
+    }
+  }
+  db.exec("BEGIN IMMEDIATE");
+  openTransactions.set(db, 1);
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  } finally {
+    openTransactions.delete(db);
+  }
+}
+function addAll(db, items, batch, add2) {
+  return transaction(db, () => items.map((item, i) => {
+    try {
+      return add2(item);
+    } catch (error) {
+      if (batch && error instanceof Refused) throw new Refused(`item ${i + 1} of ${items.length}: ${error.message}`);
+      throw error;
+    }
+  }));
+}
+function getRun(db, repo, id) {
+  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
+  return row && toRun(row);
+}
+function runByKey(db, key) {
+  const row = db.prepare("SELECT * FROM runs WHERE key = ?").get(key);
+  return row && toRun(row);
+}
+function runsOf(db, repo, pr) {
+  return db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC").all(repo, pr).map(toRun);
+}
+function stagesOf(db, run2) {
+  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?").all(run2);
+  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
+    const r = rows.find((row) => row.stage === stage);
+    return {
+      stage,
+      state: r?.state ?? "pending",
+      reason: r?.reason ?? null,
+      startedAt: r?.started_at ?? null,
+      endedAt: r?.ended_at ?? null,
+      model: r?.model ?? null,
+      attempt: r?.attempt ?? null,
+      claimedBy: r?.claimed_by ?? null,
+      attemptBound: r?.attempt_bound === 1,
+      inlineReason: r?.inline_reason ?? null
+    };
+  });
+}
+function reportDone(db, key) {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
+}
+function reviewOfHead(db, repo, pr, head) {
+  const row = db.prepare(
+    `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
+     LEFT JOIN stages s ON s.run = r.key AND s.stage = 'report'
+     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished')
+       AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
+     ORDER BY reviewed DESC, r.seq DESC LIMIT 1`
+  ).get(repo, pr, head, Date.now());
+  if (row?.reviewed) return { reviewed: toRun(row) };
+  if (db.prepare("SELECT 1 FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 1").get(repo, pr, head)) {
+    return { skipped: "reviewed", head };
+  }
+  if (row?.state === "active") return { active: toRun(row) };
+}
+function completeReview2(db, { repo, pr, head }) {
+  db.prepare(
+    "INSERT INTO review_queue (repo, pr, head, completed) VALUES (?, ?, ?, 1) ON CONFLICT (repo, pr, head) DO UPDATE SET completed = 1"
+  ).run(repo, pr, head);
+}
+function renewHeadlessLease(db, run2, session) {
+  const at2 = Date.now();
+  return db.prepare(
+    "UPDATE runs SET headless_lease_until = ? WHERE key = ? AND state = 'active' AND headless_lease_until > ? AND coordinator_session IS ?"
+  ).run(at2 + HEADLESS_LEASE_MS, run2, at2, session ?? null).changes === 1;
+}
+function publishHeadlessReview(db, key, validate2, session) {
+  return transaction(db, () => {
+    const run2 = runByKey(db, key);
+    if (run2?.state !== "active" || run2.headlessLeaseUntil === void 0 || run2.headlessLeaseUntil <= Date.now() || run2.coordinatorSession !== session) {
+      throw new Refused(`run ${run2?.id ?? key} lost its headless claim`);
+    }
+    const output = validate2(run2);
+    completeReview2(db, run2);
+    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL, waiting_for = 'reviewer' WHERE key = ?").run(key);
+    return output;
+  });
+}
+function releaseHeadlessClaim(db, key, session, reason, detail, invalidReport = false) {
+  transaction(db, () => {
+    const run2 = runByKey(db, key);
+    if (run2?.state !== "active" || run2.headlessLeaseUntil === void 0 || run2.coordinatorSession !== session) return;
+    const expired = leaseExpired(run2);
+    interruptRun(db, key, expired ? "interrupted" : reason, expired ? "Headless coordinator lease expired" : detail);
+    if (invalidReport) {
+      db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND stage = 'report' AND state = 'done'").run(detail, now(), key);
+    }
+  });
+}
+function resumeHeadlessRun(db, repo, id, session) {
+  return transaction(db, () => {
+    const run2 = getRun(db, repo, id);
+    if (!run2 || run2.mode !== "headless" || run2.state !== "interrupted" && !(run2.state === "active" && leaseExpired(run2))) {
+      throw new Refused(`run ${id} has no interrupted headless attempt to resume`);
+    }
+    if (prCleanupInProgress(db, repo, run2.pr)) throw new Refused(`PR #${run2.pr} is being cleaned up; retry after cleanup`);
+    const preparing = preparingRun(db, repo, run2.pr, run2);
+    if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`);
+    if (reviewOfHead(db, repo, run2.pr, run2.head)) throw new Refused(`PR #${run2.pr} already has an active or completed review of this head`);
+    if (run2.state === "active") interruptRun(db, run2.key, "interrupted", "Headless coordinator lease expired");
+    db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(Date.now() + HEADLESS_LEASE_MS, session, run2.key);
+    return runByKey(db, run2.key);
+  });
+}
+function enqueueReviews(db, repo, open, selected) {
+  return transaction(db, () => {
+    const openHeads = new Map(open.map(({ pr, head }) => [pr, head]));
+    const selectedPrs = new Set(selected.map(({ pr }) => pr));
+    const enqueue = db.prepare("INSERT OR IGNORE INTO review_queue (repo, pr, head) VALUES (?, ?, ?)");
+    const remove = db.prepare("DELETE FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 0");
+    for (const { pr, head } of selected) enqueue.run(repo, pr, head);
+    const pending = db.prepare("SELECT pr, head FROM review_queue WHERE repo = ? AND completed = 0 ORDER BY rowid").all(repo);
+    return pending.filter(({ pr, head }) => {
+      if (openHeads.get(pr) === head) return selectedPrs.has(pr);
+      remove.run(repo, pr, head);
+      return false;
+    });
+  });
+}
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = error.code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    throw error;
+  }
+}
+function localPidScope() {
+  try {
+    const boot = readFileSync14("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const namespace = readlinkSync("/proc/self/ns/pid");
+    return `${boot}/${namespace}`;
+  } catch {
+    return null;
+  }
+}
+function preparingRun(db, repo, pr, scope) {
+  const rows = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq").all(repo, pr);
+  const local = rows.length ? localPidScope() : null;
+  for (const row of rows) {
+    if (scope && (row.head !== scope.head || row.base !== scope.base && row.mode !== "headless" && scope.mode !== "headless")) continue;
+    const pending = toRun(row);
+    const dead = local !== null && row.setup_scope === local && row.setup_pid !== null && !processAlive(row.setup_pid);
+    if (!setupExpired(pending) && !dead) return pending;
+    abandonRun(db, row.key, "setup failed", dead ? "Workspace installer stopped" : "Workspace reservation expired");
+  }
+}
+function startRun(db, start, opts = {}) {
+  const { repo, pr } = start;
+  const target = start.target ?? prKey(pr);
+  const reservation = transaction(db, () => {
+    if (prCleanupInProgress(db, repo, pr)) throw new Refused(`${describeTarget(target)} is being cleaned up; retry run start`);
+    const preparing = preparingRun(db, repo, pr, start);
+    if (preparing) return { active: preparing };
+    const expired = db.prepare(
+      "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?"
+    ).all(repo, start.pr, start.head, Date.now());
+    for (const { key: key2 } of expired) interruptRun(db, key2, "interrupted", "Headless coordinator lease expired");
+    if (start.mode === "headless") {
+      const existing = reviewOfHead(db, repo, start.pr, start.head);
+      if (existing) return existing;
+    }
+    const owner = db.prepare(
+      "SELECT * FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until IS NOT NULL ORDER BY seq DESC LIMIT 1"
+    ).get(repo, start.pr, start.head);
+    if (owner) return { active: toRun(owner) };
+    const active2 = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND base = ? AND head = ? AND state = 'active'").get(repo, start.pr, start.base, start.head);
+    const selected = opts.replaceRun === void 0 ? void 0 : getRun(db, repo, opts.replaceRun);
+    if (opts.replaceRun !== void 0 && (!selected || selected.pr !== start.pr || selected.replacedBy || selected.state !== "active" && selected.disposition !== "cancelled")) {
+      throw new Refused(`run ${opts.replaceRun} is not an active or cancelled replacement target for ${describeTarget(target)}`);
+    }
+    if (active2 && (selected ? active2.key !== selected.key : !opts.replace)) return { active: toRun(active2) };
+    const replacement2 = selected ?? (active2 && toRun(active2));
+    if (replacement2?.state === "active" && (replacement2.headlessLeaseUntil !== void 0 || replacement2.coordinatorSession !== void 0 && replacement2.coordinatorSession !== start.coordinatorSession)) {
+      return { active: replacement2 };
+    }
+    if (start.incremental && start.previous && !db.prepare("SELECT 1 FROM runs WHERE repo = ? AND id = ?").get(repo, start.previous)) {
+      throw new Refused(`baseline run ${start.previous} was removed while preparing this review; retry run start`);
+    }
+    const { seq } = db.prepare(
+      "INSERT INTO run_sequences (repo, pr, seq) VALUES (?, ?, 1) ON CONFLICT (repo, pr) DO UPDATE SET seq = seq + 1 RETURNING seq"
+    ).get(repo, start.pr);
+    const id = runId(target, seq);
+    const createdAt = new Date(Date.now()).toISOString();
+    const { key } = db.prepare(
+      "INSERT INTO runs (repo, id, pr, target, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key"
+    ).get(
+      repo,
+      id,
+      start.pr,
+      start.target ?? null,
+      seq,
+      start.root,
+      start.base,
+      start.mergeBase,
+      start.head,
+      start.level,
+      start.incremental ? 1 : 0,
+      start.previous,
+      createdAt,
+      start.scope === void 0 ? null : JSON.stringify(start.scope),
+      start.mode ?? "interactive",
+      start.config ? JSON.stringify(start.config) : null,
+      start.coordinatorSession ?? null,
+      start.waitingFor ?? null,
+      process.pid,
+      localPidScope()
+    );
+    if (start.level === "ultra" && start.config?.stages.secondExplain && !start.skip["second-explain"]) {
+      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key);
+    }
+    if (enabledLenses(start.level, start.config?.stages).length && !start.skip.lenses) {
+      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'lenses', 'pending')").run(key);
+    }
+    for (const [stage, reason] of Object.entries(start.skip)) {
+      db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now());
+    }
+    return { reserved: runByKey(db, key), replacement: replacement2, replacementStages: replacement2 && stagesOf(db, replacement2.key) };
+  });
+  if (!("reserved" in reservation)) return reservation;
+  const { reserved, replacement, replacementStages } = reservation;
+  try {
+    opts.install?.(reserved);
+    return transaction(db, () => {
+      const pending = runByKey(db, reserved.key);
+      if (pending?.disposition === "cancelled") throw new Refused(`run ${reserved.id} was cancelled during workspace setup`);
+      if (pending?.state !== "preparing" || setupExpired(pending) || prCleanupInProgress(db, repo, pr)) {
+        throw new Refused(`workspace reservation for run ${reserved.id} was lost; retry run start`);
+      }
+      if (replacement) {
+        const current = runByKey(db, replacement.key);
+        if (!current || current.state !== replacement.state || current.coordinatorSession !== replacement.coordinatorSession || current.waitingFor !== replacement.waitingFor || current.replacedBy !== replacement.replacedBy || !isDeepStrictEqual3(stagesOf(db, current.key), replacementStages)) {
+          throw new Refused(`replacement target ${replacement.id} changed during setup; check status and retry`);
+        }
+        if (current.state === "active") abandonRun(db, current.key, "replaced");
+        db.prepare("UPDATE runs SET replaced_by = ? WHERE key = ?").run(reserved.id, current.key);
+      }
+      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL, headless_lease_until = ? WHERE key = ?").run(start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key);
+      return { started: runByKey(db, reserved.key) };
+    });
+  } catch (error) {
+    try {
+      abandonRun(db, reserved.key, "setup failed", error.message);
+    } catch (cleanupError) {
+      console.warn(`reviewkit: could not record setup failure for run ${reserved.id}: ${cleanupError.message}`);
+    }
+    throw error;
+  }
+}
+function abandonRun(db, run2, disposition, detail) {
+  transaction(db, () => {
+    const at2 = now();
+    const updated = db.prepare(`UPDATE runs SET state = 'abandoned', finished_at = ?, disposition = ?, disposition_at = ?,
+      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL, setup_scope = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`).run(at2, disposition, at2, detail ?? null, run2);
+    if (updated.changes) interruptStages(db, run2, `Run ${disposition}`, at2);
+  });
+}
+function interruptStages(db, key, detail, at2) {
+  db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at2, key);
+}
+function interruptRun(db, key, disposition, detail) {
+  const at2 = now();
+  interruptStages(db, key, detail, at2);
+  db.prepare("UPDATE runs SET state = 'interrupted', disposition = ?, disposition_at = ?, disposition_detail = ? WHERE key = ?").run(disposition, at2, detail, key);
+}
+function coordinatorWait(run2) {
+  if (run2.coordinatorSession || run2.level === "ultra" && run2.waitingFor === "confirmation") return run2.waitingFor;
+}
+function assertCoordinator(run2, session) {
+  if (run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) throw new Refused("another coordinator owns this run");
+  if (leaseExpired(run2)) throw new Refused("the headless claim expired; resume the interrupted run or start a new review");
+  const waiting = coordinatorWait(run2);
+  if (waiting) throw new Refused(`run ${run2.id} is waiting for ${waiting}; resume it first`);
+}
+function cancelRun(db, key) {
+  return transaction(db, () => {
+    const run2 = runByKey(db, key);
+    if (run2?.state === "abandoned" && run2.disposition === "cancelled") return run2;
+    if (!run2 || run2.state !== "active" && run2.state !== "interrupted" && run2.state !== "preparing") throw new Refused("only an active, preparing or interrupted run can be cancelled");
+    abandonRun(db, key, "cancelled");
+    return runByKey(db, key);
+  });
+}
+function hasRunningStage(db, key) {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND state = 'running' LIMIT 1").get(key) !== void 0;
+}
+function waitForReviewer(db, key, session, waitingFor) {
+  return transaction(db, () => {
+    const run2 = runByKey(db, key);
+    if (run2?.state !== "active" || run2.headlessLeaseUntil !== void 0 || run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) {
+      throw new Refused("only the current interactive coordinator can mark this run waiting");
+    }
+    if (run2.coordinatorSession === void 0 && hasRunningStage(db, key)) {
+      throw new Refused(`run ${run2.id} has running work; after confirming the workers stopped, use run resume ${run2.id} --recover unowned`);
+    }
+    db.prepare("UPDATE runs SET waiting_for = ?, coordinator_session = ? WHERE key = ?").run(waitingFor, session, key);
+    return runByKey(db, key);
+  });
+}
+function resumeRun(db, key, session, recover) {
+  return transaction(db, () => {
+    const run2 = runByKey(db, key);
+    if (run2?.state !== "active" || run2.headlessLeaseUntil !== void 0) throw new Refused("only an active interactive run or published headless draft can be resumed here");
+    const previous = run2.coordinatorSession ?? "unowned";
+    if (recover !== void 0 && (recover !== previous || recover === session)) {
+      throw new Refused("the expected previous coordinator does not match; check status before recovering");
+    }
+    const takingOver = run2.coordinatorSession !== session;
+    if (takingOver && recover === void 0 && (run2.coordinatorSession || hasRunningStage(db, key))) {
+      throw new Refused(`run ${run2.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`);
+    }
+    if (takingOver && recover !== void 0) interruptStages(db, key, "Coordinator ownership interrupted", now());
+    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, key);
+    return runByKey(db, key);
+  });
+}
+function checkStep(db, key, action, stage, { session, attempt } = {}) {
+  const run2 = runByKey(db, key);
+  if (!run2) throw new Refused("the run was removed while this step ran. `reviewkit status <pr>` lists a PR's runs");
+  if (run2.state === "active") {
+    assertCoordinator(run2, session);
+    if (run2.headlessLeaseUntil !== void 0 && stage === "finish") throw new Refused("wait for the headless launcher to validate Phase A");
+  }
+  if (run2.state === "abandoned" && run2.disposition) throw new Refused(`this run was ${run2.disposition}`);
+  const stages = stagesOf(db, key);
+  const why = refusal(run2.state, stages, action, stage);
+  if (why) throw new Refused(why);
+  const current = stages.find((s) => s.stage === stage);
+  if (!current) throw new Refused(`${stage} is not configured for this run`);
+  if (attempt === void 0 && (action === "done" || action === "fail") && current.attemptBound) {
+    throw new Refused(`${stage} was claimed with work as attempt ${current.attempt}; pass --attempt to ${action === "done" ? "submit" : "fail"} it, so a stale worker can't settle a later attempt`);
+  }
+  if (attempt !== void 0 && (action === "done" || action === "fail") && current.attempt !== attempt) {
+    throw new Refused(current.attempt === null ? `${stage} is running without a recorded attempt (begun before attempts were recorded); once its worker has stopped, take it over with \`work ${run2.id} --host <host> --stage ${stage} --adopt\`` : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`);
+  }
+  return { run: run2, stages };
+}
+function stageStep(db, key, action, stage, reason, { beforeDone, model, session, attempt, claimedBy, bound, inlineReason } = {}) {
+  return transaction(db, () => {
+    const { run: run2, stages } = checkStep(db, key, action, stage, { session, attempt });
+    if (action === "skip" && stages.find((s) => s.stage === stage).state === "skipped") return run2;
+    if (action === "done") beforeDone?.(run2);
+    const state = AFTER[action];
+    const at2 = now();
+    const begin = action === "begin";
+    db.prepare(
+      `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
+         started_at = COALESCE(excluded.started_at, started_at), ended_at = excluded.ended_at, model = excluded.model,
+         inline_reason = excluded.inline_reason,
+         attempt = CASE WHEN ? THEN excluded.attempt ELSE attempt END,
+         claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END,
+         attempt_bound = CASE WHEN ? THEN excluded.attempt_bound ELSE attempt_bound END`
+    ).run(
+      key,
+      stage,
+      state,
+      reason ?? (action === "fail" ? "Stage failed" : null),
+      begin ? at2 : null,
+      begin ? null : at2,
+      action === "done" ? model ?? null : null,
+      begin ? attempt ?? randomUUID3() : null,
+      begin ? claimedBy ?? null : null,
+      begin && bound ? 1 : 0,
+      action === "done" ? inlineReason ?? null : null,
+      begin ? 1 : 0,
+      begin ? 1 : 0,
+      begin ? 1 : 0
+    );
+    if (action === "done" && stage === "finish") {
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at2, key);
+    }
+    if (action === "done" && stage === "report" && run2.mode === "interactive") completeReview2(db, run2);
+    return runByKey(db, key);
+  });
+}
+function checkAdopt(db, key, stage, session) {
+  try {
+    return checkStep(db, key, "done", stage, { session }).run;
+  } catch (error) {
+    throw new Refused(error.message.replace(/\. Run `reviewkit stage begin` first$/, "; only a running stage can be adopted"));
+  }
+}
+function adoptStage(db, key, stage, session, attempt) {
+  return transaction(db, () => {
+    const run2 = checkAdopt(db, key, stage, session);
+    db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?").run(attempt, key, stage);
+    return run2;
+  });
+}
+function recordArtifacts(db, run2, files) {
+  recordArtifactHashes(db, run2, hashArtifacts(join11(run2.root, run2.workspace), files));
+}
+function hashArtifacts(directory, files) {
+  return files.flatMap((path) => {
+    const file = join11(directory, path);
+    return existsSync11(file) ? [{ path, sha256: sha256(file) }] : [];
+  });
+}
+function recordArtifactHashes(db, run2, artifacts) {
+  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
+  for (const artifact of artifacts) save2.run(run2.key, artifact.path, artifact.sha256);
+}
+function artifactsOf(db, run2) {
+  return db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path").all(run2);
+}
+function lastFinished(db, repo, pr) {
+  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' ORDER BY seq DESC LIMIT 1").get(repo, pr);
+  return row && toRun(row);
+}
+function usageCollectionOf(db, run2) {
+  const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run2);
+  const record3 = row && JSON.parse(row.record);
+  return record3?.schema === 1 ? record3 : void 0;
+}
+function saveUsageCollection(db, run2, record3) {
+  db.prepare("INSERT INTO usage_collections (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(record3));
+}
+function recordUsage(db, run2, sample) {
+  db.prepare(
+    "INSERT INTO usage (run, level, diff_bytes, input_tokens) VALUES (?, ?, ?, ?) ON CONFLICT (run) DO UPDATE SET level = excluded.level, diff_bytes = excluded.diff_bytes, input_tokens = excluded.input_tokens"
+  ).run(run2, sample.level, sample.diffBytes, sample.inputTokens);
+}
+function usageOf(db, run2) {
+  const row = db.prepare("SELECT level, diff_bytes, input_tokens FROM usage WHERE run = ?").get(run2);
+  return row && { level: row.level, diffBytes: row.diff_bytes, inputTokens: row.input_tokens };
+}
+function usageHistory(db, repo, except) {
+  const rows = db.prepare(
+    `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
+       WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
+         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished')`
+  ).all(repo, except ?? null);
+  return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
+}
+function stageHistory(db, repo) {
+  const rows = db.prepare(
+    `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
+     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL ORDER BY r.pr, r.seq DESC`
+  ).all(repo);
+  const seen = /* @__PURE__ */ new Set();
+  const samples = [];
+  const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'");
+  for (const row of rows) {
+    const record3 = JSON.parse(row.record);
+    const config = JSON.parse(row.config_json);
+    const kind = `${row.pr}:${row.incremental}`;
+    if (seen.has(kind) || record3.schema !== 1 || !record3.summary?.rows.length || record3.phase === "draft" || !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue;
+    seen.add(kind);
+    const level = row.level;
+    samples.push({
+      pr: row.pr,
+      level,
+      incremental: row.incremental === 1,
+      diffBytes: config.diffBytes,
+      explainInline: config.explainInline ?? (!config.subagents || inlineExplanationBefore86(level, config.diffBytes)),
+      done: done.all(row.key).map(({ stage }) => stage),
+      rows: record3.summary.rows
+    });
+  }
+  return samples;
+}
+function runEstimateOf(db, run2) {
+  const row = db.prepare("SELECT record FROM run_estimates WHERE run = ?").get(run2);
+  const record3 = row && JSON.parse(row.record);
+  return record3?.schema === 1 ? record3 : void 0;
+}
+function saveRunEstimate(db, run2, estimate) {
+  db.prepare("INSERT INTO run_estimates (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(estimate));
+}
+function finishedRuns(db, repo) {
+  const rows = db.prepare(`
+    SELECT r.*, COALESCE(
+      json_array_length(rr.record, '$.review.findings'),
+      (SELECT COUNT(*) FROM findings f WHERE f.run = r.key)
+    ) AS finding_count
+    FROM runs r LEFT JOIN review_records rr ON rr.run = r.key
+    WHERE r.repo = ? AND r.state = 'finished'
+    ORDER BY r.finished_at DESC, r.seq DESC, r.key DESC
+  `).all(repo);
+  return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
+}
+function runFilterSql({ repo, pr, since }, alias = "r") {
+  const clauses = [`${alias}.state = 'finished'`];
+  const params = [];
+  for (const [column, value2] of [["repo", repo], ["pr", pr]]) {
+    if (value2 === void 0) continue;
+    clauses.push(`${alias}.${column} = ?`);
+    params.push(value2);
+  }
+  if (since !== void 0) {
+    clauses.push(`${alias}.finished_at >= ?`);
+    params.push(since);
+  }
+  return { where: clauses.join(" AND "), params };
+}
+function finishedRunsWhere(db, filter) {
+  const { where, params } = runFilterSql(filter);
+  const rows = db.prepare(`
+    SELECT r.*, p.key AS repository FROM runs r JOIN repos p ON p.id = r.repo
+    WHERE ${where} ORDER BY r.finished_at, p.key, r.pr, r.seq
+  `).all(...params);
+  return rows.map((row) => ({ ...toRun(row), repository: row.repository }));
+}
+function retentionCandidates(db, repo, open, policy, except) {
+  const at2 = Date.now();
+  const rows = db.prepare(`
+    SELECT r.*,
+      ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
+      MAX(r.seq) OVER (PARTITION BY r.pr) AS newest_seq,
+      EXISTS (SELECT 1 FROM runs successor
+              WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
+    FROM runs r WHERE r.repo = ? AND r.state = 'finished'
+    ORDER BY r.pr, rank
+  `).all(repo);
+  return rows.filter((row) => {
+    if (row.baseline || row.rank === 1 && (open.has(row.pr) || row.pr < 0) || row.pr === except && row.seq === row.newest_seq) return false;
+    return policy.perPr !== void 0 && row.rank > policy.perPr || policy.days !== void 0 && row.finished_at !== null && Date.parse(row.finished_at) < at2 - policy.days * 864e5;
+  }).map(toRun);
+}
+function prCleanupInProgress(db, repo, pr) {
+  const claim2 = db.prepare("SELECT pid FROM pr_cleanup WHERE repo = ? AND pr = ?").get(repo, pr);
+  if (!claim2) return false;
+  try {
+    process.kill(claim2.pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+    releasePrCleanup(db, repo, pr, claim2.pid);
+    return false;
+  }
+}
+function claimPrCleanup(db, repo, pr, protectActive) {
+  return transaction(db, () => {
+    if (prCleanupInProgress(db, repo, pr) || preparingRun(db, repo, pr)) return false;
+    if (protectActive && db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active'").get(repo, pr)) return false;
+    db.prepare("INSERT INTO pr_cleanup (repo, pr, pid) VALUES (?, ?, ?)").run(repo, pr, process.pid);
+    return true;
+  });
+}
+function releasePrCleanup(db, repo, pr, pid = process.pid) {
+  db.prepare("DELETE FROM pr_cleanup WHERE repo = ? AND pr = ? AND pid = ?").run(repo, pr, pid);
+}
+function deleteFinishedRun(db, run2) {
+  db.prepare("DELETE FROM runs WHERE key = ? AND state = 'finished'").run(run2.key);
+}
+function deletePrs(db, repo, root, prs, history) {
+  return Number(db.prepare(`
+    DELETE FROM runs WHERE repo = ? AND root = ? AND pr IN (SELECT value FROM json_each(?))
+      AND (? OR state <> 'finished')
+  `).run(repo, root, JSON.stringify(prs), Number(history)).changes);
+}
+function recordedPrs(db, repo, root, history) {
+  return db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? AND (? OR state <> 'finished') ORDER BY pr").all(repo, root, Number(history)).map((r) => r.pr);
+}
+function purgeable(db, repo, history) {
+  const count = (finished) => db.prepare(
+    `SELECT COUNT(*) AS n FROM runs WHERE repo = ? AND (state = 'finished') = ?`
+  ).get(repo, finished ? 1 : 0).n;
+  return { unfinished: count(false), finished: history ? count(true) : 0 };
+}
+function purgeRepo(db, repo, history) {
+  transaction(db, () => {
+    if (history) {
+      db.prepare("DELETE FROM runs WHERE repo = ?").run(repo);
+      db.prepare("DELETE FROM review_queue WHERE repo = ?").run(repo);
+    } else {
+      db.prepare("DELETE FROM runs WHERE repo = ? AND state <> 'finished'").run(repo);
+      db.prepare("DELETE FROM review_queue WHERE repo = ? AND completed = 0").run(repo);
+    }
+  });
+}
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
+var init_state = __esm({
+  "scripts/review/state.ts"() {
+    "use strict";
+    init_check_review();
+    init_config();
+    init_depth();
+    init_repo();
+    init_ultra_lenses();
+    init_target();
+    init_runs();
+    SCHEMA = `
+CREATE TABLE repos (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE runs (
+  key INTEGER PRIMARY KEY,
+  repo INTEGER NOT NULL REFERENCES repos (id),
+  id TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  root TEXT NOT NULL,
+  base TEXT NOT NULL,
+  merge_base TEXT NOT NULL,
+  head TEXT NOT NULL,
+  level TEXT NOT NULL,
+  incremental INTEGER NOT NULL,
+  previous TEXT,
+  state TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  scope_json TEXT,
+  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'headless')),
+  headless_lease_until INTEGER,
+  UNIQUE (repo, id),
+  UNIQUE (repo, pr, seq)
+);
+CREATE UNIQUE INDEX one_active_run ON runs (repo, pr, base, head) WHERE state = 'active';
+CREATE INDEX runs_pr_head ON runs (repo, pr, head);
+CREATE TABLE stages (
+  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  state TEXT NOT NULL,
+  reason TEXT,
+  started_at TEXT,
+  ended_at TEXT,
+  model TEXT,
+  PRIMARY KEY (run, stage)
+);
+CREATE TABLE artifacts (
+  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  PRIMARY KEY (run, path)
+);
+CREATE TABLE usage (
+  run INTEGER PRIMARY KEY REFERENCES runs (key) ON DELETE CASCADE,
+  level TEXT NOT NULL,
+  diff_bytes INTEGER NOT NULL,
+  input_tokens INTEGER NOT NULL
+);
+CREATE TABLE findings (
+  run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+  finding_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  risk TEXT NOT NULL,
+  path TEXT NOT NULL,
+  start_line INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  quote TEXT NOT NULL,
+  rule TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  PRIMARY KEY (run, finding_id)
+);
+CREATE TABLE review_queue (
+  repo INTEGER NOT NULL REFERENCES repos (id),
+  pr INTEGER NOT NULL,
+  head TEXT NOT NULL,
+  completed INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (repo, pr, head)
+);
+CREATE TABLE run_sequences (
+  repo INTEGER NOT NULL REFERENCES repos (id),
+  pr INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (repo, pr)
+);
+`;
+    PER_USER_SCHEMA_VERSION = 9;
+    REVIEW_RECORDS_SCHEMA_VERSION = 10;
+    PR_CLEANUP_SCHEMA_VERSION = 11;
+    USAGE_COLLECTIONS_SCHEMA_VERSION = 12;
+    EVIDENCE_SCHEMA_VERSION = 13;
+    FINDING_STATUS_SCHEMA_VERSION = 14;
+    RUN_ESTIMATES_SCHEMA_VERSION = 15;
+    RUN_OWNERSHIP_SCHEMA_VERSION = 16;
+    RUN_SETUP_SCHEMA_VERSION = 17;
+    SETUP_SCOPE_SCHEMA_VERSION = 18;
+    STAGE_ATTEMPTS_SCHEMA_VERSION = 19;
+    INLINE_REASON_SCHEMA_VERSION = 20;
+    TARGETS_SCHEMA_VERSION = 21;
+    DISMISSAL_KINDS_SCHEMA_VERSION = 22;
+    SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION;
+    openTransactions = /* @__PURE__ */ new WeakMap();
+    now = () => (/* @__PURE__ */ new Date()).toISOString();
+    toRun = (r) => ({
+      key: r.key,
+      repo: r.repo,
+      id: r.id,
+      pr: r.pr,
+      target: r.target ?? prKey(r.pr),
+      seq: r.seq,
+      root: r.root,
+      base: r.base,
+      mergeBase: r.merge_base,
+      head: r.head,
+      level: r.level,
+      incremental: r.incremental === 1,
+      mode: r.mode,
+      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
+      coordinatorSession: r.coordinator_session ?? void 0,
+      waitingFor: r.waiting_for ?? void 0,
+      disposition: r.disposition ?? void 0,
+      dispositionAt: r.disposition_at ?? void 0,
+      dispositionDetail: r.disposition_detail ?? void 0,
+      replacedBy: r.replaced_by ?? void 0,
+      previous: r.previous,
+      ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
+      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
+      state: r.state,
+      createdAt: r.created_at,
+      finishedAt: r.finished_at,
+      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
+    });
+    HEADLESS_LEASE_MS = 12e4;
+    HEADLESS_HEARTBEAT_MS = 2e4;
+    SETUP_TIMEOUT_MS = 12e4;
+    setupExpired = ({ createdAt }) => Date.now() - Date.parse(createdAt) >= SETUP_TIMEOUT_MS;
+    Refused = class extends Error {
+    };
+    leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
+    sha256 = (path) => createHash5("sha256").update(readFileSync14(path)).digest("hex");
+    workspaceFrom = (run2, root) => run2.root === root ? run2.workspace : join11(run2.root, run2.workspace);
+  }
+});
+
+// scripts/review/purge.ts
+var purge_exports = {};
+__export(purge_exports, {
+  main: () => main9
+});
+import { execFileSync as execFileSync9, spawnSync } from "node:child_process";
+import { existsSync as existsSync12, readdirSync as readdirSync2, readFileSync as readFileSync15, realpathSync as realpathSync3, rmSync as rmSync3 } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as join12 } from "node:path";
+function main9({ values: values2 }) {
+  const dryRun = values2["dry-run"] === true;
+  const history = values2.history === true;
+  const git2 = (args, cwd) => execFileSync9("git", args, { cwd, encoding: "utf8", stdio: noInput() }).trim();
+  const root = git2(["rev-parse", "--show-toplevel"]);
+  const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
+  const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
+  const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf("/") + 1)));
+  const commonDir = realpathSync3(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"], root));
+  const tempEntries = (existsSync12(tmpdir()) ? readdirSync2(tmpdir()).filter(isOurs).map((n) => join12(tmpdir(), n)) : []).filter((p) => {
+    const owner = worktreeOwner(p);
+    return owner === void 0 ? olderThan(p, 60 * 60 * 1e3) : owner === commonDir;
+  });
+  const workspaces = worktrees.map((wt) => join12(wt, ".review")).filter(existsSync12);
+  const folders = workspaces.flatMap(
+    (ws) => readdirSync2(ws).flatMap((d) => {
+      const runs2 = join12(ws, d, "runs");
+      return [d, ...existsSync12(runs2) ? readdirSync2(runs2).map((r) => join12(d, "runs", r)) : []].map((f) => ({ ws, f }));
+    })
+  );
+  const appPids = folders.map(({ ws, f }) => join12(ws, f, "app.pids")).filter(existsSync12);
+  const { db, repo } = openRepoDb(root);
+  const runs = purgeable(db, repo, history);
+  const records = [
+    ...runs.unfinished ? [`${runs.unfinished} unfinished run${runs.unfinished === 1 ? "" : "s"}`] : [],
+    ...runs.finished ? [`${runs.finished} finished run${runs.finished === 1 ? "" : "s"}, with usage and findings`] : []
+  ];
+  const refs = git2(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").filter(Boolean);
+  const unfiled = folders.filter(({ ws, f }) => existsSync12(join12(ws, f, "issues"))).flatMap(({ ws, f }) => {
+    const dir = join12(ws, f, "issues");
+    const drafts = Object.fromEntries(readdirSync2(dir).filter((n) => n.endsWith(".md")).map((n) => [n, readFileSync15(join12(dir, n), "utf8")]));
+    return unfiledDrafts(drafts).map((n) => `${f}/issues/${n}`);
+  });
+  const plan = [
+    ["local app processes", appPids],
+    ["temp worktrees", [.../* @__PURE__ */ new Set([...tempWorktrees, ...tempEntries])]],
+    ["review workspaces", workspaces.map((ws) => `${ws} (${readdirSync2(ws).join(", ") || "empty"})`)],
+    ["review refs", refs],
+    [history ? "this repo's recorded runs" : "this repo's unfinished runs (finished runs stay; --history removes them)", records]
+  ];
+  const total = plan.reduce((n, [, items]) => n + items.length, 0);
+  if (!total) {
+    db.close();
+    console.log("nothing to purge");
+    process.exit(0);
+  }
+  for (const [what, items] of plan) {
+    if (items.length) console.log(`${dryRun ? "would remove" : "removing"} ${what}:
+${items.map((i) => `  - ${i}`).join("\n")}`);
+  }
+  if (unfiled.length) console.log(`unfiled issue drafts that go with them:
+${unfiled.map((f) => `  - ${f}`).join("\n")}`);
+  if (dryRun) {
+    db.close();
+    process.exit(0);
+  }
+  const failures = [];
+  const attempt = (what, fn) => {
+    try {
+      fn();
+    } catch (e) {
+      failures.push(`${what}: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+    }
+  };
+  for (const p of appPids) attempt(p, () => stopPids(p, () => {
+  }));
+  for (const wt of tempWorktrees) attempt(`worktree ${wt}`, () => spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" }));
+  attempt("git worktree prune", () => git2(["worktree", "prune"], root));
+  for (const p of tempEntries) attempt(p, () => rmSync3(p, { recursive: true, force: true }));
+  for (const r of refs) attempt(`ref ${r}`, () => git2(["update-ref", "-d", r], root));
+  for (const ws of workspaces) attempt(ws, () => rmSync3(ws, { recursive: true, force: true }));
+  attempt("recorded runs", () => purgeRepo(db, repo, history));
+  db.close();
+  if (failures.length) {
+    console.error(`
+purge incomplete; these failed (rerun to retry):
+${failures.map((f) => `  - ${f}`).join("\n")}`);
+    process.exit(1);
+  }
+  console.log("\npurged");
+}
+var init_purge = __esm({
+  "scripts/review/purge.ts"() {
+    "use strict";
+    init_state();
+    init_cleanup();
+    init_spawn();
+  }
+});
+
+// scripts/review/cleanup.ts
+var cleanup_exports = {};
+__export(cleanup_exports, {
+  APP_WORKTREE_PREFIX: () => APP_WORKTREE_PREFIX,
+  HOUSEKEEPING_INTERVAL_MS: () => HOUSEKEEPING_INTERVAL_MS,
+  REVERT_WORKTREE_PREFIX: () => REVERT_WORKTREE_PREFIX,
+  housekeepingDue: () => housekeepingDue,
+  main: () => main10,
+  markHousekeeping: () => markHousekeeping,
+  olderThan: () => olderThan,
+  pruneRevertWorktrees: () => pruneRevertWorktrees,
+  removeClosedPrs: () => removeClosedPrs,
+  removePr: () => removePr,
+  selectPrs: () => selectPrs,
+  stopApp: () => stopApp,
+  stopPids: () => stopPids,
+  trimRun: () => trimRun,
+  unfiledDrafts: () => unfiledDrafts,
+  worktreeOwner: () => worktreeOwner
+});
+import { execFileSync as execFileSync10, spawnSync as spawnSync2 } from "node:child_process";
+import { existsSync as existsSync13, mkdirSync as mkdirSync4, readdirSync as readdirSync3, readFileSync as readFileSync16, realpathSync as realpathSync4, rmSync as rmSync4, statSync as statSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
+import { basename, dirname as dirname4, join as join13, resolve as resolve2 } from "node:path";
+function unfiledDrafts(drafts) {
+  return Object.entries(drafts).filter(([, body]) => !/^Filed: https?:\/\/\S+/m.test(body)).map(([name]) => name).sort();
+}
+function selectPrs(local, opts) {
+  if (opts.explicit.length) return opts.explicit;
+  if (opts.all) return local;
+  if (!opts.open) return [];
+  return local.filter((n) => n > 0 && !opts.open.has(n) && n !== opts.except);
+}
+function olderThan(p, ms2) {
+  try {
+    return Date.now() - statSync4(p).mtimeMs > ms2;
+  } catch {
+    return true;
+  }
+}
+function worktreeOwner(p) {
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync16(join13(p, ".git"), "utf8"));
+    if (!m) return void 0;
+    const gitdir = resolve2(p, m[1].trim());
+    if (basename(dirname4(gitdir)) !== "worktrees") return void 0;
+    return realpathSync4(dirname4(dirname4(gitdir)));
+  } catch {
+    return void 0;
+  }
+}
+function pruneRevertWorktrees(log = console.log, minAgeMs = 60 * 60 * 1e3) {
+  const ours = (name) => name.startsWith(REVERT_WORKTREE_PREFIX);
+  let removed = 0;
+  const stale = (p) => olderThan(p, minAgeMs);
+  const listed2 = git(["worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)).filter((p) => ours(p.slice(p.lastIndexOf("/") + 1)) && stale(p));
+  for (const p of listed2) {
+    if (existsSync13(join13(p, ".git"))) git(["worktree", "remove", "--force", p]);
+    else rmSync4(p, { recursive: true, force: true });
+    removed++;
+  }
+  git(["worktree", "prune"]);
+  let commonDir;
+  for (const name of existsSync13(tmpdir2()) ? readdirSync3(tmpdir2()) : []) {
+    if (!ours(name) || !stale(join13(tmpdir2(), name))) continue;
+    const path = join13(tmpdir2(), name);
+    const owner = worktreeOwner(path);
+    if (owner !== void 0 && owner !== (commonDir ??= realpathSync4(git(["rev-parse", "--path-format=absolute", "--git-common-dir"])))) continue;
+    rmSync4(path, { recursive: true, force: true });
+    if (!listed2.some((p) => p.endsWith(name))) removed++;
+  }
+  if (removed) log(`pruned ${removed} leftover review worktree(s)`);
+  return removed;
+}
+function localPrs(root, history = false) {
+  const reviewDir = join13(root, ".review");
+  const { db, repo } = openRepoDb(root);
+  try {
+    const numbered = (keys) => keys.filter(isTargetKey).map((key) => targetNumber(db, repo, key, true));
+    const workspaces = numbered(existsSync13(reviewDir) ? readdirSync3(reviewDir) : []);
+    const refs = numbered(git(["for-each-ref", "--format=%(refname)", "refs/review/"], root).split("\n").map((r) => r.slice("refs/review/".length)));
+    const recorded = recordedPrs(db, repo, root, history);
+    return { refs, all: [.../* @__PURE__ */ new Set([...workspaces, ...refs, ...recorded])].sort((a, b) => a - b) };
+  } finally {
+    db.close();
+  }
+}
+function nameOf(root, n, opened) {
+  if (n > 0) return prKey(n);
+  const { db, repo } = opened ?? openRepoDb(root);
+  try {
+    const key = targetKeyOf(db, repo, n);
+    if (!key) throw new Error(`no review target numbered ${n} in this repository`);
+    return key;
+  } finally {
+    if (!opened) db.close();
+  }
+}
+function runFolders(root, name) {
+  const pr = join13(root, ".review", name);
+  const runs = join13(pr, "runs");
+  return [pr, ...existsSync13(runs) ? readdirSync3(runs).map((d) => join13(runs, d)) : []];
+}
+function draftsIn(ws) {
+  const dir = join13(ws, "issues");
+  if (!existsSync13(dir)) return {};
+  return Object.fromEntries(
+    readdirSync3(dir).filter((f) => f.endsWith(".md")).map((f) => [f, readFileSync16(join13(dir, f), "utf8")])
+  );
+}
+function stopPids(file, log = console.log) {
+  if (!existsSync13(file)) return;
+  const pids = readFileSync16(file, "utf8").split("\n").map(Number).filter((p) => Number.isInteger(p) && p > 0);
+  for (const pid of pids) {
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, "SIGTERM");
+        log(`stopped app process ${pid}`);
+        break;
+      } catch {
+      }
+    }
+  }
+  rmSync4(file, { force: true });
+}
+function stopApp(root, name, log = console.log, activeRuns = []) {
+  const protectedSeqs = new Set(activeRuns.flatMap((id) => {
+    const seq = parseRunId(id)?.seq;
+    return seq === void 0 ? [] : [String(seq)];
+  }));
+  for (const folder of runFolders(root, name).filter((folder2) => !protectedSeqs.has(basename(folder2)))) {
+    stopPids(join13(folder, "app.pids"), log);
+    const marker = join13(folder, "app-preparation.json");
+    if (!existsSync13(marker)) continue;
+    try {
+      const prepared = JSON.parse(readFileSync16(marker, "utf8"));
+      const expected = join13(tmpdir2(), `${APP_WORKTREE_PREFIX}${prepared.run}`);
+      if (typeof prepared.run !== "string" || String(parseRunId(prepared.run)?.seq) !== basename(folder) || prepared.path !== expected || worktreeOwner(expected) !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) continue;
+      spawnSync2("git", ["worktree", "remove", "--force", expected], { cwd: root, stdio: "ignore" });
+    } catch {
+    }
+  }
+  const wt = join13(tmpdir2(), `${APP_WORKTREE_PREFIX}${prOf(name) ?? name}`);
+  if (activeRuns.length || !existsSync13(wt)) return;
+  const owner = worktreeOwner(wt);
+  if (owner !== void 0 && owner !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) return;
+  spawnSync2("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
+  rmSync4(wt, { recursive: true, force: true });
+}
+function removePr(root, n, log = console.log, { history = false, protectActive = false, foreign = false } = {}) {
+  const name = nameOf(root, n);
+  const ws = join13(root, ".review", name);
+  const owner = workspaceOwner(ws);
+  if (owner.owner === "foreign" && !foreign) {
+    log(`${name}: kept, its runs are recorded in another state database (${owner.path}); \`reviewkit cleanup ${prOf(name) ?? name}\` removes it anyway`);
+    return false;
+  }
+  const { db, repo } = openRepoDb(root);
+  let unfiled;
+  try {
+    if (!claimPrCleanup(db, repo, n, protectActive)) {
+      if (!protectActive) log(`${name}: cleanup deferred while workspace setup or another cleanup is in progress`);
+      return false;
+    }
+    try {
+      const local = localPrs(root, history);
+      if (!local.all.includes(n)) {
+        if (!protectActive) log(`${name}: nothing to remove`);
+        return false;
+      }
+      unfiled = runFolders(root, name).flatMap((folder) => unfiledDrafts(draftsIn(folder)));
+      if (local.refs.includes(n)) deleteRef(root, name);
+      stopApp(root, name, log);
+      rmSync4(ws, { recursive: true, force: true });
+      deletePrs(db, repo, root, [n], history);
+    } finally {
+      releasePrCleanup(db, repo, n);
+    }
+  } finally {
+    db.close();
+  }
+  log(`removed ${name}${unfiled.length ? ` (with unfiled draft(s): ${unfiled.join(", ")})` : ""}`);
+  return true;
+}
+function trimRun(root, id, log = console.log, opts = {}) {
+  const { db, repo } = openRepoDb(root);
+  const run2 = getRun(db, repo, id);
+  if (!run2) throw new Error(`no run ${id} in this repository`);
+  const ws = join13(run2.root, run2.workspace);
+  const results = ["report.md", ...opts.keepAudit ? ["audit.md"] : [], ...opts.keepExecute ? ["execute.md"] : []];
+  const kept = [...results, "review.json", "checklist.md", ...opts.keepReview ? ["plan.md", "explain.md"] : []];
+  if (opts.dryRun) {
+    log(`would trim run ${id} to ${kept.join(" / ")} + unfiled issue drafts`);
+    return;
+  }
+  if (!results.some((file) => existsSync13(join13(ws, file)))) {
+    throw new Error(`refusing to trim run ${id}: no ${results.join(" or ")} at ${ws}`);
+  }
+  const activeOthers = runsOf(db, repo, run2.pr).filter((r) => r.id !== id && r.state === "active").map((r) => r.id);
+  const othersActive = activeOthers.length > 0;
+  stopApp(run2.root, run2.target, log, activeOthers);
+  if (!othersActive && localPrs(run2.root).refs.includes(run2.pr)) deleteRef(run2.root, run2.target);
+  const unfiled = new Set(unfiledDrafts(draftsIn(ws)));
+  for (const entry of existsSync13(ws) ? readdirSync3(ws) : []) {
+    if (kept.includes(entry)) continue;
+    if (entry === "issues" && unfiled.size) {
+      for (const f of readdirSync3(join13(ws, "issues"))) {
+        if (!unfiled.has(f)) rmSync4(join13(ws, "issues", f), { recursive: true, force: true });
+      }
+      continue;
+    }
+    rmSync4(join13(ws, entry), { recursive: true, force: true });
+  }
+  log(`trimmed run ${id} to ${kept.filter((file) => existsSync13(join13(ws, file))).join(" + ")}${existsSync13(join13(ws, "issues")) ? " + unfiled issue drafts" : ""}`);
+}
+function openPrs(root, log, env = process.env) {
+  const r = spawnSync2("gh", ["pr", "list", "--state", "open", "--limit", "1000", "--json", "number", "--jq", ".[].number"], {
+    cwd: root,
+    stdio: noInput("pipe"),
+    encoding: "utf8",
+    timeout: 3e4,
+    env
+  });
+  if (r.status !== 0) {
+    const reason = r.error?.message || r.stderr.trim() || `gh exited with status ${r.status}`;
+    log(`cleanup skipped: could not list open PRs; no reviews were removed. ${reason}`);
+    return null;
+  }
+  const numbers = r.stdout.trim().split(/\s+/).filter(Boolean);
+  if (numbers.length >= 1e3 || numbers.some((n) => !/^[1-9]\d*$/.test(n))) {
+    log("cleanup skipped: could not get a complete list of open PRs");
+    return null;
+  }
+  return new Set(numbers.map(Number));
+}
+function applyRetention(root, open, policy, dryRun, log, except) {
+  const { db, repo } = openRepoDb(root);
+  try {
+    const select = () => retentionCandidates(db, repo, open, policy, except);
+    const candidates = dryRun ? select() : transaction(db, () => {
+      const runs = select();
+      for (const run2 of runs) deleteFinishedRun(db, run2);
+      return runs;
+    });
+    for (const run2 of candidates) {
+      if (!dryRun) {
+        const workspace = join13(run2.root, run2.workspace);
+        stopPids(join13(workspace, "app.pids"), log);
+        rmSync4(workspace, { recursive: true, force: true });
+      }
+      log(`${dryRun ? "would prune" : "pruned"} run ${run2.id}`);
+    }
+    return candidates.length;
+  } finally {
+    db.close();
+  }
+}
+function removeClosedPrs(root, except, log = console.log, policy = {}, env = process.env, sinceLast = false) {
+  const local = localPrs(root).all.filter((n) => n > 0 && n !== except);
+  if (!local.length && !hasRetention(policy)) return true;
+  const open = openPrs(root, log, env);
+  if (!open) return false;
+  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true });
+  if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : void 0);
+  return true;
+}
+function housekeepingDue(root, now2 = Date.now(), interval = HOUSEKEEPING_INTERVAL_MS) {
+  try {
+    return now2 - statSync4(housekeepingStamp(root)).mtimeMs >= interval;
+  } catch {
+    return true;
+  }
+}
+function markHousekeeping(root) {
+  mkdirSync4(join13(root, ".review"), { recursive: true });
+  writeFileSync4(housekeepingStamp(root), (/* @__PURE__ */ new Date()).toISOString() + "\n");
+}
+async function main10({ positionals, values: values2 }) {
+  if (values2.purge === true) {
+    const other = ["all", "retention", "trim", "keep-audit", "keep-execute", "keep-review"].find((name) => values2[name] === true);
+    if (positionals.length || other) usageError(`reviewkit cleanup --purge takes only --history and --dry-run${other ? `, not --${other}` : ""}`);
+    return (await Promise.resolve().then(() => (init_purge(), purge_exports))).main({ positionals, values: values2 });
+  }
+  const all = values2.all === true;
+  const history = values2.history === true;
+  const trim = values2.trim === true;
+  const retention = values2.retention === true;
+  const keepAudit = values2["keep-audit"] === true;
+  const keepExecute = values2["keep-execute"] === true;
+  const keepReview = values2["keep-review"] === true;
+  const dryRun = values2["dry-run"] === true;
+  const root = git(["rev-parse", "--show-toplevel"]);
+  if (retention) {
+    if (trim || all || history || positionals.length || keepAudit || keepExecute || keepReview) {
+      usageError("usage: reviewkit cleanup --retention [--dry-run]");
+    }
+    const policy = loadSettings().retention;
+    if (!hasRetention(policy)) {
+      console.log("nothing to prune: no retention limits configured");
+      return;
+    }
+    const open2 = openPrs(root, console.warn);
+    if (!open2) {
+      process.exitCode = 1;
+      return;
+    }
+    if (!applyRetention(root, open2, policy, dryRun, console.log)) console.log("nothing to prune");
+    return;
+  }
+  if (history && (trim || all || !positionals.length)) usageError("reviewkit cleanup: --history needs explicit PR numbers or target keys");
+  if (trim) {
+    const notRun = positionals.find((a) => !parseRunId(a));
+    if (!positionals.length || notRun !== void 0) usageError(`reviewkit cleanup --trim needs run ids, like 42-1${notRun ? `; not a run id: ${notRun}` : ""}`);
+    for (const id of positionals) trimRun(root, id, console.log, { dryRun, keepAudit, keepExecute, keepReview });
+    process.exit(0);
+  }
+  if (keepAudit || keepExecute || keepReview) usageError("reviewkit cleanup: --keep-* only go with --trim");
+  const notPr = positionals.find((a) => !/^\d+$/.test(a) && !isTargetKey(a));
+  if (notPr !== void 0) usageError(`reviewkit cleanup: not a PR number or target key: ${notPr}`);
+  const explicit = numberTargets(root, positionals);
+  const local = localPrs(root, history).all;
+  let open = null;
+  if (!explicit.length && !all && local.some((n) => n > 0)) {
+    open = openPrs(root, console.warn);
+    if (!open) process.exit(1);
+  }
+  if (!dryRun) pruneRevertWorktrees();
+  const snapshots = explicit.length || all ? [] : local.filter((n) => n < 0 && nameOf(root, n).startsWith("uncommitted-"));
+  const targets = [...selectPrs(local, { explicit, all, open }), ...snapshots];
+  for (const n of targets) {
+    const name = nameOf(root, n);
+    const kept = !explicit.includes(n) && workspaceOwner(join13(root, ".review", name)).owner === "foreign";
+    if (dryRun) console.log(!local.includes(n) ? `${name}: nothing to remove` : kept ? `would keep ${name}: its runs are recorded in another state database` : `would remove ${name}${history ? " including finished reviews" : ""}${snapshots.includes(n) ? " unless a run of it is active" : ""}`);
+    else removePr(root, n, console.log, { history, foreign: explicit.includes(n), protectActive: snapshots.includes(n) });
+  }
+  if (!targets.length) console.log(local.length ? "nothing to remove: every reviewed PR is still open" : "nothing to remove");
+}
+function numberTargets(root, names) {
+  if (names.every((name) => /^\d+$/.test(name))) return names.map(Number);
+  const { db, repo } = openRepoDb(root);
+  try {
+    return names.map((name) => /^\d+$/.test(name) ? Number(name) : targetNumber(db, repo, name, true));
+  } finally {
+    db.close();
+  }
+}
+var REVERT_WORKTREE_PREFIX, APP_WORKTREE_PREFIX, git, deleteRef, hasRetention, HOUSEKEEPING_INTERVAL_MS, housekeepingStamp;
+var init_cleanup = __esm({
+  "scripts/review/cleanup.ts"() {
+    "use strict";
+    init_args();
+    init_repo();
+    init_runs();
+    init_settings();
+    init_state();
+    init_target();
+    init_spawn();
+    REVERT_WORKTREE_PREFIX = "reviewkit-revert-";
+    APP_WORKTREE_PREFIX = "reviewkit-app-";
+    git = (args, root) => execFileSync10("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
+    deleteRef = (root, name) => git(["update-ref", "-d", `refs/review/${name}`], root);
+    hasRetention = ({ days, perPr }) => days !== void 0 || perPr !== void 0;
+    HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
+    housekeepingStamp = (root) => join13(root, ".review", ".housekeeping");
+  }
+});
+
+// scripts/review/signals.ts
+function parseDiff(diff) {
+  const files = [];
+  let cur;
+  let baseLine = 0;
+  let context = "";
+  for (const line of diff.split("\n")) {
+    const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (header) {
+      cur = { path: header[2], added: [], removed: [], hunkContexts: [], removedAt: [], addedAt: [], deleted: false };
+      files.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    if (line.startsWith("deleted file mode")) cur.deleted = true;
+    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$/.exec(line);
+    if (hunk) {
+      baseLine = Number(hunk[1]);
+      context = hunk[2] ?? "";
+      if (context) cur.hunkContexts.push(context);
+      continue;
+    }
+    if (line.startsWith("+")) {
+      cur.added.push(line.slice(1));
+      cur.addedAt.push({ text: line.slice(1), context });
+    } else if (line.startsWith("-")) {
+      cur.removed.push(line.slice(1));
+      cur.removedAt.push({ line: baseLine, text: line.slice(1), context });
+      baseLine++;
+    } else if (line.startsWith(" ")) baseLine++;
+  }
+  return files;
+}
+function removedBlocks(files) {
+  const code = files.filter((f) => isCode(f.path));
+  const addedWhere = /* @__PURE__ */ new Map();
+  for (const f of code) {
+    for (const a of f.addedAt) {
+      const key = normalize(a.text);
+      if (!addedWhere.has(key)) addedWhere.set(key, /* @__PURE__ */ new Set());
+      addedWhere.get(key).add(`${f.path} \u203A ${declName(a.context)}`);
+    }
+  }
+  const blocks = [];
+  for (const f of code) {
+    if (f.deleted) {
+      const kept = f.removedAt.filter((r) => !isNoise(r.text));
+      if (kept.length) {
+        blocks.push({ path: f.path, from: 1, to: f.removedAt.length, context: "(file deleted)", lines: kept.map((r) => r.text), reappearsIn: [] });
+      }
+      continue;
+    }
+    let run2;
+    for (const r of f.removedAt) {
+      if (isNoise(r.text)) continue;
+      const here = `${f.path} \u203A ${declName(r.context)}`;
+      const where = addedWhere.get(normalize(r.text)) ?? /* @__PURE__ */ new Set();
+      if (where.has(here)) continue;
+      if (run2 && r.context === run2.context && r.line - run2.to <= 3) {
+        run2.to = r.line;
+        run2.lines.push(r.text);
+      } else {
+        run2 = { path: f.path, from: r.line, to: r.line, context: r.context, lines: [r.text], reappearsIn: [] };
+        blocks.push(run2);
+      }
+      for (const w of where) if (!run2.reappearsIn.includes(w)) run2.reappearsIn.push(w);
+    }
+  }
+  return blocks;
+}
+function envNames(lines) {
+  const names = /* @__PURE__ */ new Set();
+  for (const l of lines) for (const m of l.matchAll(ENV_RE)) names.add(m.slice(1).find(Boolean));
+  return names;
+}
+function applyRule(rule, files) {
+  const inScope = files.filter((f) => new RegExp(rule.files).test(f.path));
+  const added = rule.added ? new RegExp(rule.added) : void 0;
+  const hits = added ? inScope.flatMap((f) => f.added.filter((l) => added.test(l)).map((l) => `${f.path}: ${l.trim().slice(0, 160)}`)) : inScope.map((f) => f.path);
+  const unlessFiles = rule.unlessFiles ? new RegExp(rule.unlessFiles) : void 0;
+  const unlessLines = rule.unlessLines ? new RegExp(rule.unlessLines) : void 0;
+  const covered = unlessFiles && files.some((f) => unlessFiles.test(f.path)) || unlessLines && files.some((f) => [...f.added, ...f.removed].some((l) => unlessLines.test(l)));
+  return { title: rule.title, hits, warning: hits.length && rule.note && !covered ? rule.note : void 0 };
+}
+function extractSignals(files, rules = []) {
+  const code = files.filter((f) => isCode(f.path));
+  const added = code.flatMap((f) => f.added);
+  const removed = code.flatMap((f) => f.removed);
+  const envAdded = envNames(added);
+  const envRemoved = envNames(removed);
+  const changedSymbols = [];
+  for (const f of code) {
+    const names = /* @__PURE__ */ new Set();
+    for (const l of [...f.added, ...f.removed]) {
+      const name = firstGroup(DECL_RE.exec(l));
+      if (name) names.add(name);
+    }
+    for (const c of f.hunkContexts) {
+      const name = firstGroup(CONTEXT_DECL_RE.exec(c));
+      if (name) names.add(name);
+    }
+    for (const name of names) changedSymbols.push({ path: f.path, name });
+  }
+  return {
+    envVarsAdded: [...envAdded].filter((n) => !envRemoved.has(n)).sort(),
+    envVarsRemoved: [...envRemoved].filter((n) => !envAdded.has(n)).sort(),
+    rules: rules.map((r) => applyRule(r, files)),
+    changedSymbols
+  };
+}
+function removedSurfaces(files) {
+  const surface = /^\s*(?:export\s|(?:[\w.]+\.)?(?:get|post|put|patch|delete|route|all)\s*\(\s*['"`])/;
+  return files.filter((file) => isCode(file.path)).flatMap((file) => {
+    const additions = new Set(file.added.map(normalize));
+    return file.removedAt.filter((line) => surface.test(line.text) && !additions.has(normalize(line.text))).map((line) => `\`${file.path}:${line.line}\` \`${line.text.trim().slice(0, 160)}\``);
+  });
+}
+var isNoise, normalize, declName, ENV_RE, DECL_RE, CONTEXT_DECL_RE, firstGroup, isCode;
+var init_signals = __esm({
+  "scripts/review/signals.ts"() {
+    "use strict";
+    isNoise = (l) => {
+      const t = l.trim();
+      return !/[A-Za-z0-9]/.test(t) || /^(\/\/|\/\*|\*|#|import\s|from\s+\S+\s+import\s|use\s|package\s|require(_relative)?[\s(]|export\s+(\*|\{)|\}\s*from\s)/.test(t) || /^(return|else|break|continue|try|finally|default:)\s*[;{]?$/.test(t);
+    };
+    normalize = (l) => l.replace(/\s+/g, " ").trim().replace(/[;,]$/, "");
+    declName = (context) => firstGroup(CONTEXT_DECL_RE.exec(context)) ?? context.trim().slice(0, 40);
+    ENV_RE = /process\.env\.([A-Z][A-Z0-9_]+)|process\.env\[['"]([A-Z][A-Z0-9_]+)['"]\]|import\.meta\.env\.([A-Z][A-Z0-9_]+)|os\.environ(?:\.get)?[\[(]\s*['"]([A-Z][A-Z0-9_]+)['"]|os\.getenv\(\s*['"]([A-Z][A-Z0-9_]+)['"]|os\.(?:Getenv|LookupEnv)\(\s*"([A-Z][A-Z0-9_]+)"|ENV(?:\.fetch\(|\[)\s*['"]([A-Z][A-Z0-9_]+)['"]|env::var\(\s*"([A-Z][A-Z0-9_]+)"|getenv\(\s*['"]([A-Z][A-Z0-9_]+)['"]/g;
+    DECL_RE = new RegExp(
+      [
+        /^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/.source,
+        /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/.source,
+        /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)/.source,
+        /^type\s+([A-Z]\w*)\s/.source,
+        /^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z_]\w*)/.source
+      ].join("|")
+    );
+    CONTEXT_DECL_RE = /(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class|def|func(?:\s+\([^)]*\))?|fn)\s+([A-Za-z_$][\w$]*)/;
+    firstGroup = (m) => m?.slice(1).find(Boolean);
+    isCode = (p) => /\.([cm]?[jt]sx?|py|go|rb|ex|exs|rs|java|kt|swift|php|cs|scala|vue|svelte)$/.test(p);
+  }
+});
+
+// scripts/review/estimate.ts
+function stagesToEstimate(skip, secondExplain = false, lenses = false) {
+  const skipped = new Set(Array.isArray(skip) ? skip : Object.keys(skip));
+  return STAGES2.filter((stage) => !skipped.has(stage) && (stage !== "second-explain" || secondExplain) && (stage !== "lenses" || lenses));
+}
+function estimateReview(input) {
+  const { level, incremental, diffBytes, explainInline, history, stageHistory: stageHistory2, rates } = input;
+  const skipped = (Array.isArray(input.skip) ? input.skip : Object.keys(input.skip)).filter((stage) => runStage(stage));
+  const comparable = stageHistory2.filter((sample) => sample.level === level && sample.incremental === incremental);
+  const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage) => {
+    const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
+      const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
+      const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens3 }) => ({ agent, model, tokens: scaled(tokens3, by) }));
+      return { rows, input: inputOf(sum(rows)) };
+    }).sort((a, b) => a.input - b.input);
+    const median3 = candidates[Math.floor(candidates.length / 2)];
+    return { stage, samples: candidates.length, tokens: median3 ? sum(median3.rows) : null, rows: median3?.rows ?? [] };
+  });
+  const missingStages = stages.filter(({ tokens: tokens3 }) => tokens3 === null).map(({ stage }) => stage);
+  const whole = estimateInput(level, diffBytes, history);
+  const known = stages.filter(({ tokens: tokens3 }) => tokens3);
+  const knownInput = Math.ceil(inputOf(sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 })))) / 1e3) * 1e3;
+  const basis = !known.length ? "total" : missingStages.length ? "fallback" : "stages";
+  const inputTokens = basis === "stages" ? knownInput : Math.max(whole.inputTokens, basis === "fallback" ? knownInput : 0);
+  const tokens2 = basis === "stages" ? sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 }))) : null;
+  const estimate = {
+    schema: 1,
+    madeAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
+    level,
+    incremental,
+    diffBytes,
+    explainInline,
+    skipped,
+    basis,
+    inputTokens,
+    samples: basis === "stages" ? Math.min(...stages.map(({ samples }) => samples)) : whole.samples,
+    tokens: tokens2,
+    stages,
+    missingStages,
+    wholeReview: { inputTokens: whole.inputTokens, samples: whole.samples },
+    ...confirmation(inputTokens, level, diffBytes, history)
+  };
+  if (rates) {
+    const rows = stages.flatMap(({ rows: rows2 }) => rows2);
+    const cost = basis === "stages" ? estimateCost({ rows }, rates) : { amount: null, missingModels: [] };
+    estimate.cost = {
+      currency: rates.currency,
+      source: rates.source,
+      asOf: rates.asOf,
+      amount: cost.amount,
+      unavailable: basis !== "stages" ? `no per-stage history for ${missingStages.join(", ")}` : cost.missingModels.length ? `no rates for ${cost.missingModels.join(", ")}` : cost.amount === null ? "no recorded tokens" : null,
+      missingModels: cost.missingModels,
+      models: [...new Set(rows.map(({ model }) => model))].sort()
+    };
+  }
+  return estimate;
+}
+function describeEstimate(estimate) {
+  const { basis, inputTokens, usual, wholeReview, tokens: tokens2, stages, missingStages, cost } = estimate;
+  const scope = estimate.incremental ? "incremental" : "full";
+  const where = `${levelName(estimate.level)} ${scope} review(s)`;
+  const head = `Estimated input: ~${inputTokens.toLocaleString("en-US")} tokens${usual ? `, ${usual}` : ""}`;
+  const whole = wholeReview.samples ? `whole-review model, ${wholeReview.samples === 1 ? "provisional, " : ""}from ${wholeReview.samples} past full review(s) at this level` : "rough guess: no past review at this level to compare";
+  const lines = [`${head} (${basis === "stages" ? `sum of ${stages.length} stages from per-stage history of past ${where}` : basis === "fallback" ? `whole-review fallback: some stages have no per-stage history from past ${where}` : `${whole}; no per-stage history from ${where} here yet`})`];
+  if (tokens2) {
+    lines.push(`  Uncached input ~${formatK(tokens2.input)}, cache writes ~${formatK(tokens2.cacheWrite)}, cache reads ~${formatK(tokens2.cacheRead)}, output ~${formatK(tokens2.output)}`);
+  }
+  if (basis !== "total") {
+    lines.push(`  By stage: ${stages.map(({ stage, samples, tokens: tokens3 }) => tokens3 ? `${stage} ~${formatK(inputOf(tokens3))} (${samplesText(samples)})` : `${stage} no history`).join(", ")}`);
+  }
+  if (basis === "fallback") {
+    const known = stages.reduce((total, { tokens: tokens3 }) => total + (tokens3 ? inputOf(tokens3) : 0), 0);
+    lines.push(`  No comparable history for ${missingStages.join(", ")}: the total is the larger of the whole-review model (~${wholeReview.inputTokens.toLocaleString("en-US")}; ${whole}) and the stages with history (~${formatK(known)}). Token categories are unavailable.`);
+  }
+  if (cost) {
+    lines.push(cost.amount === null ? `  API-equivalent estimate unavailable: ${cost.unavailable}.` : `  API-equivalent estimate: ~${formatAmount(cost.amount)} ${cost.currency} at rates from ${cost.source} (${cost.asOf}), assuming the models past runs used (${cost.models.join(", ")}). Not a subscription charge.`);
+  }
+  return lines;
+}
+var zero3, sum, scaled, runStage, routed, formatK, samplesText;
+var init_estimate = __esm({
+  "scripts/review/estimate.ts"() {
+    "use strict";
+    init_depth();
+    init_rates();
+    init_runs();
+    init_usage();
+    zero3 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+    sum = (rows) => {
+      const total = zero3();
+      for (const { tokens: tokens2 } of rows) for (const kind of tokenKinds) total[kind] += tokens2[kind];
+      return total;
+    };
+    scaled = (tokens2, by) => Object.fromEntries(tokenKinds.map((kind) => [kind, Math.round(tokens2[kind] * by)]));
+    runStage = (stage) => STAGES.includes(stage);
+    routed = (stage) => stage === "explain" || stage === "nearby";
+    formatK = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+    samplesText = (n) => `${n} sample${n === 1 ? ", provisional" : "s"}`;
   }
 });
 
@@ -14799,24 +15730,24 @@ function main11(args) {
   try {
     const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude });
     if (!("active" in result)) return;
-    const { active } = result;
-    const label = describeTarget(active.target);
-    if (active.state === "preparing") {
-      console.error(`reviewkit run refused: run ${active.id} is preparing its workspace; retry after setup settles`);
+    const { active: active2 } = result;
+    const label = describeTarget(active2.target);
+    if (active2.state === "preparing") {
+      console.error(`reviewkit run refused: run ${active2.id} is preparing its workspace; retry after setup settles`);
       process.exitCode = 1;
       return;
     }
-    if (active.headlessLeaseUntil !== void 0) {
-      console.error(`reviewkit run refused: the headless launcher still owns run ${active.id} of ${label}`);
+    if (active2.headlessLeaseUntil !== void 0) {
+      console.error(`reviewkit run refused: the headless launcher still owns run ${active2.id} of ${label}`);
       process.exitCode = 1;
       return;
     }
-    if (joinExisting && (active.coordinatorSession === void 0 || active.coordinatorSession === session)) {
-      console.log(`${label} \u2192 joined run ${active.id}, workspace ${active.workspace}`);
+    if (joinExisting && (active2.coordinatorSession === void 0 || active2.coordinatorSession === session)) {
+      console.log(`${label} \u2192 joined run ${active2.id}, workspace ${active2.workspace}`);
       return;
     }
     console.error(
-      `reviewkit run refused: run ${active.id} is already reviewing this head of ${label} (started ${active.createdAt}). ` + (active.coordinatorSession && active.coordinatorSession !== session ? "Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run." : "Pass --join to continue it, or --replace after confirming its worker stopped.")
+      `reviewkit run refused: run ${active2.id} is already reviewing this head of ${label} (started ${active2.createdAt}). ` + (active2.coordinatorSession && active2.coordinatorSession !== session ? "Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run." : "Pass --join to continue it, or --replace after confirming its worker stopped.")
     );
     process.exitCode = 1;
   } catch (error) {
@@ -16567,25 +17498,25 @@ function programOf(words) {
 }
 function readsOf({ words, reads }) {
   const { program, args } = programOf(words);
-  const plain3 = [];
+  const plain5 = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--") {
-      plain3.push(...args.slice(i + 1));
+      plain5.push(...args.slice(i + 1));
       break;
     }
     if (args[i].startsWith("-")) {
       if (VALUE_FLAGS.has(args[i]) || args[i] === "-n" && (program === "head" || program === "tail")) i++;
-    } else plain3.push(args[i]);
+    } else plain5.push(args[i]);
   }
   if (program === "git") {
-    const [sub, ...rest] = plain3;
+    const [sub, ...rest] = plain5;
     if (sub === "show" || sub === "cat-file") return [...reads, ...rest.flatMap((a) => /^[^:\s]*:(.+)$/.exec(a)?.[1] ?? [])];
     const dashes = args.indexOf("--");
     const read = (path) => !/^:(?:[!^]|\([^)]*\bexclude\b[^)]*\))/.test(path);
     return [...reads, ...dashes >= 0 && ["diff", "log", "grep"].includes(sub) ? args.slice(dashes + 1).filter(read) : []];
   }
   if (!READERS.has(program)) return reads;
-  return [...reads, ...PATTERN_FIRST.has(program) ? plain3.slice(1) : plain3];
+  return [...reads, ...PATTERN_FIRST.has(program) ? plain5.slice(1) : plain5];
 }
 function writesOf({ words, writes }) {
   const { program, args } = programOf(words);
@@ -16596,10 +17527,10 @@ function printf([format = "", ...args]) {
   let next2 = 0;
   do {
     const start = next2;
-    out += unescape(format).replace(/%[-+ #0]*\d*(?:\.\d*)?([a-zA-Z%])/g, (_, kind) => {
+    out += unescape2(format).replace(/%[-+ #0]*\d*(?:\.\d*)?([a-zA-Z%])/g, (_, kind) => {
       if (kind === "%") return "%";
       const arg = args[next2++] ?? "";
-      return kind === "b" ? unescape(arg) : arg;
+      return kind === "b" ? unescape2(arg) : arg;
     });
     if (next2 === start) break;
   } while (next2 < args.length);
@@ -16613,7 +17544,7 @@ function shellPayload(line, file) {
     if (program === "echo") {
       const flags = args.filter((a) => /^-[neE]+$/.test(a)).join("");
       const text3 = args.filter((a) => !/^-[neE]+$/.test(a)).join(" ");
-      return flags.includes("e") ? unescape(text3) : text3;
+      return flags.includes("e") ? unescape2(text3) : text3;
     }
     return "";
   }).join("\n");
@@ -16898,7 +17829,7 @@ function main13({ positionals, values: values2 }) {
   }
   if (violations.length) process.exitCode = 1;
 }
-var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape, unescapeLines, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, violation, testPath, SUBAGENT_STAGES, EXPLAIN_SKILL, writesParaphrase, EXPLAIN_SKIPPED, INLINE_REASON_FLAG, REPEATS;
+var RULES, PREFIXES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape2, unescapeLines, patchFiles, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, violation, testPath, SUBAGENT_STAGES, EXPLAIN_SKILL, writesParaphrase, EXPLAIN_SKIPPED, INLINE_REASON_FLAG, REPEATS;
 var init_trace_check = __esm({
   "scripts/review/trace-check.ts"() {
     "use strict";
@@ -16913,7 +17844,7 @@ var init_trace_check = __esm({
     READERS = /* @__PURE__ */ new Set(["cat", "head", "tail", "less", "more", "nl", "bat", "wc", "sed", "awk", "grep", "egrep", "rg", "jq", "diff", "strings"]);
     PATTERN_FIRST = /* @__PURE__ */ new Set(["sed", "awk", "grep", "egrep", "rg", "jq"]);
     VALUE_FLAGS = /* @__PURE__ */ new Set(["-g", "--glob", "--iglob", "--include", "--exclude", "--exclude-dir", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count", "-c", "--bytes", "--lines"]);
-    unescape = (text3) => text3.replace(/\\([nt\\])/g, (_, c) => c === "n" ? "\n" : c === "t" ? "	" : "\\");
+    unescape2 = (text3) => text3.replace(/\\([nt\\])/g, (_, c) => c === "n" ? "\n" : c === "t" ? "	" : "\\");
     unescapeLines = (text3) => text3.replace(/(?:\\r)?\\n/g, "\n");
     patchFiles = (patch) => [...unescapeLines(patch).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim());
     STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z-]+)`);
@@ -16931,18 +17862,244 @@ var init_trace_check = __esm({
   }
 });
 
+// scripts/review/delivery.ts
+var delivery_exports = {};
+__export(delivery_exports, {
+  closeoutLines: () => closeoutLines,
+  closeoutMain: () => closeoutMain,
+  readReview: () => readReview,
+  renderMain: () => renderMain,
+  verdictLine: () => verdictLine
+});
+import { existsSync as existsSync16, readFileSync as readFileSync20, writeFileSync as writeFileSync6 } from "node:fs";
+import { dirname as dirname6, join as join17, resolve as resolve3 } from "node:path";
+function readReview(target) {
+  if (!parseRunId(target)) {
+    const file = resolve3(target);
+    const review = JSON.parse(readFileSync20(file, "utf8"));
+    const problems = reviewProblems(review);
+    if (problems.length) throw new Error(problems.join("\n"));
+    if (review.specVersion !== "0.7") throw new Error("delivery needs v0.7; older exports need their saved report");
+    return { review, reportPath: join17(dirname6(file), "report.md") };
+  }
+  const { db, run: run2 } = openRun(target);
+  try {
+    const file = join17(run2.root, run2.workspace, "review.json");
+    if (existsSync16(file)) {
+      const problems2 = checkRunReview(db, run2);
+      if (problems2.length) throw new Error(problems2.join("\n"));
+    }
+    const review = existsSync16(file) ? JSON.parse(readFileSync20(file, "utf8")) : reviewRecordOf(db, run2.key)?.review;
+    const problems = reviewProblems(review);
+    if (problems.length) throw new Error(problems.join("\n"));
+    if (review.specVersion !== "0.7") throw new Error("delivery needs v0.7; older exports need their saved report");
+    return { review, reportPath: join17(run2.root, run2.workspace, "report.md") };
+  } finally {
+    db.close();
+  }
+}
+function verdictLine(review) {
+  const counts = review.verdict.counts;
+  return `${counts.Blocker} blockers \xB7 ${counts["Should fix"]} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups: ${review.verdict.blocking ? "recommend requesting changes" : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
+}
+function closeoutLines(review, reportPath, command = `reviewkit report ${review.reviewId} --show`) {
+  const asks = review.findings.filter((finding) => ["Blocker", "Should fix"].includes(finding.category) && (!("verification" in finding) || finding.verification?.outcome !== "disputed"));
+  return [
+    `${subjectLabel(review.subject)}: ${verdictLine(review)}`,
+    ...asks.map((finding) => `- ${finding.category} [${finding.risk}]: ${singleLine(finding.title ?? finding.rule)}${"path" in finding ? ` (${singleLine(finding.path)}:${finding.startLine})` : ""}`),
+    ...reportPath ? [`Full report: ${reportPath}`] : [],
+    `Full report command: ${command}`
+  ].join("\n") + "\n";
+}
+function renderMain({ positionals, values: values2 }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit render <review.json> [--out <file>]");
+  const target = positionals[0];
+  const review = JSON.parse(readFileSync20(target, "utf8"));
+  const problems = reviewProblems(review);
+  if (problems.length) throw new Error(problems.join("\n"));
+  const markdown = renderReview(review);
+  if (typeof values2.out === "string") writeFileSync6(values2.out, markdown);
+  else process.stdout.write(markdown);
+}
+function closeoutMain({ positionals }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit closeout <run|review.json>");
+  const { review, reportPath } = readReview(positionals[0]);
+  const command = parseRunId(positionals[0]) ? void 0 : `reviewkit render '${resolve3(positionals[0]).replaceAll("'", "'\\''")}'`;
+  process.stdout.write(closeoutLines(review, reportPath, command));
+}
+var singleLine;
+var init_delivery = __esm({
+  "scripts/review/delivery.ts"() {
+    "use strict";
+    init_args();
+    init_check_review();
+    init_report();
+    init_run_context();
+    init_runs();
+    init_state();
+    singleLine = (text3) => text3.replace(/[\r\n\t]+/g, " ").trim();
+  }
+});
+
+// scripts/review/adapters.ts
+var adapters_exports = {};
+__export(adapters_exports, {
+  checkOf: () => checkOf,
+  findingBody: () => findingBody,
+  inlineProblems: () => inlineProblems,
+  inlineReviewOf: () => inlineReviewOf,
+  main: () => main14,
+  sarifOf: () => sarifOf
+});
+import { createHash as createHash6 } from "node:crypto";
+import { execFileSync as execFileSync14 } from "node:child_process";
+import { writeFileSync as writeFileSync7 } from "node:fs";
+function findingBody(review, finding) {
+  return [
+    `**${finding.category} [${finding.risk}]: ${plain4(finding.title ?? finding.rule)}**`,
+    finding.what ? `**What happens:** ${plain4(finding.what)}` : "",
+    `**Evidence:** ${plain4(finding.evidence.text)}${"path" in finding ? " \xB7 " + sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: "head" }, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted") : ""}`,
+    finding.reason ? `**Why:** ${plain4(finding.reason)}` : "",
+    finding.fix ? `**Fix:** ${plain4(finding.fix)}` : ""
+  ].filter(Boolean).join("\n\n");
+}
+function sarifOf(review) {
+  const findings = active(review);
+  const rules = [...new Set(findings.map((finding) => finding.rule))].sort();
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [{
+      tool: { driver: {
+        name: "ReviewKit",
+        version: review.verdict.producedBy.version,
+        informationUri: "https://github.com/MBrunoS/reviewkit",
+        rules: rules.map((id) => ({ id, shortDescription: { text: id } }))
+      } },
+      versionControlProvenance: [{ repositoryUri: `${review.subject.origin ?? "https://github.com"}/${review.subject.repository}`, revisionId: review.subject.head }],
+      results: findings.map((finding) => ({
+        ruleId: finding.rule,
+        ruleIndex: rules.indexOf(finding.rule),
+        level: finding.category === "Blocker" ? "error" : finding.category === "Should fix" ? "warning" : "note",
+        message: { text: [finding.title ?? finding.rule, finding.what, finding.evidence.text, finding.reason, finding.fix].filter(Boolean).join("\n"), markdown: findingBody(review, finding) },
+        ..."path" in finding ? { locations: [{ physicalLocation: { artifactLocation: { uri: uri(finding.path) }, region: { startLine: finding.startLine, endLine: finding.endLine } } }] } : {},
+        partialFingerprints: { "reviewkit/findingId/v1": createHash6("sha256").update(finding.findingId).digest("hex") },
+        properties: { category: finding.category, risk: finding.risk, advisory: true, reviewId: review.reviewId }
+      }))
+    }]
+  };
+}
+function checkOf(review) {
+  const guide = guideMarkdown(
+    review.readingGuide ?? [],
+    guideLocation(review.subject, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted"),
+    Object.fromEntries((review.readingGuide ?? []).filter((entry) => entry.why).map((entry) => [entry.path, entry.why]))
+  );
+  return {
+    name: "ReviewKit advisory review",
+    head_sha: review.subject.head,
+    status: "completed",
+    conclusion: "neutral",
+    external_id: `reviewkit:${review.subject.repository}:${review.reviewId}`,
+    output: { title: verdictLine(review), summary: `Advisory AI review. No approval or merge gate.
+
+${guide}` }
+  };
+}
+function inlineReviewOf(review) {
+  if ((review.subject.kind ?? "pullRequest") !== "pullRequest" || !review.subject.pullRequest) throw new Error("inline reviews require a pull request subject");
+  const scope = active(review).filter((finding) => !("path" in finding));
+  return {
+    commit_id: review.subject.head,
+    body: `Advisory ReviewKit draft: ${verdictLine(review)}
+
+Edit and submit this pending review yourself.${scope.map((finding) => "\n\n" + findingBody(review, finding)).join("")}`,
+    // Omitting event creates PENDING; never approve, request changes or submit automatically.
+    comments: active(review).flatMap((finding) => "path" in finding ? [{
+      path: finding.path,
+      line: finding.endLine,
+      side: "RIGHT",
+      ...finding.startLine === finding.endLine ? {} : { start_line: finding.startLine, start_side: "RIGHT" },
+      body: findingBody(review, finding)
+    }] : [])
+  };
+}
+function inlineProblems(review, diff) {
+  const files = filesOf(diff);
+  return active(review).flatMap((finding) => {
+    if (!("path" in finding)) return [];
+    const file = files.find((entry) => entry.to === finding.path);
+    return file?.hunks.some((hunk) => hunk.newCount > 0 && finding.startLine >= hunk.newStart && finding.endLine < hunk.newStart + hunk.newCount) ? [] : [`${finding.path}:${finding.startLine} is outside the reviewed diff`];
+  });
+}
+function main14({ positionals, values: values2 }) {
+  const formats = ["sarif", "github-check", "inline-review"].filter((format2) => values2[format2] === true);
+  if (positionals.length !== 1 || formats.length !== 1) usageError("usage: reviewkit export <run|review.json> --sarif|--github-check|--inline-review [--out <file>] [--publish]");
+  const format = formats[0];
+  if (values2.publish && (format === "sarif" || values2.out)) usageError("--publish is for a GitHub check or pending inline review, without --out");
+  const { review } = readReview(positionals[0]);
+  const payload = format === "sarif" ? sarifOf(review) : format === "github-check" ? checkOf(review) : inlineReviewOf(review);
+  const json = JSON.stringify(payload, null, 2) + "\n";
+  if (!values2.publish) {
+    if (typeof values2.out === "string") writeFileSync7(values2.out, json);
+    else process.stdout.write(json);
+    return;
+  }
+  if (review.presentation?.localHead || review.subject.kind === "uncommitted") throw new Error("cannot publish an unpublished review head");
+  const host = new URL(review.subject.origin ?? "https://github.com").host;
+  const remote = execFileSync14("git", ["remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  if (normaliseRemote(remote).toLowerCase() !== `${host}/${review.subject.repository}`.toLowerCase()) {
+    throw new Error("publishing requires the current checkout\u2019s origin to match the review repository and host");
+  }
+  const api = (args, input) => execFileSync14("gh", ["api", "--hostname", host, ...args], {
+    encoding: "utf8",
+    input,
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+    timeout: 6e4
+  });
+  const repo = `repos/${review.subject.repository}`;
+  const endpoint = format === "github-check" ? `${repo}/check-runs` : `${repo}/pulls/${review.subject.pullRequest}/reviews`;
+  if (format === "inline-review") {
+    const target = `${repo}/pulls/${review.subject.pullRequest}`;
+    const current = JSON.parse(api([target]));
+    if (current.state !== "open" || current.head?.sha !== review.subject.head) throw new Error("the pull request head changed or the PR is closed; review it again before publishing");
+    const diff = api(["-H", "Accept: application/vnd.github.diff", target]);
+    const problems = inlineProblems(review, diff);
+    if (problems.length) throw new Error(problems.join("\n"));
+  }
+  if (format === "github-check" && payload.output.summary.length > 65535) throw new Error("check summary exceeds GitHub\u2019s limit; use the full report or SARIF");
+  const result = JSON.parse(api(["--method", "POST", endpoint, "--input", "-"], json));
+  console.log(JSON.stringify({ id: result.id, url: result.html_url, ...format === "inline-review" ? { state: result.state } : { conclusion: result.conclusion } }));
+}
+var active, plain4, uri;
+var init_adapters = __esm({
+  "scripts/review/adapters.ts"() {
+    "use strict";
+    init_args();
+    init_delivery();
+    init_reading_guide();
+    init_review_content();
+    init_lite_misses();
+    init_repo();
+    active = (review) => review.findings.filter((finding) => !("verification" in finding) || finding.verification?.outcome !== "disputed");
+    plain4 = (value2) => value2.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    uri = (path) => path.split("/").map(encodeURIComponent).join("/");
+  }
+});
+
 // scripts/review/prepare.ts
 var prepare_exports = {};
 __export(prepare_exports, {
   installerCodeSettings: () => installerCodeSettings,
-  main: () => main14,
+  main: () => main15,
   preparationPlan: () => preparationPlan,
   takeLock: () => takeLock
 });
-import { execFileSync as execFileSync14, spawnSync as spawnSync4 } from "node:child_process";
-import { closeSync, existsSync as existsSync16, mkdirSync as mkdirSync6, openSync, readFileSync as readFileSync20, rmSync as rmSync6, writeFileSync as writeFileSync6 } from "node:fs";
+import { execFileSync as execFileSync15, spawnSync as spawnSync4 } from "node:child_process";
+import { closeSync, existsSync as existsSync17, mkdirSync as mkdirSync6, openSync, readFileSync as readFileSync21, rmSync as rmSync6, writeFileSync as writeFileSync8 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
-import { join as join17 } from "node:path";
+import { join as join18 } from "node:path";
 function installerCodeSettings(manager, config) {
   if (manager !== "yarn") return [];
   return [
@@ -16981,12 +18138,12 @@ function takeLock(lock) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       mkdirSync6(lock);
-      writeFileSync6(join17(lock, "pid"), `${process.pid}
+      writeFileSync8(join18(lock, "pid"), `${process.pid}
 `);
       return;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
-      const pid = Number((existsSync16(join17(lock, "pid")) ? readFileSync20(join17(lock, "pid"), "utf8") : "").trim());
+      const pid = Number((existsSync17(join18(lock, "pid")) ? readFileSync21(join18(lock, "pid"), "utf8") : "").trim());
       if (!Number.isInteger(pid) || pid <= 0 || alive(pid)) break;
       rmSync6(lock, { recursive: true, force: true });
     }
@@ -17001,22 +18158,22 @@ function alive(pid) {
     return error.code === "EPERM";
   }
 }
-function main14({ positionals, values: values2 }) {
+function main15({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit prepare <run> [--install]");
   const { db, run: run2 } = openRun(positionals[0]);
   try {
     if (run2.state !== "active") throw new Error(`run ${run2.id} is ${run2.state}`);
     if (run2.mode === "headless" || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not prepare or execute PR code");
     if (run2.waitingFor === "confirmation") throw new Error(`run ${run2.id} is awaiting confirmation`);
-    const ws = join17(run2.root, run2.workspace);
-    const lock = join17(ws, "prepare.lock");
+    const ws = join18(run2.root, run2.workspace);
+    const lock = join18(ws, "prepare.lock");
     takeLock(lock);
     try {
-      const path = join17(tmpdir4(), `${APP_WORKTREE_PREFIX}${run2.id}`);
-      const marker = join17(ws, "app-preparation.json");
-      const git2 = (args, cwd = run2.root) => execFileSync14("git", args, { cwd, encoding: "utf8", stdio: noInput("pipe") }).trim();
-      const prior = existsSync16(marker) ? JSON.parse(readFileSync20(marker, "utf8")) : void 0;
-      const reused = existsSync16(path);
+      const path = join18(tmpdir4(), `${APP_WORKTREE_PREFIX}${run2.id}`);
+      const marker = join18(ws, "app-preparation.json");
+      const git2 = (args, cwd = run2.root) => execFileSync15("git", args, { cwd, encoding: "utf8", stdio: noInput("pipe") }).trim();
+      const prior = existsSync17(marker) ? JSON.parse(readFileSync21(marker, "utf8")) : void 0;
+      const reused = existsSync17(path);
       if (reused) {
         const common = git2(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
         if (worktreeOwner(path) !== common || git2(["rev-parse", "HEAD"], path) !== run2.head || prior?.run !== run2.id || prior.head !== run2.head || prior.path !== path) {
@@ -17032,20 +18189,20 @@ function main14({ positionals, values: values2 }) {
         installed: reused && prior?.installed === true,
         limitations: ["App not started; database, logins, flags and seed data are not prepared."]
       };
-      writeFileSync6(marker, JSON.stringify(result, null, 2) + "\n");
-      const manifestPath = join17(path, "package.json");
-      if (!existsSync16(manifestPath)) result.limitations.push("No root package.json; dependency installation and startup need project instructions.");
+      writeFileSync8(marker, JSON.stringify(result, null, 2) + "\n");
+      const manifestPath = join18(path, "package.json");
+      if (!existsSync17(manifestPath)) result.limitations.push("No root package.json; dependency installation and startup need project instructions.");
       else {
-        const readConfig = (file) => existsSync16(join17(path, file)) ? readFileSync20(join17(path, file), "utf8") : void 0;
+        const readConfig = (file) => existsSync17(join18(path, file)) ? readFileSync21(join18(path, file), "utf8") : void 0;
         result.plan = preparationPlan(
-          JSON.parse(readFileSync20(manifestPath, "utf8")),
-          ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].filter((file) => existsSync16(join17(path, file))),
+          JSON.parse(readFileSync21(manifestPath, "utf8")),
+          ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].filter((file) => existsSync17(join18(path, file))),
           { yarnrcYml: readConfig(".yarnrc.yml"), yarnrc: readConfig(".yarnrc") }
         );
         if (values2.install && !result.installed && result.plan.blocked) {
           result.limitations.push(`Dependency installation refused: ${result.plan.blocked}. Inspect that file, then install yourself if you trust it.`);
         } else if (values2.install && !result.installed) {
-          const log = openSync(join17(ws, "prepare-install.log"), "w", 384);
+          const log = openSync(join18(ws, "prepare-install.log"), "w", 384);
           try {
             const installed2 = spawnSync4(result.plan.manager, result.plan.install, { cwd: path, stdio: ["ignore", log, log], timeout: 3e5 });
             result.installed = installed2.status === 0;
@@ -17057,7 +18214,7 @@ function main14({ positionals, values: values2 }) {
         if (!result.installed && !result.plan.blocked) result.limitations.push("Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.");
         result.limitations.push(...result.plan.limitations);
       }
-      writeFileSync6(marker, JSON.stringify(result, null, 2) + "\n");
+      writeFileSync8(marker, JSON.stringify(result, null, 2) + "\n");
       console.log(JSON.stringify(result));
     } finally {
       rmSync6(lock, { recursive: true, force: true });
@@ -17080,7 +18237,7 @@ var init_prepare = __esm({
 var compare_exports = {};
 __export(compare_exports, {
   compareFindings: () => compareFindings,
-  main: () => main15,
+  main: () => main16,
   predatesFinish: () => predatesFinish,
   reviewTiming: () => reviewTiming
 });
@@ -17100,15 +18257,15 @@ function reviewTiming(stages) {
   }
   const automated = [...spans].filter(([stage]) => stage !== "handoff" && stage !== "finish").map(([, span]) => span);
   const events = automated.flatMap(({ start, end }) => [{ at: start, delta: 1 }, { at: end, delta: -1 }]).sort((a, b) => a.at - b.at);
-  let active = 0;
+  let active2 = 0;
   let union = 0;
   let concurrent = 0;
   let previous = events[0]?.at ?? 0;
   for (const { at: at2, delta } of events) {
-    if (active > 0) union += at2 - previous;
-    if (active > 1) concurrent += at2 - previous;
+    if (active2 > 0) union += at2 - previous;
+    if (active2 > 1) concurrent += at2 - previous;
     previous = at2;
-    active += delta;
+    active2 += delta;
   }
   const handoff = spans.get("handoff");
   const finish = spans.get("finish");
@@ -17190,7 +18347,7 @@ function differences(before, after) {
   if (!isDeepStrictEqual4(loggedModels(before), loggedModels(after))) warnings.push("Different models in collected usage.");
   return warnings;
 }
-function main15({ positionals, values: values2 }) {
+function main16({ positionals, values: values2 }) {
   const [left, right] = positionals;
   if (positionals.length !== 2 || !parseRunId(left) || !parseRunId(right)) {
     usageError("usage: reviewkit compare <before-run> <after-run> [--rates <file>] [--json]");
@@ -17611,7 +18768,7 @@ function stageCells(run2) {
       recorded?.endedAt,
       recorded?.elapsedMs,
       ...tokenCells(used ?? null),
-      join18(used ? [...used.models].sort() : [])
+      join19(used ? [...used.models].sort() : [])
     ];
   };
   const known = new Set(run2.stages.map(({ stage: name }) => name));
@@ -17737,7 +18894,7 @@ function statsSummary(doc) {
   }
   return lines;
 }
-var STATS_VERSION, addTokens, noTokens, allTokens, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join18, findingCells, tokens, plural;
+var STATS_VERSION, addTokens, noTokens, allTokens, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join19, findingCells, tokens, plural;
 var init_stats_export = __esm({
   "scripts/review/stats-export.ts"() {
     "use strict";
@@ -17854,7 +19011,7 @@ var init_stats_export = __esm({
       ]
     };
     CSV_KINDS = Object.keys(CSV_COLUMNS);
-    join18 = (values2) => values2.length ? values2.join(";") : null;
+    join19 = (values2) => values2.length ? values2.join(";") : null;
     findingCells = (run2) => (run2.findings?.items ?? []).map((f) => [
       run2.repository,
       run2.id,
@@ -17871,11 +19028,11 @@ var init_stats_export = __esm({
       f.endLine,
       f.quote,
       f.verification,
-      join18(f.models),
+      join19(f.models),
       f.status,
       f.decision,
       f.reason,
-      join18(f.stages ?? []),
+      join19(f.stages ?? []),
       f.dismissalKind
     ]);
     tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
@@ -17885,8 +19042,8 @@ var init_stats_export = __esm({
 
 // scripts/review/analytics.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { existsSync as existsSync17, mkdirSync as mkdirSync7, realpathSync as realpathSync5, writeFileSync as writeFileSync7 } from "node:fs";
-import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute5, join as join19, relative, resolve as resolve3 } from "node:path";
+import { existsSync as existsSync18, mkdirSync as mkdirSync7, realpathSync as realpathSync5, writeFileSync as writeFileSync9 } from "node:fs";
+import { basename as basename3, dirname as dirname7, isAbsolute as isAbsolute5, join as join20, relative, resolve as resolve4 } from "node:path";
 function pageViews(doc) {
   const runs = doc.runs;
   const sum2 = (t) => t.input + t.cacheWrite + t.cacheRead + t.output;
@@ -18351,16 +19508,16 @@ function analyticsHtml(doc) {
 }
 function defaultReportPath(repository, env = process.env) {
   const name = repository === null ? "all-repos" : repository.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "repository";
-  return join19(dataDir(env), "reports", `analytics-${name}.html`);
+  return join20(dataDir(env), "reports", `analytics-${name}.html`);
 }
 function realTarget(path) {
-  let dir = dirname6(path);
+  let dir = dirname7(path);
   const rest = [basename3(path)];
-  while (!existsSync17(dir) && dirname6(dir) !== dir) {
+  while (!existsSync18(dir) && dirname7(dir) !== dir) {
     rest.unshift(basename3(dir));
-    dir = dirname6(dir);
+    dir = dirname7(dir);
   }
-  return join19(realpathSync5(dir), ...rest);
+  return join20(realpathSync5(dir), ...rest);
 }
 function trackedTreeProblem(path, root) {
   if (!root) return void 0;
@@ -18420,11 +19577,11 @@ ${ANALYTICS_USAGE}`);
   } finally {
     db.close();
   }
-  const out = values2.out ? resolve3(String(values2.out)) : defaultReportPath(values2["all-repos"] ? null : doc.repositories[0]);
+  const out = values2.out ? resolve4(String(values2.out)) : defaultReportPath(values2["all-repos"] ? null : doc.repositories[0]);
   const problem = trackedTreeProblem(out, root);
   if (problem) usageError(`reviewkit status: ${problem}`);
-  mkdirSync7(dirname6(out), { recursive: true });
-  writeFileSync7(out, analyticsHtml(doc));
+  mkdirSync7(dirname7(out), { recursive: true });
+  writeFileSync9(out, analyticsHtml(doc));
   log(`Wrote ${out} (${doc.runs.length} finished review${doc.runs.length === 1 ? "" : "s"})`);
   if (!values2.open) return;
   const opened = (deps.open ?? openFile)(out);
@@ -18514,7 +19671,7 @@ function parseSince(value2) {
   const at2 = Date.parse(value2);
   return Number.isFinite(at2) ? new Date(at2).toISOString() : void 0;
 }
-function main16({ positionals, values: values2 }) {
+function main17({ positionals, values: values2 }) {
   if (values2.html || values2.open || values2.out !== void 0) {
     if (values2.json || values2.csv !== void 0) usageError(`reviewkit status: choose one of --json, --csv or the page (--html, --open)
 ${STATS_USAGE}`);
@@ -18575,8 +19732,8 @@ var init_stats = __esm({
 
 // scripts/review/revert-job.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { existsSync as existsSync18, linkSync as linkSync2, mkdirSync as mkdirSync8, readdirSync as readdirSync4, readFileSync as readFileSync21, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
-import { join as join20 } from "node:path";
+import { existsSync as existsSync19, linkSync as linkSync2, mkdirSync as mkdirSync8, readdirSync as readdirSync4, readFileSync as readFileSync22, rmSync as rmSync7, writeFileSync as writeFileSync10 } from "node:fs";
+import { join as join21 } from "node:path";
 function revertOff(run2, settingOn) {
   if (run2.level === "lite") return "Lite runs no revert check";
   if (run2.mode === "headless") return "headless review does not run PR code";
@@ -18587,7 +19744,7 @@ function revertOff(run2, settingOn) {
 function savedResult(ws, { base, head }, mutation) {
   const read = (name) => {
     try {
-      return JSON.parse(readFileSync21(join20(ws, name), "utf8"));
+      return JSON.parse(readFileSync22(join21(ws, name), "utf8"));
     } catch {
       return void 0;
     }
@@ -18606,7 +19763,7 @@ function pidAlive(pid) {
     return error.code === "EPERM";
   }
   try {
-    const stat = readFileSync21(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync22(`/proc/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
   } catch {
     return true;
@@ -18623,32 +19780,32 @@ function newestOwner(dir) {
   if (generation === 0) return void 0;
   let pid = 0;
   try {
-    pid = JSON.parse(readFileSync21(join20(dir, String(generation)), "utf8")).pid;
+    pid = JSON.parse(readFileSync22(join21(dir, String(generation)), "utf8")).pid;
   } catch {
   }
   return { generation, pid, released: names.includes(`${generation}.released`) };
 }
 function liveJob(ws) {
-  const owner = newestOwner(join20(ws, REVERT_LOCK));
+  const owner = newestOwner(join21(ws, REVERT_LOCK));
   return owner && live(owner) ? { pid: owner.pid } : void 0;
 }
 function acquireLock(ws, pinned) {
-  const dir = join20(ws, REVERT_LOCK);
+  const dir = join21(ws, REVERT_LOCK);
   mkdirSync8(dir, { recursive: true });
-  const draft = join20(dir, `.draft-${randomUUID5()}`);
-  writeFileSync8(draft, JSON.stringify({ pid: process.pid, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n");
+  const draft = join21(dir, `.draft-${randomUUID5()}`);
+  writeFileSync10(draft, JSON.stringify({ pid: process.pid, ...pinned, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n");
   try {
     for (; ; ) {
       const owner = newestOwner(dir);
       if (owner && live(owner)) return { pid: owner.pid };
       const generation = (owner?.generation ?? 0) + 1;
       try {
-        linkSync2(draft, join20(dir, String(generation)));
+        linkSync2(draft, join21(dir, String(generation)));
       } catch (error) {
         if (error.code === "EEXIST") continue;
         throw error;
       }
-      process.on("exit", () => writeFileSync8(join20(dir, `${generation}.released`), ""));
+      process.on("exit", () => writeFileSync10(join21(dir, `${generation}.released`), ""));
       return { acquired: true };
     }
   } finally {
@@ -18672,17 +19829,17 @@ function revertLaunch({ run: run2, stages, settingOn, trivialCandidate, saved, r
   return { start: true, command };
 }
 function revertCommand(cli, runId2, ws) {
-  return `${JSON.stringify(cli)} revert-check ${runId2} > ${JSON.stringify(join20(ws, REVERT_LOG))} 2>&1`;
+  return `${JSON.stringify(cli)} revert-check ${runId2} > ${JSON.stringify(join21(ws, REVERT_LOG))} 2>&1`;
 }
 function revertLaunchFor(run2, stages, ctx, cli) {
-  const ws = join20(run2.root, run2.workspace);
+  const ws = join21(run2.root, run2.workspace);
   const pinned = ctx.meta.base && ctx.meta.head ? { base: ctx.meta.base, head: ctx.meta.head } : void 0;
   return revertLaunch({
     run: run2,
     stages,
     settingOn: ctx.settingOn,
     trivialCandidate: ctx.trivialCandidate,
-    saved: pinned !== void 0 && existsSync18(ws) && savedResult(ws, pinned, mutationStage(run2).run),
+    saved: pinned !== void 0 && existsSync19(ws) && savedResult(ws, pinned, mutationStage(run2).run),
     running: liveJob(ws) !== void 0,
     command: revertCommand(cli, run2.id, ws)
   });
@@ -18700,14 +19857,14 @@ var init_revert_job = __esm({
 });
 
 // scripts/review/stage-spec.ts
-import { existsSync as existsSync19, readFileSync as readFileSync22 } from "node:fs";
-import { join as join21 } from "node:path";
+import { existsSync as existsSync20, readFileSync as readFileSync23 } from "node:fs";
+import { join as join22 } from "node:path";
 function limitWords(stage, key) {
   return key === "leads" && stage !== "nearby" ? "follow-up leads to trace past the changed code and its listed callers (a removed helper's own callees, a caller's callers)" : LIMIT_WORDS[key];
 }
 function emptyLeadSection(path, heading, optional = false, explicitNone = false) {
-  if (!existsSync19(path)) return false;
-  const lines = readFileSync22(path, "utf8").split(/\r?\n/);
+  if (!existsSync20(path)) return false;
+  const lines = readFileSync23(path, "utf8").split(/\r?\n/);
   const label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
   const matches = lines.flatMap((line, index2) => {
     const value2 = label(line);
@@ -18726,11 +19883,11 @@ function emptyLeadSection(path, heading, optional = false, explicitNone = false)
 }
 function executeOnDemand(run2, stage) {
   if (stage !== "execute" || run2.level !== "standard") return null;
-  return emptyLeadSection(join21(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
+  return emptyLeadSection(join22(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
 }
 function auditRevertCheck(run2, settings, root) {
   const off = revertOff(run2, settings.stages.revertCheck);
-  return off ? { run: false, reason: off } : { run: true, command: revertCommand(join21(root, "bin", "reviewkit"), run2.id, join21(run2.root, run2.workspace)) };
+  return off ? { run: false, reason: off } : { run: true, command: revertCommand(join22(root, "bin", "reviewkit"), run2.id, join22(run2.root, run2.workspace)) };
 }
 function routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads) {
   if (stage === "second-explain") return { background: true };
@@ -18756,7 +19913,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!isStoredLevel(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
   const lite = isLitePass(run2, stage);
-  const workspace = join21(run2.root, run2.workspace);
+  const workspace = join22(run2.root, run2.workspace);
   const second = stage === "second-explain";
   const lenses = enabledLenses(run2.level, run2.config?.stages);
   const ultra = run2.level === "ultra" ? run2.config?.stages : void 0;
@@ -18773,7 +19930,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]]));
   const tokens2 = run2.config?.budget ? run2.config.budget.tokens : settings.budget.tokens[run2.level] ?? null;
   const blind = BLIND_STAGES.includes(stage);
-  const cliQuoted = JSON.stringify(join21(root, "bin", "reviewkit"));
+  const cliQuoted = JSON.stringify(join22(root, "bin", "reviewkit"));
   return {
     version: 1,
     toolRoot: root,
@@ -18824,14 +19981,14 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       add: `${cliQuoted} evidence add ${run2.id} --json`,
       resolve: `${cliQuoted} evidence resolve ${run2.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`
     } } : {},
-    skillPath: join21(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
-    cli: join21(root, "bin", "reviewkit"),
-    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join21(workspace, file)),
+    skillPath: join22(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
+    cli: join22(root, "bin", "reviewkit"),
+    inputs: (lite ? LITE_INPUTS : INPUTS[stage]).map((file) => join22(workspace, file)),
     previousRun: second ? null : run2.previous,
-    previousWorkspace: second ? null : baseline ?? (previous ? join21(previous.root, previous.workspace) : null),
+    previousWorkspace: second ? null : baseline ?? (previous ? join22(previous.root, previous.workspace) : null),
     ...findingsKnown ? { baselineFindings: earlierFindings } : {},
     output: {
-      rules: readFileSync22(join21(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
+      rules: readFileSync23(join22(root, "skills", "review-pr", "output-rules.md"), "utf8").trim(),
       files: [...OUTPUT[stage] ? [OUTPUT[stage]] : [], ...stage === "report" ? ["review.json", "report-prose.json", "checklist.md (when manual checks remain)"] : [], ...stage === "nearby" ? ["issues/*.md (only proven leads)"] : [], ...stage === "handoff" ? ["checklist.md (with preparation and results fields)"] : []],
       reply: second ? "One line: artifact path and the model that did the work. Do not paste the file." : background ? "One line: artifact path and finding counts. Do not paste the file." : "Follow the stage skill, including any reviewer hand-off."
     },
@@ -18854,7 +20011,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       ...run2.mode === "headless" && stage !== "finish" && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s) && (!isOptInStage(s) || s === "lenses" && lenses.length > 0)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       ...!second ? ["For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only."] : [],
-      ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join21(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
+      ...stage === "report" ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join22(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
       ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason. Each dismissed finding has a dismissalKind saying why: contradicted (its reason cites the code that handles it; recheck that code), decided (settled outside the code), not-worth-it (valid but not worth acting on), unknown (recorded before kinds).'] : [],
       ...second ? ["Work independently. Read only the listed inputs and pinned source. Leave every other stage output and the evidence ledger closed, including explain.md. Write only second-explain.md."] : [],
       ...stage === "explain" && pinnedModels ? ["Tell the coordinator which model actually completed this work so it can be recorded on submit for the independent second explainer."] : [],
@@ -18870,16 +20027,16 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   };
 }
 function specContext(db, run2) {
-  const meta = JSON.parse(readFileSync22(join21(run2.root, run2.workspace, "meta.json"), "utf8"));
+  const meta = JSON.parse(readFileSync23(join22(run2.root, run2.workspace, "meta.json"), "utf8"));
   if (meta.run !== run2.id || meta.head !== run2.head || meta.base !== run2.base) throw new Refused("run workspace metadata does not match its recorded run/base/head");
   if (!Number.isFinite(meta.diffBytes) || meta.diffBytes < 0) throw new Refused("run metadata has no valid diffBytes");
-  const intentPath = join21(run2.root, run2.workspace, "intent.md");
-  const trivialCandidate = meta.trivialTicked === true && existsSync19(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync22(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
+  const intentPath = join22(run2.root, run2.workspace, "intent.md");
+  const trivialCandidate = meta.trivialTicked === true && existsSync20(intentPath) && (meta.intentBoundary !== void 0 || !readFileSync23(intentPath, "utf8").includes("Marked trivial, but touches runtime code"));
   return { meta, trivialCandidate, settings: loadSettings(), stages: stagesOf(db, run2.key) };
 }
 function noNearbyLeadsFor(run2, stage, stages) {
-  const workspace = join21(run2.root, run2.workspace);
-  return stage === "nearby" && emptyLeadSection(join21(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join21(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join21(workspace, "execute.md"), "Nearby leads", true));
+  const workspace = join22(run2.root, run2.workspace);
+  return stage === "nearby" && emptyLeadSection(join22(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join22(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join22(workspace, "execute.md"), "Nearby leads", true));
 }
 function runsInSubagent(run2, stage, host, ctx) {
   return routing(run2, stage, host, ctx.settings, ctx.trivialCandidate, noNearbyLeadsFor(run2, stage, ctx.stages)).background;
@@ -18907,7 +20064,7 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     if (blocker) throw new Refused(`second explainer cannot run: ${blocker}`);
   }
   const previous = name !== "second-explain" && run2.previous ? getRun(db, repo, run2.previous) : void 0;
-  const baseline = run2.incremental && ctx.meta.baseline === "baseline" ? join21(run2.root, run2.workspace, "baseline") : void 0;
+  const baseline = run2.incremental && ctx.meta.baseline === "baseline" ? join22(run2.root, run2.workspace, "baseline") : void 0;
   const result = stageSpec(
     run2,
     name,
@@ -18925,12 +20082,12 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     testPatterns(projectConfigOf(run2))
   );
   if (name === "report" && ctx.stages.some(({ stage, state }) => stage === "second-explain" && state === "done")) {
-    result.inputs.push(join21(result.workspace, OUTPUT["second-explain"]));
+    result.inputs.push(join22(result.workspace, OUTPUT["second-explain"]));
   }
   if (name === "report" && ctx.stages.some(({ stage, state }) => stage === "lenses" && state === "done")) {
-    result.inputs.push(join21(result.workspace, OUTPUT.lenses));
+    result.inputs.push(join22(result.workspace, OUTPUT.lenses));
   }
-  if (!existsSync19(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
+  if (!existsSync20(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
   return result;
 }
 function spec({ positionals, values: values2 }) {
@@ -18997,8 +20154,9 @@ var init_stage_spec = __esm({
       nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
       lenses: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md"],
       report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
-      handoff: ["meta.json", "intent.md", "report.md", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
-      finish: ["meta.json", "report.md", "review.json", "report-prose.json", "checklist.md"]
+      handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
+      // report.md stays an input for drafts made before v0.7, which have no complete review.json.
+      finish: ["meta.json", "review.json", "report.md", "report-prose.json", "checklist.md"]
     };
     LITE_SKILL = "review-lite";
     LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", MECHANICAL_FILE, "project.md", "org-misses.md", COMMENTS_FILE, NON_FINDINGS_FILE];
@@ -19043,20 +20201,20 @@ __export(stage_exports, {
   guardFinish: () => guardFinish,
   guardPinned: () => guardPinned,
   listRuns: () => listRuns,
-  main: () => main17,
+  main: () => main18,
   next: () => next,
   runDetails: () => runDetails,
   status: () => status
 });
 import { randomUUID as randomUUID6 } from "node:crypto";
-import { existsSync as existsSync20, readFileSync as readFileSync23, statSync as statSync6 } from "node:fs";
-import { join as join22 } from "node:path";
+import { existsSync as existsSync21, readFileSync as readFileSync24, statSync as statSync6 } from "node:fs";
+import { join as join23 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function refuse(why) {
   console.error(`reviewkit stage refused: ${why}`);
   process.exit(1);
 }
-function main17({ positionals, values: values2 }) {
+function main18({ positionals, values: values2 }) {
   const [action, id, ...names] = positionals;
   const model = typeof values2.model === "string" ? values2.model.trim() : values2.model;
   if (model !== void 0 && (action !== "done" || !knownModel(model))) {
@@ -19118,7 +20276,7 @@ function guardFinish(run2, action) {
   }
   if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
     try {
-      requireHumanConfirmation(join22(run2.root, run2.workspace));
+      requireHumanConfirmation(join23(run2.root, run2.workspace));
     } catch (error) {
       throw new Refused(error.message);
     }
@@ -19134,22 +20292,22 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
       throw new Refused("second-explain requires --model naming the pinned alternate model, distinct from the recorded primary");
     }
   }
-  const ws = join22(run2.root, run2.workspace);
+  const ws = join23(run2.root, run2.workspace);
   const file = OUTPUT[stage];
-  if (file && (!existsSync20(join22(ws, file)) || statSync6(join22(ws, file)).size === 0)) {
+  if (file && (!existsSync21(join23(ws, file)) || statSync6(join23(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run2, root)}. Write it, then mark the stage done`);
   }
   if (stage === "lenses") {
-    const problem = lensOutputProblem(readFileSync23(join22(ws, OUTPUT.lenses), "utf8"), enabledLenses(run2.level, run2.config?.stages));
+    const problem = lensOutputProblem(readFileSync24(join23(ws, OUTPUT.lenses), "utf8"), enabledLenses(run2.level, run2.config?.stages));
     if (problem) throw new Refused(problem);
   }
-  if ((stage === "explain" || stage === "second-explain") && !hasParaphrase(readFileSync23(join22(ws, file), "utf8"))) {
+  if ((stage === "explain" || stage === "second-explain") && !hasParaphrase(readFileSync24(join23(ws, file), "utf8"))) {
     throw new Refused(`${file} has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`);
   }
   const deepFile = NEEDS_DEEP_FILES[stage];
   const deepText = deepFile ? (() => {
     try {
-      return readFileSync23(join22(ws, deepFile), "utf8");
+      return readFileSync24(join23(ws, deepFile), "utf8");
     } catch {
       return "";
     }
@@ -19179,7 +20337,7 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
         if (fastApprovalInput(current)) throw new Refused("an opt-in Lite verdict requires a structured report");
         recordArtifacts(db, current, ["report.md"]);
         if (stage === "finish") {
-          saveReviewRecord(db, current.key, { markdown: readFileSync23(join22(ws, "report.md"), "utf8") });
+          saveReviewRecord(db, current.key, { markdown: readFileSync24(join23(ws, "report.md"), "utf8") });
           recordLifecycle(db, current);
         }
         return;
@@ -19189,8 +20347,8 @@ function completeStage(db, run2, root, stage, { model, session, attempt, inlineR
         if (problems.length) throw new Refused(problems.join("\n"));
         if (stage === "finish") {
           const saved = reviewRecordOf(db, current.key);
-          const review = JSON.parse(readFileSync23(join22(ws, "review.json"), "utf8"));
-          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync23(join22(ws, "report.md"), "utf8")) {
+          const review = JSON.parse(readFileSync24(join23(ws, "review.json"), "utf8"));
+          if (!saved || !("prose" in saved) || !isDeepStrictEqual5(saved.review, review) || renderRecord(saved) !== readFileSync24(join23(ws, "report.md"), "utf8")) {
             throw new Refused("stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final");
           }
           recordLifecycle(db, current);
@@ -19254,7 +20412,7 @@ function status({ positionals, values: values2 }) {
   const oneRun = ["line", "record"].find((flag2) => values2[flag2] !== void 0);
   if (!positionals.length) {
     if (oneRun) usageError(`reviewkit status: --${oneRun} needs a PR or run`);
-    if (ALL_REVIEWS_FLAGS.some((flag2) => values2[flag2] !== void 0) || values2.json) return main16({ positionals, values: values2 });
+    if (ALL_REVIEWS_FLAGS.some((flag2) => values2[flag2] !== void 0) || values2.json) return main17({ positionals, values: values2 });
     return listRuns({ positionals, values: values2 });
   }
   const allReviews = ALL_REVIEWS_FLAGS.find((flag2) => flag2 !== "verbose" && values2[flag2] !== void 0);
@@ -19265,7 +20423,7 @@ function status({ positionals, values: values2 }) {
       runsOfPr({ positionals, values: values2 });
       console.log("");
     }
-    return main8({ positionals, values: values2 });
+    return main4({ positionals, values: values2 });
   }
   runsOfPr({ positionals, values: values2 });
 }
@@ -19373,15 +20531,15 @@ __export(work_exports, {
   afterFinish: () => afterFinish,
   claim: () => claim,
   inlineReasonArg: () => inlineReasonArg,
-  main: () => main18,
+  main: () => main19,
   nextClaim: () => nextClaim,
   standing: () => standing,
   submit: () => submit,
   withRevertCheck: () => withRevertCheck
 });
 import { randomUUID as randomUUID7 } from "node:crypto";
-import { existsSync as existsSync21, readFileSync as readFileSync24 } from "node:fs";
-import { join as join23 } from "node:path";
+import { existsSync as existsSync22, readFileSync as readFileSync25 } from "node:fs";
+import { join as join24 } from "node:path";
 function standing(run2, stages) {
   const next2 = nextStages(run2.state, stages);
   const row = (stage) => stages.find((s) => s.stage === stage);
@@ -19578,8 +20736,8 @@ function renderForSubmit(db, repo, run2, host, session, attempt) {
 ${error.message}${copied.length ? `
 The report copies these as written, so they can cause it: ${copied.join("; ")}. Edit a Needs Deep line in its file. An unchecked item can't be edited: resolve it only if you did the work, otherwise fail the report and name the item` : ""}`;
   }
-  const ws = join23(run2.root, run2.workspace);
-  if (["verification.json", "verification-input.json"].some((file) => existsSync21(join23(ws, file)))) return void 0;
+  const ws = join24(run2.root, run2.workspace);
+  if (["verification.json", "verification-input.json"].some((file) => existsSync22(join24(ws, file)))) return void 0;
   const batch = JSON.parse(renderReport(db, repo, run2.id, { verificationInput: host }));
   if (!batch.model || !batch.candidates.length) return void 0;
   const subject = batch.scope === "all" ? "finding(s)" : "unproven claim(s)";
@@ -19587,12 +20745,12 @@ The report copies these as written, so they can cause it: ${copied.join("; ")}. 
 ${JSON.stringify(batch)}`;
 }
 function copiedProblems(db, run2) {
-  const ws = join23(run2.root, run2.workspace);
+  const ws = join24(run2.root, run2.workspace);
   const unchecked = evidenceOf(db, run2.key).flatMap(({ evidenceId, stage, record: record3 }) => {
     const problem = record3.kind === "unchecked" && !record3.resolved ? copiedTextProblem(record3.what) : void 0;
     return problem ? [`unchecked ${evidenceId} (${stage}) ${problem}`] : [];
   });
-  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync21(join23(ws, file)) ? [] : needsDeep(readFileSync24(join23(ws, file), "utf8")).flatMap((line) => {
+  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync22(join24(ws, file)) ? [] : needsDeep(readFileSync25(join24(ws, file), "utf8")).flatMap((line) => {
     const problem = copiedTextProblem(line);
     return problem ? [`${file}'s "## Needs Deep" line "${line}" ${problem}`] : [];
   }));
@@ -19623,13 +20781,13 @@ function withRevertCheck(db, repo, id, result) {
     const run2 = getRun(db, repo, id);
     if (!run2) return result;
     const ctx = specContext(db, run2);
-    const launch = revertLaunchFor(run2, ctx.stages, { settingOn: ctx.settings.stages.revertCheck, trivialCandidate: ctx.trivialCandidate, meta: ctx.meta }, join23(toolRoot(), "bin", "reviewkit"));
+    const launch = revertLaunchFor(run2, ctx.stages, { settingOn: ctx.settings.stages.revertCheck, trivialCandidate: ctx.trivialCandidate, meta: ctx.meta }, join24(toolRoot(), "bin", "reviewkit"));
     return launch.start ? { ...result, revertCheck: { command: launch.command } } : result;
   } catch {
     return result;
   }
 }
-function main18({ positionals, values: values2 }) {
+function main19({ positionals, values: values2 }) {
   const usage = "usage: reviewkit work <run> --host claude|codex [--stage <stage> [--adopt]]";
   if (positionals.length !== 1) usageError(usage);
   const stage = values2.stage;
@@ -19776,7 +20934,7 @@ __export(headless_exports, {
   HEADLESS_CLAUDE_EFFORT: () => HEADLESS_CLAUDE_EFFORT,
   agentLaunch: () => agentLaunch,
   headlessPromptLine: () => headlessPromptLine,
-  main: () => main19,
+  main: () => main20,
   perStageSessions: () => perStageSessions,
   runStages: () => runStages,
   sessionStages: () => sessionStages,
@@ -19784,13 +20942,13 @@ __export(headless_exports, {
   watch: () => watch
 });
 import { randomUUID as randomUUID8 } from "node:crypto";
-import { execFileSync as execFileSync15, spawn } from "node:child_process";
-import { accessSync, constants, readFileSync as readFileSync25, realpathSync as realpathSync6 } from "node:fs";
-import { delimiter, dirname as dirname7, join as join24, resolve as resolve4 } from "node:path";
+import { execFileSync as execFileSync16, spawn } from "node:child_process";
+import { accessSync, constants, readFileSync as readFileSync26, realpathSync as realpathSync6 } from "node:fs";
+import { delimiter, dirname as dirname8, join as join25, resolve as resolve5 } from "node:path";
 function installed(host) {
   return (process.env.PATH ?? "").split(delimiter).some((dir) => {
     try {
-      accessSync(join24(dir, host), constants.X_OK);
+      accessSync(join25(dir, host), constants.X_OK);
       return true;
     } catch {
       return false;
@@ -19812,7 +20970,7 @@ function headlessPromptLine(run2, stage) {
   return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ""}for existing run ${run2.id} of PR #${run2.pr}${run2.createdAt ? ` (created ${run2.createdAt})` : ""}.`;
 }
 function stageSection(reference) {
-  const section = /^## One stage per session\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readFileSync25(reference, "utf8"))?.[1].trim();
+  const section = /^## One stage per session\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readFileSync26(reference, "utf8"))?.[1].trim();
   if (!section) throw new Error(`${reference} has no "## One stage per session" section`);
   return section;
 }
@@ -19821,10 +20979,10 @@ function agentLaunch(run2, host, database, only) {
   const stage = stages?.[0];
   const last = stages?.[stages.length - 1];
   const root = toolRoot();
-  const workspace = realpathSync6(join24(run2.root, run2.workspace));
-  const skill = join24(root, "skills", "review", "SKILL.md");
-  const reference = join24(root, "skills", "review", "references", "headless.md");
-  const cli = join24(root, "bin", "reviewkit");
+  const workspace = realpathSync6(join25(run2.root, run2.workspace));
+  const skill = join25(root, "skills", "review", "SKILL.md");
+  const reference = join25(root, "skills", "review", "references", "headless.md");
+  const cli = join25(root, "bin", "reviewkit");
   const globbed = host === "claude" && /[*?]/.test(cli);
   const quotedCli = '"' + cli.replace(/["\\$`]/g, "\\$&") + '"';
   const shared = [
@@ -19848,7 +21006,7 @@ function agentLaunch(run2, host, database, only) {
     headlessPromptLine(run2),
     `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
     ...shared,
-    `Apply the shared review input rule in ${JSON.stringify(join24(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
+    `Apply the shared review input rule in ${JSON.stringify(join25(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
     "Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done."
   ]).join("\n");
   const commands = ["work", "submit", "next", "stage", "report", "finding", "evidence", "check review", "check report", "status"];
@@ -19892,7 +21050,7 @@ function agentLaunch(run2, host, database, only) {
     "--sandbox",
     "workspace-write",
     "--add-dir",
-    realpathSync6(dirname7(database)),
+    realpathSync6(dirname8(database)),
     "-c",
     "sandbox_workspace_write.network_access=false",
     "-c",
@@ -19901,7 +21059,7 @@ function agentLaunch(run2, host, database, only) {
   ];
   const env = {
     ...process.env,
-    PATH: join24(root, "bin") + delimiter + (process.env.PATH ?? ""),
+    PATH: join25(root, "bin") + delimiter + (process.env.PATH ?? ""),
     REVIEWKIT_HEADLESS_RUN: run2.id,
     // `work`, `submit` and `stage` refuse any other stage in this session, so it can't claim the next one.
     ...stages ? { REVIEWKIT_HEADLESS_STAGE: stages.join(",") } : {},
@@ -20084,7 +21242,7 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
 }
 async function inRepository(work) {
   const root = repoRoot();
-  const database = resolve4(dbPath());
+  const database = resolve5(dbPath());
   const { db, repo } = openRepoDb(root);
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -20098,7 +21256,7 @@ async function inRepository(work) {
     db.close();
   }
 }
-async function main19({ positionals, values: values2 }) {
+async function main20({ positionals, values: values2 }) {
   const [pr] = positionals;
   const expectedHead = typeof values2.head === "string" ? values2.head : void 0;
   const resume2 = typeof values2.resume === "string" ? values2.resume : void 0;
@@ -20122,7 +21280,7 @@ async function watch({ positionals, values: values2 }) {
   const options = optionsOf(values2);
   requireHost(options.host);
   await inRepository(async (db, repo, root, database, signal) => {
-    const pages = JSON.parse(execFileSync15("gh", [
+    const pages = JSON.parse(execFileSync16("gh", [
       "api",
       "--paginate",
       "--slurp",
@@ -35157,8 +36315,8 @@ var require_lib = __commonJS({
 
 // scripts/review/mutation-check.ts
 import { spawnSync as spawnSync6 } from "node:child_process";
-import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "node:fs";
-import { join as join25 } from "node:path";
+import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync8, writeFileSync as writeFileSync11 } from "node:fs";
+import { join as join26 } from "node:path";
 function mutationsOf(file, source, lines) {
   if (!/\.[cm]?[jt]sx?$/.test(file) || lines !== "all" && lines.size === 0) return [];
   const plugins = ["decorators-legacy"];
@@ -35255,14 +36413,14 @@ function writeMutationReport(outDir, report) {
       ...report.verdicts.map((m) => `- ${m.verdict}: ${JSON.stringify(m.file)}:${m.line} \u2014 ${JSON.stringify(m.original)} \u2192 ${JSON.stringify(m.replacement)}${m.reason ? ` (${m.reason})` : ""}`)
     );
   }
-  const staging = mkdtempSync3(join25(outDir, ".mutation-check-"));
+  const staging = mkdtempSync3(join26(outDir, ".mutation-check-"));
   try {
     const md = "mutation-check.md";
     const json = "mutation-check.json";
-    writeFileSync9(join25(staging, md), lines.join("\n") + "\n");
-    writeFileSync9(join25(staging, json), JSON.stringify(report, null, 2) + "\n");
-    renameSync4(join25(staging, md), join25(outDir, md));
-    renameSync4(join25(staging, json), join25(outDir, json));
+    writeFileSync11(join26(staging, md), lines.join("\n") + "\n");
+    writeFileSync11(join26(staging, json), JSON.stringify(report, null, 2) + "\n");
+    renameSync4(join26(staging, md), join26(outDir, md));
+    renameSync4(join26(staging, json), join26(outDir, json));
   } finally {
     rmSync8(staging, { recursive: true, force: true });
   }
@@ -35382,22 +36540,22 @@ var init_revert_verdicts = __esm({
 // scripts/review/revert-check.ts
 var revert_check_exports = {};
 __export(revert_check_exports, {
-  main: () => main20
+  main: () => main21
 });
-import { execFileSync as execFileSync16, spawnSync as spawnSync7 } from "node:child_process";
-import { existsSync as existsSync22, lstatSync as lstatSync3, mkdirSync as mkdirSync9, mkdtempSync as mkdtempSync4, readFileSync as readFileSync26, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync9, writeFileSync as writeFileSync10 } from "node:fs";
+import { execFileSync as execFileSync17, spawnSync as spawnSync7 } from "node:child_process";
+import { existsSync as existsSync23, lstatSync as lstatSync3, mkdirSync as mkdirSync9, mkdtempSync as mkdtempSync4, readFileSync as readFileSync27, readlinkSync as readlinkSync2, realpathSync as realpathSync7, renameSync as renameSync5, rmSync as rmSync9, writeFileSync as writeFileSync12 } from "node:fs";
 import { tmpdir as tmpdir5 } from "node:os";
-import { dirname as dirname8, join as join26 } from "node:path";
+import { dirname as dirname9, join as join27 } from "node:path";
 function printSaved(outDir) {
-  const report = JSON.parse(readFileSync26(join26(outDir, "revert-check.json"), "utf8"));
+  const report = JSON.parse(readFileSync27(join27(outDir, "revert-check.json"), "utf8"));
   if (!report.applicable) {
     console.log(`revert check not applicable: ${report.reason}`);
     return;
   }
   console.log(`${Object.entries(report.summary ?? {}).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join26(outDir, "revert-check.md")}`);
+\u2192 ${join27(outDir, "revert-check.md")}`);
 }
-function main20({ positionals, values: values2 }) {
+function main21({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
   const flag2 = (name) => {
     const v = values2[name];
@@ -35406,7 +36564,7 @@ function main20({ positionals, values: values2 }) {
   const keep = values2.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
-  const gitRaw = (args, cwd) => execFileSync16("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+  const gitRaw = (args, cwd) => execFileSync17("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
   const git2 = (args, cwd) => gitRaw(args, cwd).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   let cfg;
@@ -35440,20 +36598,20 @@ function main20({ positionals, values: values2 }) {
       console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`);
       process.exit(1);
     }
-    outDir = join26(run2.root, run2.workspace);
-    const metaPath = join26(outDir, "meta.json");
-    if (!existsSync22(metaPath)) {
+    outDir = join27(run2.root, run2.workspace);
+    const metaPath = join27(outDir, "meta.json");
+    if (!existsSync23(metaPath)) {
       console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run2.target) ? run2.pr : kindOf(run2.target) === "commit" ? `--commit ${run2.head}` : kindOf(run2.target) === "range" ? `--range ${run2.base}..${run2.head}` : "--uncommitted"}`);
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync26(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync27(metaPath, "utf8")));
   } else {
     cfg = loadConfig(root);
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
-    outDir = join26(root, ".review", `local-${head.slice(0, 10)}`);
+    outDir = join27(root, ".review", `local-${head.slice(0, 10)}`);
   }
   mkdirSync9(outDir, { recursive: true });
   if (id) {
@@ -35470,7 +36628,7 @@ function main20({ positionals, values: values2 }) {
     }
   }
   if (mutation) {
-    for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync9(join26(outDir, name), { force: true });
+    for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync9(join27(outDir, name), { force: true });
   }
   const noMutation = (reason, failed) => writeMutationReport(outDir, {
     base,
@@ -35542,8 +36700,8 @@ function main20({ positionals, values: values2 }) {
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why = sourcePaths.length === 0 ? "the PR changes no source files" : notChecked.length ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join("; ")}${notChecked.length > 3 ? "; \u2026" : ""})` : "the PR changes no test files the review can run";
     const report2 = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] };
-    writeFileSync10(join26(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync10(join26(outDir, "revert-check.md"), `# Revert check
+    writeFileSync12(join27(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync12(join27(outDir, "revert-check.md"), `# Revert check
 
 Not applicable: ${why}.
 ` + notRunSection());
@@ -35585,15 +36743,15 @@ Not applicable: ${why}.
     if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
       throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
     }
-    const envFile = join26(root, ".env");
-    if (existsSync22(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync26(envFile, "utf8"))?.[1];
+    const envFile = join27(root, ".env");
+    if (existsSync23(envFile)) {
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync27(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
     }
   }
-  const wt = mkdtempSync4(join26(tmpdir5(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`));
+  const wt = mkdtempSync4(join27(tmpdir5(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`));
   const wtRoot = realpathSync7(wt);
   function removeWorktree() {
     const removed = spawnSync7("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
@@ -35614,9 +36772,9 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
   function captureInputs(paths) {
     const ids = {};
     const files = [];
-    const hashObject = (args, input) => execFileSync16("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    const hashObject = (args, input) => execFileSync17("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
     for (const p of paths) {
-      const full = join26(wt, p);
+      const full = join27(wt, p);
       let stat;
       try {
         stat = lstatSync3(full);
@@ -35668,7 +36826,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
       return [];
     }
     const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` });
-    for (const [path, text3] of Object.entries(inv.setup)) writeFileSync10(path, text3);
+    for (const [path, text3] of Object.entries(inv.setup)) writeFileSync12(path, text3);
     rmSync9(inv.report, { force: true });
     const what = g.config ?? (g.runner === "command" ? g.command : `${RUNNER_LABEL[g.runner]} defaults`);
     console.log(`\u2192 ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`);
@@ -35682,9 +36840,9 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
     const output = `${ran.stderr ?? ""}
 ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let results;
-    if (existsSync22(inv.report)) {
+    if (existsSync23(inv.report)) {
       try {
-        results = parseReport(inv.format, readFileSync26(inv.report, "utf8"), {
+        results = parseReport(inv.format, readFileSync27(inv.report, "utf8"), {
           roots: [.../* @__PURE__ */ new Set([wt, realpathSync7(wt)])],
           cwd: inv.cwd,
           files: g.files,
@@ -35756,10 +36914,10 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     const candidates = sourcePaths.flatMap((file) => {
       if (performance.now() >= end) return [];
       if (excludedFiles.has(file) || isExcluded(file, cfg.exclude, cfg) || !/\.[cm]?[jt]sx?$/.test(file)) return [];
-      const path = join26(wtRoot, file);
+      const path = join27(wtRoot, file);
       const stat = regularFile(path);
       if (!stat) return [];
-      const source = readFileSync26(path, "utf8");
+      const source = readFileSync27(path, "utf8");
       const found = mutationsOf(file, source, addedLines2(file, renames.get(file)));
       if (found.length > 0) contents.set(file, { source, mode: stat.mode & 511 });
       return found;
@@ -35774,23 +36932,23 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let skippedByTime = 0;
     const verdicts = selected.map(({ file, line, original, replacement, start, end: offsetEnd }) => {
       const row = { file, line, original, replacement };
-      const path = join26(wtRoot, file);
+      const path = join27(wtRoot, file);
       const { source, mode } = contents.get(file);
       if (performance.now() >= end) {
         skippedByTime++;
         return { ...row, verdict: "not-run", reason: "time cap reached" };
       }
       if (!baselineValid) return { ...row, verdict: "not-run", reason: "the mutation baseline did not run the revert-detecting cases" };
-      if (!regularFile(path) || readFileSync26(path, "utf8") !== source) {
+      if (!regularFile(path) || readFileSync27(path, "utf8") !== source) {
         return { ...row, verdict: "not-run", reason: "the worktree file changed since the mutation baseline" };
       }
-      const parent = dirname8(path);
+      const parent = dirname9(path);
       const writeSource = (text3) => {
         if (realpathSync7(parent) !== parent) throw new Error("a mutation path no longer belongs to the isolated worktree");
-        const temp = mkdtempSync4(join26(parent, ".reviewkit-mutation-"));
+        const temp = mkdtempSync4(join27(parent, ".reviewkit-mutation-"));
         try {
-          const pending = join26(temp, "source");
-          writeFileSync10(pending, text3, { mode });
+          const pending = join27(temp, "source");
+          writeFileSync12(pending, text3, { mode });
           renameSync5(pending, path);
         } finally {
           rmSync9(temp, { recursive: true, force: true });
@@ -35833,7 +36991,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: passExit });
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["--literal-pathspecs", "checkout", base, "--", p], wt);
-      else rmSync9(join26(wt, p), { force: true });
+      else rmSync9(join27(wt, p), { force: true });
     }
     const revertedInputs = captureInputs(passInputs);
     const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -35905,7 +37063,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     cases: rows,
     passes
   };
-  writeFileSync10(join26(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync12(join27(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
@@ -35917,8 +37075,8 @@ ${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join("\n")}
   }
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
   > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
-  writeFileSync10(
-    join26(outDir, "revert-check.md"),
+  writeFileSync12(
+    join27(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
@@ -35955,7 +37113,7 @@ ${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("
   );
   console.log(`
 ${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join26(outDir, "revert-check.md")}`);
+\u2192 ${join27(outDir, "revert-check.md")}`);
 }
 var init_revert_check = __esm({
   "scripts/review/revert-check.ts"() {
@@ -35980,13 +37138,13 @@ var init_revert_check = __esm({
 var doctor_exports = {};
 __export(doctor_exports, {
   diagnose: () => diagnose,
-  main: () => main21,
+  main: () => main22,
   render: () => render2,
   systemProbe: () => systemProbe
 });
-import { execFileSync as execFileSync17 } from "node:child_process";
-import { existsSync as existsSync23, readFileSync as readFileSync27 } from "node:fs";
-import { join as join27 } from "node:path";
+import { execFileSync as execFileSync18 } from "node:child_process";
+import { existsSync as existsSync24, readFileSync as readFileSync28 } from "node:fs";
+import { join as join28 } from "node:path";
 function diagnose(p) {
   const checks = [];
   const add2 = (c) => checks.push(c);
@@ -36018,8 +37176,8 @@ function diagnose(p) {
   return checks;
 }
 function repoChecks(p, root, add2) {
-  const configFile = join27(root, CONFIG_PATH);
-  const hasNotes = p.exists(join27(root, PROJECT_NOTES_PATH));
+  const configFile = join28(root, CONFIG_PATH);
+  const hasNotes = p.exists(join28(root, PROJECT_NOTES_PATH));
   if (p.exists(configFile)) {
     let errors;
     try {
@@ -36031,7 +37189,7 @@ function repoChecks(p, root, add2) {
   } else {
     add2(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: `/review init` drafts notes and config so reviews know this project" });
   }
-  const pkgFile = join27(root, "package.json");
+  const pkgFile = join28(root, "package.json");
   if (!p.exists(pkgFile)) {
     add2({ name: "tests", status: "warn", detail: "no package.json: the revert check runs JavaScript and TypeScript tests only", fix: "reviews still plan, explain and audit; a runner that writes JUnit XML can be set in config.json `revert.runners`" });
     return;
@@ -36064,17 +37222,17 @@ function systemProbe(env = process.env) {
     cwd: process.cwd(),
     run(file, args, cwd) {
       try {
-        const out = execFileSync17(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15e3, env: { ...env, GH_PROMPT_DISABLED: "1" } });
+        const out = execFileSync18(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15e3, env: { ...env, GH_PROMPT_DISABLED: "1" } });
         return { ok: true, out: out.trim() };
       } catch {
         return { ok: false, out: "" };
       }
     },
-    exists: existsSync23,
-    read: (path) => readFileSync27(path, "utf8"),
+    exists: existsSync24,
+    read: (path) => readFileSync28(path, "utf8"),
     settings() {
       const path = settingsPath(env);
-      if (!existsSync23(path)) return { path, exists: false };
+      if (!existsSync24(path)) return { path, exists: false };
       try {
         loadSettings(env);
         return { path, exists: true };
@@ -36084,7 +37242,7 @@ function systemProbe(env = process.env) {
     }
   };
 }
-function main21({ values: values2 }) {
+function main22({ values: values2 }) {
   const checks = diagnose(systemProbe());
   if (values2.json) console.log(JSON.stringify({ ready: !checks.some((c) => c.status === "fail"), checks }, null, 2));
   else console.log(render2(checks, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR));
@@ -36106,14 +37264,14 @@ var init_doctor = __esm({
 });
 
 // scripts/review/cli.ts
-import { existsSync as existsSync24 } from "node:fs";
-import { dirname as dirname9, join as join28 } from "node:path";
+import { existsSync as existsSync25 } from "node:fs";
+import { dirname as dirname10, join as join29 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-function toolRoot(from = dirname9(fileURLToPath(import.meta.url))) {
-  for (let dir = from; ; dir = dirname9(dir)) {
-    if (existsSync24(join28(dir, "skills"))) return dir;
-    if (dirname9(dir) === dir) return from;
+function toolRoot(from = dirname10(fileURLToPath(import.meta.url))) {
+  for (let dir = from; ; dir = dirname10(dir)) {
+    if (existsSync25(join29(dir, "skills"))) return dir;
+    if (dirname10(dir) === dir) return from;
   }
 }
 function helpText({ all = false } = {}) {
@@ -36203,8 +37361,8 @@ async function run(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main22 } = await command.load();
-  await main22(args);
+  const { main: main23 } = await command.load();
+  await main23(args);
 }
 var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, COMMANDS, HELP_FLAGS;
 var init_cli = __esm({
@@ -36264,6 +37422,23 @@ var init_cli = __esm({
       }
     };
     COMMANDS = {
+      export: {
+        usage: "export <run|review.json> --sarif|--github-check|--inline-review [--out <file>] [--publish]",
+        summary: "export advisory SARIF, a neutral check or a pending inline review",
+        options: { sarif: flag, "github-check": flag, "inline-review": flag, out: value, publish: flag },
+        load: () => Promise.resolve().then(() => (init_adapters(), adapters_exports))
+      },
+      render: {
+        usage: "render <review.json> [--out <file>]",
+        summary: "render the complete JSON review without a database",
+        options: { out: value },
+        load: async () => ({ main: (await Promise.resolve().then(() => (init_delivery(), delivery_exports))).renderMain })
+      },
+      closeout: {
+        usage: "closeout <run|review.json>",
+        summary: "print the fixed verdict, asks and full report location",
+        load: async () => ({ main: (await Promise.resolve().then(() => (init_delivery(), delivery_exports))).closeoutMain })
+      },
       prepare: {
         usage: "prepare <run> [--install]",
         summary: "prepare a pinned manual-testing worktree; optionally install dependencies, without starting the app",

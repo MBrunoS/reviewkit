@@ -1,0 +1,66 @@
+/** File/run delivery commands. Consumers read the complete JSON, never report-prose or the database's prose. */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { usageError, type Args } from './args'
+import { checkRunReview, reviewProblems, subjectLabel, type Review } from './check-review'
+import { renderReview } from './report'
+import { openRun } from './run-context'
+import { parseRunId } from './runs'
+import { reviewRecordOf } from './state'
+
+export function readReview(target: string): { review: Review; reportPath?: string } {
+  if (!parseRunId(target)) {
+    const file = resolve(target)
+    const review = JSON.parse(readFileSync(file, 'utf8'))
+    const problems = reviewProblems(review)
+    if (problems.length) throw new Error(problems.join('\n'))
+    if (review.specVersion !== '0.7') throw new Error('delivery needs v0.7; older exports need their saved report')
+    return { review, reportPath: join(dirname(file), 'report.md') }
+  }
+  const { db, run } = openRun(target)
+  try {
+    const file = join(run.root, run.workspace, 'review.json')
+    if (existsSync(file)) {
+      const problems = checkRunReview(db, run)
+      if (problems.length) throw new Error(problems.join('\n'))
+    }
+    const review = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : reviewRecordOf(db, run.key)?.review
+    const problems = reviewProblems(review)
+    if (problems.length) throw new Error(problems.join('\n'))
+    if (review.specVersion !== '0.7') throw new Error('delivery needs v0.7; older exports need their saved report')
+    return { review, reportPath: join(run.root, run.workspace, 'report.md') }
+  } finally { db.close() }
+}
+
+const singleLine = (text: string) => text.replace(/[\r\n\t]+/g, ' ').trim()
+export function verdictLine(review: Review): string {
+  const counts = review.verdict.counts
+  return `${counts.Blocker} blockers · ${counts['Should fix']} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups: ${review.verdict.blocking ? 'recommend requesting changes' : counts['Should fix'] ? 'asks before approving' : 'nothing blocks; no asks'}`
+}
+export function closeoutLines(review: Review, reportPath?: string, command = `reviewkit report ${review.reviewId} --show`): string {
+  const asks = review.findings.filter((finding) => ['Blocker', 'Should fix'].includes(finding.category) && (!('verification' in finding) || finding.verification?.outcome !== 'disputed'))
+  return [
+    `${subjectLabel(review.subject)}: ${verdictLine(review)}`,
+    ...asks.map((finding) => `- ${finding.category} [${finding.risk}]: ${singleLine(finding.title ?? finding.rule)}${'path' in finding ? ` (${singleLine(finding.path)}:${finding.startLine})` : ''}`),
+    ...(reportPath ? [`Full report: ${reportPath}`] : []),
+    `Full report command: ${command}`,
+  ].join('\n') + '\n'
+}
+
+export function renderMain({ positionals, values }: Args): void {
+  if (positionals.length !== 1) usageError('usage: reviewkit render <review.json> [--out <file>]')
+  const target = positionals[0]
+  // render deliberately accepts only a file; no run or database lookup.
+  const review = JSON.parse(readFileSync(target, 'utf8'))
+  const problems = reviewProblems(review)
+  if (problems.length) throw new Error(problems.join('\n'))
+  const markdown = renderReview(review)
+  if (typeof values.out === 'string') writeFileSync(values.out, markdown)
+  else process.stdout.write(markdown)
+}
+export function closeoutMain({ positionals }: Args): void {
+  if (positionals.length !== 1) usageError('usage: reviewkit closeout <run|review.json>')
+  const { review, reportPath } = readReview(positionals[0])
+  const command = parseRunId(positionals[0]) ? undefined : `reviewkit render '${resolve(positionals[0]).replaceAll("'", "'\\''")}'`
+  process.stdout.write(closeoutLines(review, reportPath, command))
+}

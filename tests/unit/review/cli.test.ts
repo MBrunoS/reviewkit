@@ -833,7 +833,7 @@ ${commands}
     expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, review: expect.stringMatching(/review\.json$/) })
     expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
-      specVersion: '0.6', level: 'lite', mode: 'headless', phase: 'draft',
+      specVersion: '0.7', level: 'lite', mode: 'headless', phase: 'draft',
       coverage: { skipped: expect.arrayContaining([{ stage: 'plan', reason: 'Lite' }, { stage: 'execute', reason: 'headless review does not run PR code' }]) },
     })
     step('check', 'review', '7-1')
@@ -1595,7 +1595,7 @@ require('node:module').syncBuiltinESMExports()
       // Simulate stale render inputs left by an earlier version.
       const record = reviewRecordOf(savedState.db, first.key)!
       if (!('prose' in record)) throw new Error('expected structured render inputs')
-      saveReviewRecord(savedState.db, first.key, { ...record, prose: { ...record.prose, notes: 'Earlier notes.' } })
+      saveReviewRecord(savedState.db, first.key, { ...record, review: { ...record.review, presentation: { ...record.review.presentation!, notes: 'Earlier notes.' } } })
     } finally { savedState.db.close() }
     const staleFinish = run('stage', 'done', first.id, 'finish')
     expect(staleFinish.status).toBe(1)
@@ -1747,6 +1747,17 @@ require('node:module').syncBuiltinESMExports()
     step('stage', 'done', id, 'report')
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
+    // Exercise the legacy posting command from the finish skill with an authorized-post stub.
+    const skill = readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')
+    const posting = skill.split('For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:')[1]
+      .split('```bash\n')[1].split('```')[0].trim().replaceAll('<ws>', join(repo, workspace))
+    const posted = join(repo, 'posted-comment.md')
+    const shell = `gh() { [ "$*" = 'pr comment N --body-file -' ] || return 1; cat > "$POSTED_BODY"; }; ${posting}`
+    write(id, 'report.md', markdown + '\nUsage: private cost details\n')
+    const post = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', shell], { cwd: repo, env: { ...env, POSTED_BODY: posted }, encoding: 'utf8' })
+    expect(post.status, post.stderr).toBe(0)
+    expect(readFileSync(posted, 'utf8')).toBe(markdown + '\n')
+    write(id, 'report.md', markdown)
     step('cleanup', '--trim', id, '--keep-review')
     step('check', 'report', id, '--final')
     step('stage', 'done', id, 'finish')
@@ -2169,7 +2180,7 @@ describe('structured reports', () => {
     step('check', 'review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
-      specVersion: '0.6', level: 'standard', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      specVersion: '0.7', level: 'standard', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
       verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
       findings: [
         { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
@@ -2399,6 +2410,9 @@ esac`)
     expect(review.verdict.counts['Should fix']).toBe(1)
     expect(review.findings).toEqual([{
       findingId: expect.any(String), category: 'Should fix', risk: 'M', rule: 'scope:expected-paths',
+      title: 'Changes outside the stated scope', what: 'The pull request changes files outside the expected path list.',
+      reason: 'The extra changes extend the review beyond the stated intent.',
+      fix: 'Move the extra changes into a separate pull request or update the expected paths and explain the expanded scope.',
       evidence: { kind: 'proof', text: 'Changed paths outside the expected scope: "docs/moved.md", "docs/outside.md"' },
     }])
     const report = artifact('7-2', 'report.md')
@@ -2620,7 +2634,7 @@ esac`)
     for (const f of saved) {
       expect(markdown.split(f.rule)).toHaveLength(2)
       expect(review.findings.filter((row: typeof f) => row.findingId === f.findingId)).toEqual([
-        { ...f, evidence: { kind: f.category === 'Blocker' ? 'proof' : 'claim', text: f.evidence } },
+        { ...f, ...details, title: f.rule, evidence: { kind: f.category === 'Blocker' ? 'proof' : 'claim', text: f.evidence } },
       ])
     }
   })
@@ -3333,7 +3347,7 @@ describe('evidence and budgets, through the bundle', () => {
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(run('report', r.id).status).toBe(0)
     const review = JSON.parse(artifact(r.id, 'review.json'))
-    expect(review.specVersion).toBe('0.6')
+    expect(review.specVersion).toBe('0.7')
     expect(review.level).toBeDefined()
     expect(review.coverage).toEqual({
       complete: false,
@@ -3764,7 +3778,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     git('update-ref', 'refs/remotes/origin/main', head)
     step('check', 'report', id)
     const review = JSON.parse(readFileSync(join(at(id), 'review.json'), 'utf8'))
-    expect(review).toMatchObject({ specVersion: '0.6', reviewId: id, subject: { repository: 'example/tasks', kind: 'commit', base: parent, head } })
+    expect(review).toMatchObject({ specVersion: '0.7', reviewId: id, subject: { repository: 'example/tasks', kind: 'commit', base: parent, head } })
     expect(review.subject).not.toHaveProperty('pullRequest')
     expect(readFileSync(join(at(id), 'report.md'), 'utf8')).toMatch(new RegExp(`^# Review: commit ${head.slice(0, 12)}, Save task`))
     expect(json(run('submit', id, 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report' })
@@ -4103,7 +4117,7 @@ describe('a Lite review, through the bundle', () => {
     step('report', '7-1')
     step('check', 'review', '7-1')
     const review = JSON.parse(artifact('7-1', 'review.json'))
-    expect(review).toMatchObject({ specVersion: '0.6', level: 'lite', verification: { notRun: 'Lite' } })
+    expect(review).toMatchObject({ specVersion: '0.7', level: 'lite', verification: { notRun: 'Lite' } })
     expect(review.coverage.skipped).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((stage) => ({ stage, reason: 'Lite' })))
     const report = artifact('7-1', 'report.md')
     expect(report).toContain('Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.')
@@ -5050,6 +5064,28 @@ describe('reviewer focus and manual testing (#114)', () => {
     step('check', 'report', r.id)
   })
 
+  it.each([['pass', 'fail'], ['fail', 'pass']] as const)('reconciles %s to %s chat corrections with retained preparation', (before, after) => {
+    const base = taskCommit(12)
+    const head = taskCommit(13)
+    const r = seed({ base, mergeBase: base, head })
+    intent(r.id)
+    const prose = { summary: summary(sourceLink(head, 13), 13), manualChecks: [{ ...manualCheck, result: { status: before, notes: 'Old observation.' } }] }
+    write(r.id, 'report-prose.json', JSON.stringify(prose))
+    step('report', r.id)
+    const preparation = '\n## Prepared environment\nDirectory: /tmp/prepared-app\nNo app was started.\n'
+    write(r.id, 'checklist.md', artifact(r.id, 'checklist.md') + preparation)
+    const result = { status: after, notes: 'Corrected observation.\nAdditional detail.', checkedBy: 'Reviewer' }
+    write(r.id, 'report-prose.json', JSON.stringify({ ...prose, manualChecks: [{ ...manualCheck, result }] }))
+    step('report', r.id)
+    expect(JSON.parse(artifact(r.id, 'review.json')).manualChecks[0].result).toEqual(result)
+    const checklist = artifact(r.id, 'checklist.md')
+    expect(checklist).toContain(`**Result:** ${after}`)
+    expect(checklist).toContain('**Notes:** Corrected observation.\nAdditional detail.')
+    expect(checklist).not.toContain('Old observation.')
+    expect(checklist).toContain(preparation)
+    step('check', 'report', r.id)
+  })
+
   it('prepares and installs a pinned worktree without project notes, reuses it and cleans it up', () => {
     const base = taskCommit(12)
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { dev: 'node app.js' } }))
@@ -5153,5 +5189,138 @@ describe('manual-testing cleanup and guide checks (#114 review)', () => {
     const guide = /## Reading guide[\s\S]*?\n---\n/.exec(report)![0]
     write(r.id, 'report.md', `${report.replace(guide, '').trimEnd()}\n\n${guide}`)
     expect(run('check', 'report', r.id).stderr).toContain('Reading guide must be the first section after the verdict')
+  })
+})
+
+describe('complete review JSON and adapters (#115)', () => {
+  const fixtureFile = join(clone, 'tests/fixtures/reviews-v0.7/pr.json')
+
+  it('renders each complete fixture without creating a state database', () => {
+    for (const name of ['pr', 'commit', 'lite', 'final-handoff']) {
+      const file = join(clone, `tests/fixtures/reviews-v0.7/${name}.json`)
+      const result = run('render', file)
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toBe(readFileSync(file.replace('.json', '.md'), 'utf8'))
+    }
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
+    const closeout = run('closeout', fixtureFile)
+    expect(closeout.status, closeout.stderr).toBe(0)
+    expect(closeout.stdout).toContain('Full report command: reviewkit render')
+    const sarif = run('export', fixtureFile, '--sarif')
+    expect(sarif.status, sarif.stderr).toBe(0)
+    expect(JSON.parse(sarif.stdout).runs[0].results[0].level).toBe('warning')
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
+  })
+
+  it('renders exactly the run output using only a copied JSON file', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, mergeBase: head, head })
+    intent(r.id)
+    const saved = JSON.parse(addFinding(r.id).stdout)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: { ...details, title: 'Save twice' } } }))
+    step('report', r.id)
+    const exported = JSON.parse(artifact(r.id, 'review.json'))
+    expect(exported.specVersion).toBe('0.7')
+    expect(exported.findings[0]).toMatchObject({ title: 'Save twice', ...details })
+    const original = artifact(r.id, 'review.json')
+    write(r.id, 'review.json', JSON.stringify({ ...exported, title: 'Changed after rendering' }))
+    expect(run('export', r.id, '--sarif').stderr).toContain('differs from the rendered review')
+    write(r.id, 'review.json', original)
+    const closeout = run('closeout', r.id)
+    expect(closeout.status, closeout.stderr).toBe(0)
+    expect(closeout.stdout).toContain(`reviewkit report ${r.id} --show`)
+    const copied = join(tmp, 'independent.json')
+    writeFileSync(copied, JSON.stringify(exported))
+    const expected = artifact(r.id, 'report.md')
+    rmSync(env.REVIEWKIT_STATE_DB!, { force: true })
+    const rendered = run('render', copied)
+    expect(rendered.status, rendered.stderr).toBe(0)
+    expect(rendered.stdout).toBe(expected)
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
+  })
+
+  it('publishes only a pending review, verifies the pinned head and diff, and exports checks as neutral', () => {
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+    mkdirSync(join(repo, 'tools'))
+    const script = `#!/usr/bin/env node
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+if (args.includes('POST')) {
+  fs.writeFileSync('published.json', fs.readFileSync(0, 'utf8'))
+  process.stdout.write(JSON.stringify({ id: 1, html_url: 'https://github.com/example/tasks/pull/7#review', state: 'PENDING', conclusion: 'neutral' }))
+} else if (args.includes('Accept: application/vnd.github.diff')) {
+  process.stdout.write('diff --git a/src/task.ts b/src/task.ts\\n--- a/src/task.ts\\n+++ b/src/task.ts\\n@@ -12 +12 @@\\n-old\\n+new\\n')
+} else process.stdout.write(JSON.stringify({ state: 'open', head: { sha: process.env.FAKE_GH_HEAD } }))
+`
+    writeFileSync(join(repo, 'tools/gh'), script, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+    env.FAKE_GH_HEAD = 'b'.repeat(40)
+    const stale = run('export', fixtureFile, '--inline-review', '--publish')
+    expect(stale.status).not.toBe(0)
+    expect(stale.stderr).toContain('head changed')
+    expect(existsSync(join(repo, 'published.json'))).toBe(false)
+    env.FAKE_GH_HEAD = 'a'.repeat(40)
+    step('export', fixtureFile, '--inline-review', '--publish')
+    const pending = JSON.parse(readFileSync(join(repo, 'published.json'), 'utf8'))
+    expect(pending).not.toHaveProperty('event')
+    expect(pending.commit_id).toBe('a'.repeat(40))
+    expect(pending.comments[0]).toMatchObject({ path: 'src/task.ts', line: 12, side: 'RIGHT' })
+    step('export', fixtureFile, '--github-check', '--publish')
+    expect(JSON.parse(readFileSync(join(repo, 'published.json'), 'utf8')).conclusion).toBe('neutral')
+    rmSync(join(repo, 'published.json'))
+    const hostile = JSON.parse(readFileSync(fixtureFile, 'utf8'))
+    hostile.subject.origin = 'https://untrusted.example'
+    writeFileSync(join(repo, 'wrong-host.json'), JSON.stringify(hostile))
+    expect(run('export', 'wrong-host.json', '--github-check', '--publish').stderr).toContain('origin to match')
+    expect(existsSync(join(repo, 'published.json'))).toBe(false)
+  })
+})
+
+describe('delivery refusals (#115 review)', () => {
+  const fixtureFile = join(clone, 'tests/fixtures/reviews-v0.7/pr.json')
+  const legacyFile = join(clone, 'tests/fixtures/review.json')
+  const stubGh = (state: string, diffRange: string) => {
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+    mkdirSync(join(repo, 'tools'), { recursive: true })
+    writeFileSync(join(repo, 'tools/gh'), `#!/usr/bin/env node
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+if (args.includes('POST')) fs.writeFileSync('published.json', fs.readFileSync(0, 'utf8'))
+else if (args.includes('Accept: application/vnd.github.diff')) process.stdout.write('diff --git a/src/task.ts b/src/task.ts\\n--- a/src/task.ts\\n+++ b/src/task.ts\\n@@ ${diffRange} @@\\n-old\\n+new\\n')
+else process.stdout.write(JSON.stringify({ state: ${JSON.stringify(state)}, head: { sha: 'a'.repeat(40) } }))
+`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+  }
+  const refused = (expected: string | RegExp, ...args: string[]) => {
+    const result = run(...args)
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toMatch(expected)
+    expect(existsSync(join(repo, 'published.json'))).toBe(false)
+  }
+
+  it('refuses every unsafe publication before posting anything', () => {
+    stubGh('open', '-12 +12')
+    refused(/--publish is for a GitHub check or pending inline review/, 'export', fixtureFile, '--sarif', '--publish')
+    refused(/--publish is for a GitHub check or pending inline review/, 'export', fixtureFile, '--github-check', '--out', join(repo, 'check.json'), '--publish')
+    const local = JSON.parse(readFileSync(fixtureFile, 'utf8'))
+    local.presentation.localHead = local.subject.head
+    writeFileSync(join(repo, 'local.json'), JSON.stringify(local))
+    refused(/cannot publish an unpublished review head/, 'export', 'local.json', '--github-check', '--publish')
+  })
+
+  it('refuses inline publication on a closed pull request', () => {
+    stubGh('closed', '-12 +12')
+    refused(/head changed or the PR is closed/, 'export', fixtureFile, '--inline-review', '--publish')
+  })
+
+  it('refuses inline publication when a finding is outside the pull request diff', () => {
+    stubGh('open', '-40 +40')
+    refused(/src\/task\.ts:12 is outside the reviewed diff/, 'export', fixtureFile, '--inline-review', '--publish')
+  })
+
+  it('refuses to render, close out or export a legacy export instead of inventing content', () => {
+    refused(/standalone rendering needs a complete v0\.7 review/, 'render', legacyFile)
+    refused(/delivery needs v0\.7; older exports need their saved report/, 'closeout', legacyFile)
+    refused(/delivery needs v0\.7; older exports need their saved report/, 'export', legacyFile, '--sarif')
   })
 })
