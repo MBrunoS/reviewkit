@@ -11260,9 +11260,7 @@ function guideLocation(subject, local) {
   };
 }
 function removesLines(hunk) {
-  const removed = substantive(hunk.removed);
-  const added = substantive(hunk.added);
-  return removed > 0 && (added === 0 || removed >= 2 * added && removed - added >= 2);
+  return substantive(hunk.removed) > substantive(hunk.added);
 }
 function readingFiles(root, base, head, config, notes, excluded = []) {
   const git2 = (args) => execFileSync6("git", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--no-renames", ...args, base, head], {
@@ -11319,10 +11317,19 @@ function pathLocations(text3, path) {
     ([, start, end]) => start ? [Number(start), Number(end ?? start)] : void 0
   );
 }
+function namesLoosely(text3, path) {
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return pathLocations(text3, path).length > 0 || new RegExp(`(?<![\\w.-])${name}(?![\\w/-]|\\.\\w)`).test(text3);
+}
+function exactVerdict(row) {
+  const cells2 = row.text.split("|").slice(1, -1);
+  const cell = (cells2[cells2.length - 1] ?? "").trim().replace(/[*_]+/g, "");
+  return cell.startsWith(`${row.verdict}:`);
+}
 function removalEvidence(file, rows) {
-  const numbered = rows.map((row, i) => ({ ...row, n: i + 1 }));
+  const numbered = rows.map((row, i) => ({ ...row, n: i + 1, known: row.known && (!SETTLED_VERDICTS.includes(row.verdict) || exactVerdict(row)) }));
   const cite = (list) => list.map((row) => `row ${row.n}: ${row.known ? row.verdict : "unknown verdict"}`).join(", ");
-  const open = numbered.filter((row) => (!row.known || !SETTLED_VERDICTS.includes(row.verdict)) && pathLocations(spelled(row.text), file.path).length);
+  const open = numbered.filter((row) => (!row.known || !SETTLED_VERDICTS.includes(row.verdict)) && namesLoosely(spelled(row.text), file.path));
   if (open.length) return { reason: `Removed behaviour not fully replaced (explain ${cite(open)})` };
   if (!file.removed) return {};
   const settling = numbered.filter((row) => row.known && SETTLED_VERDICTS.includes(row.verdict)).map((row) => ({ row, at: pathLocations(spelled(baseCell(row.text)), file.path) })).filter(({ at: at2 }) => at2.length);
@@ -11333,7 +11340,7 @@ function removalEvidence(file, rows) {
     const used = ranges ? settling.filter((s) => ranges.some((range) => covers2(range).includes(s))) : settling;
     return { accounted: `Removed lines accounted for in explain's Removed behaviour (${cite(used.map(({ row }) => row))})` };
   }
-  const what = file.at === "base" ? "Deleted file" : file.removedLines ? `Removes ${file.removedLines} line${file.removedLines === 1 ? "" : "s"} with no like-for-like replacement` : "Removed lines";
+  const what = file.at === "base" ? "Deleted file" : file.removedLines ? `Net ${file.removedLines} fewer line${file.removedLines === 1 ? "" : "s"}` : "Removed lines";
   const partly = ranges && uncovered.length < ranges.length ? `; explain's rows account for ${ranges.length - uncovered.length} of ${ranges.length} removals` : "";
   return { reason: `${what}: check the old behaviour and its replacement${partly}` };
 }

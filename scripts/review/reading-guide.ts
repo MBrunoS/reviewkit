@@ -43,14 +43,12 @@ export function guideLocation(subject: { origin?: string; repository: string; ba
 const substantive = (lines: string[]) => lines.filter((line) => line.trim()).length
 
 /**
- * Whether a `--unified=0` hunk takes lines away rather than editing them in place (#121):
- * it deletes non-blank lines and adds none, or replaces them with clearly fewer (at most
- * half, and at least two fewer). A one-for-one edit, a rename or a reformat is not a removal.
+ * Whether a `--unified=0` hunk takes lines away rather than editing them in place (#121): it
+ * removes more non-blank lines than it adds, so a deleted guard next to an edited line still
+ * counts. A one-for-one edit, a rename or a reformat with as many lines is not a removal.
  */
 export function removesLines(hunk: Pick<Hunk, 'removed' | 'added'>): boolean {
-  const removed = substantive(hunk.removed)
-  const added = substantive(hunk.added)
-  return removed > 0 && (added === 0 || (removed >= 2 * added && removed - added >= 2))
+  return substantive(hunk.removed) > substantive(hunk.added)
 }
 
 /** Capture at run start, before config or the working checkout can change. */
@@ -118,21 +116,40 @@ function pathLocations(text: string, path: string): (readonly [number, number] |
     ([, start, end]) => start ? [Number(start), Number(end ?? start)] as const : undefined)
 }
 
+/**
+ * Whether `text` names `path` in full or by its file name alone (`save.ts` for `src/save.ts`, in prose
+ * or under another directory). Used for gap and unknown rows, where a false match only keeps a file Read closely.
+ */
+function namesLoosely(text: string, path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return pathLocations(text, path).length > 0 || new RegExp(`(?<![\\w.-])${name}(?![\\w/-]|\\.\\w)`).test(text)
+}
+
+/** Whether a row's verdict cell starts with its verdict word, exactly, then a colon (`**Replaced**: …` included). */
+function exactVerdict(row: RemovedBehaviourRow): boolean {
+  const cells = row.text.split('|').slice(1, -1)
+  const cell = (cells[cells.length - 1] ?? '').trim().replace(/[*_]+/g, '')
+  return cell.startsWith(`${row.verdict}:`)
+}
+
 /** The first cell of a table row: "What it did (base)". */
 const baseCell = (row: string) => row.split('|').slice(1, -1)[0] ?? ''
 
 /**
  * Why a file needs reading because of removed behaviour, or how explain accounted for its removals (#121).
  * - A row with a gap or an unknown verdict that names the file anywhere, as the old code or its
- *   replacement, keeps it Read closely, even when no hunk counts as a removal.
+ *   replacement, by full path or by file name alone, keeps it Read closely, even when no hunk counts
+ *   as a removal. A settling verdict not spelled `Verdict: …` counts as unknown.
  * - A removal is settled only by Replaced, Mechanical or Dropped on purpose rows whose base cell links
  *   this file at the removing hunk's lines; a deleted file, or a run from before #121 with no ranges,
  *   needs a settled base-cell link to the file. Any removing hunk left over keeps it Read closely.
  */
 function removalEvidence(file: ReadingFile, rows: RemovedBehaviourRow[]): { reason?: string; accounted?: string } {
-  const numbered = rows.map((row, i) => ({ ...row, n: i + 1 }))
+  // A settling verdict counts only when spelled exactly as the skill asks (`Replaced: …`); anything
+  // looser ("replaced only online") is read as an unknown verdict, which keeps the file Read closely.
+  const numbered = rows.map((row, i) => ({ ...row, n: i + 1, known: row.known && (!SETTLED_VERDICTS.includes(row.verdict) || exactVerdict(row)) }))
   const cite = (list: typeof numbered) => list.map((row) => `row ${row.n}: ${row.known ? row.verdict : 'unknown verdict'}`).join(', ')
-  const open = numbered.filter((row) => (!row.known || !SETTLED_VERDICTS.includes(row.verdict)) && pathLocations(spelled(row.text), file.path).length)
+  const open = numbered.filter((row) => (!row.known || !SETTLED_VERDICTS.includes(row.verdict)) && namesLoosely(spelled(row.text), file.path))
   if (open.length) return { reason: `Removed behaviour not fully replaced (explain ${cite(open)})` }
   if (!file.removed) return {}
   const settling = numbered.filter((row) => row.known && SETTLED_VERDICTS.includes(row.verdict))
@@ -147,7 +164,7 @@ function removalEvidence(file: ReadingFile, rows: RemovedBehaviourRow[]): { reas
     return { accounted: `Removed lines accounted for in explain's Removed behaviour (${cite(used.map(({ row }) => row))})` }
   }
   const what = file.at === 'base' ? 'Deleted file'
-    : file.removedLines ? `Removes ${file.removedLines} line${file.removedLines === 1 ? '' : 's'} with no like-for-like replacement` : 'Removed lines'
+    : file.removedLines ? `Net ${file.removedLines} fewer line${file.removedLines === 1 ? '' : 's'}` : 'Removed lines'
   const partly = ranges && uncovered.length < ranges.length ? `; explain's rows account for ${ranges.length - uncovered.length} of ${ranges.length} removals` : ''
   return { reason: `${what}: check the old behaviour and its replacement${partly}` }
 }

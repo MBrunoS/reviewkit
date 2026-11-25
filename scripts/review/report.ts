@@ -70,11 +70,6 @@ export interface Prose {
 }
 
 /**
- * The report-prose.json fields a review stage writes, and those of each
- * `details` entry. The report and Lite skills spell them out, so a stage never
- * reads this file or the docs to learn the shape (#86).
- */
-/**
  * The report's focusReasons, checked against the reading guide. A reason must name a changed file and
  * be one standalone line. Groups follow stage outputs (explain's Removed behaviour verdicts, #121),
  * which can change after the reason was written, so a reason for a file no longer under Read closely
@@ -94,6 +89,11 @@ export function focusReasonsFor(value: unknown, guide: Pick<ReadingEntry, 'path'
   }
 }
 
+/**
+ * The report-prose.json fields a review stage writes, and those of each
+ * `details` entry. The report and Lite skills spell them out, so a stage never
+ * reads this file or the docs to learn the shape (#86).
+ */
 export const PROSE_FIELDS = ['summary', 'focusReasons', 'manualChecks', 'header', 'notes', 'details', 'settled', 'explainerDisagreements', 'usage', 'trivial'] as const
 export const FINDING_PROSE_FIELDS = ['title', 'what', 'reason', 'fix', 'draft', 'evidenceKind', 'sourceModels', 'sourceStages', 'removedBehaviour', 'raisedAs', 'overrides'] as const
 
