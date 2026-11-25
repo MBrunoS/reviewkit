@@ -53,3 +53,12 @@ describe('v0.7 standalone fixture renders', () => {
     })
   }
 })
+
+it('round-trips an escaped pipe in a change cell, as GitHub tables require', () => {
+  const head = 'a'.repeat(40)
+  const subject = { repository: 'example/tasks', head, base: 'b'.repeat(40) }
+  const prose = `- Guard.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Retry when \`a \\| b\` holds | [src/task.ts:12](https://github.com/example/tasks/blob/${head}/src/task.ts#L12) | Intent |\n`
+  const content = parseSummary(prose, subject)
+  expect(content.changes[0]).toMatchObject({ change: 'Retry when `a \\| b` holds', explainedBy: 'Intent' })
+  expect(summaryMarkdown(content, subject, false)).toContain('| Retry when `a \\| b` holds |')
+})

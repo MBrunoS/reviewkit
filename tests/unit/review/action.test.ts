@@ -90,3 +90,10 @@ printf '{"id":123,"html_url":"https://github.com/example/tasks/runs/123","conclu
     }
   } finally { rmSync(folder, { recursive: true, force: true }) }
 })
+
+it('uploads the review artifacts even when an advisory adapter step fails', () => {
+  const action = readFileSync(join(__dirname, '../../..', '.github/actions/headless-review/action.yml'), 'utf8')
+  const upload = action.split('uses: actions/upload-artifact@v4')[1].split(/^    - /m)[0]
+  // A step condition without a status function implies success(), which a failed check or SARIF step would make false.
+  expect(upload).toMatch(/^\s+if: always\(\) && /m)
+})

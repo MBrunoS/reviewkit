@@ -20154,8 +20154,9 @@ var init_stage_spec = __esm({
       nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
       lenses: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md"],
       report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
-      handoff: ["meta.json", "intent.md", "review.json", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
-      finish: ["meta.json", "review.json", "report-prose.json", "checklist.md"]
+      handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
+      // report.md stays an input for drafts made before v0.7, which have no complete review.json.
+      finish: ["meta.json", "review.json", "report.md", "report-prose.json", "checklist.md"]
     };
     LITE_SKILL = "review-lite";
     LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", MECHANICAL_FILE, "project.md", "org-misses.md", COMMENTS_FILE, NON_FINDINGS_FILE];

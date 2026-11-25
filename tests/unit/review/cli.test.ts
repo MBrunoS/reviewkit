@@ -5275,3 +5275,52 @@ if (args.includes('POST')) {
     expect(existsSync(join(repo, 'published.json'))).toBe(false)
   })
 })
+
+describe('delivery refusals (#115 review)', () => {
+  const fixtureFile = join(clone, 'tests/fixtures/reviews-v0.7/pr.json')
+  const legacyFile = join(clone, 'tests/fixtures/review.json')
+  const stubGh = (state: string, diffRange: string) => {
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+    mkdirSync(join(repo, 'tools'), { recursive: true })
+    writeFileSync(join(repo, 'tools/gh'), `#!/usr/bin/env node
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+if (args.includes('POST')) fs.writeFileSync('published.json', fs.readFileSync(0, 'utf8'))
+else if (args.includes('Accept: application/vnd.github.diff')) process.stdout.write('diff --git a/src/task.ts b/src/task.ts\\n--- a/src/task.ts\\n+++ b/src/task.ts\\n@@ ${diffRange} @@\\n-old\\n+new\\n')
+else process.stdout.write(JSON.stringify({ state: ${JSON.stringify(state)}, head: { sha: 'a'.repeat(40) } }))
+`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+  }
+  const refused = (expected: string | RegExp, ...args: string[]) => {
+    const result = run(...args)
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toMatch(expected)
+    expect(existsSync(join(repo, 'published.json'))).toBe(false)
+  }
+
+  it('refuses every unsafe publication before posting anything', () => {
+    stubGh('open', '-12 +12')
+    refused(/--publish is for a GitHub check or pending inline review/, 'export', fixtureFile, '--sarif', '--publish')
+    refused(/--publish is for a GitHub check or pending inline review/, 'export', fixtureFile, '--github-check', '--out', join(repo, 'check.json'), '--publish')
+    const local = JSON.parse(readFileSync(fixtureFile, 'utf8'))
+    local.presentation.localHead = local.subject.head
+    writeFileSync(join(repo, 'local.json'), JSON.stringify(local))
+    refused(/cannot publish an unpublished review head/, 'export', 'local.json', '--github-check', '--publish')
+  })
+
+  it('refuses inline publication on a closed pull request', () => {
+    stubGh('closed', '-12 +12')
+    refused(/head changed or the PR is closed/, 'export', fixtureFile, '--inline-review', '--publish')
+  })
+
+  it('refuses inline publication when a finding is outside the pull request diff', () => {
+    stubGh('open', '-40 +40')
+    refused(/src\/task\.ts:12 is outside the reviewed diff/, 'export', fixtureFile, '--inline-review', '--publish')
+  })
+
+  it('refuses to render, close out or export a legacy export instead of inventing content', () => {
+    refused(/standalone rendering needs a complete v0\.7 review/, 'render', legacyFile)
+    refused(/delivery needs v0\.7; older exports need their saved report/, 'closeout', legacyFile)
+    refused(/delivery needs v0\.7; older exports need their saved report/, 'export', legacyFile, '--sarif')
+  })
+})

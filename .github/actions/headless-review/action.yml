@@ -133,7 +133,8 @@ runs:
       run: |
         git worktree remove --force "$REVIEWKIT_SARIF_CHECKOUT"
     - uses: actions/upload-artifact@v4
-      if: steps.review.outputs.report != '' && steps.review.outputs.review != ''
+      # always(): a failed advisory adapter (fork PR, missing permission) must not lose the review itself.
+      if: always() && steps.review.outputs.report != '' && steps.review.outputs.review != ''
       with:
         name: ${{ inputs.artifact-name || format('reviewkit-{0}', inputs.pr) }}
         path: |
