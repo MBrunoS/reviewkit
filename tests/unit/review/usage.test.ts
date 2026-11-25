@@ -3,7 +3,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import type { RunConfig } from '../../../scripts/review/state'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+// Records what usage.ts reads, to show findLogs reads only the start of each log.
+const reads = vi.hoisted(() => ({ files: [] as string[], bytes: 0 }))
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  const readFileSync = ((path: Parameters<typeof fs.readFileSync>[0], ...rest: unknown[]) => {
+    reads.files.push(String(path))
+    return (fs.readFileSync as (...args: unknown[]) => unknown)(path, ...rest)
+  }) as typeof fs.readFileSync
+  const readSync = ((...args: Parameters<typeof fs.readSync>) => {
+    const n = (fs.readSync as (...args: unknown[]) => number)(...args)
+    reads.bytes += n
+    return n
+  }) as typeof fs.readSync
+  return { ...fs, default: { ...fs, readFileSync, readSync }, readFileSync, readSync }
+})
 import {
   claudeLogCwd,
   claudeProjectDir,
@@ -19,6 +35,7 @@ import {
   claimedStages,
   keptOutput,
   preferStored,
+  readHead,
   summarize,
   type LogStream,
 } from '../../../scripts/review/usage'
@@ -789,6 +806,54 @@ describe('findLogs', () => {
       expect(found.claude.sort()).toEqual([own, sub].sort())
     } finally {
       rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('reads only the start of each log to tell where it ran', () => {
+    const home = mkdtempSync(join(tmpdir(), 'reviewkit-usage-'))
+    const MiB = 1024 * 1024
+    const filler = (bytes: number) => ({ type: 'assistant', timestamp: ts(), message: { role: 'assistant', content: 'x'.repeat(bytes) } })
+    const claudeDir = join(home, 'claude', 'projects', claudeProjectDir('/work/reviewkit'))
+    const codexDir = join(home, 'codex', 'sessions', '2026', '11', '25')
+    mkdirSync(claudeDir, { recursive: true })
+    mkdirSync(codexDir, { recursive: true })
+    const write = (path: string, entries: object[]) => {
+      writeFileSync(path, jsonl(entries))
+      return path
+    }
+    // 8 MiB logs that say where they ran on their first line.
+    const big = write(join(claudeDir, 'big.jsonl'), [{ type: 'user', cwd: '/work/reviewkit', timestamp: ts() }, ...Array.from({ length: 8 }, () => filler(MiB))])
+    const other = write(join(claudeDir, 'other.jsonl'), [{ type: 'user', cwd: '/work/reviewkit-old', timestamp: ts() }, ...Array.from({ length: 8 }, () => filler(MiB))])
+    // A cwd past the first 64 KiB is still found.
+    const late = write(join(claudeDir, 'late.jsonl'), [{ type: 'summary', summary: 'y'.repeat(200 * 1024) }, { type: 'user', cwd: '/work/reviewkit', timestamp: ts() }])
+    const rollout = write(join(codexDir, 'rollout-a.jsonl'), [{ type: 'session_meta', payload: { cwd: '/work/reviewkit' } }, ...Array.from({ length: 8 }, () => filler(MiB))])
+    // A first line longer than 64 KiB is read to its end.
+    const longMeta = write(join(codexDir, 'rollout-b.jsonl'), [{ type: 'session_meta', payload: { instructions: 'z'.repeat(150 * 1024), cwd: '/work/reviewkit' } }, filler(MiB)])
+    write(join(codexDir, 'rollout-c.jsonl'), [{ type: 'session_meta', payload: { cwd: '/elsewhere' } }, ...Array.from({ length: 8 }, () => filler(MiB))])
+    try {
+      reads.files = []
+      reads.bytes = 0
+      const found = findLogs('/work/reviewkit', 0, { CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex') })
+      expect(found.claude.sort()).toEqual([big, late].sort())
+      expect(found.codex.sort()).toEqual([longMeta, rollout].sort())
+      expect(found.claude).not.toContain(other)
+      expect(reads.files).toEqual([])
+      // Six logs, over 40 MiB in all: well under 2 MiB read.
+      expect(reads.bytes).toBeLessThan(2 * MiB)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('reads a whole file when nothing earlier is enough', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reviewkit-usage-'))
+    const path = join(dir, 'log.jsonl')
+    writeFileSync(path, 'é'.repeat(100_000))
+    try {
+      expect(readHead(path, () => false, 1000)).toBe('é'.repeat(100_000))
+      expect(readHead(path, (text) => text.length >= 10, 1000)).toBe('é'.repeat(500))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 

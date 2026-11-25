@@ -47,7 +47,7 @@
  * it served at the time (`guardianOwner`).
  */
 import { describeTarget, isTargetKey, prKey, prOf } from './target'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -1026,6 +1026,28 @@ export function claudeLogCwd(text: string): string | null {
   }
 }
 
+/**
+ * The start of a file, read in chunks that double from `first` bytes until
+ * `enough` says the text so far answers the question, or the file ends. Which
+ * repository a log belongs to is written near its start, and a long session's
+ * log runs to many megabytes.
+ */
+export function readHead(path: string, enough: (text: string) => boolean, first = 64 * 1024): string {
+  const fd = openSync(path, 'r')
+  try {
+    let read = Buffer.alloc(0)
+    for (let size = first; ; size *= 2) {
+      const chunk = Buffer.alloc(size)
+      const n = readSync(fd, chunk, 0, size, read.length)
+      read = Buffer.concat([read, chunk.subarray(0, n)])
+      const text = read.toString('utf8')
+      if (n < size || enough(text)) return text
+    }
+  } finally {
+    closeSync(fd)
+  }
+}
+
 export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv = process.env): { claude: string[]; codex: string[] } {
   const claudeRoot = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
   const prefix = claudeProjectDir(repoRoot)
@@ -1038,11 +1060,11 @@ export function findLogs(repoRoot: string, since: number, env: NodeJS.ProcessEnv
   }
   // The folder name only narrows it down: a sibling checkout (`/work/repo-next`
   // next to `/work/repo`) encodes to the same prefix. The logged cwd decides.
-  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync(p, 'utf8')), repoRoot))
+  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readHead(p, (text) => claudeLogCwd(text) !== null)), repoRoot))
   const codexRoot = join(env.CODEX_HOME || join(homedir(), '.codex'), 'sessions')
   const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
     // only sessions run in this repository
-    const first = readFileSync(p, 'utf8').split('\n', 1)[0]
+    const first = readHead(p, (text) => text.includes('\n')).split('\n', 1)[0]
     try {
       return inRepo(JSON.parse(first)?.payload?.cwd, repoRoot)
     } catch {

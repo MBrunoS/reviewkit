@@ -17,7 +17,6 @@
  * is classed as generated. With no config file, it reports what the defaults
  * make of the repository, which is how review-init decides what to add.
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_NON_FINDINGS_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, RUNNER_NAMES, type ReviewConfig } from './config'
@@ -25,11 +24,11 @@ import type { Args } from './args'
 import { riskPathRules } from './depth'
 import { classifyPath, excludeProblem, type PathKind } from './paths'
 import { reviewRules } from './review-rules'
+import { repoRoot } from './run-context'
 import { nonFindingEntries } from './settled'
 import { isRunnerName } from './runners'
 import { sharedPathRules, sharedPaths, sharedWorkspacePackages, type SharedPath } from './shared-paths'
 import { matchesPath } from './scope'
-import { noInput } from './spawn'
 import { discoverWorkspaces, workspaceFiles, workspaceUnit } from './workspaces'
 
 export interface ConfigReport {
@@ -176,9 +175,9 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
-export function main({ positionals, values }: Args): void {
+export function main({ values }: Args): void {
   const asJson = values.json === true
-  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: noInput() }).trim()
+  const root = repoRoot()
   // review-init drafts into .review/init/ before any review has run here.
   ensureReviewDirExcluded(root)
   const file = typeof values.config === 'string' ? values.config : join(root, CONFIG_PATH)

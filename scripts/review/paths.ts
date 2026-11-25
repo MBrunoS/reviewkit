@@ -1,6 +1,5 @@
-// Path classification shared by the PR review tooling (`run-start.ts`,
-// `revert-check.ts`). Pure — no git, no fs — so it's unit-tested directly
-// (tests/unit/review/paths.test.ts).
+// Path classification shared by the PR review tooling. Pure — no git, no fs —
+// so it's unit-tested directly (tests/unit/review/paths.test.ts).
 //
 // Two questions are answered here:
 //   1. What does the test planner get to see? Everything except tests and

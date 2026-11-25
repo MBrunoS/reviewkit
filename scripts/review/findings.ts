@@ -7,7 +7,7 @@ import { ORG_NON_FINDINGS_PATH } from './config'
 import { matchFindings } from './fingerprint'
 import { openRun } from './run-context'
 import { SCOPE_RULE } from './scope'
-import { addAll, getRun, Refused, transaction, type Db } from './state'
+import { addAll, allRows, getRun, Refused, transaction, type Db } from './state'
 import { parseBatch } from './json'
 
 export const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
@@ -67,10 +67,10 @@ function parseFinding(input: unknown): FindingInput {
 }
 
 export function findingsOf(db: Db, run: number): Finding[] {
-  return db.prepare(
+  return allRows<Finding>(db.prepare(
     `SELECT finding_id AS findingId, category, risk, path, start_line AS startLine, end_line AS endLine, quote, rule, evidence
      FROM findings WHERE run = ? ORDER BY rowid`,
-  ).all(run) as unknown as Finding[]
+  ), run)
 }
 
 const sameCode = (a: FindingInput, b: FindingInput) => a.path === b.path && a.rule === b.rule && a.quote === b.quote

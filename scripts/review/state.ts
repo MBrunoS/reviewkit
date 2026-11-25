@@ -18,7 +18,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import { isTestingRun, notTestingSql } from './testing'
 import { reviewProblems, type Review } from './check-review'
 import { loadConfig, mergeConfig, type ReviewConfig } from './config'
@@ -463,6 +463,12 @@ function enableWal(db: Db): void {
   }
 }
 
+/**
+ * A statement's rows typed as the caller's row shape. node:sqlite returns plain
+ * records; the SQL decides their columns, so this is the one place that says so.
+ */
+export const allRows = <T>(statement: StatementSync, ...params: SQLInputValue[]): T[] => statement.all(...params) as unknown as T[]
+
 const openTransactions = new WeakMap<Db, number>()
 
 /**
@@ -623,11 +629,11 @@ function runByKey(db: Db, key: number): Run | undefined {
 
 /** A PR's runs in this repo, newest first. */
 export function runsOf(db: Db, repo: number, pr: number): Run[] {
-  return (db.prepare('SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC').all(repo, pr) as unknown as RunRow[]).map(toRun)
+  return allRows<RunRow>(db.prepare('SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC'), repo, pr).map(toRun)
 }
 
 export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string | null; endedAt: string | null; model: string | null; attempt: string | null; claimedBy: string | null; attemptBound: boolean; inlineReason: string | null })[] {
-  const rows = db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?').all(run) as unknown as {
+  const rows = allRows<{
     stage: Stage
     state: StageState
     reason: string | null
@@ -638,7 +644,7 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
     claimed_by: string | null
     attempt_bound: number | null
     inline_reason: string | null
-  }[]
+  }>(db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?'), run)
   return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
     const r = rows.find((row) => row.stage === stage)
     return {
@@ -766,7 +772,7 @@ export function enqueueReviews(db: Db, repo: number, open: QueuedReview[], selec
     const enqueue = db.prepare('INSERT OR IGNORE INTO review_queue (repo, pr, head) VALUES (?, ?, ?)')
     const remove = db.prepare('DELETE FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 0')
     for (const { pr, head } of selected) enqueue.run(repo, pr, head)
-    const pending = db.prepare('SELECT pr, head FROM review_queue WHERE repo = ? AND completed = 0 ORDER BY rowid').all(repo) as QueuedReview[]
+    const pending = allRows<QueuedReview>(db.prepare('SELECT pr, head FROM review_queue WHERE repo = ? AND completed = 0 ORDER BY rowid'), repo)
     return pending.filter(({ pr, head }) => {
       if (openHeads.get(pr) === head) return selectedPrs.has(pr)
       remove.run(repo, pr, head)
@@ -802,8 +808,7 @@ const setupExpired = ({ createdAt }: Pick<Run, 'createdAt'>) => Date.now() - Dat
 
 /** Called under the write lock. A foreign installer can only be reclaimed after its deadline. */
 function preparingRun(db: Db, repo: number, pr: number, scope?: { head: string; base?: string; mode?: Run['mode'] }): Run | undefined {
-  const rows = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq")
-    .all(repo, pr) as unknown as RunRow[]
+  const rows = allRows<RunRow>(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq"), repo, pr)
   const local = rows.length ? localPidScope() : null
   for (const row of rows) {
     if (scope && (row.head !== scope.head ||
@@ -825,9 +830,9 @@ export function startRun(
     if (prCleanupInProgress(db, repo, pr)) throw new Refused(`${describeTarget(target)} is being cleaned up; retry run start`)
     const preparing = preparingRun(db, repo, pr, start)
     if (preparing) return { active: preparing }
-    const expired = db.prepare(
+    const expired = allRows<{ key: number }>(db.prepare(
       "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?",
-    ).all(repo, start.pr, start.head, Date.now()) as { key: number }[]
+    ), repo, start.pr, start.head, Date.now())
     for (const { key } of expired) interruptRun(db, key, 'interrupted', 'Headless coordinator lease expired')
     if (start.mode === 'headless') {
       // Another launcher can complete the head while this one prepares its workspace.
@@ -1123,7 +1128,7 @@ export function recordArtifactHashes(db: Db, run: Run, artifacts: ReturnType<typ
 }
 
 export function artifactsOf(db: Db, run: number): { path: string; sha256: string }[] {
-  return db.prepare('SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path').all(run) as unknown as { path: string; sha256: string }[]
+  return allRows<{ path: string; sha256: string }>(db.prepare('SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path'), run)
 }
 
 /**
@@ -1162,13 +1167,11 @@ export function usageOf(db: Db, run: number): UsageSample | undefined {
 
 /** The cost of past reviews in this repo: one sample per PR, from its newest finished code review that recorded one. `except` leaves a PR out. */
 export function usageHistory(db: Db, repo: number, except?: number): UsageSample[] {
-  const rows = db
-    .prepare(
-      `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
-       WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
-         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${notTestingSql('r2')})`,
-    )
-    .all(repo, except ?? null) as unknown as { level: UsageSample['level']; diff_bytes: number; input_tokens: number }[]
+  const rows = allRows<{ level: UsageSample['level']; diff_bytes: number; input_tokens: number }>(db.prepare(
+    `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
+     WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
+       AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${notTestingSql('r2')})`,
+  ), repo, except ?? null)
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }))
 }
 
@@ -1178,10 +1181,10 @@ export function usageHistory(db: Db, repo: number, except?: number): UsageSample
  * settings snapshot. Records collected before closeout are left out.
  */
 export function stageHistory(db: Db, repo: number): StageSample[] {
-  const rows = db.prepare(
+  const rows = allRows<{ key: number; pr: number; level: string; incremental: number; config_json: string; record: string }>(db.prepare(
     `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
      WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL AND ${notTestingSql('r')} ORDER BY r.pr, r.seq DESC`,
-  ).all(repo) as unknown as { key: number; pr: number; level: string; incremental: number; config_json: string; record: string }[]
+  ), repo)
   const seen = new Set<string>()
   const samples: StageSample[] = []
   const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'")
@@ -1196,7 +1199,7 @@ export function stageHistory(db: Db, repo: number): StageSample[] {
     samples.push({
       pr: row.pr, level, incremental: row.incremental === 1, diffBytes: config.diffBytes,
       explainInline: config.explainInline ?? (!config.subagents || inlineExplanationBefore86(level, config.diffBytes)),
-      done: (done.all(row.key) as { stage: string }[]).map(({ stage }) => stage),
+      done: allRows<{ stage: string }>(done, row.key).map(({ stage }) => stage),
       rows: record.summary.rows,
     })
   }
@@ -1217,7 +1220,7 @@ export function saveRunEstimate(db: Db, run: number, estimate: ReviewEstimate): 
 
 /** Finished reviews in this repository, newest first. */
 export function finishedRuns(db: Db, repo: number): (Run & { findingCount: number })[] {
-  const rows = db.prepare(`
+  const rows = allRows<RunRow & { finding_count: number }>(db.prepare(`
     SELECT r.*, COALESCE(
       json_array_length(rr.record, '$.review.findings'),
       (SELECT COUNT(*) FROM findings f WHERE f.run = r.key)
@@ -1225,7 +1228,7 @@ export function finishedRuns(db: Db, repo: number): (Run & { findingCount: numbe
     FROM runs r LEFT JOIN review_records rr ON rr.run = r.key
     WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.finished_at DESC, r.seq DESC, r.key DESC
-  `).all(repo) as unknown as (RunRow & { finding_count: number })[]
+  `), repo)
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }))
 }
 
@@ -1255,10 +1258,10 @@ export function runFilterSql({ repo, pr, since }: RunFilter, alias = 'r'): { whe
 /** Finished runs matching `filter`, oldest first, each with its repository key. */
 export function finishedRunsWhere(db: Db, filter: RunFilter): (Run & { repository: string })[] {
   const { where, params } = runFilterSql(filter)
-  const rows = db.prepare(`
+  const rows = allRows<RunRow & { repository: string }>(db.prepare(`
     SELECT r.*, p.key AS repository FROM runs r JOIN repos p ON p.id = r.repo
     WHERE ${where} ORDER BY r.finished_at, p.key, r.pr, r.seq
-  `).all(...params) as unknown as (RunRow & { repository: string })[]
+  `), ...params)
   return rows.map((row) => ({ ...toRun(row), repository: row.repository }))
 }
 
@@ -1266,7 +1269,7 @@ export function retentionCandidates(
   db: Db, repo: number, open: ReadonlySet<number>, policy: { perPr?: number; days?: number }, except?: number,
 ): Run[] {
   const at = Date.now()
-  const rows = db.prepare(`
+  const rows = allRows<RunRow & { rank: number; newest_seq: number; baseline: number }>(db.prepare(`
     SELECT r.*,
       ROW_NUMBER() OVER (PARTITION BY r.pr, ${notTestingSql('r')} ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
       MAX(r.seq) OVER (PARTITION BY r.pr, ${notTestingSql('r')}) AS newest_seq,
@@ -1274,7 +1277,7 @@ export function retentionCandidates(
               WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.pr, rank
-  `).all(repo) as unknown as (RunRow & { rank: number; newest_seq: number; baseline: number })[]
+  `), repo)
   return rows.filter((row) => {
     // A target other than a PR never closes: its newest run stays, as an open PR's does.
     if (row.baseline || (row.rank === 1 && (open.has(row.pr) || row.pr < 0)) || (row.pr === except && row.seq === row.newest_seq)) return false
@@ -1325,8 +1328,7 @@ export function deletePrs(db: Db, repo: number, root: string, prs: number[], his
 
 /** PRs with unfinished runs in this worktree, including finished runs when requested. */
 export function recordedPrs(db: Db, repo: number, root: string, history: boolean): number[] {
-  return (db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? AND (? OR state <> 'finished') ORDER BY pr")
-    .all(repo, root, Number(history)) as unknown as { pr: number }[]).map((r) => r.pr)
+  return (allRows<{ pr: number }>(db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? AND (? OR state <> 'finished') ORDER BY pr"), repo, root, Number(history))).map((r) => r.pr)
 }
 
 /** What `purge` removes from this repo's records: unfinished runs, and with `history` finished ones too. */
