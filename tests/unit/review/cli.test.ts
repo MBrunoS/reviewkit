@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import reviewSchema from '../../../spec/review.schema.json'
 import { defaultReportPath } from '../../../scripts/review/analytics'
 import { verdictOf } from '../../../scripts/review/check-review'
-import { COMMANDS, helpText } from '../../../scripts/review/cli'
+import { COMMAND_REGISTRY, COMMANDS, helpText } from '../../../scripts/review/cli'
 import { mergeConfig } from '../../../scripts/review/config'
 import type { FastApproval } from '../../../scripts/review/fast-approval'
 import { FINDING_STAGES, findingsOf } from '../../../scripts/review/findings'
@@ -144,20 +144,74 @@ describe('the bundled CLI', () => {
     expect(flag.stderr).toBe("reviewkit settings: Unknown option '--bogus'\nusage: reviewkit settings [init | set --json]\n")
   })
 
-  it('lists every command in its help, and prints the clone for root', () => {
+  it('lists the user commands in its help, the plumbing under help agent, and prints the clone for root', () => {
     const help = run('help')
     expect(help.status).toBe(0)
     expect(help.stdout).toBe(helpText() + '\n')
-    const all = run('help', '--all').stdout
-    expect(all).toBe(helpText({ all: true }) + '\n')
-    for (const [name, command] of Object.entries(COMMANDS)) {
-      const audience = command.audience ?? 'user'
-      if (audience === 'user') expect(help.stdout).toContain(`\n  ${name}`)
-      else expect(help.stdout).not.toContain(`\n  ${name} `)
-      if (audience !== 'hidden') expect(all).toContain(`\n  ${name}`)
+    expect(run('--help').stdout).toBe(help.stdout)
+    const agent = run('help', 'agent').stdout
+    expect(agent).toBe(helpText({ audience: 'agent' }) + '\n')
+    expect(run('--help', 'agent').stdout).toBe(agent)
+    expect(run('help', '--all').stdout).toBe(helpText({ all: true }) + '\n')
+    // A person's help shows each name, then its summary; the agent's shows each usage without its options.
+    const byName = (text: string, name: string) => text.split('\n').some((line) => line.startsWith(`  ${name}  `))
+    const byUsage = (text: string, usage: string) => text.split('\n').includes(`  ${usage.split(' [')[0].split(' |')[0]}`)
+    for (const entry of COMMAND_REGISTRY) {
+      expect(byName(help.stdout, entry.name), entry.name).toBe(entry.audience === 'user')
+      expect(byUsage(agent, entry.usage), entry.name).toBe(entry.audience === 'agent')
     }
-    expect(all).toContain('Run by the review skills for you:')
     expect(run('root').stdout).toBe(clone + '\n')
+  })
+
+  it('puts every command in exactly one audience', () => {
+    // Every command, group subcommand and form has exactly one registry entry.
+    const names = COMMAND_REGISTRY.map((entry) => entry.name)
+    expect(new Set(names).size).toBe(names.length)
+    for (const [name, command] of Object.entries(COMMANDS)) {
+      const expected = 'subcommands' in command ? Object.keys(command.subcommands).map((sub) => `${name} ${sub}`)
+        : command.forms ? Object.keys(command.forms) : [name]
+      for (const entry of expected) expect(names, entry).toContain(entry)
+      if (!('subcommands' in command) && command.forms) {
+        for (const form of Object.keys(command.forms)) expect(form === name || form.startsWith(`${name} `), form).toBe(true)
+        expect(command.audience).toBeUndefined()
+      }
+    }
+    expect(names.length).toBe(Object.entries(COMMANDS).reduce((count, [, command]) =>
+      count + ('subcommands' in command ? Object.keys(command.subcommands).length : command.forms ? Object.keys(command.forms).length : 1), 0))
+    for (const entry of COMMAND_REGISTRY) expect(['user', 'agent'], entry.name).toContain(entry.audience)
+    // What a person types, and only that (#123).
+    expect(COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name)).toEqual([
+      'run start', 'run cancel', 'review', 'watch', 'status', 'finding file', 'finding dismiss', 'finding status',
+      'check config', 'compare', 'export', 'settings', 'doctor', 'cleanup',
+    ])
+  })
+
+  it('fits the user help on one screen, and keeps deprecated aliases out of every help', () => {
+    const lines = helpText().split('\n')
+    expect(lines.length).toBeLessThanOrEqual(24)
+    for (const line of lines) expect(line.length, line).toBeLessThanOrEqual(100)
+    expect(helpText()).toContain('reviewkit help agent')
+    const helps = [helpText({ all: true }), run('run', 'start', '--help').stdout, run('review', '--help').stdout, run('watch', '--help').stdout]
+    for (const text of helps) expect(text).not.toContain('--quick')
+  })
+
+  it('groups the flags of run start by concept', () => {
+    const help = run('run', 'start', '--help').stdout
+    const headings = ['What to review', 'Level', 'Purpose', 'Reviewing again', 'Set by the review skills']
+    const at = headings.map((heading) => help.indexOf(`\n${heading}`))
+    for (const [i, heading] of headings.entries()) expect(at[i], heading).toBeGreaterThan(0)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--ultra', '--qa', '--full', '--join', '--replace', '--replace-run', '--host', '--session']) {
+      expect(help.split('\n').slice(2).join('\n'), option).toContain(option)
+    }
+    expect(help).toContain('docs/choosing-a-review.md')
+  })
+
+  it('prints the help of one form of a command that takes a verb', () => {
+    expect(run('help', 'finding', 'file').stdout).toBe('usage: reviewkit finding file <run> <finding-id>… [--reason <text>]\n  record that you filed a finding, and where\n')
+    const finding = run('finding', '--help').stdout
+    for (const verb of ['add', 'update', 'remove', 'file', 'dismiss', 'status']) expect(finding).toContain(`usage: reviewkit finding ${verb} `)
+    expect(run('help', 'status').stdout).toContain('usage: reviewkit status <pr|run> --record')
   })
 
   it('prints a command\'s help for --help or -h, but not for a string option\'s value', () => {
@@ -4642,8 +4696,8 @@ describe('work and submit, through the bundle', () => {
   })
 
   it('lists work and submit in help and checks their arguments', () => {
-    expect(helpText({ all: true })).toMatch(/work <run>.*claim a ready stage/)
-    expect(helpText({ all: true })).toMatch(/submit <run> <stage>.*complete it, and claim the next/)
+    expect(helpText({ all: true })).toMatch(/work <run>.*\n\s+claim a ready stage/)
+    expect(helpText({ all: true })).toMatch(/submit <run> <stage>.*\n\s+check a claimed stage's output, complete it, and claim the next/)
     const r = seed()
     expect(run('work', r.id).stderr).toContain('--host is required')
     expect(run('work', r.id, '--host', 'claude', '--stage', 'bogus').stderr).toContain('not a stage: bogus')
