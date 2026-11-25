@@ -1,5 +1,7 @@
-import { basename, dirname, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { STORED_LEVELS } from '../../../scripts/review/depth'
+import { PURPOSES, profileOf, resolveProfile } from '../../../scripts/review/profiles'
 import { STAGES } from '../../../scripts/review/runs'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { stageSpec } from '../../../scripts/review/stage-spec'
@@ -9,7 +11,7 @@ const root = resolve(__dirname, '../../..')
 const settings = mergeSettings({})
 const config = { schema: 1 as const, version: '0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
 const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null, config }
-const PURPOSES = { review: config, testing: { ...config, purpose: 'testing' as const } }
+const CONFIGS = { review: config, testing: { ...config, purpose: 'testing' as const } }
 
 /**
  * What a purpose and level decide in every stage spec: skill, inputs, budget, verifier and
@@ -18,7 +20,7 @@ const PURPOSES = { review: config, testing: { ...config, purpose: 'testing' as c
 function profileView(): { instructions: string[]; specs: Record<string, unknown> } {
   const instructions: string[] = []
   const specs: Record<string, unknown> = {}
-  for (const [purpose, runConfig] of Object.entries(PURPOSES)) {
+  for (const [purpose, runConfig] of Object.entries(CONFIGS)) {
     for (const level of STORED_LEVELS) {
       for (const stage of STAGES) {
         const spec = stageSpec({ ...run, level, config: runConfig }, stage, 'claude', settings, root, 1000)
@@ -49,4 +51,47 @@ it('gives every purpose and level the same stage specs as before profiles', asyn
   const text = `{\n "instructions": [\n${lines(instructions.map((line) => JSON.stringify(line)))}\n ],\n "specs": {\n${lines(Object.entries(specs).map(([key, spec]) => `${JSON.stringify(key)}: ${JSON.stringify(spec)}`))}\n }\n}\n`
   expect(JSON.parse(text)).toEqual({ instructions, specs })
   await expect(text).toMatchFileSnapshot('../../fixtures/profiles/stage-specs.json')
+})
+
+describe('profiles', () => {
+  it('has one profile per purpose and level, each naming a skill and inputs for every stage', () => {
+    for (const purpose of PURPOSES) {
+      for (const level of STORED_LEVELS) {
+        const profile = resolveProfile(purpose, level)
+        expect(profile).toMatchObject({ purpose, level })
+        expect(resolveProfile(purpose, level)).toBe(profile)
+        for (const stage of STAGES) {
+          expect(profile.skills[stage], `${purpose} ${level} ${stage}`).toMatch(/^review-/)
+          expect(profile.inputs[stage].length, `${purpose} ${level} ${stage}`).toBeGreaterThan(0)
+        }
+      }
+    }
+  })
+
+  it('refuses a level no run can have', () => {
+    expect(() => resolveProfile('review', 'huge')).toThrow('invalid review level: huge')
+  })
+
+  it('reads the purpose a run recorded, and treats a run that recorded none as a code review', () => {
+    expect(profileOf({ level: 'deep', config: { purpose: 'testing' } })).toMatchObject({ purpose: 'testing', recordedPurpose: 'testing' })
+    expect(profileOf({ level: 'deep', config: {} }).purpose).toBe('review')
+    expect(profileOf({ level: 'deep', config: null }).purpose).toBe('review')
+    expect(profileOf({ level: 'deep' })).not.toHaveProperty('recordedPurpose')
+  })
+
+  it('builds the levels of a purpose from the same parts', () => {
+    const deep = resolveProfile('review', 'deep')
+    expect(resolveProfile('review', 'ultra').inputs).toEqual(deep.inputs)
+    expect(resolveProfile('review', 'lite').inputs).toEqual({ ...deep.inputs, report: resolveProfile('review', 'lite').inputs.report })
+    expect(resolveProfile('testing', 'standard').inputs).toEqual(resolveProfile('testing', 'deep').inputs)
+    expect(resolveProfile('review', 'lite')).toMatchObject({ singlePass: 'report', verifiesFindings: false, readsSettled: true })
+    expect(resolveProfile('testing', 'standard')).toMatchObject({ explainScope: 'targeted', executeOnDemand: false, verifiesFindings: false, readsSettled: false })
+    expect(resolveProfile('review', 'standard')).toMatchObject({ explainScope: 'targeted', executeOnDemand: true, verifiesFindings: true })
+  })
+
+  it('leaves stage-spec.ts no purpose or Lite/Standard check of its own', () => {
+    const source = readFileSync(join(root, 'scripts/review/stage-spec.ts'), 'utf8')
+    expect(source).not.toMatch(/isTestingRun|TESTING_PURPOSE|from '\.\/testing'/)
+    expect(source).not.toMatch(/'(?:lite|standard)'/)
+  })
 })

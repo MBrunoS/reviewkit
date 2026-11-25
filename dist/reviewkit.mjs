@@ -20870,6 +20870,126 @@ var init_revert_job = __esm({
   }
 });
 
+// scripts/review/profiles.ts
+function standardSearchRule(file) {
+  return `Searches count at Standard: a search or listing past the diff and the context files (git grep, git ls-tree, Grep, Glob) is a lead, and counts toward budget.limits.leads. The first ${STANDARD_FREE_SEARCHES} in this stage are free, to locate code the diff names; check callers.md for callers before searching. Past the limit, record what you would search for as kind "unchecked", reason "limit", or write it under "## Needs Deep" in ${file}.`;
+}
+function standardScope(stage) {
+  const file = NEEDS_DEEP_FILES[stage];
+  if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. The report copies that line as written: describe the risk, without plan case IDs or workspace file names. With nothing to add, leave the section out.`;
+  if (stage === "report") return 'Standard scope: consolidate what the stages found; do not investigate new risks. The renderer reads "## Needs Deep" from plan.md, explain.md and audit.md for its "Deep suggested" line.';
+  return null;
+}
+function standardInstructions(stage, testing) {
+  const scope = standardScope(stage);
+  const deepFile = NEEDS_DEEP_FILES[stage];
+  return [
+    ...scope && !(testing && stage === "report") ? [scope] : [],
+    ...stage === "plan" ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : [],
+    ...deepFile ? [standardSearchRule(deepFile)] : [],
+    ...OUTPUT_STAGES.includes(stage) && !testing ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : []
+  ];
+}
+function perStage(of) {
+  return Object.fromEntries(STAGES.flatMap((stage) => {
+    const list = of(stage);
+    return list.length ? [[stage, list]] : [];
+  }));
+}
+function build(purpose, level) {
+  const testing = purpose === TESTING_PURPOSE;
+  const standard = level === "standard";
+  const singlePass = level === "lite" ? LITE_PASS : void 0;
+  const fullStages = (of) => Object.fromEntries(STAGES.map((stage) => [stage, of(stage)]));
+  return {
+    purpose,
+    level,
+    ...testing ? { recordedPurpose: TESTING_PURPOSE } : {},
+    skills: fullStages((stage) => stage === singlePass ? LITE_SKILL : SKILLS[stage]),
+    inputs: fullStages((stage) => stage === singlePass ? LITE_INPUTS : testing && TESTING_INPUTS[stage] || INPUTS[stage]),
+    limits: fullStages((stage) => stage === singlePass ? ["additionalFiles"] : [.../* @__PURE__ */ new Set([...STAGE_LIMITS[stage] ?? [], ...standard ? STANDARD_LIMITS[stage] ?? [] : []])]),
+    instructions: perStage((stage) => [...testing ? [TESTING_INSTRUCTION] : [], ...standard ? standardInstructions(stage, testing) : []]),
+    closingInstructions: perStage((stage) => stage === singlePass ? [LITE_INSTRUCTION] : []),
+    ...standard ? { outputBudget: { budget: STANDARD_OUTPUT, stages: OUTPUT_STAGES } } : {},
+    ...singlePass ? { singlePass } : {},
+    explainScope: standard ? "targeted" : "full",
+    verifiesFindings: !testing && !singlePass,
+    readsSettled: !testing,
+    executeOnDemand: standard && !testing
+  };
+}
+function resolveProfile(purpose, level) {
+  if (!isStoredLevel(level)) throw new Error(`invalid review level: ${level}`);
+  return PROFILES.get(`${purpose} ${level}`);
+}
+var PURPOSES, SKILLS, INPUTS, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, LITE_INPUTS, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, PROFILES, profileOf;
+var init_profiles = __esm({
+  "scripts/review/profiles.ts"() {
+    "use strict";
+    init_depth();
+    init_mechanical();
+    init_runs();
+    init_settled();
+    init_testing();
+    PURPOSES = ["review", TESTING_PURPOSE];
+    SKILLS = {
+      plan: "review-plan",
+      explain: "review-explain",
+      "second-explain": "review-second-explain",
+      audit: "review-audit",
+      execute: "review-execute",
+      nearby: "review-nearby",
+      lenses: "review-lenses",
+      report: "review-report",
+      handoff: "review-handoff",
+      finish: "review-finish"
+    };
+    INPUTS = {
+      plan: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
+      explain: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md", "org-misses.md"],
+      "second-explain": ["source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "intent.md", "files.md", "project.md"],
+      audit: ["meta.json", "intent.md", "plan.md", "tests.diff", "source.diff", "signals.md", MECHANICAL_FILE, "project.md"],
+      execute: ["meta.json", "plan.md", "audit.md", "project.md"],
+      nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
+      lenses: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md"],
+      report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
+      handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
+      // report.md stays an input for drafts made before v0.7, which have no complete review.json.
+      finish: ["meta.json", "review.json", "report.md", "report-prose.json", "checklist.md"]
+    };
+    STAGE_LIMITS = {
+      plan: ["additionalFiles"],
+      explain: ["additionalFiles"],
+      "second-explain": ["additionalFiles"],
+      nearby: ["leads"],
+      lenses: ["additionalFiles"],
+      execute: ["probes"],
+      handoff: ["checks"]
+    };
+    TESTING_INPUTS = {
+      execute: ["meta.json", "plan.md", "project.md"],
+      report: ["meta.json", "intent.md", "plan.md", "execute.md"],
+      handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"]
+    };
+    TESTING_INSTRUCTION = 'purpose is "testing": this run tests the change and reviews no code. Explain, audit and nearby did not run, and nothing here records a code finding. Where the skill has a testing branch, take it; otherwise follow the skill as written.';
+    LITE_PASS = "report";
+    LITE_SKILL = "review-lite";
+    LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", MECHANICAL_FILE, "project.md", "org-misses.md", COMMENTS_FILE, NON_FINDINGS_FILE];
+    LITE_INSTRUCTION = "This is a Lite review: one pass in this session. Do not dispatch subagents, run a verifier, start the revert check or execute PR code. Write findings, report-prose.json and the rendered report as the skill says.";
+    STANDARD_LIMITS = {
+      plan: ["additionalFiles", "leads"],
+      explain: ["additionalFiles", "leads"],
+      audit: ["additionalFiles", "leads"],
+      report: ["additionalFiles"]
+    };
+    OUTPUT_STAGES = ["plan", "explain", "audit", "execute", "report"];
+    NEEDS_DEEP_FILES = { plan: "plan.md", explain: "explain.md", audit: "audit.md" };
+    STANDARD_FREE_SEARCHES = 2;
+    PROFILES = new Map(PURPOSES.flatMap((purpose) => STORED_LEVELS.map((level) => [`${purpose} ${level}`, build(purpose, level)])));
+    profileOf = (run2) => resolveProfile(isTestingRun(run2) ? TESTING_PURPOSE : "review", run2.level);
+  }
+});
+
 // scripts/review/stage-spec.ts
 import { existsSync as existsSync20, readFileSync as readFileSync23 } from "node:fs";
 import { join as join23 } from "node:path";
@@ -20896,7 +21016,7 @@ function emptyLeadSection(path, heading, optional = false, explicitNone = false)
   return words.every((word2) => /^(?:none\.?|)$/i.test(word2)) && (!explicitNone || words.some((word2) => /^none\.?$/i.test(word2)));
 }
 function executeOnDemand(run2, stage) {
-  if (stage !== "execute" || run2.level !== "standard" || isTestingRun(run2)) return null;
+  if (stage !== "execute" || !isStoredLevel(run2.level) || !profileOf(run2).executeOnDemand) return null;
   return emptyLeadSection(join23(run2.root, run2.workspace, "audit.md"), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null;
 }
 function auditRevertCheck(run2, settings, root) {
@@ -20914,19 +21034,10 @@ function routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads) {
   if (trivialCandidate) return { background: false, reason: "trivial candidate: the plan may skip it" };
   return { background: true };
 }
-function standardSearchRule(file) {
-  return `Searches count at Standard: a search or listing past the diff and the context files (git grep, git ls-tree, Grep, Glob) is a lead, and counts toward budget.limits.leads. The first ${STANDARD_FREE_SEARCHES} in this stage are free, to locate code the diff names; check callers.md for callers before searching. Past the limit, record what you would search for as kind "unchecked", reason "limit", or write it under "## Needs Deep" in ${file}.`;
-}
-function standardScope(stage) {
-  const file = NEEDS_DEEP_FILES[stage];
-  if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. The report copies that line as written: describe the risk, without plan case IDs or workspace file names. With nothing to add, leave the section out.`;
-  if (stage === "report") return 'Standard scope: consolidate what the stages found; do not investigate new risks. The renderer reads "## Needs Deep" from plan.md, explain.md and audit.md for its "Deep suggested" line.';
-  return null;
-}
 function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings, ledger2, planStarted = false, tests = testPatterns()) {
   const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!isStoredLevel(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
-  const lite = isLitePass(run2, stage);
+  const profile = profileOf(run2);
   const workspace = join23(run2.root, run2.workspace);
   const second = stage === "second-explain";
   const lenses = enabledLenses(run2.level, run2.config?.stages);
@@ -20936,15 +21047,12 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
   const strong = ultraVerification(run2, host);
   const route = routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads);
   const background = route.background;
-  const standard = run2.level === "standard" && !lite;
   const role = stage === "nearby" ? "nearby" : deepWorkflow(run2.level) ? "explainDeep" : "explain";
   const pinnedModels = second || stage === "explain" && secondExplainStage(run2, host).run ? run2.config?.models[host] : void 0;
   const allLimits = run2.config?.budget?.limits ?? limitsFor(settings.budget, run2.level, ultra?.higherLimits);
-  const limitKeys = lite ? ["additionalFiles"] : [.../* @__PURE__ */ new Set([...STAGE_LIMITS[stage] ?? [], ...standard ? STANDARD_LIMITS[stage] ?? [] : []])];
-  const limits = Object.fromEntries(limitKeys.map((key) => [key, allLimits[key]]));
+  const limits = Object.fromEntries(profile.limits[stage].map((key) => [key, allLimits[key]]));
   const tokens2 = run2.config?.budget ? run2.config.budget.tokens : settings.budget.tokens[run2.level] ?? null;
   const blind = BLIND_STAGES.includes(stage);
-  const testing = isTestingRun(run2);
   const cliQuoted = JSON.stringify(join23(root, "bin", "reviewkit"));
   return {
     version: 1,
@@ -20958,7 +21066,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     base: run2.base,
     head: run2.head,
     mode: run2.mode,
-    ...testing ? { purpose: TESTING_PURPOSE } : {},
+    ...profile.recordedPurpose ? { purpose: profile.recordedPurpose } : {},
     execution: {
       mode: background ? "subagent" : "inline",
       model: background ? (pinnedModels ?? settings.models[host])[second ? "explain" : role] : "inherit",
@@ -20968,7 +21076,7 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     ...second ? { paraphrase: { blind: true } } : {},
     ...stage === "lenses" ? { lenses } : {},
     ...stage === "explain" ? {
-      explainScope: explainScope(run2.level),
+      explainScope: profile.explainScope,
       // A subagent explainer gets only this spec. Inline, explain is claimed before plan, so the session hasn't read
       // the intent yet, unless plan already began: a trivial candidate's plan, a claim by name, or a resume.
       paraphrase: { blind: background || !planStarted }
@@ -20978,8 +21086,8 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     ...stage === "audit" ? { revertCheck: auditRevertCheck(run2, settings, root) } : {},
     ...fullCallChains || mediumRiskVariants ? { ultra: { ...fullCallChains ? { fullCallChains: true } : {}, ...mediumRiskVariants ? { mediumRiskVariants: true } : {} } } : {},
     ...stage === "audit" && run2.level === "ultra" ? { mutationCheck: mutationStage(run2) } : {},
-    ...lite && fastApprovalInput(run2) ? { liteFastApproval: true } : {},
-    ...stage === "report" && !lite && !testing ? {
+    ...profile.singlePass === stage && fastApprovalInput(run2) ? { liteFastApproval: true } : {},
+    ...stage === "report" && profile.verifiesFindings ? {
       verification: {
         ...strong ? { run: true } : effectiveStages(settings, false).verifyFindings,
         models: strong ? [strong.model] : verificationModels(settings, host),
@@ -20990,16 +21098,16 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     } : {},
     // The blind stages' closed paths, from the classifier the ledger withholds by (#91).
     ...blind ? { closed: { tests } } : {},
-    budget: { limits, tokens: tokens2, enforcement: ENFORCEMENT, ...standard && OUTPUT_STAGES.includes(stage) ? { output: STANDARD_OUTPUT } : {} },
+    budget: { limits, tokens: tokens2, enforcement: ENFORCEMENT, ...profile.outputBudget?.stages.includes(stage) ? { output: profile.outputBudget.budget } : {} },
     ...!second ? { evidence: {
       ...ledger2 ? { current: ledger2 } : {},
       list: `${cliQuoted} evidence list ${run2.id} --stage ${stage} --json`,
       add: `${cliQuoted} evidence add ${run2.id} --json`,
       resolve: `${cliQuoted} evidence resolve ${run2.id} <unchecked-id> --stage ${stage} --by <evidence-id> [--environment <text>]`
     } } : {},
-    skillPath: join23(root, "skills", lite ? LITE_SKILL : SKILLS[stage], "SKILL.md"),
+    skillPath: join23(root, "skills", profile.skills[stage], "SKILL.md"),
     cli: join23(root, "bin", "reviewkit"),
-    inputs: (lite ? LITE_INPUTS : testing && TESTING_INPUTS[stage] || INPUTS[stage]).map((file) => join23(workspace, file)),
+    inputs: profile.inputs[stage].map((file) => join23(workspace, file)),
     previousRun: second ? null : run2.previous,
     previousWorkspace: second ? null : baseline ?? (previous ? join23(previous.root, previous.workspace) : null),
     ...findingsKnown ? { baselineFindings: earlierFindings } : {},
@@ -21017,28 +21125,24 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
       "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n]) => `at most ${n} ${limitWords(stage, key)}`).join("; ")}. These replace any number in the skill. Rank by risk and stop at the limit.${second ? " Note relevant areas you could not inspect in your explanation." : ' Record what remains with evidence add as kind "unchecked", reason "limit".'}`] : [],
       ...fullCallChains ? ["The additional-file limit applies to unrelated investigation. Reads needed to trace removed call chains or check callers of changed signatures follow the full call-chain instructions."] : [],
-      ...testing ? [TESTING_INSTRUCTION] : [],
-      ...standard && standardScope(stage) && !(testing && stage === "report") ? [standardScope(stage)] : [],
-      ...standard && stage === "plan" ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : [],
-      ...standard && NEEDS_DEEP_FILES[stage] ? [standardSearchRule(NEEDS_DEEP_FILES[stage])] : [],
-      ...standard && OUTPUT_STAGES.includes(stage) && !testing ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : [],
+      ...profile.instructions[stage] ?? [],
       ...!second ? [`Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`] : [],
       ...blind ? [`${second ? "Work independently of test evidence even if another stage started reading tests." : `${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them.`} Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
       ...run2.mode === "headless" && stage !== "finish" && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run2.id} ${STAGES.filter((s) => !REQUIRED.includes(s) && (!isOptInStage(s) || s === "lenses" && lenses.length > 0)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       ...!second ? ["For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only."] : [],
-      ...stage === "report" && !testing ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join23(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
+      ...stage === "report" && profile.readsSettled ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join23(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
       ...findingsKnown ? ['baselineFindings lists what happened to earlier findings of this PR. Revalidate the open ones; status "unknown" means an older run recorded no status. Do not raise a dismissed finding again unless you have new evidence, and then say in its evidence what is new since the dismissal and its reason. Each dismissed finding has a dismissalKind saying why: contradicted (its reason cites the code that handles it; recheck that code), decided (settled outside the code), not-worth-it (valid but not worth acting on), unknown (recorded before kinds).'] : [],
       ...second ? ["Work independently. Read only the listed inputs and pinned source. Leave every other stage output and the evidence ledger closed, including explain.md. Write only second-explain.md."] : [],
       ...stage === "explain" && pinnedModels ? ["Tell the coordinator which model actually completed this work so it can be recorded on submit for the independent second explainer."] : [],
       ...stage === "explain" ? [
         `Write explain.md's "What the diff does" section from the code before you read intent.md, and keep it as written.${background || !planStarted ? " Do not open intent.md until that section has a description under it." : " paraphrase.blind is false: plan already began in this session and may have read the intent, so mark the paraphrase as the skill says."}`,
-        ...explainScope(run2.level) === "targeted" ? ["explainScope is targeted (Standard): explain only removed behaviour, the intent's claims and what signals.md flags, with no Change map. Deep explains every hunk."] : []
+        ...profile.explainScope === "targeted" ? ["explainScope is targeted (Standard): explain only removed behaviour, the intent's claims and what signals.md flags, with no Change map. Deep explains every hunk."] : []
       ] : [],
       ...noNearbyLeads ? ["The CLI found no nearby leads. Write one line saying so to nearby.md in this workspace and return without further investigation."] : [],
       ...background ? ["Use a generic agent. Never post, file issues, ask the reviewer, or modify another stage output. Record a blocker in your output and report it if blocked."] : [],
-      ...lite ? ["This is a Lite review: one pass in this session. Do not dispatch subagents, run a verifier, start the revert check or execute PR code. Write findings, report-prose.json and the rendered report as the skill says."] : [],
+      ...profile.closingInstructions[stage] ?? [],
       "Never approve, request changes or merge. GitHub comments and filing drafts require the reviewer to see and explicitly approve the exact text."
     ]
   };
@@ -21128,7 +21232,7 @@ workspace: ${result.workspace}`);
     db.close();
   }
 }
-var SKILLS, INPUTS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_SKILL, LITE_INPUTS, isLitePass, EARLY_STAGES, STAGE_LIMITS, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainScope, explainBeforePlan, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, planStartedIn;
+var EARLY_STAGES, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainBeforePlan, planStartedIn;
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
@@ -21145,56 +21249,13 @@ var init_stage_spec = __esm({
     init_paths();
     init_state();
     init_settled();
-    init_mechanical();
     init_fast_approval();
     init_verification();
     init_ultra_lenses();
     init_revert_job();
-    init_testing();
-    SKILLS = {
-      plan: "review-plan",
-      explain: "review-explain",
-      "second-explain": "review-second-explain",
-      audit: "review-audit",
-      execute: "review-execute",
-      nearby: "review-nearby",
-      lenses: "review-lenses",
-      report: "review-report",
-      handoff: "review-handoff",
-      finish: "review-finish"
-    };
-    INPUTS = {
-      plan: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
-      explain: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md", "org-misses.md"],
-      "second-explain": ["source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "intent.md", "files.md", "project.md"],
-      audit: ["meta.json", "intent.md", "plan.md", "tests.diff", "source.diff", "signals.md", MECHANICAL_FILE, "project.md"],
-      execute: ["meta.json", "plan.md", "audit.md", "project.md"],
-      nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
-      lenses: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md"],
-      report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
-      handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
-      // report.md stays an input for drafts made before v0.7, which have no complete review.json.
-      finish: ["meta.json", "review.json", "report.md", "report-prose.json", "checklist.md"]
-    };
-    TESTING_INPUTS = {
-      execute: ["meta.json", "plan.md", "project.md"],
-      report: ["meta.json", "intent.md", "plan.md", "execute.md"],
-      handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"]
-    };
-    TESTING_INSTRUCTION = 'purpose is "testing": this run tests the change and reviews no code. Explain, audit and nearby did not run, and nothing here records a code finding. Where the skill has a testing branch, take it; otherwise follow the skill as written.';
-    LITE_SKILL = "review-lite";
-    LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", MECHANICAL_FILE, "project.md", "org-misses.md", COMMENTS_FILE, NON_FINDINGS_FILE];
-    isLitePass = (run2, stage) => run2.level === "lite" && stage === "report";
+    init_profiles();
+    init_profiles();
     EARLY_STAGES = ["plan", "explain", "second-explain", "audit"];
-    STAGE_LIMITS = {
-      plan: ["additionalFiles"],
-      explain: ["additionalFiles"],
-      "second-explain": ["additionalFiles"],
-      nearby: ["leads"],
-      lenses: ["additionalFiles"],
-      execute: ["probes"],
-      handoff: ["checks"]
-    };
     LIMIT_WORDS = {
       additionalFiles: "additional non-test files to open beyond the diff and listed callers",
       leads: "nearby leads to investigate",
@@ -21203,17 +21264,7 @@ var init_stage_spec = __esm({
     };
     UNTESTED_HEADING = "Untested high-risk cases";
     EXECUTE_NOT_NEEDED = "Standard: the audit left no untested high-risk case";
-    explainScope = (level) => level === "standard" ? "targeted" : "full";
     explainBeforePlan = (ctx) => !ctx.trivialCandidate;
-    STANDARD_LIMITS = {
-      plan: ["additionalFiles", "leads"],
-      explain: ["additionalFiles", "leads"],
-      audit: ["additionalFiles", "leads"],
-      report: ["additionalFiles"]
-    };
-    OUTPUT_STAGES = ["plan", "explain", "audit", "execute", "report"];
-    NEEDS_DEEP_FILES = { plan: "plan.md", explain: "explain.md", audit: "audit.md" };
-    STANDARD_FREE_SEARCHES = 2;
     planStartedIn = (stages) => stages.some((row) => row.stage === "plan" && row.state !== "pending");
   }
 });
