@@ -1,6 +1,7 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
 import { deepReasons, deepSuggestion, exclusionNote, inlineNote, isNoneNote, localHeadNote, renderRecord } from '../../../scripts/review/report'
 import { reportProblems } from '../../../scripts/review/check-report'
+import { SCOPE_UNKNOWN } from '../../../scripts/review/scope'
 import type { RenderableReview } from '../../../scripts/review/state'
 
 const findings: Review['findings'] = [{
@@ -58,6 +59,26 @@ it('shows recommendations and removed behaviour before actionable findings', () 
   const removed = 'Removed behaviour: 1 not fully replaced'
   const deeper = deepSuggestion(['1 removed behaviour not fully replaced'])!
   expect(renderRecord(record({ stageNotes: [removed, ...saved.stageNotes, deeper] }))).toContain(`${removed}\n\n${deeper}\n\n## Should fix`)
+})
+
+it('shows headless review caveats before actionable findings', () => {
+  const saved = record()
+  const incomplete = 'Incomplete: required work was not done (migration rollback)'
+  const unchecked = 'Not checked: migration rollback (audit, blocked)'
+  const report = renderRecord(record({
+    review: { ...saved.review, mode: 'headless', phase: 'draft' },
+    scopeUnknown: true,
+    stageNotes: [SCOPE_UNKNOWN, ...saved.stageNotes, incomplete, unchecked],
+  }))
+  expect(report).toContain(`Headless Phase A · Advisory AI review\n\n${SCOPE_UNKNOWN}\n\n${incomplete}\n\n${unchecked}\n\n## Should fix`)
+  expect(report).toContain('## Review coverage\n\nSkipped: execute (off)\n\n## What this PR does')
+})
+
+it('labels review coverage whenever it has notes, even without actionable findings', () => {
+  const { review } = record()
+  const saved = record({ review: { ...review, findings: [], verdict: { ...review.verdict, ...verdictOf([]) } } })
+  expect(renderRecord(saved)).toContain('nothing blocks; no asks\n\n## Review coverage\n\nSkipped: execute (off)')
+  expect(renderRecord({ ...saved, stageNotes: [] })).not.toContain('## Review coverage')
 })
 
 it('renders a stored trivial review with unknown scope', () => {

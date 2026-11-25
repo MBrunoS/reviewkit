@@ -147,12 +147,13 @@ const TARGETS_SCHEMA_VERSION = 21
 const DISMISSAL_KINDS_SCHEMA_VERSION = 22
 export const SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION
 
+/** Stored run settings. Use {@link publicRunConfig} when serializing settings for output. */
 export interface RunConfig {
   schema: 1
   version: string
   host: Host | null
   diffBytes: number
-  /** Effective project settings, absent on runs started before config was pinned. */
+  /** Private project settings, including runner commands and path regexes. Absent on older runs. */
   project?: ReviewConfig
   subagents: boolean
   /** Whether explain ran inline by the level's layout. Absent for runs started before #86's layouts. */

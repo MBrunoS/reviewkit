@@ -13585,10 +13585,11 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}
 **${countLine}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
-  const verdictNotes = [];
-  const coverage = review.mode === "headless" ? [HEADLESS_NOTE] : [];
+  const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
+  const coverage = [];
   for (const note of stageNotes.filter(Boolean)) {
-    const target = /^(?:Removed behaviour|Deep suggested):/.test(note) ? verdictNotes : coverage;
+    const affectsVerdict = note === SCOPE_UNKNOWN || /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note);
+    const target = affectsVerdict ? verdictNotes : coverage;
     target.push(note);
   }
   if (exclusions) coverage.push(exclusions);
@@ -13639,8 +13640,7 @@ ${entries.join("\n")}`);
     fastApproval ?? prose.header,
     ...verdictNotes,
     ...actionable,
-    ...actionable.length && coverage.length ? ["## Review coverage"] : [],
-    ...coverage,
+    ...coverage.length ? ["## Review coverage", ...coverage] : [],
     `## What this PR does
 ${prose.summary?.trim() ?? ""}`,
     ...otherFindings,
@@ -16753,9 +16753,9 @@ function differences(before, after) {
     }
     if (!isDeepStrictEqual4(before.config.budget ?? null, next2.budget ?? null)) warnings.push("Different review budgets or investigation limits.");
     if (!isDeepStrictEqual4(before.config.exclude?.patterns ?? [], next2.exclude?.patterns ?? [])) warnings.push("Different exclude patterns.");
-    if (project && next2.project) {
-      if (!isDeepStrictEqual4(mergeConfig(project), mergeConfig(next2.project))) warnings.push("Different project settings.");
-    } else if (project || next2.project) warnings.push("Project settings unavailable for at least one run.");
+    if (project && next2.project && !isDeepStrictEqual4(mergeConfig(project), mergeConfig(next2.project))) {
+      warnings.push("Different project settings.");
+    }
   }
   if (!isDeepStrictEqual4(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
   const loggedModels = (run2) => [...new Set(run2.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort();

@@ -128,9 +128,9 @@ function differences(before: RunDetails, after: RunDetails): string[] {
     }
     if (!isDeepStrictEqual(before.config.budget ?? null, next.budget ?? null)) warnings.push('Different review budgets or investigation limits.')
     if (!isDeepStrictEqual(before.config.exclude?.patterns ?? [], next.exclude?.patterns ?? [])) warnings.push('Different exclude patterns.')
-    if (project && next.project) {
-      if (!isDeepStrictEqual(mergeConfig(project), mergeConfig(next.project))) warnings.push('Different project settings.')
-    } else if (project || next.project) warnings.push('Project settings unavailable for at least one run.')
+    if (project && next.project && !isDeepStrictEqual(mergeConfig(project), mergeConfig(next.project))) {
+      warnings.push('Different project settings.')
+    }
   }
   if (!isDeepStrictEqual(before.stages, after.stages)) warnings.push('Different recorded stage outcomes or models.')
   const loggedModels = (run: RunDetails) => [...new Set(run.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort()

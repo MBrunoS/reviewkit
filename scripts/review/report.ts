@@ -279,10 +279,11 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
-  const verdictNotes: string[] = []
-  const coverage = review.mode === 'headless' ? [HEADLESS_NOTE] : []
+  const verdictNotes = review.mode === 'headless' ? [HEADLESS_NOTE] : []
+  const coverage: string[] = []
   for (const note of stageNotes.filter(Boolean)) {
-    const target = /^(?:Removed behaviour|Deep suggested):/.test(note) ? verdictNotes : coverage
+    const affectsVerdict = note === SCOPE_UNKNOWN || /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note)
+    const target = affectsVerdict ? verdictNotes : coverage
     target.push(note)
   }
   if (exclusions) coverage.push(exclusions)
@@ -332,7 +333,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const disagreements = prose.explainerDisagreements ?? []
   const sections = [
     heading, fastApproval ?? prose.header, ...verdictNotes, ...actionable,
-    ...(actionable.length && coverage.length ? ['## Review coverage'] : []), ...coverage,
+    ...(coverage.length ? ['## Review coverage', ...coverage] : []),
     `## What this PR does\n${prose.summary?.trim() ?? ''}`,
     ...otherFindings, mechanical, prose.notes, disagreements.length
     ? `## Explainer disagreements\n${disagreements.map((lead) => `- ${plain(lead)}`).join('\n')}`

@@ -54,7 +54,7 @@ The full definitions: `skills/review-pr/categories.md`. Examples and caps: `skil
 
 ## The sections
 
-Blockers and Should fix items follow the verdict, any report header or recommendation, and the removed-behaviour count when present. When there are actionable findings, **Review coverage** below them holds the scope, stage outcomes, and evidence gaps.
+Blockers and Should fix items follow the verdict, any recommendations, and caveats such as incomplete work, unchecked items, unknown scope, or a headless review. The removed-behaviour count also appears above the findings when present. **Review coverage** appears whenever there are informational notes about the review, such as confirmed scope or stage outcomes.
 
 | Section | Always? | What it holds |
 | --- | --- | --- |

@@ -400,6 +400,12 @@ describe('saved review analytics', () => {
       gaps: expect.arrayContaining(['No usage attributed to report.']) } })
     rmSync(logPath())
     expect(json('compare', before.id, after.id).after.usage).toEqual(result.after.usage)
+
+    const { db: legacyDb } = openState()
+    try {
+      legacyDb.prepare('UPDATE runs SET config_json = ? WHERE key = ?').run(JSON.stringify({ ...config, host: null }), before.key)
+    } finally { legacyDb.close() }
+    expect(json('compare', before.id, after.id).warnings).toEqual(result.warnings.filter((warning: string) => warning !== 'Different project settings.'))
   })
 
   it('keeps a cleared Lite budget and Lite limits cleared through settings set', () => {
