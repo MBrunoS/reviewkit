@@ -12,6 +12,13 @@ _none_
 
 ---
 
+## Should fix
+- **[H] A retry can save twice**
+  **What happens:** Save again after a timeout.
+  **Evidence:** [src/task.ts:12](https://github.com/example/tasks/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/task.ts#L12) · Two retries may save two tasks.
+  **Why ask before approving:** The reviewer must verify deduplication.
+  **Fix:** Deduplicate requests with a stable key.
+
 ## What this PR does
 - Save tasks with retry handling.
 
@@ -20,13 +27,6 @@ _none_
 | Change | Where | Explained by |
 | --- | --- | --- |
 | Retry saving | [src/task.ts:12](https://github.com/example/tasks/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/task.ts#L12) | Intent: recover from timeouts |
-
-## Should fix
-- **[H] A retry can save twice**
-  **What happens:** Save again after a timeout.
-  **Evidence:** [src/task.ts:12](https://github.com/example/tasks/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/task.ts#L12) · Two retries may save two tasks.
-  **Why ask before approving:** The reviewer must verify deduplication.
-  **Fix:** Deduplicate requests with a stable key.
 
 ## Checked by hand
 The reviewer checked offline retries; one task appeared.
