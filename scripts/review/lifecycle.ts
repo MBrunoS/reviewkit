@@ -23,7 +23,7 @@ import { fingerprint, matchFindings, normalizeText } from './fingerprint'
 import { findingsOf, type Finding } from './findings'
 import { SCOPE_RULE } from './scope'
 import { isTestingRun, notTestingSql } from './testing'
-import { Refused, reviewRecordOf, runFilterSql, reportDone, transaction, type Db, type Run, type RunFilter } from './state'
+import { allRows, Refused, reviewRecordOf, runFilterSql, reportDone, transaction, type Db, type Run, type RunFilter } from './state'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
 export const DECISIONS = ['filed', 'dismissed'] as const
@@ -141,18 +141,18 @@ const fromRow = (row: StatusRow): Snapshot => ({
 
 /** Status rows of finished runs, oldest first, with a run's decisions after its lifecycle. */
 function statusRows(db: Db, where: string, ...params: (number | string)[]): StatusRow[] {
-  return db.prepare(`
+  return allRows<StatusRow>(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo FROM finding_status s JOIN runs r ON r.key = s.run
     WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
-  `).all(...params) as unknown as StatusRow[]
+  `), ...params)
 }
 
 /** Finished runs of this PR before `run`, newest first, and whether each recorded statuses. */
 function earlierRuns(db: Db, run: Run) {
-  return db.prepare(
+  return allRows<{ key: number; id: string; head: string; tracked: number }>(db.prepare(
     `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${notTestingSql()} ORDER BY seq DESC`,
-  ).all(run.repo, run.pr, run.seq) as { key: number; id: string; head: string; tracked: number }[]
+  ), run.repo, run.pr, run.seq)
 }
 
 /**
@@ -213,8 +213,7 @@ function save(
 }
 
 function decisionsOf(db: Db, run: Run): StatusRow[] {
-  return db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id")
-    .all(run.id, run.pr, run.repo, run.key) as unknown as StatusRow[]
+  return allRows<StatusRow>(db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id"), run.id, run.pr, run.repo, run.key)
 }
 
 /**
@@ -293,7 +292,7 @@ export function recordDecision(db: Db, run: Run, findingIds: string[], status: D
 /** Each finding of a run with its lifecycle status and the reviewer's decision. Unknown when the run predates statuses. */
 export function runStatus(db: Db, run: Run) {
   const tracked = (db.prepare('SELECT findings_tracked_at FROM runs WHERE key = ?').get(run.key) as { findings_tracked_at: string | null }).findings_tracked_at !== null
-  const rows = db.prepare('SELECT * FROM finding_status WHERE run = ? ORDER BY id').all(run.key) as unknown as StatusRow[]
+  const rows = allRows<StatusRow>(db.prepare('SELECT * FROM finding_status WHERE run = ? ORDER BY id'), run.key)
   const lifecycle = new Map(rows.filter((r) => r.kind === 'lifecycle' && r.status !== 'resolved').map((r) => [r.finding_id, r.status]))
   const decision = new Map(rows.filter((r) => r.kind === 'decision').map((r) => [r.finding_id, r]))
   const findings = runFindings(db, run.key).map((f) => ({
@@ -319,7 +318,7 @@ export function withdrawnFindings(db: Db, run: Run): (Snapshot & {
   track: string; status: Lifecycle; decision: Decision | null; reason?: string; dismissalKind?: ReadDismissalKind
 })[] {
   const final = new Set(runFindings(db, run.key).map(({ findingId }) => findingId))
-  const rows = db.prepare('SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id').all(run.key) as unknown as StatusRow[]
+  const rows = allRows<StatusRow>(db.prepare('SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id'), run.key)
   const decisions = new Map(rows.filter((r) => r.kind === 'decision').map((r) => [r.finding_id, r]))
   return rows
     .filter((r) => r.kind === 'lifecycle' && r.status !== 'resolved' && !final.has(r.finding_id))
@@ -340,8 +339,7 @@ export function withdrawnFindings(db: Db, run: Run): (Snapshot & {
  * predates statuses.
  */
 export function runTracks(db: Db, run: Run): { tracks: Map<string, string>; resolved: { findingId: string; track: string; rule: string }[] } {
-  const rows = db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id")
-    .all(run.key) as unknown as Pick<StatusRow, 'finding_id' | 'status' | 'track' | 'rule'>[]
+  const rows = allRows<Pick<StatusRow, 'finding_id' | 'status' | 'track' | 'rule'>>(db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id"), run.key)
   const tracks = new Map<string, string>()
   const resolved: { findingId: string; track: string; rule: string }[] = []
   for (const row of rows) {
@@ -386,9 +384,9 @@ export function findingStats(db: Db, filter: number | RunFilter) {
     tracks.set(key, track)
   }
   const unknown = new Map<string, { rule: string; models: string[] }>()
-  const untracked = db.prepare(
+  const untracked = allRows<{ key: number; repo: number; pr: number }>(db.prepare(
     `SELECT r.key, r.repo, r.pr FROM runs r WHERE ${where} AND r.findings_tracked_at IS NULL AND ${notTestingSql('r')} ORDER BY r.seq`,
-  ).all(...params) as unknown as { key: number; repo: number; pr: number }[]
+  ), ...params)
   for (const row of untracked) {
     for (const finding of runFindings(db, row.key)) {
       if (tracks.has(JSON.stringify([row.repo, row.pr, finding.findingId]))) continue
@@ -488,11 +486,11 @@ export function nonFindingSuggestions(
   db: Db, filter: number | RunFilter, { headings = [], pending }: { headings?: string[]; pending?: Run } = {},
 ): NonFindingSuggestion[] {
   const { where, params } = runFilterSql(typeof filter === 'number' ? { repo: filter } : filter)
-  const rows = db.prepare(`
+  const rows = allRows<StatusRow & { repository: string }>(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo, p.key AS repository FROM finding_status s JOIN runs r ON r.key = s.run JOIN repos p ON p.id = r.repo
     WHERE s.kind = 'decision' AND r.pr > 0 AND ((${where} AND s.track IS NOT NULL) OR r.key = ?)
     ORDER BY r.seq, s.id
-  `).all(...params, pending?.key ?? -1) as unknown as (StatusRow & { repository: string })[]
+  `), ...params, pending?.key ?? -1)
   // Before finish a decision has no track yet; its finding ID stands in.
   const latest = new Map<string, StatusRow & { repository: string }>()
   for (const row of rows) latest.set(JSON.stringify([row.repo, row.pr, row.track ?? row.finding_id]), row)
