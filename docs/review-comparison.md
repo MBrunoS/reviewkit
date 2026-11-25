@@ -56,7 +56,7 @@ For each level, and for each stage within it, `status --verbose` reports:
 
 ## Lite misses
 
-Routing sends a change to Lite when it has 3 or fewer distinct changes and no risk path (`chooseDepth` in `scripts/review/depth.ts`). A rename counts as one change (#76), and the run's recorded routing reason then starts with `mechanical rename`. These counts say how often that was enough, so the threshold and the routing changes proposed for it can be compared before and after.
+Routing sends a change to Lite when it has 3 or fewer change regions and no risk path (`chooseDepth` in `scripts/review/depth.ts`). A rename counts as one change (#76), and the run's recorded routing reason then names it with `mechanical rename`. Reasons recorded before #120 counted raw hunks (`N separate diff locations`); later ones name change regions, files and non-trivial lines. These counts say how often that was enough, so the threshold and the routing changes proposed for it can be compared before and after.
 
 ```sh
 reviewkit status --verbose      # "Routing" and "Lite reviews" lines, after the stage yield

@@ -110,7 +110,7 @@ Prose that every stage reads on every review, so it's kept short: about 80 lines
 | Section | Read by | Holds |
 | --- | --- | --- |
 | Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema, first-party code that's imported like a library |
-| Risk paths | context | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. A bullet that doesn't compile is skipped with a warning, and `reviewkit check config` reports it with its line. |
+| Risk paths | context | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. These add to the [built-in risk paths](how-it-works.md#review-depth-and-budget), which match database schemas but not every file named `schema`. A bullet that doesn't compile is skipped with a warning, and `reviewkit check config` reports it with its line. |
 | Shared paths | context | One backticked regular expression per bullet, such as `^src/platform/`. A matching changed path needs at least Standard when routing automatically. |
 | Not shared | context | The same format. Each pattern removes the built-in directory match for those paths. Packages with declared workspace dependents and explicit Shared paths still count. |
 | Risk checklist | plan | Rows for the planner's table, in this project's terms, naming the helper or rule: "a query" becomes "a query not scoped with `organizationId`" |

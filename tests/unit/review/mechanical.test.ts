@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chooseDepth } from '../../../scripts/review/depth'
+import { changeSignals } from '../../../scripts/review/routing-signals'
 import { declares, mechanicalChanges, mechanicalMarkdown, type MechanicalSummary } from '../../../scripts/review/mechanical'
 import { mechanicalSection } from '../../../scripts/review/report'
 
@@ -39,8 +40,8 @@ describe('mechanical renames (#76)', () => {
     expect(result.residual).toEqual([])
     expect(result.groups).toEqual([{ substitutions: [{ from: 'fooBar', to: 'fooBaz', count: 20 }], hunks: 20, files: files(20).sort() }])
     expect(oldPlaces(diff)).toBe(20)
-    const depth = chooseDepth(result.places, result.riskPaths, [], undefined, result.groups)
-    expect(depth).toEqual({ level: 'lite', reason: 'mechanical rename `fooBar → fooBaz` in 20 places; no other locations', risk: false })
+    const depth = chooseDepth(changeSignals(result), result.riskPaths, [], undefined, result.groups)
+    expect(depth).toEqual({ level: 'lite', reason: 'mechanical rename `fooBar → fooBaz` in 20 places; no other changes', risk: false })
   })
 
   it('lists an unrelated logic hunk hidden in a rename as not part of it, and counts it', () => {
@@ -48,8 +49,8 @@ describe('mechanical renames (#76)', () => {
     const result = mechanicalChanges(diff, pathsOf(diff))
     expect(result.places).toBe(2)
     expect(result.residual).toEqual([{ path: 'src/file3.ts', line: 40 }])
-    expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups).reason)
-      .toBe('mechanical rename `fooBar → fooBaz` in 20 places; 1 other location')
+    expect(chooseDepth(changeSignals(result), result.riskPaths, [], undefined, result.groups).reason)
+      .toBe('mechanical rename `fooBar → fooBaz` in 20 places; 1 other change region in 1 file, 2 non-trivial lines')
   })
 
   it('treats a hunk the rename explains only partly as residual', () => {
@@ -70,7 +71,7 @@ describe('mechanical renames (#76)', () => {
       const result = mechanicalChanges(diff, pathsOf(diff))
       expect(result.groups).toEqual([])
       expect(result.places).toBe(oldPlaces(diff))
-      expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups).reason).toBe('30 separate diff locations')
+      expect(chooseDepth(changeSignals(result), result.riskPaths, [], undefined, result.groups).reason).toBe('30 change regions in 30 files, 60 non-trivial lines')
     }
   })
 
@@ -93,7 +94,7 @@ describe('mechanical renames (#76)', () => {
       const diff = diffOf(files(6).map((path) => ({ path, removed: [`  return Math.${from}(v * 1.2)`], added: [`  return Math.${to}(v * 1.2)`] })))
       const result = mechanicalChanges(diff, pathsOf(diff))
       expect(result).toMatchObject({ groups: [], places: oldPlaces(diff) })
-      expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups)).toMatchObject({ level: 'standard', reason: '6 separate diff locations' })
+      expect(chooseDepth(changeSignals(result), result.riskPaths, [], undefined, result.groups)).toMatchObject({ level: 'standard', reason: '6 change regions in 6 files, 12 non-trivial lines' })
     }
     // Callers moved to a function the change adds: the old one is still declared, unchanged.
     const switched = diffOf([...files(5).map((path) => ({ path, removed: ['  const x = oldFn(input)'], added: ['  const x = newFn(input)'] })),
@@ -166,7 +167,7 @@ describe('mechanical renames (#76)', () => {
       const result = mechanicalChanges(diff, paths, isNew)
       expect(isNew('ceil')).toBe(true)
       expect(result).toMatchObject({ groups: [], places: 6 })
-      expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups).level).toBe('standard')
+      expect(chooseDepth(changeSignals(result), result.riskPaths, [], undefined, result.groups).level).toBe('standard')
     } finally {
       rmSync(repo, { recursive: true, force: true })
     }
@@ -216,7 +217,7 @@ describe('mechanical renames (#76)', () => {
       expect(result.groups[0].boundary?.reason).toBe(reasons[i])
       expect(result.places).toBe(oldPlaces(diff))
       expect(result.riskPaths).toEqual(pathsOf(diff))
-      expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups)).toMatchObject({ level: 'deep', reason: `${oldPlaces(diff)} separate diff locations` })
+      expect(chooseDepth(changeSignals(result), result.riskPaths, [], undefined, result.groups)).toMatchObject({ level: 'deep', reason: expect.stringMatching(new RegExp(`^${oldPlaces(diff)} change regions in ${oldPlaces(diff)} files, \\d+ non-trivial lines$`)) })
     })
   })
 
@@ -224,34 +225,34 @@ describe('mechanical renames (#76)', () => {
     const mechanicalOnly = diffOf(rename(['src/auth/session.ts', ...files(5)]))
     const result = mechanicalChanges(mechanicalOnly, pathsOf(mechanicalOnly))
     expect(result.riskPaths).toEqual([])
-    expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups)).toMatchObject({ level: 'lite', risk: false })
+    expect(chooseDepth(changeSignals(result), result.riskPaths, [], undefined, result.groups)).toMatchObject({ level: 'lite', risk: false })
 
     const residual = diffOf([...rename(['src/auth/session.ts', ...files(5)]), { path: 'src/auth/session.ts', at: 30, removed: ['  if (expired) return'], added: ['  if (!expired) return'] }])
     const withResidual = mechanicalChanges(residual, pathsOf(residual))
     expect(withResidual.riskPaths).toEqual(['src/auth/session.ts'])
-    expect(chooseDepth(withResidual.places, withResidual.riskPaths, [], undefined, withResidual.groups)).toMatchObject({ level: 'deep', reason: 'risk path src/auth/session.ts', risk: true })
+    expect(chooseDepth(changeSignals(withResidual), withResidual.riskPaths, [], undefined, withResidual.groups)).toMatchObject({ level: 'deep', reason: expect.stringMatching(/^risk path src\/auth\/session.ts; /), risk: true })
 
     const boundary = diffOf([{ path: 'src/auth/token.ts', removed: ['export const fooBar = 1'], added: ['export const fooBaz = 1'] }, ...rename(files(5))])
     const crossing = mechanicalChanges(boundary, pathsOf(boundary))
-    expect(chooseDepth(crossing.places, crossing.riskPaths, [], undefined, crossing.groups)).toMatchObject({ level: 'deep', reason: 'risk path src/auth/token.ts' })
+    expect(chooseDepth(changeSignals(crossing), crossing.riskPaths, [], undefined, crossing.groups)).toMatchObject({ level: 'deep', reason: expect.stringMatching(/^risk path src\/auth\/token.ts; /) })
 
     // A project risk path works the same way.
     const project = diffOf(rename(['src/sends/mail.ts', ...files(3)]))
     const sends = mechanicalChanges(project, pathsOf(project))
-    expect(chooseDepth(sends.places, sends.riskPaths, [/^src\/sends\//], undefined, sends.groups).level).toBe('lite')
+    expect(chooseDepth(changeSignals(sends), sends.riskPaths, [/^src\/sends\//], undefined, sends.groups).level).toBe('lite')
   })
 
   it('lets level overrides win, with the rename in the automatic reason', () => {
     const diff = diffOf(rename(files(20)))
     const result = mechanicalChanges(diff, pathsOf(diff))
     for (const level of ['lite', 'standard', 'deep', 'ultra'] as const) {
-      expect(chooseDepth(result.places, result.riskPaths, [], level, result.groups)).toEqual({
-        level, reason: `--${level} override (automatic: lite, mechanical rename \`fooBar → fooBaz\` in 20 places; no other locations)`, risk: false,
+      expect(chooseDepth(changeSignals(result), result.riskPaths, [], level, result.groups)).toEqual({
+        level, reason: `--${level} override (automatic: lite, mechanical rename \`fooBar → fooBaz\` in 20 places; no other changes)`, risk: false,
       })
     }
   })
 
-  it('counts diffs without a rename exactly as before', () => {
+  it('counts diffs without a rename as before, and routes them on change regions (#120)', () => {
     const diffs = [
       '',
       diffOf([{ path: 'a.ts', removed: ['x = 1'], added: ['x = 2'] }, { path: 'a.ts', at: 9, removed: [], added: ['y()'] }]),
@@ -266,7 +267,7 @@ describe('mechanical renames (#76)', () => {
       expect(result.places).toBe(oldPlaces(diff))
       expect(result.riskPaths).toEqual(paths)
       expect(result.groups).toEqual([])
-      expect(chooseDepth(result.places, result.riskPaths, [], undefined, result.groups).reason).toBe(`${oldPlaces(diff)} separate diff locations`)
+      expect(chooseDepth(changeSignals(result), result.riskPaths, [], undefined, result.groups).reason).toMatch(/^\d+ change regions? in \d+ files?, \d+ non-trivial lines?$/)
     }
   })
 

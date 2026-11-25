@@ -1,36 +1,57 @@
 import { describe, expect, it } from 'vitest'
-import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, estimateInput, explanationLayout, HEADLESS_CODEX_INLINE, inlineExplanationBefore86, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
+import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, estimateInput, explanationLayout, HEADLESS_CODEX_INLINE, inlineExplanationBefore86, riskPath, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
+import type { ChangeSignals } from '../../../scripts/review/routing-signals'
+
+/** Signals for `regions` change regions over `files` files, two non-trivial lines a region unless `more` says otherwise. */
+const at = (regions: number, files = regions, more: Partial<ChangeSignals> = {}): ChangeSignals =>
+  ({ files, regions, renames: 0, lines: 2 * regions, capped: 0, ...more })
 
 describe('review depth', () => {
   it('routes a one-hunk authentication change to Deep, and supports an override', () => {
     const paths = ['src/auth/session.ts']
-    expect(chooseDepth(1, paths, []).level).toBe('deep')
-    expect(chooseDepth(1, paths, []).risk).toBe(true)
-    expect(chooseDepth(1, paths, [], 'lite')).toMatchObject({ level: 'lite', reason: expect.stringContaining('auth'), risk: false })
+    expect(chooseDepth(at(1), paths, []).level).toBe('deep')
+    expect(chooseDepth(at(1), paths, []).risk).toBe(true)
+    expect(chooseDepth(at(1), paths, []).reason).toBe('risk path src/auth/session.ts; 1 change region in 1 file, 2 non-trivial lines')
+    expect(chooseDepth(at(1), paths, [], 'lite')).toMatchObject({ level: 'lite', reason: expect.stringContaining('auth'), risk: false })
   })
 
-  it('routes up to 3 locations to Lite and never routes to Ultra', () => {
-    expect(chooseDepth(3, ['src/view.ts'], [])).toMatchObject({ level: 'lite', risk: false })
-    expect(chooseDepth(4, ['src/view.ts'], []).level).toBe('standard')
-    expect(chooseDepth(15, ['src/view.ts'], []).level).toBe('standard')
-    expect(chooseDepth(16, ['src/view.ts'], [])).toMatchObject({ level: 'deep', risk: false })
+  it('routes up to 3 changes to Lite, 16 across files to Deep, and never routes to Ultra', () => {
+    expect(chooseDepth(at(3, 1), ['src/view.ts'], [])).toMatchObject({ level: 'lite', risk: false, reason: '3 change regions in 1 file, 6 non-trivial lines' })
+    expect(chooseDepth(at(4, 1), ['src/view.ts'], []).level).toBe('standard')
+    expect(chooseDepth(at(15), ['src/view.ts'], []).level).toBe('standard')
+    expect(chooseDepth(at(16, 4), ['src/view.ts'], [])).toMatchObject({ level: 'deep', risk: false, reason: '16 change regions in 4 files, 32 non-trivial lines' })
     for (const level of ['lite', 'standard', 'deep', 'ultra'] as const) {
-      expect(chooseDepth(2, ['src/auth/a.ts'], [], level)).toMatchObject({ level, reason: expect.stringMatching(new RegExp(`^--${level} override \\(automatic: deep, risk path`)) })
+      expect(chooseDepth(at(2), ['src/auth/a.ts'], [], level)).toMatchObject({ level, reason: expect.stringMatching(new RegExp(`^--${level} override \\(automatic: deep, risk path`)) })
     }
   })
 
-  it('names collapsed renames in the reason, and keeps the old reason without one (#76)', () => {
+  it('needs breadth for Deep: many regions in one file, or only comments, stay Standard (#120)', () => {
+    // One file can't reach Deep on its own count, however it's counted.
+    expect(chooseDepth(at(20, 1), ['src/view.ts'], []).level).toBe('standard')
+    expect(chooseDepth(at(4, 1, { capped: 1 }), ['src/view.ts'], []))
+      .toMatchObject({ level: 'standard', reason: '4 change regions in 1 file (at most 4 counted per file), 8 non-trivial lines' })
+    // A comment sweep across files isn't breadth either.
+    expect(chooseDepth(at(20, 20, { lines: 0 }), ['src/view.ts'], []).level).toBe('standard')
+    // Workspace units are breadth.
+    expect(chooseDepth(at(16, 1), ['src/view.ts'], [], undefined, [], ['packages/a', 'packages/b']).level).toBe('deep')
+  })
+
+  it('names collapsed renames in the reason, and counts the other changes after them (#76)', () => {
     const group = (from: string, to: string, hunks: number, boundary = false) => ({
       substitutions: [{ from, to, count: hunks }], hunks, files: ['src/a.ts'],
       ...(boundary ? { boundary: { name: from, reason: 'is on an exported or public line' } } : {}),
     })
     const two = { substitutions: [{ from: 'fooBar', to: 'fooBaz', count: 9 }, { from: 'FooBar', to: 'FooBaz', count: 3 }, { from: 'FOO_BAR', to: 'FOO_BAZ', count: 1 }], hunks: 9, files: ['src/a.ts'] }
-    expect(chooseDepth(2, [], [], undefined, [two]).reason).toBe('mechanical rename `fooBar → fooBaz`, `FooBar → FooBaz` and 1 more in 9 places; 1 other location')
-    expect(chooseDepth(6, [], [], undefined, [group('a1', 'b1', 4), group('c1', 'd1', 3), group('e1', 'f1', 2), group('g1', 'h1', 2)]).reason)
-      .toBe('mechanical renames `a1 → b1` in 4 places, `c1 → d1` in 3 places and 2 more; 2 other locations')
-    // A rename that crosses a boundary didn't collapse: routing says what it always said.
-    expect(chooseDepth(18, [], [], undefined, [group('fooBar', 'fooBaz', 18, true)])).toEqual({ level: 'deep', reason: '18 separate diff locations', risk: false })
-    expect(chooseDepth(2, ['src/auth/a.ts'], [], undefined, [group('fooBar', 'fooBaz', 9)]).reason).toBe('risk path src/auth/a.ts')
+    expect(chooseDepth(at(1, 1, { renames: 1 }), [], [], undefined, [two]).reason)
+      .toBe('mechanical rename `fooBar → fooBaz`, `FooBar → FooBaz` and 1 more in 9 places; 1 other change region in 1 file, 2 non-trivial lines')
+    const four = [group('a1', 'b1', 4), group('c1', 'd1', 3), group('e1', 'f1', 2), group('g1', 'h1', 2)]
+    expect(chooseDepth(at(2, 2, { renames: 4 }), [], [], undefined, four)).toMatchObject({
+      level: 'standard', reason: 'mechanical renames `a1 → b1` in 4 places, `c1 → d1` in 3 places and 2 more; 2 other change regions in 2 files, 4 non-trivial lines',
+    })
+    expect(chooseDepth(at(0, 0, { renames: 1 }), [], [], undefined, [two])).toMatchObject({ level: 'lite', reason: expect.stringMatching(/; no other changes$/) })
+    // A rename that crosses a boundary didn't collapse: its hunks count as regions.
+    expect(chooseDepth(at(18), [], [], undefined, [group('fooBar', 'fooBaz', 18, true)])).toEqual({ level: 'deep', reason: '18 change regions in 18 files, 36 non-trivial lines', risk: false })
+    expect(chooseDepth(at(1, 1, { renames: 1 }), ['src/auth/a.ts'], [], undefined, [group('fooBar', 'fooBaz', 9)]).reason).toMatch(/^risk path src\/auth\/a\.ts; mechanical rename/)
   })
 
   it('takes one level flag, and maps the deprecated --quick to Lite with a warning', () => {
@@ -60,10 +81,35 @@ describe('review depth', () => {
 
   it('honours project risk paths and counts separate edits', () => {
     const patterns = riskPatterns('## Risk paths\n- `^src/sends/`\n\n## Other\n- `.*`')
-    expect(chooseDepth(1, ['src/sends/mail.ts'], patterns).level).toBe('deep')
-    expect(chooseDepth(1, ['src/view.ts'], patterns).level).toBe('lite')
-    expect(chooseDepth(5, ['src/view.ts'], patterns).level).toBe('standard')
-    expect(chooseDepth(16, ['src/view.ts'], patterns).level).toBe('deep')
+    expect(chooseDepth(at(1), ['src/sends/mail.ts'], patterns).level).toBe('deep')
+    expect(chooseDepth(at(1), ['src/view.ts'], patterns).level).toBe('lite')
+    expect(chooseDepth(at(5), ['src/view.ts'], patterns).level).toBe('standard')
+    expect(chooseDepth(at(16), ['src/view.ts'], patterns).level).toBe('deep')
+  })
+})
+
+describe('built-in risk paths (#120)', () => {
+  it('matches auth, permissions, tenancy, migrations, payments, and database schema and ORM paths', () => {
+    for (const path of [
+      'src/auth/session.ts', 'app/permissions.py', 'lib/tenancy/scope.rb', 'db/migrations/0042_add_index.sql', 'src/payments/charge.ts',
+      'prisma/schema.prisma', 'packages/db/prisma/seed.ts', 'src/models.prisma', 'drizzle/0001_init.sql', 'alembic/versions/abc.py',
+      'db/schema.rb', 'db/structure.sql', 'sql/schema.sql', 'packages/db/schema.sql', 'src/db/schema.ts',
+      'packages/database/src/schema/users.ts', 'server/db/user-schema.ts', 'db/schema/generated.ts',
+    ]) expect(riskPath([path], []), path).toBe(path)
+  })
+
+  it('leaves client form schemas, JSON schema files and other uses of the word alone', () => {
+    for (const path of [
+      'spec/review.schema.json', 'spec/stats.schema.json', 'src/forms/create-api-key-form-schema.ts',
+      'apps/web/src/features/vehicles/vehicle-form-schema.ts', 'src/schema/index.ts', 'src/validation/schema.ts',
+      'docs/schema.md', 'src/authoring/editor.ts', 'src/dbg/schema.ts',
+    ]) expect(riskPath([path], []), path).toBeUndefined()
+  })
+
+  it('lets a project widen them under Risk paths', () => {
+    const patterns = riskPatterns('## Risk paths\n- `(?:^|/)[^/]*schema[^/]*$`\n')
+    expect(riskPath(['spec/review.schema.json'], patterns)).toBe('spec/review.schema.json')
+    expect(chooseDepth(at(1), ['src/forms/create-api-key-form-schema.ts'], patterns)).toMatchObject({ level: 'deep', risk: true })
   })
 })
 

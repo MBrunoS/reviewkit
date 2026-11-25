@@ -1,6 +1,6 @@
 /** Deterministic reviewer attention. Test success never proves a whole file safe. */
 import { execFileSync } from 'node:child_process'
-import { chooseDepth, riskPatterns } from './depth'
+import { riskPath, riskPatterns } from './depth'
 import { type ReviewConfig } from './config'
 import { classifyPath, type PathKind } from './paths'
 import { filesOf, type Hunk } from './lite-misses'
@@ -73,7 +73,7 @@ export function readingFiles(root: string, base: string, head: string, config: R
         removedRanges: removals.map((h): [number, number] => [h.oldStart, h.oldStart + Math.max(1, h.oldCount) - 1]),
       } : {}),
       opaque: added === '-' || removed === '-' || (Number(added) === 0 && Number(removed) === 0),
-      risk: chooseDepth(0, [path], riskPatterns(notes)).risk, excluded: excluded.includes(path),
+      risk: riskPath([path], riskPatterns(notes)) !== undefined, excluded: excluded.includes(path),
     }
   })
 }

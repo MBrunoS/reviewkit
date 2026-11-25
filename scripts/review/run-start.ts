@@ -73,7 +73,7 @@ import { markWorkspaceOwner, normaliseRemote, workspaceOwner } from './repo'
 import { commitKey, describeTarget, prKey, rangeKey, short, uncommittedKey } from './target'
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces } from './signals'
 import { addedLines, fastApprovalInput } from './fast-approval'
-import { chooseDepth, explanationLayout, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
+import { chooseDepth, explanationLayout, levelName, levelOverride, riskPath, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview } from './estimate'
 import { coverageOf, liteRunsToEscalate, moveCoverage, unionCoverage, type Escalation, type RouteRecord } from './lite-misses'
 import { ratesFrom, type Rates } from './rates'
@@ -85,6 +85,7 @@ import { RUN_COMMANDS } from './cli'
 import { reviewRules } from './review-rules'
 import { assessScope, scopeFromIntent, SCOPE_UNKNOWN } from './scope'
 import { LEFTOVERS_SHOWN, MECHANICAL_FILE, mechanicalChanges, mechanicalMarkdown, type Leftover, type MechanicalSummary } from './mechanical'
+import { changeSignals } from './routing-signals'
 import { capContext, rankCallers, scrubBoundary as scrub, untrustedBlock } from './context-limits'
 import { COMMENTS_FILE, commentsQueryArgs, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntries, parseClosingIssues, parseReviewComments, renderComments, type ClosingIssue, type ReviewComments } from './settled'
 import { recordUnchecked } from './evidence'
@@ -677,7 +678,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     }
   }
   const mechanical = mechanicalChanges(routingDiff, routedPaths, newName)
-  const { places } = mechanical
+  const changes = changeSignals(mechanical)
   const localFile = (file: string) => {
     const path = join(root, file)
     return existsSync(path) ? readFileSync(path, 'utf8') : ''
@@ -703,8 +704,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       unitCandidates.filter(({ path }) => !headPaths.has(path)).map(({ path }) => path), baseWorkspaces, sharedRules,
     )),
   ].sort((a, b) => a.path.localeCompare(b.path))
-  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? 'lite' : options.level ?? (testing ? 'standard' : undefined), mechanical.groups, units, shared)
-  const automatic = chooseDepth(places, mechanical.riskPaths, patterns, undefined, mechanical.groups, units, shared)
+  const depth = chooseDepth(changes, mechanical.riskPaths, patterns, unstated ? 'lite' : options.level ?? (testing ? 'standard' : undefined), mechanical.groups, units, shared)
+  const automatic = chooseDepth(changes, mechanical.riskPaths, patterns, undefined, mechanical.groups, units, shared)
   const routing: RouteRecord = { source: unstated || options.level || testing ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const shownPaths = [...visible, ...byKind('test')].map((f) => f.path)
@@ -1131,7 +1132,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       removedBehaviour: removed.length > 0 || removedExports.length > 0 ||
         byKind('source').some(({ add, del }) => Number(add) === 0 && Number(del) > 0),
       riskySignal: (scope?.outsidePaths.length ?? 0) > 0 || signals.envVarsAdded.length > 0 || signals.envVarsRemoved.length > 0 ||
-        signals.rules.some(({ hits }) => hits.length > 0) || chooseDepth(0, routedPaths, patterns).risk ||
+        signals.rules.some(({ hits }) => hits.length > 0) || riskPath(routedPaths, patterns) !== undefined ||
         byKind('config').length > 0 || mechanicalSummary?.leftovers.some(({ total, failed }) => total > 0 || failed) === true ||
         missing.length > 0,
       claimsIncomplete: omitted > 0 || missingIssueContext,

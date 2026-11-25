@@ -549,7 +549,7 @@ describe('saved review analytics', () => {
 
     step('run', 'start', '7')
     expect(configOf('7-1')).toMatchObject({
-      routing: { source: 'automatic', automatic: 'lite', reason: '1 separate diff locations' },
+      routing: { source: 'automatic', automatic: 'lite', reason: '1 change region in 1 file, 0 non-trivial lines' },
       coverage: [{ path: 'src/task.ts', lines: [[12, 13]] }],
     })
     expect(configOf('7-1').escalates).toBeUndefined()
@@ -3720,7 +3720,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     const key = `commit-${head.slice(0, 12)}`
     const started = run('run', 'start', '--commit', 'HEAD', '--host', 'claude')
     expect(started.status, started.stderr).toBe(0)
-    expect(started.stdout).toContain('Review level: lite (mechanical rename `loadThing → fetchThing` in 22 places; 1 other location)')
+    expect(started.stdout).toContain('Review level: lite (mechanical rename `loadThing → fetchThing` in 22 places; 1 other change region in 1 file, 2 non-trivial lines)')
     const ws = at(`${key}-1`)
     const mechanical = readFileSync(join(ws, 'mechanical.md'), 'utf8')
     expect(mechanical).toContain('- `loadThing` → `fetchThing`: 22 occurrence(s)')
@@ -3749,7 +3749,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     commit('Change the session limit')
     const risky = run('run', 'start', '--range', 'HEAD~2..HEAD')
     expect(risky.status, risky.stderr).toBe(0)
-    expect(risky.stdout).toContain('Review level: deep (risk path src/auth/session.ts)')
+    expect(risky.stdout).toContain('Review level: deep (risk path src/auth/session.ts; mechanical rename `loadThing → fetchThing` in 22 places; 3 other change regions in 3 files, 4 non-trivial lines)')
   })
 
   it('routes small changes across workspace units to Standard and keeps explicit Lite (#98)', () => {
@@ -3770,7 +3770,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
 
     const started = run('run', 'start', '--commit', head)
     expect(started.status, started.stderr).toBe(0)
-    expect(started.stdout).toContain('Review level: standard (2 separate diff locations across 2 workspace units ("packages/a", "packages/b"))')
+    expect(started.stdout).toContain('Review level: standard (2 change regions in 2 files, 4 non-trivial lines across 2 workspace units ("packages/a", "packages/b"))')
     const ws = at(`commit-${head.slice(0, 12)}-1`)
     expect(readFileSync(join(ws, 'files.md'), 'utf8')).toContain('## Workspace units touched')
 
@@ -3785,7 +3785,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     commit('Edit one package and another package’s test')
     const single = run('run', 'start', '--commit', 'HEAD')
     expect(single.status, single.stderr).toBe(0)
-    expect(single.stdout).toContain('Review level: lite (2 separate diff locations)')
+    expect(single.stdout).toContain('Review level: lite (2 change regions in 2 files, 4 non-trivial lines)')
   })
 
   it('routes shared code to Standard and gives explain the dependent units (#99)', () => {
@@ -3809,7 +3809,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     const head = commit('Edit a shared package')
     const started = run('run', 'start', '--commit', head)
     expect(started.status, started.stderr).toBe(0)
-    expect(started.stdout).toContain('Review level: standard (1 separate diff locations; shared path "packages/b/value.ts"')
+    expect(started.stdout).toContain('Review level: standard (1 change region in 1 file, 2 non-trivial lines; shared path "packages/b/value.ts"')
     const ws = at(`commit-${head.slice(0, 12)}-1`)
     expect(readFileSync(join(ws, 'files.md'), 'utf8')).toContain('- "packages/b/value.ts" — declared dependency of "packages/a"')
     const claim = json(run('work', `commit-${head.slice(0, 12)}-1`, '--host', 'claude'))
@@ -3821,7 +3821,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
       const testHead = commit(`Edit ${path}`)
       const lite = run('run', 'start', '--commit', testHead)
       expect(lite.status, lite.stderr).toBe(0)
-      expect(lite.stdout).toContain('Review level: lite (1 separate diff locations)')
+      expect(lite.stdout).toContain('Review level: lite (1 change region in 1 file, 2 non-trivial lines)')
     }
   })
 
@@ -4178,7 +4178,7 @@ describe('a Lite review, through the bundle', () => {
     setPr(head, 'Save the task.')
     const started = run('run', 'start', '7', '--host', 'claude')
     expect(started.status, started.stderr).toBe(0)
-    expect(started.stdout).toContain('Review level: lite (1 separate diff locations)')
+    expect(started.stdout).toContain('Review level: lite (1 change region in 1 file, 0 non-trivial lines)')
     expect(started.stdout).toContain('Lite: one pass in this session.')
     expect(started.stdout).not.toContain('Ultra is available')
     expect(started.stdout).toContain('Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)')
@@ -4386,13 +4386,13 @@ describe('a Lite review, through the bundle', () => {
     setPr(git('rev-parse', 'HEAD'), 'Save the task.')
     const deep = run('run', 'start', '7', '--replace')
     expect(deep.status, deep.stderr).toBe(0)
-    expect(deep.stdout).toContain('Review level: deep (risk path src/auth/session.ts)')
+    expect(deep.stdout).toContain('Review level: deep (risk path src/auth/session.ts; 2 change regions in 2 files, 1 non-trivial line)')
     expect(deep.stdout).toContain('Ultra is available with --ultra')
     const settings = (mutation: boolean) => invoke(['settings', 'set', '--json'], JSON.stringify({ stages: { mutation, secondExplain: mutation } }))
     expect(settings(true).status).toBe(0)
     const ultra = run('run', 'start', '7', '--ultra', '--replace')
     expect(ultra.status, ultra.stderr).toBe(0)
-    expect(ultra.stdout).toContain('Review level: ultra (--ultra override (automatic: deep, risk path src/auth/session.ts))')
+    expect(ultra.stdout).toContain('Review level: ultra (--ultra override (automatic: deep, risk path src/auth/session.ts; 2 change regions in 2 files, 1 non-trivial line))')
     expect(ultra.stdout).not.toContain('Ultra is available')
     expect(ultra.stdout).toMatch(/Confirmation required: Ultra always requires confirmation\. Lite estimate: ~/)
     expect(ultra.stdout).toContain('Mutation check: enabled.')
