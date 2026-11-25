@@ -55,6 +55,10 @@ Each view says what it counts. Each chart has a title and a description for scre
 
 The counts are inputs for judging a rule or a stage, not a quality score.
 
+## Review pages
+
+A run whose review page exists at its default path (`reviewkit report <run> --html`, [the-report.md](the-report.md#the-review-as-a-web-page)) gets a link on its column in the findings timeline. The page is checked when the analytics page is written, so write the review pages first. A page written elsewhere with `--out` isn't found.
+
 ## Colours
 
 The page follows the system's light or dark setting. Series colours are set for each mode separately, and the views never rely on colour alone: every bar has a label and a tooltip, every chart a legend and a table, and timeline cells spell out their status.

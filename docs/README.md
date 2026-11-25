@@ -10,6 +10,7 @@ Every `.md` under `docs/` (other than this index) is listed here exactly once. N
 - `the-report.md` — How to read `report.md`: the verdict line, the four finding categories, and every section
 - [Compare review runs](review-comparison.md) — Usage, timing, finding differences and cost estimates
 - [Export review stats](stats-export.md) — `reviewkit status --verbose`: the summary, and the versioned JSON and CSV export contract
+- [The review as a web page](the-report.md#the-review-as-a-web-page) — `reviewkit report <run|pr> --open`: one review as a self-contained HTML page
 - [The analytics page](analytics-page.md) — `reviewkit status --open`: one self-contained HTML page of trends across reviews, and what each view counts
 - [Finding lifecycle](finding-lifecycle.md) — What happened to each finding across runs, and filed, dismissed (by kind) and resolved counts per rule and model
 - `budgets.md` — Investigation limits, the soft token budget, and how stages reuse evidence without unblinding the planner

@@ -463,7 +463,9 @@ function publish(ws: string, report: string, review: Review, checklist?: string)
   }
 }
 
-export function main({ positionals, values }: Args): void {
+export function main({ positionals, values }: Args): void | Promise<void> {
+  // The review's web page (review-page.ts), loaded only when asked for.
+  if (values.html || values.open || values.out !== undefined) return import('./review-page').then(({ reviewPageMain }) => reviewPageMain({ positionals, values }))
   const host = values.host
   const validHost = host === 'claude' || host === 'codex'
   if (positionals.length !== 1 || [values.final, values.show, values['verification-input']].filter(Boolean).length > 1 ||
