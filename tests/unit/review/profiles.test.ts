@@ -44,6 +44,7 @@ function profileView(): { instructions: string[]; specs: Record<string, unknown>
 }
 
 // The fixture was written from main's stage specs before run profiles (#122). A change to it is a change to what a stage is told.
+// After an intended change, regenerate it with `pnpm vitest run tests/unit/review/profiles.test.ts -u` and read the diff.
 it('gives every purpose and level the same stage specs as before profiles', async () => {
   const { instructions, specs } = profileView()
   // One line per instruction and per spec, so a change shows as a readable diff.
