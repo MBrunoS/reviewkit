@@ -4,6 +4,7 @@ Every `.md` under `docs/` (other than this index) is listed here exactly once. N
 
 ## Using ReviewKit
 - `getting-started.md` — Prerequisites, installing, your first review, tailoring a repository, updating and uninstalling
+- [Choosing a review](choosing-a-review.md) — Which target, which level (and what routing picks on its own), and when to use QA instead of a code review
 - `how-it-works.md` — The idea behind the review, the two phases, what each stage does, and the rules that shape the findings
 - [`review-spec.md`](review-spec.md) — the versioned JSON contract for review consumers.
 - `the-report.md` — How to read `report.md`: the verdict line, the four finding categories, and every section

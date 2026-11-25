@@ -19,7 +19,7 @@ See [Running the app](docs/running-the-app.md).
 
 It's advisory: it never approves, merges, comments or files anything without your yes.
 
-Review cost follows the change. A small change within one workspace unit with no risk or shared path (up to 3 distinct changes) gets a **Lite** review: one pass in your agent over the diff, the PR's claims and its signals, with no plan, audit, revert check or other stages. Most PRs get **Standard**: the blind plan, audit, revert check and claims check, with an explanation targeted at removed behaviour, claims, signals and shared-code impact, and execute only for an untested high-risk case. Risk paths such as auth, migrations and payments, and changes with 16 or more distinct changes, get **Deep**: a stronger explainer of every hunk, nearby search, execute and verification of every unproven claim. **Ultra** is never picked for you. It adds confirmation and can run the [diff-scoped mutation check](docs/revert-check.md#diff-scoped-mutation-check). A rename across many files counts as one change, unless it crosses a boundary such as an export or a config key. Override with `--lite`, `--standard`, `--deep` or `--ultra`. See [How it works](docs/how-it-works.md#review-depth-and-budget).
+Review cost follows the change: small changes get a one-pass **Lite** review, most get **Standard**, and risky or broad ones get **Deep**. **Ultra** is never picked for you. [Choosing a review](docs/choosing-a-review.md) says which target, level and purpose fits a change, and what routing picks on its own.
 
 ## Quick start
 
@@ -48,7 +48,7 @@ The same entry point does the rest:
 | `/reviewkit:review cost 123` | Tokens the review used, per stage and model |
 | `/reviewkit:review clean` | Remove review workspaces |
 
-In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`. Manual installation also puts `reviewkit` in your terminal. `reviewkit help` lists its commands: `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more.
+In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`. Manual installation also puts `reviewkit` in your terminal. `reviewkit help` lists the commands a person types: `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more. `reviewkit help agent` lists the plumbing the review skills run for you.
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 
@@ -61,6 +61,7 @@ Reviews work on any PR description. ReviewKit also ships an optional [PR templat
 | | |
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Installing, your first review, tailoring a repository, updating |
+| [Choosing a review](docs/choosing-a-review.md) | Which target, which level (and what routing picks), and when to use QA |
 | [How it works](docs/how-it-works.md) | The idea, the two phases, each stage, and the rules behind the findings |
 | [Reading the report](docs/the-report.md) | The verdict line, the finding categories, every section |
 | [QA mode](docs/testing-a-change.md) | Testing a change without a code review: planned cases, probes on the running app, a checklist |
@@ -73,4 +74,4 @@ Reviews work on any PR description. ReviewKit also ships an optional [PR templat
 | [Development](docs/development.md) | Tests, changing a skill, reporting a miss, known gaps |
 
 
-`review.json` is a complete v0.7 review: `reviewkit render review.json` produces the same Markdown without the database. `reviewkit closeout <run>` prints the fixed verdict, asks and report location. `reviewkit export <run> --sarif` supplies code scanning; optional neutral-check and pending-review adapters share the same source. See [the review contract](docs/review-spec.md#complete-review-content-v07).
+`review.json` is a complete v0.7 review. For scripts and integrations, `reviewkit render review.json` produces the same Markdown without the database, and `reviewkit closeout <run>` prints the fixed verdict, asks and report location; `reviewkit help agent` lists these with the rest of the plumbing. `reviewkit export <run> --sarif` supplies code scanning; optional neutral-check and pending-review adapters share the same source. See [the review contract](docs/review-spec.md#complete-review-content-v07).
