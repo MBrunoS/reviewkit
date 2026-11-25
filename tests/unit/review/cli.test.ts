@@ -179,10 +179,18 @@ describe('the bundled CLI', () => {
     expect(names.length).toBe(Object.entries(COMMANDS).reduce((count, [, command]) =>
       count + ('subcommands' in command ? Object.keys(command.subcommands).length : command.forms ? Object.keys(command.forms).length : 1), 0))
     for (const entry of COMMAND_REGISTRY) expect(['user', 'agent'], entry.name).toContain(entry.audience)
-    // What a person types, and only that (#123).
-    expect(COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name)).toEqual([
-      'run start', 'run cancel', 'review', 'watch', 'status', 'finding file', 'finding dismiss', 'finding status',
-      'check config', 'compare', 'export', 'settings', 'doctor', 'cleanup',
+    // What a person types, and only that (#123); everything else is plumbing. Moving a command between
+    // audiences, adding one or dropping one changes one of these lists.
+    const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
+    expect(audience('user')).toEqual([
+      'run start', 'run cancel', 'review', 'watch', 'status', 'report --show', 'finding file', 'finding dismiss', 'finding status',
+      'check config', 'compare', 'revert-check --base', 'export', 'settings', 'doctor', 'cleanup',
+    ])
+    expect(audience('agent')).toEqual([
+      'run wait', 'run resume', 'status --record', 'report', 'finding add', 'finding update', 'finding remove',
+      'check review', 'check report', 'check trace', 'revert-check', 'work', 'submit', 'next',
+      'stage spec', 'stage begin', 'stage fail', 'stage done', 'stage skip', 'evidence add', 'evidence list', 'evidence resolve',
+      'budget', 'render', 'closeout', 'prepare', 'headless-guard', 'root',
     ])
   })
 
@@ -212,6 +220,9 @@ describe('the bundled CLI', () => {
     const finding = run('finding', '--help').stdout
     for (const verb of ['add', 'update', 'remove', 'file', 'dismiss', 'status']) expect(finding).toContain(`usage: reviewkit finding ${verb} `)
     expect(run('help', 'status').stdout).toContain('usage: reviewkit status <pr|run> --record')
+    expect(run('help', 'agent', 'stage', 'begin').stdout).toBe(run('help', 'stage', 'begin').stdout)
+    expect(run('help', 'agent', 'work').stdout).toMatch(/^usage: reviewkit work <run>/)
+    expect(run('help', 'report', '--show').stdout).toBe('usage: reviewkit report <run> --show\n  print a finished review, even after cleanup\n')
   })
 
   it('prints a command\'s help for --help or -h, but not for a string option\'s value', () => {

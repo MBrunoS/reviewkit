@@ -74,4 +74,4 @@ Reviews work on any PR description. ReviewKit also ships an optional [PR templat
 | [Development](docs/development.md) | Tests, changing a skill, reporting a miss, known gaps |
 
 
-`review.json` is a complete v0.7 review: `reviewkit render review.json` produces the same Markdown without the database. `reviewkit closeout <run>` prints the fixed verdict, asks and report location. `reviewkit export <run> --sarif` supplies code scanning; optional neutral-check and pending-review adapters share the same source. See [the review contract](docs/review-spec.md#complete-review-content-v07).
+`review.json` is a complete v0.7 review. For scripts and integrations, `reviewkit render review.json` produces the same Markdown without the database, and `reviewkit closeout <run>` prints the fixed verdict, asks and report location; `reviewkit help agent` lists these with the rest of the plumbing. `reviewkit export <run> --sarif` supplies code scanning; optional neutral-check and pending-review adapters share the same source. See [the review contract](docs/review-spec.md#complete-review-content-v07).

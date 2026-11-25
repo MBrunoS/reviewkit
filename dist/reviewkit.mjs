@@ -21627,371 +21627,6 @@ var init_headless = __esm({
   }
 });
 
-// scripts/review/delivery.ts
-var delivery_exports = {};
-__export(delivery_exports, {
-  closeoutLines: () => closeoutLines,
-  closeoutMain: () => closeoutMain,
-  readReview: () => readReview,
-  renderMain: () => renderMain,
-  verdictLine: () => verdictLine
-});
-import { existsSync as existsSync21, readFileSync as readFileSync25, writeFileSync as writeFileSync8 } from "node:fs";
-import { dirname as dirname8, join as join25, resolve as resolve6 } from "node:path";
-function readReview(target) {
-  if (!parseRunId(target)) {
-    const file = resolve6(target);
-    const review = JSON.parse(readFileSync25(file, "utf8"));
-    const problems = reviewProblems(review);
-    if (problems.length) throw new Error(problems.join("\n"));
-    if (!completeSpec(review.specVersion)) throw new Error("delivery needs v0.7; older exports need their saved report");
-    return { review, reportPath: join25(dirname8(file), "report.md") };
-  }
-  const { db, run: run2 } = openRun(target);
-  try {
-    const file = join25(run2.root, run2.workspace, "review.json");
-    if (existsSync21(file)) {
-      const problems2 = checkRunReview(db, run2);
-      if (problems2.length) throw new Error(problems2.join("\n"));
-    }
-    const review = existsSync21(file) ? JSON.parse(readFileSync25(file, "utf8")) : reviewRecordOf(db, run2.key)?.review;
-    const problems = reviewProblems(review);
-    if (problems.length) throw new Error(problems.join("\n"));
-    if (!completeSpec(review.specVersion)) throw new Error("delivery needs v0.7; older exports need their saved report");
-    return { review, reportPath: join25(run2.root, run2.workspace, "report.md") };
-  } finally {
-    db.close();
-  }
-}
-function verdictLine(review) {
-  const counts = review.verdict.counts;
-  return `${counts.Blocker} blockers \xB7 ${counts["Should fix"]} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups: ${review.verdict.blocking ? "recommend requesting changes" : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
-}
-function closeoutLines(review, reportPath, command = `reviewkit report ${review.reviewId} --show`) {
-  if (isTestingReview(review)) return testingCloseout(review, reportPath, command);
-  const asks = review.findings.filter((finding) => ["Blocker", "Should fix"].includes(finding.category) && (!("verification" in finding) || finding.verification?.outcome !== "disputed"));
-  return [
-    `${subjectLabel(review.subject)}: ${verdictLine(review)}`,
-    ...asks.map((finding) => `- ${finding.category} [${finding.risk}]: ${singleLine2(finding.title ?? finding.rule)}${"path" in finding ? ` (${singleLine2(finding.path)}:${finding.startLine})` : ""}`),
-    ...reportPath ? [`Full report: ${reportPath}`] : [],
-    `Full report command: ${command}`
-  ].join("\n") + "\n";
-}
-function renderMain({ positionals, values: values2 }) {
-  if (positionals.length !== 1) usageError("usage: reviewkit render <review.json> [--out <file>]");
-  const target = positionals[0];
-  const review = JSON.parse(readFileSync25(target, "utf8"));
-  const problems = reviewProblems(review);
-  if (problems.length) throw new Error(problems.join("\n"));
-  const markdown = renderReview(review);
-  if (typeof values2.out === "string") writeFileSync8(values2.out, markdown);
-  else process.stdout.write(markdown);
-}
-function closeoutMain({ positionals }) {
-  if (positionals.length !== 1) usageError("usage: reviewkit closeout <run|review.json>");
-  const { review, reportPath } = readReview(positionals[0]);
-  const command = parseRunId(positionals[0]) ? void 0 : `reviewkit render '${resolve6(positionals[0]).replaceAll("'", "'\\''")}'`;
-  process.stdout.write(closeoutLines(review, reportPath, command));
-}
-var singleLine2;
-var init_delivery = __esm({
-  "scripts/review/delivery.ts"() {
-    "use strict";
-    init_args();
-    init_check_review();
-    init_testing_report();
-    init_report();
-    init_run_context();
-    init_runs();
-    init_state();
-    singleLine2 = (text3) => text3.replace(/[\r\n\t]+/g, " ").trim();
-  }
-});
-
-// scripts/review/adapters.ts
-var adapters_exports = {};
-__export(adapters_exports, {
-  checkOf: () => checkOf,
-  findingBody: () => findingBody,
-  inlineProblems: () => inlineProblems,
-  inlineReviewOf: () => inlineReviewOf,
-  main: () => main19,
-  sarifOf: () => sarifOf
-});
-import { createHash as createHash6 } from "node:crypto";
-import { execFileSync as execFileSync15 } from "node:child_process";
-import { writeFileSync as writeFileSync9 } from "node:fs";
-function findingBody(review, finding) {
-  return [
-    `**${finding.category} [${finding.risk}]: ${plain5(finding.title ?? finding.rule)}**`,
-    finding.what ? `**What happens:** ${plain5(finding.what)}` : "",
-    `**Evidence:** ${plain5(finding.evidence.text)}${"path" in finding ? " \xB7 " + sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: "head" }, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted") : ""}`,
-    finding.reason ? `**Why:** ${plain5(finding.reason)}` : "",
-    finding.fix ? `**Fix:** ${plain5(finding.fix)}` : ""
-  ].filter(Boolean).join("\n\n");
-}
-function sarifOf(review) {
-  const findings = active(review);
-  const rules = [...new Set(findings.map((finding) => finding.rule))].sort();
-  return {
-    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
-    version: "2.1.0",
-    runs: [{
-      tool: { driver: {
-        name: "ReviewKit",
-        version: review.verdict.producedBy.version,
-        informationUri: "https://github.com/MBrunoS/reviewkit",
-        rules: rules.map((id) => ({ id, shortDescription: { text: id } }))
-      } },
-      versionControlProvenance: [{ repositoryUri: `${review.subject.origin ?? "https://github.com"}/${review.subject.repository}`, revisionId: review.subject.head }],
-      results: findings.map((finding) => ({
-        ruleId: finding.rule,
-        ruleIndex: rules.indexOf(finding.rule),
-        level: finding.category === "Blocker" ? "error" : finding.category === "Should fix" ? "warning" : "note",
-        message: { text: [finding.title ?? finding.rule, finding.what, finding.evidence.text, finding.reason, finding.fix].filter(Boolean).join("\n"), markdown: findingBody(review, finding) },
-        ..."path" in finding ? { locations: [{ physicalLocation: { artifactLocation: { uri: uri(finding.path) }, region: { startLine: finding.startLine, endLine: finding.endLine } } }] } : {},
-        partialFingerprints: { "reviewkit/findingId/v1": createHash6("sha256").update(finding.findingId).digest("hex") },
-        properties: { category: finding.category, risk: finding.risk, advisory: true, reviewId: review.reviewId }
-      }))
-    }]
-  };
-}
-function checkOf(review) {
-  const guide = guideMarkdown(
-    review.readingGuide ?? [],
-    guideLocation(review.subject, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted"),
-    Object.fromEntries((review.readingGuide ?? []).filter((entry) => entry.why).map((entry) => [entry.path, entry.why]))
-  );
-  return {
-    name: "ReviewKit advisory review",
-    head_sha: review.subject.head,
-    status: "completed",
-    conclusion: "neutral",
-    external_id: `reviewkit:${review.subject.repository}:${review.reviewId}`,
-    output: { title: verdictLine(review), summary: `Advisory AI review. No approval or merge gate.
-
-${guide}` }
-  };
-}
-function inlineReviewOf(review) {
-  if ((review.subject.kind ?? "pullRequest") !== "pullRequest" || !review.subject.pullRequest) throw new Error("inline reviews require a pull request subject");
-  const scope = active(review).filter((finding) => !("path" in finding));
-  return {
-    commit_id: review.subject.head,
-    body: `Advisory ReviewKit draft: ${verdictLine(review)}
-
-Edit and submit this pending review yourself.${scope.map((finding) => "\n\n" + findingBody(review, finding)).join("")}`,
-    // Omitting event creates PENDING; never approve, request changes or submit automatically.
-    comments: active(review).flatMap((finding) => "path" in finding ? [{
-      path: finding.path,
-      line: finding.endLine,
-      side: "RIGHT",
-      ...finding.startLine === finding.endLine ? {} : { start_line: finding.startLine, start_side: "RIGHT" },
-      body: findingBody(review, finding)
-    }] : [])
-  };
-}
-function inlineProblems(review, diff) {
-  const files = filesOf(diff);
-  return active(review).flatMap((finding) => {
-    if (!("path" in finding)) return [];
-    const file = files.find((entry) => entry.to === finding.path);
-    return file?.hunks.some((hunk) => hunk.newCount > 0 && finding.startLine >= hunk.newStart && finding.endLine < hunk.newStart + hunk.newCount) ? [] : [`${finding.path}:${finding.startLine} is outside the reviewed diff`];
-  });
-}
-function main19({ positionals, values: values2 }) {
-  const formats = ["sarif", "github-check", "inline-review"].filter((format2) => values2[format2] === true);
-  if (positionals.length !== 1 || formats.length !== 1) usageError("usage: reviewkit export <run|review.json> --sarif|--github-check|--inline-review [--out <file>] [--publish]");
-  const format = formats[0];
-  if (values2.publish && (format === "sarif" || values2.out)) usageError("--publish is for a GitHub check or pending inline review, without --out");
-  const { review } = readReview(positionals[0]);
-  const testing = isTestingReview(review);
-  if (testing && format !== "github-check") {
-    console.error(`reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`);
-    process.exitCode = 1;
-    return;
-  }
-  const payload = format === "sarif" ? sarifOf(review) : format === "github-check" ? testing ? testingCheckOf(review) : checkOf(review) : inlineReviewOf(review);
-  const json = JSON.stringify(payload, null, 2) + "\n";
-  if (!values2.publish) {
-    if (typeof values2.out === "string") writeFileSync9(values2.out, json);
-    else process.stdout.write(json);
-    return;
-  }
-  if (review.presentation?.localHead || review.subject.kind === "uncommitted") throw new Error("cannot publish an unpublished review head");
-  const host = new URL(review.subject.origin ?? "https://github.com").host;
-  const remote = execFileSync15("git", ["remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  if (normaliseRemote(remote).toLowerCase() !== `${host}/${review.subject.repository}`.toLowerCase()) {
-    throw new Error("publishing requires the current checkout\u2019s origin to match the review repository and host");
-  }
-  const api = (args, input) => execFileSync15("gh", ["api", "--hostname", host, ...args], {
-    encoding: "utf8",
-    input,
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: ["pipe", "pipe", "pipe"],
-    timeout: 6e4
-  });
-  const repo = `repos/${review.subject.repository}`;
-  const endpoint = format === "github-check" ? `${repo}/check-runs` : `${repo}/pulls/${review.subject.pullRequest}/reviews`;
-  if (format === "inline-review") {
-    const target = `${repo}/pulls/${review.subject.pullRequest}`;
-    const current = JSON.parse(api([target]));
-    if (current.state !== "open" || current.head?.sha !== review.subject.head) throw new Error("the pull request head changed or the PR is closed; review it again before publishing");
-    const diff = api(["-H", "Accept: application/vnd.github.diff", target]);
-    const problems = inlineProblems(review, diff);
-    if (problems.length) throw new Error(problems.join("\n"));
-  }
-  if (format === "github-check" && payload.output.summary.length > 65535) throw new Error("check summary exceeds GitHub\u2019s limit; use the full report or SARIF");
-  const result = JSON.parse(api(["--method", "POST", endpoint, "--input", "-"], json));
-  console.log(JSON.stringify({ id: result.id, url: result.html_url, ...format === "inline-review" ? { state: result.state } : { conclusion: result.conclusion } }));
-}
-var active, plain5, uri;
-var init_adapters = __esm({
-  "scripts/review/adapters.ts"() {
-    "use strict";
-    init_args();
-    init_delivery();
-    init_reading_guide();
-    init_review_content();
-    init_lite_misses();
-    init_repo();
-    init_testing_report();
-    init_testing();
-    active = (review) => review.findings.filter((finding) => !("verification" in finding) || finding.verification?.outcome !== "disputed");
-    plain5 = (value2) => value2.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
-    uri = (path) => path.split("/").map(encodeURIComponent).join("/");
-  }
-});
-
-// scripts/review/doctor.ts
-var doctor_exports = {};
-__export(doctor_exports, {
-  diagnose: () => diagnose,
-  main: () => main20,
-  render: () => render2,
-  systemProbe: () => systemProbe
-});
-import { execFileSync as execFileSync16 } from "node:child_process";
-import { existsSync as existsSync22, readFileSync as readFileSync26 } from "node:fs";
-import { join as join26 } from "node:path";
-function diagnose(p) {
-  const checks2 = [];
-  const add2 = (c) => checks2.push(c);
-  const [major, minor] = p.nodeVersion.replace(/^v/, "").split(".").map(Number);
-  add2(major > MIN_NODE[0] || major === MIN_NODE[0] && minor >= MIN_NODE[1] ? { name: "node", status: "ok", detail: `Node ${p.nodeVersion}` } : { name: "node", status: "fail", detail: `Node ${p.nodeVersion} is too old`, fix: "install Node 22.13 or newer; ReviewKit keeps its records in node:sqlite" });
-  const git2 = p.run("git", ["--version"]);
-  if (!git2.ok) {
-    add2({ name: "git", status: "fail", detail: "git is not on PATH", fix: "install git" });
-  } else {
-    const top = p.run("git", ["rev-parse", "--show-toplevel"], p.cwd);
-    add2(top.ok ? { name: "git", status: "ok", detail: `${git2.out.replace(/^git version /, "git ")}, in ${top.out}` } : { name: "git", status: "warn", detail: `${git2.out.replace(/^git version /, "git ")}, but not inside a repository`, fix: "run doctor, and reviews, from inside the repository you want to review" });
-    if (top.ok) {
-      const origin = p.run("git", ["remote", "get-url", "origin"], top.out);
-      add2(origin.ok ? { name: "origin", status: "ok", detail: normaliseRemote(origin.out) } : { name: "origin", status: "warn", detail: "no origin remote", fix: "add the GitHub repository as origin; PR, commit and range reviews link to it. Uncommitted reviews still work" });
-      repoChecks(p, top.out, add2);
-    }
-  }
-  const gh = p.run("gh", ["--version"]);
-  if (!gh.ok) add2({ name: "gh", status: "fail", detail: "the gh CLI is not on PATH", fix: "install it from https://cli.github.com, then run `gh auth login`" });
-  else {
-    const auth = p.run("gh", ["auth", "status"]);
-    const version = gh.out.split("\n")[0].replace(/^gh version (\S+).*$/, "gh $1");
-    add2(auth.ok ? { name: "gh", status: "ok", detail: `${version}, logged in` } : { name: "gh", status: "fail", detail: `${version}, not logged in`, fix: "run `gh auth login`" });
-  }
-  const agents = ["claude", "codex"].filter((a) => p.run(a, ["--version"]).ok);
-  add2(agents.length ? { name: "agents", status: "ok", detail: `${agents.join(" and ")} on PATH` } : { name: "agents", status: "note", detail: "neither claude nor codex is on PATH", fix: "only `review --headless` and `watch` need one; in a session, the plugin is enough" });
-  const s = p.settings();
-  add2(s.error ? { name: "settings", status: "fail", detail: s.error, fix: `fix or remove ${s.path}, then run \`reviewkit settings init\`` } : s.exists ? { name: "settings", status: "ok", detail: s.path } : { name: "settings", status: "note", detail: "not created yet; defaults apply", fix: "run `reviewkit settings init`, or start a review: the first one creates them" });
-  return checks2;
-}
-function repoChecks(p, root, add2) {
-  const configFile = join26(root, CONFIG_PATH);
-  const hasNotes = p.exists(join26(root, PROJECT_NOTES_PATH));
-  if (p.exists(configFile)) {
-    let errors;
-    try {
-      errors = validateShape(JSON.parse(p.read(configFile)));
-    } catch (e) {
-      errors = [`not valid JSON: ${e.message}`];
-    }
-    add2(errors.length ? { name: "project", status: "fail", detail: `${CONFIG_PATH}: ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}`, fix: "run `reviewkit check config` for every problem" } : { name: "project", status: "ok", detail: `${CONFIG_PATH}${hasNotes ? ` and ${PROJECT_NOTES_PATH}` : ""}` });
-  } else {
-    add2(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: `/review init` drafts notes and config so reviews know this project" });
-  }
-  const pkgFile = join26(root, "package.json");
-  if (!p.exists(pkgFile)) {
-    add2({ name: "tests", status: "warn", detail: "no package.json: the revert check runs JavaScript and TypeScript tests only", fix: "reviews still plan, explain and audit; a runner that writes JUnit XML can be set in config.json `revert.runners`" });
-    return;
-  }
-  let script;
-  try {
-    script = JSON.parse(p.read(pkgFile))?.scripts?.test;
-  } catch {
-    add2({ name: "tests", status: "warn", detail: "package.json is not valid JSON", fix: "fix it so the revert check can find the test runner" });
-    return;
-  }
-  const found = typeof script === "string" ? runnerInScript(script) : void 0;
-  add2(found ? { name: "tests", status: "ok", detail: `${RUNNER_LABEL[found.runner]}, from the test script` } : { name: "tests", status: "note", detail: typeof script === "string" ? "the test script names no runner ReviewKit knows" : "no test script in package.json", fix: "the revert check falls back to runner configs and dependencies; set config.json `revert.runners` if it picks wrong" });
-}
-function render2(checks2, colour = false) {
-  const paint = (status2, text3) => colour ? `\x1B[${COLOUR[status2]}m${text3}\x1B[0m` : text3;
-  const width = Math.max(...checks2.map((c) => c.name.length));
-  const lines = checks2.flatMap((c) => [
-    `  ${paint(c.status, GLYPH[c.status])} ${c.name.padEnd(width)}  ${c.detail}`,
-    ...c.fix && c.status !== "ok" ? [`    ${" ".repeat(width)}  ${paint("note", `\u2192 ${c.fix}`)}`] : []
-  ]);
-  const fails = checks2.filter((c) => c.status === "fail").length;
-  const warns = checks2.filter((c) => c.status === "warn").length;
-  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Run /review <N> in Claude Code or $review <N> in Codex`) : paint("ok", "Ready. Run /review <N> in Claude Code or $review <N> in Codex");
-  return [...lines, "", summary].join("\n");
-}
-function systemProbe(env = process.env) {
-  return {
-    nodeVersion: process.version,
-    cwd: process.cwd(),
-    run(file, args, cwd) {
-      try {
-        const out = execFileSync16(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15e3, env: { ...env, GH_PROMPT_DISABLED: "1" } });
-        return { ok: true, out: out.trim() };
-      } catch {
-        return { ok: false, out: "" };
-      }
-    },
-    exists: existsSync22,
-    read: (path) => readFileSync26(path, "utf8"),
-    settings() {
-      const path = settingsPath(env);
-      if (!existsSync22(path)) return { path, exists: false };
-      try {
-        loadSettings(env);
-        return { path, exists: true };
-      } catch (e) {
-        return { path, exists: true, error: e.message };
-      }
-    }
-  };
-}
-function main20({ values: values2 }) {
-  const checks2 = diagnose(systemProbe());
-  if (values2.json) console.log(JSON.stringify({ ready: !checks2.some((c) => c.status === "fail"), checks: checks2 }, null, 2));
-  else console.log(render2(checks2, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR));
-  if (checks2.some((c) => c.status === "fail")) process.exitCode = 1;
-}
-var MIN_NODE, GLYPH, COLOUR;
-var init_doctor = __esm({
-  "scripts/review/doctor.ts"() {
-    "use strict";
-    init_check_config();
-    init_config();
-    init_repo();
-    init_runners();
-    init_settings();
-    MIN_NODE = [22, 13];
-    GLYPH = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
-    COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };
-  }
-});
-
 // node_modules/.pnpm/@babel+parser@7.29.15/node_modules/@babel/parser/lib/index.js
 var require_lib = __commonJS({
   "node_modules/.pnpm/@babel+parser@7.29.15/node_modules/@babel/parser/lib/index.js"(exports) {
@@ -36978,8 +36613,8 @@ var require_lib = __commonJS({
 
 // scripts/review/mutation-check.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync10 } from "node:fs";
-import { join as join27 } from "node:path";
+import { mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { join as join25 } from "node:path";
 function mutationsOf(file, source, lines) {
   if (!/\.[cm]?[jt]sx?$/.test(file) || lines !== "all" && lines.size === 0) return [];
   const plugins = ["decorators-legacy"];
@@ -37076,14 +36711,14 @@ function writeMutationReport(outDir, report) {
       ...report.verdicts.map((m) => `- ${m.verdict}: ${JSON.stringify(m.file)}:${m.line} \u2014 ${JSON.stringify(m.original)} \u2192 ${JSON.stringify(m.replacement)}${m.reason ? ` (${m.reason})` : ""}`)
     );
   }
-  const staging = mkdtempSync3(join27(outDir, ".mutation-check-"));
+  const staging = mkdtempSync3(join25(outDir, ".mutation-check-"));
   try {
     const md = "mutation-check.md";
     const json = "mutation-check.json";
-    writeFileSync10(join27(staging, md), lines.join("\n") + "\n");
-    writeFileSync10(join27(staging, json), JSON.stringify(report, null, 2) + "\n");
-    renameSync4(join27(staging, md), join27(outDir, md));
-    renameSync4(join27(staging, json), join27(outDir, json));
+    writeFileSync8(join25(staging, md), lines.join("\n") + "\n");
+    writeFileSync8(join25(staging, json), JSON.stringify(report, null, 2) + "\n");
+    renameSync4(join25(staging, md), join25(outDir, md));
+    renameSync4(join25(staging, json), join25(outDir, json));
   } finally {
     rmSync7(staging, { recursive: true, force: true });
   }
@@ -37203,22 +36838,22 @@ var init_revert_verdicts = __esm({
 // scripts/review/revert-check.ts
 var revert_check_exports = {};
 __export(revert_check_exports, {
-  main: () => main21
+  main: () => main19
 });
-import { execFileSync as execFileSync17, spawnSync as spawnSync6 } from "node:child_process";
-import { existsSync as existsSync23, lstatSync as lstatSync3, mkdirSync as mkdirSync8, mkdtempSync as mkdtempSync4, readFileSync as readFileSync27, readlinkSync as readlinkSync2, realpathSync as realpathSync8, renameSync as renameSync5, rmSync as rmSync8, writeFileSync as writeFileSync11 } from "node:fs";
+import { execFileSync as execFileSync15, spawnSync as spawnSync6 } from "node:child_process";
+import { existsSync as existsSync21, lstatSync as lstatSync3, mkdirSync as mkdirSync8, mkdtempSync as mkdtempSync4, readFileSync as readFileSync25, readlinkSync as readlinkSync2, realpathSync as realpathSync8, renameSync as renameSync5, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
-import { dirname as dirname9, join as join28 } from "node:path";
+import { dirname as dirname8, join as join26 } from "node:path";
 function printSaved(outDir) {
-  const report = JSON.parse(readFileSync27(join28(outDir, "revert-check.json"), "utf8"));
+  const report = JSON.parse(readFileSync25(join26(outDir, "revert-check.json"), "utf8"));
   if (!report.applicable) {
     console.log(`revert check not applicable: ${report.reason}`);
     return;
   }
   console.log(`${Object.entries(report.summary ?? {}).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join28(outDir, "revert-check.md")}`);
+\u2192 ${join26(outDir, "revert-check.md")}`);
 }
-function main21({ positionals, values: values2 }) {
+function main19({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
   const flag2 = (name) => {
     const v = values2[name];
@@ -37227,7 +36862,7 @@ function main21({ positionals, values: values2 }) {
   const keep = values2.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
-  const gitRaw = (args, cwd) => execFileSync17("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+  const gitRaw = (args, cwd) => execFileSync15("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
   const git2 = (args, cwd) => gitRaw(args, cwd).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
   let cfg;
@@ -37261,20 +36896,20 @@ function main21({ positionals, values: values2 }) {
       console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`);
       process.exit(1);
     }
-    outDir = join28(run2.root, run2.workspace);
-    const metaPath = join28(outDir, "meta.json");
-    if (!existsSync23(metaPath)) {
+    outDir = join26(run2.root, run2.workspace);
+    const metaPath = join26(outDir, "meta.json");
+    if (!existsSync21(metaPath)) {
       console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run2.target) ? run2.pr : kindOf(run2.target) === "commit" ? `--commit ${run2.head}` : kindOf(run2.target) === "range" ? `--range ${run2.base}..${run2.head}` : "--uncommitted"}`);
       process.exit(2);
     }
     ;
-    ({ base, head } = JSON.parse(readFileSync27(metaPath, "utf8")));
+    ({ base, head } = JSON.parse(readFileSync25(metaPath, "utf8")));
   } else {
     cfg = loadConfig(root);
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
-    outDir = join28(root, ".review", `local-${head.slice(0, 10)}`);
+    outDir = join26(root, ".review", `local-${head.slice(0, 10)}`);
   }
   mkdirSync8(outDir, { recursive: true });
   if (id) {
@@ -37291,7 +36926,7 @@ function main21({ positionals, values: values2 }) {
     }
   }
   if (mutation) {
-    for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync8(join28(outDir, name), { force: true });
+    for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync8(join26(outDir, name), { force: true });
   }
   const noMutation = (reason, failed) => writeMutationReport(outDir, {
     base,
@@ -37363,8 +36998,8 @@ function main21({ positionals, values: values2 }) {
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why = sourcePaths.length === 0 ? "the PR changes no source files" : notChecked.length ? `no adapter can run its changed tests (${notChecked.slice(0, 3).map((n) => `${n.file}: ${n.reason}`).join("; ")}${notChecked.length > 3 ? "; \u2026" : ""})` : "the PR changes no test files the review can run";
     const report2 = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] };
-    writeFileSync11(join28(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
-    writeFileSync11(join28(outDir, "revert-check.md"), `# Revert check
+    writeFileSync9(join26(outDir, "revert-check.json"), JSON.stringify(report2, null, 2) + "\n");
+    writeFileSync9(join26(outDir, "revert-check.md"), `# Revert check
 
 Not applicable: ${why}.
 ` + notRunSection());
@@ -37406,15 +37041,15 @@ Not applicable: ${why}.
     if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) {
       throw new Error(`refusing --database-url on host ${host}: use a local throwaway database`);
     }
-    const envFile = join28(root, ".env");
-    if (existsSync23(envFile)) {
-      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync27(envFile, "utf8"))?.[1];
+    const envFile = join26(root, ".env");
+    if (existsSync21(envFile)) {
+      const dev = /^DATABASE_URL\s*=\s*["']?([^"'\n]+)/m.exec(readFileSync25(envFile, "utf8"))?.[1];
       if (dev && dev.trim() === url.trim()) {
         throw new Error("refusing --database-url: it is the DATABASE_URL from your .env (dev/staging copy)");
       }
     }
   }
-  const wt = mkdtempSync4(join28(tmpdir4(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`));
+  const wt = mkdtempSync4(join26(tmpdir4(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`));
   const wtRoot = realpathSync8(wt);
   function removeWorktree() {
     const removed = spawnSync6("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
@@ -37435,9 +37070,9 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
   function captureInputs(paths) {
     const ids = {};
     const files = [];
-    const hashObject = (args, input) => execFileSync17("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    const hashObject = (args, input) => execFileSync15("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
     for (const p of paths) {
-      const full = join28(wt, p);
+      const full = join26(wt, p);
       let stat;
       try {
         stat = lstatSync3(full);
@@ -37489,7 +37124,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
       return [];
     }
     const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` });
-    for (const [path, text3] of Object.entries(inv.setup)) writeFileSync11(path, text3);
+    for (const [path, text3] of Object.entries(inv.setup)) writeFileSync9(path, text3);
     rmSync8(inv.report, { force: true });
     const what = g.config ?? (g.runner === "command" ? g.command : `${RUNNER_LABEL[g.runner]} defaults`);
     console.log(`\u2192 ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`);
@@ -37503,9 +37138,9 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
     const output = `${ran.stderr ?? ""}
 ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let results;
-    if (existsSync23(inv.report)) {
+    if (existsSync21(inv.report)) {
       try {
-        results = parseReport(inv.format, readFileSync27(inv.report, "utf8"), {
+        results = parseReport(inv.format, readFileSync25(inv.report, "utf8"), {
           roots: [.../* @__PURE__ */ new Set([wt, realpathSync8(wt)])],
           cwd: inv.cwd,
           files: g.files,
@@ -37577,10 +37212,10 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     const candidates = sourcePaths.flatMap((file) => {
       if (performance.now() >= end) return [];
       if (excludedFiles.has(file) || isExcluded(file, cfg.exclude, cfg) || !/\.[cm]?[jt]sx?$/.test(file)) return [];
-      const path = join28(wtRoot, file);
+      const path = join26(wtRoot, file);
       const stat = regularFile(path);
       if (!stat) return [];
-      const source = readFileSync27(path, "utf8");
+      const source = readFileSync25(path, "utf8");
       const found = mutationsOf(file, source, addedLines2(file, renames.get(file)));
       if (found.length > 0) contents.set(file, { source, mode: stat.mode & 511 });
       return found;
@@ -37595,23 +37230,23 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     let skippedByTime = 0;
     const verdicts = selected.map(({ file, line, original, replacement, start, end: offsetEnd }) => {
       const row = { file, line, original, replacement };
-      const path = join28(wtRoot, file);
+      const path = join26(wtRoot, file);
       const { source, mode } = contents.get(file);
       if (performance.now() >= end) {
         skippedByTime++;
         return { ...row, verdict: "not-run", reason: "time cap reached" };
       }
       if (!baselineValid) return { ...row, verdict: "not-run", reason: "the mutation baseline did not run the revert-detecting cases" };
-      if (!regularFile(path) || readFileSync27(path, "utf8") !== source) {
+      if (!regularFile(path) || readFileSync25(path, "utf8") !== source) {
         return { ...row, verdict: "not-run", reason: "the worktree file changed since the mutation baseline" };
       }
-      const parent = dirname9(path);
+      const parent = dirname8(path);
       const writeSource = (text3) => {
         if (realpathSync8(parent) !== parent) throw new Error("a mutation path no longer belongs to the isolated worktree");
-        const temp = mkdtempSync4(join28(parent, ".reviewkit-mutation-"));
+        const temp = mkdtempSync4(join26(parent, ".reviewkit-mutation-"));
         try {
-          const pending = join28(temp, "source");
-          writeFileSync11(pending, text3, { mode });
+          const pending = join26(temp, "source");
+          writeFileSync9(pending, text3, { mode });
           renameSync5(pending, path);
         } finally {
           rmSync8(temp, { recursive: true, force: true });
@@ -37654,7 +37289,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: passExit });
     for (const p of sourcePaths) {
       if (existsAt(base, p)) git2(["--literal-pathspecs", "checkout", base, "--", p], wt);
-      else rmSync8(join28(wt, p), { force: true });
+      else rmSync8(join26(wt, p), { force: true });
     }
     const revertedInputs = captureInputs(passInputs);
     const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -37726,7 +37361,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     cases: rows,
     passes
   };
-  writeFileSync11(join28(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync9(join26(outDir, "revert-check.json"), JSON.stringify(report, null, 2) + "\n");
   function notRunSection() {
     return (e2eTests.length ? `
 ## Not revert-checked: e2e (needs a running app; never run here)
@@ -37738,8 +37373,8 @@ ${notChecked.map((n) => `- \`${n.file}\`: ${n.reason}`).join("\n")}
   }
   const list = (v, isNew) => pick(v, isNew).map((r) => `- \`${r.file}\` \u203A ${r.name}${r.evidence ? `
   > ${r.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
-  writeFileSync11(
-    join28(outDir, "revert-check.md"),
+  writeFileSync9(
+    join26(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
@@ -37776,7 +37411,7 @@ ${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("
   );
   console.log(`
 ${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join("  ")}
-\u2192 ${join28(outDir, "revert-check.md")}`);
+\u2192 ${join26(outDir, "revert-check.md")}`);
 }
 var init_revert_check = __esm({
   "scripts/review/revert-check.ts"() {
@@ -37794,6 +37429,371 @@ var init_revert_check = __esm({
     init_revert_verdicts();
     init_revert_job();
     init_runners();
+  }
+});
+
+// scripts/review/delivery.ts
+var delivery_exports = {};
+__export(delivery_exports, {
+  closeoutLines: () => closeoutLines,
+  closeoutMain: () => closeoutMain,
+  readReview: () => readReview,
+  renderMain: () => renderMain,
+  verdictLine: () => verdictLine
+});
+import { existsSync as existsSync22, readFileSync as readFileSync26, writeFileSync as writeFileSync10 } from "node:fs";
+import { dirname as dirname9, join as join27, resolve as resolve6 } from "node:path";
+function readReview(target) {
+  if (!parseRunId(target)) {
+    const file = resolve6(target);
+    const review = JSON.parse(readFileSync26(file, "utf8"));
+    const problems = reviewProblems(review);
+    if (problems.length) throw new Error(problems.join("\n"));
+    if (!completeSpec(review.specVersion)) throw new Error("delivery needs v0.7; older exports need their saved report");
+    return { review, reportPath: join27(dirname9(file), "report.md") };
+  }
+  const { db, run: run2 } = openRun(target);
+  try {
+    const file = join27(run2.root, run2.workspace, "review.json");
+    if (existsSync22(file)) {
+      const problems2 = checkRunReview(db, run2);
+      if (problems2.length) throw new Error(problems2.join("\n"));
+    }
+    const review = existsSync22(file) ? JSON.parse(readFileSync26(file, "utf8")) : reviewRecordOf(db, run2.key)?.review;
+    const problems = reviewProblems(review);
+    if (problems.length) throw new Error(problems.join("\n"));
+    if (!completeSpec(review.specVersion)) throw new Error("delivery needs v0.7; older exports need their saved report");
+    return { review, reportPath: join27(run2.root, run2.workspace, "report.md") };
+  } finally {
+    db.close();
+  }
+}
+function verdictLine(review) {
+  const counts = review.verdict.counts;
+  return `${counts.Blocker} blockers \xB7 ${counts["Should fix"]} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups: ${review.verdict.blocking ? "recommend requesting changes" : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
+}
+function closeoutLines(review, reportPath, command = `reviewkit report ${review.reviewId} --show`) {
+  if (isTestingReview(review)) return testingCloseout(review, reportPath, command);
+  const asks = review.findings.filter((finding) => ["Blocker", "Should fix"].includes(finding.category) && (!("verification" in finding) || finding.verification?.outcome !== "disputed"));
+  return [
+    `${subjectLabel(review.subject)}: ${verdictLine(review)}`,
+    ...asks.map((finding) => `- ${finding.category} [${finding.risk}]: ${singleLine2(finding.title ?? finding.rule)}${"path" in finding ? ` (${singleLine2(finding.path)}:${finding.startLine})` : ""}`),
+    ...reportPath ? [`Full report: ${reportPath}`] : [],
+    `Full report command: ${command}`
+  ].join("\n") + "\n";
+}
+function renderMain({ positionals, values: values2 }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit render <review.json> [--out <file>]");
+  const target = positionals[0];
+  const review = JSON.parse(readFileSync26(target, "utf8"));
+  const problems = reviewProblems(review);
+  if (problems.length) throw new Error(problems.join("\n"));
+  const markdown = renderReview(review);
+  if (typeof values2.out === "string") writeFileSync10(values2.out, markdown);
+  else process.stdout.write(markdown);
+}
+function closeoutMain({ positionals }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit closeout <run|review.json>");
+  const { review, reportPath } = readReview(positionals[0]);
+  const command = parseRunId(positionals[0]) ? void 0 : `reviewkit render '${resolve6(positionals[0]).replaceAll("'", "'\\''")}'`;
+  process.stdout.write(closeoutLines(review, reportPath, command));
+}
+var singleLine2;
+var init_delivery = __esm({
+  "scripts/review/delivery.ts"() {
+    "use strict";
+    init_args();
+    init_check_review();
+    init_testing_report();
+    init_report();
+    init_run_context();
+    init_runs();
+    init_state();
+    singleLine2 = (text3) => text3.replace(/[\r\n\t]+/g, " ").trim();
+  }
+});
+
+// scripts/review/adapters.ts
+var adapters_exports = {};
+__export(adapters_exports, {
+  checkOf: () => checkOf,
+  findingBody: () => findingBody,
+  inlineProblems: () => inlineProblems,
+  inlineReviewOf: () => inlineReviewOf,
+  main: () => main20,
+  sarifOf: () => sarifOf
+});
+import { createHash as createHash6 } from "node:crypto";
+import { execFileSync as execFileSync16 } from "node:child_process";
+import { writeFileSync as writeFileSync11 } from "node:fs";
+function findingBody(review, finding) {
+  return [
+    `**${finding.category} [${finding.risk}]: ${plain5(finding.title ?? finding.rule)}**`,
+    finding.what ? `**What happens:** ${plain5(finding.what)}` : "",
+    `**Evidence:** ${plain5(finding.evidence.text)}${"path" in finding ? " \xB7 " + sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: "head" }, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted") : ""}`,
+    finding.reason ? `**Why:** ${plain5(finding.reason)}` : "",
+    finding.fix ? `**Fix:** ${plain5(finding.fix)}` : ""
+  ].filter(Boolean).join("\n\n");
+}
+function sarifOf(review) {
+  const findings = active(review);
+  const rules = [...new Set(findings.map((finding) => finding.rule))].sort();
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [{
+      tool: { driver: {
+        name: "ReviewKit",
+        version: review.verdict.producedBy.version,
+        informationUri: "https://github.com/MBrunoS/reviewkit",
+        rules: rules.map((id) => ({ id, shortDescription: { text: id } }))
+      } },
+      versionControlProvenance: [{ repositoryUri: `${review.subject.origin ?? "https://github.com"}/${review.subject.repository}`, revisionId: review.subject.head }],
+      results: findings.map((finding) => ({
+        ruleId: finding.rule,
+        ruleIndex: rules.indexOf(finding.rule),
+        level: finding.category === "Blocker" ? "error" : finding.category === "Should fix" ? "warning" : "note",
+        message: { text: [finding.title ?? finding.rule, finding.what, finding.evidence.text, finding.reason, finding.fix].filter(Boolean).join("\n"), markdown: findingBody(review, finding) },
+        ..."path" in finding ? { locations: [{ physicalLocation: { artifactLocation: { uri: uri(finding.path) }, region: { startLine: finding.startLine, endLine: finding.endLine } } }] } : {},
+        partialFingerprints: { "reviewkit/findingId/v1": createHash6("sha256").update(finding.findingId).digest("hex") },
+        properties: { category: finding.category, risk: finding.risk, advisory: true, reviewId: review.reviewId }
+      }))
+    }]
+  };
+}
+function checkOf(review) {
+  const guide = guideMarkdown(
+    review.readingGuide ?? [],
+    guideLocation(review.subject, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted"),
+    Object.fromEntries((review.readingGuide ?? []).filter((entry) => entry.why).map((entry) => [entry.path, entry.why]))
+  );
+  return {
+    name: "ReviewKit advisory review",
+    head_sha: review.subject.head,
+    status: "completed",
+    conclusion: "neutral",
+    external_id: `reviewkit:${review.subject.repository}:${review.reviewId}`,
+    output: { title: verdictLine(review), summary: `Advisory AI review. No approval or merge gate.
+
+${guide}` }
+  };
+}
+function inlineReviewOf(review) {
+  if ((review.subject.kind ?? "pullRequest") !== "pullRequest" || !review.subject.pullRequest) throw new Error("inline reviews require a pull request subject");
+  const scope = active(review).filter((finding) => !("path" in finding));
+  return {
+    commit_id: review.subject.head,
+    body: `Advisory ReviewKit draft: ${verdictLine(review)}
+
+Edit and submit this pending review yourself.${scope.map((finding) => "\n\n" + findingBody(review, finding)).join("")}`,
+    // Omitting event creates PENDING; never approve, request changes or submit automatically.
+    comments: active(review).flatMap((finding) => "path" in finding ? [{
+      path: finding.path,
+      line: finding.endLine,
+      side: "RIGHT",
+      ...finding.startLine === finding.endLine ? {} : { start_line: finding.startLine, start_side: "RIGHT" },
+      body: findingBody(review, finding)
+    }] : [])
+  };
+}
+function inlineProblems(review, diff) {
+  const files = filesOf(diff);
+  return active(review).flatMap((finding) => {
+    if (!("path" in finding)) return [];
+    const file = files.find((entry) => entry.to === finding.path);
+    return file?.hunks.some((hunk) => hunk.newCount > 0 && finding.startLine >= hunk.newStart && finding.endLine < hunk.newStart + hunk.newCount) ? [] : [`${finding.path}:${finding.startLine} is outside the reviewed diff`];
+  });
+}
+function main20({ positionals, values: values2 }) {
+  const formats = ["sarif", "github-check", "inline-review"].filter((format2) => values2[format2] === true);
+  if (positionals.length !== 1 || formats.length !== 1) usageError("usage: reviewkit export <run|review.json> --sarif|--github-check|--inline-review [--out <file>] [--publish]");
+  const format = formats[0];
+  if (values2.publish && (format === "sarif" || values2.out)) usageError("--publish is for a GitHub check or pending inline review, without --out");
+  const { review } = readReview(positionals[0]);
+  const testing = isTestingReview(review);
+  if (testing && format !== "github-check") {
+    console.error(`reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`);
+    process.exitCode = 1;
+    return;
+  }
+  const payload = format === "sarif" ? sarifOf(review) : format === "github-check" ? testing ? testingCheckOf(review) : checkOf(review) : inlineReviewOf(review);
+  const json = JSON.stringify(payload, null, 2) + "\n";
+  if (!values2.publish) {
+    if (typeof values2.out === "string") writeFileSync11(values2.out, json);
+    else process.stdout.write(json);
+    return;
+  }
+  if (review.presentation?.localHead || review.subject.kind === "uncommitted") throw new Error("cannot publish an unpublished review head");
+  const host = new URL(review.subject.origin ?? "https://github.com").host;
+  const remote = execFileSync16("git", ["remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  if (normaliseRemote(remote).toLowerCase() !== `${host}/${review.subject.repository}`.toLowerCase()) {
+    throw new Error("publishing requires the current checkout\u2019s origin to match the review repository and host");
+  }
+  const api = (args, input) => execFileSync16("gh", ["api", "--hostname", host, ...args], {
+    encoding: "utf8",
+    input,
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+    timeout: 6e4
+  });
+  const repo = `repos/${review.subject.repository}`;
+  const endpoint = format === "github-check" ? `${repo}/check-runs` : `${repo}/pulls/${review.subject.pullRequest}/reviews`;
+  if (format === "inline-review") {
+    const target = `${repo}/pulls/${review.subject.pullRequest}`;
+    const current = JSON.parse(api([target]));
+    if (current.state !== "open" || current.head?.sha !== review.subject.head) throw new Error("the pull request head changed or the PR is closed; review it again before publishing");
+    const diff = api(["-H", "Accept: application/vnd.github.diff", target]);
+    const problems = inlineProblems(review, diff);
+    if (problems.length) throw new Error(problems.join("\n"));
+  }
+  if (format === "github-check" && payload.output.summary.length > 65535) throw new Error("check summary exceeds GitHub\u2019s limit; use the full report or SARIF");
+  const result = JSON.parse(api(["--method", "POST", endpoint, "--input", "-"], json));
+  console.log(JSON.stringify({ id: result.id, url: result.html_url, ...format === "inline-review" ? { state: result.state } : { conclusion: result.conclusion } }));
+}
+var active, plain5, uri;
+var init_adapters = __esm({
+  "scripts/review/adapters.ts"() {
+    "use strict";
+    init_args();
+    init_delivery();
+    init_reading_guide();
+    init_review_content();
+    init_lite_misses();
+    init_repo();
+    init_testing_report();
+    init_testing();
+    active = (review) => review.findings.filter((finding) => !("verification" in finding) || finding.verification?.outcome !== "disputed");
+    plain5 = (value2) => value2.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    uri = (path) => path.split("/").map(encodeURIComponent).join("/");
+  }
+});
+
+// scripts/review/doctor.ts
+var doctor_exports = {};
+__export(doctor_exports, {
+  diagnose: () => diagnose,
+  main: () => main21,
+  render: () => render2,
+  systemProbe: () => systemProbe
+});
+import { execFileSync as execFileSync17 } from "node:child_process";
+import { existsSync as existsSync23, readFileSync as readFileSync27 } from "node:fs";
+import { join as join28 } from "node:path";
+function diagnose(p) {
+  const checks2 = [];
+  const add2 = (c) => checks2.push(c);
+  const [major, minor] = p.nodeVersion.replace(/^v/, "").split(".").map(Number);
+  add2(major > MIN_NODE[0] || major === MIN_NODE[0] && minor >= MIN_NODE[1] ? { name: "node", status: "ok", detail: `Node ${p.nodeVersion}` } : { name: "node", status: "fail", detail: `Node ${p.nodeVersion} is too old`, fix: "install Node 22.13 or newer; ReviewKit keeps its records in node:sqlite" });
+  const git2 = p.run("git", ["--version"]);
+  if (!git2.ok) {
+    add2({ name: "git", status: "fail", detail: "git is not on PATH", fix: "install git" });
+  } else {
+    const top = p.run("git", ["rev-parse", "--show-toplevel"], p.cwd);
+    add2(top.ok ? { name: "git", status: "ok", detail: `${git2.out.replace(/^git version /, "git ")}, in ${top.out}` } : { name: "git", status: "warn", detail: `${git2.out.replace(/^git version /, "git ")}, but not inside a repository`, fix: "run doctor, and reviews, from inside the repository you want to review" });
+    if (top.ok) {
+      const origin = p.run("git", ["remote", "get-url", "origin"], top.out);
+      add2(origin.ok ? { name: "origin", status: "ok", detail: normaliseRemote(origin.out) } : { name: "origin", status: "warn", detail: "no origin remote", fix: "add the GitHub repository as origin; PR, commit and range reviews link to it. Uncommitted reviews still work" });
+      repoChecks(p, top.out, add2);
+    }
+  }
+  const gh = p.run("gh", ["--version"]);
+  if (!gh.ok) add2({ name: "gh", status: "fail", detail: "the gh CLI is not on PATH", fix: "install it from https://cli.github.com, then run `gh auth login`" });
+  else {
+    const auth = p.run("gh", ["auth", "status"]);
+    const version = gh.out.split("\n")[0].replace(/^gh version (\S+).*$/, "gh $1");
+    add2(auth.ok ? { name: "gh", status: "ok", detail: `${version}, logged in` } : { name: "gh", status: "fail", detail: `${version}, not logged in`, fix: "run `gh auth login`" });
+  }
+  const agents = ["claude", "codex"].filter((a) => p.run(a, ["--version"]).ok);
+  add2(agents.length ? { name: "agents", status: "ok", detail: `${agents.join(" and ")} on PATH` } : { name: "agents", status: "note", detail: "neither claude nor codex is on PATH", fix: "only `review --headless` and `watch` need one; in a session, the plugin is enough" });
+  const s = p.settings();
+  add2(s.error ? { name: "settings", status: "fail", detail: s.error, fix: `fix or remove ${s.path}, then run \`reviewkit settings init\`` } : s.exists ? { name: "settings", status: "ok", detail: s.path } : { name: "settings", status: "note", detail: "not created yet; defaults apply", fix: "run `reviewkit settings init`, or start a review: the first one creates them" });
+  return checks2;
+}
+function repoChecks(p, root, add2) {
+  const configFile = join28(root, CONFIG_PATH);
+  const hasNotes = p.exists(join28(root, PROJECT_NOTES_PATH));
+  if (p.exists(configFile)) {
+    let errors;
+    try {
+      errors = validateShape(JSON.parse(p.read(configFile)));
+    } catch (e) {
+      errors = [`not valid JSON: ${e.message}`];
+    }
+    add2(errors.length ? { name: "project", status: "fail", detail: `${CONFIG_PATH}: ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}`, fix: "run `reviewkit check config` for every problem" } : { name: "project", status: "ok", detail: `${CONFIG_PATH}${hasNotes ? ` and ${PROJECT_NOTES_PATH}` : ""}` });
+  } else {
+    add2(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: `/review init` drafts notes and config so reviews know this project" });
+  }
+  const pkgFile = join28(root, "package.json");
+  if (!p.exists(pkgFile)) {
+    add2({ name: "tests", status: "warn", detail: "no package.json: the revert check runs JavaScript and TypeScript tests only", fix: "reviews still plan, explain and audit; a runner that writes JUnit XML can be set in config.json `revert.runners`" });
+    return;
+  }
+  let script;
+  try {
+    script = JSON.parse(p.read(pkgFile))?.scripts?.test;
+  } catch {
+    add2({ name: "tests", status: "warn", detail: "package.json is not valid JSON", fix: "fix it so the revert check can find the test runner" });
+    return;
+  }
+  const found = typeof script === "string" ? runnerInScript(script) : void 0;
+  add2(found ? { name: "tests", status: "ok", detail: `${RUNNER_LABEL[found.runner]}, from the test script` } : { name: "tests", status: "note", detail: typeof script === "string" ? "the test script names no runner ReviewKit knows" : "no test script in package.json", fix: "the revert check falls back to runner configs and dependencies; set config.json `revert.runners` if it picks wrong" });
+}
+function render2(checks2, colour = false) {
+  const paint = (status2, text3) => colour ? `\x1B[${COLOUR[status2]}m${text3}\x1B[0m` : text3;
+  const width = Math.max(...checks2.map((c) => c.name.length));
+  const lines = checks2.flatMap((c) => [
+    `  ${paint(c.status, GLYPH[c.status])} ${c.name.padEnd(width)}  ${c.detail}`,
+    ...c.fix && c.status !== "ok" ? [`    ${" ".repeat(width)}  ${paint("note", `\u2192 ${c.fix}`)}`] : []
+  ]);
+  const fails = checks2.filter((c) => c.status === "fail").length;
+  const warns = checks2.filter((c) => c.status === "warn").length;
+  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Run /review <N> in Claude Code or $review <N> in Codex`) : paint("ok", "Ready. Run /review <N> in Claude Code or $review <N> in Codex");
+  return [...lines, "", summary].join("\n");
+}
+function systemProbe(env = process.env) {
+  return {
+    nodeVersion: process.version,
+    cwd: process.cwd(),
+    run(file, args, cwd) {
+      try {
+        const out = execFileSync17(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15e3, env: { ...env, GH_PROMPT_DISABLED: "1" } });
+        return { ok: true, out: out.trim() };
+      } catch {
+        return { ok: false, out: "" };
+      }
+    },
+    exists: existsSync23,
+    read: (path) => readFileSync27(path, "utf8"),
+    settings() {
+      const path = settingsPath(env);
+      if (!existsSync23(path)) return { path, exists: false };
+      try {
+        loadSettings(env);
+        return { path, exists: true };
+      } catch (e) {
+        return { path, exists: true, error: e.message };
+      }
+    }
+  };
+}
+function main21({ values: values2 }) {
+  const checks2 = diagnose(systemProbe());
+  if (values2.json) console.log(JSON.stringify({ ready: !checks2.some((c) => c.status === "fail"), checks: checks2 }, null, 2));
+  else console.log(render2(checks2, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR));
+  if (checks2.some((c) => c.status === "fail")) process.exitCode = 1;
+}
+var MIN_NODE, GLYPH, COLOUR;
+var init_doctor = __esm({
+  "scripts/review/doctor.ts"() {
+    "use strict";
+    init_check_config();
+    init_config();
+    init_repo();
+    init_runners();
+    init_settings();
+    MIN_NODE = [22, 13];
+    GLYPH = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
+    COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };
   }
 });
 
@@ -38231,6 +38231,7 @@ async function run(argv) {
       console.log(helpText({ audience: "agent", all }));
       return;
     }
+    if (topic === "agent") return run(["help", ...rest.slice(rest.indexOf("agent") + 1)]);
     const group2 = topic !== void 0 && Object.hasOwn(COMMANDS, topic) ? COMMANDS[topic] : void 0;
     const forms = group2 && "forms" in group2 ? group2.forms : void 0;
     const about = sub2 === void 0 ? group2 : group2 && "subcommands" in group2 ? Object.hasOwn(group2.subcommands, sub2) ? group2.subcommands[sub2] : group2 : forms && Object.hasOwn(forms, `${topic} ${sub2}`) ? forms[`${topic} ${sub2}`] : group2;
@@ -38300,7 +38301,7 @@ var init_cli = __esm({
           "  --lite | --standard | --deep | --ultra",
           "",
           "Purpose (with none, a code review):",
-          `  ${`--${TESTING_FLAG}`.padEnd(30)}test the change by hand instead of reviewing its code (QA mode)`,
+          `  ${`--${TESTING_FLAG}`.padEnd(30)}test the change (QA mode) instead of reviewing its code`,
           "",
           "Reviewing again (with none, a reviewed PR gets only the commits since its last finished review):",
           "  --full                        review the whole PR again",
@@ -38387,7 +38388,7 @@ var init_cli = __esm({
       status: withForms({
         status: {
           usage: "status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]",
-          summary: "your reviews, or one PR's runs; --verbose for usage, --open for an analytics page",
+          summary: "your reviews, or one PR's runs; --verbose for usage, --open for analytics",
           audience: "user"
         },
         "status --record": {
@@ -38398,6 +38399,21 @@ var init_cli = __esm({
       }, {
         options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, html: flag, open: flag, out: value, since: value, pr: value, "all-repos": flag },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).status })
+      }),
+      report: withForms({
+        report: {
+          usage: "report <run> [--final|--verification-input [--host claude|codex]]",
+          summary: "render report.md and review.json from the run findings",
+          audience: "agent"
+        },
+        "report --show": {
+          usage: "report <run> --show",
+          summary: "print a finished review, even after cleanup",
+          audience: "user"
+        }
+      }, {
+        options: { final: flag, show: flag, "verification-input": flag, host: value },
+        load: () => Promise.resolve().then(() => (init_report(), report_exports))
       }),
       finding: withForms({
         "finding add": { usage: "finding add <run> --json", summary: "record a finding", audience: "agent" },
@@ -38422,6 +38438,21 @@ var init_cli = __esm({
         options: { rates: value, json: flag },
         load: () => Promise.resolve().then(() => (init_compare(), compare_exports))
       },
+      "revert-check": withForms({
+        "revert-check": {
+          usage: "revert-check <run> [--rerun]",
+          summary: "do the PR's tests fail with its source reverted? Joins the run's running check or reuses its saved result",
+          audience: "agent"
+        },
+        "revert-check --base": {
+          usage: "revert-check [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]",
+          summary: "do the tests fail with the source between two commits reverted?",
+          audience: "user"
+        }
+      }, {
+        options: { base: value, head: value, mutation: flag, keep: flag, rerun: flag, "database-url": value },
+        load: () => Promise.resolve().then(() => (init_revert_check(), revert_check_exports))
+      }),
       export: {
         usage: "export <run|review.json> --sarif|--github-check|--inline-review [--out <file>] [--publish]",
         summary: "export SARIF, a neutral check or a pending inline review",
@@ -38495,20 +38526,6 @@ var init_cli = __esm({
         audience: "agent",
         options: { json: flag, continue: value, finish: flag },
         load: () => Promise.resolve().then(() => (init_budget(), budget_exports))
-      },
-      "revert-check": {
-        usage: "revert-check <run> [--rerun] | [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]",
-        summary: "do the PR's tests fail with its source reverted? With a run, joins its running check or reuses its saved result",
-        audience: "agent",
-        options: { base: value, head: value, mutation: flag, keep: flag, rerun: flag, "database-url": value },
-        load: () => Promise.resolve().then(() => (init_revert_check(), revert_check_exports))
-      },
-      report: {
-        usage: "report <run> [--show|--final|--verification-input [--host claude|codex]]",
-        summary: "render report.md and review.json from the run findings",
-        audience: "agent",
-        options: { final: flag, show: flag, "verification-input": flag, host: value },
-        load: () => Promise.resolve().then(() => (init_report(), report_exports))
       },
       render: {
         usage: "render <review.json> [--out <file>]",

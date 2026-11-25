@@ -28,7 +28,7 @@ A PR review gets the most context: the description, linked issues, the PR's revi
 
 | Level | What it does | Routing picks it for | Ask for it yourself when |
 | --- | --- | --- | --- |
-| **Lite** | One pass over the diff, the PR's claims and its signals. No test plan, audit or revert check | Small changes that touch no risk path or shared code | You want a quick look, or a pre-push check |
+| **Lite** | One pass over the diff, the PR's claims and its signals. No test plan, audit or revert check | Small changes within one workspace unit that touch no risk path or shared code | You want a quick look, or a pre-push check |
 | **Standard** | The blind test plan, the audit with the revert check, the claims check, and an explanation aimed at removed behaviour and shared-code impact | Most changes | A Lite report suggests `--standard` |
 | **Deep** | Standard, plus a per-hunk explanation by a stronger model, a search for nearby bugs, running the app for untested high-risk cases, and verification of every unproven claim | Risky changes (risk paths such as auth, migrations and payments) and broad ones | A Standard report suggests `--deep`, or you're unsure about a change routing called ordinary |
 | **Ultra** | Deep with its own budget, an estimate you confirm before it starts, and optional extras such as the diff-scoped mutation check | Never | The change is high-stakes and the cost is worth it |
@@ -46,7 +46,7 @@ QA mode doesn't read the code for problems. It plans test cases, tries the riski
 
 ## Reviewing again
 
-Asking for a review of a PR that already has a finished review covers only the commits since then, and rechecks the earlier review's open findings. Ask for a full review, or pass `--full`, to review the whole PR again. A level flag at a head that was already reviewed also reviews it in full. Commits, ranges and uncommitted work are always reviewed whole.
+Asking for a review of a PR that already has a finished review covers only the commits since then, and rechecks the earlier review's open findings. Ask for a full review, or pass `--full`, to review the whole PR again. In a session, a level flag at a head that was already reviewed also reviews it in full. Headless reviews don't do this. Commits, ranges and uncommitted work are always reviewed whole.
 
 ## Without a session
 

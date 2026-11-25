@@ -79,7 +79,7 @@ export const RUN_COMMANDS: Record<string, Command> = {
       '  --lite | --standard | --deep | --ultra',
       '',
       'Purpose (with none, a code review):',
-      `  ${`--${TESTING_FLAG}`.padEnd(30)}test the change by hand instead of reviewing its code (QA mode)`,
+      `  ${`--${TESTING_FLAG}`.padEnd(30)}test the change (QA mode) instead of reviewing its code`,
       '',
       'Reviewing again (with none, a reviewed PR gets only the commits since its last finished review):',
       '  --full                        review the whole PR again',
@@ -172,7 +172,7 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
   status: withForms({
     status: {
       usage: 'status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]',
-      summary: "your reviews, or one PR's runs; --verbose for usage, --open for an analytics page",
+      summary: "your reviews, or one PR's runs; --verbose for usage, --open for analytics",
       audience: 'user',
     },
     'status --record': {
@@ -183,6 +183,21 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
   }, {
     options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, html: flag, open: flag, out: value, since: value, pr: value, 'all-repos': flag },
     load: async () => ({ main: (await import('./stage')).status }),
+  }),
+  report: withForms({
+    report: {
+      usage: 'report <run> [--final|--verification-input [--host claude|codex]]',
+      summary: 'render report.md and review.json from the run findings',
+      audience: 'agent',
+    },
+    'report --show': {
+      usage: 'report <run> --show',
+      summary: 'print a finished review, even after cleanup',
+      audience: 'user',
+    },
+  }, {
+    options: { final: flag, show: flag, 'verification-input': flag, host: value },
+    load: () => import('./report'),
   }),
   finding: withForms({
     'finding add': { usage: 'finding add <run> --json', summary: 'record a finding', audience: 'agent' },
@@ -207,6 +222,21 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { rates: value, json: flag },
     load: () => import('./compare'),
   },
+  'revert-check': withForms({
+    'revert-check': {
+      usage: 'revert-check <run> [--rerun]',
+      summary: "do the PR's tests fail with its source reverted? Joins the run's running check or reuses its saved result",
+      audience: 'agent',
+    },
+    'revert-check --base': {
+      usage: 'revert-check [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]',
+      summary: 'do the tests fail with the source between two commits reverted?',
+      audience: 'user',
+    },
+  }, {
+    options: { base: value, head: value, mutation: flag, keep: flag, rerun: flag, 'database-url': value },
+    load: () => import('./revert-check'),
+  }),
   export: {
     usage: 'export <run|review.json> --sarif|--github-check|--inline-review [--out <file>] [--publish]',
     summary: 'export SARIF, a neutral check or a pending inline review',
@@ -280,20 +310,6 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     audience: 'agent',
     options: { json: flag, continue: value, finish: flag },
     load: () => import('./budget'),
-  },
-  'revert-check': {
-    usage: 'revert-check <run> [--rerun] | [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]',
-    summary: "do the PR's tests fail with its source reverted? With a run, joins its running check or reuses its saved result",
-    audience: 'agent',
-    options: { base: value, head: value, mutation: flag, keep: flag, rerun: flag, 'database-url': value },
-    load: () => import('./revert-check'),
-  },
-  report: {
-    usage: 'report <run> [--show|--final|--verification-input [--host claude|codex]]',
-    summary: 'render report.md and review.json from the run findings',
-    audience: 'agent',
-    options: { final: flag, show: flag, 'verification-input': flag, host: value },
-    load: () => import('./report'),
   },
   render: {
     usage: 'render <review.json> [--out <file>]',
@@ -440,6 +456,8 @@ async function run(argv: string[]): Promise<void> {
       console.log(helpText({ audience: 'agent', all }))
       return
     }
+    // `help agent <command>` is `help <command>`.
+    if (topic === 'agent') return run(['help', ...rest.slice(rest.indexOf('agent') + 1)])
     const group = topic !== undefined && Object.hasOwn(COMMANDS, topic) ? COMMANDS[topic] : undefined
     const forms = group && 'forms' in group ? group.forms : undefined
     const about = sub === undefined ? group
