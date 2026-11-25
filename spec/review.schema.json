@@ -1196,6 +1196,10 @@
         "removed": {
           "type": "boolean"
         },
+        "removedLines": {
+          "type": "integer",
+          "minimum": 1
+        },
         "risk": {
           "type": "boolean"
         },

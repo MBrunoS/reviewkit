@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_CONFIG } from '../../../scripts/review/config'
-import { readingFiles, buildReadingGuide, mentionsPath, guideConcerns, guideMarkdown, guideProblems, orderExplanation, type ReadingFile } from '../../../scripts/review/reading-guide'
+import { readingFiles, buildReadingGuide, removesLines, mentionsPath, guideConcerns, guideMarkdown, guideProblems, orderExplanation, type ReadingFile } from '../../../scripts/review/reading-guide'
 import type { MechanicalSummary } from '../../../scripts/review/mechanical'
 
 const file = (path: string, extra: Partial<ReadingFile> = {}): ReadingFile => ({ path, kind: 'source', line: 4, at: 'head', changed: 10, removed: false, risk: false, excluded: false, ...extra })
@@ -138,4 +138,82 @@ it('captures removals in replacement diffs before classifying documentation', ()
     expect(added[0].removed).toBe(false)
     expect(buildReadingGuide(added, {})[0].group).toBe('Safe to skip')
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+describe('removals (#121)', () => {
+  const hunk = (removed: string[], added: string[]) => ({ removed, added })
+
+  it('counts only hunks that take lines away, not edits in place', () => {
+    expect(removesLines(hunk(['a'], ['b']))).toBe(false)
+    expect(removesLines(hunk(['a', 'b', 'c', 'd'], ['w', 'x', 'y']))).toBe(false)
+    expect(removesLines(hunk(['a', 'b'], ['c']))).toBe(false)
+    expect(removesLines(hunk(['', '  '], []))).toBe(false)
+    expect(removesLines(hunk(['if (!user) return'], []))).toBe(true)
+    expect(removesLines(hunk(['a', 'b', 'c'], ['d']))).toBe(true)
+    expect(removesLines(hunk(['a', 'b', 'c', 'd'], ['e', 'f']))).toBe(true)
+  })
+
+  it('reads in-place edits and renames as no removal, and points a removal at its hunk', () => {
+    const root = mkdtempSync(join(tmpdir(), 'reviewkit-reading-'))
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+    const commit = () => {
+      git('add', '-A')
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Change')
+      return git('rev-parse', 'HEAD')
+    }
+    const lines = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i + 1)).join('\n') + '\n'
+    try {
+      git('init', '--quiet')
+      writeFileSync(join(root, 'edits.ts'), lines(40, (i) => `const v${i} = ${i}`))
+      writeFileSync(join(root, 'rename.ts'), 'const oldName = 1\nexport const y = oldName + 1\n')
+      writeFileSync(join(root, 'guard.ts'), lines(20, (i) => `step(${i})`))
+      const base = commit()
+      writeFileSync(join(root, 'edits.ts'), lines(40, (i) => i % 4 === 0 ? `const v${i} = ${i * 10}` : `const v${i} = ${i}`))
+      writeFileSync(join(root, 'rename.ts'), 'const newName = 1\nexport const y = newName + 1\n')
+      writeFileSync(join(root, 'guard.ts'), lines(20, (i) => i === 3 ? 'step(3, true)' : `step(${i})`).split('\n').filter((_, i) => i < 11 || i > 14).join('\n'))
+      const files = Object.fromEntries(readingFiles(root, base, commit(), DEFAULT_CONFIG, '').map((f) => [f.path, f]))
+      expect(files['edits.ts']).toMatchObject({ removed: false, changed: 20 })
+      expect(files['edits.ts'].removedLines).toBeUndefined()
+      expect(files['rename.ts']).toMatchObject({ removed: false })
+      expect(files['guard.ts']).toMatchObject({ removed: true, removedLines: 4, line: 11 })
+      const guide = Object.fromEntries(buildReadingGuide(Object.values(files), {}).map((f) => [f.path, f]))
+      expect(guide['edits.ts'].group).toBe('Skim')
+      expect(guide['guard.ts']).toMatchObject({ group: 'Read closely', evidence: ['Removes 4 lines with no like-for-like replacement: check the old behaviour and its replacement'] })
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
+
+  it('reaches Safe to skip for an exact rename once its in-place edits are not removals', () => {
+    expect(buildReadingGuide([file('src/name.ts', { removed: false })], { mechanical: rename })[0].group).toBe('Safe to skip')
+  })
+
+  describe("explain's Removed behaviour rows", () => {
+    const linked = (path: string) => `[${path}:4](https://github.com/acme/app/blob/${'a'.repeat(40)}/${path.split('/').map(encodeURIComponent).join('/')}#L4)`
+    const row = (where: string, verdict: string, known = true) => ({ text: `| Saved the draft at ${where} | ${where} | Yes | ${verdict}: x |`, verdict, known })
+    const removing = file('src/save.ts', { removed: true, removedLines: 6 })
+
+    it('drops a removal every naming row settles to Skim, citing the rows', () => {
+      for (const where of [linked('src/save.ts'), '`src/save.ts:4`']) {
+        const [entry] = buildReadingGuide([removing], { removedBehaviour: [row('`src/other.ts:1`', 'Fewer situations'), row(where, 'Replaced'), row(where, 'Mechanical')] })
+        expect(entry).toMatchObject({ group: 'Skim', evidence: ["Removed lines accounted for in explain's Removed behaviour (row 2: Replaced, row 3: Mechanical)"] })
+      }
+      expect(buildReadingGuide([removing], { removedBehaviour: [row(linked('src/save.ts'), 'Dropped on purpose')] })[0].group).toBe('Skim')
+      expect(buildReadingGuide([file('src/my file.ts', { removed: true })], { removedBehaviour: [row(linked('src/my file.ts'), 'Replaced')] })[0].group).toBe('Skim')
+    })
+
+    it('keeps Read closely for a gap, an unknown verdict, or a removal no row names', () => {
+      const group = (rows: ReturnType<typeof row>[]) => buildReadingGuide([removing], { removedBehaviour: rows })[0]
+      expect(group([row(linked('src/save.ts'), 'Replaced'), row(linked('src/save.ts'), 'Fewer situations')])).toMatchObject({
+        group: 'Read closely', evidence: ['Removed behaviour not fully replaced (explain row 2: Fewer situations)'],
+      })
+      expect(group([row(linked('src/save.ts'), 'Verify X', false)]).evidence).toEqual(['Removed behaviour not fully replaced (explain row 1: unknown verdict)'])
+      expect(group([row(linked('lib/src/save.ts'), 'Replaced')]).group).toBe('Read closely')
+      expect(group([]).evidence[0]).toMatch(/^Removes 6 lines/)
+    })
+
+    it('never demotes a file with another reason to read it', () => {
+      const rows = [row(linked('src/save.ts'), 'Replaced')]
+      expect(buildReadingGuide([removing], { removedBehaviour: rows, findings: [{ path: 'src/save.ts', category: 'Should fix' }] })[0].evidence).toEqual(['Should fix finding'])
+      expect(buildReadingGuide([{ ...removing, risk: true }], { removedBehaviour: rows })[0].group).toBe('Read closely')
+    })
+  })
 })

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { chooseDepth, riskPatterns } from './depth'
 import { type ReviewConfig } from './config'
 import { classifyPath, type PathKind } from './paths'
-import { filesOf } from './lite-misses'
+import { filesOf, type Hunk } from './lite-misses'
 import type { MechanicalSummary } from './mechanical'
 
 export const READING_GROUPS = ['Read closely', 'Skim', 'Safe to skip'] as const
@@ -13,7 +13,10 @@ export interface ReadingFile {
   line: number
   at: 'head' | 'base'
   changed: number
+  /** The file is deleted, or a hunk takes lines away (`removesLines`). An in-place edit is not a removal. */
   removed: boolean
+  /** Net non-blank lines the removing hunks take away. Absent for a deleted file and for runs before #121. */
+  removedLines?: number
   risk: boolean
   excluded: boolean
   opaque?: boolean
@@ -35,6 +38,19 @@ export function guideLocation(subject: { origin?: string; repository: string; ba
   }
 }
 
+const substantive = (lines: string[]) => lines.filter((line) => line.trim()).length
+
+/**
+ * Whether a `--unified=0` hunk takes lines away rather than editing them in place (#121):
+ * it deletes non-blank lines and adds none, or replaces them with clearly fewer (at most
+ * half, and at least two fewer). A one-for-one edit, a rename or a reformat is not a removal.
+ */
+export function removesLines(hunk: Pick<Hunk, 'removed' | 'added'>): boolean {
+  const removed = substantive(hunk.removed)
+  const added = substantive(hunk.added)
+  return removed > 0 && (added === 0 || (removed >= 2 * added && removed - added >= 2))
+}
+
 /** Capture at run start, before config or the working checkout can change. */
 export function readingFiles(root: string, base: string, head: string, config: ReviewConfig, notes: string, excluded: string[] = []): ReadingFile[] {
   const git = (args: string[]) => execFileSync('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--no-renames', ...args, base, head], {
@@ -45,10 +61,14 @@ export function readingFiles(root: string, base: string, head: string, config: R
     const [, added, removed, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(stat)!
     const change = changes.find((f) => (f.to ?? f.from) === path)
     const at = change?.to === null ? 'base' : 'head'
+    const deleted = at === 'base'
+    const removals = deleted ? [] : (change?.hunks ?? []).filter(removesLines)
+    const first = deleted ? change?.hunks[0] : removals[0] ?? change?.hunks[0]
     return {
       path, kind: classifyPath(path, config), changed: (Number(added) || 0) + (Number(removed) || 0),
-      line: Math.max(1, change?.hunks[0]?.[at === 'base' ? 'oldStart' : 'newStart'] ?? 1), at,
-      removed: at === 'base' || Number(removed) > 0,
+      line: Math.max(1, first?.[deleted ? 'oldStart' : 'newStart'] ?? 1), at,
+      removed: deleted || removals.length > 0,
+      ...(removals.length ? { removedLines: removals.reduce((n, h) => n + substantive(h.removed) - substantive(h.added), 0) } : {}),
       opaque: added === '-' || removed === '-' || (Number(added) === 0 && Number(removed) === 0),
       risk: chooseDepth(0, [path], riskPatterns(notes)).risk, excluded: excluded.includes(path),
     }
@@ -63,21 +83,54 @@ export function mentionsPath(text: string, path: string): boolean {
   return new RegExp(`(?<![\\w./-])${escaped}(?![\\w/-]|\\.\\w)`).test(text)
 }
 
+/** One data row of explain.md's "Removed behaviour" table (check-report's `removedBehaviourVerdicts`). */
+export interface RemovedBehaviourRow { text: string; verdict: string; known: boolean }
+
+/** Verdicts that account for a removal: the effect is still there, had none, or was meant to go. */
+const SETTLED_VERDICTS = ['Replaced', 'Mechanical', 'Dropped on purpose']
+
+/** A row's text with the paths of its linked locations (`…/blob/<rev>/<path>#L4`) spelled out, so `mentionsPath` finds them. */
+function rowPaths(text: string): string {
+  const linked = Array.from(text.matchAll(/\/blob\/[^/\s)]+\/([^\s)#?]+)/g), ([, path]) => {
+    try { return decodeURIComponent(path) } catch { return path }
+  })
+  return [text, ...linked].join(' ')
+}
+
+/**
+ * Why a file that removes lines needs reading, or how explain accounted for them (#121).
+ * Every row of explain's table that names the file must settle it; a gap or an unknown
+ * verdict keeps it in Read closely, and so does a removal no row names.
+ */
+function removalEvidence(file: ReadingFile, rows: RemovedBehaviourRow[]): { reason?: string; accounted?: string } {
+  if (!file.removed) return {}
+  const named = rows.map((row, i) => ({ ...row, n: i + 1 })).filter((row) => mentionsPath(rowPaths(row.text), file.path))
+  const open = named.filter((row) => !row.known || !SETTLED_VERDICTS.includes(row.verdict))
+  const cite = (list: typeof named) => list.map((row) => `row ${row.n}: ${row.known ? row.verdict : 'unknown verdict'}`).join(', ')
+  if (open.length) return { reason: `Removed behaviour not fully replaced (explain ${cite(open)})` }
+  if (named.length) return { accounted: `Removed lines accounted for in explain's Removed behaviour (${cite(named)})` }
+  const what = file.at === 'base' ? 'Deleted file'
+    : file.removedLines ? `Removes ${file.removedLines} line${file.removedLines === 1 ? '' : 's'} with no like-for-like replacement` : 'Removed lines'
+  return { reason: `${what}: check the old behaviour and its replacement` }
+}
+
 /**
  * `concerns` are stage observations: one naming no changed file applies to every source file.
  * `unchecked` are ledger items for work nobody did; they promote only the files they name, because
  * most record context or budget limits that say nothing about any one file.
+ * `removedBehaviour` are explain's Removed behaviour rows: a removal they settle drops to Skim.
  */
 export function buildReadingGuide(files: ReadingFile[], input: {
-  findings?: GuideFinding[]; mechanical?: MechanicalSummary; concerns?: string[]; unchecked?: string[]
+  findings?: GuideFinding[]; mechanical?: MechanicalSummary; concerns?: string[]; unchecked?: string[]; removedBehaviour?: RemovedBehaviourRow[]
 }): ReadingEntry[] {
-  const { mechanical, findings = [], concerns = [], unchecked = [] } = input
+  const { mechanical, findings = [], concerns = [], unchecked = [], removedBehaviour = [] } = input
   return files.map((file): ReadingEntry => {
     const found = findings.filter((f) => f.path === file.path)
+    const removal = removalEvidence(file, removedBehaviour)
     const reasons = [
       ...new Set(found.map((f) => `${f.category} finding`)),
       ...(file.risk ? ['Risk path'] : []),
-      ...(file.removed ? ['Removed lines: check the old behaviour and its replacement'] : []),
+      ...(removal.reason ? [removal.reason] : []),
       ...(file.excluded ? ['Excluded from the review diffs; coverage is unknown'] : []),
       ...(file.opaque ? ['No text change to inspect: check binary content or file metadata'] : []),
       ...concerns.filter((concern) => mentionsPath(concern, file.path) ||
@@ -86,6 +139,7 @@ export function buildReadingGuide(files: ReadingFile[], input: {
       ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => 'Not checked in this review'),
     ]
     if (reasons.length) return { ...file, line: found[0]?.startLine ?? file.line, group: 'Read closely', evidence: [...new Set(reasons)] }
+    if (removal.accounted) return { ...file, group: 'Skim', evidence: [removal.accounted] }
     const groups = mechanical?.groups.filter((g) => g.files.includes(file.path)) ?? []
     const exactRename = groups.length > 0 && groups.every((g) => !g.boundary && g.substitutions.every(({ from }) =>
       mechanical?.leftovers.some((left) => left.name === from && !left.failed && left.total === 0))) &&

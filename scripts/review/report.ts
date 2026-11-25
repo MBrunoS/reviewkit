@@ -686,6 +686,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
           ...guideConcerns(readIfThere(join(ws, 'audit.md')) ?? '', ['Untested high-risk cases', 'Needs Deep']),
         ],
         unchecked: unchecked.map((item) => item.what),
+        removedBehaviour: removals,
       })
     if (prose.focusReasons !== undefined && (!prose.focusReasons || typeof prose.focusReasons !== 'object' || Array.isArray(prose.focusReasons) ||
       Object.entries(prose.focusReasons).some(([path, reason]) => !readingGuide?.some((f) => f.path === path && f.group === 'Read closely') ||

@@ -137,7 +137,7 @@ export const REMOVED_VERDICTS = ['Replaced', 'Fewer situations', 'Dropped on pur
  * verdicts are returned as such, so a free-text verdict ("verify X") can't
  * slip a gap past the report.
  */
-export function removedBehaviourVerdicts(explain: string): { verdict: string; known: boolean }[] {
+export function removedBehaviourVerdicts(explain: string): { verdict: string; known: boolean; text: string }[] {
   const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain)
   if (!m) return []
   return m[1]
@@ -149,7 +149,7 @@ export function removedBehaviourVerdicts(explain: string): { verdict: string; kn
       // A verdict in bold or italics (`**Dropped on purpose**: …`) is still that verdict.
       const cell = (cells[cells.length - 1] ?? '').replace(/\*+/g, '').replace(/^_+/, '')
       const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()))
-      return { verdict: verdict ?? cell, known: Boolean(verdict) }
+      return { verdict: verdict ?? cell, known: Boolean(verdict), text: row }
     })
 }
 

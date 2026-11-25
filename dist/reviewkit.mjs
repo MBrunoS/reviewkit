@@ -9263,6 +9263,10 @@ var init_review_schema = __esm({
             removed: {
               type: "boolean"
             },
+            removedLines: {
+              type: "integer",
+              minimum: 1
+            },
             risk: {
               type: "boolean"
             },
@@ -11255,6 +11259,11 @@ function guideLocation(subject, local) {
     return `[${clean(label)}](${subject.origin ?? "https://github.com"}/${subject.repository}/blob/${subject[file.at]}/${path}#L${file.line})`;
   };
 }
+function removesLines(hunk) {
+  const removed = substantive(hunk.removed);
+  const added = substantive(hunk.added);
+  return removed > 0 && (added === 0 || removed >= 2 * added && removed - added >= 2);
+}
 function readingFiles(root, base, head, config, notes, excluded = []) {
   const git2 = (args) => execFileSync6("git", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--no-renames", ...args, base, head], {
     cwd: root,
@@ -11267,13 +11276,17 @@ function readingFiles(root, base, head, config, notes, excluded = []) {
     const [, added, removed, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(stat);
     const change = changes.find((f) => (f.to ?? f.from) === path);
     const at2 = change?.to === null ? "base" : "head";
+    const deleted = at2 === "base";
+    const removals = deleted ? [] : (change?.hunks ?? []).filter(removesLines);
+    const first = deleted ? change?.hunks[0] : removals[0] ?? change?.hunks[0];
     return {
       path,
       kind: classifyPath(path, config),
       changed: (Number(added) || 0) + (Number(removed) || 0),
-      line: Math.max(1, change?.hunks[0]?.[at2 === "base" ? "oldStart" : "newStart"] ?? 1),
+      line: Math.max(1, first?.[deleted ? "oldStart" : "newStart"] ?? 1),
       at: at2,
-      removed: at2 === "base" || Number(removed) > 0,
+      removed: deleted || removals.length > 0,
+      ...removals.length ? { removedLines: removals.reduce((n, h) => n + substantive(h.removed) - substantive(h.added), 0) } : {},
       opaque: added === "-" || removed === "-" || Number(added) === 0 && Number(removed) === 0,
       risk: chooseDepth(0, [path], riskPatterns(notes)).risk,
       excluded: excluded.includes(path)
@@ -11284,20 +11297,42 @@ function mentionsPath(text3, path) {
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?<![\\w./-])${escaped}(?![\\w/-]|\\.\\w)`).test(text3);
 }
+function rowPaths(text3) {
+  const linked = Array.from(text3.matchAll(/\/blob\/[^/\s)]+\/([^\s)#?]+)/g), ([, path]) => {
+    try {
+      return decodeURIComponent(path);
+    } catch {
+      return path;
+    }
+  });
+  return [text3, ...linked].join(" ");
+}
+function removalEvidence(file, rows) {
+  if (!file.removed) return {};
+  const named = rows.map((row, i) => ({ ...row, n: i + 1 })).filter((row) => mentionsPath(rowPaths(row.text), file.path));
+  const open = named.filter((row) => !row.known || !SETTLED_VERDICTS.includes(row.verdict));
+  const cite = (list) => list.map((row) => `row ${row.n}: ${row.known ? row.verdict : "unknown verdict"}`).join(", ");
+  if (open.length) return { reason: `Removed behaviour not fully replaced (explain ${cite(open)})` };
+  if (named.length) return { accounted: `Removed lines accounted for in explain's Removed behaviour (${cite(named)})` };
+  const what = file.at === "base" ? "Deleted file" : file.removedLines ? `Removes ${file.removedLines} line${file.removedLines === 1 ? "" : "s"} with no like-for-like replacement` : "Removed lines";
+  return { reason: `${what}: check the old behaviour and its replacement` };
+}
 function buildReadingGuide(files, input) {
-  const { mechanical, findings = [], concerns = [], unchecked = [] } = input;
+  const { mechanical, findings = [], concerns = [], unchecked = [], removedBehaviour = [] } = input;
   return files.map((file) => {
     const found = findings.filter((f) => f.path === file.path);
+    const removal = removalEvidence(file, removedBehaviour);
     const reasons = [
       ...new Set(found.map((f) => `${f.category} finding`)),
       ...file.risk ? ["Risk path"] : [],
-      ...file.removed ? ["Removed lines: check the old behaviour and its replacement"] : [],
+      ...removal.reason ? [removal.reason] : [],
       ...file.excluded ? ["Excluded from the review diffs; coverage is unknown"] : [],
       ...file.opaque ? ["No text change to inspect: check binary content or file metadata"] : [],
       ...concerns.filter((concern) => mentionsPath(concern, file.path) || !files.some((other) => mentionsPath(concern, other.path)) && file.kind !== "generated" && file.kind !== "docs").map(() => "Unresolved high-risk case or unexplained change"),
       ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => "Not checked in this review")
     ];
     if (reasons.length) return { ...file, line: found[0]?.startLine ?? file.line, group: "Read closely", evidence: [...new Set(reasons)] };
+    if (removal.accounted) return { ...file, group: "Skim", evidence: [removal.accounted] };
     const groups = mechanical?.groups.filter((g) => g.files.includes(file.path)) ?? [];
     const exactRename = groups.length > 0 && groups.every((g) => !g.boundary && g.substitutions.every(({ from }) => mechanical?.leftovers.some((left) => left.name === from && !left.failed && left.total === 0))) && !mechanical?.residual.some((r) => r.path === file.path);
     const evidence = file.kind === "docs" || file.kind === "generated" ? [`Classified as ${file.kind} by the run's path rules`] : exactRename ? groups.map((g) => `Exact mechanical rename ${g.substitutions.map((s) => `${s.from} \u2192 ${s.to}`).join(", ")} across ${g.files.length} files; no residual hunks, boundary or old-name matches`) : [];
@@ -11342,7 +11377,7 @@ function orderExplanation(summary, guide) {
     return heading + lines.map((line) => /^\|/.test(line) && index++ >= 2 ? ordered.shift() : line).join("\n");
   });
 }
-var READING_GROUPS, clean;
+var READING_GROUPS, substantive, SETTLED_VERDICTS, clean;
 var init_reading_guide = __esm({
   "scripts/review/reading-guide.ts"() {
     "use strict";
@@ -11350,6 +11385,8 @@ var init_reading_guide = __esm({
     init_paths();
     init_lite_misses();
     READING_GROUPS = ["Read closely", "Skim", "Safe to skip"];
+    substantive = (lines) => lines.filter((line) => line.trim()).length;
+    SETTLED_VERDICTS = ["Replaced", "Mechanical", "Dropped on purpose"];
     clean = (value2) => value2.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
   }
 });
@@ -13186,7 +13223,8 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
         ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
         ...guideConcerns(readIfThere(join8(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
       ],
-      unchecked: unchecked.map((item) => item.what)
+      unchecked: unchecked.map((item) => item.what),
+      removedBehaviour: removals
     });
     if (prose.focusReasons !== void 0 && (!prose.focusReasons || typeof prose.focusReasons !== "object" || Array.isArray(prose.focusReasons) || Object.entries(prose.focusReasons).some(([path, reason]) => !readingGuide?.some((f) => f.path === path && f.group === "Read closely") || typeof reason !== "string" || !reason.trim() || reason.length > 500 || /[\r\n]/.test(reason) || copiedTextProblem(reason)))) {
       throw new Error("focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)");
@@ -13447,7 +13485,7 @@ function removedBehaviourVerdicts(explain) {
     const cells2 = row.split("|").slice(1, -1).map((c) => c.trim());
     const cell = (cells2[cells2.length - 1] ?? "").replace(/\*+/g, "").replace(/^_+/, "");
     const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()));
-    return { verdict: verdict ?? cell, known: Boolean(verdict) };
+    return { verdict: verdict ?? cell, known: Boolean(verdict), text: row };
   });
 }
 function fastApprovalMarkdownProblems(report, expected) {
