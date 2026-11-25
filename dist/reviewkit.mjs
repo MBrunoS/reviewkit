@@ -14387,6 +14387,10 @@ function reviewOfRun(db, run2, { withReport = true, needs = "delivery" } = {}) {
   if (!completeSpec(review.specVersion)) throw new Error(`${needs} needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run2.id} --show)`);
   return review;
 }
+function countLine(counts) {
+  const n = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  return `${n(counts.Blocker, "blocker")} \xB7 ${counts["Should fix"]} should fix \xB7 ${n(counts["Test improvement"], "test improvement")} \xB7 ${n(counts["Follow-up"], "follow-up")}`;
+}
 function verdictLine(review) {
   const counts = review.verdict.counts;
   return `${countLine(counts)}: ${review.verdict.blocking ? "recommend requesting changes" : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
@@ -14929,7 +14933,6 @@ __export(report_exports, {
   PROSE_FIELDS: () => PROSE_FIELDS,
   STANDARD_NOTE: () => STANDARD_NOTE,
   checkCitations: () => checkCitations,
-  countLine: () => countLine,
   deepReasons: () => deepReasons,
   deepSuggestion: () => deepSuggestion,
   exclusionNote: () => exclusionNote,
@@ -15097,10 +15100,6 @@ function exclusionNote(exclude) {
   const count = exclude.files.length;
   return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain4(exclude.patterns.join(", "))}).`;
 }
-function countLine(counts) {
-  const n = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-  return `${n(counts.Blocker, "blocker")} \xB7 ${counts["Should fix"]} should fix \xB7 ${n(counts["Test improvement"], "test improvement")} \xB7 ${n(counts["Follow-up"], "follow-up")}`;
-}
 function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }) {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
@@ -15109,8 +15108,9 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const { counts, blocking } = review.verdict;
   const asks = counts["Should fix"];
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
+  const countLine2 = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain4(title)}
-**${countLine(counts)}**: ${verdict}`;
+**${countLine2}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
   const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
   const coverage = [];

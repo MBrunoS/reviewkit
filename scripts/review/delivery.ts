@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
 import { checkRunReview, completeSpec, reviewProblems, subjectLabel, type Review } from './check-review'
 import { isTestingReview, testingCloseout } from './testing-report'
-import { countLine, renderReview } from './report'
+import { renderReview } from './report'
 import { openRun } from './run-context'
 import { parseRunId } from './runs'
 import { reviewRecordOf, type Db, type Run } from './state'
@@ -43,6 +43,15 @@ export function reviewOfRun(db: Db, run: Run, { withReport = true, needs = 'deli
 }
 
 const singleLine = (text: string) => text.replace(/[\r\n\t]+/g, ' ').trim()
+/**
+ * The verdict's counts in the singular where it's one ("1 blocker"). Only for
+ * output that is never compared with a re-render (closeout, adapters, the web
+ * page): report.md's heading keeps the v0.7 wording.
+ */
+function countLine(counts: Review['verdict']['counts']): string {
+  const n = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+  return `${n(counts.Blocker, 'blocker')} · ${counts['Should fix']} should fix · ${n(counts['Test improvement'], 'test improvement')} · ${n(counts['Follow-up'], 'follow-up')}`
+}
 export function verdictLine(review: Review): string {
   const counts = review.verdict.counts
   return `${countLine(counts)}: ${review.verdict.blocking ? 'recommend requesting changes' : counts['Should fix'] ? 'asks before approving' : 'nothing blocks; no asks'}`

@@ -303,12 +303,6 @@ export function exclusionNote(exclude: RunExclusions | undefined): string | unde
   return `${count} ${count === 1 ? 'file' : 'files'} excluded from the diffs (${plain(exclude.patterns.join(', '))}).`
 }
 
-/** The verdict's counts, as report.md and the closeout print them: "1 blocker · 0 should fix · 2 test improvements · 0 follow-ups". */
-export function countLine(counts: Review['verdict']['counts']): string {
-  const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
-  return `${n(counts.Blocker, 'blocker')} · ${counts['Should fix']} should fix · ${n(counts['Test improvement'], 'test improvement')} · ${n(counts['Follow-up'], 'follow-up')}`
-}
-
 function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }: RenderableReview): string {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
@@ -319,7 +313,9 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const { counts, blocking } = review.verdict
   const asks = counts['Should fix']
   const verdict = blocking ? 'recommend requesting changes' : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
-  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine(counts)}**: ${verdict}`
+  // Part of the v0.7/v0.8 render contract: saved report.md files are compared to this text, so its plurals stay as they are.
+  const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
+  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
   const verdictNotes = review.mode === 'headless' ? [HEADLESS_NOTE] : []
   const coverage: string[] = []

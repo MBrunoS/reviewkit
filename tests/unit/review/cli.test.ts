@@ -3215,6 +3215,28 @@ esac`)
     step('check', 'report', id, '--final')
   })
 
+  it("keeps report.md's v0.7 counts wording, so a saved \"1 blockers\" report still checks and delivers", () => {
+    const head = taskCommit(12)
+    const { id } = seed({ base: head, head, level: 'deep' })
+    intent(id)
+    const blocker = JSON.parse(addFinding(id, { ...finding, category: 'Blocker', rule: 'Duplicate save' }).stdout)
+    const followUp = JSON.parse(addFinding(id, { ...finding, category: 'Follow-up', rule: 'Retry naming' }).stdout)
+    write(id, 'report-prose.json', JSON.stringify({
+      summary: summary(sourceLink(head, 12), 12),
+      details: { [blocker.findingId]: { ...details, evidenceKind: 'proof' }, [followUp.findingId]: details },
+    }))
+    step('report', id)
+    step('report', id, '--final')
+    expect(artifact(id, 'report.md')).toContain('**1 blockers · 0 should fix · 0 test improvements · 1 follow-ups**')
+    step('check', 'report', id, '--final')
+    step('check', 'review', id)
+    const closeout = run('closeout', id)
+    expect(closeout.status, closeout.stderr).toBe(0)
+    // The closeout is never compared with a re-render, so it counts in the singular.
+    expect(closeout.stdout).toContain('1 blocker · 0 should fix · 0 test improvements · 1 follow-up: recommend requesting changes')
+    step('export', id, '--sarif')
+  })
+
   it('rejects removed-behaviour links that name no gap row', () => {
     const head = taskCommit(12)
     const { id } = seed({ base: head, head })

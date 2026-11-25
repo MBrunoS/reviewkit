@@ -51,12 +51,13 @@ it('prints fixed closeout lines, every ask once, and a command for the full repo
   expect(text).toContain('reviewkit report 7-1 --show')
 })
 
-it('counts one of each category in the singular, in the closeout and the report heading', () => {
+it('counts one of each category in the singular in the closeout, and keeps report.md\'s v0.7 wording', () => {
   const input = review()
   input.verdict = { ...input.verdict, blocking: true, counts: { Blocker: 1, 'Should fix': 1, 'Test improvement': 1, 'Follow-up': 1 } }
   const line = '1 blocker · 1 should fix · 1 test improvement · 1 follow-up'
   expect(closeoutLines(input)).toContain(`${line}: recommend requesting changes`)
-  expect(renderReview(input)).toContain(`**${line}**: recommend requesting changes`)
+  // report.md is compared with a re-render of saved reviews, so its wording changes only with the spec version.
+  expect(renderReview(input)).toContain('**1 blockers · 1 should fix · 1 test improvements · 1 follow-ups**: recommend requesting changes')
   input.verdict.counts = { Blocker: 2, 'Should fix': 0, 'Test improvement': 2, 'Follow-up': 0 }
   expect(closeoutLines(input)).toContain('2 blockers · 0 should fix · 2 test improvements · 0 follow-ups')
 })
