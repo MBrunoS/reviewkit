@@ -176,8 +176,8 @@ describe('reportProblems: hand-off', () => {
     expect(reportProblems(good, () => true, { final: true })).toEqual([])
   })
 
-  it('never lets the report point at the checklist', () => {
-    expect(reportProblems(good + '\nSee checklist.md\n').join()).toContain('checklist.md')
+  it('lets the report link the checklist, which survives trim', () => {
+    expect(reportProblems(good + '\n[Manual testing checklist](checklist.md)\n')).toEqual([])
   })
 })
 

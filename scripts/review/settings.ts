@@ -425,7 +425,7 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
     dataLens: settings.stages.dataLens ? { run: true } : { run: false, reason: off },
     migrationsLens: settings.stages.migrationsLens ? { run: true } : { run: false, reason: off },
     execute: appOnly(settings.stages.execute),
-    handoff: appOnly(settings.stages.handoff),
+    handoff: settings.stages.handoff ? { run: true } : { run: false, reason: off },
   }
 }
 

@@ -1,6 +1,6 @@
 # ReviewKit
 
-AI-assisted PR review for Claude Code and Codex, for **JavaScript and TypeScript repositories**. Run `/review <N>` in a repository, and an agent:
+ReviewKit supports three parts of a reviewer’s work: **where to focus**, **the review itself**, and **manual testing**. It provides AI-assisted PR review for Claude Code and Codex, for **JavaScript and TypeScript repositories**. Run `/review <N>` in a repository, and an agent:
 
 1. plans the tests the change needs, **without reading the PR's own tests**;
 2. explains every part of the diff against the PR's stated intent, and checks its claims;
@@ -9,10 +9,11 @@ AI-assisted PR review for Claude Code and Codex, for **JavaScript and TypeScript
 5. turns pre-existing bugs it finds nearby into issue drafts;
 6. writes one short report, with every finding ready to paste as a PR comment.
 
-If the project's `.reviewkit/project.md` says how to run its app, two optional stages run the PR head locally, in its own worktree with a throwaway database and no live keys:
+Every regular report starts with a scripted **reading guide**: Read closely, Skim, and Safe to skip, with a location and evidence for each changed file. Findings, risk paths, removed lines and unresolved risks take priority. Unknown coverage means Skim; tests alone never make a whole source file safe to skip.
 
-- **Execute** probes the high-risk cases no test proves, with real API requests, before the report is written.
-- **Hand-off** prepares what only a person can check. It leaves the app running with logins and seeded data, and writes a checklist with deep links, exact steps and expected results, for web, device and staging.
+Whenever a person still needs to check something, the report writes and links a **manual testing checklist** with starting states, exact steps, expected results and a broken-condition check. It works without app notes, including Lite reviews, and survives cleanup at finish.
+
+Optional preparation has three levels: a pinned **worktree** with dependencies and a startup command, **seeded** starting data, or a **running** isolated app. The reviewer chooses the level. Running needs verified isolation and startup instructions; execute probes still require the project's Running the app notes. A hand-off that discovers a working setup offers to save it for future reviews.
 
 See [Running the app](docs/running-the-app.md).
 

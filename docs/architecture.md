@@ -170,7 +170,8 @@ Each run writes to its own folder, `.review/pr-<N>/runs/<seq>/`, in the reviewed
 | `revert-check.md`, `.json` | revert check | audit |
 | `audit.md` | audit | execute, report |
 | `execute.md`, `probes/` | execute | report |
-| `checklist.md` | hand-off | Phase B |
+| `checklist.md` | report renderer; hand-off adds preparation, reviewer adds results | Phase B; retained after trim |
+| `app-preparation.json` | `prepare` | hand-off and cleanup: run-owned pinned worktree, installation outcome, startup command and limitations |
 | `app.pids` | execute, hand-off | cleanup: the local app's processes, stopped by the trim (`running-the-app.md`) |
 | `report-prose.json` | coordinator | the report renderer |
 | `report.md` | report renderer | you and the next incremental run |

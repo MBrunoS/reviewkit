@@ -36,7 +36,7 @@ A Blocker needs **proof**: a concrete failing scenario tied to `path:line`, a re
 
 ## "Check manually" is not a category
 
-"Check manually" and "On device" in the report hold only what **a person has to observe**: how a screen looks or behaves, a flow on a device, something only staging can show. They are not a place to park a gap.
+Manual checks (`manualChecks`, rendered under "Check manually" with their checklist, kind web, device or staging) hold only what **a person has to observe**: how a screen looks or behaves, a flow on a device, something only staging can show. They are not a place to park a gap.
 
 When reading the code, a test result or a probe already shows that something isn't handled in some situation, that's a finding (Should fix at least), even if a person could also confirm it by hand. "No test covers this H case" is a Should fix. "The replacement doesn't run while the socket is down" is a Should fix or a Blocker. Add the manual step to the finding's Fix if it helps; don't move the finding into "Check manually".
 

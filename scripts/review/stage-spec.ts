@@ -33,7 +33,7 @@ const INPUTS: Record<Stage, string[]> = {
   nearby: ['meta.json', 'plan.md', 'explain.md', 'execute.md'],
   lenses: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', MECHANICAL_FILE, 'callers.md', 'project.md'],
   report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md', MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
-  handoff: ['meta.json', 'intent.md', 'report.md', 'audit.md', 'execute.md', 'project.md'],
+  handoff: ['meta.json', 'intent.md', 'report.md', 'report-prose.json', 'checklist.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'project.md', 'app-preparation.json', 'preparation-choice.json'],
   finish: ['meta.json', 'report.md', 'review.json', 'report-prose.json', 'checklist.md'],
 }
 
@@ -244,7 +244,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     ...(findingsKnown ? { baselineFindings: earlierFindings } : {}),
     output: {
       rules: readFileSync(join(root, 'skills', 'review-pr', 'output-rules.md'), 'utf8').trim(),
-      files: [...(OUTPUT[stage] ? [OUTPUT[stage]!] : []), ...(stage === 'report' ? ['review.json', 'report-prose.json'] : []), ...(stage === 'nearby' ? ['issues/*.md (only proven leads)'] : []), ...(stage === 'handoff' ? ['checklist.md (only when accepted)'] : [])],
+      files: [...(OUTPUT[stage] ? [OUTPUT[stage]!] : []), ...(stage === 'report' ? ['review.json', 'report-prose.json', 'checklist.md (when manual checks remain)'] : []), ...(stage === 'nearby' ? ['issues/*.md (only proven leads)'] : []), ...(stage === 'handoff' ? ['checklist.md (with preparation and results fields)'] : [])],
       reply: second ? 'One line: artifact path and the model that did the work. Do not paste the file.'
         : background ? 'One line: artifact path and finding counts. Do not paste the file.' : 'Follow the stage skill, including any reviewer hand-off.',
     },
