@@ -21,6 +21,8 @@ For an interactive draft with no `**Hand-off:** pending` line and no supplied ma
 
 **7.1 Collect the results.** Read the manual checks and results in `review.json` and any newer results in `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
 
+With `purpose: "testing"` in the spec, merge results this way instead of the list below: each pass, fail or skip only sets that check's `result` in `manualChecks`, and a failed check stays a check, never a finding. There are no findings, dismissals or issue drafts. Then continue with `report R --final` and 7.3.
+
 **7.2 Merge the results into the draft.**
 
 - **Pass:** goes under a `## Checked by hand` section in `notes`: "**[H] <the check, in words>:** checked by the reviewer on the local app: <what they saw>". It answers the manual check it came from, so remove that check from `manualChecks`. If it answered a Should fix ("verify X"), drop that finding, or downgrade it to a Test improvement if a test is still worth adding.
@@ -44,7 +46,7 @@ Run `"<cli>" report R --final`, then `"<cli>" check review R` for a structured d
 
 **7.3 Close out.** Do these in order. Anything posted to GitHub is visible to the whole team, so it happens only after the reviewer says yes in this session, having seen exactly what will be sent.
 
-1. **Issue drafts.** If `issues/` has drafts, always offer to file them; no flag is needed. Go one at a time: show the title and first lines, and ask.
+1. **Issue drafts.** A testing run has none: skip this step. If `issues/` has drafts, always offer to file them; no flag is needed. Go one at a time: show the title and first lines, and ask.
    - Check the label first: `gh label list --search found-in-review`. Add `--label found-in-review` only if it exists. If it doesn't, tell the reviewer, and don't create it.
    - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding, and append `Filed: <url>` as the draft's last line. When the draft came from a finding, record it: `"<cli>" finding file R ID --reason <url>`.
    - A declined draft stays next to the report until the PR closes, then goes with it.
@@ -59,7 +61,7 @@ For a requested same-head benchmark, compare the completed findings against the 
 
 Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check review R`.
 
-3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes, for a v0.7 structured draft:
+3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes, for a v0.7 structured draft or a v0.8 testing draft:
 
    ```bash
    "<cli>" render "<ws>/review.json" | grep -v '^Usage: ' | gh pr comment N --body-file -
@@ -71,7 +73,7 @@ Rerun `"<cli>" report R --final` after updating the prose. For a structured draf
    cat "<ws>/report.md" | grep -v '^Usage: ' | gh pr comment N --body-file -
    ```
 
-   Then record the findings the posted report shows as filed: `"<cli>" finding file R ID… --reason "PR comment"`. `"<cli>" finding status R` lists the run's finding IDs.
+   For a testing run (`purpose: "testing"`), stop here: it has no findings to record. Otherwise, record the findings the posted report shows as filed: `"<cli>" finding file R ID… --reason "PR comment"`. `"<cli>" finding status R` lists the run's finding IDs.
 
 4. **Trim the workspace:**
 

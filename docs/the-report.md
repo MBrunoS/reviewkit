@@ -4,6 +4,8 @@
 
 **`report.md`** is the Markdown view of a review. While the review runs, a copy lives in `.review/pr-<N>/runs/<seq>/`. The agent relays the CLI’s fixed closeout as its last message; the full report is one command or click away.
 
+A [QA mode](testing-a-change.md) run writes a QA report instead, with cases and results and no verdict line.
+
 Use `reviewkit status` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
 
 ## The header

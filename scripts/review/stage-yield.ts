@@ -18,9 +18,11 @@
  * Only *measured* runs count: finished runs with a usage record and finding
  * statuses. Tokens come from their usage rows; findings from their `new`
  * findings. A finding without recorded stages counts under `unattributed`,
- * never under a guessed stage, and that row has no tokens.
+ * never under a guessed stage, and that row has no tokens. Testing runs
+ * (testing.ts) look for no findings and are left out.
  */
 import type { StatsRun } from './stats-export'
+import { isTestingRun } from './testing'
 import { STAGES, inputOf } from './usage'
 
 export const UNATTRIBUTED = 'unattributed'
@@ -73,7 +75,8 @@ interface Track { decision: 'filed' | 'dismissed' | null; resolved: boolean }
 /** The final review's findings, then those the reviewer decided on and removed from it, which the lifecycle still counts as raised. */
 const raisedBy = (run: StatsRun) => [...run.findings?.items ?? [], ...run.withdrawnFindings ?? []]
 
-export function stageYield(runs: StatsRun[]): StageYield {
+export function stageYield(all: StatsRun[]): StageYield {
+  const runs = all.filter((run) => !isTestingRun({ config: run.settings }))
   // Each track's latest decision and resolution, over every run in view, oldest first.
   const tracks = new Map<string, Track>()
   const key = (run: StatsRun, track: string) => JSON.stringify([run.repository, run.target ?? run.pr, track])

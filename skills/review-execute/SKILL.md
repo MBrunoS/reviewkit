@@ -10,11 +10,15 @@ argument-hint: <run-id | pr-number>
 
 Use the stage spec's quoted cli as <cli>, toolRoot as <root>, run id R, workspace <ws> and pinned head/base. The coordinator owns lifecycle commands. Without a spec, read `<root>/skills/review-plan/references/direct.md`. Follow output.rules. Direct calls read `<root>/skills/review-pr/output-rules.md`.
 
-Require plan.md, audit.md and the project's Running the app notes. If missing, stop with the reason; cases remain unverified. Read plan/audit before selecting cases. Older runs use .reviewkit/project.md without its rule sections.
+Require plan.md, audit.md and the project's Running the app notes. If missing, stop with the reason; cases remain unverified. Read plan/audit before selecting cases. When the spec has `purpose: "testing"`, there is no audit: see Testing runs below. Older runs use .reviewkit/project.md without its rule sections.
 
 Choose at most budget.limits.probes cases (six without a spec), H first: missing/wrong-level tests, removed/condition cases, still-passes/crashed/not-run cases, or manual checks an API can settle. Only a request/response or database readback may prove the outcome. UI/device and live service behavior stay for a person. If nothing qualifies, write one line to execute.md and return without starting an app. Record qualifying unprobed work as unchecked, reason:limit.
 
 When `spec.ultra.mediumRiskVariants` is true, consider audit's `## Untested medium-risk variants` after the qualifying H cases, within the same probe limit and local isolation rules. Probe the broken assumption only where the local setup can express it and the outcome can be observed. Keep unprobed variants and their reasons visible in the evidence ledger. Headless reviews leave these variants to the audit's reasoned assessment.
+
+## Testing runs
+
+With `purpose: "testing"`, require plan.md and the Running the app notes only. Choose from the plan's H cases whose outcome a request/response or database readback can settle, then its M cases, within the same probe limit. Record the rest as unchecked, reason:limit. Probe, isolate and judge exactly as below. A defect is the case's result, never a finding: write it in execute.md as the case, the request and response, and the expected behavior, without categories, fixes or Nearby leads. For each case, say confirmed, defect, inconclusive or not probed, in words the report can copy. The rest of this skill's finding language doesn't apply in a testing run: no Blocker or Should fix wording, no categories.md, no copyable finding fields, and no saying which audit finding a case answers.
 
 ## Isolate and prepare
 

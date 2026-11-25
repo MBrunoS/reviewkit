@@ -2,7 +2,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
-import { checkRunReview, reviewProblems, subjectLabel, type Review } from './check-review'
+import { checkRunReview, completeSpec, reviewProblems, subjectLabel, type Review } from './check-review'
+import { isTestingReview, testingCloseout } from './testing-report'
 import { renderReview } from './report'
 import { openRun } from './run-context'
 import { parseRunId } from './runs'
@@ -14,7 +15,7 @@ export function readReview(target: string): { review: Review; reportPath?: strin
     const review = JSON.parse(readFileSync(file, 'utf8'))
     const problems = reviewProblems(review)
     if (problems.length) throw new Error(problems.join('\n'))
-    if (review.specVersion !== '0.7') throw new Error('delivery needs v0.7; older exports need their saved report')
+    if (!completeSpec(review.specVersion)) throw new Error('delivery needs v0.7; older exports need their saved report')
     return { review, reportPath: join(dirname(file), 'report.md') }
   }
   const { db, run } = openRun(target)
@@ -27,7 +28,7 @@ export function readReview(target: string): { review: Review; reportPath?: strin
     const review = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : reviewRecordOf(db, run.key)?.review
     const problems = reviewProblems(review)
     if (problems.length) throw new Error(problems.join('\n'))
-    if (review.specVersion !== '0.7') throw new Error('delivery needs v0.7; older exports need their saved report')
+    if (!completeSpec(review.specVersion)) throw new Error('delivery needs v0.7; older exports need their saved report')
     return { review, reportPath: join(run.root, run.workspace, 'report.md') }
   } finally { db.close() }
 }
@@ -38,6 +39,7 @@ export function verdictLine(review: Review): string {
   return `${counts.Blocker} blockers · ${counts['Should fix']} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups: ${review.verdict.blocking ? 'recommend requesting changes' : counts['Should fix'] ? 'asks before approving' : 'nothing blocks; no asks'}`
 }
 export function closeoutLines(review: Review, reportPath?: string, command = `reviewkit report ${review.reviewId} --show`): string {
+  if (isTestingReview(review)) return testingCloseout(review, reportPath, command)
   const asks = review.findings.filter((finding) => ['Blocker', 'Should fix'].includes(finding.category) && (!('verification' in finding) || finding.verification?.outcome !== 'disputed'))
   return [
     `${subjectLabel(review.subject)}: ${verdictLine(review)}`,

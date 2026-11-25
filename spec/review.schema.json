@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReviewKit review v0.1\u2013v0.7",
+  "title": "ReviewKit review v0.1\u2013v0.8",
   "type": "object",
   "required": [
     "specVersion",
@@ -36,7 +36,8 @@
               "0.4",
               "0.5",
               "0.6",
-              "0.7"
+              "0.7",
+              "0.8"
             ]
           }
         }
@@ -54,7 +55,8 @@
             "enum": [
               "0.5",
               "0.6",
-              "0.7"
+              "0.7",
+              "0.8"
             ]
           }
         }
@@ -80,7 +82,8 @@
           "specVersion": {
             "enum": [
               "0.6",
-              "0.7"
+              "0.7",
+              "0.8"
             ]
           }
         }
@@ -145,7 +148,10 @@
       "if": {
         "properties": {
           "specVersion": {
-            "const": "0.7"
+            "enum": [
+              "0.7",
+              "0.8"
+            ]
           }
         }
       },
@@ -185,6 +191,80 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "specVersion": {
+            "const": "0.8"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "purpose"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "purpose"
+              ]
+            },
+            {
+              "required": [
+                "testing"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "purpose"
+        ],
+        "properties": {
+          "purpose": {
+            "const": "testing"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "testing"
+        ],
+        "properties": {
+          "findings": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "level": {
+            "enum": [
+              "standard",
+              "deep"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "readingGuide": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "testing"
+          ]
+        }
+      }
     }
   ],
   "properties": {
@@ -196,7 +276,15 @@
         "0.4",
         "0.5",
         "0.6",
-        "0.7"
+        "0.7",
+        "0.8"
+      ]
+    },
+    "purpose": {
+      "description": "v0.8. What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
+      "enum": [
+        "codeReview",
+        "testing"
       ]
     },
     "level": {
@@ -732,6 +820,23 @@
           "minLength": 1
         }
       }
+    },
+    "testing": {
+      "description": "v0.8 testing reviews: the plan's cases and what probing them on the running app showed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cases"
+      ],
+      "properties": {
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/testingCase"
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -1237,6 +1342,70 @@
             }
           }
         }
+      }
+    },
+    "testingCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "risk",
+        "scenario",
+        "probe"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^C[1-9][0-9]*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "risk": {
+          "enum": [
+            "H",
+            "M",
+            "L"
+          ]
+        },
+        "scenario": {
+          "type": "string",
+          "minLength": 1
+        },
+        "probe": {
+          "enum": [
+            "confirmed",
+            "defect",
+            "inconclusive",
+            "notProbed"
+          ]
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "manualCheck": {
+          "type": "string",
+          "pattern": "^M[1-9][0-9]*$"
+        }
+      },
+      "if": {
+        "properties": {
+          "probe": {
+            "enum": [
+              "confirmed",
+              "defect",
+              "inconclusive"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "evidence"
+        ]
       }
     }
   },
