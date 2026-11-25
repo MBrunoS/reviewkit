@@ -16,7 +16,7 @@ import { uncheckedOf } from './evidence'
 import { enabledLenses } from './ultra-lenses'
 import { loadConfig } from './config'
 import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingFile } from './reading-guide'
-import { checklistMarkdown, checklistProblems, manualCheckProblems, type ManualCheck } from './manual-checklist'
+import { carryChecklist, checklistMarkdown, checklistProblems, manualCheckProblems, type ManualCheck } from './manual-checklist'
 import { isStoredLevel } from './depth'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
@@ -662,8 +662,8 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
           ...(run.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
           ...guideConcerns(explain ?? '', ['Not explained by the intent', 'Open questions', 'Needs Deep']),
           ...guideConcerns(readIfThere(join(ws, 'audit.md')) ?? '', ['Untested high-risk cases', 'Needs Deep']),
-          ...unchecked.map((item) => item.what),
         ],
+        unchecked: unchecked.map((item) => item.what),
       })
     if (prose.focusReasons !== undefined && (!prose.focusReasons || typeof prose.focusReasons !== 'object' || Array.isArray(prose.focusReasons) ||
       Object.entries(prose.focusReasons).some(([path, reason]) => !readingGuide?.some((f) => f.path === path && f.group === 'Read closely') ||
@@ -678,8 +678,11 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       const problems = checklistProblems(previousChecklist, checks)
       if (problems.length) throw new Error(problems.join('\n')) // Never erase reviewer results to repair an edited definition.
     }
-    const checklist = checks.length ? previousChecklist !== undefined && checklistProblems(previousChecklist, checks).length === 0
-      ? previousChecklist : checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks) : undefined
+    const fresh = () => checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks)
+    const checklist = !checks.length ? undefined
+      : previousChecklist === undefined ? fresh()
+      : checklistProblems(previousChecklist, checks).length === 0 ? previousChecklist
+      : carryChecklist(previousChecklist, fresh()) // Definitions changed: keep recorded results and added sections.
     if (checklist !== undefined) {
       const problems = checklistProblems(checklist, checks)
       if (problems.length) throw new Error(problems.join('\n'))

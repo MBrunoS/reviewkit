@@ -57,10 +57,21 @@ export function readingFiles(root: string, base: string, head: string, config: R
 
 type GuideFinding = { path?: string; startLine?: number; category: string }
 
+/** Whether `text` names `path` as a whole path, not as the tail or middle of a longer one. */
+export function mentionsPath(text: string, path: string): boolean {
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?<![\\w./-])${escaped}(?![\\w/-]|\\.\\w)`).test(text)
+}
+
+/**
+ * `concerns` are stage observations: one naming no changed file applies to every source file.
+ * `unchecked` are ledger items for work nobody did; they promote only the files they name, because
+ * most record context or budget limits that say nothing about any one file.
+ */
 export function buildReadingGuide(files: ReadingFile[], input: {
-  findings?: GuideFinding[]; mechanical?: MechanicalSummary; concerns?: string[]
+  findings?: GuideFinding[]; mechanical?: MechanicalSummary; concerns?: string[]; unchecked?: string[]
 }): ReadingEntry[] {
-  const { mechanical, findings = [], concerns = [] } = input
+  const { mechanical, findings = [], concerns = [], unchecked = [] } = input
   return files.map((file): ReadingEntry => {
     const found = findings.filter((f) => f.path === file.path)
     const reasons = [
@@ -69,9 +80,10 @@ export function buildReadingGuide(files: ReadingFile[], input: {
       ...(file.removed ? ['Removed lines: check the old behaviour and its replacement'] : []),
       ...(file.excluded ? ['Excluded from the review diffs; coverage is unknown'] : []),
       ...(file.opaque ? ['No text change to inspect: check binary content or file metadata'] : []),
-      ...concerns.filter((concern) => concern.includes(file.path) ||
-        (!files.some((other) => concern.includes(other.path)) && file.kind !== 'generated' && file.kind !== 'docs'))
-        .map(() => 'Unresolved high-risk case, unexplained change or investigation limit'),
+      ...concerns.filter((concern) => mentionsPath(concern, file.path) ||
+        (!files.some((other) => mentionsPath(concern, other.path)) && file.kind !== 'generated' && file.kind !== 'docs'))
+        .map(() => 'Unresolved high-risk case or unexplained change'),
+      ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => 'Not checked in this review'),
     ]
     if (reasons.length) return { ...file, line: found[0]?.startLine ?? file.line, group: 'Read closely', evidence: [...new Set(reasons)] }
     const groups = mechanical?.groups.filter((g) => g.files.includes(file.path)) ?? []

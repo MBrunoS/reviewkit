@@ -23,10 +23,10 @@ For an interactive draft with no `**Hand-off:** pending` line and no supplied ma
 
 **7.2 Merge the results into the draft.**
 
-- **Pass:** goes under a `## Checked by hand` section: "**[H] <the check, in words>:** checked by the reviewer on the local app: <what they saw>". It answers the "Check manually" or "On device" item it came from, so remove that item. If it answered a Should fix ("verify X"), drop that finding, or downgrade it to a Test improvement if a test is still worth adding.
+- **Pass:** goes under a `## Checked by hand` section in `notes`: "**[H] <the check, in words>:** checked by the reviewer on the local app: <what they saw>". It answers the manual check it came from, so remove that check from `manualChecks`. If it answered a Should fix ("verify X"), drop that finding, or downgrade it to a Test improvement if a test is still worth adding.
 - **Fail:** a finding, with the reviewer's steps and what they saw as its **Evidence**. If the failing behaviour is the PR's own (an AC not met, or a regression on a path the diff changed), it meets the Blocker bar: the steps are the failing scenario. Otherwise it's a Should fix, phrased "verify X", or a Follow-up when it's older than the PR (the base-proof rules in `review-nearby` apply before drafting an issue).
-- **Not done or skipped:** stays in "Check manually" / "On device", marked "not checked in this review".
-- **Staging only:** stays in "Check manually", headed "On staging after deploy".
+- **Not done or skipped:** stays in `manualChecks` unchanged; the renderer lists it under Check manually and links the checklist, where its Result stays pending or skip. Never write a `## Check manually` or `## On device` section in `notes`: the renderer refuses it.
+- **Staging only:** stays in `manualChecks` with kind `staging`, its steps written for after deployment.
 - **Dismissed:** when the reviewer rejects a finding, record it with `"<cli>" finding dismiss R ID --kind <kind> --reason "<their reason>"` before removing or keeping it in the report. Always give a `--kind`, from what the reviewer said:
   - `contradicted`: the code shows it's handled. The reason must cite that code as `path:line`, such as `src/queue.ts:12`; the CLI refuses it otherwise. If the reviewer didn't say where, find the line, or ask.
   - `decided`: settled outside the code (a design doc, an issue, a team decision). The reason says where: a link or a short note.

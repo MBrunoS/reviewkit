@@ -12,10 +12,22 @@ export interface PreparationPlan {
   manager: string
   install: string[]
   start?: string[]
+  /** Why installation is refused: the repository configures code its package manager runs during install. */
+  blocked?: string
   limitations: string[]
 }
 
-export function preparationPlan(manifest: { packageManager?: unknown; scripts?: unknown }, files: string[]): PreparationPlan {
+/** Package-manager settings that make the installer itself run repository code, whatever the script flags say. */
+export function installerCodeSettings(manager: string, config: { yarnrcYml?: string; yarnrc?: string }): string[] {
+  if (manager !== 'yarn') return []
+  return [
+    ...(/^\s*yarnPath\s*:/m.test(config.yarnrcYml ?? '') ? ['yarnPath in .yarnrc.yml'] : []),
+    ...(/^\s*plugins\s*:/m.test(config.yarnrcYml ?? '') ? ['plugins in .yarnrc.yml'] : []),
+    ...(/^\s*["']?yarn-path["']?\s/m.test(config.yarnrc ?? '') ? ['yarn-path in .yarnrc'] : []),
+  ]
+}
+
+export function preparationPlan(manifest: { packageManager?: unknown; scripts?: unknown }, files: string[], config: { yarnrcYml?: string; yarnrc?: string } = {}): PreparationPlan {
   const declared = manifest.packageManager
   if (declared !== undefined && (typeof declared !== 'string' || !/^(npm|pnpm|yarn|bun)@\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(declared))) {
     throw new Error('Unsupported package manager in package.json; choose installation instructions explicitly')
@@ -28,17 +40,41 @@ export function preparationPlan(manifest: { packageManager?: unknown; scripts?: 
   const yarnModern = manager === 'yarn' && typeof declared === 'string' && Number(declared.split('@')[1].split('.')[0]) >= 2
   const install = manager === 'npm' ? [locked ? 'ci' : 'install', '--ignore-scripts']
     : yarnModern ? ['install', ...(locked ? ['--immutable'] : []), '--mode=skip-builds']
-    : ['install', ...(locked ? ['--frozen-lockfile'] : []), '--ignore-scripts']
+    : ['install', ...(locked ? ['--frozen-lockfile'] : []), '--ignore-scripts', ...(manager === 'pnpm' ? ['--ignore-pnpmfile'] : [])]
   const scripts = manifest.scripts && typeof manifest.scripts === 'object' ? manifest.scripts as Record<string, unknown> : {}
   const script = ['dev', 'start'].find((name) => typeof scripts[name] === 'string' && scripts[name].trim())
+  const settings = installerCodeSettings(manager, config)
   return {
     manager, install, ...(script ? { start: [manager, 'run', script] } : {}),
+    ...(settings.length ? { blocked: `the pull request sets ${settings.join(' and ')}, which ${manager} runs as code during install` } : {}),
     limitations: [
       'Install lifecycle scripts were not run; native builds or code generation may still be needed.',
+      'Installation still trusts the repository’s package-manager configuration (registries, resolutions, patches); prepare only pull requests you are willing to install.',
       ...(!locked ? ['No lockfile: dependency versions may differ from the author’s installation.'] : []),
       ...(!script ? ['No dev or start script in the root package.json; choose the app workspace and startup command.'] : []),
     ],
   }
+}
+
+/** A lock left by a prepare that was killed (its process is gone) is stale and replaced; a live one refuses. */
+export function takeLock(lock: string): void {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      mkdirSync(lock)
+      writeFileSync(join(lock, 'pid'), `${process.pid}\n`)
+      return
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const pid = Number((existsSync(join(lock, 'pid')) ? readFileSync(join(lock, 'pid'), 'utf8') : '').trim())
+      if (!Number.isInteger(pid) || pid <= 0 || alive(pid)) break
+      rmSync(lock, { recursive: true, force: true })
+    }
+  }
+  throw new Error('worktree preparation is already running; wait for it before retrying')
+}
+
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM' }
 }
 
 export interface Preparation {
@@ -60,7 +96,7 @@ export function main({ positionals, values }: Args): void {
     if (run.waitingFor === 'confirmation') throw new Error(`run ${run.id} is awaiting confirmation`)
     const ws = join(run.root, run.workspace)
     const lock = join(ws, 'prepare.lock')
-    try { mkdirSync(lock) } catch { throw new Error('worktree preparation is already running; wait for it before retrying') }
+    takeLock(lock)
     try {
       const path = join(tmpdir(), `${APP_WORKTREE_PREFIX}${run.id}`)
       const marker = join(ws, 'app-preparation.json')
@@ -83,8 +119,12 @@ export function main({ positionals, values }: Args): void {
       const manifestPath = join(path, 'package.json')
       if (!existsSync(manifestPath)) result.limitations.push('No root package.json; dependency installation and startup need project instructions.')
       else {
-        result.plan = preparationPlan(JSON.parse(readFileSync(manifestPath, 'utf8')), ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'].filter((file) => existsSync(join(path, file))))
-        if (values.install && !result.installed) {
+        const readConfig = (file: string) => existsSync(join(path, file)) ? readFileSync(join(path, file), 'utf8') : undefined
+        result.plan = preparationPlan(JSON.parse(readFileSync(manifestPath, 'utf8')), ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'].filter((file) => existsSync(join(path, file))),
+          { yarnrcYml: readConfig('.yarnrc.yml'), yarnrc: readConfig('.yarnrc') })
+        if (values.install && !result.installed && result.plan.blocked) {
+          result.limitations.push(`Dependency installation refused: ${result.plan.blocked}. Inspect that file, then install yourself if you trust it.`)
+        } else if (values.install && !result.installed) {
           const log = openSync(join(ws, 'prepare-install.log'), 'w', 0o600)
           try {
             const installed = spawnSync(result.plan.manager, result.plan.install, { cwd: path, stdio: ['ignore', log, log], timeout: 300_000 })
@@ -92,7 +132,7 @@ export function main({ positionals, values }: Args): void {
             if (!result.installed) result.limitations.push(`Dependency installation failed (${installed.error?.message ?? `exit ${installed.status}`}); see prepare-install.log.`)
           } finally { closeSync(log) }
         }
-        if (!result.installed) result.limitations.push('Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.')
+        if (!result.installed && !result.plan.blocked) result.limitations.push('Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.')
         result.limitations.push(...result.plan.limitations)
       }
       writeFileSync(marker, JSON.stringify(result, null, 2) + '\n')

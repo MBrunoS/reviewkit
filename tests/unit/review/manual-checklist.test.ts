@@ -1,4 +1,4 @@
-import { checklistMarkdown, manualCheckProblems, checklistProblems, type ManualCheck } from '../../../scripts/review/manual-checklist'
+import { carryChecklist, checklistMarkdown, manualCheckProblems, checklistProblems, type ManualCheck } from '../../../scripts/review/manual-checklist'
 
 const check: ManualCheck = {
   id: 'M1', title: 'Retry while offline', risk: 'H', kind: 'web',
@@ -27,4 +27,17 @@ it('rejects vague or incomplete checks, duplicate IDs, and workspace-only refere
 it('requires a broken-condition check or an explicit reason no independent condition exists', () => {
   expect(manualCheckProblems([{ ...check, breakCondition: { notApplicable: 'Static text: no session, input, network or state dependency.' } }])).toEqual([])
   expect(manualCheckProblems([{ ...check, breakCondition: { notApplicable: '' } }]).length).toBeGreaterThan(0)
+})
+
+it('keeps recorded results and added sections when check definitions change', () => {
+  const other = { ...check, id: 'M2', title: 'Second check' }
+  const recorded = checklistMarkdown('Task', [check]).replace('**Result:** pending', '**Result:** pass').replace('**Notes:**', '**Notes:** Saved once.') +
+    '\n## Prepared environment\nDirectory: /tmp/app\n'
+  const edited = { ...check, expected: 'Exactly one saved task appears.' }
+  const carried = carryChecklist(recorded, checklistMarkdown('Task', [edited, other]))
+  expect(carried).toContain('Exactly one saved task appears.')
+  expect(carried).toContain('**Result:** pass\n**Notes:** Saved once.')
+  expect(carried.match(/\*\*Result:\*\* pending/g)).toHaveLength(1)
+  expect(carried).toContain('## Prepared environment\nDirectory: /tmp/app')
+  expect(checklistProblems(carried, [edited, other])).toEqual([])
 })

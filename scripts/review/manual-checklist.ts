@@ -74,3 +74,24 @@ export function checklistProblems(markdown: string, checks: ManualCheck[]): stri
       ? [] : [`checklist.md ${check.id} is missing its starting state, steps, expected result, broken condition or result fields`]
   })
 }
+
+const sectionsOf = (markdown: string) => [...markdown.matchAll(/^## [^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm)].map(([text]) => text)
+const checkIdOf = (section: string) => /^## (M[1-9]\d*): /.exec(section)?.[1]
+
+/**
+ * Rewrite the checklist for new or edited check definitions without losing what a person added:
+ * each surviving check keeps its Result and Notes, and sections that are not checks
+ * (a hand-off's Prepared environment, for example) are carried over after the checks.
+ */
+export function carryChecklist(previous: string, fresh: string): string {
+  const old = new Map(sectionsOf(previous).flatMap((section) => { const id = checkIdOf(section); return id ? [[id, section] as const] : [] }))
+  const results = (section: string) => /^\*\*Result:\*\*[\s\S]*$/m.exec(section)?.[0]
+  let carried = fresh
+  for (const section of sectionsOf(fresh)) {
+    const id = checkIdOf(section)
+    const kept = id && old.get(id) && results(old.get(id)!)
+    if (kept) carried = carried.replace(section, section.replace(/^\*\*Result:\*\*[\s\S]*$/m, () => kept))
+  }
+  const extras = sectionsOf(previous).filter((section) => !checkIdOf(section))
+  return extras.length ? `${carried.trimEnd()}\n\n${extras.map((section) => section.trimEnd()).join('\n\n')}\n` : carried
+}

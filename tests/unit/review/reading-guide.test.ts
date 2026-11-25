@@ -1,4 +1,9 @@
-import { buildReadingGuide, guideConcerns, guideMarkdown, guideProblems, orderExplanation, type ReadingFile } from '../../../scripts/review/reading-guide'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DEFAULT_CONFIG } from '../../../scripts/review/config'
+import { readingFiles, buildReadingGuide, mentionsPath, guideConcerns, guideMarkdown, guideProblems, orderExplanation, type ReadingFile } from '../../../scripts/review/reading-guide'
 import type { MechanicalSummary } from '../../../scripts/review/mechanical'
 
 const file = (path: string, extra: Partial<ReadingFile> = {}): ReadingFile => ({ path, kind: 'source', line: 4, at: 'head', changed: 10, removed: false, risk: false, excluded: false, ...extra })
@@ -67,4 +72,46 @@ it('orders explanation rows by the highest priority file and removes old Focus p
   const ordered = orderExplanation(summary, guide)
   expect(ordered.indexOf('| B |')).toBeLessThan(ordered.indexOf('| A |'))
   expect(ordered).not.toContain('## Focus')
+})
+
+it('promotes only the files a not-checked item names, so context limits do not mark everything Read closely', () => {
+  const inputs = [file('src/a.ts'), file('src/b.ts')]
+  expect(buildReadingGuide(inputs, { unchecked: ['callers context: 283 caller candidates omitted by budget.limits.callerCandidates'] }).map((f) => f.group)).toEqual(['Skim', 'Skim'])
+  expect(buildReadingGuide(inputs, { unchecked: ['Line-by-line reading of src/b.ts'] }).map((f) => [f.path, f.group])).toEqual([['src/b.ts', 'Read closely'], ['src/a.ts', 'Skim']])
+})
+
+it('matches a concern to whole paths only', () => {
+  expect(mentionsPath('Untested case in lib/a.ts:4', 'a.ts')).toBe(false)
+  expect(mentionsPath('Untested case in a.ts:4', 'a.ts')).toBe(true)
+  expect(mentionsPath('see `src/a.ts`.', 'src/a.ts')).toBe(true)
+  expect(mentionsPath('see src/a.tsx', 'src/a.ts')).toBe(false)
+  const guide = buildReadingGuide([file('a.ts'), file('lib/a.ts')], { concerns: ['Untested high-risk case in lib/a.ts:4'] })
+  expect(guide.map((f) => [f.path, f.group])).toEqual([['lib/a.ts', 'Read closely'], ['a.ts', 'Skim']])
+})
+
+it('reads quoted, deleted, binary and mode-only paths from git', () => {
+  const root = mkdtempSync(join(tmpdir(), 'reviewkit-reading-'))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  const commit = () => {
+    git('add', '-A')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Change')
+    return git('rev-parse', 'HEAD')
+  }
+  try {
+    git('init', '--quiet')
+    git('config', 'core.fileMode', 'true')
+    writeFileSync(join(root, 'gone.ts'), 'a\nb\n')
+    writeFileSync(join(root, 'tool.sh'), 'echo hi\n')
+    const base = commit()
+    rmSync(join(root, 'gone.ts'))
+    writeFileSync(join(root, 'café menu.ts'), '\n\nconst x = 1\n')
+    writeFileSync(join(root, 'logo.png'), Buffer.from([0, 1, 2, 3, 0, 255]))
+    chmodSync(join(root, 'tool.sh'), 0o755)
+    const head = commit()
+    const files = Object.fromEntries(readingFiles(root, base, head, DEFAULT_CONFIG, '').map((f) => [f.path, f]))
+    expect(files['café menu.ts']).toMatchObject({ at: 'head', line: 1, removed: false, opaque: false, changed: 3 })
+    expect(files['gone.ts']).toMatchObject({ at: 'base', removed: true, changed: 2 })
+    expect(files['logo.png']).toMatchObject({ opaque: true, changed: 0 })
+    expect(files['tool.sh']).toMatchObject({ opaque: true, changed: 0 })
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

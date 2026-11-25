@@ -10091,8 +10091,12 @@ function readingFiles(root, base, head, config, notes, excluded = []) {
     };
   });
 }
+function mentionsPath(text3, path) {
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\w./-])${escaped}(?![\\w/-]|\\.\\w)`).test(text3);
+}
 function buildReadingGuide(files, input) {
-  const { mechanical, findings = [], concerns = [] } = input;
+  const { mechanical, findings = [], concerns = [], unchecked = [] } = input;
   return files.map((file) => {
     const found = findings.filter((f) => f.path === file.path);
     const reasons = [
@@ -10101,7 +10105,8 @@ function buildReadingGuide(files, input) {
       ...file.removed ? ["Removed lines: check the old behaviour and its replacement"] : [],
       ...file.excluded ? ["Excluded from the review diffs; coverage is unknown"] : [],
       ...file.opaque ? ["No text change to inspect: check binary content or file metadata"] : [],
-      ...concerns.filter((concern) => concern.includes(file.path) || !files.some((other) => concern.includes(other.path)) && file.kind !== "generated" && file.kind !== "docs").map(() => "Unresolved high-risk case, unexplained change or investigation limit")
+      ...concerns.filter((concern) => mentionsPath(concern, file.path) || !files.some((other) => mentionsPath(concern, other.path)) && file.kind !== "generated" && file.kind !== "docs").map(() => "Unresolved high-risk case or unexplained change"),
+      ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => "Not checked in this review")
     ];
     if (reasons.length) return { ...file, line: found[0]?.startLine ?? file.line, group: "Read closely", evidence: [...new Set(reasons)] };
     const groups = mechanical?.groups.filter((g) => g.files.includes(file.path)) ?? [];
@@ -10213,7 +10218,25 @@ function checklistProblems(markdown, checks) {
     return expected.every((line) => body.includes(line)) && /\*\*Result:\*\*/.test(body) && /\*\*Notes:\*\*/.test(body) ? [] : [`checklist.md ${check.id} is missing its starting state, steps, expected result, broken condition or result fields`];
   });
 }
-var record, text2, steps, plain;
+function carryChecklist(previous, fresh) {
+  const old = new Map(sectionsOf(previous).flatMap((section) => {
+    const id = checkIdOf(section);
+    return id ? [[id, section]] : [];
+  }));
+  const results = (section) => /^\*\*Result:\*\*[\s\S]*$/m.exec(section)?.[0];
+  let carried = fresh;
+  for (const section of sectionsOf(fresh)) {
+    const id = checkIdOf(section);
+    const kept = id && old.get(id) && results(old.get(id));
+    if (kept) carried = carried.replace(section, section.replace(/^\*\*Result:\*\*[\s\S]*$/m, () => kept));
+  }
+  const extras = sectionsOf(previous).filter((section) => !checkIdOf(section));
+  return extras.length ? `${carried.trimEnd()}
+
+${extras.map((section) => section.trimEnd()).join("\n\n")}
+` : carried;
+}
+var record, text2, steps, plain, sectionsOf, checkIdOf;
 var init_manual_checklist = __esm({
   "scripts/review/manual-checklist.ts"() {
     "use strict";
@@ -10222,6 +10245,8 @@ var init_manual_checklist = __esm({
     text2 = (value2) => typeof value2 === "string" && Boolean(value2.trim()) && value2.length <= 2e3 && !/[\r\n]/.test(value2) && !copiedTextProblem(value2);
     steps = (value2) => Array.isArray(value2) && value2.length > 0 && value2.every(text2);
     plain = (value2) => value2.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    sectionsOf = (markdown) => [...markdown.matchAll(/^## [^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm)].map(([text3]) => text3);
+    checkIdOf = (section) => /^## (M[1-9]\d*): /.exec(section)?.[1];
   }
 });
 
@@ -12081,22 +12106,25 @@ function stopPids(file, log = console.log) {
   }
   rmSync3(file, { force: true });
 }
-function stopApp(root, name, log = console.log, runId2) {
-  const sequence2 = runId2 ? parseRunId(runId2)?.seq : void 0;
-  for (const folder of runFolders(root, name).filter((folder2) => sequence2 === void 0 || basename(folder2) === String(sequence2))) {
+function stopApp(root, name, log = console.log, activeRuns = []) {
+  const protectedSeqs = new Set(activeRuns.flatMap((id) => {
+    const seq = parseRunId(id)?.seq;
+    return seq === void 0 ? [] : [String(seq)];
+  }));
+  for (const folder of runFolders(root, name).filter((folder2) => !protectedSeqs.has(basename(folder2)))) {
     stopPids(join11(folder, "app.pids"), log);
     const marker = join11(folder, "app-preparation.json");
     if (!existsSync11(marker)) continue;
     try {
       const prepared = JSON.parse(readFileSync13(marker, "utf8"));
       const expected = join11(tmpdir2(), `${APP_WORKTREE_PREFIX}${prepared.run}`);
-      if (typeof prepared.run !== "string" || !parseRunId(prepared.run) || prepared.path !== expected || worktreeOwner(expected) !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) continue;
+      if (typeof prepared.run !== "string" || String(parseRunId(prepared.run)?.seq) !== basename(folder) || prepared.path !== expected || worktreeOwner(expected) !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) continue;
       spawnSync2("git", ["worktree", "remove", "--force", expected], { cwd: root, stdio: "ignore" });
     } catch {
     }
   }
   const wt = join11(tmpdir2(), `${APP_WORKTREE_PREFIX}${prOf(name) ?? name}`);
-  if (!existsSync11(wt)) return;
+  if (activeRuns.length || !existsSync11(wt)) return;
   const owner = worktreeOwner(wt);
   if (owner !== void 0 && owner !== git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)) return;
   spawnSync2("git", ["worktree", "remove", "--force", wt], { cwd: root, stdio: "ignore" });
@@ -12151,8 +12179,9 @@ function trimRun(root, id, log = console.log, opts = {}) {
   if (!results.some((file) => existsSync11(join11(ws, file)))) {
     throw new Error(`refusing to trim run ${id}: no ${results.join(" or ")} at ${ws}`);
   }
-  const othersActive = runsOf(db, repo, run2.pr).some((r) => r.id !== id && r.state === "active");
-  stopApp(run2.root, run2.target, log, run2.id);
+  const activeOthers = runsOf(db, repo, run2.pr).filter((r) => r.id !== id && r.state === "active").map((r) => r.id);
+  const othersActive = activeOthers.length > 0;
+  stopApp(run2.root, run2.target, log, activeOthers);
   if (!othersActive && localPrs(run2.root).refs.includes(run2.pr)) deleteRef(run2.root, run2.target);
   const unfiled = new Set(unfiledDrafts(draftsIn(ws)));
   for (const entry of existsSync11(ws) ? readdirSync2(ws) : []) {
@@ -14130,9 +14159,9 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       concerns: [
         ...(run2.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
         ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
-        ...guideConcerns(readIfThere(join13(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"]),
-        ...unchecked.map((item) => item.what)
-      ]
+        ...guideConcerns(readIfThere(join13(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
+      ],
+      unchecked: unchecked.map((item) => item.what)
     });
     if (prose.focusReasons !== void 0 && (!prose.focusReasons || typeof prose.focusReasons !== "object" || Array.isArray(prose.focusReasons) || Object.entries(prose.focusReasons).some(([path, reason]) => !readingGuide?.some((f) => f.path === path && f.group === "Read closely") || typeof reason !== "string" || !reason.trim() || reason.length > 500 || /[\r\n]/.test(reason) || copiedTextProblem(reason)))) {
       throw new Error("focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)");
@@ -14144,7 +14173,8 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       const problems2 = checklistProblems(previousChecklist, checks);
       if (problems2.length) throw new Error(problems2.join("\n"));
     }
-    const checklist = checks.length ? previousChecklist !== void 0 && checklistProblems(previousChecklist, checks).length === 0 ? previousChecklist : checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks) : void 0;
+    const fresh = () => checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks);
+    const checklist = !checks.length ? void 0 : previousChecklist === void 0 ? fresh() : checklistProblems(previousChecklist, checks).length === 0 ? previousChecklist : carryChecklist(previousChecklist, fresh());
     if (checklist !== void 0) {
       const problems2 = checklistProblems(checklist, checks);
       if (problems2.length) throw new Error(problems2.join("\n"));
@@ -16904,14 +16934,24 @@ var init_trace_check = __esm({
 // scripts/review/prepare.ts
 var prepare_exports = {};
 __export(prepare_exports, {
+  installerCodeSettings: () => installerCodeSettings,
   main: () => main14,
-  preparationPlan: () => preparationPlan
+  preparationPlan: () => preparationPlan,
+  takeLock: () => takeLock
 });
 import { execFileSync as execFileSync14, spawnSync as spawnSync4 } from "node:child_process";
 import { closeSync, existsSync as existsSync16, mkdirSync as mkdirSync6, openSync, readFileSync as readFileSync20, rmSync as rmSync6, writeFileSync as writeFileSync6 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
 import { join as join17 } from "node:path";
-function preparationPlan(manifest, files) {
+function installerCodeSettings(manager, config) {
+  if (manager !== "yarn") return [];
+  return [
+    .../^\s*yarnPath\s*:/m.test(config.yarnrcYml ?? "") ? ["yarnPath in .yarnrc.yml"] : [],
+    .../^\s*plugins\s*:/m.test(config.yarnrcYml ?? "") ? ["plugins in .yarnrc.yml"] : [],
+    .../^\s*["']?yarn-path["']?\s/m.test(config.yarnrc ?? "") ? ["yarn-path in .yarnrc"] : []
+  ];
+}
+function preparationPlan(manifest, files, config = {}) {
   const declared2 = manifest.packageManager;
   if (declared2 !== void 0 && (typeof declared2 !== "string" || !/^(npm|pnpm|yarn|bun)@\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(declared2))) {
     throw new Error("Unsupported package manager in package.json; choose installation instructions explicitly");
@@ -16920,19 +16960,46 @@ function preparationPlan(manifest, files) {
   const locks = { npm: ["package-lock.json", "npm-shrinkwrap.json"], pnpm: ["pnpm-lock.yaml"], yarn: ["yarn.lock"], bun: ["bun.lock", "bun.lockb"] };
   const locked = files.some((file) => locks[manager].includes(file));
   const yarnModern = manager === "yarn" && typeof declared2 === "string" && Number(declared2.split("@")[1].split(".")[0]) >= 2;
-  const install = manager === "npm" ? [locked ? "ci" : "install", "--ignore-scripts"] : yarnModern ? ["install", ...locked ? ["--immutable"] : [], "--mode=skip-builds"] : ["install", ...locked ? ["--frozen-lockfile"] : [], "--ignore-scripts"];
+  const install = manager === "npm" ? [locked ? "ci" : "install", "--ignore-scripts"] : yarnModern ? ["install", ...locked ? ["--immutable"] : [], "--mode=skip-builds"] : ["install", ...locked ? ["--frozen-lockfile"] : [], "--ignore-scripts", ...manager === "pnpm" ? ["--ignore-pnpmfile"] : []];
   const scripts = manifest.scripts && typeof manifest.scripts === "object" ? manifest.scripts : {};
   const script = ["dev", "start"].find((name) => typeof scripts[name] === "string" && scripts[name].trim());
+  const settings = installerCodeSettings(manager, config);
   return {
     manager,
     install,
     ...script ? { start: [manager, "run", script] } : {},
+    ...settings.length ? { blocked: `the pull request sets ${settings.join(" and ")}, which ${manager} runs as code during install` } : {},
     limitations: [
       "Install lifecycle scripts were not run; native builds or code generation may still be needed.",
+      "Installation still trusts the repository\u2019s package-manager configuration (registries, resolutions, patches); prepare only pull requests you are willing to install.",
       ...!locked ? ["No lockfile: dependency versions may differ from the author\u2019s installation."] : [],
       ...!script ? ["No dev or start script in the root package.json; choose the app workspace and startup command."] : []
     ]
   };
+}
+function takeLock(lock) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      mkdirSync6(lock);
+      writeFileSync6(join17(lock, "pid"), `${process.pid}
+`);
+      return;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const pid = Number((existsSync16(join17(lock, "pid")) ? readFileSync20(join17(lock, "pid"), "utf8") : "").trim());
+      if (!Number.isInteger(pid) || pid <= 0 || alive(pid)) break;
+      rmSync6(lock, { recursive: true, force: true });
+    }
+  }
+  throw new Error("worktree preparation is already running; wait for it before retrying");
+}
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
 }
 function main14({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit prepare <run> [--install]");
@@ -16943,11 +17010,7 @@ function main14({ positionals, values: values2 }) {
     if (run2.waitingFor === "confirmation") throw new Error(`run ${run2.id} is awaiting confirmation`);
     const ws = join17(run2.root, run2.workspace);
     const lock = join17(ws, "prepare.lock");
-    try {
-      mkdirSync6(lock);
-    } catch {
-      throw new Error("worktree preparation is already running; wait for it before retrying");
-    }
+    takeLock(lock);
     try {
       const path = join17(tmpdir4(), `${APP_WORKTREE_PREFIX}${run2.id}`);
       const marker = join17(ws, "app-preparation.json");
@@ -16973,8 +17036,15 @@ function main14({ positionals, values: values2 }) {
       const manifestPath = join17(path, "package.json");
       if (!existsSync16(manifestPath)) result.limitations.push("No root package.json; dependency installation and startup need project instructions.");
       else {
-        result.plan = preparationPlan(JSON.parse(readFileSync20(manifestPath, "utf8")), ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].filter((file) => existsSync16(join17(path, file))));
-        if (values2.install && !result.installed) {
+        const readConfig = (file) => existsSync16(join17(path, file)) ? readFileSync20(join17(path, file), "utf8") : void 0;
+        result.plan = preparationPlan(
+          JSON.parse(readFileSync20(manifestPath, "utf8")),
+          ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].filter((file) => existsSync16(join17(path, file))),
+          { yarnrcYml: readConfig(".yarnrc.yml"), yarnrc: readConfig(".yarnrc") }
+        );
+        if (values2.install && !result.installed && result.plan.blocked) {
+          result.limitations.push(`Dependency installation refused: ${result.plan.blocked}. Inspect that file, then install yourself if you trust it.`);
+        } else if (values2.install && !result.installed) {
           const log = openSync(join17(ws, "prepare-install.log"), "w", 384);
           try {
             const installed2 = spawnSync4(result.plan.manager, result.plan.install, { cwd: path, stdio: ["ignore", log, log], timeout: 3e5 });
@@ -16984,7 +17054,7 @@ function main14({ positionals, values: values2 }) {
             closeSync(log);
           }
         }
-        if (!result.installed) result.limitations.push("Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.");
+        if (!result.installed && !result.plan.blocked) result.limitations.push("Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.");
         result.limitations.push(...result.plan.limitations);
       }
       writeFileSync6(marker, JSON.stringify(result, null, 2) + "\n");

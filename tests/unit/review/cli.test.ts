@@ -16,7 +16,7 @@ import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecyc
 import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
-import { ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stageStep, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
+import { cancelRun, ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stageStep, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -5092,5 +5092,66 @@ describe('reviewer focus and manual testing (#114)', () => {
     intent(r.id)
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12), notes: '## Check manually\n- Try saving offline.' }))
     expect(run('report', r.id).stderr).toContain('write manualChecks')
+  })
+})
+
+describe('manual-testing cleanup and guide checks (#114 review)', () => {
+  const prepared = (id: string) => {
+    const result = run('prepare', id)
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout).path as string
+  }
+  const cancel = (id: string) => {
+    const { db, repoId } = openState()
+    try { cancelRun(db, getRun(db, repoId, id)!.key) } finally { db.close() }
+  }
+
+  it('trims only its own and inactive runs’ prepared worktrees, and ignores a record naming another run', () => {
+    const first = seed({ base: taskCommit(12), head: taskCommit(13) })
+    const firstPath = prepared(first.id)
+    const second = seed({ base: taskCommit(14), head: taskCommit(15) })
+    const secondPath = prepared(second.id)
+    const third = seed({ base: taskCommit(16), head: taskCommit(17) })
+    prepared(third.id)
+    cancel(second.id)
+    // A record in the trimmed run's folder that names the still-active first run never removes its worktree.
+    write(third.id, 'app-preparation.json', JSON.stringify({ run: first.id, head: first.head, path: firstPath, level: 'worktree', installed: false, limitations: [] }))
+    write(third.id, 'report.md', 'A retained report.')
+    step('cleanup', '--trim', third.id)
+    expect(existsSync(firstPath)).toBe(true)
+    expect(existsSync(secondPath)).toBe(false)
+    expect(git('worktree', 'list')).toContain(firstPath)
+  })
+
+  it('refuses to prepare a run that is no longer active', () => {
+    const r = seed({ base: taskCommit(12), head: taskCommit(13) })
+    cancel(r.id)
+    const result = run('prepare', r.id)
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toMatch(/is (abandoned|cancelled)/)
+  })
+
+  it('replaces a preparation lock left by a killed prepare, but not a live one', () => {
+    const r = seed({ base: taskCommit(12), head: taskCommit(13) })
+    const lock = join(repo, r.workspace, 'prepare.lock')
+    mkdirSync(lock)
+    writeFileSync(join(lock, 'pid'), `${process.pid}\n`)
+    expect(run('prepare', r.id).stderr).toContain('already running')
+    writeFileSync(join(lock, 'pid'), '999999999\n')
+    step('prepare', r.id)
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  it('refuses a reading guide placed below another section', () => {
+    const base = taskCommit(12)
+    const head = taskCommit(13)
+    const r = seed({ base, mergeBase: base, head })
+    intent(r.id)
+    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 13), 13) }))
+    step('report', r.id)
+    const report = artifact(r.id, 'report.md')
+    const guide = /## Reading guide[\s\S]*?\n---\n/.exec(report)![0]
+    write(r.id, 'report.md', `${report.replace(guide, '').trimEnd()}\n\n${guide}`)
+    expect(run('check', 'report', r.id).stderr).toContain('Reading guide must be the first section after the verdict')
   })
 })
