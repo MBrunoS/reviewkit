@@ -7,7 +7,7 @@ import { isTestingReview, testingCloseout } from './testing-report'
 import { renderReview } from './report'
 import { openRun } from './run-context'
 import { parseRunId } from './runs'
-import { reviewRecordOf } from './state'
+import { reviewRecordOf, type Db, type Run } from './state'
 
 export function readReview(target: string): { review: Review; reportPath?: string } {
   if (!parseRunId(target)) {
@@ -20,17 +20,26 @@ export function readReview(target: string): { review: Review; reportPath?: strin
   }
   const { db, run } = openRun(target)
   try {
-    const file = join(run.root, run.workspace, 'review.json')
-    if (existsSync(file)) {
-      const problems = checkRunReview(db, run)
-      if (problems.length) throw new Error(problems.join('\n'))
-    }
-    const review = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : reviewRecordOf(db, run.key)?.review
-    const problems = reviewProblems(review)
-    if (problems.length) throw new Error(problems.join('\n'))
-    if (!completeSpec(review.specVersion)) throw new Error('delivery needs v0.7; older exports need their saved report')
-    return { review, reportPath: join(run.root, run.workspace, 'report.md') }
+    return { review: reviewOfRun(db, run), reportPath: join(run.root, run.workspace, 'report.md') }
   } finally { db.close() }
+}
+
+/**
+ * A run's complete review: its workspace's review.json, checked against the run, else the saved record.
+ * `withReport` false checks review.json without report.md, for a view built from review.json alone;
+ * `needs` names that view in the refusal of a review older than v0.7.
+ */
+export function reviewOfRun(db: Db, run: Run, { withReport = true, needs = 'delivery' }: { withReport?: boolean; needs?: string } = {}): Review {
+  const file = join(run.root, run.workspace, 'review.json')
+  if (existsSync(file)) {
+    const problems = checkRunReview(db, run, false, { withReport })
+    if (problems.length) throw new Error(problems.join('\n'))
+  }
+  const review = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : reviewRecordOf(db, run.key)?.review
+  const problems = reviewProblems(review)
+  if (problems.length) throw new Error(problems.join('\n'))
+  if (!completeSpec(review.specVersion)) throw new Error(`${needs} needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run.id} --show)`)
+  return review
 }
 
 const singleLine = (text: string) => text.replace(/[\r\n\t]+/g, ' ').trim()
