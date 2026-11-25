@@ -31,7 +31,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/trace-check.test.ts` | The trace checker on review logs written in Claude Code's and Codex's formats, in `tests/fixtures/traces/`: one review that keeps every rule, and one that breaks each, per host |
 | `tests/unit/review/state.test.ts` | The database: runs and their numbering, joining an active run, replacing one, two connections and three racing processes on one file, usage history, deletion |
 | `tests/unit/review/pr-template.test.ts` | The shipped PR template: identical to ReviewKit's own, its trivial box matched by the default `trivialCheckbox`, no live `## Expected paths` heading |
-| `tests/unit/review/depth.test.ts`, `routing-signals.test.ts` | Routing: change regions, the per-file cap, non-trivial lines, breadth for Deep, the built-in and project risk paths, and the reason's wording (#120) |
+| `tests/unit/review/depth.test.ts`, `routing-signals.test.ts` | Routing: change regions and their size, the per-file cap, comment detection, the Lite line limit, breadth for Deep, the built-in and project risk paths, and the reason's wording (#120) |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
 The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and revert check runner overrides.

@@ -31,18 +31,23 @@ export function levelOverride(values: Record<string, unknown>, warn: (message: s
 export const ULTRA_HINT = 'Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.'
 
 /**
- * Built-in risk paths. `schema` alone isn't one (#120): a client form schema
- * or a JSON schema file isn't risky, so only database schema and ORM paths
- * match. A project widens these under `## Risk paths` in its notes.
+ * Built-in risk paths. The word `schema` inside a longer file name isn't one
+ * (#120): a client form schema (`vehicle-form-schema.ts`) or a JSON schema
+ * file (`review.schema.json`) routes on its size. Database, ORM and API
+ * contract schemas match. A project widens these under `## Risk paths`.
  */
 export const DEFAULT_RISK_PATHS: readonly RegExp[] = [
   /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
   // ORM and migration tool directories, and Prisma schema files
   /(?:^|\/)(?:prisma|drizzle|alembic|flyway|liquibase)(?:\/|$)|\.prisma$/i,
-  // Rails' db/schema.rb and structure.sql, and SQL schema files
-  /(?:^|\/)(?:schema\.rb|structure\.sql)$|(?:^|[/._-])schema(?:[._-][^/]*)?\.sql$/i,
+  // Rails' db/schema.rb and structure.sql, and SQL files named or filed under schema: schema.sql, db-schema.sql, schema/user.sql
+  /(?:^|\/)(?:schema\.rb|structure\.sql)$|(?:^|[/._-])schema(?:[._-][^/]*)?\.sql$|(?:^|\/)schema\/(?:[^/]+\/)*[^/]+\.sql$/i,
   // A schema under a db or database directory: src/db/schema.ts, packages/database/schema/users.ts
   /(?:^|\/)(?:db|database)\/(?:[^/]+\/)*?(?:[^/]*[._-])?schema(?:[/._-]|$)/i,
+  // A code file named exactly schema, or in a schema directory: src/lib/schema.ts (Drizzle), models/schema.py, src/schema/index.ts
+  /(?:^|\/)schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:[cm]?[jt]sx?|py|rb|go|rs|kt|java|cs|php|exs?)$/i,
+  // API contracts: GraphQL and protobuf schemas, OpenAPI and Swagger specs
+  /\.(?:graphqls?|gql|proto)$|(?:^|[/._-])(?:openapi|swagger)(?:[/._-]|$)/i,
 ]
 
 /**
@@ -62,6 +67,12 @@ export const riskPath = (paths: string[], patterns: RegExp[]): string | undefine
 
 /** At most this many changes, in at most one workspace unit and no shared path, route to Lite. */
 export const LITE_CHANGES = 3
+/**
+ * And at most this many non-trivial changed lines: about 30 lines edited in
+ * place, one screen of diff for Lite's single pass. More goes to Standard
+ * however few places it's in, so a dense rewrite isn't reviewed in one pass.
+ */
+export const LITE_LINES = 60
 /** At least this many changes, across files, route to Deep. With REGION_CAP that takes at least 4 files. */
 export const DEEP_CHANGES = 16
 
@@ -73,8 +84,9 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
  */
 export function signalsReason(signals: ChangeSignals, renames: RenameGroup[] = []): string {
   const cap = signals.capped ? ` (at most ${REGION_CAP} counted per file)` : ''
+  const overLite = signals.regions + signals.renames <= LITE_CHANGES && signals.lines > LITE_LINES ? ` (more than ${LITE_LINES} for Lite)` : ''
   const counts = (other: string) =>
-    `${plural(signals.regions, `${other}change region`)} in ${plural(signals.files, 'file')}${cap}, ${plural(signals.lines, 'non-trivial line')}`
+    `${plural(signals.regions, `${other}change region`)} in ${plural(signals.files, 'file')}${cap}, ${plural(signals.lines, 'non-trivial line')}${overLite}`
   if (!renames.some((group) => !group.boundary)) return counts('')
   return `${renameReason(renames)}; ${signals.files ? counts('other ') : 'no other changes'}`
 }
@@ -86,7 +98,8 @@ export function signalsReason(signals: ChangeSignals, renames: RenameGroup[] = [
  * - Deep: a risk path, or breadth: 16+ changes in more than one file or
  *   workspace unit, with at least one line that isn't blank or a comment.
  *   A high count in one file alone isn't breadth, and REGION_CAP keeps it low.
- * - Lite: up to 3 changes in at most one workspace unit and no shared path.
+ * - Lite: up to 3 changes and 60 non-trivial lines, in at most one
+ *   workspace unit and no shared path.
  * - Standard: everything else. Ultra is never automatic.
  *
  * `risk` is true when the automatic choice was Deep because of a risk path.
@@ -97,7 +110,7 @@ export function chooseDepth(signals: ChangeSignals, paths: string[], patterns: R
   const risk = riskPath(paths, patterns)
   const changes = signals.regions + signals.renames
   const broad = changes >= DEEP_CHANGES && (signals.files > 1 || units.length > 1) && signals.lines > 0
-  const level: ReviewLevel = risk || broad ? 'deep' : changes <= LITE_CHANGES && units.length <= 1 && !shared.length ? 'lite' : 'standard'
+  const level: ReviewLevel = risk || broad ? 'deep' : changes <= LITE_CHANGES && signals.lines <= LITE_LINES && units.length <= 1 && !shared.length ? 'lite' : 'standard'
   const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : ''
   const unitReason = units.length > 1
     ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(', ')}${moreUnits})`

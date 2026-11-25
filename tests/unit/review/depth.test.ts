@@ -89,20 +89,22 @@ describe('review depth', () => {
 })
 
 describe('built-in risk paths (#120)', () => {
-  it('matches auth, permissions, tenancy, migrations, payments, and database schema and ORM paths', () => {
+  it('matches auth, permissions, tenancy, migrations, payments, and database, ORM and API contract schemas', () => {
     for (const path of [
       'src/auth/session.ts', 'app/permissions.py', 'lib/tenancy/scope.rb', 'db/migrations/0042_add_index.sql', 'src/payments/charge.ts',
       'prisma/schema.prisma', 'packages/db/prisma/seed.ts', 'src/models.prisma', 'drizzle/0001_init.sql', 'alembic/versions/abc.py',
       'db/schema.rb', 'db/structure.sql', 'sql/schema.sql', 'packages/db/schema.sql', 'src/db/schema.ts',
       'packages/database/src/schema/users.ts', 'server/db/user-schema.ts', 'db/schema/generated.ts',
+      'schema/user.sql', 'db/schema_v2.sql', 'src/lib/schema.ts', 'src/server/schema.ts', 'src/schema/index.ts', 'models/schema.py', 'src/validation/schema.ts',
+      'src/graphql/schema.graphql', 'schema.graphql', 'api/query.gql', 'proto/schema.proto', 'api/openapi.schema.yaml', 'openapi.yaml', 'docs/swagger.json',
     ]) expect(riskPath([path], []), path).toBe(path)
   })
 
-  it('leaves client form schemas, JSON schema files and other uses of the word alone', () => {
+  it('leaves client form schemas, JSON schema files and schema inside a longer name alone', () => {
     for (const path of [
       'spec/review.schema.json', 'spec/stats.schema.json', 'src/forms/create-api-key-form-schema.ts',
-      'apps/web/src/features/vehicles/vehicle-form-schema.ts', 'src/schema/index.ts', 'src/validation/schema.ts',
-      'docs/schema.md', 'src/authoring/editor.ts', 'src/dbg/schema.ts',
+      'apps/web/src/features/vehicles/vehicle-form-schema.ts', 'src/forms/user.schema.ts', 'spec/schema/review.json',
+      'docs/schema.md', 'src/authoring/editor.ts', 'src/dbg/schema.json', 'src/schemaless.ts', 'src/protocol.ts',
     ]) expect(riskPath([path], []), path).toBeUndefined()
   })
 
