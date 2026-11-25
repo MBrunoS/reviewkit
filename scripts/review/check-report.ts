@@ -23,7 +23,8 @@ import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
 import { reviewRecordOf } from './state'
 import { guideLocation, guideProblems, type ReadingEntry, type ReadingFile } from './reading-guide'
-import { checklistProblems, type ManualCheck } from './manual-checklist'
+import { checklistProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { renderReview } from './report'
 
 interface GuideCheck {
   guide?: { entries: ReadingEntry[]; location: (file: ReadingFile) => string; why?: Record<string, string> }
@@ -174,7 +175,7 @@ export function reportProblems(
   opts: { final?: boolean; explain?: string; origin?: string; gapLinks?: GapLinks; fastApproval?: FastApproval | null } & Citations & GuideCheck = {},
 ): string[] {
   const problems = fastApprovalMarkdownProblems(report, opts.fastApproval)
-  if (opts.manualChecks?.length && !/^## Check manually\s*\n\[Manual testing checklist\]\(checklist\.md\)/m.test(report)) {
+  if (pendingChecks(opts.manualChecks).length && !/^## Check manually\s*\n\[Manual testing checklist\]\(checklist\.md\)/m.test(report)) {
     problems.push('Check manually must link checklist.md for the recorded manual checks')
   }
   if (opts.guide) {
@@ -427,6 +428,10 @@ export function main({ positionals, values }: Args): void {
   const manualProblems = manualChecks?.length ? existsSync(join(ws, 'checklist.md'))
     ? checklistProblems(readFileSync(join(ws, 'checklist.md'), 'utf8'), manualChecks) : ['missing checklist.md for the report’s manual checks'] : []
   db.close()
+  if (existsSync(exportFile)) {
+    const exported = JSON.parse(readFileSync(exportFile, 'utf8'))
+    if (exported.specVersion === '0.7' && report !== renderReview(exported)) manualProblems.push('report.md differs from the rendered view of review.json')
+  }
   const problems = manualProblems.concat(values.trivial
     ? report.trim() ? fastApprovalMarkdownProblems(report, fastApproval) : ['report.md is empty']
     : markdownProblems(ws, report, { final: values.final === true, origin, fastApproval, guide, manualChecks, ...citationsOf(run) }))

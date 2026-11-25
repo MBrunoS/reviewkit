@@ -91,6 +91,23 @@ export const CHECK_COMMANDS: Record<string, Command> = {
 }
 
 export const COMMANDS: Record<string, Command | CommandGroup> = {
+  export: {
+    usage: 'export <run|review.json> --sarif|--github-check|--inline-review [--out <file>] [--publish]',
+    summary: 'export advisory SARIF, a neutral check or a pending inline review',
+    options: { sarif: flag, 'github-check': flag, 'inline-review': flag, out: value, publish: flag },
+    load: () => import('./adapters'),
+  },
+  render: {
+    usage: 'render <review.json> [--out <file>]',
+    summary: 'render the complete JSON review without a database',
+    options: { out: value },
+    load: async () => ({ main: (await import('./delivery')).renderMain }),
+  },
+  closeout: {
+    usage: 'closeout <run|review.json>',
+    summary: 'print the fixed verdict, asks and full report location',
+    load: async () => ({ main: (await import('./delivery')).closeoutMain }),
+  },
   prepare: {
     usage: 'prepare <run> [--install]',
     summary: 'prepare a pinned manual-testing worktree; optionally install dependencies, without starting the app',

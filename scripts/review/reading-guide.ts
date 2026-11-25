@@ -48,7 +48,7 @@ export function readingFiles(root: string, base: string, head: string, config: R
     return {
       path, kind: classifyPath(path, config), changed: (Number(added) || 0) + (Number(removed) || 0),
       line: Math.max(1, change?.hunks[0]?.[at === 'base' ? 'oldStart' : 'newStart'] ?? 1), at,
-      removed: at === 'base' || Boolean(change?.hunks.some((h) => h.oldCount > 0 && h.newCount === 0)),
+      removed: at === 'base' || Number(removed) > 0,
       opaque: added === '-' || removed === '-' || (Number(added) === 0 && Number(removed) === 0),
       risk: chooseDepth(0, [path], riskPatterns(notes)).risk, excluded: excluded.includes(path),
     }

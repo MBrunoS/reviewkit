@@ -16,7 +16,8 @@ import { uncheckedOf } from './evidence'
 import { enabledLenses } from './ultra-lenses'
 import { loadConfig } from './config'
 import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingFile } from './reading-guide'
-import { carryChecklist, checklistMarkdown, checklistProblems, manualCheckProblems, type ManualCheck } from './manual-checklist'
+import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
@@ -307,12 +308,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
     const entries: string[] = []
     for (const f of rankedFindings(review, category)) {
       const code = 'path' in f
-      const details = code ? prose.details?.[f.findingId] : {
-        title: 'Changes outside the stated scope',
-        what: 'The pull request changes files outside the expected path list.',
-        reason: 'The extra changes extend the review beyond the stated intent.',
-        fix: 'Move the extra changes into a separate pull request or update the expected paths and explain the expanded scope.',
-      }
+      const details: FindingProse | undefined = prose.details?.[f.findingId] ?? (!code ? SCOPE_TEXT : undefined)
       const label = plain(details?.title ?? f.rule)
       const overrides = code && prose.details?.[f.findingId]?.overrides
       // A repository path can have the same name as a transient review artifact or plan case.
@@ -344,14 +340,15 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   }
   overflow.push(...(prose.settled ?? []).map(settledNote))
   const disagreements = prose.explainerDisagreements ?? []
+  const pending = pendingChecks(prose.manualChecks)
   const sections = [
     heading, fastApproval ?? prose.header, ...verdictNotes,
     readingGuide ? guideMarkdown(readingGuide, guideLocation(review.subject, local), prose.focusReasons) + '\n\n---' : undefined,
     ...actionable,
     ...(coverage.length ? ['## Review coverage', ...coverage] : []),
     `## What this PR does\n${readingGuide ? orderExplanation(prose.summary ?? '', readingGuide) : prose.summary?.trim() ?? ''}`,
-    ...otherFindings, mechanical, prose.notes, prose.manualChecks?.length
-    ? `## Check manually\n[Manual testing checklist](checklist.md): ${prose.manualChecks.length} checks with starting states, steps and expected results.` : undefined, disagreements.length
+    ...otherFindings, mechanical, prose.notes, pending.length
+    ? `## Check manually\n[Manual testing checklist](checklist.md): ${pending.length} checks with starting states, steps and expected results.` : undefined, disagreements.length
     ? `## Explainer disagreements\n${disagreements.map((lead) => `- ${plain(lead)}`).join('\n')}`
     : undefined, overflow.length ? `## Also noted\n${overflow.join('\n')}` : undefined, prose.usage,
   ]
@@ -407,9 +404,27 @@ function settledNote({ what, thread, nonFinding }: SettledNote): string {
 }
 
 export function renderRecord(record: ReviewRecord): string | undefined {
+  if (record.review?.specVersion === '0.7') return renderReview(record.review)
   return 'prose' in record
     ? render(record)
     : record.markdown
+}
+
+/** v0.7 is a complete, database-free source for the Markdown view. */
+export function renderReview(review: Review): string {
+  if (review.specVersion !== '0.7' || !review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
+    throw new Error('standalone rendering needs a complete v0.7 review; older exports need their saved report')
+  }
+  const { presentation, readingGuide } = review
+  const details = Object.fromEntries(review.findings.map((finding) => [finding.findingId, {
+    title: finding.title, what: finding.what, reason: finding.reason, fix: finding.fix, draft: finding.draft, overrides: finding.overrides,
+  }]))
+  return render({ review, title: review.title, ...presentation, readingGuide,
+    prose: { ...presentation, details, manualChecks: review.manualChecks,
+      summary: summaryMarkdown({ summary: review.summary, changes: review.changes, changesLabel: presentation.changesLabel, summaryNotes: presentation.summaryNotes }, review.subject, presentation.localHead !== undefined || review.subject.kind === 'uncommitted'),
+      focusReasons: Object.fromEntries(readingGuide.filter((entry) => entry.why).map((entry) => [entry.path, entry.why!])),
+    },
+  })
 }
 
 function publish(ws: string, report: string, review: Review, checklist?: string): void {
@@ -615,8 +630,6 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
         ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
       },
     }
-    const problems = reviewProblems(review)
-    if (problems.length) throw new Error(problems.join('\n'))
     checkCitations(run.root, run.head, findings)
     const skipped = skippedStages
     const stageNotes = [
@@ -671,8 +684,9 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       throw new Error('focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)')
     }
     const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...(exclusions ? { exclusions } : {}), ...(mechanical ? { mechanical } : {}), ...local }
-    const checks = prose.manualChecks ?? []
     const previousChecklist = readIfThere(join(ws, 'checklist.md'))
+    if (previousChecklist !== undefined && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist)
+    const checks = prose.manualChecks ?? []
     if (checks.length && previousChecklist !== undefined && saved && 'prose' in saved &&
         JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)) {
       const problems = checklistProblems(previousChecklist, checks)
@@ -681,20 +695,29 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const fresh = () => checklistMarkdown(`${subjectLabel(review.subject)}: ${title}`, checks)
     const checklist = !checks.length ? undefined
       : previousChecklist === undefined ? fresh()
-      : checklistProblems(previousChecklist, checks).length === 0 ? previousChecklist
-      : carryChecklist(previousChecklist, fresh()) // Definitions changed: keep recorded results and added sections.
+      : checklistProblems(previousChecklist, checks).length === 0 ? updateChecklistResults(previousChecklist, checks)
+      // Definitions changed: keep recorded results and added sections, then let newer structured results win.
+      : updateChecklistResults(carryChecklist(previousChecklist, fresh()), checks)
     if (checklist !== undefined) {
       const problems = checklistProblems(checklist, checks)
       if (problems.length) throw new Error(problems.join('\n'))
     }
     validateRenderInputs(record)
-    const report = render(record)
-    const issues = prose.trivial ? [] : markdownProblems(ws, report, {
+    // Validate the authored view before normalizing it: normalization must not hide
+    // unreachable links, placeholders or other invalid prose from the authoring input.
+    const viewOptions = {
       final: values.final === true, origin, ...citations,
       gapLinks: gapLinks(exportedFindings), fastApproval: fastApproval ?? null,
       guide: readingGuide ? { entries: readingGuide, location: guideLocation(review.subject, Boolean(local.localHead) || review.subject.kind === 'uncommitted'), why: prose.focusReasons } : undefined,
       manualChecks: checks,
-    })
+    }
+    const authoredProblems = prose.trivial ? [] : markdownProblems(ws, render(record), viewOptions)
+    if (authoredProblems.length) throw new Error(authoredProblems.join('\n'))
+    Object.assign(review, completeReview(record))
+    const problems = reviewProblems(review)
+    if (problems.length) throw new Error(problems.join('\n'))
+    const report = renderReview(review)
+    const issues = prose.trivial ? [] : markdownProblems(ws, report, viewOptions)
     if (issues.length) throw new Error(issues.join('\n'))
     publish(ws, report, review, checklist)
     recordArtifacts(db, run, ['report.md', 'review.json', ...(checklist !== undefined ? ['checklist.md'] : [])])

@@ -10,12 +10,15 @@ export interface ManualCheck {
   steps: string[]
   expected: string
   breakCondition: { steps: string[]; expected: string } | { notApplicable: string }
+  result?: { status: 'pending' | 'pass' | 'fail' | 'skip'; notes: string; checkedBy?: string }
 }
 
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const text = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()) && value.length <= 2000 &&
   !/[\r\n]/.test(value) && !copiedTextProblem(value)
 const steps = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(text)
+
+export const pendingChecks = (checks: ManualCheck[] = []) => checks.filter((check) => !check.result || ['pending', 'skip'].includes(check.result.status))
 
 export function manualCheckProblems(value: unknown): string[] {
   if (!Array.isArray(value)) return ['manualChecks must be an array']
@@ -31,6 +34,8 @@ export function manualCheckProblems(value: unknown): string[] {
     if (!['web', 'device', 'staging'].includes(String(item.kind))) problems.push(`${prefix}.kind must be web, device or staging`)
     if (!steps(item.steps)) problems.push(`${prefix}.steps must list exact actions`)
     const broken = item.breakCondition
+    if (item.result !== undefined && (!record(item.result) || !['pending', 'pass', 'fail', 'skip'].includes(String(item.result.status)) ||
+        typeof item.result.notes !== 'string' || (item.result.checkedBy !== undefined && !text(item.result.checkedBy)))) problems.push(`${prefix}.result needs status and notes`)
     if (!record(broken) || ('notApplicable' in broken ? !text(broken.notApplicable) : !steps(broken.steps) || !text(broken.expected))) {
       problems.push(`${prefix}.breakCondition needs steps and expected, or a concrete notApplicable reason`)
     }
@@ -57,9 +62,35 @@ export function checklistMarkdown(title: string, checks: ManualCheck[]): string 
         ...check.breakCondition.steps.map((step, i) => `${i + 1}. ${plain(step)}`),
         `**Expected invariant:** ${plain(check.breakCondition.expected)}`,
       ]),
-      '**Result:** pending', '**Notes:**',
+      `**Result:** ${check.result?.status ?? 'pending'}`, `**Notes:** ${plain(check.result?.notes ?? '')}`,
     ].join('\n')),
   ].join('\n\n') + '\n'
+}
+
+/** Import a human's checklist edits once into the structured source; explicit prose results take precedence. */
+export function checklistResults(checks: ManualCheck[], markdown: string): ManualCheck[] {
+  return checks.map((check) => {
+    if (check.result && check.result.status !== 'pending') return check
+    const body = new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm').exec(markdown)?.[1] ?? ''
+    const status = /^\*\*Result:\*\*\s*(pending|pass|fail|skip)\b/im.exec(body)?.[1]?.toLowerCase() as NonNullable<ManualCheck['result']>['status'] | undefined
+    if (!status) return check
+    const notes = /^\*\*Notes:\*\*[ \t]*([\s\S]*)/m.exec(body)?.[1]?.trim() ?? ''
+    return { ...check, result: { status, notes } }
+  })
+}
+
+/** Refresh results without discarding preparation sections or additions to check definitions. */
+export function updateChecklistResults(markdown: string, checks: ManualCheck[]): string {
+  for (const check of checks) {
+    const result = check.result
+    if (!result) continue
+    markdown = markdown.replace(new RegExp(`(^## ${check.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm'),
+      (_section, heading: string, body: string) => heading + body
+        .replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`)
+        .replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes: string) =>
+          notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}\n\n`))
+  }
+  return markdown
 }
 
 /** Check definitions stay intact when the hand-off adds URLs and a human fills results. */
@@ -68,7 +99,7 @@ export function checklistProblems(markdown: string, checks: ManualCheck[]): stri
     const sections = [...markdown.matchAll(new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'gm'))]
     if (sections.length !== 1) return [`checklist.md must contain exactly one ${check.id} check`]
     const body = sections[0][1]
-    const expected = checklistMarkdown('', [check]).split(`## ${check.id}: `)[1].split('\n').slice(1)
+    const expected = checklistMarkdown('', [{ ...check, result: undefined }]).split(`## ${check.id}: `)[1].split('\n').slice(1)
       .filter((line) => line && !line.startsWith('**Result:**') && !line.startsWith('**Notes:**'))
     return expected.every((line) => body.includes(line)) && /\*\*Result:\*\*/.test(body) && /\*\*Notes:\*\*/.test(body)
       ? [] : [`checklist.md ${check.id} is missing its starting state, steps, expected result, broken condition or result fields`]
