@@ -189,7 +189,7 @@ describe('reportProblems: removed behaviour from explain.md', () => {
   const withHeader = (n: number, report = good) => report.replace(/^(\*\*\d+ blockers.*)$/m, `$1\nRemoved behaviour: ${n} not fully replaced`)
 
   it('reads the verdict column and flags free-text verdicts', () => {
-    expect(removedBehaviourVerdicts(explain(['Replaced', 'Fewer situations: not while offline', 'Verify X']))).toEqual([
+    expect(removedBehaviourVerdicts(explain(['Replaced', 'Fewer situations: not while offline', 'Verify X'])).map(({ verdict, known }) => ({ verdict, known }))).toEqual([
       { verdict: 'Replaced', known: true },
       { verdict: 'Fewer situations', known: true },
       { verdict: 'Verify X', known: false },
@@ -198,7 +198,7 @@ describe('reportProblems: removed behaviour from explain.md', () => {
   })
 
   it('reads a verdict written in bold or italics as that verdict', () => {
-    expect(removedBehaviourVerdicts(explain(['**Dropped on purpose**: PR body', '_Mechanical_: types only', '**Verify X**']))).toEqual([
+    expect(removedBehaviourVerdicts(explain(['**Dropped on purpose**: PR body', '_Mechanical_: types only', '**Verify X**'])).map(({ verdict, known }) => ({ verdict, known }))).toEqual([
       { verdict: 'Dropped on purpose', known: true },
       { verdict: 'Mechanical', known: true },
       { verdict: 'Verify X', known: false },

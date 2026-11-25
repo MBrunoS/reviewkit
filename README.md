@@ -9,7 +9,7 @@ ReviewKit supports three parts of a reviewer’s work: **where to focus**, **the
 5. turns pre-existing bugs it finds nearby into issue drafts;
 6. writes one short report, with every finding ready to paste as a PR comment.
 
-Every regular report starts with a scripted **reading guide**: Read closely, Skim, and Safe to skip, with a location and evidence for each changed file. Findings, risk paths, removed lines and unresolved risks take priority. Unknown coverage means Skim; tests alone never make a whole source file safe to skip.
+Every regular report starts with a scripted **reading guide**: Read closely, Skim, and Safe to skip, with a location and evidence for each changed file. Findings, risk paths, removed behaviour that explain hasn't accounted for, and unresolved risks take priority; a line edited in place is not a removal. Unknown coverage means Skim; tests alone never make a whole source file safe to skip.
 
 Whenever a person still needs to check something, the report writes and links a **manual testing checklist** with starting states, exact steps, expected results and a broken-condition check. It works without app notes, including Lite reviews, and survives cleanup at finish.
 

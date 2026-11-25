@@ -9263,6 +9263,10 @@ var init_review_schema = __esm({
             removed: {
               type: "boolean"
             },
+            removedLines: {
+              type: "integer",
+              minimum: 1
+            },
             risk: {
               type: "boolean"
             },
@@ -11255,6 +11259,9 @@ function guideLocation(subject, local) {
     return `[${clean(label)}](${subject.origin ?? "https://github.com"}/${subject.repository}/blob/${subject[file.at]}/${path}#L${file.line})`;
   };
 }
+function removesLines(hunk) {
+  return substantive(hunk.removed) > substantive(hunk.added);
+}
 function readingFiles(root, base, head, config, notes, excluded = []) {
   const git2 = (args) => execFileSync6("git", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--no-renames", ...args, base, head], {
     cwd: root,
@@ -11267,13 +11274,20 @@ function readingFiles(root, base, head, config, notes, excluded = []) {
     const [, added, removed, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(stat);
     const change = changes.find((f) => (f.to ?? f.from) === path);
     const at2 = change?.to === null ? "base" : "head";
+    const deleted = at2 === "base";
+    const removals = deleted ? [] : (change?.hunks ?? []).filter(removesLines);
+    const first = deleted ? change?.hunks[0] : removals[0] ?? change?.hunks[0];
     return {
       path,
       kind: classifyPath(path, config),
       changed: (Number(added) || 0) + (Number(removed) || 0),
-      line: Math.max(1, change?.hunks[0]?.[at2 === "base" ? "oldStart" : "newStart"] ?? 1),
+      line: Math.max(1, first?.[deleted ? "oldStart" : "newStart"] ?? 1),
       at: at2,
-      removed: at2 === "base" || Number(removed) > 0,
+      removed: deleted || removals.length > 0,
+      ...removals.length ? {
+        removedLines: removals.reduce((n, h) => n + substantive(h.removed) - substantive(h.added), 0),
+        removedRanges: removals.map((h) => [h.oldStart, h.oldStart + Math.max(1, h.oldCount) - 1])
+      } : {},
       opaque: added === "-" || removed === "-" || Number(added) === 0 && Number(removed) === 0,
       risk: chooseDepth(0, [path], riskPatterns(notes)).risk,
       excluded: excluded.includes(path)
@@ -11284,24 +11298,73 @@ function mentionsPath(text3, path) {
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?<![\\w./-])${escaped}(?![\\w/-]|\\.\\w)`).test(text3);
 }
+function spelled(text3) {
+  const plain6 = text3.replace(/\\([\\`*_[\]])/g, "$1");
+  const linked = Array.from(plain6.matchAll(/\/blob\/[^/\s)]+\/([^\s)#?]+)[^\s)#]*(?:#L(\d+)(?:-L?(\d+))?)?/g), ([, encoded, start, end]) => {
+    let path = encoded;
+    try {
+      path = decodeURIComponent(encoded);
+    } catch {
+    }
+    return start ? `${path}:${start}${end ? `-${end}` : ""}` : path;
+  });
+  return [plain6, ...linked].join(" ");
+}
+function pathLocations(text3, path) {
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return Array.from(
+    text3.matchAll(new RegExp(`(?<![\\w./-])${escaped}(?::(\\d+)(?:-(\\d+))?)?(?![\\w/-]|\\.\\w)`, "g")),
+    ([, start, end]) => start ? [Number(start), Number(end ?? start)] : void 0
+  );
+}
+function namesLoosely(text3, path) {
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return pathLocations(text3, path).length > 0 || new RegExp(`(?<![\\w.-])${name}(?![\\w/-]|\\.\\w)`).test(text3);
+}
+function exactVerdict(row) {
+  const cells2 = row.text.split("|").slice(1, -1);
+  const cell = (cells2[cells2.length - 1] ?? "").trim().replace(/[*_]+/g, "");
+  return cell.startsWith(`${row.verdict}:`);
+}
+function removalEvidence(file, rows) {
+  const numbered = rows.map((row, i) => ({ ...row, n: i + 1, known: row.known && (!SETTLED_VERDICTS.includes(row.verdict) || exactVerdict(row)) }));
+  const cite = (list) => list.map((row) => `row ${row.n}: ${row.known ? row.verdict : "unknown verdict"}`).join(", ");
+  const open = numbered.filter((row) => (!row.known || !SETTLED_VERDICTS.includes(row.verdict)) && namesLoosely(spelled(row.text), file.path));
+  if (open.length) return { reason: `Removed behaviour not fully replaced (explain ${cite(open)})` };
+  if (!file.removed) return {};
+  const settling = numbered.filter((row) => row.known && SETTLED_VERDICTS.includes(row.verdict)).map((row) => ({ row, at: pathLocations(spelled(baseCell(row.text)), file.path) })).filter(({ at: at2 }) => at2.length);
+  const ranges = file.at === "base" ? void 0 : file.removedRanges;
+  const covers2 = (range) => settling.filter(({ at: at2 }) => at2.some((lines) => lines && lines[0] <= range[1] + NEARBY_LINES && lines[1] >= range[0] - NEARBY_LINES));
+  const uncovered = ranges ? ranges.filter((range) => !covers2(range).length) : settling.length ? [] : [void 0];
+  if (!uncovered.length) {
+    const used = ranges ? settling.filter((s) => ranges.some((range) => covers2(range).includes(s))) : settling;
+    return { accounted: `Removed lines accounted for in explain's Removed behaviour (${cite(used.map(({ row }) => row))})` };
+  }
+  const what = file.at === "base" ? "Deleted file" : file.removedLines ? `Net ${file.removedLines} fewer line${file.removedLines === 1 ? "" : "s"}` : "Removed lines";
+  const partly = ranges && uncovered.length < ranges.length ? `; explain's rows account for ${ranges.length - uncovered.length} of ${ranges.length} removals` : "";
+  return { reason: `${what}: check the old behaviour and its replacement${partly}` };
+}
 function buildReadingGuide(files, input) {
-  const { mechanical, findings = [], concerns = [], unchecked = [] } = input;
-  return files.map((file) => {
+  const { mechanical, findings = [], concerns = [], unchecked = [], removedBehaviour = [] } = input;
+  return files.map(({ removedRanges, ...entry }) => {
+    const file = { ...entry, ...removedRanges ? { removedRanges } : {} };
     const found = findings.filter((f) => f.path === file.path);
+    const removal = removalEvidence(file, removedBehaviour);
     const reasons = [
       ...new Set(found.map((f) => `${f.category} finding`)),
       ...file.risk ? ["Risk path"] : [],
-      ...file.removed ? ["Removed lines: check the old behaviour and its replacement"] : [],
+      ...removal.reason ? [removal.reason] : [],
       ...file.excluded ? ["Excluded from the review diffs; coverage is unknown"] : [],
       ...file.opaque ? ["No text change to inspect: check binary content or file metadata"] : [],
       ...concerns.filter((concern) => mentionsPath(concern, file.path) || !files.some((other) => mentionsPath(concern, other.path)) && file.kind !== "generated" && file.kind !== "docs").map(() => "Unresolved high-risk case or unexplained change"),
       ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => "Not checked in this review")
     ];
-    if (reasons.length) return { ...file, line: found[0]?.startLine ?? file.line, group: "Read closely", evidence: [...new Set(reasons)] };
+    if (reasons.length) return { ...entry, line: found[0]?.startLine ?? file.line, group: "Read closely", evidence: [...new Set(reasons)] };
     const groups = mechanical?.groups.filter((g) => g.files.includes(file.path)) ?? [];
     const exactRename = groups.length > 0 && groups.every((g) => !g.boundary && g.substitutions.every(({ from }) => mechanical?.leftovers.some((left) => left.name === from && !left.failed && left.total === 0))) && !mechanical?.residual.some((r) => r.path === file.path);
     const evidence = file.kind === "docs" || file.kind === "generated" ? [`Classified as ${file.kind} by the run's path rules`] : exactRename ? groups.map((g) => `Exact mechanical rename ${g.substitutions.map((s) => `${s.from} \u2192 ${s.to}`).join(", ")} across ${g.files.length} files; no residual hunks, boundary or old-name matches`) : [];
-    return { ...file, group: evidence.length ? "Safe to skip" : "Skim", evidence: evidence.length ? evidence : ["No evidence requiring closer attention; coverage is not a safety guarantee"] };
+    const accounted = removal.accounted ? [removal.accounted] : [];
+    return evidence.length ? { ...entry, group: "Safe to skip", evidence: [...evidence, ...accounted] } : { ...entry, group: "Skim", evidence: accounted.length ? accounted : ["No evidence requiring closer attention; coverage is not a safety guarantee"] };
   }).sort((a, b) => READING_GROUPS.indexOf(a.group) - READING_GROUPS.indexOf(b.group) || a.path.localeCompare(b.path));
 }
 function guideConcerns(text3, headings) {
@@ -11342,7 +11405,7 @@ function orderExplanation(summary, guide) {
     return heading + lines.map((line) => /^\|/.test(line) && index++ >= 2 ? ordered.shift() : line).join("\n");
   });
 }
-var READING_GROUPS, clean;
+var READING_GROUPS, substantive, SETTLED_VERDICTS, NEARBY_LINES, baseCell, clean;
 var init_reading_guide = __esm({
   "scripts/review/reading-guide.ts"() {
     "use strict";
@@ -11350,6 +11413,10 @@ var init_reading_guide = __esm({
     init_paths();
     init_lite_misses();
     READING_GROUPS = ["Read closely", "Skim", "Safe to skip"];
+    substantive = (lines) => lines.filter((line) => line.trim()).length;
+    SETTLED_VERDICTS = ["Replaced", "Mechanical", "Dropped on purpose"];
+    NEARBY_LINES = 2;
+    baseCell = (row) => row.split("|").slice(1, -1)[0] ?? "";
     clean = (value2) => value2.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
   }
 });
@@ -12660,6 +12727,7 @@ __export(report_exports, {
   deepReasons: () => deepReasons,
   deepSuggestion: () => deepSuggestion,
   exclusionNote: () => exclusionNote,
+  focusReasonsFor: () => focusReasonsFor,
   inlineNote: () => inlineNote,
   isNoneNote: () => isNoneNote,
   localHeadNote: () => localHeadNote,
@@ -12675,6 +12743,18 @@ import { execFileSync as execFileSync7 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { existsSync as existsSync8, readFileSync as readFileSync11, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join8 } from "node:path";
+function focusReasonsFor(value2, guide) {
+  const fix = "focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)";
+  if (!value2 || typeof value2 !== "object" || Array.isArray(value2)) throw new Error(fix);
+  const entries = Object.entries(value2);
+  const bad = entries.find(([path, reason]) => !guide.some((f) => f.path === path) || typeof reason !== "string" || !reason.trim() || reason.length > 500 || /[\r\n]/.test(reason) || copiedTextProblem(reason));
+  if (bad) throw new Error(`${fix}; ${guide.some((f) => f.path === bad[0]) ? "fix the reason for" : "not a changed file:"} ${JSON.stringify(bad[0])}`);
+  const close = (path) => guide.some((f) => f.path === path && f.group === "Read closely");
+  return {
+    reasons: Object.fromEntries(entries.filter(([path]) => close(path))),
+    dropped: entries.filter(([path]) => !close(path)).map(([path]) => path)
+  };
+}
 function isNoneNote(line) {
   const text3 = line.replace(/^[\s_*`]+|[\s_*`]+$/g, "");
   return /^\(\s*(?:none|nothing|n\/a)\b/i.test(text3) || /^(?:none|n\/a)(?:[\s.:;,!—–-]*$|\s*[:—–-]|\s*\()/i.test(text3) || /^nothing\b/i.test(text3) || /^no (?:further |other |additional |more )?(?:risks?|leads?|concerns?|items?|issues?)\b/i.test(text3);
@@ -13186,10 +13266,13 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
         ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
         ...guideConcerns(readIfThere(join8(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
       ],
-      unchecked: unchecked.map((item) => item.what)
+      unchecked: unchecked.map((item) => item.what),
+      removedBehaviour: removals
     });
-    if (prose.focusReasons !== void 0 && (!prose.focusReasons || typeof prose.focusReasons !== "object" || Array.isArray(prose.focusReasons) || Object.entries(prose.focusReasons).some(([path, reason]) => !readingGuide?.some((f) => f.path === path && f.group === "Read closely") || typeof reason !== "string" || !reason.trim() || reason.length > 500 || /[\r\n]/.test(reason) || copiedTextProblem(reason)))) {
-      throw new Error("focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)");
+    if (prose.focusReasons !== void 0) {
+      const { reasons, dropped } = focusReasonsFor(prose.focusReasons, readingGuide ?? []);
+      if (dropped.length) console.warn(`warning: dropped focusReasons for ${dropped.map((path) => JSON.stringify(path)).join(", ")}: no longer under Read closely`);
+      prose.focusReasons = reasons;
     }
     const record3 = { review, title, prose, stageNotes, scopeUnknown: run2.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
     const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`);
@@ -13447,7 +13530,7 @@ function removedBehaviourVerdicts(explain) {
     const cells2 = row.split("|").slice(1, -1).map((c) => c.trim());
     const cell = (cells2[cells2.length - 1] ?? "").replace(/\*+/g, "").replace(/^_+/, "");
     const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()));
-    return { verdict: verdict ?? cell, known: Boolean(verdict) };
+    return { verdict: verdict ?? cell, known: Boolean(verdict), text: row };
   });
 }
 function fastApprovalMarkdownProblems(report, expected) {
