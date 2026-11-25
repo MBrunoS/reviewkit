@@ -195,8 +195,13 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       summary: 'print a finished review, even after cleanup',
       audience: 'user',
     },
+    'report --html': {
+      usage: 'report <run|pr> --html [--open] [--out <file>]',
+      summary: 'write a review as a self-contained web page; --open shows it',
+      audience: 'user',
+    },
   }, {
-    options: { final: flag, show: flag, 'verification-input': flag, host: value },
+    options: { final: flag, show: flag, 'verification-input': flag, host: value, html: flag, open: flag, out: value },
     load: () => import('./report'),
   }),
   finding: withForms({

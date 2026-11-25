@@ -49,6 +49,9 @@ function outcomeOf(item: TestingCase, checks: ManualCheck[]): Outcome {
   return check.result?.status === 'fail' ? 'failed' : check.result?.status === 'pass' ? 'worked' : 'person'
 }
 
+/** A case's outcome in words ("Failed", "Worked", "Couldn't tell", …), as the report's Result column starts. */
+export const caseOutcome = (item: TestingCase, checks: ManualCheck[]): string => OUTCOME_WORDS[outcomeOf(item, checks)]
+
 const cases = (review: Review) => review.testing?.cases ?? []
 const checks = (review: Review) => review.manualChecks ?? []
 const byRisk = <T extends { risk: string }>(items: T[]) => [...items].sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk))

@@ -183,7 +183,7 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'review', 'watch', 'status', 'report --show', 'finding file', 'finding dismiss', 'finding status',
+      'run start', 'run cancel', 'review', 'watch', 'status', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
       'check config', 'compare', 'revert-check --base', 'export', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
@@ -319,7 +319,11 @@ describe('the analytics page', () => {
     }
     expect(run('status', '7', '--html').stderr).toContain('--html is about every finished review')
     expect(run('report').stderr).toContain('usage: reviewkit report <run>')
-    expect(run('report', '7-1', '--html').status).toBe(2)
+    // A run's own page is `report <run|pr> --html`; it renders no report.md alongside.
+    const missing = run('report', '7-1', '--html')
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain('no run 7-1 in this repository')
+    expect(run('report', '7-1', '--html', '--final').stderr).toContain('--final renders report.md; the page takes only --open and --out')
     const tracked = run('status', '--html', '--out', join(repo, 'docs', 'page.html'))
     expect(tracked.status).toBe(2)
     expect(tracked.stderr).toContain('is inside this repository and git does not ignore it')

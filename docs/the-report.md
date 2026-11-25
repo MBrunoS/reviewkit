@@ -124,6 +124,28 @@ It checks the shape, not whether the evidence is convincing. That part is still 
   The first review at a level has nothing to compare with, so it says it sets the baseline.
 - **The workspace is trimmed** to `report.md`, `review.json` and any unfiled drafts. The next review in the repository removes the workspaces of PRs that have closed.
 
+## The review as a web page
+
+`report.md` is long. `reviewkit report <run|pr> --html` writes the same review as one self-contained HTML page, and `--open` opens it. With a PR number it takes the PR's newest finished run (or, before any finished, the newest run that has a `review.json`).
+
+```sh
+reviewkit report 42 --open                  # the newest finished review of PR 42, opened in the browser
+reviewkit report 42-3 --html                # that run's page; prints the path
+reviewkit report 42-3 --html --out pr42.html
+```
+
+The page is built from `review.json` and the run's metadata in the state database only, so it says what `report.md`, `closeout` and the adapters say:
+- **Header:** the target with its base and head, the level and purpose, the verdict line, how the level was chosen (routing's reason, or the flag that overrode it), and the cost: the saved usage record's tokens by category and the run's budget. A QA run carries the "Not a code review" banner and its outcome line instead of a verdict.
+- **Findings** (code reviews): grouped by category and sorted by risk, collapsed to their titles. Each expands to what happens, the evidence, why, the fix, any verification and its source: a GitHub link pinned to the reviewed commit, or a `path:line` when GitHub doesn't have the head (as in the Markdown). Filter by category, file and status: the lifecycle status (new, still there) and the reviewer's decision (filed, dismissed) from [finding-lifecycle.md](finding-lifecycle.md), or disputed.
+- **Reading guide** (code reviews): files by group with their evidence and a changed-lines bar, all bars on one scale.
+- **Plan and probes** (QA runs): each case with how it was tried and what happened.
+- **Check manually / Hand-off checklist:** each manual check with a checkbox per step. Ticks are kept in the browser's `localStorage` only: never sent anywhere, and never written back to `review.json` or `checklist.md`. Record results in `checklist.md` as before.
+- **Coverage and stages**, collapsed: whether required work was done, what was not checked, skipped stages and their reasons, every stage's state, the revert check's verdicts (while `revert-check.json` is still in the workspace) and the coverage notes.
+
+The page follows the same rules as [the analytics page](analytics-page.md): the data is embedded as JSON and drawn by inline JavaScript and CSS, a `Content-Security-Policy` blocks every request, and it follows the system's light or dark setting. Every text from the review is escaped. Its links are to GitHub and open only when you click them.
+
+By default it goes to the per-user data folder, `<data folder>/reports/review-<repository>-<run>.html`, beside the analytics page, which then links each run to its page. As with the analytics page, a path inside the checkout that git doesn't ignore is refused, and a headless review can't write one.
+
 ## What a review costs
 
 `reviewkit status <run> --verbose` shows the run's stages, then what it used, per stage, host and model. `reviewkit status <N> --verbose` takes the PR's newest run.

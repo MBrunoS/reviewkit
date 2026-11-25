@@ -18,7 +18,7 @@
 import { describeTarget } from './target'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { usageError, type Args } from './args'
 import { dataDir, dbPath } from './repo'
 import { repoRoot } from './run-context'
@@ -86,7 +86,7 @@ export interface PageModel {
   timeline: {
     prs: {
       title: string
-      runs: { id: string; head: string; incremental: boolean; tracked: boolean; recorded: boolean }[]
+      runs: { id: string; repository: string; head: string; incremental: boolean; tracked: boolean; recorded: boolean }[]
       rows: { rule: string; category: string | null; where: string; cells: (Cell | null)[] }[]
     }[]
     markdownOnly: number
@@ -213,7 +213,7 @@ export function pageViews(doc: StatsExport): PageModel {
       return {
         title: `${several ? `${first.repository} ` : ''}${first.pr === null ? describeTarget(first.target ?? '') : `PR #${first.pr}`}`,
         runs: prRuns.map((run) => ({
-          id: run.id, head: run.head.slice(0, 7), incremental: run.incremental, tracked: run.outcomes !== null, recorded: run.findings !== null,
+          id: run.id, repository: run.repository, head: run.head.slice(0, 7), incremental: run.incremental, tracked: run.outcomes !== null, recorded: run.findings !== null,
         })),
         rows: [...rows.values()],
       }
@@ -281,8 +281,9 @@ export function pageViews(doc: StatsExport): PageModel {
 /**
  * The views as HTML with inline SVG charts. Runs in the browser (see the file
  * comment): keep it self-contained. Every text from the data is escaped.
+ * `reviewPages` links a run (`<repository> <run>`) to its review page.
  */
-export function renderViews(model: PageModel): string {
+export function renderViews(model: PageModel, reviewPages: Record<string, string> = {}): string {
   const esc = (value: unknown) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
   const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`
   const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n)
@@ -428,7 +429,10 @@ export function renderViews(model: PageModel): string {
     ],
     fv.prs.length ? fv.prs.map((pr) => `<h3>${esc(pr.title)}</h3>` + (pr.rows.length || pr.runs.some((r) => !r.recorded)
       ? `<div class="scroll"><table class="timeline"><caption>${esc(`Findings of ${pr.title} by review`)}</caption><thead><tr><th scope="col">Finding</th>` +
-        pr.runs.map((run) => `<th scope="col">${esc(`run ${run.id}`)}<span class="sub">${esc(`${run.head}${run.incremental ? ', incremental' : ''}${run.recorded ? '' : ', not recorded'}`)}</span></th>`).join('') +
+        pr.runs.map((run) => {
+          const page = Object.hasOwn(reviewPages, `${run.repository} ${run.id}`) ? reviewPages[`${run.repository} ${run.id}`] : null
+          return `<th scope="col">${page ? `<a href="${esc(page)}" title="This review's page">${esc(`run ${run.id}`)}</a>` : esc(`run ${run.id}`)}<span class="sub">${esc(`${run.head}${run.incremental ? ', incremental' : ''}${run.recorded ? '' : ', not recorded'}`)}</span></th>`
+        }).join('') +
         `</tr></thead><tbody>${pr.rows.map((row) => `<tr><th scope="row">${esc(row.rule)}<span class="sub">${esc(`${row.category ? `${row.category} · ` : ''}${row.where}`)}</span></th>` +
           row.cells.map((c, i) => pr.runs[i].recorded ? cell(c) : '<td class="none">not recorded</td>').join('') + '</tr>').join('')}</tbody></table></div>`
       : nothing('No findings raised.'))).join('') : nothing(noRuns)))
@@ -579,16 +583,33 @@ summary { cursor: pointer; color: var(--link); }
 @media (forced-colors: active) { .swatch { forced-color-adjust: none; } }
 `
 
-/** The page for a stats export document: one HTML file, with no external references. */
-export function analyticsHtml(doc: StatsExport): string {
-  const esc = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-  const scope = doc.filters.allRepos ? 'all repositories' : doc.repositories.join(', ')
-  const script = `(function () {
-  var data = JSON.parse(document.getElementById('reviewkit-data').textContent);
-  var pageViews = (${pageViews.toString()});
-  var renderViews = (${renderViews.toString()});
-  document.getElementById('reviewkit-report').innerHTML = renderViews(pageViews(data));
-})();`
+/** What every self-contained page carries: a title, a heading, its data and the script that draws it. */
+export interface SelfContainedPage {
+  /** The `<title>`, as text. */
+  title: string
+  /** ReviewKit's version, for the generator meta tag. */
+  version: string
+  /** Extra CSS after the shared style. */
+  style?: string
+  /** The `<header>` contents, as HTML. */
+  header: string
+  /** What the page says with JavaScript turned off, as HTML. */
+  noscript: string
+  /** Embedded as JSON in the `reviewkit-data` element. */
+  data: unknown
+  /** The inline script: reads `reviewkit-data` and fills `reviewkit-report`. */
+  script: string
+}
+
+/** HTML-escaped text. */
+export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
+/**
+ * One HTML file with no external references: the data embedded as JSON, inline
+ * CSS and JavaScript, light and dark themes, and a Content-Security-Policy that
+ * blocks every request. The analytics page and a review's page share it.
+ */
+export function selfContainedPage({ title, version, style = '', header, noscript, data, script }: SelfContainedPage): string {
   // The script must not be able to close its own element.
   if (/<\/script|<!--/i.test(script)) throw new Error('page script contains a closing script tag or comment opener')
   return `<!DOCTYPE html>
@@ -598,26 +619,68 @@ export function analyticsHtml(doc: StatsExport): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
-<meta name="generator" content="ReviewKit ${esc(doc.generatedBy.version)}">
-<title>Review analytics: ${esc(scope)}</title>
-<style>${STYLE}</style>
+<meta name="generator" content="ReviewKit ${escapeHtml(version)}">
+<title>${escapeHtml(title)}</title>
+<style>${STYLE}${style}</style>
 </head>
 <body>
-<header><h1>Review analytics</h1><p>${esc(scope)}</p></header>
-<main id="reviewkit-report"><noscript><p>This page draws its views with JavaScript, which is turned off. The data is in this file as JSON, in the element <code>reviewkit-data</code>; <code>reviewkit status --json</code> prints the same document.</p></noscript></main>
-<script type="application/json" id="reviewkit-data">${scriptJson(doc)}</script>
+<header>${header}</header>
+<main id="reviewkit-report"><noscript>${noscript}</noscript></main>
+<script type="application/json" id="reviewkit-data">${scriptJson(data)}</script>
 <script>${script}</script>
 </body>
 </html>
 `
 }
 
+/**
+ * The page for a stats export document: one HTML file, with no external references.
+ * `reviewPages` maps `<repository> <run>` to a link to that run's review page, for the runs that have one.
+ */
+export function analyticsHtml(doc: StatsExport, { reviewPages = {} }: { reviewPages?: Record<string, string> } = {}): string {
+  const scope = doc.filters.allRepos ? 'all repositories' : doc.repositories.join(', ')
+  return selfContainedPage({
+    title: `Review analytics: ${scope}`,
+    version: doc.generatedBy.version,
+    header: `<h1>Review analytics</h1><p>${escapeHtml(scope)}</p>`,
+    noscript: '<p>This page draws its views with JavaScript, which is turned off. The data is in this file as JSON, in the element <code>reviewkit-data</code>; <code>reviewkit status --json</code> prints the same document.</p>',
+    data: doc,
+    script: `(function () {
+  var data = JSON.parse(document.getElementById('reviewkit-data').textContent);
+  var reviewPages = ${scriptJson(reviewPages)};
+  var pageViews = (${pageViews.toString()});
+  var renderViews = (${renderViews.toString()});
+  document.getElementById('reviewkit-report').innerHTML = renderViews(pageViews(data), reviewPages);
+})();`,
+  })
+}
+
 // ---- writing and opening ----
+
+/** A repository key as a file-name part. */
+const fileName = (repository: string) => repository.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'repository'
 
 /** Where the page goes by default: the per-user data folder, never a checkout. */
 export function defaultReportPath(repository: string | null, env: NodeJS.ProcessEnv = process.env): string {
-  const name = repository === null ? 'all-repos' : repository.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'repository'
-  return join(dataDir(env), 'reports', `analytics-${name}.html`)
+  return join(dataDir(env), 'reports', `analytics-${repository === null ? 'all-repos' : fileName(repository)}.html`)
+}
+
+/** Where a run's review page goes by default (`reviewkit report <run> --html`): beside the analytics page, so it can link there. */
+export function reviewPagePath(repository: string, run: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(dataDir(env), 'reports', `review-${fileName(repository)}-${fileName(run)}.html`)
+}
+
+/**
+ * Links from the analytics page at `out` to the review pages that exist at
+ * their default path, keyed `<repository> <run>` as renderViews reads them.
+ */
+export function reviewPageLinks(runs: { repository: string; id: string }[], out: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const links: Record<string, string> = {}
+  for (const { repository, id } of runs) {
+    const page = reviewPagePath(repository, id, env)
+    if (existsSync(page)) links[`${repository} ${id}`] = relative(dirname(out), page).split(sep).map(encodeURIComponent).join('/')
+  }
+  return links
 }
 
 /** `path` with its deepest existing folder resolved through symlinks. */
@@ -674,7 +737,24 @@ export function openFile(path: string, { platform = process.platform, env = proc
   return { opened: true }
 }
 
-const tryRepoRoot = () => {
+/**
+ * Write a page to `out`, refusing a path in the checkout at `root` that git
+ * doesn't ignore, and with `open` show it. Logs where it went, with `what`.
+ */
+export function writePage(out: string, html: string, { root, open = false, what, command, log, opener = openFile }: {
+  root: string | undefined; open?: boolean; what: string; command: string; log: (line: string) => void; opener?: typeof openFile
+}): void {
+  const problem = trackedTreeProblem(out, root)
+  if (problem) usageError(`${command}: ${problem}`)
+  mkdirSync(dirname(out), { recursive: true })
+  writeFileSync(out, html)
+  log(`Wrote ${out} (${what})`)
+  if (!open) return
+  const opened = opener(out)
+  if (!opened.opened) log(`Could not open a browser: ${opened.why}. Open the file yourself: ${out}`)
+}
+
+export const tryRepoRoot = () => {
   try {
     return repoRoot()
   } catch {
@@ -712,12 +792,8 @@ export function analyticsMain({ positionals, values }: Args, deps: { open?: type
     db.close()
   }
   const out = values.out ? resolve(String(values.out)) : defaultReportPath(values['all-repos'] ? null : doc.repositories[0])
-  const problem = trackedTreeProblem(out, root)
-  if (problem) usageError(`reviewkit status: ${problem}`)
-  mkdirSync(dirname(out), { recursive: true })
-  writeFileSync(out, analyticsHtml(doc))
-  log(`Wrote ${out} (${doc.runs.length} finished review${doc.runs.length === 1 ? '' : 's'})`)
-  if (!values.open) return
-  const opened = (deps.open ?? openFile)(out)
-  if (!opened.opened) log(`Could not open a browser: ${opened.why}. Open the file yourself: ${out}`)
+  writePage(out, analyticsHtml(doc, { reviewPages: reviewPageLinks(doc.runs, out) }), {
+    root, open: values.open === true, what: `${doc.runs.length} finished review${doc.runs.length === 1 ? '' : 's'}`,
+    command: 'reviewkit status', log, opener: deps.open,
+  })
 }

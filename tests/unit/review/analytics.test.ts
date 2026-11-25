@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, saveReviewRecord, saveUsageCollection, stageStep, startRun, type Db, type Run, type RunConfig, type StartRun } from '../../../scripts/review/state'
 import { statsExport, statsProblems, type StatsExport } from '../../../scripts/review/stats-export'
 import type { UsageCollection } from '../../../scripts/review/usage'
+import { externalReferences, runPage } from './page-checks'
 
 let dir: string
 let db: Db
@@ -95,31 +96,6 @@ function history() {
   addFinding(db, repo, second.id, input({ startLine: 9, endLine: 10 }))
   finish(second, { fail: 'app did not start' })
   return { old, md, first, second, kept, fixed, noise }
-}
-
-/** Whatever in the page could make the browser fetch something. */
-function externalReferences(html: string): string[] {
-  const patterns = [
-    /\b(?:src|href|action|poster|srcset|data)\s*=\s*["']?\s*(?:https?:)?\/\//gi,
-    /url\(\s*["']?\s*(?:https?:)?\/\//gi,
-    /@import/gi,
-    /\bfetch\s*\(/g,
-    /\bimport\s*\(/g,
-    /^\s*import\s/gm,
-    /XMLHttpRequest|WebSocket|EventSource|sendBeacon/g,
-    /<(?:link|img|iframe|object|embed|audio|video|source)\b/gi,
-  ]
-  return patterns.flatMap((re) => html.match(re) ?? [])
-}
-
-/** Run the page's own script against a minimal document and return what it rendered. */
-function runPage(html: string): string {
-  const data = /<script type="application\/json" id="reviewkit-data">([\s\S]*?)<\/script>/.exec(html)![1]
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]
-  const main = { innerHTML: '' }
-  const document = { getElementById: (id: string) => id === 'reviewkit-data' ? { textContent: data } : id === 'reviewkit-report' ? main : null }
-  new Function('document', script)(document)
-  return main.innerHTML
 }
 
 const embedded = (html: string) => JSON.parse(/<script type="application\/json" id="reviewkit-data">([\s\S]*?)<\/script>/.exec(html)![1]) as StatsExport
