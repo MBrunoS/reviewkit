@@ -17,7 +17,7 @@ import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { enabledLenses } from './ultra-lenses'
 import { loadConfig } from './config'
-import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingFile } from './reading-guide'
+import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingEntry, type ReadingFile } from './reading-guide'
 import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
@@ -67,6 +67,26 @@ export interface Prose {
   trivial?: string
   /** A testing run's cases (testing-report.ts). */
   cases?: TestingCase[]
+}
+
+/**
+ * The report's focusReasons, checked against the reading guide. A reason must name a changed file and
+ * be one standalone line. Groups follow stage outputs (explain's Removed behaviour verdicts, #121),
+ * which can change after the reason was written, so a reason for a file no longer under Read closely
+ * is dropped and returned in `dropped` rather than refused.
+ */
+export function focusReasonsFor(value: unknown, guide: Pick<ReadingEntry, 'path' | 'group'>[]): { reasons: Record<string, string>; dropped: string[] } {
+  const fix = 'focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)'
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(fix)
+  const entries = Object.entries(value)
+  const bad = entries.find(([path, reason]) => !guide.some((f) => f.path === path) ||
+    typeof reason !== 'string' || !reason.trim() || reason.length > 500 || /[\r\n]/.test(reason) || copiedTextProblem(reason))
+  if (bad) throw new Error(`${fix}; ${guide.some((f) => f.path === bad[0]) ? 'fix the reason for' : 'not a changed file:'} ${JSON.stringify(bad[0])}`)
+  const close = (path: string) => guide.some((f) => f.path === path && f.group === 'Read closely')
+  return {
+    reasons: Object.fromEntries(entries.filter(([path]) => close(path))) as Record<string, string>,
+    dropped: entries.filter(([path]) => !close(path)).map(([path]) => path),
+  }
 }
 
 /**
@@ -686,11 +706,12 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
           ...guideConcerns(readIfThere(join(ws, 'audit.md')) ?? '', ['Untested high-risk cases', 'Needs Deep']),
         ],
         unchecked: unchecked.map((item) => item.what),
+        removedBehaviour: removals,
       })
-    if (prose.focusReasons !== undefined && (!prose.focusReasons || typeof prose.focusReasons !== 'object' || Array.isArray(prose.focusReasons) ||
-      Object.entries(prose.focusReasons).some(([path, reason]) => !readingGuide?.some((f) => f.path === path && f.group === 'Read closely') ||
-        typeof reason !== 'string' || !reason.trim() || reason.length > 500 || /[\r\n]/.test(reason) || copiedTextProblem(reason)))) {
-      throw new Error('focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)')
+    if (prose.focusReasons !== undefined) {
+      const { reasons, dropped } = focusReasonsFor(prose.focusReasons, readingGuide ?? [])
+      if (dropped.length) console.warn(`warning: dropped focusReasons for ${dropped.map((path) => JSON.stringify(path)).join(', ')}: no longer under Read closely`)
+      prose.focusReasons = reasons
     }
     const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...(exclusions ? { exclusions } : {}), ...(mechanical ? { mechanical } : {}), ...local }
     const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)

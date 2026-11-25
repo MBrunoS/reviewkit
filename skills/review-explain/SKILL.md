@@ -57,7 +57,7 @@ When `spec.ultra.fullCallChains` is true, trace each removed call through reposi
 
 Check whether each replacement runs in every old situation: mounted/unmounted screens, connected/disconnected sockets, first open, tabs, callers, job timing. “Yes, except…” means No. One replaced neighbor effect never accounts for a dropped effect.
 
-Use one table row per effect: `What it did (base) | Now done by (head) | Same situations? | Verdict`. Merge only identical effects with identical verdicts. Link base and head locations. Batch code with no effect (types/imports/renames or state removed with its setter) in one Mechanical row.
+Use one table row per effect: `What it did (base) | Now done by (head) | Same situations? | Verdict`. Merge only identical effects with identical verdicts. Link base and head locations, with the file's path in each. The reading guide settles a removal only from the base cell: link each removed block at its first line (`path:line` or a pinned link), or the file stays Read closely. Batch code with no effect (types/imports/renames or state removed with its setter) in one Mechanical row.
 
 The Verdict cell must begin with one of these words, written plain (no bold, italics or code): `Replaced: …`, not `**Replaced**: …`. The report's render refuses any other start.
 
