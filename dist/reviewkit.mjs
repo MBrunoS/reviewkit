@@ -10115,6 +10115,77 @@ var init_path_rules = __esm({
   }
 });
 
+// scripts/review/routing-signals.ts
+function changeRegions(hunks) {
+  let regions = 0;
+  let end = -Infinity;
+  let lines = 0;
+  const close = () => {
+    if (end > -Infinity) regions += Math.max(1, Math.ceil(lines / REGION_LINES));
+  };
+  for (const hunk of [...hunks].sort((a, b) => a.newStart - b.newStart)) {
+    if (hunk.newStart - end > REGION_GAP) {
+      close();
+      lines = 0;
+    }
+    lines += nonTrivialLines([hunk]);
+    end = Math.max(end, hunk.newStart + Math.max(hunk.newCount, 1) - 1);
+  }
+  close();
+  return regions;
+}
+function trivialLines(lines) {
+  let inBlock = false;
+  return lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    if (DIRECTIVE.test(line)) return false;
+    if (inBlock) {
+      const at2 = line.indexOf("*/");
+      if (at2 < 0) return true;
+      inBlock = false;
+      return !line.slice(at2 + 2).trim();
+    }
+    if (BLOCK_WHOLE.test(line)) {
+      inBlock = !line.includes("*/", line.indexOf("/*") + 2);
+      return true;
+    }
+    return LINE_COMMENT.test(line) || HTML_WHOLE.test(line) || CLOSE_ONLY.test(line) || STAR_ALONE.test(line);
+  });
+}
+function changeSignals(changes) {
+  let regions = 0;
+  let capped = 0;
+  for (const { hunks } of changes.open) {
+    const count = hunks.length ? changeRegions(hunks) : 1;
+    if (count > REGION_CAP) capped++;
+    regions += Math.min(count, REGION_CAP);
+  }
+  return {
+    files: changes.open.length,
+    regions,
+    renames: changes.groups.filter((group) => !group.boundary).length,
+    lines: nonTrivialLines(changes.open.flatMap(({ hunks }) => hunks)),
+    capped
+  };
+}
+var REGION_GAP, REGION_LINES, REGION_CAP, LINE_COMMENT, BLOCK_WHOLE, HTML_WHOLE, CLOSE_ONLY, STAR_ALONE, DIRECTIVE, nonTrivialLines;
+var init_routing_signals = __esm({
+  "scripts/review/routing-signals.ts"() {
+    "use strict";
+    REGION_GAP = 10;
+    REGION_LINES = 40;
+    REGION_CAP = 4;
+    LINE_COMMENT = /^\s*(?:\/\/|#(?:\s|$)(?!\s*(?:if|ifdef|ifndef|else|elif|endif|define|undef|include|import|pragma|error|warning|line)\b)|--(?:\s|$))/;
+    BLOCK_WHOLE = /^\s*\/\*(?:(?!\*\/).)*(?:\*\/\s*)?$/;
+    HTML_WHOLE = /^\s*<!--(?:(?!-->).)*(?:-->\s*)?$/;
+    CLOSE_ONLY = /^\s*(?:\*\/|-->)\s*$/;
+    STAR_ALONE = /^\s*\*(?:\s*$|\s+@\w)/;
+    DIRECTIVE = /@ts-|eslint|prettier-ignore|biome-ignore|istanbul|c8 ignore|noqa|type:\s*ignore|pragma|go:[a-z]|nolint|rubocop|pylint|mypy|@flow/i;
+    nonTrivialLines = (hunks) => hunks.reduce((n, hunk) => n + [hunk.removed, hunk.added].reduce((m, lines) => m + trivialLines(lines).filter((t) => !t).length, 0), 0);
+  }
+});
+
 // scripts/review/depth.ts
 function levelOverride(values2, warn = console.error) {
   const set = LEVEL_FLAGS.filter((flag2) => values2[flag2] === true);
@@ -10126,17 +10197,25 @@ function levelOverride(values2, warn = console.error) {
 function riskPathRules(notes) {
   return pathRules(notes, "Risk paths");
 }
-function chooseDepth(places, paths, patterns, override, renames = [], units = [], shared = []) {
-  const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
-  const level = risk || places >= 16 ? "deep" : places <= 3 && units.length <= 1 && !shared.length ? "lite" : "standard";
-  const locations2 = renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`;
+function signalsReason(signals, renames = []) {
+  const cap = signals.capped ? ` (at most ${REGION_CAP} counted per file)` : "";
+  const overLite = signals.regions + signals.renames <= LITE_CHANGES && signals.lines > LITE_LINES ? ` (more than ${LITE_LINES} for Lite)` : "";
+  const counts = (other) => `${plural(signals.regions, `${other}change region`)} in ${plural(signals.files, "file")}${cap}, ${plural(signals.lines, "non-trivial line")}${overLite}`;
+  if (!renames.some((group) => !group.boundary)) return counts("");
+  return `${renameReason(renames)}; ${signals.files ? counts("other ") : "no other changes"}`;
+}
+function chooseDepth(signals, paths, patterns, override, renames = [], units = [], shared = []) {
+  const risk = riskPath(paths, patterns);
+  const changes = signals.regions + signals.renames;
+  const broad = changes >= DEEP_CHANGES && (signals.files > 1 || units.length > 1) && signals.lines > 0;
+  const level = risk || broad ? "deep" : changes <= LITE_CHANGES && signals.lines <= LITE_LINES && units.length <= 1 && !shared.length ? "lite" : "standard";
   const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : "";
   const unitReason = units.length > 1 ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(", ")}${moreUnits})` : "";
   const first = shared[0];
   const dependentCount = first?.dependents.length ?? 0;
   const callers = dependentCount ? ` (declared as a dependency by ${dependentCount} workspace unit${dependentCount === 1 ? "" : "s"})` : "";
   const sharedReason = first ? `; shared path ${JSON.stringify(first.path)}${callers}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}` : "";
-  const reason = risk ? `risk path ${risk}` : locations2 + unitReason + sharedReason;
+  const reason = `${risk ? `risk path ${risk}; ` : ""}${signalsReason(signals, renames)}${unitReason}${sharedReason}`;
   return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
 }
 function renameLabel(group) {
@@ -10144,12 +10223,11 @@ function renameLabel(group) {
   const more = group.substitutions.length - 2;
   return more > 0 ? `${shown} and ${more} more` : shown;
 }
-function renameReason(places, renames) {
+function renameReason(renames) {
   const collapsed = renames.filter((group) => !group.boundary);
   const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
   const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : "";
-  const other = places - collapsed.length;
-  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}; ${other ? `${other} other location${other === 1 ? "" : "s"}` : "no other locations"}`;
+  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}`;
 }
 function explanationLayout(level, { subagents, host, headless }) {
   if (level === "lite" || level === "quick") return { inline: true, reason: `${levelName(level)} is one pass` };
@@ -10193,19 +10271,39 @@ function estimateInput(level, diffBytes, history) {
   const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
   return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
 }
-var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, defaultRiskPaths, riskPatterns, deepWorkflow, STANDARD_OUTPUT, STANDARD_PLAN_CASES, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
+var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, DEFAULT_RISK_PATHS, riskPatterns, riskPath, LITE_CHANGES, LITE_LINES, DEEP_CHANGES, plural, deepWorkflow, STANDARD_OUTPUT, STANDARD_PLAN_CASES, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
 var init_depth = __esm({
   "scripts/review/depth.ts"() {
     "use strict";
     init_path_rules();
+    init_routing_signals();
     LEVELS = ["lite", "standard", "deep", "ultra"];
     STORED_LEVELS = [...LEVELS, "quick"];
     isStoredLevel = (level) => STORED_LEVELS.includes(level);
     LEVEL_FLAGS = ["lite", "standard", "deep", "ultra", "quick"];
     QUICK_DEPRECATION = "warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.";
     ULTRA_HINT = "Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.";
-    defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i;
+    DEFAULT_RISK_PATHS = [
+      /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
+      // ORM and migration tool directories, and Prisma schema files
+      /(?:^|\/)(?:prisma|drizzle|alembic|flyway|liquibase)(?:\/|$)|\.prisma$/i,
+      // Rails' db/schema.rb and structure.sql, and SQL files named or filed under schema: schema.sql, db-schema.sql, schema/user.sql
+      /(?:^|\/)(?:schema\.rb|structure\.sql)$|(?:^|[/._-])schema(?:[._-][^/]*)?\.sql$|(?:^|\/)schema\/(?:[^/]+\/)*[^/]+\.sql$/i,
+      // A schema under a db or database directory: src/db/schema.ts, packages/database/schema/users.ts
+      /(?:^|\/)(?:db|database)\/(?:[^/]+\/)*?(?:[^/]*[._-])?schema(?:[/._-]|$)/i,
+      // A code file named exactly schema, or in a schema directory: src/lib/schema.ts (Drizzle), models/schema.py, src/schema/index.ts
+      /(?:^|\/)schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:[cm]?[jt]sx?|py|rb|go|rs|kt|java|cs|php|exs?)$/i,
+      // API contracts: protobuf files; GraphQL schemas, not client queries (schema.graphql, user.schema.gql, schema/*.graphql, *.graphqls)
+      /\.proto$|\.graphqls$|(?:^|[/.])schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:graphql|gql)$/i,
+      // OpenAPI and Swagger spec files, not their UI assets or guides: openapi.yaml, api/openapi.schema.yaml, swagger/v1.json
+      /(?:^|[/._-])(?:openapi|swagger)(?:[._-][^/]*)?\.(?:ya?ml|json)$|(?:^|\/)(?:openapi|swagger)\/(?:[^/]+\/)*[^/]+\.(?:ya?ml|json)$/i
+    ];
     riskPatterns = (notes) => riskPathRules(notes).patterns;
+    riskPath = (paths, patterns) => paths.find((path) => DEFAULT_RISK_PATHS.some((pattern) => pattern.test(path)) || patterns.some((pattern) => pattern.test(path)));
+    LITE_CHANGES = 3;
+    LITE_LINES = 60;
+    DEEP_CHANGES = 16;
+    plural = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
     deepWorkflow = (level) => level === "deep" || level === "ultra";
     STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 };
     STANDARD_PLAN_CASES = 10;
@@ -10841,7 +10939,7 @@ function readingFiles(root, base, head, config, notes, excluded = []) {
         removedRanges: removals.map((h) => [h.oldStart, h.oldStart + Math.max(1, h.oldCount) - 1])
       } : {},
       opaque: added === "-" || removed === "-" || Number(added) === 0 && Number(removed) === 0,
-      risk: chooseDepth(0, [path], riskPatterns(notes)).risk,
+      risk: riskPath([path], riskPatterns(notes)) !== void 0,
       excluded: excluded.includes(path)
     };
   });
@@ -13258,7 +13356,7 @@ function median2(values2) {
 function statsSummary(doc) {
   const where = !doc.filters.allRepos ? doc.repositories[0] : `${doc.repositories.length} ${doc.repositories.length === 1 ? "repository" : "repositories"}`;
   const window = [doc.filters.pr !== null && `PR #${doc.filters.pr}`, doc.filters.since && `finished since ${doc.filters.since}`].filter(Boolean).join(", ");
-  const lines = [`${plural(doc.runs.length, "finished review")} in ${where}${window ? ` (${window})` : ""}.`];
+  const lines = [`${plural2(doc.runs.length, "finished review")} in ${where}${window ? ` (${window})` : ""}.`];
   if (!doc.runs.length) return lines;
   const levels = [...new Set(doc.runs.map(({ level }) => level))].sort();
   lines.push("", ["LEVEL", "FULL", "INCREMENTAL", "WITH USAGE", "MEDIAN TOKENS"].join("	"));
@@ -13288,7 +13386,7 @@ function statsSummary(doc) {
   const withUsage = doc.runs.filter(({ usage }) => usage).length;
   lines.push("");
   if (withUsage) {
-    lines.push(`Most tokens, over ${plural(withUsage, "review")} with recorded usage:`, `  stages: ${top(stageTotals)}`, `  models: ${top(modelTotals)}`);
+    lines.push(`Most tokens, over ${plural2(withUsage, "review")} with recorded usage:`, `  stages: ${top(stageTotals)}`, `  models: ${top(modelTotals)}`);
   } else lines.push("No usage recorded. reviewkit status <run> --verbose --record saves it while host logs are available.");
   const ran = /* @__PURE__ */ new Map();
   for (const run2 of doc.runs) {
@@ -13303,7 +13401,7 @@ function statsSummary(doc) {
   const failed = [...ran].filter(([, { failed: n }]) => n);
   lines.push(failed.length ? `Stages left failed: ${failed.map(([stage, { ran: n, failed: f }]) => `${stage} ${f} of ${n} (${Math.round(100 * f / n)}%)`).join(", ")}` : "Stages left failed: none. A failed stage that was retried is not counted.");
   const { runs: tracked, byRule, byModel } = doc.findingOutcomes;
-  lines.push("", `Finding outcomes from ${plural(tracked.tracked, "run")} with statuses` + (tracked.untracked ? ` and ${plural(tracked.untracked, "older run")} without (counted as unknown)` : "") + ". Counts per PR finding, not a quality score.");
+  lines.push("", `Finding outcomes from ${plural2(tracked.tracked, "run")} with statuses` + (tracked.untracked ? ` and ${plural2(tracked.untracked, "older run")} without (counted as unknown)` : "") + ". Counts per PR finding, not a quality score.");
   if (!byRule.length) lines.push("No findings recorded.");
   else {
     const columns = ["findings", "filed", "dismissed", "resolved", "unknown"];
@@ -13327,7 +13425,7 @@ function statsSummary(doc) {
     const { liteRuns, escalations: up } = lite;
     lines.push(
       "",
-      `Routing, over ${plural(lite.runs.recorded, "review")} that recorded it` + (lite.runs.unrecorded ? ` (left out: ${lite.runs.unrecorded} older)` : "") + ":",
+      `Routing, over ${plural2(lite.runs.recorded, "review")} that recorded it` + (lite.runs.unrecorded ? ` (left out: ${lite.runs.unrecorded} older)` : "") + ":",
       `  routed: ${lite.routed.total ? share(lite.routed) : "none"}`,
       `  overridden: ${lite.overridden.total ? share(lite.overridden) : "none"}`,
       `Lite reviews: ${liteRuns.total}, ${liteRuns.suggested} suggesting a deeper level. Followed by a full, deeper review: ${up.total}` + (up.total ? ` (${up.suggested} suggested by Lite, ${up.sameHead} on the same head)` : "") + "."
@@ -13339,13 +13437,13 @@ function statsSummary(doc) {
   const fastApproval = lite?.fastApproval;
   if (fastApproval) {
     const { ready, closerLook, readyEscalations, readyMisses } = fastApproval;
-    lines.push(`Fast approval: ${ready} ready, ${closerLook} closer look. Lite misses after a ready verdict: ${readyMisses} across ${plural(readyEscalations, "deeper review")}.`);
+    lines.push(`Fast approval: ${ready} ready, ${closerLook} closer look. Lite misses after a ready verdict: ${readyMisses} across ${plural2(readyEscalations, "deeper review")}.`);
   }
   const stageYield2 = doc.stageYield;
   if (stageYield2) {
     const { measured, noUsage, noStatuses } = stageYield2.runs;
     const left = [noUsage && `${noUsage} without usage`, noStatuses && `${noStatuses} without statuses`].filter(Boolean);
-    lines.push("", `Accepted findings per 1k input tokens, over ${plural(measured, "run")} with usage and statuses` + (left.length ? ` (left out: ${left.join(", ")})` : "") + ". Accepted is filed or resolved, and not dismissed.");
+    lines.push("", `Accepted findings per 1k input tokens, over ${plural2(measured, "run")} with usage and statuses` + (left.length ? ` (left out: ${left.join(", ")})` : "") + ". Accepted is filed or resolved, and not dismissed.");
     const per1k = (r) => r === null ? "n/a" : r.toFixed(3);
     for (const { level, total, stages } of stageYield2.levels) {
       lines.push("", ["LEVEL " + level, "INPUT", "FINDINGS", "ACCEPTED", "DISMISSED", "OPEN", "PER 1K"].join("	"));
@@ -13364,7 +13462,7 @@ function statsSummary(doc) {
   }
   return lines;
 }
-var STATS_VERSION, addTokens, noTokens, allTokens, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join8, findingCells, tokens, plural;
+var STATS_VERSION, addTokens, noTokens, allTokens, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join8, findingCells, tokens, plural2;
 var init_stats_export = __esm({
   "scripts/review/stats-export.ts"() {
     "use strict";
@@ -13506,7 +13604,7 @@ var init_stats_export = __esm({
       f.dismissalKind
     ]);
     tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
-    plural = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
+    plural2 = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
   }
 });
 
@@ -13766,7 +13864,7 @@ function pageViews(doc) {
 }
 function renderViews(model, reviewPages = {}) {
   const esc = (value2) => String(value2).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const plural2 = (n, word2, many = `${word2}s`) => `${n} ${n === 1 ? word2 : many}`;
+  const plural3 = (n, word2, many = `${word2}s`) => `${n} ${n === 1 ? word2 : many}`;
   const tokens2 = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
   const bytes = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
   const percent = (r) => `${Math.round(r * 100)}%`;
@@ -13803,7 +13901,7 @@ function renderViews(model, reviewPages = {}) {
   const noRuns = "No finished reviews to show.";
   const { header, tokens: tv, breakdown: bv, timeline: fv, rules: rv, stages: sv, yield: yv, lite: lv } = model;
   const parts = [];
-  const scope = header.allRepos ? `every repository in the database (${plural2(header.repositories.length, "repository", "repositories")})` : header.repositories.join(", ");
+  const scope = header.allRepos ? `every repository in the database (${plural3(header.repositories.length, "repository", "repositories")})` : header.repositories.join(", ");
   const filters = [header.pr !== null ? `PR #${header.pr}` : "", header.since ? `finished since ${time(header.since)}` : ""].filter(Boolean);
   parts.push(`<section aria-labelledby="about"><h2 id="about">About this page</h2><dl class="about"><dt>Scope</dt><dd>${esc(scope)}${filters.length ? esc(`, ${filters.join(", ")}`) : ""}</dd><dt>Finished reviews</dt><dd>${header.runs}${header.first ? esc(`, finished from ${time(header.first)} to ${time(header.last)}`) : ""}</dd><dt>Generated</dt><dd>${esc(`${time(header.generatedAt)} by ReviewKit ${header.version}`)}</dd></dl><p>Tokens are what the host logs recorded: uncached input, cache writes, cache reads and output. A measurement a run never recorded is shown as missing, not as zero. <code>reviewkit status --json</code> prints the same data.</p></section>`);
   const categories = ["uncached input", "cache writes", "cache reads", "output"];
@@ -13813,10 +13911,10 @@ function renderViews(model, reviewPages = {}) {
     "Tokens by category against diff size, per level",
     `Each finished review's saved usage, split into uncached input, cache writes, cache reads and output, with the size of the diff it reviewed. Reviews are grouped by review level and sorted by diff size. Bars share one scale across levels.`,
     [
-      ...tv.unmeasured ? [`${plural2(tv.unmeasured, "review")} of ${header.runs} ${tv.unmeasured === 1 ? "has" : "have"} no usage record. ${tv.unmeasured === 1 ? "It is" : "They are"} listed as "no usage record", not drawn as zero. reviewkit status <run> --verbose --record saves usage while host logs exist.`] : [],
-      ...tv.noDiffSize ? [`${plural2(tv.noDiffSize, "review")} predate${tv.noDiffSize === 1 ? "s" : ""} stored settings, so ${tv.noDiffSize === 1 ? "its" : "their"} diff size is unknown; ${tv.noDiffSize === 1 ? "it is" : "they are"} listed last.`] : [],
-      ...tv.partial ? [`${plural2(tv.partial, "review")} with usage ${tv.partial === 1 ? "has" : "have"} collection gaps, so the totals may be low:`] : [],
-      ...tv.gaps.map((gap) => `${gap.text} (${plural2(gap.runs, "review")})`)
+      ...tv.unmeasured ? [`${plural3(tv.unmeasured, "review")} of ${header.runs} ${tv.unmeasured === 1 ? "has" : "have"} no usage record. ${tv.unmeasured === 1 ? "It is" : "They are"} listed as "no usage record", not drawn as zero. reviewkit status <run> --verbose --record saves usage while host logs exist.`] : [],
+      ...tv.noDiffSize ? [`${plural3(tv.noDiffSize, "review")} predate${tv.noDiffSize === 1 ? "s" : ""} stored settings, so ${tv.noDiffSize === 1 ? "its" : "their"} diff size is unknown; ${tv.noDiffSize === 1 ? "it is" : "they are"} listed last.`] : [],
+      ...tv.partial ? [`${plural3(tv.partial, "review")} with usage ${tv.partial === 1 ? "has" : "have"} collection gaps, so the totals may be low:`] : [],
+      ...tv.gaps.map((gap) => `${gap.text} (${plural3(gap.runs, "review")})`)
     ],
     header.runs ? tv.levels.map(({ level, runs }) => `<h3>Level: ${esc(level)}</h3>` + bars(
       `Tokens by category for ${level} reviews, by diff size`,
@@ -13875,10 +13973,10 @@ function renderViews(model, reviewPages = {}) {
     "Stage and model breakdown over time",
     `All four token categories added together, per review in the order reviews finished, split by the stage the host logs attributed each call to, and by host and model. "setup" is work before the first stage; "other" is calls the logs could not attach to a stage.`,
     [
-      ...bv.unmeasured ? [`${plural2(bv.unmeasured, "review")} ${bv.unmeasured === 1 ? "has" : "have"} no usage record; ${bv.unmeasured === 1 ? "its row says so" : "their rows say so"} instead of showing zero.`] : [],
+      ...bv.unmeasured ? [`${plural3(bv.unmeasured, "review")} ${bv.unmeasured === 1 ? "has" : "have"} no usage record; ${bv.unmeasured === 1 ? "its row says so" : "their rows say so"} instead of showing zero.`] : [],
       ...bv.folded.stages.length ? [`"all others" adds up the smaller stages: ${bv.folded.stages.join(", ")}.`] : [],
       ...bv.folded.models.length ? [`"all others" adds up the smaller models: ${bv.folded.models.join(", ")}.`] : [],
-      ...tv.partial ? [`${plural2(tv.partial, "review")} with usage ${tv.partial === 1 ? "has" : "have"} collection gaps (see the first view).`] : []
+      ...tv.partial ? [`${plural3(tv.partial, "review")} with usage ${tv.partial === 1 ? "has" : "have"} collection gaps (see the first view).`] : []
     ],
     header.runs ? bv.stages.length ? `<h3>By stage</h3>${overTime("byStage", bv.stages, "stage")}${breakdownTable("byStage", bv.stages, "stage")}<h3>By host and model</h3>${overTime("byModel", bv.models, "model")}${breakdownTable("byModel", bv.models, "model")}` : nothing("No review in this range has a usage record, so there is nothing to break down.") : nothing(noRuns)
   ));
@@ -13893,8 +13991,8 @@ function renderViews(model, reviewPages = {}) {
     "Findings timeline per PR",
     `Each finding a review raised, one row per finding and one column per finished review of the PR, oldest first. A cell shows the finding's lifecycle status in that review (new, still there, resolved) and the reviewer's decision (filed, or dismissed and why: contradicted, decided, not-worth-it, or unknown when recorded before kinds) with its reason. A finding keeps its row across reviews through its lifecycle track.`,
     [
-      ...fv.untracked ? [`${plural2(fv.untracked, "review")} finished before ReviewKit recorded statuses: ${fv.untracked === 1 ? "its" : "their"} findings show "unknown" and cannot be linked across reviews, so each gets its own row.`] : [],
-      ...fv.markdownOnly ? [`${plural2(fv.markdownOnly, "review")} ${fv.markdownOnly === 1 ? "is" : "are"} kept only as Markdown, with no structured findings; ${fv.markdownOnly === 1 ? "its column says" : "their columns say"} "not recorded".`] : []
+      ...fv.untracked ? [`${plural3(fv.untracked, "review")} finished before ReviewKit recorded statuses: ${fv.untracked === 1 ? "its" : "their"} findings show "unknown" and cannot be linked across reviews, so each gets its own row.`] : [],
+      ...fv.markdownOnly ? [`${plural3(fv.markdownOnly, "review")} ${fv.markdownOnly === 1 ? "is" : "are"} kept only as Markdown, with no structured findings; ${fv.markdownOnly === 1 ? "its column says" : "their columns say"} "not recorded".`] : []
     ],
     fv.prs.length ? fv.prs.map((pr) => `<h3>${esc(pr.title)}</h3>` + (pr.rows.length || pr.runs.some((r) => !r.recorded) ? `<div class="scroll"><table class="timeline"><caption>${esc(`Findings of ${pr.title} by review`)}</caption><thead><tr><th scope="col">Finding</th>` + pr.runs.map((run2) => {
       const page = Object.hasOwn(reviewPages, `${run2.repository} ${run2.id}`) ? reviewPages[`${run2.repository} ${run2.id}`] : null;
@@ -13913,8 +14011,8 @@ function renderViews(model, reviewPages = {}) {
     "Rule hit and dismissal rates",
     `Per rule: how many reviews raised it, and each PR finding counted once by its latest decision and lifecycle status. The dismissal rate is dismissed findings divided by tracked findings of that rule. Dismissals are split by kind: contradicted (the code handles it), decided (settled outside the code), not-worth-it, and untyped (recorded before kinds). These are inputs for judging a rule, not a quality score.`,
     [
-      ...rv.untracked ? [`${plural2(rv.untracked, "review")} finished before statuses existed. ${rv.untracked === 1 ? "Its" : "Their"} findings count as "unknown" and are left out of the rate. A rule with only unknown findings has no rate, not 0%.`] : [],
-      ...rv.runsWithoutFindings ? [`${plural2(rv.runsWithoutFindings, "review")} ${rv.runsWithoutFindings === 1 ? "has" : "have"} no structured findings (Markdown only) and ${rv.runsWithoutFindings === 1 ? "is" : "are"} left out of "raised in".`] : [],
+      ...rv.untracked ? [`${plural3(rv.untracked, "review")} finished before statuses existed. ${rv.untracked === 1 ? "Its" : "Their"} findings count as "unknown" and are left out of the rate. A rule with only unknown findings has no rate, not 0%.`] : [],
+      ...rv.runsWithoutFindings ? [`${plural3(rv.runsWithoutFindings, "review")} ${rv.runsWithoutFindings === 1 ? "has" : "have"} no structured findings (Markdown only) and ${rv.runsWithoutFindings === 1 ? "is" : "are"} left out of "raised in".`] : [],
       ...rv.byModel.some((m) => m.name === "unknown") ? ['Findings without recorded source models count under the model "unknown".'] : []
     ],
     rv.byRule.length ? bars(
@@ -13925,7 +14023,7 @@ function renderViews(model, reviewPages = {}) {
       1,
       percent
     ) + table(
-      `Hits and outcomes per rule (over ${plural2(rv.runsWithFindings, "review")} with structured findings)`,
+      `Hits and outcomes per rule (over ${plural3(rv.runsWithFindings, "review")} with structured findings)`,
       ["Rule", "Raised in reviews", "PR findings", "Filed", "Dismissed", "Dismissed by kind", "Resolved", "Unknown", "Dismissal rate"],
       rv.byRule.map((r) => {
         const [name, ...rest] = counts(r);
@@ -13962,12 +14060,12 @@ function renderViews(model, reviewPages = {}) {
     "Accepted findings per 1k input tokens, by level and stage",
     `Per review level and stage: input tokens (uncached input, cache writes and cache reads), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
     yv ? [
-      ...yv.runs.noUsage ? [`${plural2(yv.runs.noUsage, "review")} without a usage record ${yv.runs.noUsage === 1 ? "is" : "are"} left out.`] : [],
-      ...yv.runs.noStatuses ? [`${plural2(yv.runs.noStatuses, "review")} that predate${yv.runs.noStatuses === 1 ? "s" : ""} finding statuses ${yv.runs.noStatuses === 1 ? "is" : "are"} left out.`] : [],
+      ...yv.runs.noUsage ? [`${plural3(yv.runs.noUsage, "review")} without a usage record ${yv.runs.noUsage === 1 ? "is" : "are"} left out.`] : [],
+      ...yv.runs.noStatuses ? [`${plural3(yv.runs.noStatuses, "review")} that predate${yv.runs.noStatuses === 1 ? "s" : ""} finding statuses ${yv.runs.noStatuses === 1 ? "is" : "are"} left out.`] : [],
       ...yv.levels.some((l) => l.stages.some((r) => r.stage === "unattributed")) ? ['Findings whose review did not record a source stage count under "unattributed", which has no tokens.'] : []
     ] : ["This document has no stage measurements."],
     !header.runs ? nothing(noRuns) : yv && yv.levels.length ? yv.levels.map(({ level, total, stages }) => `<h3>Level: ${esc(level)}</h3>` + table(
-      `Findings per input token by stage, ${level} reviews (over ${plural2(total.runs, "review")})`,
+      `Findings per input token by stage, ${level} reviews (over ${plural3(total.runs, "review")})`,
       ["Stage", "Reviews", "Input tokens", "Findings", "Accepted", "Filed", "Resolved", "Dismissed", "Open", "Confirmed", "Disputed", "Accepted per 1k input"],
       [...stages, { stage: "all stages", ...total }].map((r) => [
         r.stage,
@@ -13993,7 +14091,7 @@ function renderViews(model, reviewPages = {}) {
     "lite",
     "Lite: routed share and misses",
     "Reviews by level, routed automatically or overridden by a flag (counted apart). A Lite review is escalated when a full review at a deeper level of the same PR follows it, on its head or a head that only adds commits. A Blocker or Should fix that review raised on a line Lite's diff covered is a Lite miss.",
-    lv ? lv.runs.unrecorded ? [`${plural2(lv.runs.unrecorded, "review")} from before routing was recorded ${lv.runs.unrecorded === 1 ? "is" : "are"} left out.`] : [] : ["This document has no routing measurements."],
+    lv ? lv.runs.unrecorded ? [`${plural3(lv.runs.unrecorded, "review")} from before routing was recorded ${lv.runs.unrecorded === 1 ? "is" : "are"} left out.`] : [] : ["This document has no routing measurements."],
     !header.runs ? nothing(noRuns) : lv && lv.runs.recorded && up ? table("Reviews by level, and Lite misses", ["How the level was chosen", "Reviews", ...levelNames, "Lite reviews suggesting deeper", "Escalated", "Escalated as suggested", "Lite misses"], [
       ["Routed", lv.routed.total, ...levelNames.map((l) => share(lv.routed[l], lv.routed.total)), "", "", "", ""],
       ["Overridden", lv.overridden.total, ...levelNames.map((l) => share(lv.overridden[l], lv.overridden.total)), "", "", "", ""],
@@ -14404,7 +14502,7 @@ function runMeta(db, run2, repository) {
 }
 function renderReviewPage(doc) {
   const esc = (value2) => String(value2).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const plural2 = (n, word2, many = `${word2}s`) => `${n} ${n === 1 ? word2 : many}`;
+  const plural3 = (n, word2, many = `${word2}s`) => `${n} ${n === 1 ? word2 : many}`;
   const tokens2 = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
   const time = (at2) => at2.replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC");
   const short3 = (sha) => sha.slice(0, 12);
@@ -14475,7 +14573,7 @@ function renderReviewPage(doc) {
   const usage = run2?.usage;
   const all = usage ? usage.tokens.input + usage.tokens.cacheWrite + usage.tokens.cacheRead + usage.tokens.output : 0;
   const budget = review.coverage?.budget;
-  const cost = (usage ? `${esc(tokens2(all))} tokens over ${esc(plural2(usage.calls, "call"))}<span class="sub">${esc(`uncached input ${tokens2(usage.tokens.input)} \xB7 cache writes ${tokens2(usage.tokens.cacheWrite)} \xB7 cache reads ${tokens2(usage.tokens.cacheRead)} \xB7 output ${tokens2(usage.tokens.output)}`)}</span>` + (usage.gaps.length ? `<span class="sub">${esc(`Collection gaps, so the total may be low: ${usage.gaps.join(" ")}`)}</span>` : "") : `<span class="missing">${esc(run2 ? `no usage record; reviewkit status ${run2.id} --verbose --record saves it while host logs exist` : "no run metadata")}</span>`) + (budget ? `<span class="sub">${esc(`Budget ${tokens2(budget.tokens)} tokens${budget.used !== null ? `, ${tokens2(budget.used)} used` : ""}${budget.decision ? `, decided to ${budget.decision}` : ""}`)}</span>` : "");
+  const cost = (usage ? `${esc(tokens2(all))} tokens over ${esc(plural3(usage.calls, "call"))}<span class="sub">${esc(`uncached input ${tokens2(usage.tokens.input)} \xB7 cache writes ${tokens2(usage.tokens.cacheWrite)} \xB7 cache reads ${tokens2(usage.tokens.cacheRead)} \xB7 output ${tokens2(usage.tokens.output)}`)}</span>` + (usage.gaps.length ? `<span class="sub">${esc(`Collection gaps, so the total may be low: ${usage.gaps.join(" ")}`)}</span>` : "") : `<span class="missing">${esc(run2 ? `no usage record; reviewkit status ${run2.id} --verbose --record saves it while host logs exist` : "no run metadata")}</span>`) + (budget ? `<span class="sub">${esc(`Budget ${tokens2(budget.tokens)} tokens${budget.used !== null ? `, ${tokens2(budget.used)} used` : ""}${budget.decision ? `, decided to ${budget.decision}` : ""}`)}</span>` : "");
   const verdictClass = testing ? "qa" : review.verdict.blocking ? "blocking" : review.verdict.counts["Should fix"] ? "asks" : "clear";
   const verdictNotes = presentation.stageNotes.filter((note) => /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note));
   parts.push(`<section aria-labelledby="about"><h2 id="about" class="visually-hidden">About this review</h2><p class="verdict v-${verdictClass}">${esc(labels.verdict)}</p>` + (review.verdict.fastApproval ? `<p>${esc(`Fast approval: ${review.verdict.fastApproval.outcome}`)}</p>` : "") + (verdictNotes.length || presentation.scopeUnknown ? `<ul class="notes">${verdictNotes.map((note) => `<li>${inline(note)}</li>`).join("")}${presentation.scopeUnknown ? "<li>Scope unknown: no expected paths were stated.</li>" : ""}</ul>` : "") + (presentation.header ? `<div class="prose">${blocks(presentation.header)}</div>` : "") + facts([
@@ -14491,7 +14589,7 @@ function renderReviewPage(doc) {
   parts.push(section(
     "summary",
     testing ? "What it should do" : "What this change does",
-    (summary.length ? `<ul>${summary.map((line) => `<li>${inline(line)}</li>`).join("")}</ul>` : nothing("No summary.")) + ((review.changes ?? []).length ? `<details><summary>${esc(`How it's built: ${plural2(review.changes.length, "change")}`)}</summary><div class="scroll"><table><thead><tr><th scope="col">Change</th><th scope="col">Where</th><th scope="col">${esc(presentation.changesLabel ?? "Explained by")}</th></tr></thead><tbody>` + review.changes.map((c) => `<tr><td>${inline(c.change)}</td><td>${c.locations.map((l) => source(l.path, l.startLine, l.endLine, l.revision)).join("<br>")}</td><td>${inline(c.explainedBy)}</td></tr>`).join("") + "</tbody></table></div></details>" : "") + (presentation.summaryNotes ? `<details><summary>More about the change</summary><div class="prose">${blocks(presentation.summaryNotes)}</div></details>` : "")
+    (summary.length ? `<ul>${summary.map((line) => `<li>${inline(line)}</li>`).join("")}</ul>` : nothing("No summary.")) + ((review.changes ?? []).length ? `<details><summary>${esc(`How it's built: ${plural3(review.changes.length, "change")}`)}</summary><div class="scroll"><table><thead><tr><th scope="col">Change</th><th scope="col">Where</th><th scope="col">${esc(presentation.changesLabel ?? "Explained by")}</th></tr></thead><tbody>` + review.changes.map((c) => `<tr><td>${inline(c.change)}</td><td>${c.locations.map((l) => source(l.path, l.startLine, l.endLine, l.revision)).join("<br>")}</td><td>${inline(c.explainedBy)}</td></tr>`).join("") + "</tbody></table></div></details>" : "") + (presentation.summaryNotes ? `<details><summary>More about the change</summary><div class="prose">${blocks(presentation.summaryNotes)}</div></details>` : "")
   ));
   const CATEGORIES2 = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
   const SECTIONS2 = { Blocker: "Blockers", "Should fix": "Should fix", "Test improvement": "Test improvements", "Follow-up": "Follow-ups" };
@@ -14558,9 +14656,9 @@ function renderReviewPage(doc) {
         const entries = guide.filter((entry) => entry.group === group);
         if (!entries.length) return "";
         const lines = entries.reduce((n, entry) => n + entry.changed, 0);
-        return `<h3>${esc(group)} <span class="count">${esc(`${plural2(entries.length, "file")}, ${plural2(lines, "changed line")}`)}</span></h3><div class="scroll"><table class="guide"><thead><tr><th scope="col">File</th><th scope="col">Changed lines</th><th scope="col">Evidence</th></tr></thead><tbody>` + entries.map((entry) => `<tr><th scope="row">${source(entry.path, entry.line, entry.line, entry.at)}<span class="sub">${esc([entry.kind, entry.risk ? "risk path" : "", entry.excluded ? "excluded from the diffs" : "", entry.removed ? entry.removedLines ? `removes ${plural2(entry.removedLines, "line")}` : "removes lines" : ""].filter(Boolean).join(" \xB7 "))}</span></th><td class="num">${bar(entry.changed)} ${esc(entry.changed)}</td><td>${entry.evidence.length ? `<ul>${entry.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}${entry.why ? `<p class="why">${esc(entry.why)}</p>` : ""}</td></tr>`).join("") + "</tbody></table></div>";
+        return `<h3>${esc(group)} <span class="count">${esc(`${plural3(entries.length, "file")}, ${plural3(lines, "changed line")}`)}</span></h3><div class="scroll"><table class="guide"><thead><tr><th scope="col">File</th><th scope="col">Changed lines</th><th scope="col">Evidence</th></tr></thead><tbody>` + entries.map((entry) => `<tr><th scope="row">${source(entry.path, entry.line, entry.line, entry.at)}<span class="sub">${esc([entry.kind, entry.risk ? "risk path" : "", entry.excluded ? "excluded from the diffs" : "", entry.removed ? entry.removedLines ? `removes ${plural3(entry.removedLines, "line")}` : "removes lines" : ""].filter(Boolean).join(" \xB7 "))}</span></th><td class="num">${bar(entry.changed)} ${esc(entry.changed)}</td><td>${entry.evidence.length ? `<ul>${entry.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}${entry.why ? `<p class="why">${esc(entry.why)}</p>` : ""}</td></tr>`).join("") + "</tbody></table></div>";
       }).join("") : nothing("No reading guide in this review."),
-      guide.length ? `Every changed file, by where attention goes: ${plural2(guide.length, "file")}, ${plural2(total, "changed line")}. Bars share one scale; a file's evidence says why it is in its group.` : ""
+      guide.length ? `Every changed file, by where attention goes: ${plural3(guide.length, "file")}, ${plural3(total, "changed line")}. Bars share one scale; a file's evidence says why it is in its group.` : ""
     ));
   }
   if (testing) {
@@ -14605,7 +14703,7 @@ function renderReviewPage(doc) {
   if (run2) {
     cov.push(box(`Stages: ${run2.stages.length}`, run2.stages.length ? `<div class="scroll"><table><thead><tr><th scope="col">Stage</th><th scope="col">State</th><th scope="col">Model</th><th scope="col">Reason</th></tr></thead><tbody>` + run2.stages.map((s) => `<tr><th scope="row">${esc(s.stage)}</th><td class="state st-${esc(s.state)}">${esc(s.state)}</td><td>${esc(s.model ?? "")}</td><td>${esc([s.reason, s.inlineReason ? `ran inline: ${s.inlineReason}` : ""].filter(Boolean).join("; "))}</td></tr>`).join("") + "</tbody></table></div>" : nothing("No stage records.")));
     const rc = run2.revertCheck;
-    cov.push(box(`Revert check: ${rc ? rc.applicable ? plural2(rc.cases.length, "test case") : "not applicable" : "no result"}`, rc ? (rc.applicable ? "" : `<p>${esc(`Not applicable: ${rc.reason ?? "no reason recorded"}`)}</p>`) + (rc.summary ? `<p>${esc(Object.entries(rc.summary).map(([verdict, n]) => `${verdict} ${n}`).join(" \xB7 "))}</p>` : "") + (rc.cases.length ? `<div class="scroll"><table><thead><tr><th scope="col">Test</th><th scope="col">Verdict</th></tr></thead><tbody>` + rc.cases.map((c) => `<tr><th scope="row">${esc(c.file)}<span class="sub">${esc(c.name)}</span></th><td class="verdict-cell rv-${esc(c.verdict)}">${esc(`${c.verdict}${c.verdict === "still-passes" ? c.isNew ? " (new case)" : " (edited case)" : ""}`)}</td></tr>`).join("") + "</tbody></table></div>" : "") : nothing("No revert-check result for this head in the run's workspace (it did not run, or cleanup removed it).")));
+    cov.push(box(`Revert check: ${rc ? rc.applicable ? plural3(rc.cases.length, "test case") : "not applicable" : "no result"}`, rc ? (rc.applicable ? "" : `<p>${esc(`Not applicable: ${rc.reason ?? "no reason recorded"}`)}</p>`) + (rc.summary ? `<p>${esc(Object.entries(rc.summary).map(([verdict, n]) => `${verdict} ${n}`).join(" \xB7 "))}</p>` : "") + (rc.cases.length ? `<div class="scroll"><table><thead><tr><th scope="col">Test</th><th scope="col">Verdict</th></tr></thead><tbody>` + rc.cases.map((c) => `<tr><th scope="row">${esc(c.file)}<span class="sub">${esc(c.name)}</span></th><td class="verdict-cell rv-${esc(c.verdict)}">${esc(`${c.verdict}${c.verdict === "still-passes" ? c.isNew ? " (new case)" : " (edited case)" : ""}`)}</td></tr>`).join("") + "</tbody></table></div>" : "") : nothing("No revert-check result for this head in the run's workspace (it did not run, or cleanup removed it).")));
   }
   const v = review.verification;
   if (v && !testing) cov.push(`<p>${esc(`Verification: ${v.checked} checked, ${v.refuted} refuted${v.model ? ` on ${v.model}` : ""}${v.notRun ? `; not run (${v.notRun})` : ""}${v.scope === "all" ? "; every finding in scope" : ""}`)}</p>`);
@@ -18097,15 +18195,18 @@ function mechanicalChanges(diff, paths, isNew = () => true) {
   let places = groups.filter((group) => !group.boundary).length;
   const kept = /* @__PURE__ */ new Set();
   const quiet = /* @__PURE__ */ new Set();
+  const open = [];
   for (const entry of entries) {
-    const open = entry.hunks.filter((hunk) => !collapsed.has(hunk)).length;
-    places += entry.hunks.length ? open : 1;
-    for (const path of entry.paths) (entry.hunks.length && !open ? quiet : kept).add(path);
+    const left = entry.hunks.filter((hunk) => !collapsed.has(hunk));
+    places += entry.hunks.length ? left.length : 1;
+    for (const path of entry.paths) (entry.hunks.length && !left.length ? quiet : kept).add(path);
+    if (left.length || !entry.hunks.length) open.push({ path: entry.head, hunks: left });
   }
   return {
     groups: [...groups.filter((g) => !g.boundary), ...groups.filter((g) => g.boundary)],
     residual: hunks.filter(({ hunk }) => !inGroup.has(hunk)).map(({ entry, hunk }) => ({ path: entry.head, line: Math.max(1, hunk.newStart) })),
     places,
+    open,
     riskPaths: paths.filter((path) => kept.has(path) || !quiet.has(path))
   };
 }
@@ -18843,7 +18944,7 @@ function startReview(db, repo, root, subject, options) {
     }
   };
   const mechanical = mechanicalChanges(routingDiff, routedPaths, newName);
-  const { places } = mechanical;
+  const changes = changeSignals(mechanical);
   const localFile = (file) => {
     const path = join19(root, file);
     return existsSync17(path) ? readFileSync20(path, "utf8") : "";
@@ -18869,8 +18970,8 @@ function startReview(db, repo, root, subject, options) {
       sharedRules
     )
   ].sort((a, b) => a.path.localeCompare(b.path));
-  const depth = chooseDepth(places, mechanical.riskPaths, patterns, unstated ? "lite" : options.level ?? (testing ? "standard" : void 0), mechanical.groups, units, shared);
-  const automatic = chooseDepth(places, mechanical.riskPaths, patterns, void 0, mechanical.groups, units, shared);
+  const depth = chooseDepth(changes, mechanical.riskPaths, patterns, unstated ? "lite" : options.level ?? (testing ? "standard" : void 0), mechanical.groups, units, shared);
+  const automatic = chooseDepth(changes, mechanical.riskPaths, patterns, void 0, mechanical.groups, units, shared);
   const routing2 = { source: unstated || options.level || testing ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
   const shownPaths = [...visible, ...byKind("test")].map((f) => f.path);
   const coverage = depth.level === "lite" ? coverageOf(shownPaths.length ? diff(["--find-renames=100%", "--unified=0", base, head, "--", ...shownPaths]) : "") : void 0;
@@ -19293,7 +19394,7 @@ ${shown}${more}`;
       sourceLines: addedLines(diffOfKind("source")),
       testLines: addedLines(diffOfKind("test")),
       removedBehaviour: removed.length > 0 || removedExports.length > 0 || byKind("source").some(({ add: add2, del }) => Number(add2) === 0 && Number(del) > 0),
-      riskySignal: (scope?.outsidePaths.length ?? 0) > 0 || signals.envVarsAdded.length > 0 || signals.envVarsRemoved.length > 0 || signals.rules.some(({ hits }) => hits.length > 0) || chooseDepth(0, routedPaths, patterns).risk || byKind("config").length > 0 || mechanicalSummary?.leftovers.some(({ total, failed }) => total > 0 || failed) === true || missing.length > 0,
+      riskySignal: (scope?.outsidePaths.length ?? 0) > 0 || signals.envVarsAdded.length > 0 || signals.envVarsRemoved.length > 0 || signals.rules.some(({ hits }) => hits.length > 0) || riskPath(routedPaths, patterns) !== void 0 || byKind("config").length > 0 || mechanicalSummary?.leftovers.some(({ total, failed }) => total > 0 || failed) === true || missing.length > 0,
       claimsIncomplete: omitted > 0 || missingIssueContext,
       incomplete: incremental || view.isDraft || cuts.some((cut) => cut.startsWith("signals context:")) || reportCuts.length > 0 || excludedFiles.length > 0 || byKind("generated").length > 0 || numstat.some(({ add: add2, del }) => add2 === "-" || Number(add2) === 0 && Number(del) === 0) || risk.errors.length > 0 || sharedRules.errors.length > 0 || rules.errors.length > 0 || parsedSource.length !== visible.length
     } : void 0;
@@ -19441,6 +19542,7 @@ var init_run_start = __esm({
     init_review_rules();
     init_scope();
     init_mechanical();
+    init_routing_signals();
     init_context_limits();
     init_settled();
     init_evidence();

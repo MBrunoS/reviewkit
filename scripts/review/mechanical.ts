@@ -58,6 +58,12 @@ export interface MechanicalChanges {
   residual: Location[]
   /** Distinct changes: 1 per collapsed group, plus every other hunk, plus each file without hunks. */
   places: number
+  /**
+   * Each routed file with a change outside a collapsed rename, and the hunks
+   * that change it (none for a pure rename, a mode change or a binary file).
+   * Routing counts change regions from these (#120).
+   */
+  open: { path: string; hunks: Hunk[] }[]
   /** The routed paths risk paths still apply to: all but those every hunk of which is in a collapsed group. */
   riskPaths: string[]
 }
@@ -308,16 +314,19 @@ export function mechanicalChanges(diff: string, paths: string[], isNew: (name: s
   let places = groups.filter((group) => !group.boundary).length
   const kept = new Set<string>()
   const quiet = new Set<string>()
+  const open: MechanicalChanges['open'] = []
   for (const entry of entries) {
-    const open = entry.hunks.filter((hunk) => !collapsed.has(hunk)).length
-    places += entry.hunks.length ? open : 1
-    for (const path of entry.paths) (entry.hunks.length && !open ? quiet : kept).add(path)
+    const left = entry.hunks.filter((hunk) => !collapsed.has(hunk))
+    places += entry.hunks.length ? left.length : 1
+    for (const path of entry.paths) (entry.hunks.length && !left.length ? quiet : kept).add(path)
+    if (left.length || !entry.hunks.length) open.push({ path: entry.head, hunks: left })
   }
   return {
     groups: [...groups.filter((g) => !g.boundary), ...groups.filter((g) => g.boundary)],
     residual: hunks.filter(({ hunk }) => !inGroup.has(hunk))
       .map(({ entry, hunk }) => ({ path: entry.head, line: Math.max(1, hunk.newStart) })),
     places,
+    open,
     riskPaths: paths.filter((path) => kept.has(path) || !quiet.has(path)),
   }
 }

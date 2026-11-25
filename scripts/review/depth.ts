@@ -1,6 +1,7 @@
 import type { RenameGroup } from './mechanical'
 import type { SharedPath } from './shared-paths'
 import { pathRules } from './path-rules'
+import { REGION_CAP, type ChangeSignals } from './routing-signals'
 
 /** The levels a new review runs at. Each does different work, not only with a different model. */
 export const LEVELS = ['lite', 'standard', 'deep', 'ultra'] as const
@@ -29,7 +30,27 @@ export function levelOverride(values: Record<string, unknown>, warn: (message: s
 /** Said when routing picks Deep for a risk path. #62 owns what Ultra adds; keep this line in step with it. */
 export const ULTRA_HINT = 'Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.'
 
-const defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i
+/**
+ * Built-in risk paths. The word `schema` inside a longer file name isn't one
+ * (#120): a client form schema (`vehicle-form-schema.ts`) or a JSON schema
+ * file (`review.schema.json`) routes on its size. Database, ORM and API
+ * contract schemas match. A project widens these under `## Risk paths`.
+ */
+export const DEFAULT_RISK_PATHS: readonly RegExp[] = [
+  /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
+  // ORM and migration tool directories, and Prisma schema files
+  /(?:^|\/)(?:prisma|drizzle|alembic|flyway|liquibase)(?:\/|$)|\.prisma$/i,
+  // Rails' db/schema.rb and structure.sql, and SQL files named or filed under schema: schema.sql, db-schema.sql, schema/user.sql
+  /(?:^|\/)(?:schema\.rb|structure\.sql)$|(?:^|[/._-])schema(?:[._-][^/]*)?\.sql$|(?:^|\/)schema\/(?:[^/]+\/)*[^/]+\.sql$/i,
+  // A schema under a db or database directory: src/db/schema.ts, packages/database/schema/users.ts
+  /(?:^|\/)(?:db|database)\/(?:[^/]+\/)*?(?:[^/]*[._-])?schema(?:[/._-]|$)/i,
+  // A code file named exactly schema, or in a schema directory: src/lib/schema.ts (Drizzle), models/schema.py, src/schema/index.ts
+  /(?:^|\/)schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:[cm]?[jt]sx?|py|rb|go|rs|kt|java|cs|php|exs?)$/i,
+  // API contracts: protobuf files; GraphQL schemas, not client queries (schema.graphql, user.schema.gql, schema/*.graphql, *.graphqls)
+  /\.proto$|\.graphqls$|(?:^|[/.])schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:graphql|gql)$/i,
+  // OpenAPI and Swagger spec files, not their UI assets or guides: openapi.yaml, api/openapi.schema.yaml, swagger/v1.json
+  /(?:^|[/._-])(?:openapi|swagger)(?:[._-][^/]*)?\.(?:ya?ml|json)$|(?:^|\/)(?:openapi|swagger)\/(?:[^/]+\/)*[^/]+\.(?:ya?ml|json)$/i,
+]
 
 /**
  * Regex bullets in the project's optional "Risk paths" section. A bullet that
@@ -42,18 +63,56 @@ export function riskPathRules(notes: string): { patterns: RegExp[]; errors: stri
 
 export const riskPatterns = (notes: string): RegExp[] => riskPathRules(notes).patterns
 
+/** The first path a built-in or project risk pattern matches. */
+export const riskPath = (paths: string[], patterns: RegExp[]): string | undefined =>
+  paths.find((path) => DEFAULT_RISK_PATHS.some((pattern) => pattern.test(path)) || patterns.some((pattern) => pattern.test(path)))
+
+/** At most this many changes, in at most one workspace unit and no shared path, route to Lite. */
+export const LITE_CHANGES = 3
 /**
- * Route a change to a level: a risk path or 16+ locations to Deep, up to 3
- * locations in at most one workspace unit and no shared paths to Lite.
- * Everything else goes to Standard. Ultra is never automatic.
- * `risk` is true when the automatic choice was Deep because of a risk path.
- * A mechanical rename counts as one location, and its reason names it (#76):
- * `places` and `paths` then come from mechanicalChanges.
+ * And at most this many non-trivial changed lines: about 30 lines edited in
+ * place, one screen of diff for Lite's single pass. More goes to Standard
+ * however few places it's in, so a dense rewrite isn't reviewed in one pass.
  */
-export function chooseDepth(places: number, paths: string[], patterns: RegExp[], override?: ReviewLevel, renames: RenameGroup[] = [], units: string[] = [], shared: SharedPath[] = []) {
-  const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)))
-  const level: ReviewLevel = risk || places >= 16 ? 'deep' : places <= 3 && units.length <= 1 && !shared.length ? 'lite' : 'standard'
-  const locations = renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`
+export const LITE_LINES = 60
+/** At least this many changes, across files, route to Deep. With REGION_CAP that takes at least 4 files. */
+export const DEEP_CHANGES = 16
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/**
+ * The counts in words: "5 change regions in 2 files, 31 non-trivial lines".
+ * A collapsed rename leads, and the counts after it are "other".
+ */
+export function signalsReason(signals: ChangeSignals, renames: RenameGroup[] = []): string {
+  const cap = signals.capped ? ` (at most ${REGION_CAP} counted per file)` : ''
+  const overLite = signals.regions + signals.renames <= LITE_CHANGES && signals.lines > LITE_LINES ? ` (more than ${LITE_LINES} for Lite)` : ''
+  const counts = (other: string) =>
+    `${plural(signals.regions, `${other}change region`)} in ${plural(signals.files, 'file')}${cap}, ${plural(signals.lines, 'non-trivial line')}${overLite}`
+  if (!renames.some((group) => !group.boundary)) return counts('')
+  return `${renameReason(renames)}; ${signals.files ? counts('other ') : 'no other changes'}`
+}
+
+/**
+ * Route a change to a level (#120). A change is a change region or a
+ * collapsed mechanical rename (#76), counted by changeSignals.
+ *
+ * - Deep: a risk path, or breadth: 16+ changes in more than one file or
+ *   workspace unit, with at least one line that isn't blank or a comment.
+ *   A high count in one file alone isn't breadth, and REGION_CAP keeps it low.
+ * - Lite: up to 3 changes and 60 non-trivial lines, in at most one
+ *   workspace unit and no shared path.
+ * - Standard: everything else. Ultra is never automatic.
+ *
+ * `risk` is true when the automatic choice was Deep because of a risk path.
+ * `paths` come from mechanicalChanges' riskPaths, so a file only a rename
+ * touches isn't risk-checked. The reason names each signal routing used.
+ */
+export function chooseDepth(signals: ChangeSignals, paths: string[], patterns: RegExp[], override?: ReviewLevel, renames: RenameGroup[] = [], units: string[] = [], shared: SharedPath[] = []) {
+  const risk = riskPath(paths, patterns)
+  const changes = signals.regions + signals.renames
+  const broad = changes >= DEEP_CHANGES && (signals.files > 1 || units.length > 1) && signals.lines > 0
+  const level: ReviewLevel = risk || broad ? 'deep' : changes <= LITE_CHANGES && signals.lines <= LITE_LINES && units.length <= 1 && !shared.length ? 'lite' : 'standard'
   const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : ''
   const unitReason = units.length > 1
     ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(', ')}${moreUnits})`
@@ -62,7 +121,7 @@ export function chooseDepth(places: number, paths: string[], patterns: RegExp[],
   const dependentCount = first?.dependents.length ?? 0
   const callers = dependentCount ? ` (declared as a dependency by ${dependentCount} workspace unit${dependentCount === 1 ? '' : 's'})` : ''
   const sharedReason = first ? `; shared path ${JSON.stringify(first.path)}${callers}${shared.length > 1 ? ` and ${shared.length - 1} more` : ''}` : ''
-  const reason = risk ? `risk path ${risk}` : locations + unitReason + sharedReason
+  const reason = `${risk ? `risk path ${risk}; ` : ''}${signalsReason(signals, renames)}${unitReason}${sharedReason}`
   return override
     ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false }
     : { level, reason, risk: risk !== undefined }
@@ -76,15 +135,14 @@ export function renameLabel(group: RenameGroup): string {
 }
 
 /**
- * Routing's reason when renames collapsed: "mechanical rename `foo → bar` in
- * 186 places; 2 other locations". Several renames list the first two.
+ * The collapsed renames in routing's reason: "mechanical rename `foo → bar`
+ * in 186 places". Several renames list the first two.
  */
-export function renameReason(places: number, renames: RenameGroup[]): string {
+export function renameReason(renames: RenameGroup[]): string {
   const collapsed = renames.filter((group) => !group.boundary)
   const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(', ')
   const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : ''
-  const other = places - collapsed.length
-  return `mechanical rename${collapsed.length > 1 ? 's' : ''} ${shown}${more}; ${other ? `${other} other location${other === 1 ? '' : 's'}` : 'no other locations'}`
+  return `mechanical rename${collapsed.length > 1 ? 's' : ''} ${shown}${more}`
 }
 
 /** Deep and Ultra share their workflow until #62 adds Ultra's own stages. */

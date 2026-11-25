@@ -19,7 +19,7 @@ export interface RouteRecord {
   source: 'automatic' | 'override'
   /** What routing would have picked. */
   automatic: ReviewLevel
-  /** Routing's reason for `automatic`: a risk path or the number of diff locations. */
+  /** Routing's reason for `automatic`: the signals it decided on, such as a risk path or change regions (`N separate diff locations` before #120). */
   reason: string
 }
 
