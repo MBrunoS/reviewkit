@@ -22,14 +22,15 @@ export interface StageRow {
 /**
  * What must be done or skipped before a stage begins. Explain needs nothing, so
  * a background explainer can start before the plan. The audit needs the plan,
- * because the plan is written before anyone reads the PR's tests.
+ * because the plan is written before anyone reads the PR's tests. Execute
+ * needs the plan too: a testing run (testing.ts) skips the audit from the start.
  */
 export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
   plan: [],
   explain: [],
   'second-explain': ['explain'],
   audit: ['plan'],
-  execute: ['audit'],
+  execute: ['plan', 'audit'],
   nearby: ['explain', 'audit', 'execute'],
   lenses: ['explain', 'audit'],
   report: ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby', 'lenses'],

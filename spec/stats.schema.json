@@ -371,6 +371,7 @@
                   }
                 },
                 "routing": { "$ref": "#/$defs/routing" },
+                "purpose": { "description": "`testing` for a testing run (#59): plan, execute and hand-off with no code review, so it records no findings and stage yield leaves it out. Absent for a code review.", "enum": ["testing"] },
                 "coverage": { "description": "A Lite run's covered head lines: what its diffs showed. Absent on other levels and on runs started before it was recorded.", "$ref": "#/$defs/coverage" },
                 "escalates": {
                   "description": "The Lite run this full, deeper run followed: its id and head, and its coverage moved to this run's head. Absent when the run followed none.",
