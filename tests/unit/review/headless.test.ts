@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentLaunch, headlessPromptLine, perStageSessions, runStages, sessionStages, stageSection } from '../../../scripts/review/headless'
-import { guardPinned } from '../../../scripts/review/stage'
+import { guardPinned, status } from '../../../scripts/review/stage'
 import { toolRoot } from '../../../scripts/review/cli'
 import type { Stage } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
@@ -236,6 +237,82 @@ describe('one agent session per stage (#91)', () => {
       expect(shared.args[promptAt]).toContain(section)
       expect(shared.args[promptAt]).not.toMatch(/Read only the "One stage per session"|output-rules\.md/)
       expect(whole.args[promptAt]).toContain('Read only the "Headless Phase A" section')
+    }
+  })
+
+  it('guards every headless Claude session\'s Bash calls: no redirect, chain or substitution after an allowlisted command (#105)', () => {
+    const r = run()
+    const cli = JSON.stringify(join(toolRoot(), 'bin', 'reviewkit'))
+    const settings = (only?: Stage | Stage[]) => {
+      const { args } = agentLaunch(r, 'claude', join(dir, 'state.db'), only)
+      return JSON.parse(args[args.indexOf('--settings') + 1])
+    }
+    const whole = settings()
+    for (const only of ['explain', 'audit', 'report', ['explain', 'plan']] as const) expect(settings(only as Stage | Stage[]).hooks).toEqual(whole.hooks)
+    expect(whole.disableAllHooks).toBe(false)
+    const [entry] = whole.hooks.PreToolUse
+    expect(entry.matcher).toBe('Bash')
+    const { command } = entry.hooks[0]
+    // The hook as Claude Code runs it: a shell command, the event on stdin. Exit 2 refuses the call.
+    const { cwd, env } = agentLaunch(r, 'claude', join(dir, 'state.db'))
+    const hook = (input: string, line = command) => spawnSync('sh', ['-c', line], { cwd, env, input, encoding: 'utf8' })
+    const bash = (cmd: string) => hook(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: cmd } }))
+    for (const attempt of ['> ../x.json', '>> ../x.json', '| tee ../x.json', '; touch ../x', '--attempt $(touch ../x)']) {
+      const { status, stderr } = bash(`${cli} submit 42-1 explain --attempt 3 ${attempt}`)
+      expect(status, attempt).toBe(2)
+      expect(stderr, attempt).toMatch(/^ReviewKit refused this command in a headless review: .+ write files in the workspace with Write or Edit/)
+    }
+    // The stage's normal path still runs.
+    expect(bash(`${cli} submit 42-1 explain --attempt 3 --host claude`).status).toBe(0)
+    expect(bash(`printf '%s' '[]' | ${cli} finding add 42-1 --json`).status).toBe(0)
+    expect(hook(JSON.stringify({ tool_name: 'Read', tool_input: { file_path: '/etc/hosts' } })).status).toBe(0)
+    // It fails closed: an unreadable event, or a guard that can't start, refuses the call.
+    expect(hook('not json').status).toBe(2)
+    expect(command).toContain(cli)
+    expect(hook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git show a:b' } }), command.replace(cli, '"/nonexistent/reviewkit"')).status).toBe(2)
+  })
+
+  it('refuses status --out, --open and --html in a headless session (#105)', () => {
+    vi.stubEnv('REVIEWKIT_HEADLESS_RUN', '42-1')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code: number) => { throw new Error(`exit ${code}`) }) as never)
+    try {
+      for (const flag of ['out', 'open', 'html']) {
+        expect(() => status({ positionals: [], values: { [flag]: flag === 'out' ? '../x.html' : true } }), flag).toThrow('exit 2')
+        expect(console.error).toHaveBeenLastCalledWith(`reviewkit status: --${flag} writes or opens a file, which a headless review doesn't do`)
+      }
+    } finally {
+      exit.mockRestore()
+      vi.mocked(console.error).mockRestore()
+    }
+  })
+
+  // Codex has no hook: its workspace-write sandbox is what keeps the session's writes in the workspace and the database folder.
+  const codex = spawnSync('sh', ['-c', 'command -v codex'], { encoding: 'utf8' }).status === 0
+  it.skipIf(!codex)('blocks a headless Codex session\'s write outside the workspace (#105)', () => {
+    // Not under the temporary folder: Codex's sandbox leaves /tmp writable, so ../ from a mkdtemp folder would be.
+    const base = mkdtempSync(join(toolRoot(), '.review-sandbox-'))
+    try {
+      const workspace = join(base, 'ws')
+      mkdirSync(join(base, 'db'), { recursive: true })
+      mkdirSync(workspace)
+      const { args, cwd } = agentLaunch({ ...run(), root: base, workspace: 'ws' }, 'codex', join(base, 'db', 'state.db'))
+      expect(cwd).toBe(realpathSync(workspace))
+      // The launch's own sandbox flags, applied to a plain shell command.
+      const config = args.flatMap((arg, i) => (args[i - 1] === '-c' ? ['-c', arg] : []))
+      const mode = args[args.indexOf('--sandbox') + 1]
+      const writable = args[args.indexOf('--add-dir') + 1]
+      const { stderr } = spawnSync('codex', [
+        'sandbox', '-c', `sandbox_mode="${mode}"`, '-c', `sandbox_workspace_write.writable_roots=[${JSON.stringify(writable)}]`, ...config, '--',
+        'sh', '-c', `printf a > ok.txt; printf b > ../escape.json; printf c >> "$HOME/.reviewkit-sandbox-escape"; printf d > ${JSON.stringify(join(writable, 'db-ok'))}`,
+      ], { cwd, encoding: 'utf8' })
+      expect(stderr).toMatch(/\.\.\/escape\.json/)
+      expect(existsSync(join(workspace, 'ok.txt'))).toBe(true)
+      expect(existsSync(join(writable, 'db-ok'))).toBe(true)
+      expect(existsSync(join(base, 'escape.json'))).toBe(false)
+      expect(existsSync(join(homedir(), '.reviewkit-sandbox-escape'))).toBe(false)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
     }
   })
 
