@@ -26,6 +26,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Args } from './args'
+import { repoRoot } from './run-context'
 import { openRepoDb, purgeable, purgeRepo } from './state'
 import { APP_WORKTREE_PREFIX, olderThan, REVERT_WORKTREE_PREFIX, stopPids, unfiledDrafts, worktreeOwner } from './cleanup'
 import { noInput } from './spawn'
@@ -35,7 +36,7 @@ export function main({ values }: Args): void {
   const dryRun = values['dry-run'] === true
   const history = values.history === true
   const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: noInput() }).trim()
-  const root = git(['rev-parse', '--show-toplevel'])
+  const root = repoRoot()
 
   const isOurs = (name: string) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX)
   const worktrees = git(['worktree', 'list', '--porcelain'], root)

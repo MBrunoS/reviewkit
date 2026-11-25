@@ -41,7 +41,7 @@ import { parseBatch } from './json'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { isStage, type Stage } from './runs'
-import { projectConfigOf, addAll, getRun, Refused, stagesOf, transaction, type Db, type Run } from './state'
+import { projectConfigOf, addAll, allRows, getRun, Refused, stagesOf, transaction, type Db, type Run } from './state'
 
 /** Stages that work before the PR's tests are read. */
 export const BLIND_STAGES: readonly Stage[] = ['plan', 'explain', 'second-explain']
@@ -290,10 +290,10 @@ const sequence = (evidenceId: string) => Number(evidenceId.slice(1))
 interface EvidenceRow { evidence_id: string; run_id: string; stage: Stage; test: number; record: string }
 
 export function evidenceOf(db: Db, run: number): Evidence[] {
-  const rows = db.prepare(
+  const rows = allRows<EvidenceRow>(db.prepare(
     `SELECT e.evidence_id, r.id AS run_id, e.stage, e.test, e.record FROM evidence e JOIN runs r ON r.key = e.run
      WHERE e.run = ? ORDER BY e.rowid`,
-  ).all(run) as unknown as EvidenceRow[]
+  ), run)
   return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) as EvidenceRecord }))
 }
 

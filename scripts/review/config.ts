@@ -2,8 +2,10 @@
 // `.reviewkit/config.json`. Every field is optional: with no file at all, the
 // defaults below review a typical repo. Project-specific knowledge in prose
 // (risk areas, conventions, what counts as a Blocker there) goes in
-// `.reviewkit/project.md`, which the skills read; this file holds only what
-// the scripts need.
+// `.reviewkit/project.md`, which the skills read. The scripts read a few of its
+// sections too: Risk paths (depth.ts), Shared paths and Not shared
+// (shared-paths.ts), Running the app (`projectRunsApp` below) and Review rules
+// (review-rules.ts).
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'

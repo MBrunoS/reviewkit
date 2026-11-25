@@ -59,7 +59,7 @@ import { REVERT_WORKTREE_PREFIX } from './cleanup'
 import type { Args } from './args'
 import { loadConfig } from './config'
 import { parseRunId } from './runs'
-import { openRun } from './run-context'
+import { openRun, repoRoot } from './run-context'
 import { classifyPath, isExcluded } from './paths'
 import { mutationStage } from './settings'
 import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
@@ -97,7 +97,7 @@ export function main({ positionals, values }: Args): void {
   const gitRaw = (args: string[], cwd?: string) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
   const git = (args: string[], cwd?: string) => gitRaw(args, cwd).trim()
-  const root = git(['rev-parse', '--show-toplevel'])
+  const root = repoRoot()
   let cfg: ReturnType<typeof loadConfig>
 
   let base: string

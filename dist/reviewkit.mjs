@@ -607,555 +607,6 @@ var init_runs = __esm({
   }
 });
 
-// scripts/review/path-rules.ts
-function pathRules(notes, section) {
-  const patterns = [];
-  const errors = [];
-  let inSection = false;
-  notes.split(/\r?\n/).forEach((line, i) => {
-    const heading = /^#{1,2} (.*)$/.exec(line);
-    if (heading) inSection = heading[1].trimEnd() === section;
-    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
-    if (!bullet) return;
-    try {
-      patterns.push(new RegExp(bullet[1]));
-    } catch (error) {
-      errors.push(`line ${i + 1}: ${section} bullet \`${bullet[1]}\` is not a valid regex (${error.message})`);
-    }
-  });
-  return { patterns, errors };
-}
-var init_path_rules = __esm({
-  "scripts/review/path-rules.ts"() {
-    "use strict";
-  }
-});
-
-// scripts/review/depth.ts
-function levelOverride(values2, warn = console.error) {
-  const set = LEVEL_FLAGS.filter((flag2) => values2[flag2] === true);
-  if (set.length > 1) return { error: `choose one of ${LEVEL_FLAGS.filter((f) => f !== "quick").map((f) => `--${f}`).join(", ")}` };
-  if (!set.length) return {};
-  if (set[0] === "quick") warn(QUICK_DEPRECATION);
-  return { level: set[0] === "quick" ? "lite" : set[0] };
-}
-function riskPathRules(notes) {
-  return pathRules(notes, "Risk paths");
-}
-function chooseDepth(places, paths, patterns, override, renames = [], units = [], shared = []) {
-  const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
-  const level = risk || places >= 16 ? "deep" : places <= 3 && units.length <= 1 && !shared.length ? "lite" : "standard";
-  const locations2 = renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`;
-  const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : "";
-  const unitReason = units.length > 1 ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(", ")}${moreUnits})` : "";
-  const first = shared[0];
-  const dependentCount = first?.dependents.length ?? 0;
-  const callers = dependentCount ? ` (declared as a dependency by ${dependentCount} workspace unit${dependentCount === 1 ? "" : "s"})` : "";
-  const sharedReason = first ? `; shared path ${JSON.stringify(first.path)}${callers}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}` : "";
-  const reason = risk ? `risk path ${risk}` : locations2 + unitReason + sharedReason;
-  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
-}
-function renameLabel(group) {
-  const shown = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} \u2192 ${to}\``).join(", ");
-  const more = group.substitutions.length - 2;
-  return more > 0 ? `${shown} and ${more} more` : shown;
-}
-function renameReason(places, renames) {
-  const collapsed = renames.filter((group) => !group.boundary);
-  const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
-  const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : "";
-  const other = places - collapsed.length;
-  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}; ${other ? `${other} other location${other === 1 ? "" : "s"}` : "no other locations"}`;
-}
-function explanationLayout(level, { subagents, host, headless }) {
-  if (level === "lite" || level === "quick") return { inline: true, reason: `${levelName(level)} is one pass` };
-  if (level === "standard") return { inline: true, reason: "Standard runs explain inline, before plan" };
-  if (!subagents) return { inline: true, reason: "subagents are off in settings" };
-  if (headless && host === "codex") return { inline: true, reason: HEADLESS_CODEX_INLINE };
-  return { inline: false };
-}
-function inlineExplanationBefore86(level, diffBytes) {
-  return level === "quick" || level === "lite" || deepWorkflow(level) && diffBytes <= 64 * 1024;
-}
-function sizeNote(diffBytes, history) {
-  const sizes = history.map((sample) => sample.diffBytes);
-  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
-  const times = diffBytes / Math.max(median(sizes), 1);
-  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
-}
-function compareToUsual(inputTokens, level, history) {
-  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
-  if (!same.length) return null;
-  const times = inputTokens / median(same);
-  const what = `your usual ${levelName(level)} review here`;
-  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
-}
-function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
-  if (sampleInput <= 0) return 1;
-  const fixed = Math.min(BASELINE[level], sampleInput);
-  return (fixed + (sampleInput - fixed) * (diffBytes + 16384) / (sampleDiffBytes + 16384)) / sampleInput;
-}
-function confirmation(inputTokens, level, diffBytes, history) {
-  const usual = compareToUsual(inputTokens, level, history);
-  const size = sizeNote(diffBytes, history);
-  if (level === "ultra") return { usual: usual?.text ?? null, size, confirm: true, why: "Ultra always requires confirmation" };
-  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES;
-  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ""}` : `${size}, with no past ${levelName(level)} review here to compare`;
-  return { usual: usual?.text ?? null, size, confirm, why };
-}
-function estimateInput(level, diffBytes, history) {
-  const comparable = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes)).sort((a, b) => a - b);
-  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : BASELINE[level] + 12 * diffBytes;
-  const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
-  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
-}
-var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, defaultRiskPaths, riskPatterns, deepWorkflow, STANDARD_OUTPUT, STANDARD_PLAN_CASES, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
-var init_depth = __esm({
-  "scripts/review/depth.ts"() {
-    "use strict";
-    init_path_rules();
-    LEVELS = ["lite", "standard", "deep", "ultra"];
-    STORED_LEVELS = [...LEVELS, "quick"];
-    isStoredLevel = (level) => STORED_LEVELS.includes(level);
-    LEVEL_FLAGS = ["lite", "standard", "deep", "ultra", "quick"];
-    QUICK_DEPRECATION = "warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.";
-    ULTRA_HINT = "Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.";
-    defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i;
-    riskPatterns = (notes) => riskPathRules(notes).patterns;
-    deepWorkflow = (level) => level === "deep" || level === "ultra";
-    STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 };
-    STANDARD_PLAN_CASES = 10;
-    HEADLESS_CODEX_INLINE = "headless codex exec cannot spawn agents: multi_agent is deprecated and multi_agent_v2 is off";
-    BIG_DIFF_BYTES = 2e5;
-    TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
-    median = (xs) => {
-      const sorted = [...xs].sort((a, b) => a - b);
-      return sorted[Math.floor(sorted.length / 2)];
-    };
-    levelName = (level) => level[0].toUpperCase() + level.slice(1);
-    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
-    BASELINE = { lite: 5e4, quick: 15e4, standard: 65e4, deep: 15e5, ultra: 18e5 };
-  }
-});
-
-// scripts/review/verification.ts
-import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
-import { join as join3 } from "node:path";
-function modelName(model) {
-  const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
-  const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1];
-  return family ?? name.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");
-}
-function knownSourceModels(models) {
-  return Array.isArray(models) && models.length > 0 && models.every(knownModel);
-}
-function verificationCandidate(run2, finding, details, allFindings = false) {
-  const { sourceModels, what, evidenceKind } = details ?? {};
-  if (!allFindings && finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
-  const kind = evidenceKind ?? (finding.category === "Blocker" ? "proof" : "claim");
-  const fingerprint2 = createHash2("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
-  return { ...finding, what, sourceModels, fingerprint: fingerprint2, ...allFindings ? { evidenceKind: kind } : {} };
-}
-function independent(model, candidate) {
-  return candidate.sourceModels.every((source) => modelName(source) !== modelName(model));
-}
-function selectVerificationBatch(models, candidates) {
-  let batch = { model: null, candidates: [] };
-  for (const model of models) {
-    if (!knownModel(model)) continue;
-    const eligible = candidates.filter((candidate) => independent(model, candidate));
-    if (eligible.length > batch.candidates.length) batch = { model, candidates: eligible };
-  }
-  return batch;
-}
-function verificationExclusions(claims, candidates, model) {
-  return {
-    unknownAttribution: claims - candidates.length,
-    ...model === void 0 ? {} : {
-      modelOverlap: model === null ? candidates.length : candidates.filter((candidate) => !independent(model, candidate)).length
-    }
-  };
-}
-function readVerification(ws, candidates, expectedModels) {
-  const file = join3(ws, "verification.json");
-  const decisions = /* @__PURE__ */ new Map();
-  let stale = 0;
-  if (!existsSync3(file)) return { model: void 0, decisions, stale };
-  let input;
-  try {
-    input = JSON.parse(readFileSync3(file, "utf8"));
-  } catch (error) {
-    throw new Error(`verification.json: ${error.message}`);
-  }
-  if (input?.model === null && Array.isArray(input.decisions) && input.decisions.length === 0) return { model: null, decisions, stale };
-  if (!knownModel(input?.model) || !Array.isArray(input.decisions)) {
-    throw new Error("verification.json needs a model name and a decisions array, or a null model with no decisions");
-  }
-  const model = input.model.trim();
-  if (expectedModels && !expectedModels.some((expected) => modelName(expected) === modelName(model))) {
-    throw new Error("verification.json needs the pinned stronger verifier model");
-  }
-  const pending = new Map(candidates.map((finding) => [finding.findingId, finding]));
-  const seen = /* @__PURE__ */ new Set();
-  for (const decision of input.decisions) {
-    const { findingId, fingerprint: fingerprint2, outcome, reason } = decision ?? {};
-    if (typeof findingId !== "string" || !findingId.trim() || typeof fingerprint2 !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint2) || !["confirmed", "disputed"].includes(outcome) || typeof reason !== "string" || !reason.trim()) {
-      throw new Error("verification.json decisions need a finding ID, fingerprint, outcome and reason");
-    }
-    if (seen.has(findingId)) throw new Error(`verification.json repeats finding ${findingId}`);
-    seen.add(findingId);
-    const candidate = pending.get(findingId);
-    if (candidate?.fingerprint !== fingerprint2) {
-      stale++;
-      continue;
-    }
-    if (!independent(model, candidate)) {
-      throw new Error(`finding ${findingId}: the verifier model must differ from the source models`);
-    }
-    decisions.set(findingId, { model, outcome, reason: reason.trim() });
-  }
-  return { model, decisions, stale };
-}
-var PLACEHOLDER_MODELS, knownModel, isVerificationClaim, inVerificationScope;
-var init_verification = __esm({
-  "scripts/review/verification.ts"() {
-    "use strict";
-    PLACEHOLDER_MODELS = ["inherit", "unknown"];
-    knownModel = (model) => typeof model === "string" && Boolean(model.trim()) && !PLACEHOLDER_MODELS.includes(modelName(model));
-    isVerificationClaim = (category, evidenceKind) => category === "Should fix" && (evidenceKind ?? "claim") === "claim";
-    inVerificationScope = (level, details) => level !== "standard" || details?.raisedAs === "Blocker";
-  }
-});
-
-// scripts/review/settings.ts
-var settings_exports = {};
-__export(settings_exports, {
-  DEFAULT_CONTEXT_LIMITS: () => DEFAULT_CONTEXT_LIMITS,
-  DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
-  HEADLESS_BUDGET_POLICIES: () => HEADLESS_BUDGET_POLICIES,
-  configDir: () => configDir,
-  effectiveStages: () => effectiveStages,
-  limitsFor: () => limitsFor,
-  loadSettings: () => loadSettings,
-  main: () => main,
-  mergeSettings: () => mergeSettings,
-  mutationStage: () => mutationStage,
-  secondExplainStage: () => secondExplainStage,
-  settingsPath: () => settingsPath,
-  setup: () => setup,
-  setupSettings: () => setupSettings,
-  ultraVerification: () => ultraVerification,
-  verificationModels: () => verificationModels
-});
-import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync4, realpathSync as realpathSync2, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { dirname, isAbsolute as isAbsolute2, join as join4 } from "node:path";
-import { execFileSync as execFileSync3 } from "node:child_process";
-import { isDeepStrictEqual } from "node:util";
-function limitsFor(budget, level, higherLimits = false) {
-  const resolved = {};
-  for (const key of LIMIT_KEYS) if (typeof budget.limits[key] === "number") resolved[key] = budget.limits[key];
-  if (level === "ultra" && higherLimits) {
-    for (const key of ["additionalFiles", "leads", "probes"]) resolved[key] = Math.max(resolved[key], DEFAULT_SETTINGS.budget.limits[key] * 2);
-  }
-  const own = LEVELS.includes(level) ? budget.limits[level] : void 0;
-  for (const [key, value2] of Object.entries(own ?? {})) if (typeof value2 === "number") resolved[key] = value2;
-  return resolved;
-}
-function verificationModels(settings, host) {
-  const { verify, nearby, explain, explainDeep } = settings.models[host];
-  return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter(knownModel);
-}
-function configDir(env = process.env) {
-  if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
-  return join4(env.XDG_CONFIG_HOME || join4(env.HOME || homedir2(), ".config"), "reviewkit");
-}
-function mergeSettings(partial, strict = true) {
-  if (!isObject(partial)) throw new Error("settings must be an object");
-  const settings = structuredClone(DEFAULT_SETTINGS);
-  if (typeof partial.subagents === "boolean") settings.subagents = partial.subagents;
-  else if (strict && partial.subagents !== void 0) throw new Error("subagents must be a boolean");
-  if (typeof partial.liteFastApproval === "boolean") settings.liteFastApproval = partial.liteFastApproval;
-  else if (strict && partial.liteFastApproval !== void 0) throw new Error("liteFastApproval must be a boolean");
-  if (typeof partial.rates === "string" && isAbsolute2(partial.rates)) settings.rates = partial.rates;
-  else if (strict && partial.rates !== void 0 && partial.rates !== null) throw new Error("rates must be an absolute path to a rates file, or null");
-  if (isObject(partial.retention)) {
-    for (const [key, value2] of Object.entries(partial.retention)) {
-      if (key === "perPr" || key === "days") {
-        if (value2 === null) continue;
-        if (typeof value2 === "number" && Number.isSafeInteger(value2) && value2 >= 0) {
-          settings.retention[key] = value2;
-          continue;
-        }
-      }
-      if (strict) throw new Error(`invalid retention setting: ${key}`);
-    }
-  } else if (strict && partial.retention !== void 0) throw new Error("retention must be an object");
-  if (isObject(partial.budget)) mergeBudget(settings.budget, partial.budget, strict);
-  else if (strict && partial.budget !== void 0) throw new Error("budget must be an object");
-  if (isObject(partial.stages)) {
-    for (const [key, value2] of Object.entries(partial.stages)) {
-      if (Object.hasOwn(settings.stages, key) && typeof value2 === "boolean") {
-        settings.stages[key] = value2;
-      } else if (strict) throw new Error(`invalid stage setting: ${key}`);
-    }
-  } else if (strict && partial.stages !== void 0) throw new Error("stages must be an object");
-  if (isObject(partial.models)) {
-    for (const [host, roles] of Object.entries(partial.models)) {
-      if (host !== "claude" && host !== "codex" || !isObject(roles)) {
-        if (strict) throw new Error(`invalid model host: ${host}`);
-        continue;
-      }
-      for (const [role, model] of Object.entries(roles)) {
-        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" && role !== "verifyUltra" || knownModel(model))) {
-          settings.models[host][role] = model;
-        } else if (strict) throw new Error(`invalid model: ${host}.${role}`);
-      }
-    }
-  } else if (strict && partial.models !== void 0) throw new Error("models must be an object");
-  return settings;
-}
-function withQuickAsLite(value2) {
-  const entries = Object.entries(value2);
-  return Object.hasOwn(value2, "lite") ? entries.filter(([key]) => key !== "quick") : entries.map(([key, v]) => [key === "quick" ? "lite" : key, v]);
-}
-function clear(target, key, defaults) {
-  if (defaults && Object.hasOwn(defaults, key)) target[key] = null;
-  else delete target[key];
-}
-function mergeBudget(budget, partial, strict) {
-  const defaults = DEFAULT_SETTINGS.budget;
-  for (const [key, value2] of Object.entries(partial)) {
-    if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value2)) {
-      budget.headless = value2;
-    } else if (key === "tokens" && isObject(value2)) {
-      for (const [level, tokens2] of withQuickAsLite(value2)) {
-        if (!isLevel(level)) {
-          if (strict) throw new Error(`invalid budget level: ${level}`);
-        } else if (tokens2 === null) clear(budget.tokens, level, defaults.tokens);
-        else if (positive(tokens2)) budget.tokens[level] = tokens2;
-        else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`);
-      }
-    } else if (key === "limits" && isObject(value2)) {
-      for (const [limit, count] of withQuickAsLite(value2)) {
-        if (LIMIT_KEYS.includes(limit) && limitCount(count)) {
-          budget.limits[limit] = count;
-          const standard = budget.limits.standard;
-          const builtIn = DEFAULT_SETTINGS.budget.limits.standard?.[limit];
-          if (standard && builtIn !== void 0 && standard[limit] === builtIn) {
-            const { [limit]: _, ...rest } = standard;
-            budget.limits.standard = rest;
-          }
-        } else if (isLevel(limit) && (count === null || isObject(count))) {
-          if (count === null) {
-            clear(budget.limits, limit, defaults.limits);
-            continue;
-          }
-          const own = { ...budget.limits[limit] };
-          for (const [name, n] of Object.entries(count)) {
-            if (!LIMIT_KEYS.includes(name)) {
-              if (strict) throw new Error(`invalid budget limit: ${limit}.${name}`);
-            } else if (n === null) clear(own, name, defaults.limits[limit]);
-            else if (limitCount(n)) own[name] = n;
-            else if (strict) throw new Error(`budget.limits.${limit}.${name} must be a non-negative integer or null`);
-          }
-          budget.limits[limit] = own;
-        } else if (strict) throw new Error(`invalid budget limit: ${limit}`);
-      }
-    } else if (strict) throw new Error(`invalid budget setting: ${key}`);
-  }
-}
-function loadSettings(env = process.env) {
-  const file = settingsPath(env);
-  if (!existsSync4(file)) return DEFAULT_SETTINGS;
-  const contents = readFileSync4(file, "utf8");
-  let parsed;
-  try {
-    parsed = JSON.parse(contents);
-  } catch (e) {
-    throw new Error(`${file} is not valid JSON: ${e.message}`);
-  }
-  if (!isObject(parsed)) throw new Error(`${file}: settings must be a JSON object`);
-  return mergeSettings(parsed, false);
-}
-function saveSettings(file, settings, replace) {
-  const target = replace ? realpathSync2(file) : file;
-  const mode = replace ? statSync(target).mode & 511 : 384;
-  mkdirSync2(dirname(target), { recursive: true });
-  const temp = mkdtempSync(join4(dirname(target), ".settings-"));
-  const draft = join4(temp, "settings.json");
-  try {
-    writeFileSync2(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
-    chmodSync(draft, mode);
-    if (replace) renameSync(draft, target);
-    else linkSync(draft, target);
-    return true;
-  } catch (error) {
-    if (!replace && error.code === "EEXIST" && existsSync4(file)) return false;
-    throw error;
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-}
-function setupSettings(env = process.env, { settings, dryRun = false } = {}) {
-  const file = settingsPath(env);
-  if (!existsSync4(file)) {
-    if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
-  }
-  const current = loadSettings(env);
-  if (!settings || isDeepStrictEqual(current, settings)) return "unchanged";
-  if (!dryRun) saveSettings(file, settings, true);
-  return "updated";
-}
-function setup({ positionals }) {
-  if (positionals.length) usageError("usage: reviewkit settings init");
-  try {
-    setupSettings();
-  } catch (error) {
-    console.error(`ReviewKit could not initialize ${settingsPath()}: ${error.message}`);
-    process.exitCode = 1;
-  }
-}
-function mutationSetting(stages) {
-  if (!stages?.mutation) return { run: false, reason: SETTINGS_OFF };
-  if (!stages.revertCheck) return { run: false, reason: "requires the revert check" };
-  return { run: true };
-}
-function mutationStage(run2) {
-  if (run2.level !== "ultra") return { run: false, reason: "only Ultra runs mutation checks" };
-  if (run2.mode === "headless") return { run: false, reason: "headless review does not run PR code" };
-  if (kindOf(run2.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
-  return mutationSetting(run2.config?.stages);
-}
-function secondExplainStage(run2, host = run2.config?.host) {
-  const config = run2.config;
-  if (run2.level !== "ultra" || !config?.stages.secondExplain) return { run: false };
-  if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
-  if (run2.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
-  if (host) {
-    const { explain, explainDeep } = config.models[host];
-    if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
-      return { run: false, reason: "the configured explain and explainDeep models must be known and distinct" };
-    }
-  }
-  return { run: true };
-}
-function ultraVerification(run2, host) {
-  const config = run2.config;
-  if (run2.level !== "ultra" || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run2.mode === "headless" && host === "codex") return void 0;
-  const model = config.models[host]?.verifyUltra;
-  return knownModel(model) ? { model } : void 0;
-}
-function effectiveStages(settings, projectRunsApp2) {
-  const off = SETTINGS_OFF;
-  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
-  return {
-    subagents: settings.subagents,
-    nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
-    verifyFindings: !settings.stages.verifyFindings ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
-    revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
-    mutation: mutationSetting(settings.stages),
-    secondExplain: !settings.stages.secondExplain ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
-    higherLimits: settings.stages.higherLimits ? { run: true } : { run: false, reason: off },
-    fullCallChains: settings.stages.fullCallChains ? { run: true } : { run: false, reason: off },
-    mediumRiskVariants: settings.stages.mediumRiskVariants ? { run: true } : { run: false, reason: off },
-    strongVerifier: settings.stages.strongVerifier ? { run: true } : { run: false, reason: off },
-    securityLens: settings.stages.securityLens ? { run: true } : { run: false, reason: off },
-    dataLens: settings.stages.dataLens ? { run: true } : { run: false, reason: off },
-    migrationsLens: settings.stages.migrationsLens ? { run: true } : { run: false, reason: off },
-    execute: appOnly(settings.stages.execute),
-    handoff: settings.stages.handoff ? { run: true } : { run: false, reason: off }
-  };
-}
-function asLite(value2) {
-  return value2 && Object.fromEntries(withQuickAsLite(value2));
-}
-function mergeLimits(current, patch) {
-  const merged = { ...current };
-  for (const [key, value2] of Object.entries(patch ?? {})) {
-    if (!isLevel(key) || !isObject(value2)) {
-      merged[key] = value2;
-      continue;
-    }
-    const own = current[key] === null ? Object.fromEntries(Object.keys(DEFAULT_SETTINGS.budget.limits[key] ?? {}).map((name) => [name, null])) : current[key];
-    merged[key] = { ...own, ...value2 };
-  }
-  return merged;
-}
-function main({ positionals, values: values2 }) {
-  if (positionals.join(" ") === "init" && !values2.json) return setup({ positionals: [], values: values2 });
-  if (positionals.length) {
-    if (positionals.join(" ") !== "set" || !values2.json) usageError("usage: reviewkit settings [init | set --json] (patch on stdin)");
-    const patch = JSON.parse(readFileSync4(0, "utf8"));
-    mergeSettings(patch);
-    const current = loadSettings();
-    const next2 = mergeSettings({
-      ...current,
-      ...patch,
-      retention: { ...current.retention, ...patch.retention },
-      budget: {
-        ...current.budget,
-        ...patch.budget,
-        tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
-        limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits))
-      },
-      stages: { ...current.stages, ...patch.stages },
-      models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } }
-    });
-    setupSettings(process.env, { settings: next2 });
-  } else if (values2.json) usageError("usage: reviewkit settings [init | set --json]");
-  let root;
-  try {
-    root = execFileSync3("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  } catch {
-    root = void 0;
-  }
-  const settings = loadSettings();
-  console.log(JSON.stringify({ settingsFile: settingsPath(), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2));
-}
-var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount, SETTINGS_OFF;
-var init_settings = __esm({
-  "scripts/review/settings.ts"() {
-    "use strict";
-    init_args();
-    init_config();
-    init_depth();
-    init_target();
-    init_verification();
-    DEFAULT_CONTEXT_LIMITS = {
-      intentChars: 12e3,
-      signalsChars: 16e3,
-      callersChars: 8e3,
-      callerCandidates: 40,
-      commentsChars: 12e3
-    };
-    HEADLESS_BUDGET_POLICIES = ["skip-optional", "continue"];
-    LIMIT_KEYS = ["additionalFiles", "leads", "probes", "checks", "intentChars", "signalsChars", "callersChars", "callerCandidates", "commentsChars"];
-    DEFAULT_SETTINGS = {
-      retention: {},
-      budget: {
-        tokens: { lite: 2e5 },
-        limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
-        headless: "skip-optional"
-      },
-      subagents: true,
-      liteFastApproval: false,
-      models: {
-        claude: { explain: "sonnet", explainDeep: "opus", nearby: "haiku", verify: "haiku", verifyUltra: "sonnet" },
-        codex: { explain: "gpt-6-luna", explainDeep: "gpt-6.1-sol", nearby: "gpt-6-luna", verify: "gpt-6-luna", verifyUltra: "gpt-6.2-sol" }
-      },
-      stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true }
-    };
-    settingsPath = (env = process.env) => join4(configDir(env), "settings.json");
-    isObject = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
-    positive = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 > 0;
-    isLevel = (key) => LEVELS.includes(key);
-    limitCount = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 >= 0;
-    SETTINGS_OFF = "turned off in your reviewkit settings";
-  }
-});
-
 // node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
   "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/compile/codegen/code.js"(exports) {
@@ -9486,10 +8937,10 @@ var init_review_schema = __esm({
 });
 
 // scripts/review/fingerprint.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 function fingerprint(finding) {
   const key = finding.path ? [finding.rule, finding.path, normalizeText(finding.quote)] : [finding.rule, normalizeText(evidenceText(finding.evidence))];
-  return createHash3("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
+  return createHash2("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
 }
 function matchFindings(before, after) {
   const prints = new Map([...before, ...after].map((f) => [f, fingerprint(f)]));
@@ -9533,42 +8984,11 @@ var init_fingerprint = __esm({
   }
 });
 
-// scripts/review/run-context.ts
-import { execFileSync as execFileSync4 } from "node:child_process";
-function repoRoot() {
-  try {
-    return execFileSync4("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput("pipe") }).trim();
-  } catch {
-    throw new Error(`${process.cwd()} is not inside a git repository. Run reviewkit from the repository under review`);
-  }
-}
-function openRun(id) {
-  if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1 or commit-0123456789ab-1; \`reviewkit status <pr|target>\` lists them`);
-  const root = repoRoot();
-  const { db, repo } = openRepoDb(root);
-  const run2 = getRun(db, repo, id);
-  if (!run2) {
-    db.close();
-    console.error(`reviewkit: no run ${id} in this repository. \`reviewkit status ${parseRunId(id).pr ?? parseRunId(id).target}\` lists its target's runs`);
-    process.exit(1);
-  }
-  return { db, repo, run: run2, root };
-}
-var init_run_context = __esm({
-  "scripts/review/run-context.ts"() {
-    "use strict";
-    init_args();
-    init_runs();
-    init_state();
-    init_spawn();
-  }
-});
-
 // scripts/review/json.ts
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync3 } from "node:fs";
 function readJson(path) {
   try {
-    return JSON.parse(readFileSync5(path, "utf8"));
+    return JSON.parse(readFileSync3(path, "utf8"));
   } catch (error) {
     if (error.code === "ENOENT" || error instanceof SyntaxError) return void 0;
     throw error;
@@ -9640,16 +9060,16 @@ function runFindings(db, run2) {
   return review ? review.findings.map(snapshot) : findingsOf(db, run2).map(snapshot);
 }
 function statusRows(db, where, ...params) {
-  return db.prepare(`
+  return allRows(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo FROM finding_status s JOIN runs r ON r.key = s.run
     WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
-  `).all(...params);
+  `), ...params);
 }
 function earlierRuns(db, run2) {
-  return db.prepare(
+  return allRows(db.prepare(
     `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${notTestingSql()} ORDER BY seq DESC`
-  ).all(run2.repo, run2.pr, run2.seq);
+  ), run2.repo, run2.pr, run2.seq);
 }
 function ledger(db, run2) {
   const earlier = earlierRuns(db, run2);
@@ -9710,7 +9130,7 @@ function save(db, run2, kind, status2, finding, track, reason, dismissalKind) {
   );
 }
 function decisionsOf(db, run2) {
-  return db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id").all(run2.id, run2.pr, run2.repo, run2.key);
+  return allRows(db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id"), run2.id, run2.pr, run2.repo, run2.key);
 }
 function recordLifecycle(db, run2) {
   if (isTestingRun(run2)) return;
@@ -9777,7 +9197,7 @@ function recordDecision(db, run2, findingIds, status2, reason, kind) {
 }
 function runStatus(db, run2) {
   const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run2.key).findings_tracked_at !== null;
-  const rows = db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id").all(run2.key);
+  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id"), run2.key);
   const lifecycle = new Map(rows.filter((r) => r.kind === "lifecycle" && r.status !== "resolved").map((r) => [r.finding_id, r.status]));
   const decision = new Map(rows.filter((r) => r.kind === "decision").map((r) => [r.finding_id, r]));
   const findings = runFindings(db, run2.key).map((f) => ({
@@ -9792,7 +9212,7 @@ function runStatus(db, run2) {
 }
 function withdrawnFindings(db, run2) {
   const final = new Set(runFindings(db, run2.key).map(({ findingId }) => findingId));
-  const rows = db.prepare("SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id").all(run2.key);
+  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id"), run2.key);
   const decisions = new Map(rows.filter((r) => r.kind === "decision").map((r) => [r.finding_id, r]));
   return rows.filter((r) => r.kind === "lifecycle" && r.status !== "resolved" && !final.has(r.finding_id)).map((r) => {
     const decision = decisions.get(r.finding_id);
@@ -9807,7 +9227,7 @@ function withdrawnFindings(db, run2) {
   });
 }
 function runTracks(db, run2) {
-  const rows = db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id").all(run2.key);
+  const rows = allRows(db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id"), run2.key);
   const tracks = /* @__PURE__ */ new Map();
   const resolved = [];
   for (const row of rows) {
@@ -9831,9 +9251,9 @@ function findingStats(db, filter) {
     tracks.set(key, track);
   }
   const unknown = /* @__PURE__ */ new Map();
-  const untracked = db.prepare(
+  const untracked = allRows(db.prepare(
     `SELECT r.key, r.repo, r.pr FROM runs r WHERE ${where} AND r.findings_tracked_at IS NULL AND ${notTestingSql("r")} ORDER BY r.seq`
-  ).all(...params);
+  ), ...params);
   for (const row of untracked) {
     for (const finding of runFindings(db, row.key)) {
       if (tracks.has(JSON.stringify([row.repo, row.pr, finding.findingId]))) continue;
@@ -9880,11 +9300,11 @@ function suggestedHeading(rule, text3) {
 }
 function nonFindingSuggestions(db, filter, { headings = [], pending } = {}) {
   const { where, params } = runFilterSql(typeof filter === "number" ? { repo: filter } : filter);
-  const rows = db.prepare(`
+  const rows = allRows(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo, p.key AS repository FROM finding_status s JOIN runs r ON r.key = s.run JOIN repos p ON p.id = r.repo
     WHERE s.kind = 'decision' AND r.pr > 0 AND ((${where} AND s.track IS NOT NULL) OR r.key = ?)
     ORDER BY r.seq, s.id
-  `).all(...params, pending?.key ?? -1);
+  `), ...params, pending?.key ?? -1);
   const latest = /* @__PURE__ */ new Map();
   for (const row of rows) latest.set(JSON.stringify([row.repo, row.pr, row.track ?? row.finding_id]), row);
   const groups = /* @__PURE__ */ new Map();
@@ -9980,7 +9400,7 @@ var init_lifecycle = __esm({
 });
 
 // scripts/review/context-limits.ts
-import { dirname as dirname2 } from "node:path";
+import { dirname } from "node:path";
 function capContext(text3, limit) {
   if (text3.length <= limit) return { text: text3, omitted: 0 };
   const kept = text3.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
@@ -9992,7 +9412,7 @@ function capContext(text3, limit) {
 }
 function rankCallers(candidates, changed) {
   const changedPaths = new Set(changed);
-  const score = (c) => (changedPaths.has(c.caller) ? 2 : 0) + (dirname2(c.caller) === dirname2(c.path) ? 1 : 0);
+  const score = (c) => (changedPaths.has(c.caller) ? 2 : 0) + (dirname(c.caller) === dirname(c.path) ? 1 : 0);
   return [...candidates].sort((a, b) => score(b) - score(a) || a.caller.localeCompare(b.caller) || a.path.localeCompare(b.path) || a.name.localeCompare(b.name));
 }
 function untrustedBlock(kind, boundary, text3) {
@@ -10029,8 +9449,8 @@ __export(settled_exports, {
   renderComments: () => renderComments,
   settledProblems: () => settledProblems
 });
-import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
-import { join as join5 } from "node:path";
+import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
+import { join as join3 } from "node:path";
 function nonFindingEntries(text3) {
   const lines = text3.split(/\r?\n/);
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2);
@@ -10047,8 +9467,8 @@ function nonFindingEntries(text3) {
   return { entries, errors };
 }
 function nonFindingHeadings(root) {
-  const file = join5(root, ORG_NON_FINDINGS_PATH);
-  return existsSync5(file) ? nonFindingEntries(readFileSync6(file, "utf8")).entries.map(({ heading }) => heading) : [];
+  const file = join3(root, ORG_NON_FINDINGS_PATH);
+  return existsSync3(file) ? nonFindingEntries(readFileSync4(file, "utf8")).entries.map(({ heading }) => heading) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
@@ -10226,10 +9646,10 @@ __export(findings_exports, {
   RISKS: () => RISKS,
   addFinding: () => addFinding,
   findingsOf: () => findingsOf,
-  main: () => main2
+  main: () => main
 });
 import { randomUUID } from "node:crypto";
-import { readFileSync as readFileSync7 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 import { toUSVString } from "node:util";
 function parseFinding(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -10255,10 +9675,10 @@ function parseFinding(input) {
   return { category, risk, path, startLine, endLine, quote: quote3, rule, evidence };
 }
 function findingsOf(db, run2) {
-  return db.prepare(
+  return allRows(db.prepare(
     `SELECT finding_id AS findingId, category, risk, path, start_line AS startLine, end_line AS endLine, quote, rule, evidence
      FROM findings WHERE run = ? ORDER BY rowid`
-  ).all(run2);
+  ), run2);
 }
 function addFinding(db, repo, id, input) {
   return transaction(db, () => {
@@ -10345,7 +9765,7 @@ ${entry}`);
     db.close();
   }
 }
-function main2(args) {
+function main(args) {
   const { positionals, values: values2 } = args;
   if (positionals[0] === "file" || positionals[0] === "dismiss" || positionals[0] === "status") return lifecycleCommand(args);
   if (values2.reason !== void 0) usageError("--reason is only for finding file and finding dismiss");
@@ -10360,7 +9780,7 @@ function main2(args) {
   let input;
   if (!remove) {
     try {
-      const parsed = JSON.parse(readFileSync7(0, "utf8"));
+      const parsed = JSON.parse(readFileSync5(0, "utf8"));
       if (update && Array.isArray(parsed)) throw new Error("finding update takes one finding object");
       input = parseBatch(parsed, parseFinding);
     } catch (error) {
@@ -10671,6 +10091,137 @@ var init_testing_report = __esm({
   }
 });
 
+// scripts/review/path-rules.ts
+function pathRules(notes, section) {
+  const patterns = [];
+  const errors = [];
+  let inSection = false;
+  notes.split(/\r?\n/).forEach((line, i) => {
+    const heading = /^#{1,2} (.*)$/.exec(line);
+    if (heading) inSection = heading[1].trimEnd() === section;
+    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
+    if (!bullet) return;
+    try {
+      patterns.push(new RegExp(bullet[1]));
+    } catch (error) {
+      errors.push(`line ${i + 1}: ${section} bullet \`${bullet[1]}\` is not a valid regex (${error.message})`);
+    }
+  });
+  return { patterns, errors };
+}
+var init_path_rules = __esm({
+  "scripts/review/path-rules.ts"() {
+    "use strict";
+  }
+});
+
+// scripts/review/depth.ts
+function levelOverride(values2, warn = console.error) {
+  const set = LEVEL_FLAGS.filter((flag2) => values2[flag2] === true);
+  if (set.length > 1) return { error: `choose one of ${LEVEL_FLAGS.filter((f) => f !== "quick").map((f) => `--${f}`).join(", ")}` };
+  if (!set.length) return {};
+  if (set[0] === "quick") warn(QUICK_DEPRECATION);
+  return { level: set[0] === "quick" ? "lite" : set[0] };
+}
+function riskPathRules(notes) {
+  return pathRules(notes, "Risk paths");
+}
+function chooseDepth(places, paths, patterns, override, renames = [], units = [], shared = []) {
+  const risk = paths.find((path) => defaultRiskPaths.test(path) || patterns.some((pattern) => pattern.test(path)));
+  const level = risk || places >= 16 ? "deep" : places <= 3 && units.length <= 1 && !shared.length ? "lite" : "standard";
+  const locations2 = renames.some((group) => !group.boundary) ? renameReason(places, renames) : `${places} separate diff locations`;
+  const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : "";
+  const unitReason = units.length > 1 ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(", ")}${moreUnits})` : "";
+  const first = shared[0];
+  const dependentCount = first?.dependents.length ?? 0;
+  const callers = dependentCount ? ` (declared as a dependency by ${dependentCount} workspace unit${dependentCount === 1 ? "" : "s"})` : "";
+  const sharedReason = first ? `; shared path ${JSON.stringify(first.path)}${callers}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}` : "";
+  const reason = risk ? `risk path ${risk}` : locations2 + unitReason + sharedReason;
+  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
+}
+function renameLabel(group) {
+  const shown = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} \u2192 ${to}\``).join(", ");
+  const more = group.substitutions.length - 2;
+  return more > 0 ? `${shown} and ${more} more` : shown;
+}
+function renameReason(places, renames) {
+  const collapsed = renames.filter((group) => !group.boundary);
+  const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
+  const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : "";
+  const other = places - collapsed.length;
+  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}; ${other ? `${other} other location${other === 1 ? "" : "s"}` : "no other locations"}`;
+}
+function explanationLayout(level, { subagents, host, headless }) {
+  if (level === "lite" || level === "quick") return { inline: true, reason: `${levelName(level)} is one pass` };
+  if (level === "standard") return { inline: true, reason: "Standard runs explain inline, before plan" };
+  if (!subagents) return { inline: true, reason: "subagents are off in settings" };
+  if (headless && host === "codex") return { inline: true, reason: HEADLESS_CODEX_INLINE };
+  return { inline: false };
+}
+function inlineExplanationBefore86(level, diffBytes) {
+  return level === "quick" || level === "lite" || deepWorkflow(level) && diffBytes <= 64 * 1024;
+}
+function sizeNote(diffBytes, history) {
+  const sizes = history.map((sample) => sample.diffBytes);
+  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
+  const times = diffBytes / Math.max(median(sizes), 1);
+  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
+}
+function compareToUsual(inputTokens, level, history) {
+  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
+  if (!same.length) return null;
+  const times = inputTokens / median(same);
+  const what = `your usual ${levelName(level)} review here`;
+  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
+}
+function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
+  if (sampleInput <= 0) return 1;
+  const fixed = Math.min(BASELINE[level], sampleInput);
+  return (fixed + (sampleInput - fixed) * (diffBytes + 16384) / (sampleDiffBytes + 16384)) / sampleInput;
+}
+function confirmation(inputTokens, level, diffBytes, history) {
+  const usual = compareToUsual(inputTokens, level, history);
+  const size = sizeNote(diffBytes, history);
+  if (level === "ultra") return { usual: usual?.text ?? null, size, confirm: true, why: "Ultra always requires confirmation" };
+  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES;
+  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ""}` : `${size}, with no past ${levelName(level)} review here to compare`;
+  return { usual: usual?.text ?? null, size, confirm, why };
+}
+function estimateInput(level, diffBytes, history) {
+  const comparable = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes)).sort((a, b) => a - b);
+  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : BASELINE[level] + 12 * diffBytes;
+  const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
+  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
+}
+var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, defaultRiskPaths, riskPatterns, deepWorkflow, STANDARD_OUTPUT, STANDARD_PLAN_CASES, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes, BASELINE;
+var init_depth = __esm({
+  "scripts/review/depth.ts"() {
+    "use strict";
+    init_path_rules();
+    LEVELS = ["lite", "standard", "deep", "ultra"];
+    STORED_LEVELS = [...LEVELS, "quick"];
+    isStoredLevel = (level) => STORED_LEVELS.includes(level);
+    LEVEL_FLAGS = ["lite", "standard", "deep", "ultra", "quick"];
+    QUICK_DEPRECATION = "warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.";
+    ULTRA_HINT = "Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.";
+    defaultRiskPaths = /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|schema|payments?)(?:[/._-]|$)/i;
+    riskPatterns = (notes) => riskPathRules(notes).patterns;
+    deepWorkflow = (level) => level === "deep" || level === "ultra";
+    STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 };
+    STANDARD_PLAN_CASES = 10;
+    HEADLESS_CODEX_INLINE = "headless codex exec cannot spawn agents: multi_agent is deprecated and multi_agent_v2 is off";
+    BIG_DIFF_BYTES = 2e5;
+    TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
+    median = (xs) => {
+      const sorted = [...xs].sort((a, b) => a - b);
+      return sorted[Math.floor(sorted.length / 2)];
+    };
+    levelName = (level) => level[0].toUpperCase() + level.slice(1);
+    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+    BASELINE = { lite: 5e4, quick: 15e4, standard: 65e4, deep: 15e5, ultra: 18e5 };
+  }
+});
+
 // scripts/review/evidence.ts
 var evidence_exports = {};
 __export(evidence_exports, {
@@ -10683,7 +10234,7 @@ __export(evidence_exports, {
   evidenceOf: () => evidenceOf,
   hashFile: () => hashFile,
   listEvidence: () => listEvidence,
-  main: () => main3,
+  main: () => main2,
   parseEvidence: () => parseEvidence,
   recordOf: () => recordOf,
   recordUnchecked: () => recordUnchecked,
@@ -10693,10 +10244,10 @@ __export(evidence_exports, {
   uncheckedOf: () => uncheckedOf,
   visibleTo: () => visibleTo
 });
-import { execFileSync as execFileSync5 } from "node:child_process";
-import { createHash as createHash4 } from "node:crypto";
-import { existsSync as existsSync6, readFileSync as readFileSync8, statSync as statSync2 } from "node:fs";
-import { isAbsolute as isAbsolute3, join as join6 } from "node:path";
+import { execFileSync as execFileSync3 } from "node:child_process";
+import { createHash as createHash3 } from "node:crypto";
+import { existsSync as existsSync4, readFileSync as readFileSync6, statSync } from "node:fs";
+import { isAbsolute as isAbsolute2, join as join4 } from "node:path";
 import { toUSVString as toUSVString2 } from "node:util";
 function text2(value2, field, max = MAX_TEXT) {
   if (typeof value2 !== "string" || !value2.trim()) throw new Error(`${field} must be non-empty text`);
@@ -10711,7 +10262,7 @@ function filePath(value2, field = "path") {
   return text2(value2, field);
 }
 function parseEvidence(input) {
-  if (!isObject2(input)) throw new Error("expected one evidence object");
+  if (!isObject(input)) throw new Error("expected one evidence object");
   const { kind, stage, ...rest } = input;
   if (typeof stage !== "string" || !isStage(stage)) throw new Error("stage must name the stage recording this evidence");
   const allow = (fields) => {
@@ -10736,7 +10287,7 @@ function parseEvidence(input) {
       if (typeof rest.exitCode !== "number" || !Number.isSafeInteger(rest.exitCode)) throw new Error("exitCode must be an integer");
       const inputs = rest.inputs ?? [];
       if (!Array.isArray(inputs)) throw new Error("inputs must list the paths, relative to cwd, the result depends on");
-      if (rest.cwd !== void 0 && (typeof rest.cwd !== "string" || !isAbsolute3(rest.cwd))) throw new Error("cwd must be the absolute directory the command ran in");
+      if (rest.cwd !== void 0 && (typeof rest.cwd !== "string" || !isAbsolute2(rest.cwd))) throw new Error("cwd must be the absolute directory the command ran in");
       return {
         kind,
         stage,
@@ -10773,7 +10324,7 @@ function parseEvidence(input) {
   }
 }
 function repoGit(root) {
-  const git2 = (args) => execFileSync5("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+  const git2 = (args) => execFileSync3("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
   return {
     blob(rev, path) {
       try {
@@ -10788,19 +10339,19 @@ function repoGit(root) {
 }
 function hashFile(path) {
   try {
-    return statSync2(path).isFile() ? createHash4("sha256").update(readFileSync8(path)).digest("hex") : null;
+    return statSync(path).isFile() ? createHash3("sha256").update(readFileSync6(path)).digest("hex") : null;
   } catch {
     return null;
   }
 }
 function revertPassOf(run2, pass, read) {
   const report = read();
-  if (!isObject2(report) || report.applicable !== true) throw new Refused(`run ${run2.id} has no revert-check result to record; run \`reviewkit revert-check ${run2.id}\` first`);
+  if (!isObject(report) || report.applicable !== true) throw new Refused(`run ${run2.id} has no revert-check result to record; run \`reviewkit revert-check ${run2.id}\` first`);
   if (report.head !== run2.head || report.base !== run2.base && report.base !== run2.mergeBase) {
     throw new Refused("the revert-check report is for other revisions than this run's; run the revert check again");
   }
-  const found = Array.isArray(report.passes) ? report.passes.find((item) => isObject2(item) && item.pass === pass) : void 0;
-  if (!isObject2(found) || !isObject2(found.inputs) || typeof found.command !== "string" || typeof found.output !== "string" || !Number.isSafeInteger(found.exitCode) || typeof found.ranAt !== "string" || Number.isNaN(Date.parse(found.ranAt))) {
+  const found = Array.isArray(report.passes) ? report.passes.find((item) => isObject(item) && item.pass === pass) : void 0;
+  if (!isObject(found) || !isObject(found.inputs) || typeof found.command !== "string" || typeof found.output !== "string" || !Number.isSafeInteger(found.exitCode) || typeof found.ranAt !== "string" || Number.isNaN(Date.parse(found.ranAt))) {
     throw new Refused(`the revert-check report has no ${pass} pass with captured inputs; run the revert check again`);
   }
   const reverted = Array.isArray(report.revertedSource) ? report.revertedSource.filter((path) => typeof path === "string") : [];
@@ -10825,8 +10376,8 @@ function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
     case "command": {
       if (blind) throw new Refused(`${input.stage} works before the PR's tests are read; it does not run commands for evidence`);
       const cwd = input.cwd ?? null;
-      if (cwd !== null && !existsSync6(cwd)) throw new Refused(`cwd ${cwd} does not exist; record where the command ran`);
-      const inputs = Object.fromEntries(input.inputs.map((path) => [path, cwd === null ? null : git2.hashFile(join6(cwd, path))]));
+      if (cwd !== null && !existsSync4(cwd)) throw new Refused(`cwd ${cwd} does not exist; record where the command ran`);
+      const inputs = Object.fromEntries(input.inputs.map((path) => [path, cwd === null ? null : git2.hashFile(join4(cwd, path))]));
       const { kind, command, exitCode, output, environment, supports } = input;
       return { test: true, record: { kind, command, exitCode, output, environment, head: run2.head, cwd, inputs, ...supports ? { supports } : {} } };
     }
@@ -10857,10 +10408,10 @@ function recordOf(run2, input, git2, isTest, readRevertCheck = () => void 0) {
   }
 }
 function evidenceOf(db, run2) {
-  const rows = db.prepare(
+  const rows = allRows(db.prepare(
     `SELECT e.evidence_id, r.id AS run_id, e.stage, e.test, e.record FROM evidence e JOIN runs r ON r.key = e.run
      WHERE e.run = ? ORDER BY e.rowid`
-  ).all(run2);
+  ), run2);
   return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) }));
 }
 function addEvidence(db, repo, id, input, git2, isTest, readRevertCheck) {
@@ -10901,10 +10452,10 @@ function statusOf(run2, item, git2, environment) {
     if (differs.length) return { status: "stale", reason: `the revert check's ${pass} pass ran on files that differ from its pinned revisions: ${differs.join(", ")}` };
   } else if (record3.cwd === null) {
     return { status: "unconfirmed", reason: "no execution directory was recorded, so its inputs cannot be checked; run it again before citing it as proof" };
-  } else if (!existsSync6(record3.cwd)) {
+  } else if (!existsSync4(record3.cwd)) {
     return { status: "unconfirmed", reason: `its execution directory ${record3.cwd} is gone, so its inputs cannot be checked; run it again before citing it as proof` };
   } else {
-    const changed = Object.entries(record3.inputs).filter(([path, hash]) => git2.hashFile(join6(record3.cwd, path)) !== hash).map(([path]) => path);
+    const changed = Object.entries(record3.inputs).filter(([path, hash]) => git2.hashFile(join4(record3.cwd, path)) !== hash).map(([path]) => path);
     if (changed.length) return { status: "stale", reason: `inputs changed in ${record3.cwd}: ${changed.join(", ")}` };
   }
   if (environment === void 0) {
@@ -10965,7 +10516,7 @@ function describe(item) {
   const where = record3.kind === "source" ? `${record3.path}:${record3.startLine}-${record3.endLine} at ${record3.at}` : record3.kind === "command" ? `\`${record3.command}\` \u2192 exit ${record3.exitCode}${record3.cwd ? ` in ${record3.cwd}` : ""}` : `not checked: ${record3.what} (${record3.reason})`;
   return `${item.evidenceId} ${item.run} ${item.stage} ${item.status}  ${where}${item.reason ? `  \u2014 ${item.reason}` : ""}`;
 }
-function main3({ positionals, values: values2 }) {
+function main2({ positionals, values: values2 }) {
   const [action, id, target] = positionals;
   const stage = typeof values2.stage === "string" ? values2.stage : void 0;
   const environment = typeof values2.environment === "string" ? values2.environment : void 0;
@@ -10978,7 +10529,7 @@ function main3({ positionals, values: values2 }) {
   let input;
   if (add2) {
     try {
-      input = parseBatch(JSON.parse(readFileSync8(0, "utf8")), parseEvidence);
+      input = parseBatch(JSON.parse(readFileSync6(0, "utf8")), parseEvidence);
     } catch (error) {
       usageError(`reviewkit evidence: ${error.message}`);
     }
@@ -10988,8 +10539,8 @@ function main3({ positionals, values: values2 }) {
     const git2 = repoGit(run2.root);
     if (add2) {
       const config = projectConfigOf(run2);
-      const report = join6(run2.root, run2.workspace, "revert-check.json");
-      const readRevertCheck = () => existsSync6(report) ? JSON.parse(readFileSync8(report, "utf8")) : void 0;
+      const report = join4(run2.root, run2.workspace, "revert-check.json");
+      const readRevertCheck = () => existsSync4(report) ? JSON.parse(readFileSync6(report, "utf8")) : void 0;
       const isTest = (path) => classifyPath(path, config) === "test";
       const saved = addAll(db, input.items, input.batch, (item) => addEvidence(db, repo, id, item, git2, isTest, readRevertCheck));
       console.log(JSON.stringify(input.batch ? saved : saved[0]));
@@ -11013,7 +10564,7 @@ function main3({ positionals, values: values2 }) {
     db.close();
   }
 }
-var BLIND_STAGES, UNCHECKED_REASONS, REVERT_PASSES, MAX_LINES, MAX_OUTPUT, MAX_TEXT, isObject2, revisionOf, sequence, USAGE;
+var BLIND_STAGES, UNCHECKED_REASONS, REVERT_PASSES, MAX_LINES, MAX_OUTPUT, MAX_TEXT, isObject, revisionOf, sequence, USAGE;
 var init_evidence = __esm({
   "scripts/review/evidence.ts"() {
     "use strict";
@@ -11030,7 +10581,7 @@ var init_evidence = __esm({
     MAX_LINES = 80;
     MAX_OUTPUT = 4e3;
     MAX_TEXT = 1e3;
-    isObject2 = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
+    isObject = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
     revisionOf = (run2, at2) => at2 === "head" ? run2.head : at2 === "base" ? run2.base : run2.mergeBase;
     sequence = (evidenceId) => Number(evidenceId.slice(1));
     USAGE = "evidence add <run> --json (one object or an array) | evidence list <run> --stage <stage> [--environment <text>] [--json] | evidence resolve <run> <evidence-id> --stage <stage> --by <evidence-id> [--environment <text>]";
@@ -11248,7 +10799,7 @@ var init_lite_misses = __esm({
 });
 
 // scripts/review/reading-guide.ts
-import { execFileSync as execFileSync6 } from "node:child_process";
+import { execFileSync as execFileSync4 } from "node:child_process";
 function guideLocation(subject, local) {
   return (file) => {
     const label = `${file.path}:${file.line}`;
@@ -11264,7 +10815,7 @@ function removesLines(hunk) {
   return substantive(hunk.removed) > substantive(hunk.added);
 }
 function readingFiles(root, base, head, config, notes, excluded = []) {
-  const git2 = (args) => execFileSync6("git", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--no-renames", ...args, base, head], {
+  const git2 = (args) => execFileSync4("git", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--no-renames", ...args, base, head], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
@@ -11422,6 +10973,424 @@ var init_reading_guide = __esm({
   }
 });
 
+// scripts/review/verification.ts
+import { createHash as createHash4 } from "node:crypto";
+import { existsSync as existsSync5, readFileSync as readFileSync7 } from "node:fs";
+import { join as join5 } from "node:path";
+function modelName(model) {
+  const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
+  const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1];
+  return family ?? name.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");
+}
+function knownSourceModels(models) {
+  return Array.isArray(models) && models.length > 0 && models.every(knownModel);
+}
+function verificationCandidate(run2, finding, details, allFindings = false) {
+  const { sourceModels, what, evidenceKind } = details ?? {};
+  if (!allFindings && finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
+  const kind = evidenceKind ?? (finding.category === "Blocker" ? "proof" : "claim");
+  const fingerprint2 = createHash4("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
+  return { ...finding, what, sourceModels, fingerprint: fingerprint2, ...allFindings ? { evidenceKind: kind } : {} };
+}
+function independent(model, candidate) {
+  return candidate.sourceModels.every((source) => modelName(source) !== modelName(model));
+}
+function selectVerificationBatch(models, candidates) {
+  let batch = { model: null, candidates: [] };
+  for (const model of models) {
+    if (!knownModel(model)) continue;
+    const eligible = candidates.filter((candidate) => independent(model, candidate));
+    if (eligible.length > batch.candidates.length) batch = { model, candidates: eligible };
+  }
+  return batch;
+}
+function verificationExclusions(claims, candidates, model) {
+  return {
+    unknownAttribution: claims - candidates.length,
+    ...model === void 0 ? {} : {
+      modelOverlap: model === null ? candidates.length : candidates.filter((candidate) => !independent(model, candidate)).length
+    }
+  };
+}
+function readVerification(ws, candidates, expectedModels) {
+  const file = join5(ws, "verification.json");
+  const decisions = /* @__PURE__ */ new Map();
+  let stale = 0;
+  if (!existsSync5(file)) return { model: void 0, decisions, stale };
+  let input;
+  try {
+    input = JSON.parse(readFileSync7(file, "utf8"));
+  } catch (error) {
+    throw new Error(`verification.json: ${error.message}`);
+  }
+  if (input?.model === null && Array.isArray(input.decisions) && input.decisions.length === 0) return { model: null, decisions, stale };
+  if (!knownModel(input?.model) || !Array.isArray(input.decisions)) {
+    throw new Error("verification.json needs a model name and a decisions array, or a null model with no decisions");
+  }
+  const model = input.model.trim();
+  if (expectedModels && !expectedModels.some((expected) => modelName(expected) === modelName(model))) {
+    throw new Error("verification.json needs the pinned stronger verifier model");
+  }
+  const pending = new Map(candidates.map((finding) => [finding.findingId, finding]));
+  const seen = /* @__PURE__ */ new Set();
+  for (const decision of input.decisions) {
+    const { findingId, fingerprint: fingerprint2, outcome, reason } = decision ?? {};
+    if (typeof findingId !== "string" || !findingId.trim() || typeof fingerprint2 !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint2) || !["confirmed", "disputed"].includes(outcome) || typeof reason !== "string" || !reason.trim()) {
+      throw new Error("verification.json decisions need a finding ID, fingerprint, outcome and reason");
+    }
+    if (seen.has(findingId)) throw new Error(`verification.json repeats finding ${findingId}`);
+    seen.add(findingId);
+    const candidate = pending.get(findingId);
+    if (candidate?.fingerprint !== fingerprint2) {
+      stale++;
+      continue;
+    }
+    if (!independent(model, candidate)) {
+      throw new Error(`finding ${findingId}: the verifier model must differ from the source models`);
+    }
+    decisions.set(findingId, { model, outcome, reason: reason.trim() });
+  }
+  return { model, decisions, stale };
+}
+var PLACEHOLDER_MODELS, knownModel, isVerificationClaim, inVerificationScope;
+var init_verification = __esm({
+  "scripts/review/verification.ts"() {
+    "use strict";
+    PLACEHOLDER_MODELS = ["inherit", "unknown"];
+    knownModel = (model) => typeof model === "string" && Boolean(model.trim()) && !PLACEHOLDER_MODELS.includes(modelName(model));
+    isVerificationClaim = (category, evidenceKind) => category === "Should fix" && (evidenceKind ?? "claim") === "claim";
+    inVerificationScope = (level, details) => level !== "standard" || details?.raisedAs === "Blocker";
+  }
+});
+
+// scripts/review/settings.ts
+var settings_exports = {};
+__export(settings_exports, {
+  DEFAULT_CONTEXT_LIMITS: () => DEFAULT_CONTEXT_LIMITS,
+  DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
+  HEADLESS_BUDGET_POLICIES: () => HEADLESS_BUDGET_POLICIES,
+  configDir: () => configDir,
+  effectiveStages: () => effectiveStages,
+  limitsFor: () => limitsFor,
+  loadSettings: () => loadSettings,
+  main: () => main3,
+  mergeSettings: () => mergeSettings,
+  mutationStage: () => mutationStage,
+  secondExplainStage: () => secondExplainStage,
+  settingsPath: () => settingsPath,
+  setup: () => setup,
+  setupSettings: () => setupSettings,
+  ultraVerification: () => ultraVerification,
+  verificationModels: () => verificationModels
+});
+import { chmodSync, existsSync as existsSync6, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync8, realpathSync as realpathSync2, renameSync, rmSync, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { dirname as dirname2, isAbsolute as isAbsolute3, join as join6 } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+function limitsFor(budget, level, higherLimits = false) {
+  const resolved = {};
+  for (const key of LIMIT_KEYS) if (typeof budget.limits[key] === "number") resolved[key] = budget.limits[key];
+  if (level === "ultra" && higherLimits) {
+    for (const key of ["additionalFiles", "leads", "probes"]) resolved[key] = Math.max(resolved[key], DEFAULT_SETTINGS.budget.limits[key] * 2);
+  }
+  const own = LEVELS.includes(level) ? budget.limits[level] : void 0;
+  for (const [key, value2] of Object.entries(own ?? {})) if (typeof value2 === "number") resolved[key] = value2;
+  return resolved;
+}
+function verificationModels(settings, host) {
+  const { verify, nearby, explain, explainDeep } = settings.models[host];
+  return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter(knownModel);
+}
+function configDir(env = process.env) {
+  if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
+  return join6(env.XDG_CONFIG_HOME || join6(env.HOME || homedir2(), ".config"), "reviewkit");
+}
+function mergeSettings(partial, strict = true) {
+  if (!isObject2(partial)) throw new Error("settings must be an object");
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  if (typeof partial.subagents === "boolean") settings.subagents = partial.subagents;
+  else if (strict && partial.subagents !== void 0) throw new Error("subagents must be a boolean");
+  if (typeof partial.liteFastApproval === "boolean") settings.liteFastApproval = partial.liteFastApproval;
+  else if (strict && partial.liteFastApproval !== void 0) throw new Error("liteFastApproval must be a boolean");
+  if (typeof partial.rates === "string" && isAbsolute3(partial.rates)) settings.rates = partial.rates;
+  else if (strict && partial.rates !== void 0 && partial.rates !== null) throw new Error("rates must be an absolute path to a rates file, or null");
+  if (isObject2(partial.retention)) {
+    for (const [key, value2] of Object.entries(partial.retention)) {
+      if (key === "perPr" || key === "days") {
+        if (value2 === null) continue;
+        if (typeof value2 === "number" && Number.isSafeInteger(value2) && value2 >= 0) {
+          settings.retention[key] = value2;
+          continue;
+        }
+      }
+      if (strict) throw new Error(`invalid retention setting: ${key}`);
+    }
+  } else if (strict && partial.retention !== void 0) throw new Error("retention must be an object");
+  if (isObject2(partial.budget)) mergeBudget(settings.budget, partial.budget, strict);
+  else if (strict && partial.budget !== void 0) throw new Error("budget must be an object");
+  if (isObject2(partial.stages)) {
+    for (const [key, value2] of Object.entries(partial.stages)) {
+      if (Object.hasOwn(settings.stages, key) && typeof value2 === "boolean") {
+        settings.stages[key] = value2;
+      } else if (strict) throw new Error(`invalid stage setting: ${key}`);
+    }
+  } else if (strict && partial.stages !== void 0) throw new Error("stages must be an object");
+  if (isObject2(partial.models)) {
+    for (const [host, roles] of Object.entries(partial.models)) {
+      if (host !== "claude" && host !== "codex" || !isObject2(roles)) {
+        if (strict) throw new Error(`invalid model host: ${host}`);
+        continue;
+      }
+      for (const [role, model] of Object.entries(roles)) {
+        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" && role !== "verifyUltra" || knownModel(model))) {
+          settings.models[host][role] = model;
+        } else if (strict) throw new Error(`invalid model: ${host}.${role}`);
+      }
+    }
+  } else if (strict && partial.models !== void 0) throw new Error("models must be an object");
+  return settings;
+}
+function withQuickAsLite(value2) {
+  const entries = Object.entries(value2);
+  return Object.hasOwn(value2, "lite") ? entries.filter(([key]) => key !== "quick") : entries.map(([key, v]) => [key === "quick" ? "lite" : key, v]);
+}
+function clear(target, key, defaults) {
+  if (defaults && Object.hasOwn(defaults, key)) target[key] = null;
+  else delete target[key];
+}
+function mergeBudget(budget, partial, strict) {
+  const defaults = DEFAULT_SETTINGS.budget;
+  for (const [key, value2] of Object.entries(partial)) {
+    if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value2)) {
+      budget.headless = value2;
+    } else if (key === "tokens" && isObject2(value2)) {
+      for (const [level, tokens2] of withQuickAsLite(value2)) {
+        if (!isLevel(level)) {
+          if (strict) throw new Error(`invalid budget level: ${level}`);
+        } else if (tokens2 === null) clear(budget.tokens, level, defaults.tokens);
+        else if (positive(tokens2)) budget.tokens[level] = tokens2;
+        else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`);
+      }
+    } else if (key === "limits" && isObject2(value2)) {
+      for (const [limit, count] of withQuickAsLite(value2)) {
+        if (LIMIT_KEYS.includes(limit) && limitCount(count)) {
+          budget.limits[limit] = count;
+          const standard = budget.limits.standard;
+          const builtIn = DEFAULT_SETTINGS.budget.limits.standard?.[limit];
+          if (standard && builtIn !== void 0 && standard[limit] === builtIn) {
+            const { [limit]: _, ...rest } = standard;
+            budget.limits.standard = rest;
+          }
+        } else if (isLevel(limit) && (count === null || isObject2(count))) {
+          if (count === null) {
+            clear(budget.limits, limit, defaults.limits);
+            continue;
+          }
+          const own = { ...budget.limits[limit] };
+          for (const [name, n] of Object.entries(count)) {
+            if (!LIMIT_KEYS.includes(name)) {
+              if (strict) throw new Error(`invalid budget limit: ${limit}.${name}`);
+            } else if (n === null) clear(own, name, defaults.limits[limit]);
+            else if (limitCount(n)) own[name] = n;
+            else if (strict) throw new Error(`budget.limits.${limit}.${name} must be a non-negative integer or null`);
+          }
+          budget.limits[limit] = own;
+        } else if (strict) throw new Error(`invalid budget limit: ${limit}`);
+      }
+    } else if (strict) throw new Error(`invalid budget setting: ${key}`);
+  }
+}
+function loadSettings(env = process.env) {
+  const file = settingsPath(env);
+  if (!existsSync6(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync8(file, "utf8");
+  let parsed;
+  try {
+    parsed = JSON.parse(contents);
+  } catch (e) {
+    throw new Error(`${file} is not valid JSON: ${e.message}`);
+  }
+  if (!isObject2(parsed)) throw new Error(`${file}: settings must be a JSON object`);
+  return mergeSettings(parsed, false);
+}
+function saveSettings(file, settings, replace) {
+  const target = replace ? realpathSync2(file) : file;
+  const mode = replace ? statSync2(target).mode & 511 : 384;
+  mkdirSync2(dirname2(target), { recursive: true });
+  const temp = mkdtempSync(join6(dirname2(target), ".settings-"));
+  const draft = join6(temp, "settings.json");
+  try {
+    writeFileSync2(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
+    chmodSync(draft, mode);
+    if (replace) renameSync(draft, target);
+    else linkSync(draft, target);
+    return true;
+  } catch (error) {
+    if (!replace && error.code === "EEXIST" && existsSync6(file)) return false;
+    throw error;
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+function setupSettings(env = process.env, { settings, dryRun = false } = {}) {
+  const file = settingsPath(env);
+  if (!existsSync6(file)) {
+    if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
+  }
+  const current = loadSettings(env);
+  if (!settings || isDeepStrictEqual(current, settings)) return "unchanged";
+  if (!dryRun) saveSettings(file, settings, true);
+  return "updated";
+}
+function setup({ positionals }) {
+  if (positionals.length) usageError("usage: reviewkit settings init");
+  try {
+    setupSettings();
+  } catch (error) {
+    console.error(`ReviewKit could not initialize ${settingsPath()}: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+function mutationSetting(stages) {
+  if (!stages?.mutation) return { run: false, reason: SETTINGS_OFF };
+  if (!stages.revertCheck) return { run: false, reason: "requires the revert check" };
+  return { run: true };
+}
+function mutationStage(run2) {
+  if (run2.level !== "ultra") return { run: false, reason: "only Ultra runs mutation checks" };
+  if (run2.mode === "headless") return { run: false, reason: "headless review does not run PR code" };
+  if (kindOf(run2.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
+  return mutationSetting(run2.config?.stages);
+}
+function secondExplainStage(run2, host = run2.config?.host) {
+  const config = run2.config;
+  if (run2.level !== "ultra" || !config?.stages.secondExplain) return { run: false };
+  if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
+  if (run2.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
+  if (host) {
+    const { explain, explainDeep } = config.models[host];
+    if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
+      return { run: false, reason: "the configured explain and explainDeep models must be known and distinct" };
+    }
+  }
+  return { run: true };
+}
+function ultraVerification(run2, host) {
+  const config = run2.config;
+  if (run2.level !== "ultra" || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run2.mode === "headless" && host === "codex") return void 0;
+  const model = config.models[host]?.verifyUltra;
+  return knownModel(model) ? { model } : void 0;
+}
+function effectiveStages(settings, projectRunsApp2) {
+  const off = SETTINGS_OFF;
+  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
+  return {
+    subagents: settings.subagents,
+    nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
+    verifyFindings: !settings.stages.verifyFindings ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
+    revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
+    mutation: mutationSetting(settings.stages),
+    secondExplain: !settings.stages.secondExplain ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
+    higherLimits: settings.stages.higherLimits ? { run: true } : { run: false, reason: off },
+    fullCallChains: settings.stages.fullCallChains ? { run: true } : { run: false, reason: off },
+    mediumRiskVariants: settings.stages.mediumRiskVariants ? { run: true } : { run: false, reason: off },
+    strongVerifier: settings.stages.strongVerifier ? { run: true } : { run: false, reason: off },
+    securityLens: settings.stages.securityLens ? { run: true } : { run: false, reason: off },
+    dataLens: settings.stages.dataLens ? { run: true } : { run: false, reason: off },
+    migrationsLens: settings.stages.migrationsLens ? { run: true } : { run: false, reason: off },
+    execute: appOnly(settings.stages.execute),
+    handoff: settings.stages.handoff ? { run: true } : { run: false, reason: off }
+  };
+}
+function asLite(value2) {
+  return value2 && Object.fromEntries(withQuickAsLite(value2));
+}
+function mergeLimits(current, patch) {
+  const merged = { ...current };
+  for (const [key, value2] of Object.entries(patch ?? {})) {
+    if (!isLevel(key) || !isObject2(value2)) {
+      merged[key] = value2;
+      continue;
+    }
+    const own = current[key] === null ? Object.fromEntries(Object.keys(DEFAULT_SETTINGS.budget.limits[key] ?? {}).map((name) => [name, null])) : current[key];
+    merged[key] = { ...own, ...value2 };
+  }
+  return merged;
+}
+function main3({ positionals, values: values2 }) {
+  if (positionals.join(" ") === "init" && !values2.json) return setup({ positionals: [], values: values2 });
+  if (positionals.length) {
+    if (positionals.join(" ") !== "set" || !values2.json) usageError("usage: reviewkit settings [init | set --json] (patch on stdin)");
+    const patch = JSON.parse(readFileSync8(0, "utf8"));
+    mergeSettings(patch);
+    const current = loadSettings();
+    const next2 = mergeSettings({
+      ...current,
+      ...patch,
+      retention: { ...current.retention, ...patch.retention },
+      budget: {
+        ...current.budget,
+        ...patch.budget,
+        tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
+        limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits))
+      },
+      stages: { ...current.stages, ...patch.stages },
+      models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } }
+    });
+    setupSettings(process.env, { settings: next2 });
+  } else if (values2.json) usageError("usage: reviewkit settings [init | set --json]");
+  let root;
+  try {
+    root = repoRoot();
+  } catch {
+    root = void 0;
+  }
+  const settings = loadSettings();
+  console.log(JSON.stringify({ settingsFile: settingsPath(), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2));
+}
+var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject2, positive, isLevel, limitCount, SETTINGS_OFF;
+var init_settings = __esm({
+  "scripts/review/settings.ts"() {
+    "use strict";
+    init_args();
+    init_config();
+    init_depth();
+    init_run_context();
+    init_target();
+    init_verification();
+    DEFAULT_CONTEXT_LIMITS = {
+      intentChars: 12e3,
+      signalsChars: 16e3,
+      callersChars: 8e3,
+      callerCandidates: 40,
+      commentsChars: 12e3
+    };
+    HEADLESS_BUDGET_POLICIES = ["skip-optional", "continue"];
+    LIMIT_KEYS = ["additionalFiles", "leads", "probes", "checks", "intentChars", "signalsChars", "callersChars", "callerCandidates", "commentsChars"];
+    DEFAULT_SETTINGS = {
+      retention: {},
+      budget: {
+        tokens: { lite: 2e5 },
+        limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
+        headless: "skip-optional"
+      },
+      subagents: true,
+      liteFastApproval: false,
+      models: {
+        claude: { explain: "sonnet", explainDeep: "opus", nearby: "haiku", verify: "haiku", verifyUltra: "sonnet" },
+        codex: { explain: "gpt-6-luna", explainDeep: "gpt-6.1-sol", nearby: "gpt-6-luna", verify: "gpt-6-luna", verifyUltra: "gpt-6.2-sol" }
+      },
+      stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true }
+    };
+    settingsPath = (env = process.env) => join6(configDir(env), "settings.json");
+    isObject2 = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
+    positive = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 > 0;
+    isLevel = (key) => LEVELS.includes(key);
+    limitCount = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 >= 0;
+    SETTINGS_OFF = "turned off in your reviewkit settings";
+  }
+});
+
 // scripts/review/rates.ts
 import { readFileSync as readFileSync9 } from "node:fs";
 function ratesFrom(path) {
@@ -11456,7 +11425,7 @@ var init_rates = __esm({
 });
 
 // scripts/review/usage.ts
-import { existsSync as existsSync7, readdirSync, readFileSync as readFileSync10, statSync as statSync3 } from "node:fs";
+import { closeSync, existsSync as existsSync7, openSync, readdirSync, readFileSync as readFileSync10, readSync, statSync as statSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { join as join7 } from "node:path";
 function parseJsonl(text3) {
@@ -12112,6 +12081,21 @@ function claudeLogCwd(text3) {
     return null;
   }
 }
+function readHead(path, enough, first = 64 * 1024) {
+  const fd = openSync(path, "r");
+  try {
+    let read = Buffer.alloc(0);
+    for (let size = first; ; size *= 2) {
+      const chunk = Buffer.alloc(size);
+      const n = readSync(fd, chunk, 0, size, read.length);
+      read = Buffer.concat([read, chunk.subarray(0, n)]);
+      const text3 = read.toString("utf8");
+      if (n < size || enough(text3)) return text3;
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
 function findLogs(repoRoot2, since, env = process.env) {
   const claudeRoot = join7(env.CLAUDE_CONFIG_DIR || join7(homedir3(), ".claude"), "projects");
   const prefix = claudeProjectDir(repoRoot2);
@@ -12121,10 +12105,10 @@ function findLogs(repoRoot2, since, env = process.env) {
       if (name === prefix || name.startsWith(`${prefix}-`)) walk(join7(claudeRoot, name), (p) => p.endsWith(".jsonl"), since, candidates);
     }
   }
-  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readFileSync10(p, "utf8")), repoRoot2));
+  const claude = candidates.filter((p) => inRepo(claudeLogCwd(readHead(p, (text3) => claudeLogCwd(text3) !== null)), repoRoot2));
   const codexRoot = join7(env.CODEX_HOME || join7(homedir3(), ".codex"), "sessions");
   const codex = walk(codexRoot, (p) => /rollout-.*\.jsonl$/.test(p), since, []).filter((p) => {
-    const first = readFileSync10(p, "utf8").split("\n", 1)[0];
+    const first = readHead(p, (text3) => text3.includes("\n")).split("\n", 1)[0];
     try {
       return inRepo(JSON.parse(first)?.payload?.cwd, repoRoot2);
     } catch {
@@ -14849,7 +14833,7 @@ __export(report_exports, {
   renderReview: () => renderReview,
   requireHumanConfirmation: () => requireHumanConfirmation
 });
-import { execFileSync as execFileSync7 } from "node:child_process";
+import { execFileSync as execFileSync5 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { existsSync as existsSync11, readFileSync as readFileSync13, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "node:fs";
 import { join as join12 } from "node:path";
@@ -14944,7 +14928,7 @@ function checkCitations(root, head, findings) {
     const location2 = `${path}:${startLine}-${endLine}`;
     if (!files.has(path)) {
       try {
-        const blob = execFileSync7("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+        const blob = execFileSync5("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
         files.set(path, blob.replace(/\n$/, "").split("\n"));
       } catch {
         throw new Error(`${location2}: cannot read the file at ${head}`);
@@ -15588,7 +15572,7 @@ __export(check_report_exports, {
   subjectFromIntent: () => subjectFromIntent,
   titleOf: () => titleOf
 });
-import { execFileSync as execFileSync8 } from "node:child_process";
+import { execFileSync as execFileSync6 } from "node:child_process";
 import { existsSync as existsSync12, readFileSync as readFileSync14 } from "node:fs";
 import { join as join13 } from "node:path";
 function copiedTextProblem(text3) {
@@ -15790,7 +15774,7 @@ function markdownProblems(ws, report, opts) {
 }
 function isPublished(root, commit) {
   try {
-    return execFileSync8("git", ["for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)", "refs/remotes/", "refs/review/pr-*"], {
+    return execFileSync6("git", ["for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)", "refs/remotes/", "refs/review/pr-*"], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"]
@@ -16426,10 +16410,10 @@ function runByKey(db, key) {
   return row && toRun(row);
 }
 function runsOf(db, repo, pr) {
-  return db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC").all(repo, pr).map(toRun);
+  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC"), repo, pr).map(toRun);
 }
 function stagesOf(db, run2) {
-  const rows = db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?").all(run2);
+  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run2);
   return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
     const r = rows.find((row) => row.stage === stage);
     return {
@@ -16520,7 +16504,7 @@ function enqueueReviews(db, repo, open, selected) {
     const enqueue = db.prepare("INSERT OR IGNORE INTO review_queue (repo, pr, head) VALUES (?, ?, ?)");
     const remove = db.prepare("DELETE FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 0");
     for (const { pr, head } of selected) enqueue.run(repo, pr, head);
-    const pending = db.prepare("SELECT pr, head FROM review_queue WHERE repo = ? AND completed = 0 ORDER BY rowid").all(repo);
+    const pending = allRows(db.prepare("SELECT pr, head FROM review_queue WHERE repo = ? AND completed = 0 ORDER BY rowid"), repo);
     return pending.filter(({ pr, head }) => {
       if (openHeads.get(pr) === head) return selectedPrs.has(pr);
       remove.run(repo, pr, head);
@@ -16549,7 +16533,7 @@ function localPidScope() {
   }
 }
 function preparingRun(db, repo, pr, scope) {
-  const rows = db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq").all(repo, pr);
+  const rows = allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq"), repo, pr);
   const local = rows.length ? localPidScope() : null;
   for (const row of rows) {
     if (scope && (row.head !== scope.head || row.base !== scope.base && row.mode !== "headless" && scope.mode !== "headless")) continue;
@@ -16566,9 +16550,9 @@ function startRun(db, start, opts = {}) {
     if (prCleanupInProgress(db, repo, pr)) throw new Refused(`${describeTarget(target)} is being cleaned up; retry run start`);
     const preparing = preparingRun(db, repo, pr, start);
     if (preparing) return { active: preparing };
-    const expired = db.prepare(
+    const expired = allRows(db.prepare(
       "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?"
-    ).all(repo, start.pr, start.head, Date.now());
+    ), repo, start.pr, start.head, Date.now());
     for (const { key: key2 } of expired) interruptRun(db, key2, "interrupted", "Headless coordinator lease expired");
     if (start.mode === "headless") {
       const existing = reviewOfHead(db, repo, start.pr, start.head);
@@ -16817,7 +16801,7 @@ function recordArtifactHashes(db, run2, artifacts) {
   for (const artifact of artifacts) save2.run(run2.key, artifact.path, artifact.sha256);
 }
 function artifactsOf(db, run2) {
-  return db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path").all(run2);
+  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run2);
 }
 function lastFinished(db, repo, pr) {
   const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${notTestingSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
@@ -16841,18 +16825,18 @@ function usageOf(db, run2) {
   return row && { level: row.level, diffBytes: row.diff_bytes, inputTokens: row.input_tokens };
 }
 function usageHistory(db, repo, except) {
-  const rows = db.prepare(
+  const rows = allRows(db.prepare(
     `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
-       WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
-         AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${notTestingSql("r2")})`
-  ).all(repo, except ?? null);
+     WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
+       AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${notTestingSql("r2")})`
+  ), repo, except ?? null);
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
 }
 function stageHistory(db, repo) {
-  const rows = db.prepare(
+  const rows = allRows(db.prepare(
     `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
      WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL AND ${notTestingSql("r")} ORDER BY r.pr, r.seq DESC`
-  ).all(repo);
+  ), repo);
   const seen = /* @__PURE__ */ new Set();
   const samples = [];
   const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'");
@@ -16869,7 +16853,7 @@ function stageHistory(db, repo) {
       incremental: row.incremental === 1,
       diffBytes: config.diffBytes,
       explainInline: config.explainInline ?? (!config.subagents || inlineExplanationBefore86(level, config.diffBytes)),
-      done: done.all(row.key).map(({ stage }) => stage),
+      done: allRows(done, row.key).map(({ stage }) => stage),
       rows: record3.summary.rows
     });
   }
@@ -16884,7 +16868,7 @@ function saveRunEstimate(db, run2, estimate) {
   db.prepare("INSERT INTO run_estimates (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(run2, JSON.stringify(estimate));
 }
 function finishedRuns(db, repo) {
-  const rows = db.prepare(`
+  const rows = allRows(db.prepare(`
     SELECT r.*, COALESCE(
       json_array_length(rr.record, '$.review.findings'),
       (SELECT COUNT(*) FROM findings f WHERE f.run = r.key)
@@ -16892,7 +16876,7 @@ function finishedRuns(db, repo) {
     FROM runs r LEFT JOIN review_records rr ON rr.run = r.key
     WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.finished_at DESC, r.seq DESC, r.key DESC
-  `).all(repo);
+  `), repo);
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
 }
 function runFilterSql({ repo, pr, since }, alias = "r") {
@@ -16911,15 +16895,15 @@ function runFilterSql({ repo, pr, since }, alias = "r") {
 }
 function finishedRunsWhere(db, filter) {
   const { where, params } = runFilterSql(filter);
-  const rows = db.prepare(`
+  const rows = allRows(db.prepare(`
     SELECT r.*, p.key AS repository FROM runs r JOIN repos p ON p.id = r.repo
     WHERE ${where} ORDER BY r.finished_at, p.key, r.pr, r.seq
-  `).all(...params);
+  `), ...params);
   return rows.map((row) => ({ ...toRun(row), repository: row.repository }));
 }
 function retentionCandidates(db, repo, open, policy, except) {
   const at2 = Date.now();
-  const rows = db.prepare(`
+  const rows = allRows(db.prepare(`
     SELECT r.*,
       ROW_NUMBER() OVER (PARTITION BY r.pr, ${notTestingSql("r")} ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
       MAX(r.seq) OVER (PARTITION BY r.pr, ${notTestingSql("r")}) AS newest_seq,
@@ -16927,7 +16911,7 @@ function retentionCandidates(db, repo, open, policy, except) {
               WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'
     ORDER BY r.pr, rank
-  `).all(repo);
+  `), repo);
   return rows.filter((row) => {
     if (row.baseline || row.rank === 1 && (open.has(row.pr) || row.pr < 0) || row.pr === except && row.seq === row.newest_seq) return false;
     return policy.perPr !== void 0 && row.rank > policy.perPr || policy.days !== void 0 && row.finished_at !== null && Date.parse(row.finished_at) < at2 - policy.days * 864e5;
@@ -16966,7 +16950,7 @@ function deletePrs(db, repo, root, prs, history) {
   `).run(repo, root, JSON.stringify(prs), Number(history)).changes);
 }
 function recordedPrs(db, repo, root, history) {
-  return db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? AND (? OR state <> 'finished') ORDER BY pr").all(repo, root, Number(history)).map((r) => r.pr);
+  return allRows(db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ? AND root = ? AND (? OR state <> 'finished') ORDER BY pr"), repo, root, Number(history)).map((r) => r.pr);
 }
 function purgeable(db, repo, history) {
   const count = (finished) => db.prepare(
@@ -16985,7 +16969,7 @@ function purgeRepo(db, repo, history) {
     }
   });
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, SCHEMA_VERSION, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now, toRun, HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, leaseExpired, sha256, workspaceFrom;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -17091,6 +17075,7 @@ CREATE TABLE run_sequences (
     TARGETS_SCHEMA_VERSION = 21;
     DISMISSAL_KINDS_SCHEMA_VERSION = 22;
     SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION;
+    allRows = (statement, ...params) => statement.all(...params);
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
     toRun = (r) => ({
@@ -17134,20 +17119,51 @@ CREATE TABLE run_sequences (
   }
 });
 
+// scripts/review/run-context.ts
+import { execFileSync as execFileSync7 } from "node:child_process";
+function repoRoot() {
+  try {
+    return execFileSync7("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput("pipe") }).trim();
+  } catch {
+    throw new Error(`${process.cwd()} is not inside a git repository. Run reviewkit from the repository under review`);
+  }
+}
+function openRun(id) {
+  if (!parseRunId(id)) usageError(`not a run id: ${id}. Run ids look like 42-1 or commit-0123456789ab-1; \`reviewkit status <pr|target>\` lists them`);
+  const root = repoRoot();
+  const { db, repo } = openRepoDb(root);
+  const run2 = getRun(db, repo, id);
+  if (!run2) {
+    db.close();
+    console.error(`reviewkit: no run ${id} in this repository. \`reviewkit status ${parseRunId(id).pr ?? parseRunId(id).target}\` lists its target's runs`);
+    process.exit(1);
+  }
+  return { db, repo, run: run2, root };
+}
+var init_run_context = __esm({
+  "scripts/review/run-context.ts"() {
+    "use strict";
+    init_args();
+    init_runs();
+    init_state();
+    init_spawn();
+  }
+});
+
 // scripts/review/purge.ts
 var purge_exports = {};
 __export(purge_exports, {
   main: () => main11
 });
-import { execFileSync as execFileSync9, spawnSync as spawnSync2 } from "node:child_process";
+import { execFileSync as execFileSync8, spawnSync as spawnSync2 } from "node:child_process";
 import { existsSync as existsSync15, readdirSync as readdirSync2, readFileSync as readFileSync17, realpathSync as realpathSync4, rmSync as rmSync3 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join16 } from "node:path";
 function main11({ values: values2 }) {
   const dryRun = values2["dry-run"] === true;
   const history = values2.history === true;
-  const git2 = (args, cwd) => execFileSync9("git", args, { cwd, encoding: "utf8", stdio: noInput() }).trim();
-  const root = git2(["rev-parse", "--show-toplevel"]);
+  const git2 = (args, cwd) => execFileSync8("git", args, { cwd, encoding: "utf8", stdio: noInput() }).trim();
+  const root = repoRoot();
   const isOurs = (name) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX);
   const worktrees = git2(["worktree", "list", "--porcelain"], root).split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
   const tempWorktrees = worktrees.filter((p) => isOurs(p.slice(p.lastIndexOf("/") + 1)));
@@ -17227,6 +17243,7 @@ ${failures.map((f) => `  - ${f}`).join("\n")}`);
 var init_purge = __esm({
   "scripts/review/purge.ts"() {
     "use strict";
+    init_run_context();
     init_state();
     init_cleanup();
     init_spawn();
@@ -17253,7 +17270,7 @@ __export(cleanup_exports, {
   unfiledDrafts: () => unfiledDrafts,
   worktreeOwner: () => worktreeOwner
 });
-import { execFileSync as execFileSync10, spawnSync as spawnSync3 } from "node:child_process";
+import { execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
 import { existsSync as existsSync16, mkdirSync as mkdirSync5, readdirSync as readdirSync3, readFileSync as readFileSync18, realpathSync as realpathSync5, rmSync as rmSync4, statSync as statSync4, writeFileSync as writeFileSync6 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { basename as basename2, dirname as dirname6, join as join17, resolve as resolve5 } from "node:path";
@@ -17524,7 +17541,7 @@ async function main12({ positionals, values: values2 }) {
   const keepExecute = values2["keep-execute"] === true;
   const keepReview = values2["keep-review"] === true;
   const dryRun = values2["dry-run"] === true;
-  const root = git(["rev-parse", "--show-toplevel"]);
+  const root = repoRoot();
   if (retention) {
     if (trim || all || history || positionals.length || keepAudit || keepExecute || keepReview) {
       usageError("usage: reviewkit cleanup --retention [--dry-run]");
@@ -17585,6 +17602,7 @@ var init_cleanup = __esm({
     "use strict";
     init_args();
     init_repo();
+    init_run_context();
     init_runs();
     init_settings();
     init_state();
@@ -17592,7 +17610,7 @@ var init_cleanup = __esm({
     init_spawn();
     REVERT_WORKTREE_PREFIX = "reviewkit-revert-";
     APP_WORKTREE_PREFIX = "reviewkit-app-";
-    git = (args, root) => execFileSync10("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
+    git = (args, root) => execFileSync9("git", args, { cwd: root, encoding: "utf8", stdio: noInput() }).trim();
     deleteRef = (root, name) => git(["update-ref", "-d", `refs/review/${name}`], root);
     hasRetention = ({ days, perPr }) => days !== void 0 || perPr !== void 0;
     HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
@@ -18161,12 +18179,12 @@ var init_mechanical = __esm({
 });
 
 // scripts/review/workspaces.ts
-import { execFileSync as execFileSync11 } from "node:child_process";
+import { execFileSync as execFileSync10 } from "node:child_process";
 import { lstatSync as lstatSync2, readFileSync as readFileSync19 } from "node:fs";
 import { join as join18, posix as posix2 } from "node:path";
 function workspaceFiles(root, revision) {
   const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
-  return execFileSync11("git", args, {
+  return execFileSync10("git", args, {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
@@ -18175,7 +18193,7 @@ function workspaceFiles(root, revision) {
 }
 function readManifest(root, file, revision) {
   try {
-    if (revision) return execFileSync11("git", ["show", `${revision}:${file}`], {
+    if (revision) return execFileSync10("git", ["show", `${revision}:${file}`], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 1024 * 1024,
@@ -18355,7 +18373,7 @@ __export(run_start_exports, {
   startReview: () => startReview,
   wait: () => wait
 });
-import { execFileSync as execFileSync12, spawnSync as spawnSync4 } from "node:child_process";
+import { execFileSync as execFileSync11, spawnSync as spawnSync4 } from "node:child_process";
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { copyFileSync, existsSync as existsSync17, mkdirSync as mkdirSync6, mkdtempSync as mkdtempSync2, readFileSync as readFileSync20, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, utimesSync, writeFileSync as writeFileSync7 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
@@ -18455,7 +18473,7 @@ function testingCanRun() {
 function withInferredTarget(args) {
   const { positionals, values: values2 } = args;
   if (positionals.length || values2.commit !== void 0 || values2.range !== void 0 || values2.uncommitted === true) return args;
-  const git2 = (...cmd) => execFileSync12("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
+  const git2 = (...cmd) => execFileSync11("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
   const picked = (note, target) => {
     console.log(`No target given: ${note}`);
     return target;
@@ -18614,7 +18632,7 @@ function resolveLocal(request, sh, pinned) {
 }
 function snapshot2(parent, staged) {
   const fixed = "ReviewKit", at2 = "@0 +0000";
-  const run2 = (args, env = process.env) => execFileSync12("git", args, { encoding: "utf8", env, stdio: noInput() }).trim();
+  const run2 = (args, env = process.env) => execFileSync11("git", args, { encoding: "utf8", env, stdio: noInput() }).trim();
   let tree;
   if (staged) tree = run2(["write-tree"]);
   else {
@@ -18652,7 +18670,7 @@ function startReview(db, repo, root, subject, options) {
   const log = headless ? console.error : console.log;
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } : process.env;
   const sh = (cmd, args, trim = true) => {
-    const output = execFileSync12(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+    const output = execFileSync11(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
     return trim ? output.trim() : output;
   };
   const cfg = loadConfig(root);
@@ -18891,7 +18909,7 @@ function startReview(db, repo, root, subject, options) {
   let closingIssues = /* @__PURE__ */ new Map();
   if (view) {
     try {
-      const reply = execFileSync12("gh", commentsQueryArgs(view.url), { env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 6e4, stdio: noInput("pipe") });
+      const reply = execFileSync11("gh", commentsQueryArgs(view.url), { env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 6e4, stdio: noInput("pipe") });
       closingIssues = parseClosingIssues(reply);
       reviewComments = parseReviewComments(reply);
     } catch (error) {
@@ -19879,7 +19897,6 @@ __export(check_config_exports, {
   main: () => main14,
   validateShape: () => validateShape
 });
-import { execFileSync as execFileSync13 } from "node:child_process";
 import { existsSync as existsSync18, readFileSync as readFileSync21 } from "node:fs";
 import { join as join20 } from "node:path";
 function validateShape(raw) {
@@ -20002,9 +20019,9 @@ function inspect(files, cfg, raw) {
   }
   return { kinds, warnings };
 }
-function main14({ positionals, values: values2 }) {
+function main14({ values: values2 }) {
   const asJson = values2.json === true;
-  const root = execFileSync13("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput() }).trim();
+  const root = repoRoot();
   ensureReviewDirExcluded(root);
   const file = typeof values2.config === "string" ? values2.config : join20(root, CONFIG_PATH);
   const report = { configFile: existsSync18(file) ? file : null, errors: [], warnings: [], kinds: {} };
@@ -20067,11 +20084,11 @@ var init_check_config = __esm({
     init_depth();
     init_paths();
     init_review_rules();
+    init_run_context();
     init_settled();
     init_runners();
     init_shared_paths();
     init_scope();
-    init_spawn();
     init_workspaces();
     isStringArray = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
     LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i;
@@ -21851,7 +21868,7 @@ __export(headless_exports, {
   watch: () => watch
 });
 import { randomUUID as randomUUID8 } from "node:crypto";
-import { execFileSync as execFileSync14, spawn } from "node:child_process";
+import { execFileSync as execFileSync12, spawn } from "node:child_process";
 import { accessSync, constants, readFileSync as readFileSync26, realpathSync as realpathSync7 } from "node:fs";
 import { delimiter, dirname as dirname8, join as join26, resolve as resolve7 } from "node:path";
 function installed(host) {
@@ -22190,7 +22207,7 @@ async function watch({ positionals, values: values2 }) {
   const options = optionsOf(values2);
   requireHost(options.host);
   await inRepository(async (db, repo, root, database, signal) => {
-    const pages = JSON.parse(execFileSync14("gh", [
+    const pages = JSON.parse(execFileSync12("gh", [
       "api",
       "--paginate",
       "--slurp",
@@ -37452,7 +37469,7 @@ var revert_check_exports = {};
 __export(revert_check_exports, {
   main: () => main19
 });
-import { execFileSync as execFileSync15, spawnSync as spawnSync6 } from "node:child_process";
+import { execFileSync as execFileSync13, spawnSync as spawnSync6 } from "node:child_process";
 import { existsSync as existsSync23, lstatSync as lstatSync3, mkdirSync as mkdirSync8, mkdtempSync as mkdtempSync4, readFileSync as readFileSync27, readlinkSync as readlinkSync2, realpathSync as realpathSync8, renameSync as renameSync5, rmSync as rmSync8, writeFileSync as writeFileSync10 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
 import { dirname as dirname9, join as join28 } from "node:path";
@@ -37474,9 +37491,9 @@ function main19({ positionals, values: values2 }) {
   const keep = values2.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
-  const gitRaw = (args, cwd) => execFileSync15("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+  const gitRaw = (args, cwd) => execFileSync13("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
   const git2 = (args, cwd) => gitRaw(args, cwd).trim();
-  const root = git2(["rev-parse", "--show-toplevel"]);
+  const root = repoRoot();
   let cfg;
   let base;
   let head;
@@ -37682,7 +37699,7 @@ ${(r.stderr || r.stdout).slice(-4e3)}`);
   function captureInputs(paths) {
     const ids = {};
     const files = [];
-    const hashObject = (args, input) => execFileSync15("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    const hashObject = (args, input) => execFileSync13("git", ["hash-object", ...args], { cwd: wt, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
     for (const p of paths) {
       const full = join28(wt, p);
       let stat;
@@ -38055,7 +38072,7 @@ __export(adapters_exports, {
   sarifOf: () => sarifOf
 });
 import { createHash as createHash7 } from "node:crypto";
-import { execFileSync as execFileSync16 } from "node:child_process";
+import { execFileSync as execFileSync14 } from "node:child_process";
 import { writeFileSync as writeFileSync11 } from "node:fs";
 function findingBody(review, finding) {
   return [
@@ -38156,11 +38173,11 @@ function main20({ positionals, values: values2 }) {
   }
   if (review.presentation?.localHead || review.subject.kind === "uncommitted") throw new Error("cannot publish an unpublished review head");
   const host = new URL(review.subject.origin ?? "https://github.com").host;
-  const remote = execFileSync16("git", ["remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const remote = execFileSync14("git", ["remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   if (normaliseRemote(remote).toLowerCase() !== `${host}/${review.subject.repository}`.toLowerCase()) {
     throw new Error("publishing requires the current checkout\u2019s origin to match the review repository and host");
   }
-  const api = (args, input) => execFileSync16("gh", ["api", "--hostname", host, ...args], {
+  const api = (args, input) => execFileSync14("gh", ["api", "--hostname", host, ...args], {
     encoding: "utf8",
     input,
     maxBuffer: 256 * 1024 * 1024,
@@ -38207,7 +38224,7 @@ __export(doctor_exports, {
   render: () => render2,
   systemProbe: () => systemProbe
 });
-import { execFileSync as execFileSync17 } from "node:child_process";
+import { execFileSync as execFileSync15 } from "node:child_process";
 import { existsSync as existsSync24, readFileSync as readFileSync28 } from "node:fs";
 import { join as join29 } from "node:path";
 function diagnose(p) {
@@ -38287,7 +38304,7 @@ function systemProbe(env = process.env) {
     cwd: process.cwd(),
     run(file, args, cwd) {
       try {
-        const out = execFileSync17(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15e3, env: { ...env, GH_PROMPT_DISABLED: "1" } });
+        const out = execFileSync15(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15e3, env: { ...env, GH_PROMPT_DISABLED: "1" } });
         return { ok: true, out: out.trim() };
       } catch {
         return { ok: false, out: "" };
@@ -38336,8 +38353,8 @@ __export(prepare_exports, {
   preparationPlan: () => preparationPlan,
   takeLock: () => takeLock
 });
-import { execFileSync as execFileSync18, spawnSync as spawnSync7 } from "node:child_process";
-import { closeSync, existsSync as existsSync25, mkdirSync as mkdirSync9, openSync, readFileSync as readFileSync29, rmSync as rmSync9, writeFileSync as writeFileSync12 } from "node:fs";
+import { execFileSync as execFileSync16, spawnSync as spawnSync7 } from "node:child_process";
+import { closeSync as closeSync2, existsSync as existsSync25, mkdirSync as mkdirSync9, openSync as openSync2, readFileSync as readFileSync29, rmSync as rmSync9, writeFileSync as writeFileSync12 } from "node:fs";
 import { tmpdir as tmpdir5 } from "node:os";
 import { join as join30 } from "node:path";
 function installerCodeSettings(manager, config) {
@@ -38411,7 +38428,7 @@ function main22({ positionals, values: values2 }) {
     try {
       const path = join30(tmpdir5(), `${APP_WORKTREE_PREFIX}${run2.id}`);
       const marker = join30(ws, "app-preparation.json");
-      const git2 = (args, cwd = run2.root) => execFileSync18("git", args, { cwd, encoding: "utf8", stdio: noInput("pipe") }).trim();
+      const git2 = (args, cwd = run2.root) => execFileSync16("git", args, { cwd, encoding: "utf8", stdio: noInput("pipe") }).trim();
       const prior = existsSync25(marker) ? JSON.parse(readFileSync29(marker, "utf8")) : void 0;
       const reused = existsSync25(path);
       if (reused) {
@@ -38442,13 +38459,13 @@ function main22({ positionals, values: values2 }) {
         if (values2.install && !result.installed && result.plan.blocked) {
           result.limitations.push(`Dependency installation refused: ${result.plan.blocked}. Inspect that file, then install yourself if you trust it.`);
         } else if (values2.install && !result.installed) {
-          const log = openSync(join30(ws, "prepare-install.log"), "w", 384);
+          const log = openSync2(join30(ws, "prepare-install.log"), "w", 384);
           try {
             const installed2 = spawnSync7(result.plan.manager, result.plan.install, { cwd: path, stdio: ["ignore", log, log], timeout: 3e5 });
             result.installed = installed2.status === 0;
             if (!result.installed) result.limitations.push(`Dependency installation failed (${installed2.error?.message ?? `exit ${installed2.status}`}); see prepare-install.log.`);
           } finally {
-            closeSync(log);
+            closeSync2(log);
           }
         }
         if (!result.installed && !result.plan.blocked) result.limitations.push("Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.");

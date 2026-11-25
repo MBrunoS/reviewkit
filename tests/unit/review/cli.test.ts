@@ -248,6 +248,20 @@ describe('the bundled CLI', () => {
     expect(debug.stderr).toMatch(/^Error: .* is not inside a git repository[^\n]*\n\s+at /)
   })
 
+  it('gives the same one-line error outside a repository for every command that needs one', () => {
+    const outside = mkdtempSync(join(tmp, 'outside-'))
+    const at = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { encoding: 'utf8', cwd: outside, env: { ...env, GIT_CEILING_DIRECTORIES: tmp } })
+    for (const args of [['check', 'config'], ['cleanup', '--dry-run'], ['cleanup', '--purge', '--dry-run'], ['revert-check', '--base', 'HEAD']]) {
+      const result = at(...args)
+      expect(result.status, args.join(' ')).toBe(1)
+      expect(result.stderr, args.join(' ')).toBe(`reviewkit: ${outside} is not inside a git repository. Run reviewkit from the repository under review\n`)
+    }
+    // Settings are the user's, not the repository's: they still print.
+    const settings = at('settings')
+    expect(settings.status).toBe(0)
+    expect(JSON.parse(settings.stdout).settingsFile).toBe(join(repo, 'config', 'settings.json'))
+  })
+
   it('has no old names for the merged commands', () => {
     for (const old of ['runs', 'stats', 'usage', 'purge', 'setup', 'check-config', 'check-review', 'check-report', 'trace-check']) {
       expect(run(old).status, old).toBe(2)
