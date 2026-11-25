@@ -133,7 +133,9 @@ export function parsePipeline(line: string): string[][] {
         if (line.slice(i).trim()) refuse('it runs more than one command')
         break
       }
-      // Each heredoc's body, in order. A line that trims to the delimiter ends it, which is never later than the shell ends it.
+      // Each heredoc's body, in order. A line that trims to the delimiter ends it. In an unquoted heredoc the shell
+      // first joins a line ending in \ with the next, so `E\` then `OF` would end it where this loop sees no
+      // delimiter; such lines are refused, and with that no line ends a body later here than in the shell.
       let j = i + 1
       for (const { delimiter, strip, expands } of heredocs.splice(0)) {
         for (;;) {
@@ -142,6 +144,7 @@ export function parsePipeline(line: string): string[][] {
           const text = line.slice(j, k < 0 ? undefined : k)
           j = k < 0 ? line.length : k + 1
           if (text.trim() === delimiter || (strip && text.replace(/^\t+/, '') === delimiter)) break
+          if (expands && text.endsWith('\\')) refuse('it continues a line inside a heredoc; quote its delimiter')
           if (expands && /[$`]/.test(text.replace(/\\[\\$`]/g, ''))) refuse('it substitutes inside a heredoc; quote its delimiter')
         }
       }
@@ -177,8 +180,11 @@ export function parsePipeline(line: string): string[][] {
       } else {
         let at = c === '&' ? i + 2 : i + 1
         // `>>` and `>|`. zsh's `>!` isn't taken: bash reads it as a file named !.
-        if (line[at] === '>' || line[at] === '|') at++
+        const longer = line[at] === '>' || line[at] === '|'
+        if (longer) at++
         if (line[at] === '(') refuse('it substitutes a process')
+        // Only `>&N` copies a descriptor; zsh's `>>& word` and `>|& word` write stdout and stderr to a file named word.
+        if (longer && line[at] === '&') refuse(`it redirects output with ${line.slice(i, at + 1)}`)
         const dup = c === '>' && line[at] === '&'
         const word = target(dup ? at + 1 : at)
         if (!(dup && /^(?:\d+|-)$/.test(word.text)) && !SINKS.has(word.text)) refuse(`it redirects output to ${word.text}`)

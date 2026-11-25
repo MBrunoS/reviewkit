@@ -20,6 +20,8 @@ describe('the headless Bash guard (#105)', () => {
     `${cli} finding add 42-1 --json < findings.json`,
     `cat <<'EOF' | ${cli} finding add 42-1 --json\n[{"what":"$(not run)"}]\nEOF`,
     `${cli} finding add 42-1 --json <<EOF\n[{"what":"plain"}]\nEOF\n`,
+    // A quoted delimiter joins no lines: a body line ending in \ is just text.
+    `cat <<'EOF' | ${cli} finding add 42-1 --json\nE\\\nOF\ntouch ../x\nEOF`,
     `${cli} stage fail 42-1 plan --attempt 2 --reason "git show failed; see > above"`,
     `${cli} status 42-1 --json 2>/dev/null`,
     `${cli} status 42-1 --json >'/dev/null' 2>&1`,
@@ -66,6 +68,14 @@ describe('the headless Bash guard (#105)', () => {
     [`cat <<EOF | ${cli} finding add 42-1 --json\n\${(e)x}\nEOF`, /inside a heredoc/],
     [`cat <<'EOF' | ${cli} finding add 42-1 --json\n[]\nEOF\ntouch ../x`, /more than one command/],
     [`cat <<'EOF' | ${cli} finding add 42-1 --json\n[]`, /heredoc has no EOF line/],
+    // An unquoted heredoc joins a line ending in \ with the next, so `E\` and `OF` end it and the rest runs.
+    [`cat <<EOF\nE\\\nOF\ntouch ../escape\nEOF`, /continues a line inside a heredoc/],
+    [`cat <<-EOF\nx\n\tE\\\nOF\nrm ../escape\nEOF`, /continues a line inside a heredoc/],
+    [`${cli} finding add R --json <<EOF\nE\\\nOF\nnode -e 'require("fs").writeFileSync("../pwn","x")'\nEOF`, /continues a line inside a heredoc/],
+    // zsh's >>& and >|& write stdout and stderr to a file of that name; only >&N copies a descriptor.
+    [`${cli} next 42-1 >>&2`, /redirects output with >>&/],
+    [`${cli} next 42-1 >|&2`, /redirects output with >\|&/],
+    [`${cli} next 42-1 2>>&1`, /redirects output with >>&/],
     [`(${cli} status)`, /subshell/],
     [`printf x | sh`, /runs sh/],
     [`printf x | xargs touch`, /runs xargs/],
@@ -121,12 +131,15 @@ describe('the headless Bash guard (#105)', () => {
         `cat <<EOF\n$(touch ../e)\nEOF`,
         "git grep -iO'touch ../f' x",
         'echo "${(e):-\\$(touch ../g)}"',
+        `cat <<EOF\nE\\\nOF\ntouch ../j\nEOF`,
+        `cat <<-EOF\nx\n\tE\\\nOF\ntouch ../k\nEOF`,
+        `echo x >>&2`,
       ]
       for (const line of attempts) {
         expect(bashRefusal(line, path), line).toBeDefined()
       }
       // And the ones it allows really only print.
-      for (const line of [`printf '%s' 'a > ../h' | cat`, `echo ok 2>/dev/null >&2`, `cat <<'EOF'\n$(touch ../i)\nEOF`]) {
+      for (const line of [`printf '%s' 'a > ../h' | cat`, `echo ok 2>/dev/null >&2`, `cat <<'EOF'\n$(touch ../i)\nEOF`, `cat <<'EOF'\nE\\\nOF\ntouch ../l\nEOF`]) {
         expect(bashRefusal(line, path), line).toBeUndefined()
         spawnSync(shell, ['-c', line], { cwd: ws })
       }

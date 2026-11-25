@@ -37943,6 +37943,7 @@ function parsePipeline(line) {
           const text3 = line.slice(j, k < 0 ? void 0 : k);
           j = k < 0 ? line.length : k + 1;
           if (text3.trim() === delimiter2 || strip && text3.replace(/^\t+/, "") === delimiter2) break;
+          if (expands && text3.endsWith("\\")) refuse2("it continues a line inside a heredoc; quote its delimiter");
           if (expands && /[$`]/.test(text3.replace(/\\[\\$`]/g, ""))) refuse2("it substitutes inside a heredoc; quote its delimiter");
         }
       }
@@ -37976,8 +37977,10 @@ function parsePipeline(line) {
         } else i = target(i + 1).end;
       } else {
         let at2 = c === "&" ? i + 2 : i + 1;
-        if (line[at2] === ">" || line[at2] === "|") at2++;
+        const longer = line[at2] === ">" || line[at2] === "|";
+        if (longer) at2++;
         if (line[at2] === "(") refuse2("it substitutes a process");
+        if (longer && line[at2] === "&") refuse2(`it redirects output with ${line.slice(i, at2 + 1)}`);
         const dup = c === ">" && line[at2] === "&";
         const word3 = target(dup ? at2 + 1 : at2);
         if (!(dup && /^(?:\d+|-)$/.test(word3.text)) && !SINKS.has(word3.text)) refuse2(`it redirects output to ${word3.text}`);
