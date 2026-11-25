@@ -1,6 +1,7 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
 import { deepReasons, deepSuggestion, exclusionNote, inlineNote, isNoneNote, localHeadNote, renderRecord } from '../../../scripts/review/report'
 import { reportProblems } from '../../../scripts/review/check-report'
+import { SCOPE_UNKNOWN } from '../../../scripts/review/scope'
 import type { RenderableReview } from '../../../scripts/review/state'
 
 const findings: Review['findings'] = [{
@@ -33,19 +34,51 @@ it('renders a stored final review with its pinned finding', () => {
     "# Review: PR #42, Save tasks
     **0 blockers · 1 should fix · 0 test improvements · 0 follow-ups**: nothing blocks; **1 ask** before approving
 
-    Skipped: execute (off)
-
-    ## What this PR does
-    - Save tasks on submission.
-
     ## Should fix
     - **[M] Retry safety**
       **What happens:** Retry a save.
       **Evidence:** [src/task.ts:12](https://github.com/example/tasks/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/task.ts#L12) · A retry can save a second task.
       **Why ask before approving:** A second task can appear.
       **Fix:** Deduplicate submissions.
+
+    ## Review coverage
+
+    Skipped: execute (off)
+
+    ## What this PR does
+    - Save tasks on submission.
     "
   `)
+})
+
+it('shows recommendations and removed behaviour before actionable findings', () => {
+  const saved = record()
+  const warning = 'The retry path changed shape. Rerun with `--standard`.'
+  expect(renderRecord(record({ prose: { ...saved.prose, header: warning } }))).toContain(`${warning}\n\n## Should fix`)
+
+  const removed = 'Removed behaviour: 1 not fully replaced'
+  const deeper = deepSuggestion(['1 removed behaviour not fully replaced'])!
+  expect(renderRecord(record({ stageNotes: [removed, ...saved.stageNotes, deeper] }))).toContain(`${removed}\n\n${deeper}\n\n## Should fix`)
+})
+
+it('shows headless review caveats before actionable findings', () => {
+  const saved = record()
+  const incomplete = 'Incomplete: required work was not done (migration rollback)'
+  const unchecked = 'Not checked: migration rollback (audit, blocked)'
+  const report = renderRecord(record({
+    review: { ...saved.review, mode: 'headless', phase: 'draft' },
+    scopeUnknown: true,
+    stageNotes: [SCOPE_UNKNOWN, ...saved.stageNotes, incomplete, unchecked],
+  }))
+  expect(report).toContain(`Headless Phase A · Advisory AI review\n\n${SCOPE_UNKNOWN}\n\n${incomplete}\n\n${unchecked}\n\n## Should fix`)
+  expect(report).toContain('## Review coverage\n\nSkipped: execute (off)\n\n## What this PR does')
+})
+
+it('labels review coverage whenever it has notes, even without actionable findings', () => {
+  const { review } = record()
+  const saved = record({ review: { ...review, findings: [], verdict: { ...review.verdict, ...verdictOf([]) } } })
+  expect(renderRecord(saved)).toContain('nothing blocks; no asks\n\n## Review coverage\n\nSkipped: execute (off)')
+  expect(renderRecord({ ...saved, stageNotes: [] })).not.toContain('## Review coverage')
 })
 
 it('renders a stored trivial review with unknown scope', () => {

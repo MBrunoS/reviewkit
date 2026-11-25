@@ -26,7 +26,7 @@ import { LEVELS } from './depth'
 import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
-import { finishedRunsWhere, getRun, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type Run, type RunConfig, type RunFilter } from './state'
+import { finishedRunsWhere, getRun, publicRunConfig, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type Run, type RunConfig, type RunFilter } from './state'
 import { inputOf, type Tokens, type UsageRow } from './usage'
 
 export const STATS_VERSION = 1
@@ -109,7 +109,7 @@ export interface StatsRun {
   /** ReviewKit version that ran the review, when known. */
   version: string | null
   /** Settings captured at run start; null for runs that predate them. */
-  settings: RunConfig | null
+  settings: Omit<RunConfig, 'project'> | null
   startedAt: string
   finishedAt: string | null
   timing: Omit<ReturnType<typeof reviewTiming>, 'stages'>
@@ -334,7 +334,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     level: run.level, mode: run.mode, incremental: run.incremental, previous: run.previous,
     scope: run.scope ?? null,
     version: run.config?.version ?? review?.verdict.producedBy.version ?? null,
-    settings: run.config ?? null,
+    settings: publicRunConfig(run.config),
     startedAt: run.createdAt, finishedAt: run.finishedAt,
     timing,
     stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => ({

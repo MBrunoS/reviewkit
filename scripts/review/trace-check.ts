@@ -27,12 +27,12 @@
 import { basename, isAbsolute } from 'node:path'
 
 import { usageError, type Args } from './args'
-import { loadConfig, type ReviewConfig } from './config'
+import type { ReviewConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { hasParaphrase, OUTPUT } from './runs'
 import { claimedStage, claimedStages, CLI, readStreams, reviewSlices, stemOf, type Stem, type LogEvent, type LogStream, type ReviewSlice } from './usage'
-import { stagesOf, type Run } from './state'
+import { projectConfigOf, stagesOf, type Run } from './state'
 
 export interface ToolCall {
   ts: string
@@ -682,7 +682,7 @@ export function main({ positionals, values }: Args): void {
   try { planRan = stagesOf(db, run.key).find((row) => row.stage === 'plan')?.state !== 'skipped' } finally { db.close() }
   const trace = readTrace(readStreams(root, run), stemOf(run), root, run)
   if (!trace) throw new Error(`no session logs found for run ${run.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`)
-  const violations = checkTrace(trace, testPath(loadConfig(root)), { planRan })
+  const violations = checkTrace(trace, testPath(projectConfigOf(run)), { planRan })
   const workers = trace.logs.filter((l) => l.worker).length
   const subagents = subagentPlan(trace)
   const inline = Object.entries(specModes(trace)).flatMap(([stage, mode]) => (mode === 'inline' ? [stage] : []))

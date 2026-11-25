@@ -9792,7 +9792,7 @@ function main3({ positionals, values: values2 }) {
   try {
     const git2 = repoGit(run2.root);
     if (add2) {
-      const config = loadConfig(run2.root);
+      const config = projectConfigOf(run2);
       const report = join6(run2.root, run2.workspace, "revert-check.json");
       const readRevertCheck = () => existsSync6(report) ? JSON.parse(readFileSync8(report, "utf8")) : void 0;
       const isTest = (path) => classifyPath(path, config) === "test";
@@ -9825,7 +9825,6 @@ var init_evidence = __esm({
     init_args();
     init_check_report();
     init_json();
-    init_config();
     init_paths();
     init_run_context();
     init_runs();
@@ -10704,6 +10703,14 @@ import { createHash as createHash5, randomUUID as randomUUID2 } from "node:crypt
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync11, readlinkSync } from "node:fs";
 import { dirname as dirname3, join as join9 } from "node:path";
+function projectConfigOf(run2) {
+  return run2.config?.project ? mergeConfig(run2.config.project) : loadConfig(run2.root);
+}
+function publicRunConfig(config) {
+  if (!config) return null;
+  const { project: _project, ...settings } = config;
+  return settings;
+}
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
   return row && JSON.parse(row.record);
@@ -11515,6 +11522,7 @@ var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
     init_check_review();
+    init_config();
     init_depth();
     init_repo();
     init_ultra_lenses();
@@ -13574,17 +13582,19 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const asks = counts["Should fix"];
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
   const countLine = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
-  const sections = [
-    `# Review: ${subjectLabel(review.subject)}, ${plain(title)}
-**${countLine}**: ${verdict}`,
-    review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0,
-    review.mode === "headless" ? HEADLESS_NOTE : void 0,
-    review.verdict.fastApproval ? void 0 : prose.header,
-    ...stageNotes,
-    exclusions,
-    `## What this PR does
-${prose.summary?.trim() ?? ""}`
-  ];
+  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}
+**${countLine}**: ${verdict}`;
+  const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
+  const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
+  const coverage = [];
+  for (const note of stageNotes.filter(Boolean)) {
+    const affectsVerdict = note === SCOPE_UNKNOWN || /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note);
+    const target = affectsVerdict ? verdictNotes : coverage;
+    target.push(note);
+  }
+  if (exclusions) coverage.push(exclusions);
+  const actionable = [];
+  const otherFindings = [];
   const overflow = [];
   for (const [i, category] of CATEGORIES.entries()) {
     const entries = [];
@@ -13617,14 +13627,31 @@ ${prose.summary?.trim() ?? ""}`
         entries.push(`- **[${f.risk}] ${label}**: ${evidence}${details?.draft ? ` \xB7 ${details.draft}` : ""}`);
       }
     }
-    if (entries.length) sections.push(`## ${SECTIONS[i]}
+    if (entries.length) {
+      const target = i < 2 ? actionable : otherFindings;
+      target.push(`## ${SECTIONS[i]}
 ${entries.join("\n")}`);
+    }
   }
   overflow.push(...(prose.settled ?? []).map(settledNote));
   const disagreements = prose.explainerDisagreements ?? [];
-  sections.push(mechanical, prose.notes, disagreements.length ? `## Explainer disagreements
-${disagreements.map((lead) => `- ${plain(lead)}`).join("\n")}` : void 0, overflow.length ? `## Also noted
-${overflow.join("\n")}` : void 0, prose.usage);
+  const sections = [
+    heading,
+    fastApproval ?? prose.header,
+    ...verdictNotes,
+    ...actionable,
+    ...coverage.length ? ["## Review coverage", ...coverage] : [],
+    `## What this PR does
+${prose.summary?.trim() ?? ""}`,
+    ...otherFindings,
+    mechanical,
+    prose.notes,
+    disagreements.length ? `## Explainer disagreements
+${disagreements.map((lead) => `- ${plain(lead)}`).join("\n")}` : void 0,
+    overflow.length ? `## Also noted
+${overflow.join("\n")}` : void 0,
+    prose.usage
+  ];
   return sections.filter(Boolean).join("\n\n") + "\n";
 }
 function mechanicalSection(summary) {
@@ -13927,7 +13954,7 @@ var init_report = __esm({
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     LITE_NOTE = "Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.";
     plain = (text2) => text2.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
-    generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
+    generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
     locations = (at2) => at2.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at2.length > LOCATIONS_SHOWN ? ` and ${at2.length - LOCATIONS_SHOWN} more` : "");
@@ -15029,6 +15056,7 @@ ${issue.body || "_(no body)_"}`
     version: package_default.version,
     host: options.host ?? null,
     diffBytes,
+    project: cfg,
     subagents: settings.subagents,
     explainInline,
     stages: settings.stages,
@@ -16567,7 +16595,7 @@ function main13({ positionals, values: values2 }) {
   }
   const trace = readTrace(readStreams(root, run2), stemOf(run2), root, run2);
   if (!trace) throw new Error(`no session logs found for run ${run2.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`);
-  const violations = checkTrace(trace, testPath(loadConfig(root)), { planRan });
+  const violations = checkTrace(trace, testPath(projectConfigOf(run2)), { planRan });
   const workers = trace.logs.filter((l) => l.worker).length;
   const subagents = subagentPlan(trace);
   const inline = Object.entries(specModes(trace)).flatMap(([stage, mode]) => mode === "inline" ? [stage] : []);
@@ -16592,7 +16620,6 @@ var init_trace_check = __esm({
   "scripts/review/trace-check.ts"() {
     "use strict";
     init_args();
-    init_config();
     init_paths();
     init_run_context();
     init_runs();
@@ -16716,7 +16743,7 @@ function differences(before, after) {
   const warnings = fields.filter((key) => !isDeepStrictEqual4(before[key], after[key])).map((key) => `Different ${key}.`);
   if (!before.config || !after.config) warnings.push("Run settings or version may be unavailable.");
   else {
-    const { host, subagents, stages, models, diffBytes } = before.config;
+    const { host, subagents, stages, models, diffBytes, project } = before.config;
     const next2 = after.config;
     if (host === null || next2.host === null) warnings.push("Host unavailable for at least one run.");
     if (host && next2.host && host !== next2.host) warnings.push("Different hosts.");
@@ -16726,6 +16753,9 @@ function differences(before, after) {
     }
     if (!isDeepStrictEqual4(before.config.budget ?? null, next2.budget ?? null)) warnings.push("Different review budgets or investigation limits.");
     if (!isDeepStrictEqual4(before.config.exclude?.patterns ?? [], next2.exclude?.patterns ?? [])) warnings.push("Different exclude patterns.");
+    if (project && next2.project && !isDeepStrictEqual4(mergeConfig(project), mergeConfig(next2.project))) {
+      warnings.push("Different project settings.");
+    }
   }
   if (!isDeepStrictEqual4(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
   const loggedModels = (run2) => [...new Set(run2.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort();
@@ -16759,9 +16789,10 @@ function main14({ positionals, values: values2 }) {
         snapshot3.usage = recordCollection(db, run2, collectUsage(db, run2, stages), { trainEstimate: run2.state === "finished" });
       }
     }
-    const before = describeRun(first, rates);
-    const after = describeRun(second, rates);
-    const warnings = differences(before, after);
+    const previous = describeRun(first, rates);
+    const current = describeRun(second, rates);
+    const warnings = differences(previous, current);
+    const [before, after] = [previous, current].map((run2) => ({ ...run2, config: publicRunConfig(run2.config) }));
     const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null;
     if (values2.json) {
       console.log(JSON.stringify({ before, after, warnings, findings, rates: rates ?? null }, null, 2));
@@ -16811,6 +16842,7 @@ var init_compare = __esm({
     "use strict";
     init_target();
     init_args();
+    init_config();
     init_fingerprint();
     init_rates();
     init_run_context();
@@ -17010,7 +17042,7 @@ function describe2(db, run2) {
     previous: run2.previous,
     scope: run2.scope ?? null,
     version: run2.config?.version ?? review?.verdict.producedBy.version ?? null,
-    settings: run2.config ?? null,
+    settings: publicRunConfig(run2.config),
     startedAt: run2.createdAt,
     finishedAt: run2.finishedAt,
     timing,
@@ -18462,7 +18494,7 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     name !== "second-explain" && run2.incremental ? baselineFindings(db, run2) : void 0,
     ledger2,
     planStartedIn(ctx.stages) && planReadHere(run2),
-    testPatterns(loadConfig(run2.root))
+    testPatterns(projectConfigOf(run2))
   );
   if (name === "report" && ctx.stages.some(({ stage, state }) => stage === "second-explain" && state === "done")) {
     result.inputs.push(join20(result.workspace, OUTPUT["second-explain"]));
@@ -18508,7 +18540,6 @@ var init_stage_spec = __esm({
     init_evidence();
     init_settings();
     init_lifecycle();
-    init_config();
     init_paths();
     init_state();
     init_settled();
@@ -34887,6 +34918,39 @@ var init_mutation_check = __esm({
   }
 });
 
+// scripts/review/revert-verdicts.ts
+function isRevertCrash(failure = "") {
+  return /is not a function|is not a constructor|Cannot find module|Failed to (load|resolve)|is not defined|does not provide an export|Cannot read propert(y|ies) of (undefined|null)|No ".+" export is defined/i.test(failure.split("\n")[0]);
+}
+function caseVerdict(head, reverted) {
+  if (head.status === "failed") return { verdict: "broken-at-head", evidence: head.failure };
+  if (head.status !== "passed") return { verdict: "not-run" };
+  if (reverted?.loadError) return { verdict: "crashed", evidence: reverted.loadError };
+  const result = reverted?.cases.find(({ name }) => name === head.name);
+  if (!result) return { verdict: "crashed", evidence: "case missing from reverted run" };
+  if (result.status === "passed") return { verdict: "still-passes" };
+  if (result.status !== "failed") return { verdict: "not-run" };
+  return { verdict: isRevertCrash(result.failure) ? "crashed" : "detects-change", evidence: result.failure };
+}
+function revertVerdicts(head, reverted, added, baseSource, runner) {
+  const sorted = [...head].sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+  const changed = added === "all" ? [] : [...added];
+  return sorted.flatMap((test, i) => {
+    if (added !== "all") {
+      const start = test.line ?? 0;
+      const next2 = sorted.slice(i + 1).find((other) => (other.line ?? 0) > start)?.line ?? Infinity;
+      if (!changed.some((line) => line >= start && line < next2)) return [];
+    }
+    const isNew = added === "all" || !baseSource.includes(test.title);
+    return [{ file: test.file, runner, name: test.name, isNew, ...caseVerdict(test, reverted) }];
+  });
+}
+var init_revert_verdicts = __esm({
+  "scripts/review/revert-verdicts.ts"() {
+    "use strict";
+  }
+});
+
 // scripts/review/revert-check.ts
 var revert_check_exports = {};
 __export(revert_check_exports, {
@@ -34917,7 +34981,7 @@ function main19({ positionals, values: values2 }) {
   const gitRaw = (args, cwd) => execFileSync14("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
   const git2 = (args, cwd) => gitRaw(args, cwd).trim();
   const root = git2(["rev-parse", "--show-toplevel"]);
-  const cfg = loadConfig(root);
+  let cfg;
   let base;
   let head;
   let outDir;
@@ -34936,6 +35000,7 @@ function main19({ positionals, values: values2 }) {
     if (mutation) throw new Error("--mutation is only for standalone checks; Ultra uses stages.mutation");
     const { db, run: run2 } = openRun(id);
     db.close();
+    cfg = projectConfigOf(run2);
     mutation = mutationStage(run2).run;
     if (run2.level === "ultra" && run2.waitingFor === "confirmation") throw new Error(`run ${id} is awaiting Ultra confirmation`);
     excludedFiles = new Set(run2.config?.exclude?.files);
@@ -34956,6 +35021,7 @@ function main19({ positionals, values: values2 }) {
     ;
     ({ base, head } = JSON.parse(readFileSync25(metaPath, "utf8")));
   } else {
+    cfg = loadConfig(root);
     const h = flag2("head") ?? "HEAD";
     head = git2(["rev-parse", h]);
     base = git2(["merge-base", flag2("base") ?? defaultBaseRef(), head]);
@@ -35213,39 +35279,8 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     }
     return results;
   }
-  const isCrash = (msg = "") => /is not a function|is not a constructor|Cannot find module|Failed to (load|resolve)|is not defined|does not provide an export|Cannot read propert(y|ies) of (undefined|null)|No ".+" export is defined/i.test(
-    msg.split("\n")[0]
-  );
-  const runnerOf = (file) => RUNNER_LABEL[assigned.get(file)?.runner ?? "command"];
   const rows = [];
   const headLoadErrors = [];
-  function collectVerdicts() {
-    for (const hf of headRun) {
-      if (hf.loadError) {
-        headLoadErrors.push({ file: hf.file, error: hf.loadError });
-        continue;
-      }
-      const added = addedLines2(hf.file);
-      const baseSource = added === "all" ? "" : git2(["show", `${base}:${hf.file}`]);
-      const sorted = [...hf.cases].sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-      const rf = revertedRun.find((r) => r.file === hf.file);
-      sorted.forEach((c, i) => {
-        const start = c.line ?? 0;
-        const end = (sorted.slice(i + 1).find((n) => (n.line ?? 0) > start)?.line ?? Infinity) - 1;
-        const ours = added === "all" || [...added].some((l) => l >= start && l <= end);
-        if (!ours) return;
-        const push = (verdict, evidence) => rows.push({ file: c.file, runner: runnerOf(c.file), name: c.name, isNew: added === "all" || !baseSource.includes(c.title), verdict, evidence });
-        if (c.status === "failed") return push("broken-at-head", c.failure);
-        if (c.status !== "passed") return push("not-run");
-        if (rf?.loadError) return push("crashed", rf.loadError);
-        const r = rf?.cases.find((x) => x.name === c.name);
-        if (!r) return push("crashed", "case missing from reverted run");
-        if (r.status === "passed") return push("still-passes");
-        if (r.status !== "failed") return push("not-run");
-        push(isCrash(r.failure) ? "crashed" : "detects-change", r.failure);
-      });
-    }
-  }
   function mutationPass(selected, label, deadline) {
     passExit = 0;
     timedOut = false;
@@ -35338,7 +35373,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
         writeSource(source.slice(0, start) + replacement + source.slice(offsetEnd));
         ran++;
         const pass = mutationPass(selectedGroups, `mutant ${ran}`, Math.min(end, performance.now() + MUTATION_LIMITS.perMutantMs));
-        outcome = mutationVerdict(baseline, pass, isCrash);
+        outcome = mutationVerdict(baseline, pass, isRevertCrash);
       } finally {
         writeSource(source);
       }
@@ -35376,7 +35411,17 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
     revertedRun = runTests("reverted");
     captured.push({ pass: "reverted", ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit });
-    collectVerdicts();
+    for (const result of headRun) {
+      if (result.loadError) {
+        headLoadErrors.push({ file: result.file, error: result.loadError });
+        continue;
+      }
+      const added = addedLines2(result.file);
+      const baseSource = added === "all" ? "" : git2(["show", `${base}:${result.file}`]);
+      const reverted = revertedRun.find(({ file }) => file === result.file);
+      const runner = RUNNER_LABEL[assigned.get(result.file)?.runner ?? "command"];
+      for (const verdict of revertVerdicts(result.cases, reverted, added, baseSource, runner)) rows.push(verdict);
+    }
     if (mutation) {
       try {
         runMutation();
@@ -35496,6 +35541,8 @@ var init_revert_check = __esm({
     init_settings();
     init_mutation_check();
     init_spawn();
+    init_state();
+    init_revert_verdicts();
     init_revert_job();
     init_runners();
   }

@@ -2,6 +2,7 @@ import { dropDismissalKinds, dropOwnershipColumns } from '../../fixtures/state-s
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DEFAULT_CONFIG } from '../../../scripts/review/config'
 import { addFinding, findingsOf, type FindingInput } from '../../../scripts/review/findings'
 import {
   artifactsOf,
@@ -12,6 +13,7 @@ import {
   getRun,
   lastFinished,
   openDb,
+  projectConfigOf,
   publishHeadlessReview,
   purgeable,
   purgeRepo,
@@ -93,6 +95,14 @@ function finish(run: number) {
 }
 
 describe('runs', () => {
+  it('fills defaults missing from a stored project config', () => {
+    const run = started(startRun(db, start()))
+    db.prepare('UPDATE runs SET config_json = ? WHERE key = ?').run(JSON.stringify({ project: { paths: { test: ['custom-test'] } } }), run.key)
+    expect(projectConfigOf(getRun(db, repo, run.id)!)).toEqual({
+      ...DEFAULT_CONFIG, paths: { ...DEFAULT_CONFIG.paths, test: ['custom-test'] },
+    })
+  })
+
   it('serializes cleanup and a new run of the same PR without blocking other PRs', () => {
     expect(claimPrCleanup(db, repo, 42, true)).toBe(true)
     try {

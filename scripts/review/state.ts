@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { reviewProblems, type Review } from './check-review'
+import { loadConfig, mergeConfig, type ReviewConfig } from './config'
 import { inlineExplanationBefore86, isStoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
 import type { Coverage, Escalation, RouteRecord } from './lite-misses'
@@ -146,11 +147,14 @@ const TARGETS_SCHEMA_VERSION = 21
 const DISMISSAL_KINDS_SCHEMA_VERSION = 22
 export const SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION
 
+/** Stored run settings. Use {@link publicRunConfig} when serializing settings for output. */
 export interface RunConfig {
   schema: 1
   version: string
   host: Host | null
   diffBytes: number
+  /** Private project settings, including runner commands and path regexes. Absent on older runs. */
+  project?: ReviewConfig
   subagents: boolean
   /** Whether explain ran inline by the level's layout. Absent for runs started before #86's layouts. */
   explainInline?: boolean
@@ -172,6 +176,17 @@ export interface RunConfig {
   coverage?: Coverage
   /** The Lite run this full, deeper run followed (#97). Absent when it followed none. */
   escalates?: Escalation
+}
+
+export function projectConfigOf(run: Pick<Run, 'root' | 'config'>): ReviewConfig {
+  return run.config?.project ? mergeConfig(run.config.project) : loadConfig(run.root)
+}
+
+/** The settings safe to include in statistics and comparisons. */
+export function publicRunConfig(config: RunConfig | null | undefined): Omit<RunConfig, 'project'> | null {
+  if (!config) return null
+  const { project: _project, ...settings } = config
+  return settings
 }
 
 export interface RunExclusions {

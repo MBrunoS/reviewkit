@@ -805,7 +805,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   }
   const stageSamples = stageHistory(db, repo)
   const runConfig: NonNullable<StartRun['config']> = {
-    schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes,
+    schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes, project: cfg,
     subagents: settings.subagents, explainInline, stages: settings.stages, models: settings.models,
     budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
     exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
