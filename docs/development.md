@@ -31,6 +31,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs
 | `tests/unit/review/trace-check.test.ts` | The trace checker on review logs written in Claude Code's and Codex's formats, in `tests/fixtures/traces/`: one review that keeps every rule, and one that breaks each, per host |
 | `tests/unit/review/state.test.ts` | The database: runs and their numbering, joining an active run, replacing one, two connections and three racing processes on one file, usage history, deletion |
 | `tests/unit/review/pr-template.test.ts` | The shipped PR template: identical to ReviewKit's own, its trivial box matched by the default `trivialCheckbox`, no live `## Expected paths` heading |
+| `tests/unit/review/depth.test.ts`, `routing-signals.test.ts` | Routing: change regions and their size, the per-file cap, comment detection, the Lite line limit, breadth for Deep, the built-in and project risk paths, and the reason's wording (#120) |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
 The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and revert check runner overrides.
@@ -38,6 +39,8 @@ The sample config in `tests/fixtures/review-config.json` exercises every config 
 **Never test against the real home folder, or this checkout's `.git`.** Tests that touch the state database set `REVIEWKIT_STATE_DB` to a temp file, and run in temp repositories. Anything that installs points every target at a temp folder, through the variables in `architecture.md`, "Installer". A test command once pointed the installer at the real folders instead.
 
 **Scripts that need a repository** (`run start`, `revert-check`, `check config`) are checked by running them on a real repository, and cleaning up afterwards with `reviewkit cleanup <N>`. Use an open PR: in a repository that merges with merge commits, a merged PR's head is already in the base, so its diff is empty.
+
+**A routing change is replayed before it ships.** `pnpm exec tsx scripts/dev/replay-routing.ts --repo <checkout> --runs <export.json>` routes each run in a `reviewkit status --json --all-repos` export that belongs to that checkout again, and prints a table of its recorded automatic level and reason next to the current router's. `--first-parent <n>` and `--commits <n>` replay a checkout's own history instead, against the router before #120. The commits must be in the checkout: fetch them first.
 
 **Errors** print one line, `reviewkit: <message>`, and exit 1. Set `REVIEWKIT_DEBUG=1` to print the stack trace as well.
 
