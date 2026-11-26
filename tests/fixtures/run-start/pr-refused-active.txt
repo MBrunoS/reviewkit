@@ -1,0 +1,46 @@
+$ reviewkit run start 7 --host claude
+exit 0
+--- stdout
+PR #7 → run 7-1, workspace .review/pr-7/runs/1
+  Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)
+  Review level: lite (1 change region in 1 file, 2 non-trivial lines)
+  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.
+  Estimated input: ~54,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Lite full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 1 files, 2 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+$ reviewkit run start 7
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run refused: run 7-1 is preparing its workspace; retry after setup settles
+
+$ reviewkit run start 7 --join
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run refused: run 7-1 is preparing its workspace; retry after setup settles
+
+$ reviewkit run start 7
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run refused: the headless launcher still owns run 7-1 of PR #7
+
+$ reviewkit run start 7 --join
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run refused: the headless launcher still owns run 7-1 of PR #7
+
+=== refs/review
+refs/review/pr-7 f7897821af76a87d4b55dd972e46eafd7b5c7619
+

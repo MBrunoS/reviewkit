@@ -1,0 +1,51 @@
+$ reviewkit run start --host claude
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond origin/main
+
+$ reviewkit run start --host claude
+exit 0
+--- stdout
+No target given: no open PR for this branch, so reviewing uncommitted work. Without --intent "<one line>" it runs at Lite.
+uncommitted changes (snapshot 76c95f67c69a) → run uncommitted-76c95f67c69a-1, workspace .review/uncommitted-76c95f67c69a/runs/1
+  Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)
+  Review level: lite (uncommitted work without --intent: Lite only)
+  Snapshot of uncommitted changes on 79ed5031b4a1: 76c95f67c69ae5751c41fd97c3a87c4f19c303e4. Later edits don't change this review. No revert check.
+  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.
+  Estimated input: ~54,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Lite full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 1 files, 2 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+$ reviewkit run start --host claude
+exit 0
+--- stdout
+No target given: no open PR for this branch and no uncommitted changes, so reviewing its 1 commit since origin/main.
+range 79ed5031b4a1..f7897821af76 → run range-79ed5031b4a1-f7897821af76-1, workspace .review/range-79ed5031b4a1-f7897821af76/runs/1
+  Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)
+  Review level: lite (1 change region in 1 file, 2 non-trivial lines)
+  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.
+  Estimated input: ~54,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Lite full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 1 files, 2 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+$ reviewkit run start --intent Nothing staged
+exit 1
+--- stdout
+No target given: reviewing uncommitted work.
+--- stderr
+reviewkit run start: there are no uncommitted changes
+
+=== refs/review
+refs/review/range-79ed5031b4a1-f7897821af76 f7897821af76a87d4b55dd972e46eafd7b5c7619
+refs/review/uncommitted-76c95f67c69a 76c95f67c69ae5751c41fd97c3a87c4f19c303e4
+
