@@ -34,11 +34,11 @@ function TooSmall({ width }: { width: number }) {
 type Screen =
   | { name: 'home' }
   | { name: 'picker' }
-  | { name: 'review'; id: string; tab: string }
+  | { name: 'run'; id: string; tab: string }
   | { name: 'start' }
   | { name: 'settings' }
 
-const NAV_OF: Record<Screen['name'], NavId> = { home: 'home', picker: 'history', review: 'review', start: 'start', settings: 'settings' }
+const NAV_OF: Record<Screen['name'], NavId> = { home: 'home', picker: 'history', run: 'run', start: 'start', settings: 'settings' }
 
 /** The tab a run's review opens on: the report's first for a finished run with one, else Stages. */
 const STAGES = 'Stages'
@@ -79,8 +79,8 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const [opened, setOpened] = useState(() => initial && sanitize(initial))
   const [stack, setStack] = useState<Screen[]>(() => [
     home ? { name: 'home' }
-      : watch !== undefined ? { name: 'review', id: watch, tab: STAGES }
-        : initial ? { name: 'review', id: initial.run.id, tab: tabsOf(initial.review)[0] }
+      : watch !== undefined ? { name: 'run', id: watch, tab: STAGES }
+        : initial ? { name: 'run', id: initial.run.id, tab: tabsOf(initial.review)[0] }
           : start && givenStarter ? { name: 'start' } : { name: 'picker' },
   ])
   /** Per run, what its review keeps while another tab is open: the report's cursors, the selected stage, the tokens measured. */
@@ -116,7 +116,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     if (stack.length > 1) {
       const under = stack[stack.length - 2]
       if (under.name === 'picker' || under.name === 'home') list()
-      if (under.name === 'review' && opened?.run.id !== under.id) {
+      if (under.name === 'run' && opened?.run.id !== under.id) {
         try { setOpened(source.open(under.id)) } catch { /* a run still going has no report yet: its Stages show */ }
       }
       setStack((all) => all.slice(0, -1))
@@ -138,7 +138,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
       setOpened(run)
       first = tabsOf(run.review)[0]
     } catch { /* not finished: Stages */ }
-    push({ name: 'review', id, tab: tab ?? first })
+    push({ name: 'run', id, tab: tab ?? first })
   }
   const report = (id: string) => review(id)
   const follow = (id: string) => review(id, STAGES)
@@ -163,7 +163,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const nav: NavEntry[] = [
     { id: 'home', label: 'Home' },
     { id: 'start', label: 'New review', ...(starter ? {} : { reason: 'no review can start here' }) },
-    { id: 'review', label: 'Review', live: going.length > 0, ...(runs.length || screen.name === 'review' ? {} : { reason: 'no review yet' }) },
+    { id: 'run', label: 'Review', live: going.length > 0, ...(runs.length || screen.name === 'run' ? {} : { reason: 'no review yet' }) },
     { id: 'history', label: 'History' },
     { id: 'settings', label: 'Settings', ...(setup ? {} : { reason: 'settings can’t be read here' }) },
   ]
@@ -172,9 +172,9 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
       case 'home': return goHome()
       case 'start': return newReview?.()
       // The review last open, else the run still going, else the latest finished.
-      case 'review': {
-        if (screen.name === 'review') return
-        const open = stack.find((s): s is Extract<Screen, { name: 'review' }> => s.name === 'review')
+      case 'run': {
+        if (screen.name === 'run') return
+        const open = stack.find((s): s is Extract<Screen, { name: 'run' }> => s.name === 'run')
         if (open) return push(open)
         const id = lastReview.current ?? going[0]?.id ?? finished[0]?.id
         return id ? review(id) : undefined
@@ -195,7 +195,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   }
 
   /** A run's review: the report's tabs while it has one, then Stages, all in one strip. */
-  function reviewScreen(at: Extract<Screen, { name: 'review' }>) {
+  function reviewScreen(at: Extract<Screen, { name: 'run' }>) {
     const memory = memoryOf(at.id)
     const report = opened?.run.id === at.id ? opened : undefined
     const strip = [
@@ -280,7 +280,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
           width={width}
           height={height}
           onBack={back(() => { list(); setStack([{ name: 'picker' }]) })}
-          onStarted={(id) => { list(); lastReview.current = id; setStack((all) => [...all.slice(0, -1), { name: 'review', id, tab: STAGES }]) }}
+          onStarted={(id) => { list(); lastReview.current = id; setStack((all) => [...all.slice(0, -1), { name: 'run', id, tab: STAGES }]) }}
         />
       )
     }
@@ -289,7 +289,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
       return <Settings setup={setup} width={width} height={height} onBack={back(() => setStack([{ name: 'picker' }]))} onPick={pick} />
     }
 
-    if (screen.name === 'review') return reviewScreen(screen)
+    if (screen.name === 'run') return reviewScreen(screen)
 
     {
       const under = stack[stack.length - 2]
@@ -297,7 +297,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
         <Box flexDirection="column">
           <RunPicker
             runs={runs}
-            current={under?.name === 'review' ? under.id : undefined}
+            current={under?.name === 'run' ? under.id : undefined}
             width={width}
             height={error ? height - 1 : height}
             onOpen={(id) => {

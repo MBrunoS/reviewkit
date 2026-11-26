@@ -34137,7 +34137,7 @@ var GLYPH = {
 var OUTCOME_GLYPH = { failed: "\u2717", worked: "\u2713", unclear: "?", person: "\u2026", untested: "\xB7" };
 var CHECK_GLYPH = { fail: "\u2717", pass: "\u2713", pending: " ", skip: "-" };
 var STAGE_GLYPH = { pending: "\xB7", running: "\u25B6", done: "\u2713", skipped: "-", failed: "\u2717" };
-var NAV_ICON = { home: "\u2302", start: "\u25B6", review: "\u25A4", history: "\u21BA", settings: "\u2699" };
+var NAV_ICON = { home: "\u2302", start: "\u25B6", run: "\u25A4", history: "\u21BA", settings: "\u2699" };
 
 // scripts/tui/components/Shell.tsx
 var import_react39 = __toESM(require_react(), 1);
@@ -38402,7 +38402,7 @@ function TooSmall({ width }) {
   });
   return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
 }
-var NAV_OF = { home: "home", picker: "history", review: "review", start: "start", settings: "settings" };
+var NAV_OF = { home: "home", picker: "history", run: "run", start: "start", settings: "settings" };
 var STAGES3 = "Stages";
 function App2({ source: given, starter: givenStarter, setup: givenSetup, initial, watch, start, home, repo, size, pollMs, measureMs, copy }) {
   const source = (0, import_react46.useMemo)(() => safeSource(given), [given]);
@@ -38413,7 +38413,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const height = size?.rows ?? terminal.rows ?? 24;
   const [opened, setOpened] = (0, import_react46.useState)(() => initial && sanitize(initial));
   const [stack, setStack] = (0, import_react46.useState)(() => [
-    home ? { name: "home" } : watch !== void 0 ? { name: "review", id: watch, tab: STAGES3 } : initial ? { name: "review", id: initial.run.id, tab: tabsOf(initial.review)[0] } : start && givenStarter ? { name: "start" } : { name: "picker" }
+    home ? { name: "home" } : watch !== void 0 ? { name: "run", id: watch, tab: STAGES3 } : initial ? { name: "run", id: initial.run.id, tab: tabsOf(initial.review)[0] } : start && givenStarter ? { name: "start" } : { name: "picker" }
   ]);
   const memories = (0, import_react46.useRef)(/* @__PURE__ */ new Map());
   const memoryOf = (id) => {
@@ -38438,7 +38438,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     if (stack.length > 1) {
       const under = stack[stack.length - 2];
       if (under.name === "picker" || under.name === "home") list();
-      if (under.name === "review" && opened?.run.id !== under.id) {
+      if (under.name === "run" && opened?.run.id !== under.id) {
         try {
           setOpened(source.open(under.id));
         } catch {
@@ -38463,7 +38463,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
       first = tabsOf(run2.review)[0];
     } catch {
     }
-    push({ name: "review", id, tab: tab ?? first });
+    push({ name: "run", id, tab: tab ?? first });
   };
   const report = (id) => review(id);
   const follow = (id) => review(id, STAGES3);
@@ -38493,7 +38493,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const nav = [
     { id: "home", label: "Home" },
     { id: "start", label: "New review", ...starter ? {} : { reason: "no review can start here" } },
-    { id: "review", label: "Review", live: going.length > 0, ...runs.length || screen.name === "review" ? {} : { reason: "no review yet" } },
+    { id: "run", label: "Review", live: going.length > 0, ...runs.length || screen.name === "run" ? {} : { reason: "no review yet" } },
     { id: "history", label: "History" },
     { id: "settings", label: "Settings", ...setup ? {} : { reason: "settings can\u2019t be read here" } }
   ];
@@ -38504,9 +38504,9 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
       case "start":
         return newReview?.();
       // The review last open, else the run still going, else the latest finished.
-      case "review": {
-        if (screen.name === "review") return;
-        const open = stack.find((s) => s.name === "review");
+      case "run": {
+        if (screen.name === "run") return;
+        const open = stack.find((s) => s.name === "run");
         if (open) return push(open);
         const id2 = lastReview.current ?? going[0]?.id ?? finished[0]?.id;
         return id2 ? review(id2) : void 0;
@@ -38621,7 +38621,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           onStarted: (id) => {
             list();
             lastReview.current = id;
-            setStack((all) => [...all.slice(0, -1), { name: "review", id, tab: STAGES3 }]);
+            setStack((all) => [...all.slice(0, -1), { name: "run", id, tab: STAGES3 }]);
           }
         }
       );
@@ -38629,7 +38629,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     if (screen.name === "settings" && setup) {
       return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Settings, { setup, width, height, onBack: back(() => setStack([{ name: "picker" }])), onPick: pick });
     }
-    if (screen.name === "review") return reviewScreen(screen);
+    if (screen.name === "run") return reviewScreen(screen);
     {
       const under = stack[stack.length - 2];
       return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", children: [
@@ -38637,7 +38637,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           RunPicker,
           {
             runs,
-            current: under?.name === "review" ? under.id : void 0,
+            current: under?.name === "run" ? under.id : void 0,
             width,
             height: error ? height - 1 : height,
             onOpen: (id) => {

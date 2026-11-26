@@ -142,4 +142,4 @@ export const CHECK_GLYPH = { fail: '✗', pass: '✓', pending: ' ', skip: '-' }
 export const STAGE_GLYPH = { pending: '·', running: '▶', done: '✓', skipped: '-', failed: '✗' } as const
 
 /** The sidebar's destinations, each with an icon that also stands alone when the sidebar folds. */
-export const NAV_ICON = { home: '⌂', start: '▶', review: '▤', history: '↺', settings: '⚙' } as const
+export const NAV_ICON = { home: '⌂', start: '▶', run: '▤', history: '↺', settings: '⚙' } as const
