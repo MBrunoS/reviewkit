@@ -124,11 +124,11 @@ describe('report browser actions', () => {
     app.unmount()
   })
 
-  it('picks another finished run with r, and opens the picker when there is no run', async () => {
+  it('picks another run with r, and opens the picker when there is no run', async () => {
     const { app, press } = open(codeReview(), size)
     await settle()
     const picker = await press('r')
-    expect(picker).toContain('finished reviews in this repository')
+    expect(picker).toContain('reviews in this repository')
     expect(picker).toMatchSnapshot('picker')
     const qa = await press('j', KEY.enter)
     expect(qa).toContain('Hand-off')
@@ -137,7 +137,7 @@ describe('report browser actions', () => {
     const empty = fixtureSource([])
     const none = render(<App source={empty.source} size={size} />)
     await settle()
-    expect(stripVTControlCharacters(none.lastFrame() ?? '')).toContain('No finished reviews in this repository yet')
+    expect(stripVTControlCharacters(none.lastFrame() ?? '')).toContain('No reviews in this repository yet')
     none.unmount()
   })
 })

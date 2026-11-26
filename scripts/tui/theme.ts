@@ -25,3 +25,6 @@ export const GLYPH = {
 
 export const OUTCOME_GLYPH = { failed: '✗', worked: '✓', unclear: '?', person: '…', untested: '·' } as const
 export const CHECK_GLYPH = { fail: '✗', pass: '✓', pending: ' ', skip: '-' } as const
+
+/** A stage's state on the progress screen: a glyph each, so the graph reads without colour. */
+export const STAGE_GLYPH = { pending: '·', running: '▶', done: '✓', skipped: '-', failed: '✗' } as const

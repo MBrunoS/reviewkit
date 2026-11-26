@@ -7,16 +7,23 @@
 import { render } from 'ink'
 import { usageError, type Args } from '../review/args'
 import { App } from './app'
-import { initialRun, openSource } from './source'
+import { initialRun, openSource, safeSource, type OpenedRun } from './source'
 
 export async function main({ positionals }: Args): Promise<void> {
   if (positionals.length > 1) usageError('usage: reviewkit ui [<run|pr>]')
   const source = openSource()
   try {
-    const id = initialRun(source.recent(), positionals[0])
-    // Open it before taking over the screen, so a bad run is a plain error.
-    const initial = id === undefined ? undefined : source.open(id)
-    const app = render(<App source={source} initial={initial} />, {
+    const id = initialRun(source.recent(), positionals[0], source.active())
+    // Open it before taking over the screen, so a bad run is a plain error:
+    // a finished run opens in the report browser, any other in run progress.
+    let initial: OpenedRun | undefined
+    let watch: string | undefined
+    if (id !== undefined) {
+      const { run } = safeSource(source).progress(id)
+      if (run.state === 'finished') initial = source.open(id)
+      else watch = id
+    }
+    const app = render(<App source={source} initial={initial} watch={watch} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

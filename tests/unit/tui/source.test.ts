@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { runStatus } from '../../../scripts/review/lifecycle'
-import { getRun, openDb, openRepoDb } from '../../../scripts/review/state'
+import { getRun, openDb, openRepoDb, saveUsageCollection } from '../../../scripts/review/state'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS } from '../../../scripts/tui/screens/ReportBrowser'
 import { initialRun, openSource } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
-import { makeRepo, seedRun } from './seed'
+import { makeRepo, seedActive, seedRun } from './seed'
 
 let dir: string
 let root: string
@@ -43,7 +43,7 @@ describe('the TUI data source', () => {
       expect(initialRun(recent, 'pr-7')).toBe(second.id)
       expect(initialRun(recent, first.id)).toBe(first.id)
       expect(initialRun([])).toBeUndefined()
-      expect(() => initialRun(recent, '8')).toThrow(/PR #8 has no finished review here/)
+      expect(() => initialRun(recent, '8')).toThrow(/PR #8 has no review here/)
       expect(() => initialRun(recent, 'nope')).toThrow(/not a run, PR or target: nope/)
       const opened = source.open(first.id)
       expect(opened.review?.findings).toHaveLength(5)
@@ -87,6 +87,60 @@ describe('the TUI data source', () => {
     const user = COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name)
     for (const action of ACTIONS) expect(user, action.command).toContain(action.command)
     expect(user).toContain('ui')
+  })
+
+  it("measures a run's tokens in a child process, as status --verbose --json reports them, without blocking", async () => {
+    const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root)
+    const home = process.env.HOME
+    // No host logs for this repository: the measurement says so instead of a number.
+    process.env.HOME = dir
+    const source = openSource(root)
+    try {
+      let ticks = 0
+      const timer = setInterval(() => { ticks++ }, 5)
+      const measuring = source.measure(run.id)
+      expect(measuring).toBeInstanceOf(Promise)
+      const usage = await measuring
+      clearInterval(timer)
+      expect(usage).toEqual({ used: null, gaps: ['No attributable host token records were found.'] })
+      // The event loop ran while the logs were read: the child process did the work.
+      expect(ticks).toBeGreaterThan(0)
+      const abort = new AbortController()
+      const stopped = source.measure(run.id, abort.signal)
+      abort.abort()
+      await expect(stopped).rejects.toThrow()
+      await expect(source.measure('7-9')).rejects.toThrow(/no run 7-9/)
+    } finally {
+      process.env.HOME = home
+      source.close()
+    }
+  })
+
+  it("counts a saved usage record as no measurement while the run goes on, as checkpoint() reads only the live logs", async () => {
+    const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { tokens: 1000 })
+    // What `status <run> --verbose --record` saves; the logs it read are gone since.
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    try {
+      saveUsageCollection(db, run.key, {
+        schema: 1, collectedAt: new Date().toISOString(), phase: 'draft', gaps: [],
+        summary: { pr: 7, start: run.createdAt, sessions: { claude: 1, codex: 0 }, rows: [], total: { calls: 1, tokens: { input: 5000, cacheWrite: 0, cacheRead: 0, output: 10 } } },
+      })
+    } finally {
+      db.close()
+    }
+    const home = process.env.HOME
+    process.env.HOME = dir
+    const source = openSource(root)
+    try {
+      const usage = await source.measure(run.id)
+      expect(usage.used).toBeNull()
+      expect(usage.gaps[0]).toMatch(/Only a saved usage record was found/)
+      // With a 1k budget, that is "unmeasured", as `reviewkit budget` says, not spent.
+      expect(source.progress(run.id, usage.used).budget.state).toBe('unmeasured')
+    } finally {
+      process.env.HOME = home
+      source.close()
+    }
   })
 })
 

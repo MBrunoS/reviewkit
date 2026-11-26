@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`report browser actions > picks another finished run with r, and opens the picker when there is no run > picker 1`] = `
-"ReviewKit · finished reviews in this repository
+exports[`report browser actions > picks another run with r, and opens the picker when there is no run > picker 1`] = `
+"ReviewKit · reviews in this repository
 2 finished · newest first
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 › 7-1   PR #7      standard    2026-11-20 10:00  5 findings  (open)
@@ -230,7 +230,7 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
   e                   open path:line in $VISUAL or $EDITOR
   f                   finding file: record that you filed i…
   d                   finding dismiss: contradicted, decide…
-  r                   pick another finished review
+  r                   pick another run, finished or still g…
   ?                   this help
   q, Ctrl-C           quit
 
@@ -563,7 +563,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
   e                   open path:line in $VISUAL or $EDITOR
   f                   finding file: record that you filed it, and where
   d                   finding dismiss: contradicted, decided or not worth it
-  r                   pick another finished review
+  r                   pick another run, finished or still going
   ?                   this help
   q, Ctrl-C           quit
 

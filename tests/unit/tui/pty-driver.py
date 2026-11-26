@@ -3,7 +3,9 @@
 Usage: python3 -I pty-driver.py <plan.json>
 
 The plan: {"cmd": [...], "cwd": "...", "env": {...}, "cols": 100, "rows": 30,
-"steps": [{"wait": "text", "timeout": 10} | {"send": "q"} | {"sleep": 0.2}]}.
+"steps": [{"wait": "text", "timeout": 10} | {"send": "q"} | {"sleep": 0.2} | {"exec": [...]}]}.
+An exec step runs a command to its end (in the plan's cwd and env, outside the pty)
+while the output keeps being read, e.g. to change the state database under the TUI.
 A wait looks for the text, escape sequences aside, in what was written after
 the text the previous wait found. Prints one JSON object: the exit code ("hung" when it
 didn't exit), the output (UTF-8), whether the terminal modes (termios) were
@@ -87,6 +89,7 @@ def main():
                     os.write(master, reply)
 
     timed_out = None
+    exec_failures = []
     for step in plan['steps']:
         if 'wait' in step:
             wanted = step['wait'].encode()
@@ -103,6 +106,14 @@ def main():
             os.write(master, step['send'].encode())
         elif 'sleep' in step:
             pump(step['sleep'])
+        elif 'exec' in step:
+            job = subprocess.Popen(step['exec'], cwd=plan['cwd'], env=plan['env'], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            while job.poll() is None:
+                pump(0.02)
+            if job.returncode != 0:
+                exec_failures.append({'cmd': step['exec'], 'code': job.returncode, 'output': job.stdout.read().decode('utf-8', 'replace')})
+            job.stdout.close()
     deadline = time.monotonic() + 10
     while proc.poll() is None and time.monotonic() < deadline:
         pump(0.05)
@@ -115,7 +126,7 @@ def main():
     after = termios.tcgetattr(slave)
     os.close(master)
     os.close(slave)
-    print(json.dumps({'exit': code, 'output': out.decode('utf-8', 'replace'), 'termiosRestored': after == before, 'timedOut': timed_out}))
+    print(json.dumps({'exit': code, 'output': out.decode('utf-8', 'replace'), 'termiosRestored': after == before, 'timedOut': timed_out, 'execFailures': exec_failures}))
 
 
 main()
