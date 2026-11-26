@@ -27,8 +27,8 @@ export interface TestingCase {
   manualCheck?: string
 }
 
-type Outcome = 'failed' | 'worked' | 'unclear' | 'person' | 'untested'
-const OUTCOME_WORDS: Record<Outcome, string> = { failed: 'Failed', worked: 'Worked', unclear: "Couldn't tell", person: 'Left for a person', untested: 'Not tested' }
+export type Outcome = 'failed' | 'worked' | 'unclear' | 'person' | 'untested'
+export const OUTCOME_WORDS: Record<Outcome, string> = { failed: 'Failed', worked: 'Worked', unclear: "Couldn't tell", person: 'Left for a person', untested: 'Not tested' }
 const RISKS = ['H', 'M', 'L']
 
 const plain = (value: string) => value.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]|]/g, '\\$&')
@@ -37,7 +37,7 @@ const singleLine = (value: string) => value.replace(/[\r\n\t]+/g, ' ').trim()
 export const isTestingReview = (review: Pick<Review, 'purpose'>): boolean => review.purpose === 'testing'
 
 /** A case's outcome: its probe, or the result of the manual check that covers it. */
-function outcomeOf(item: TestingCase, checks: ManualCheck[]): Outcome {
+export function outcomeOf(item: TestingCase, checks: ManualCheck[]): Outcome {
   if (item.probe === 'defect') return 'failed'
   if (item.probe === 'confirmed') return 'worked'
   if (item.probe === 'inconclusive') return 'unclear'
