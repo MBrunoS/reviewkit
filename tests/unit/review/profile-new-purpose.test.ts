@@ -56,11 +56,11 @@ it('runs a purpose no module knows through the unchanged stage engine, from its 
   const run: Run = started.started
 
   // Its stage specs come from its profile: skill, inputs, instructions, the purpose it records.
-  const plan = stageSpec(run, 'plan', 'claude', mergeSettings({}), root, 1000)
+  const plan = stageSpec(run, 'plan', 'claude', mergeSettings({}), root)
   expect(plan).toMatchObject({ purpose: 'docs', skillPath: join(root, 'skills', 'review-plan', 'SKILL.md') })
   expect(plan.inputs.map((input) => input.split('/').at(-1))).toEqual(['meta.json', 'intent.md', 'files.md', 'project.md'])
   expect(plan.instructions).toContain('purpose is "docs": read the documentation the change touches, and nothing else.')
-  expect(stageSpec(run, 'report', 'claude', mergeSettings({}), root, 1000)).not.toHaveProperty('verification')
+  expect(stageSpec(run, 'report', 'claude', mergeSettings({}), root)).not.toHaveProperty('verification')
 
   // The engine walks exactly its stages, in order, to the end.
   const walked: string[] = []

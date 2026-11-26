@@ -5,8 +5,9 @@
 // then records. Both run one plan (start-plan.ts's planReview), so the side-by-side checks
 // hold the preview's own sides to run start's: the clone's PR instead of a fetch, the private
 // snapshot and the read-only database must not change the plan. Leaving the wizard stops the
-// preview and what it waits on. Runs dist/, like the pty test: `pnpm build` first.
-import { execFileSync, spawnSync } from 'node:child_process'
+// preview and what it waits on; so does aborting run start, and leaving run progress its token
+// measurement. Runs dist/, like the pty test: `pnpm build` first.
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,6 +17,7 @@ import { ensureRepo, getRun, openDb, runEstimateOf } from '../../../scripts/revi
 import { describeTarget } from '../../../scripts/review/target'
 import { startArgv, startedRun, type TargetChoice } from '../../../scripts/tui/start'
 import { previewEnv, previewInChild, runCli, type PreviewInput, type StartPreview } from '../../../scripts/tui/start-preview'
+import { measureInChild } from '../../../scripts/tui/source'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
 import { codeReview } from './fixtures'
 import { seedRun } from './seed'
@@ -288,20 +290,26 @@ describe('the run the wizard starts', () => {
   }, 60_000)
 })
 
+/** A stand-in `name` that never answers, first on PATH; `hanging()` lists the sleeps it left running. */
+function hangingTool(name: string, base: number, { ignoreTerm = false } = {}) {
+  const seconds = base + (process.pid % 1000)
+  const tools = join(dir, `hang-${name}`)
+  mkdirSync(tools)
+  writeFileSync(join(tools, name), `#!/bin/sh\n${ignoreTerm ? "trap '' TERM\n" : ''}exec sleep ${seconds}\n`, { mode: 0o755 })
+  process.env.PATH = `${tools}:${process.env.PATH}`
+  return () => spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8' }).stdout.split('\n').filter((line) => line.trim() === `sleep ${seconds}`)
+}
+
+const until = async (check: () => boolean, ms = 10_000) => {
+  const deadline = Date.now() + ms
+  while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
+  return check()
+}
+
 describe('leaving the wizard while it previews', () => {
   it.skipIf(process.platform === 'win32')('stops the preview and the gh it waits on, on abort and on timeout', async () => {
     // A gh that never answers: the preview waits on it in execFileSync.
-    const seconds = 8000 + (process.pid % 1000)
-    const hang = join(dir, 'hang')
-    mkdirSync(hang)
-    writeFileSync(join(hang, 'gh'), `#!/bin/sh\nexec sleep ${seconds}\n`, { mode: 0o755 })
-    process.env.PATH = `${hang}:${process.env.PATH}`
-    const hanging = () => spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8' }).stdout.split('\n').filter((line) => line.trim() === `sleep ${seconds}`)
-    const until = async (check: () => boolean, ms = 10_000) => {
-      const deadline = Date.now() + ms
-      while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
-      return check()
-    }
+    const hanging = hangingTool('gh', 8000)
     const input: PreviewInput = { target: { kind: 'pr', pr: 7 }, purpose: 'review', full: false, exclude: [] }
 
     // Leaving the wizard aborts it.
@@ -317,4 +325,128 @@ describe('leaving the wizard while it previews', () => {
     await expect(timedOut).rejects.toThrow('the preview timed out after 2 s')
     expect(await until(() => hanging().length === 0)).toBe(true)
   }, 60_000)
+})
+
+describe('stopping the wizard\'s run start', () => {
+  it.skipIf(process.platform === 'win32')('stops run start and the gh it waits on, on an explicit abort and on timeout', async () => {
+    // run start for PR 7 asks gh about it, and gh never answers.
+    const hanging = hangingTool('gh', 6000)
+    const argv = startArgv({ target: { kind: 'pr', pr: 7 }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] })
+
+    const abort = new AbortController()
+    const stopped = runCli(repo.root, argv, abort.signal, cli)
+    expect(await until(() => hanging().length === 1)).toBe(true)
+    abort.abort()
+    const outcome = await stopped
+    expect(outcome.code).not.toBe(0)
+    expect(outcome.stderr).toContain('reviewkit run start was stopped')
+    expect(await until(() => hanging().length === 0)).toBe(true)
+
+    const timedOut = await runCli(repo.root, argv, undefined, cli, 2_000)
+    expect(timedOut.code).not.toBe(0)
+    expect(timedOut.stderr).toContain('reviewkit run start timed out after 2 s')
+    expect(await until(() => hanging().length === 0)).toBe(true)
+  }, 60_000)
+})
+
+/**
+ * The TUI's side of run start, in a stand-in TUI process (run-start-driver.ts) in its own
+ * process group, as a terminal's foreground job is. Every process it starts carries
+ * RK_MARK in its environment, so `survivors()` finds any left behind, whatever its group.
+ */
+describe('the TUI closing while run start runs', () => {
+  const driver = join(__dirname, 'run-start-driver.ts')
+  const tsx = join(clone, 'node_modules', '.bin', 'tsx')
+  let unmark: () => void
+  beforeEach(() => { unmark = useEnv({ RK_MARK: dir }) })
+  afterEach(() => unmark())
+  const survivors = () => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid) && pid !== String(process.pid)).filter((pid) => {
+    try {
+      return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`RK_MARK=${dir}`)
+    } catch {
+      return false
+    }
+  })
+  const tui = (argv: string[], ...rest: string[]) => {
+    const child = spawn(tsx, [driver, repo.root, cli, JSON.stringify(argv), ...rest], { cwd: repo.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    child.stdout!.on('data', (chunk) => { stdout += chunk })
+    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string }>((resolve) => child.on('close', (code, signal) => resolve({ code, signal, stdout })))
+    return { child, closed }
+  }
+  const runs = () => {
+    const db = openDb(join(dir, 'state.db'))
+    try {
+      return db.prepare('SELECT state FROM runs').all()
+    } finally {
+      db.close()
+    }
+  }
+  const commitArgv = () => {
+    repo.git('checkout', '-q', '-b', 'task')
+    repo.commit('Save tasks', { 'src/task.ts': edit(TASK, [1]) })
+    return startArgv({ target: { kind: 'commit', rev: 'HEAD' }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] })
+  }
+
+  it.skipIf(process.platform !== 'linux')('waits for run start to finish, and leaves nothing running', async () => {
+    const { closed } = tui(commitArgv())
+    const done = await closed
+    expect(done.code).toBe(0)
+    expect(startedRun((JSON.parse(done.stdout) as { stdout: string }).stdout)).toBeDefined()
+    expect(runs()).toEqual([{ state: 'active' }])
+    expect(await until(() => survivors().length === 0)).toBe(true)
+  }, 60_000)
+
+  it.skipIf(process.platform !== 'linux')('lets run start finish writing the run when the TUI exits first', async () => {
+    // A slow git keeps run start going well past the TUI's exit.
+    const argv = commitArgv()
+    const slow = join(dir, 'slow')
+    mkdirSync(slow)
+    const git = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    writeFileSync(join(slow, 'git'), `#!/bin/sh\nsleep 0.25\nexec '${git}' "$@"\n`, { mode: 0o755 })
+    process.env.PATH = `${slow}:${process.env.PATH}`
+    const { closed } = tui(argv, 'exit', '800')
+    expect((await closed).code).toBe(0)
+    expect(survivors().length).toBeGreaterThan(0)
+    expect(await until(() => survivors().length === 0, 45_000)).toBe(true)
+    expect(runs()).toEqual([{ state: 'active' }])
+  }, 90_000)
+
+  for (const ignoreTerm of [false, true]) it.skipIf(process.platform !== 'linux')(`stops run start and the gh it waits on when the TUI gets ctrl-c, then dies of it${ignoreTerm ? ', even a gh that ignores SIGTERM' : ''}`, async () => {
+    const hanging = hangingTool('gh', ignoreTerm ? 3000 : 4000, { ignoreTerm })
+    const { child, closed } = tui(startArgv({ target: { kind: 'pr', pr: 7 }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] }))
+    expect(await until(() => hanging().length === 1)).toBe(true)
+    // The terminal's ctrl-c goes to its foreground group: the TUI's, which run start is not in.
+    process.kill(-child.pid!, 'SIGINT')
+    // tsx runs the driver in a child node and exits 128 + 2 when that child dies of SIGINT.
+    const died = await closed
+    expect(died.signal === 'SIGINT' || died.code === 130, JSON.stringify(died)).toBe(true)
+    expect(await until(() => survivors().length === 0)).toBe(true)
+    expect(hanging()).toEqual([])
+  }, 60_000)
+})
+
+describe('leaving run progress while it measures tokens', () => {
+  it.skipIf(process.platform === 'win32')('stops reviewkit status and the git it waits on, on abort and on timeout', async () => {
+    // status finds the repository with git first, and git never answers.
+    const hanging = hangingTool('git', 5000)
+
+    const abort = new AbortController()
+    const stopped = measureInChild(repo.root, '7-1', true, abort.signal, { bundle: cli })
+    expect(await until(() => hanging().length === 1)).toBe(true)
+    abort.abort()
+    await expect(stopped).rejects.toThrow('tokens not measured: reviewkit status was stopped')
+    expect(await until(() => hanging().length === 0)).toBe(true)
+
+    const timedOut = measureInChild(repo.root, '7-1', true, undefined, { bundle: cli, timeoutMs: 2_000 })
+    await expect(timedOut).rejects.toThrow('tokens not measured: reviewkit status timed out after 2 s')
+    expect(await until(() => hanging().length === 0)).toBe(true)
+  }, 60_000)
+})
+
+describe('a token measurement reviewkit status refuses', () => {
+  it('says the exit code and what status said', async () => {
+    await expect(measureInChild(repo.root, '7-1', true, undefined, { bundle: cli }))
+      .rejects.toThrow('tokens not measured: reviewkit status exited with 1 and printed no JSON: reviewkit status: no run 7-1 in this repository')
+  }, 30_000)
 })

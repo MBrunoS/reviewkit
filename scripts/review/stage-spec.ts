@@ -108,7 +108,7 @@ function routing(run: Run, stage: Stage, host: Host, settings: UserSettings, tri
  */
 export const explainBeforePlan = (ctx: Pick<SpecContext, 'trivialCandidate'>): boolean => !ctx.trivialCandidate
 
-export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, _diffBytes: number, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false, tests = testPatterns()) {
+export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false, tests = testPatterns()) {
   const findingsKnown = run.incremental && earlierFindings && !EARLY_STAGES.includes(stage)
   if (!isStoredLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
   const profile = profileOf(run)
@@ -297,7 +297,7 @@ export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Hos
   }
   const previous = name !== 'second-explain' && run.previous ? getRun(db, repo, run.previous) : undefined
   const baseline = run.incremental && ctx.meta.baseline === 'baseline' ? join(run.root, run.workspace, 'baseline') : undefined
-  const result = stageSpec(run, name, host, ctx.settings, toolRoot(), ctx.meta.diffBytes, ctx.trivialCandidate, previous, noNearbyLeadsFor(run, name, ctx.stages), baseline,
+  const result = stageSpec(run, name, host, ctx.settings, toolRoot(), ctx.trivialCandidate, previous, noNearbyLeadsFor(run, name, ctx.stages), baseline,
     name !== 'second-explain' && run.incremental ? baselineFindings(db, run) : undefined, ledger, planStartedIn(ctx.stages) && planReadHere(run), testPatterns(projectConfigOf(run)))
   if (name === 'report' && ctx.stages.some(({ stage, state }) => stage === 'second-explain' && state === 'done')) {
     result.inputs.push(join(result.workspace, OUTPUT['second-explain']!))

@@ -1,14 +1,15 @@
 // The built TUI in a real pseudo-terminal (pty-driver.py): it takes the alternate screen and
 // gives it back on q and on Ctrl-C with the terminal modes restored, hands the terminal to
 // $EDITOR and takes it back, and draws no colour with NO_COLOR. Runs dist/, like bin/reviewkit.
-import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codeReview, hostileReview, INJECTED } from './fixtures'
 import { helpText } from '../../../scripts/review/cli'
 import { makeRepo, seedActive, seedRun } from './seed'
 import { edit, GIT_ENV, LIST, seedGit, TASK } from './git-seed'
+import { RUN_START_WAITING } from '../../../scripts/tui/start-preview'
 
 const clone = join(__dirname, '..', '..', '..')
 const bundle = join(clone, 'dist', 'reviewkit.mjs')
@@ -201,6 +202,40 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     expect(colours(result.output)).toBe(0)
     expect(result.output).toContain('›')
   })
+
+  it.skipIf(process.platform !== 'linux')('waits for run start after Ctrl-C, and a second Ctrl-C stops it and what it waits on, exiting 130', async () => {
+    const fresh = seedGit(join(dir, 'fresh'))
+    fresh.put('src/task.ts', edit(TASK, [2]))
+    // Once the flag is there, git never answers, and ignores SIGTERM: only SIGKILL stops it.
+    const flag = join(dir, 'flag')
+    const wrap = join(dir, 'wrap')
+    mkdirSync(wrap)
+    const git = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    writeFileSync(join(wrap, 'git'), `#!/bin/sh\nif [ -f '${flag}' ]; then trap '' TERM; exec sleep 3600; fi\nexec '${git}' "$@"\n`, { mode: 0o755 })
+    const extra = { ...GIT_ENV, PATH: `${wrap}:${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db'), RK_MARK: dir }
+    const result = drive([], [
+      { wait: '(found)' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'What it is for' }, { send: 'Retry saves' }, { sleep: 0.1 }, { send: '\r' },
+      { wait: 'step 2/4' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
+      { wait: 'step 4/4' }, { sleep: 0.2 }, { exec: ['touch', flag] }, { send: '\r' }, { sleep: 1 },
+      // Ink takes the first Ctrl-C as a key and closes; run start goes on, and the TUI says it waits.
+      { send: '\u0003' }, { wait: RUN_START_WAITING }, { sleep: 0.3 },
+      // With Ink gone the terminal sends SIGINT to the TUI's process group, which run start is not in.
+      { send: '\u0003' },
+    ], extra, fresh.root)
+    expect(result.timedOut).toBeNull()
+    expect(result.exit).toBe(130)
+    expect(result.termiosRestored).toBe(true)
+    const survivors = () => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).filter((pid) => {
+      try {
+        return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`RK_MARK=${dir}`)
+      } catch {
+        return false
+      }
+    })
+    const deadline = Date.now() + 10_000
+    while (survivors().length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(survivors()).toEqual([])
+  }, 60_000)
 
   it('opens every screen on runs the CLI made, one finished and one still going, and leaves cleanly', () => {
     // Both runs come from the CLI alone, as an agent's would: run start, a finding, the report and the stages.
