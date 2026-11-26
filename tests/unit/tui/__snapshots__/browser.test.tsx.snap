@@ -2,11 +2,11 @@
 
 exports[`report browser actions > picks another run with r, and opens the picker when there is no run > picker 1`] = `
 "◆ reviewkit  history
-  … │  Runs · 2                                                                       newest first
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  … │  ● Finished 2
-▌ … │  › PR #7    #1  standard     5 findings · open                                  Nov 20 10:00
-  … │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+  ⌂ │  Reviews · 2                                                               last active first
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌ ↺ │  ● Finished 2
+  ∑ │    PR #8    1 run   standard QA  finished  ✓ done                               Nov 21 09:00
+  ⚙ │  › PR #7    1 run   standard     finished  5 open · viewing                     Nov 20 10:00
     │
     │
     │
@@ -21,21 +21,21 @@ exports[`report browser actions > picks another run with r, and opens the picker
     │
     │
     │
-    │  PR #7                                                                            5 findings
+    │  PR #7 · runs                                                                         5 open
     │  ───────────────────────────────────────────────────────────────────────────────────────────
-    │  Run      7-1
-    │  Target   pr-7
-    │  Head     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    │  Level    standard
-    │  Started  Nov 20 09:40
-    │  Finished Nov 20 10:00
-    │  Findings 5
- BROWSE  j/k move · enter open · / filter · esc sidebar · ? help · q quit                        1/2"
+    │  run 1 · standard · finished · aaaaaaa · 5 findings · Nov 20 10:00
+    │
+    │
+    │
+    │
+    │
+    │
+ BROWSE  ↑/↓ move · enter open · / filter · esc sidebar · ? help · q quit                        2/2"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa caseExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Hand-off 8   Reading guide 0   Stages
+  Hand-off 8   Reading guide 0   Runs 1   Stages
   ━━━━━━━━━━──────────────────────────────────────────────
   ✗ QA, not a code review · 6 cases · 2 failed · 2 worked
     1 couldn't tell · 0 left for a person · 1 not tested
@@ -53,12 +53,12 @@ exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded ca
     ▸ ·  M  Retry is logged  Not tested
     ▸ ✓  L  Saved banner  Worked
 
- BROWSE  j/k move · enter details · ? help · q quit      1/8"
+ BROWSE  ↑/↓ move · enter details · ? help · q quit      1/8"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa checkExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Hand-off 8   Reading guide 0   Stages
+  Hand-off 8   Reading guide 0   Runs 1   Stages
   ━━━━━━━━━━──────────────────────────────────────────────
     ▸ ✗  H  Offline save retries on reconnect  Failed
     ▸ ·  M  Retry is logged  Not tested
@@ -76,12 +76,12 @@ exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded ca
                one task; the error stays visible.
       Result   fail: Two tasks appeared after
                reconnecting. (Tester)
- BROWSE  j/k move · enter details · ? help · q quit      7/8"
+ BROWSE  ↑/↓ move · enter details · ? help · q quit      7/8"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa guide 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Hand-off 8   Reading guide 0   Stages
+  Hand-off 8   Reading guide 0   Runs 1   Stages
   ─────────────━━━━━━━━━━━━━━━────────────────────────────
   ✗ QA, not a code review · 6 cases · 2 failed · 2 worked
     1 couldn't tell · 0 left for a person · 1 not tested
@@ -99,12 +99,12 @@ exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded ca
 
 
 
- BROWSE  j/k move · enter details · ? help · q quit"
+ BROWSE  ↑/↓ move · enter details · ? help · q quit"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa handoff 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Hand-off 8   Reading guide 0   Stages
+  Hand-off 8   Reading guide 0   Runs 1   Stages
   ━━━━━━━━━━──────────────────────────────────────────────
   ✗ QA, not a code review · 6 cases · 2 failed · 2 worked
     1 couldn't tell · 0 left for a person · 1 not tested
@@ -122,12 +122,12 @@ exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded ca
     ▸ [✓]  L  M2 Saved banner wording  pass
 
 
- BROWSE  j/k move · enter details · ? help · q quit      1/8"
+ BROWSE  ↑/↓ move · enter details · ? help · q quit      1/8"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 expanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Findings 5   Reading guide 8   Stages
+  Findings 5   Reading guide 8   Runs 1   Stages
   ━━━━━━━━━━──────────────────────────────────────────────
   ✗ Request changes · 1 blocker · 2 should fix
     2 also noted · risk H
@@ -142,15 +142,15 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
       Check    Save again after a timeout.
       Why      The reviewer must verify deduplication.
       Fix      Deduplicate requests with a stable key.
+      Raised   run 1 · aaaaaaa
     ▸  M  Timeout error is swallowed
 
-  ● Also noted 2
- BROWSE  j/k move · h/l tabs · ? help · q quit           2/5"
+ BROWSE  ↑/↓ move · ←/→ tabs · ? help · q quit           2/5"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 filtered 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Findings 5   Reading guide 8   Stages            /tenant
+  Findings 5   Reading guide 8   Runs 1   Stages   /tenant
   ━━━━━━━━━━──────────────────────────────────────────────
   ✗ Request changes · 1 blocker · 2 should fix
     2 also noted · risk H
@@ -168,12 +168,12 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
 
 
 
- BROWSE  j/k move · h/l tabs · ? help · q quit           1/1"
+ BROWSE  ↑/↓ move · ←/→ tabs · ? help · q quit           1/1"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 guide 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Findings 5   Reading guide 8   Stages
+  Findings 5   Reading guide 8   Runs 1   Stages
   ─────────────━━━━━━━━━━━━━━━────────────────────────────
   ✗ Request changes · 1 blocker · 2 should fix
     2 also noted · risk H
@@ -191,12 +191,12 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
     ▸ src/util/retry.ts:4  +12  Small helper, no finding
     ▸ docs/tasks.md:1  +6  Docs for the retry
 
- BROWSE  j/k move · enter details · ? help · q quit      1/8"
+ BROWSE  ↑/↓ move · enter details · ? help · q quit      1/8"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 guideExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Findings 5   Reading guide 8   Stages
+  Findings 5   Reading guide 8   Runs 1   Stages
   ─────────────━━━━━━━━━━━━━━━────────────────────────────
   ✗ Request changes · 1 blocker · 2 should fix
     2 also noted · risk H
@@ -214,35 +214,35 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
   ● Safe to skip 2
     ▸ package.json:3  +1  Version bump only
     ▸ pnpm-lock.yaml:1  +40  Lockfile
- BROWSE  j/k move · enter details · ? help · q quit      1/8"
+ BROWSE  ↑/↓ move · enter details · ? help · q quit      1/8"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 help 1`] = `
 "◆ reviewkit  review  ›  keys
   Keys: Review
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    j / k, ↓ / ↑        move
+    ↑ / ↓, j / k        move
     g / G, PgUp / PgDn  first, last, half a page
     enter, space        the selected row's details: into …
-    h / l, ← / →        switch tabs; 1-3 and [ / ] too
-    y                   copy the selected finding as Mark…
-    Y                   copy every finding as Markdown
+    ← / →, h / l        switch tabs: Findings, the readin…
+    enter, space        on Runs: show the selected run's …
+    c                   copy the selected row as Markdown…
+    C                   copy the whole tab as Markdown: e…
     /                   filter the rows; enter keeps it, …
     e                   open path:line in $VISUAL or $EDI…
     f                   finding file: record that you fil…
     d                   finding dismiss: contradicted, de…
-    r                   history: every run here, finished…
-    esc                 clear the filter, else back to th…
-    ctrl-p, :           the command palette: type to filt…
-    tab                 move between the list and the det…
-    ?                   this help; esc or ? closes it
-    q, Ctrl-C           quit; a review goes on without it
- HELP  j/k scroll · esc close · ? help · q quit"
+    x                   run cancel: cancel the run still …
+    F                   run finish: finish a delivered ru…
+    R                   resume: copy and show the line th…
+    u                   usage: tokens, runs and findings …
+    r                   history: every review here, finis…
+ HELP  ↑/↓ scroll · esc close · ? help · q quit"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 list 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Findings 5   Reading guide 8   Stages
+  Findings 5   Reading guide 8   Runs 1   Stages
   ━━━━━━━━━━──────────────────────────────────────────────
   ✗ Request changes · 1 blocker · 2 should fix
     2 also noted · risk H
@@ -260,14 +260,13 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
 
 
 
- BROWSE  j/k move · h/l tabs · ? help · q quit           1/5"
+ BROWSE  ↑/↓ move · ←/→ tabs · ? help · q quit           1/5"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 movedWhileExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Findings 5   Reading guide 8   Stages
+  Findings 5   Reading guide 8   Runs 1   Stages
   ━━━━━━━━━━──────────────────────────────────────────────
-    2 also noted · risk H
 
   ● Blockers 1
     ▸  H  Tenant check is skipped on the retry path
@@ -283,16 +282,17 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
       Why      The reviewer must verify deduplication.
       Fix      Rethrow after the second attempt and return
                504.
- BROWSE  j/k move · h/l tabs · ? help · q quit           3/5"
+      Raised   run 1 · aaaaaaa
+ BROWSE  ↑/↓ move · ←/→ tabs · ? help · q quit           3/5"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa caseExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
-  … │  Hand-off 8   Reading guide 0   Stages
-  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
-▌ … │  ● Cases 6
-  … │  › ✓  H  A timeout retries once  Worked
-  … │    ✗  H  Two timeouts report failure  Failed
+  ⌂ │  Hand-off 8   Reading guide 0   Runs 1   Stages
+▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+  ↺ │  ● Cases 6
+  ∑ │  › ✓  H  A timeout retries once  Worked
+  ⚙ │    ✗  H  Two timeouts report failure  Failed
     │    ?  H  Another tenant cannot read the task  Couldn't tell
     │    ✗  H  Offline save retries on reconnect  Failed
     │    ·  M  Retry is logged  Not tested
@@ -316,16 +316,16 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
     │
     │
     │
- BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        1/8"
+ BROWSE  ↑/↓ move · enter details · ←/→ tabs · e editor · ? help · q quit                        1/8"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa checkExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
-  … │  Hand-off 8   Reading guide 0   Stages
-  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
-▌ … │  ● Cases 6
-  … │    ✓  H  A timeout retries once  Worked
-  … │    ✗  H  Two timeouts report failure  Failed
+  ⌂ │  Hand-off 8   Reading guide 0   Runs 1   Stages
+▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+  ↺ │  ● Cases 6
+  ∑ │    ✓  H  A timeout retries once  Worked
+  ⚙ │    ✗  H  Two timeouts report failure  Failed
     │    ?  H  Another tenant cannot read the task  Couldn't tell
     │    ✗  H  Offline save retries on reconnect  Failed
     │    ·  M  Retry is logged  Not tested
@@ -349,16 +349,16 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
     │  Result   fail: Two tasks appeared after reconnecting. (Tester)
     │
     │
- BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        7/8"
+ BROWSE  ↑/↓ move · enter details · ←/→ tabs · e editor · ? help · q quit                        7/8"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa guide 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
-  … │  Hand-off 8   Reading guide 0   Stages
-  … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
-▌ … │  No reading guide for this run.
-  … │
-  … │
+  ⌂ │  Hand-off 8   Reading guide 0   Runs 1   Stages
+▌ ▤ │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
+  ↺ │  No reading guide for this run.
+  ∑ │
+  ⚙ │
     │
     │
     │
@@ -382,16 +382,16 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
     │
     │
     │
- BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit"
+ BROWSE  ↑/↓ move · enter details · ←/→ tabs · e editor · ? help · q quit"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa handoff 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
-  … │  Hand-off 8   Reading guide 0   Stages
-  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
-▌ … │  ● Cases 6
-  … │  › ✓  H  A timeout retries once  Worked
-  … │    ✗  H  Two timeouts report failure  Failed
+  ⌂ │  Hand-off 8   Reading guide 0   Runs 1   Stages
+▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+  ↺ │  ● Cases 6
+  ∑ │  › ✓  H  A timeout retries once  Worked
+  ⚙ │    ✗  H  Two timeouts report failure  Failed
     │    ?  H  Another tenant cannot read the task  Couldn't tell
     │    ✗  H  Offline save retries on reconnect  Failed
     │    ·  M  Retry is logged  Not tested
@@ -415,16 +415,16 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
     │
     │
     │
- BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        1/8"
+ BROWSE  ↑/↓ move · enter details · ←/→ tabs · e editor · ? help · q quit                        1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 expanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  … │  Findings 5   Reading guide 8   Stages
-  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
-▌ … │  ● Blockers 1
-  … │     H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
-  … │
+  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages
+▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+  ↺ │  ● Blockers 1
+  ∑ │     H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  ⚙ │
     │  ● Should fix 2
     │  ›  H  A retry can save twice  src/task.ts:12
     │     M  Timeout error is swallowed  src/task.ts:30
@@ -444,20 +444,20 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │  Check    Save again after a timeout.
     │  Why      The reviewer must verify deduplication.
     │  Fix      Deduplicate requests with a stable key.
+    │  Raised   run 1 · aaaaaaa
     │
     │
     │
-    │
- BROWSE  j/k move · h/l tabs · enter details · y copy · ? help · q quit                          2/5"
+ BROWSE  ↑/↓ move · ←/→ tabs · enter details · c copy · ? help · q quit                          2/5"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 filtered 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  … │  Findings 5   Reading guide 8   Stages                                               /tenant
-  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
-▌ … │  ● Blockers 1
-  … │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
-  … │
+  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages                                      /tenant
+▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+  ↺ │  ● Blockers 1
+  ∑ │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  ⚙ │
     │
     │
     │
@@ -478,19 +478,19 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │  Check    Save again after a timeout.
     │  Why      The reviewer must verify deduplication.
     │  Fix      Call assertTenant() before the retry branch, and add a test with two tenants.
+    │  Raised   run 1 · aaaaaaa
     │
     │
-    │
- BROWSE  j/k move · h/l tabs · enter details · y copy · ? help · q quit                          1/1"
+ BROWSE  ↑/↓ move · ←/→ tabs · enter details · c copy · ? help · q quit                          1/1"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 guide 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  … │  Findings 5   Reading guide 8   Stages
-  … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
-▌ … │  ● Read closely 4
-  … │  › src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
-  … │    src/task.ts:12  +8  Should fix finding
+  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages
+▌ ▤ │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
+  ↺ │  ● Read closely 4
+  ∑ │  › src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
+  ⚙ │    src/task.ts:12  +8  Should fix finding
     │    tests/task.test.ts:18  +16  Test improvement finding
     │    src/log.ts:7  +2  Follow-up finding
     │
@@ -514,16 +514,16 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │
     │
- BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        1/8"
+ BROWSE  ↑/↓ move · enter details · ←/→ tabs · e editor · ? help · q quit                        1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 guideExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  … │  Findings 5   Reading guide 8   Stages
-  … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
-▌ … │  ● Read closely 4
-  … │  › src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
-  … │    src/task.ts:12  +8  Should fix finding
+  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages
+▌ ▤ │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
+  ↺ │  ● Read closely 4
+  ∑ │  › src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
+  ⚙ │    src/task.ts:12  +8  Should fix finding
     │    tests/task.test.ts:18  +16  Test improvement finding
     │    src/log.ts:7  +2  Follow-up finding
     │
@@ -547,24 +547,29 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │
     │
- BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        1/8"
+ BROWSE  ↑/↓ move · enter details · ←/→ tabs · e editor · ? help · q quit                        1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 help 1`] = `
 "◆ reviewkit  review  ›  keys
-  … │  Keys: Review
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │    j / k, ↓ / ↑        move
-  … │    g / G, PgUp / PgDn  first, last, half a page
-  … │    enter, space        the selected row's details: into the pane under the list to scroll i…
-    │    h / l, ← / →        switch tabs; 1-3 and [ / ] too
-    │    y                   copy the selected finding as Markdown
-    │    Y                   copy every finding as Markdown
+  ⌂ │  Keys: Review
+▌ ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ↺ │    ↑ / ↓, j / k        move
+  ∑ │    g / G, PgUp / PgDn  first, last, half a page
+  ⚙ │    enter, space        the selected row's details: into the pane under the list to scroll i…
+    │    ← / →, h / l        switch tabs: Findings, the reading guide, the hand-off, Runs and Sta…
+    │    enter, space        on Runs: show the selected run's stages
+    │    c                   copy the selected row as Markdown: a finding, a file of the reading …
+    │    C                   copy the whole tab as Markdown: every finding, the whole reading gui…
     │    /                   filter the rows; enter keeps it, esc clears it
     │    e                   open path:line in $VISUAL or $EDITOR
-    │    f                   finding file: record that you filed it, and where
+    │    f                   finding file: record that you filed it, and where (on the run that l…
     │    d                   finding dismiss: contradicted, decided or not worth it
-    │    r                   history: every run here, finished or still going
+    │    x                   run cancel: cancel the run still going (on Runs, the selected one), …
+    │    F                   run finish: finish a delivered run that needs nothing more from you;…
+    │    R                   resume: copy and show the line that hands the run back to your agent
+    │    u                   usage: tokens, runs and findings over every review here
+    │    r                   history: every review here, finished or still going
     │    esc                 clear the filter, else back to the list, else fold the row, else the…
     │    ctrl-p, :           the command palette: type to filter, enter runs, esc closes
     │    tab                 move between the list and the details pane under it
@@ -572,12 +577,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │    ?                   this help; esc or ? closes it
     │    q, Ctrl-C           quit; a review goes on without it
     │
-    │    The same decisions from a shell: reviewkit finding file|dismiss <run> <id>
-    │
-    │
-    │
-    │
-    │
+    │    The same from a shell: reviewkit finding file|dismiss <run> <id>, reviewkit run cancel|f…
     │
     │
  HELP  esc close · ? help · q quit"
@@ -585,11 +585,11 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 list 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  … │  Findings 5   Reading guide 8   Stages
-  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
-▌ … │  ● Blockers 1
-  … │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
-  … │
+  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages
+▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+  ↺ │  ● Blockers 1
+  ∑ │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  ⚙ │
     │  ● Should fix 2
     │     H  A retry can save twice  src/task.ts:12
     │     M  Timeout error is swallowed  src/task.ts:30
@@ -610,19 +610,19 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │  Check    Save again after a timeout.
     │  Why      The reviewer must verify deduplication.
     │  Fix      Call assertTenant() before the retry branch, and add a test with two tenants.
+    │  Raised   run 1 · aaaaaaa
     │
     │
-    │
- BROWSE  j/k move · h/l tabs · enter details · y copy · ? help · q quit                          1/5"
+ BROWSE  ↑/↓ move · ←/→ tabs · enter details · c copy · ? help · q quit                          1/5"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 movedWhileExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  … │  Findings 5   Reading guide 8   Stages
-  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
-▌ … │  ● Blockers 1
-  … │     H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
-  … │
+  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages
+▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+  ↺ │  ● Blockers 1
+  ∑ │     H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  ⚙ │
     │  ● Should fix 2
     │  ›  H  A retry can save twice  src/task.ts:12
     │     M  Timeout error is swallowed  src/task.ts:30
@@ -642,9 +642,9 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │  Check    Save again after a timeout.
     │  Why      The reviewer must verify deduplication.
     │  Fix      Deduplicate requests with a stable key.
+    │  Raised   run 1 · aaaaaaa
     │
     │
     │
-    │
- BROWSE  j/k move · h/l tabs · enter details · y copy · ? help · q quit                          2/5"
+ BROWSE  ↑/↓ move · ←/→ tabs · enter details · c copy · ? help · q quit                          2/5"
 `;

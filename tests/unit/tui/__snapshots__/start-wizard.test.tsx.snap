@@ -20,7 +20,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
 
   ────────────────────────────────────────────────────────
   $ reviewkit run start --range origin/main..HEAD --deep
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 confirm 1`] = `
@@ -43,7 +43,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
 
   ────────────────────────────────────────────────────────
   $ reviewkit run start --range origin/main..HEAD --deep
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 deep 1`] = `
@@ -66,7 +66,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 done 1`] = `
@@ -135,7 +135,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
   ────────────────────────────────────────────────────────
   $ reviewkit run start --range origin/main..HEAD --deep -
   -exclude src/list.ts
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 full 1`] = `
@@ -158,7 +158,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
   ────────────────────────────────────────────────────────
   $ reviewkit run start --range origin/main..HEAD --deep -
   -exclude src/list.ts
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 level 1`] = `
@@ -181,7 +181,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
      Ultra      ~1.8M tokens · a rough guess · asks first
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 looking 1`] = `
@@ -204,7 +204,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 purpose 1`] = `
@@ -227,7 +227,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 qaUnavailable 1`] = `
@@ -250,7 +250,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
        Plans test cases, tries the riskiest on a private
        copy of the app, and leaves a checklist for what
        only a person can check. No code review.
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 target 1`] = `
@@ -273,7 +273,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 what 1`] = `
@@ -296,7 +296,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 advanced 1`] = `
@@ -329,7 +329,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               $ reviewkit run start --range origin/main..HEAD --deep
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 confirm 1`] = `
@@ -362,7 +362,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 deep 1`] = `
@@ -395,7 +395,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 done 1`] = `
@@ -428,7 +428,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               yet)
               Token counts are estimates, and they count cached re-reads at full size,
               though those cost much less.
- DONE  enter follow its progress · j/k scroll · ? help · q quit"
+ DONE  enter follow its progress · ↑/↓ scroll · c copy · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 excludePrompt 1`] = `
@@ -494,7 +494,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               ────────────────────────────────────────────────────────────────────────
               $ reviewkit run start --range origin/main..HEAD --deep --exclude src/lis
               t.ts
- START  j/k move · enter choose · esc back · x remove · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · x remove · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 full 1`] = `
@@ -527,7 +527,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               ────────────────────────────────────────────────────────────────────────
               $ reviewkit run start --range origin/main..HEAD --deep --exclude src/lis
               t.ts
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 level 1`] = `
@@ -560,7 +560,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 looking 1`] = `
@@ -593,7 +593,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 purpose 1`] = `
@@ -626,7 +626,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 qaUnavailable 1`] = `
@@ -659,7 +659,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 target 1`] = `
@@ -692,7 +692,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  j/k move · enter choose · esc back · space mark a range end · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · space mark a range end · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 what 1`] = `
@@ -725,5 +725,5 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  j/k move · enter choose · esc back · ? help · q quit"
+ START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;

@@ -75,6 +75,8 @@ Which target, level and purpose fits a change, and what routing picks on its own
 
 You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch", "I fixed it, check again" or "here's what I found in the manual checks", and it runs the matching command. With no PR number, it reviews the branch's open PR, or else your uncommitted changes, or else the branch's commits since the default branch, and says which it picked.
 
+**A review you walked away from.** When you read the draft report and never came back to finish, the run stays active. If it left you nothing to do (no hand-off pending, no manual check without a result, no issue drafts), `reviewkit run finish <run>` closes it from the command line: it records the finding statuses and the usage, renders the final report and marks the run finished, so the next review builds on it. It never posts or files anything; otherwise it says what still needs you. `reviewkit run cancel <run>` instead abandons an unfinished run and keeps its work.
+
 **Reviewing again** covers only the commits since the last finished review, unless you ask for `--full` ([Choosing a review](choosing-a-review.md#reviewing-again)).
 
 A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent relays the CLI’s verdict, asks and report location at the end. `reviewkit report <run> --show` prints the full report, `reviewkit report <run> --open` opens it as a web page, and `reviewkit ui` (or plain `reviewkit` in a terminal) browses it full screen ([tui.md](tui.md)). The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.

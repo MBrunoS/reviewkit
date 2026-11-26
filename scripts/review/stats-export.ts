@@ -28,7 +28,7 @@ import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type Rout
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
 import { finishedRunsWhere, getRun, publicRunConfig, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type Run, type RunConfig, type RunFilter } from './state'
-import { inputOf, type Tokens, type UsageRow } from './usage'
+import { addTokens, inputOf, noTokens, type Tokens, type UsageRow } from './usage'
 
 export const STATS_VERSION = 1
 
@@ -277,13 +277,6 @@ function findingItems(db: Db, run: Parameters<typeof runStatus>[1], review: Revi
   return { total: items.length, byCategory, items }
 }
 
-const addTokens = (a: Tokens, b: Tokens) => {
-  a.input += b.input
-  a.cacheWrite += b.cacheWrite
-  a.cacheRead += b.cacheRead
-  a.output += b.output
-}
-const noTokens = (): Tokens => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 })
 /** Every token a call used: what the model read, cached or not, and what it wrote. */
 export const allTokens = (t: Tokens) => inputOf(t) + t.output
 

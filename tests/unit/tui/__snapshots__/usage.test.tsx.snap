@@ -1,0 +1,225 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`usage at 60×20 > opens on u from history and shows tokens, runs and findings in tabs > 60x20 findings 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  Tokens   Runs   Findings
+  ────────────────━━━━━━━━────────────────────────────────
+  Each finding once per PR, over 4 code reviews
+  Resolved overlaps filed and dismissed: they don’t sum.
+
+  › Every finding          4       ███████████████████████
+      Filed                1   25% ██████
+      Dismissed            1   25% ██████
+        contradicted       1   25% ██████
+      Resolved             2   50% ████████████
+      Open                 1   25% ██████
+
+
+
+
+
+
+  More: reviewkit status --verbose
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit  1/6"
+`;
+
+exports[`usage at 60×20 > opens on u from history and shows tokens, runs and findings in tabs > 60x20 help 1`] = `
+"◆ reviewkit  usage  ›  keys
+  Keys: Usage
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    ↑ / ↓, j / k  select a row
+    ← / →, h / l  switch tabs: tokens, runs, findings; 1-…
+    g / G         first, last
+    c             copy the selected row: a level or a sta…
+    C             copy the whole tab
+    r             history: every run here, finished or st…
+    s             settings and doctor, read-only
+    esc           the sidebar (without one, back to the s…
+    ctrl-p, :     the command palette: type to filter, en…
+    ?             this help; esc or ? closes it
+    q, Ctrl-C     quit; a review goes on without it
+
+    Shell: reviewkit status --verbose
+
+
+
+ HELP  esc close · ? help · q quit"
+`;
+
+exports[`usage at 60×20 > opens on u from history and shows tokens, runs and findings in tabs > 60x20 runs 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  Tokens   Runs   Findings
+  ─────────━━━━───────────────────────────────────────────
+  Every run in this repository, by how it stands now
+
+  › Every run           6       ██████████████████████████
+      Finished          4   67% █████████████████
+      Still going       1   17% ████
+      Interrupted       0    0%
+      Abandoned         1   17% ████
+        cancelled       1   17% ████
+
+  ● By level
+    Lite                1   17% ████
+    Standard            3   50% █████████████
+    Deep                2   33% █████████
+
+
+  More: reviewkit status --verbose
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit  1/9"
+`;
+
+exports[`usage at 60×20 > opens on u from history and shows tokens, runs and findings in tabs > 60x20 tokens 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  Tokens   Runs   Findings
+  ━━━━━━──────────────────────────────────────────────────
+  Input tokens, cache included, of 3 finished runs
+  1 run without a usage record, left out
+
+  › Every level   3.02M       ████████████████████████████
+      setup        330k   11% ███
+      plan         275k    9% ███
+      audit       2.42M   80% ██████████████████████
+
+    Lite              -
+
+    Standard      1.71M   56% ████████████████
+      setup        110k    6% ██
+      plan         275k   16% █████
+      audit       1.32M   77% ██████████████████████
+
+  More: reviewkit status --verbose
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit 1/12"
+`;
+
+exports[`usage at 100×30 > opens on u from history and shows tokens, runs and findings in tabs > 100x30 findings 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings
+  ▤ │  ────────────────━━━━━━━━───────────────────────────────────────────────────────────────────
+  ↺ │  Each finding once per PR, over 4 code reviews
+▌ ∑ │  Resolved overlaps filed and dismissed: they don’t sum.
+  ⚙ │
+    │  › Every finding          4       ██████████████████████████████
+    │      Filed                1   25% ████████
+    │      Dismissed            1   25% ████████
+    │        contradicted       1   25% ████████
+    │      Resolved             2   50% ███████████████
+    │      Open                 1   25% ████████
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  More: reviewkit status --verbose · analytics page: reviewkit status --open
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                             1/6"
+`;
+
+exports[`usage at 100×30 > opens on u from history and shows tokens, runs and findings in tabs > 100x30 help 1`] = `
+"◆ reviewkit  usage  ›  keys
+  ⌂ │  Keys: Usage
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ↺ │    ↑ / ↓, j / k   select a row
+▌ ∑ │    ← / →, h / l   switch tabs: tokens, runs, findings; 1-3 and [ / ] too
+  ⚙ │    g / G          first, last
+    │    c              copy the selected row: a level or a stage's tokens, a count of runs or fi…
+    │    C              copy the whole tab
+    │    r              history: every run here, finished or still going
+    │    s              settings and doctor, read-only
+    │    esc            the sidebar (without one, back to the screen you came from)
+    │    esc (sidebar)  in the sidebar: back to the screen; enter opens the selected one
+    │    ctrl-p, :      the command palette: type to filter, enter runs, esc closes
+    │    ?              this help; esc or ? closes it
+    │    q, Ctrl-C      quit; a review goes on without it
+    │
+    │    More from a shell: reviewkit status --verbose, and --open for the analytics page
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ HELP  esc close · ? help · q quit"
+`;
+
+exports[`usage at 100×30 > opens on u from history and shows tokens, runs and findings in tabs > 100x30 runs 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings
+  ▤ │  ─────────━━━━──────────────────────────────────────────────────────────────────────────────
+  ↺ │  Every run in this repository, by how it stands now
+▌ ∑ │
+  ⚙ │  › Every run           6       ██████████████████████████████
+    │      Finished          4   67% ████████████████████
+    │      Still going       1   17% █████
+    │      Interrupted       0    0%
+    │      Abandoned         1   17% █████
+    │        cancelled       1   17% █████
+    │
+    │  ● By level
+    │    Lite                1   17% █████                           1 finished
+    │    Standard            3   50% ███████████████                 2 finished · 1 stopped
+    │    Deep                2   33% ██████████                      1 finished · 1 going
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  More: reviewkit status --verbose · analytics page: reviewkit status --open
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                             1/9"
+`;
+
+exports[`usage at 100×30 > opens on u from history and shows tokens, runs and findings in tabs > 100x30 tokens 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings
+  ▤ │  ━━━━━━─────────────────────────────────────────────────────────────────────────────────────
+  ↺ │  Input tokens, cache included, of 3 finished runs
+▌ ∑ │  1 run without a usage record, left out
+  ⚙ │
+    │  › Every level   3.02M       ██████████████████████████████  24 calls
+    │      setup        330k   11% ███                             3 calls
+    │      plan         275k    9% ███                             4 calls
+    │      audit       2.42M   80% ████████████████████████        17 calls
+    │
+    │    Lite              -                                       1 run, unmeasured
+    │
+    │    Standard      1.71M   56% █████████████████               2 runs
+    │      setup        110k    6% ██                              2 calls
+    │      plan         275k   16% █████                           4 calls
+    │      audit       1.32M   77% ███████████████████████         8 calls
+    │
+    │    Deep          1.32M   44% █████████████                   1 run
+    │      setup        220k   17% █████                           1 call
+    │      audit       1.10M   83% █████████████████████████       9 calls
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  More: reviewkit status --verbose · analytics page: reviewkit status --open
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/12"
+`;

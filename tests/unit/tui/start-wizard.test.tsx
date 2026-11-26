@@ -129,7 +129,7 @@ describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
     for (const [step, frame] of Object.entries(frames)) expect(frame).toMatchSnapshot(`${name} ${step}`)
     // enter follows the run it started.
     const progress = await view.press(KEY.enter)
-    expect(progress).toContain('review  ›  run range-')
+    expect(progress).toMatch(/review  ›  [0-9a-f]{7}\.\.[0-9a-f]{7}/)
     expect(progress).toContain('Next: plan')
     view.close()
   }, 60_000)
@@ -161,7 +161,7 @@ describe('the start wizard', () => {
     expect(typed).not.toMatch(INJECTED)
     const purpose = await view.press(KEY.enter)
     expect(purpose).toContain('step 3 of 5')
-    expect(await view.press('c')).toContain("$ reviewkit run start --range 'HEAD~2..HEADred'")
+    expect(await view.press('v')).toContain("$ reviewkit run start --range 'HEAD~2..HEADred'")
     view.close()
   }, 60_000)
 
@@ -187,6 +187,41 @@ describe('the start wizard', () => {
     await view.press('k', KEY.enter)
     expect(view.frame()).toContain(`$ reviewkit run start --uncommitted --intent 'Retry saves once' --qa`)
     view.close()
+  }, 60_000)
+
+  it('replaces the review it was opened from with the run it starts, so esc and the sidebar\'s Review find the new one', async () => {
+    seedRun(join(dir, 'state.db'), repo.root, codeReview())
+    branchWork()
+    // 60 columns: no sidebar, so esc goes back down the stack.
+    const narrow = { columns: 60, rows: 20 }
+    const source = openSource(repo.root)
+    const app = render(<App source={source} starter={openStarter(repo.root)} initial={{ pr: 7 }} size={narrow} pollMs={200} measureMs={60_000} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    const view = { frame, press: async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() } }
+    const until = async (text: string | RegExp) => {
+      const deadline = Date.now() + 20_000
+      while (!(typeof text === 'string' ? frame().includes(text) : text.test(frame()))) {
+        if (Date.now() > deadline) throw new Error(`timed out waiting for ${String(text)} in:\n${frame()}`)
+        await settle(50)
+      }
+      return frame()
+    }
+    expect(frame()).toContain('PR #7')
+    await view.press('\u000E')
+    await until('(found)')
+    await pick(view, 'Commits')
+    await view.press(KEY.enter, KEY.enter, KEY.enter)
+    await until('Automatic → Lite')
+    await view.press(KEY.enter)
+    await view.press(KEY.enter)
+    await until(/Started run range-/)
+    expect(await view.press(KEY.enter)).toMatch(/review  ›  [0-9a-f]{7}\.\.[0-9a-f]{7}/)
+    // PR 7's review went from under it: esc goes to history, not back to PR 7.
+    const under = await view.press(KEY.escape)
+    expect(under).toContain('reviewkit  history')
+    expect(under).not.toMatch(/review  ›  PR #7/)
+    app.unmount()
+    source.close()
   }, 60_000)
 
   it('opens from the run picker with n, and esc goes back to it', async () => {
@@ -248,15 +283,15 @@ describe('the command the wizard shows', () => {
     const view = open(size, { starter })
     const confirm = await toConfirm(view)
     // Too long for the rows under the body: the start of it, and a marker.
-    expect(confirm).toMatch(/… \d+ more rows?: c shows the whole command/)
-    const whole = await view.press('c')
+    expect(confirm).toMatch(/… \d+ more rows?: v shows the whole command/)
+    const whole = await view.press('v')
     fits(whole, size)
     const lines = paneLines(whole)
     const count = Number(/the whole command, above: (\d+) rows/.exec(whole)![1])
     // Every row but the last is the pane's full width, so a row ending in a space keeps it.
     const first = lines.findIndex((line) => line.startsWith('$ '))
     const drawn = lines.slice(first, first + count).map((line, i) => (i < count - 1 ? line : line.trimEnd())).join('')
-    await view.press('c')
+    await view.press('v')
     await view.press(KEY.enter)
     expect(ran).toHaveLength(1)
     expect(drawn).toBe(`$ ${commandLine(ran[0])}`)
@@ -273,9 +308,9 @@ describe('the command the wizard shows', () => {
     const view = open(size, recording())
     const confirm = await toConfirm(view)
     fits(confirm, size)
-    expect(confirm).toMatch(/… \d+ more rows?: c shows/)
+    expect(confirm).toMatch(/… \d+ more rows?: v shows/)
     expect(paneLines(confirm).join('')).not.toContain('--standard')
-    let seen = await view.press('c')
+    let seen = await view.press('v')
     for (let i = 0; i < 10 && !paneLines(seen).join('').includes('--standard'); i++) seen = await view.press('j')
     expect(paneLines(seen).join('')).toContain('--standard')
     view.close()

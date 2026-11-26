@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Mark, Review } from '../../../scripts/tui/model'
-import type { Decision, OpenedRun, ReviewSource, RunSummary } from '../../../scripts/tui/source'
+import { findingCounts, type Mark, type Review } from '../../../scripts/tui/model'
+import type { Decision, MergedFinding, OpenedRun, ReviewSource, RunCommand, RunSummary, TargetSummary } from '../../../scripts/tui/source'
 
 const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews-v0.8')
 export const codeReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'code-review.json'), 'utf8'))
@@ -34,32 +34,61 @@ export function hostileReview(): Review {
 /** What must never reach the terminal from review text: OSC strings, a clear, hidden text, an 8-bit CSI, the payload's own colour, invisible format characters. */
 export const INJECTED = /\u001B\]|\u001B\[2J|\u001B\[8m|\u009B|\u001B\[31mred|[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/
 
-/** A ReviewSource over fixture reviews instead of the state database; it records the decisions asked of it. */
-export function fixtureSource(runs: { id: string; review: Review; finishedAt?: string }[]) {
+/** One run of a fixture source: a finished review by default; `state` makes it one still going (with no review to read). */
+export interface FixtureRun {
+  id: string
+  review: Review
+  finishedAt?: string
+  state?: RunSummary['state']
+  level?: string
+  head?: string
+  createdAt?: string
+}
+
+/**
+ * A ReviewSource over fixture reviews instead of the state database; it records
+ * the decisions and the run commands asked of it. A run's target is the number
+ * its id starts with (`7-2` is PR 7). A target's findings merge as
+ * targetFindings does, by finding id: each once, the newest run that raised it
+ * giving its details, and one the newest finished code review no longer has
+ * resolved by it. `undecidable` finding ids have nowhere to record a decision.
+ * `refusals` are what finishRefusal says, by run.
+ */
+export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals = {} }: { undecidable?: string[]; refusals?: Record<string, string> } = {}) {
   const decisions: { id: string; findingIds: string[]; decision: Decision; reason?: string; kind?: string }[] = []
+  const acted: { id: string; command: RunCommand }[] = []
   const marks = new Map<string, Map<string, Mark>>()
-  const summary = ({ id, review, finishedAt }: (typeof runs)[number]): RunSummary => ({
-    id, state: 'finished', subject: review.subject.pullRequest ? `PR #${review.subject.pullRequest}` : 'commit', pr: review.subject.pullRequest ?? -1,
-    target: `pr-${review.subject.pullRequest}`, level: review.level ?? 'standard',
-    ...(review.purpose === 'testing' ? { label: 'QA', codeFindings: false } : { codeFindings: true }),
-    createdAt: '2026-11-20T09:40:00.000Z', finishedAt: finishedAt ?? '2026-11-20T10:00:00.000Z', findings: review.findings.length,
-    head: review.subject.head,
-  })
+  const prOf = (run: FixtureRun) => Number(run.id.split('-')[0]) || (run.review.subject.pullRequest ?? -1)
+  const summary = (run: FixtureRun): RunSummary => {
+    const { id, review, finishedAt, state = 'finished' } = run
+    return {
+      id, state, subject: `PR #${prOf(run)}`, pr: prOf(run),
+      target: `pr-${prOf(run)}`, level: run.level ?? review.level ?? 'standard',
+      ...(review.purpose === 'testing' ? { label: 'QA', codeFindings: false } : { codeFindings: true }),
+      createdAt: run.createdAt ?? '2026-11-20T09:40:00.000Z', finishedAt: state === 'finished' ? finishedAt ?? '2026-11-20T10:00:00.000Z' : null, findings: state === 'finished' ? review.findings.length : 0,
+      head: run.head ?? review.subject.head,
+    }
+  }
+  const seqOf = (id: string) => Number(id.split('-').pop())
+  const ofTarget = (pr: number) => runs.filter((run) => prOf(run) === pr).sort((a, b) => seqOf(a.id) - seqOf(b.id))
+  const open = (id: string): OpenedRun => {
+    const run = runs.find((r) => r.id === id)
+    if (!run) throw new Error(`no run ${id}`)
+    if ((run.state ?? 'finished') !== 'finished') throw new Error(`run ${id} is ${run.state}`)
+    return { run: summary(run), review: run.review, marks: new Map(marks.get(id)) }
+  }
+  const ref = (run: FixtureRun) => ({ id: run.id, head: run.head ?? run.review.subject.head })
   const source: ReviewSource = {
     root: '/nonexistent-checkout',
-    recent: () => runs.map(summary),
-    active: () => [],
+    recent: () => runs.filter((run) => (run.state ?? 'finished') === 'finished').map(summary),
+    active: () => runs.filter((run) => (run.state ?? 'finished') !== 'finished').map(summary),
     progress(id) {
       const run = runs.find((r) => r.id === id)
       if (!run) throw new Error(`no run ${id}`)
       throw new Error('fixture runs have no progress')
     },
     measure: async () => ({ used: null, gaps: [] }),
-    open(id): OpenedRun {
-      const run = runs.find((r) => r.id === id)
-      if (!run) throw new Error(`no run ${id}`)
-      return { run: summary(run), review: run.review, marks: new Map(marks.get(id)) }
-    },
+    open,
     async decide(id, findingIds, decision, reason, kind) {
       decisions.push({ id, findingIds, decision, reason, kind })
       const byRun = marks.get(id) ?? new Map<string, Mark>()
@@ -67,9 +96,60 @@ export function fixtureSource(runs: { id: string; review: Review; finishedAt?: s
       marks.set(id, byRun)
       return [`run ${id}: ${findingIds.length} finding ${decision === 'file' ? 'filed' : 'dismissed'}${kind ? ` (${kind})` : ''}`]
     },
+    targets() {
+      const prs = [...new Set(runs.map(prOf))]
+      return prs.map((pr): TargetSummary => {
+        const opened = source.openTarget(pr)
+        const reviewed = opened.runs.some((run) => run.codeFindings && run.state === 'finished')
+        return {
+          pr, target: `pr-${pr}`, subject: `PR #${pr}`, runs: [...opened.runs].reverse(),
+          ...(reviewed ? { findings: findingCounts(opened.findings) } : {}),
+          lastActive: opened.runs.map((run) => run.finishedAt ?? run.createdAt).sort().at(-1)!,
+        }
+      }).sort((a, b) => b.lastActive.localeCompare(a.lastActive))
+    },
+    openTarget(pr) {
+      const all = ofTarget(pr)
+      if (!all.length) throw new Error(`no review of PR #${pr}`)
+      const code = all.filter((run) => run.review.purpose !== 'testing' && (run.state ?? 'finished') === 'finished')
+      const findings: MergedFinding[] = []
+      for (const run of code) {
+        for (const f of run.review.findings) {
+          const known = findings.find((one) => one.track === f.findingId)
+          const mark = marks.get(run.id)?.get(f.findingId)
+          const merged: MergedFinding = {
+            findingId: f.findingId, rule: f.rule, models: [], track: f.findingId, fingerprint: f.findingId,
+            status: known ? 'still there' : 'new', open: true,
+            firstRaised: known?.firstRaised ?? ref(run), lastRaised: ref(run),
+            ...(mark ?? known?.decision ? { decision: mark ? { status: mark.decision, run: run.id, ...(mark.reason ? { reason: mark.reason } : {}), ...(mark.kind ? { dismissalKind: mark.kind as never } : {}) } : known!.decision! } : {}),
+            decideOn: undecidable.includes(f.findingId) ? null : { run: run.id, findingId: f.findingId },
+            detail: f,
+          }
+          if (known) findings.splice(findings.indexOf(known), 1, merged)
+          else findings.push(merged)
+        }
+      }
+      const newest = code.at(-1)
+      for (const f of findings) {
+        if (newest && !newest.review.findings.some((one) => one.findingId === f.track)) Object.assign(f, { status: 'resolved', open: false, resolvedBy: ref(newest) })
+        else if (f.decision) Object.assign(f, { status: f.decision.status, open: f.decision.status === 'filed' })
+      }
+      const latest = all.filter((run) => (run.state ?? 'finished') === 'finished').at(-1)
+      return {
+        pr, target: `pr-${pr}`, subject: `PR #${pr}`,
+        runs: all.map((run) => ({ ...summary(run), incremental: false })),
+        findings, codeReview: all.some((run) => run.review.purpose !== 'testing'),
+        ...(latest ? { latest: open(latest.id) } : {}),
+      }
+    },
+    finishRefusal: (id) => refusals[id],
+    async act(id, command) {
+      acted.push({ id, command })
+      return [`run ${id}: ${command === 'cancel' ? 'cancelled' : 'finished'}`]
+    },
     close() {},
   }
-  return { source, decisions }
+  return { source, decisions, acted }
 }
 
 /**

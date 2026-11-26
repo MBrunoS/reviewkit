@@ -183,11 +183,11 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
+      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
       'check config', 'compare', 'revert-check --base', 'export', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
-      'run wait', 'run resume', 'status --record', 'report', 'finding add', 'finding update', 'finding remove',
+      'run wait', 'run resume', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
       'check review', 'check report', 'check trace', 'revert-check', 'work', 'submit', 'next',
       'stage spec', 'stage begin', 'stage fail', 'stage done', 'stage skip', 'evidence add', 'evidence list', 'evidence resolve',
       'budget', 'render', 'closeout', 'prepare', 'headless-guard', 'root',
@@ -1834,6 +1834,7 @@ require('node:module').syncBuiltinESMExports()
     const skill = readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')
     const posting = skill.split('For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:')[1]
       .split('```bash\n')[1].split('```')[0].trim().replaceAll('<ws>', join(repo, workspace))
+      .replaceAll('"<cli>"', `"${process.execPath}" --disable-warning=ExperimentalWarning "${bundle}"`).replace(/ R; \}/, ` ${id}; }`)
     const posted = join(repo, 'posted-comment.md')
     const shell = `gh() { [ "$*" = 'pr comment N --body-file -' ] || return 1; cat > "$POSTED_BODY"; }; ${posting}`
     write(id, 'report.md', markdown + '\nUsage: private cost details\n')

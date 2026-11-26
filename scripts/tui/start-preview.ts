@@ -47,7 +47,7 @@ import type { Db } from '../review/state'
 import { describeTarget, prKey, short } from '../review/target'
 import { TESTING_PURPOSE } from '../review/testing'
 import { safeText, sanitize } from './model'
-import { runGroup } from './process-group'
+import { runGroup, waitingMessage, withoutSession } from './process-group'
 import { cliBundle } from './source'
 import type { Purpose, TargetChoice } from './start'
 
@@ -331,26 +331,14 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
   })
 }
 
-/**
- * Environment variables that tie a CLI command to a session or a headless
- * launcher. The wizard's run start must not inherit them: with
- * REVIEWKIT_SESSION set (run start tells Ultra users to set it), the run would
- * belong to that session, and the agent asked to resume it would be refused.
- */
-export const SESSION_ENV = ['REVIEWKIT_SESSION', 'REVIEWKIT_HEADLESS_RUN', 'REVIEWKIT_HEADLESS_STAGE'] as const
-
-/** `env` without SESSION_ENV. */
-export function withoutSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const clean = { ...env }
-  for (const name of SESSION_ENV) delete clean[name]
-  return clean
-}
+// SESSION_ENV and withoutSession live in process-group.ts, which the review screen's run commands share.
+export { SESSION_ENV, withoutSession } from './process-group'
 
 /** What `reviewkit run start` did: its exit code and what it printed. */
 export interface StartOutcome { code: number; stdout: string; stderr: string }
 
 /** Said when the TUI closes while the wizard's run start is still writing the run. */
-export const RUN_START_WAITING = 'reviewkit ui: run start is still running; waiting for it to finish (ctrl-c stops it)'
+export const RUN_START_WAITING = waitingMessage(['run start'])
 
 /** How long the wizard's run start may take before it is stopped. */
 export const START_TIMEOUT_MS = 30 * 60_000
@@ -367,7 +355,7 @@ export const START_TIMEOUT_MS = 30 * 60_000
  */
 export function runCli(root: string, argv: string[], signal?: AbortSignal, bundle = cliBundle(), timeoutMs = START_TIMEOUT_MS): Promise<StartOutcome> {
   return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...argv],
-    { cwd: root, env: withoutSession(process.env), signal, timeoutMs, killOnExit: false }).then(({ code, stdout, stderr, error, stopped }) => {
+    { cwd: root, env: withoutSession(process.env), signal, timeoutMs, killOnExit: false, label: argv.slice(0, 2).join(' ') }).then(({ code, stdout, stderr, error, stopped }) => {
     const name = `reviewkit ${argv.slice(0, 2).join(' ')}`
     if (stopped) return { code: code || 1, stdout, stderr: [stderr.trimEnd(), `${name} ${stopped}`].filter(Boolean).join('\n') }
     const failed = error?.message ?? (code === 0 ? undefined : `${name} exited with ${code ?? 'a signal'}`)

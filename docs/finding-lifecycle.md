@@ -47,6 +47,60 @@ Dismissals recorded before kinds existed (state schema 21 and earlier) read as `
 
 An incremental run's stage spec lists the PR's open and dismissed findings in `baselineFindings`, from execute onwards. Plan, explain and audit never see it. Each dismissed one carries its `reason` and `dismissalKind`. Report revalidates the open findings and does not raise a dismissed one again without new evidence: for a `contradicted` one, that's the cited code changing or no longer handling it.
 
+## One review per target
+
+The runs of one target are one review of it: a PR, one commit, a range, or one snapshot of uncommitted work. Runs share a target when they share its key (`pr-42`, `commit-<sha12>`, `range-<sha12>-<sha12>`, `uncommitted-<sha12>`). Uncommitted work gets a new key for each snapshot of the working tree, so "the same uncommitted work" means the same snapshot: after an edit, the next review starts a new target.
+
+`finding status` takes a PR number or a target key in place of a run, and prints the target's findings merged across its runs:
+
+```sh
+reviewkit finding status 42
+reviewkit finding status commit-0123456789ab --json
+```
+
+```
+PR #42: 2 runs, 3 findings, 2 open
+  42-1  aaaaaaaaaaaa  standard  finished  2 findings
+  42-2  bbbbbbbbbbbb  standard  finished  2 findings
+F1  still there, filed in run 42-1  retry  src/task.ts:30  raised in run 42-2 (bbbbbbbbbbbb)  (https://github.com/acme/app/issues/12)
+F2  resolved in run 42-2 (bbbbbbbbbbbb)  tests  src/task.ts:3  raised in run 42-1 (aaaaaaaaaaaa)
+F3  new  logging  src/log.ts:8  raised in run 42-2 (bbbbbbbbbbbb)
+```
+
+- **Runs:** the target's code-review runs, oldest first, whatever their state. QA runs look for no findings and aren't listed.
+- **Findings:** each finding of a finished run once, in the order they were first raised. It names the newest run that raised it, and its ID and details are that run's.
+- **Status:** the latest one, as the next incremental run reads it. A finding filed in one run and raised again in the next reads as still there, and the line keeps the filing (`filed in run 42-1`).
+- **Resolved findings stay,** marked with the run that resolved them. A finding raised again after it was resolved starts a new track, as it does for the next incremental run, so it's listed twice: once resolved, once new.
+- **No statuses yet:** when no finished run of the target recorded statuses, the newest one's findings stand in, with status unknown. A decision on that run shows under `decision`, and the status stays unknown, since the next incremental run doesn't read it either.
+
+`<run>` works as before: one run's findings, and the ones it resolved.
+
+In `--json`, `target` is the key, `pr` the run number (negative for a target that isn't a PR) and `runs` the timeline: each run's `id`, `head`, `seq`, `level`, `state`, `incremental`, `finishedAt`, `findings` (its count) and `tracked` (whether it recorded statuses). Each entry of `findings` has:
+
+| Field | Holds |
+| --- | --- |
+| `findingId`, `rule`, `path`, `startLine`, `endLine`, `quote`, `evidence`, `models` | The finding as the newest run that raised it recorded it. `evidence` is only for a finding without a path |
+| `track`, `fingerprint` | The ID the finding had in the first run that raised it, and its [fingerprint](#one-fingerprint) |
+| `status`, `open` | Its latest status, and whether it is open: new, still there, filed or unknown |
+| `firstRaised`, `lastRaised` | The runs that first and last raised it, each as `id` and `head` |
+| `resolvedBy` | The run that resolved it, when its status is resolved |
+| `decision` | The latest decision on it: `status`, the `run` it was recorded on, `reason` and `dismissalKind` when present |
+| `decideOn` | Where a new decision goes: the newest run that records statuses and still has the finding, as `run` and `findingId`. Null when no such run has it, such as a finding decided on and then removed from every report, or one only a run from before statuses still has (a decision there would have no track, so nothing would show it). When no run of the PR records statuses, it's the newest finished run |
+
+`lifecycle.ts` exports this view as `targetFindings(db, repo, pr)`, for the TUI.
+
+### Posting to the PR
+
+`--post` ends the PR comment with the earlier findings the run no longer raises, under `## Resolved since run <id>`, where the run is the PR's newest earlier finished review. Each line names the finding, its location and the run that last raised it. With nothing resolved, the comment has no such section. `reviewkit finding resolved <run>` prints the section, and the finish skill appends it to the rendered report:
+
+```sh
+body=$(mktemp) && { reviewkit render <ws>/review.json && reviewkit finding resolved 42-2; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment 42 --body-file -
+```
+
+The body is built in a temporary file first, so a failed render or `finding resolved` posts nothing, and the reviewer's `Usage:` line is left out.
+
+The finish skill posts before the finish stage records statuses, so the section shows what finishing will record. `review.json` and `report.md` never carry it. A headless review posts nothing: its draft waits for a person's closeout, and that posts the same way.
+
 ## Already settled
 
 Two more inputs record points that are already settled, and the report applies one rule to both (`skills/review-pr/settled.md`):

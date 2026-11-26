@@ -1,19 +1,26 @@
 /**
- * The report browser (#124): the verdict first, then the findings, the
- * reading guide and, for a QA run, the hand-off, as tabs over the list. Tall
- * enough, the selected row's details sit in a pane under the list; shorter,
- * enter expands it in place. `f` and `d` record the reviewer's decision through the same function
- * as `finding file|dismiss`; `y` and `Y` copy findings as Markdown.
+ * A target's review (#124, #154): every run of a PR, commits, a commit or
+ * uncommitted work, as one review. Its tabs: the findings of all its runs,
+ * merged (each once, with the run that raised it, the resolved ones kept at
+ * the end), the newest finished run's reading guide and hand-off, and its
+ * runs as a timeline; Stages is RunProgress. Tall enough, the selected row's
+ * details sit in a pane under the list; shorter, enter expands it in place.
+ * `f` and `d` record the reviewer's decision through the same function as
+ * `finding file|dismiss`, on the run where it is recorded (decideOn); `c`
+ * copies the selected row as Markdown, and `C` the whole tab; `x`, `F` and `R`
+ * cancel, finish or hand back a run (run-commands.tsx).
  */
 import { useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { checkoutFile, openInEditor } from '../editor'
-import { copyText, type Copied } from '../clipboard'
-import { findingMarkdown, findingsMarkdown, layoutOf, orderedFindings, safeText, subjectText, titleOf, verdictOf, wrap, type Review } from '../model'
-import type { OpenedRun, ReviewSource } from '../source'
+import { copiedMessage } from '../clipboard'
+import { findingCounts, layoutOf, mergedFindingMarkdown, mergedFindingsMarkdown, mergedTitle, safeText, subjectText, verdictOf, wrap, type Review } from '../model'
+import type { OpenedTarget, ReviewSource, RunSummary } from '../source'
 import { ACCENT, C, MUTED, riskTone, TONE } from '../theme'
-import { detailRows, layout, type Section } from '../components/List'
-import { findingSections, guideSections, handoffSections } from '../components/tabs'
+import { useRunCommands } from '../run-commands'
+import { runLevelText, shortRun } from '../history'
+import { detailRows, itemMarkdown, layout, sectionsMarkdown, type Section } from '../components/List'
+import { guideSections, handoffSections, mergedId, mergedMark, mergedSections, runSections } from '../components/tabs'
 import { Viewport, type Row } from '../components/Viewport'
 import { HELP, KeyHelp } from '../components/Help'
 import { Badge, badgeWidth, Pane, PANE_X, PANE_Y, type Tab } from '../components/Pane'
@@ -26,19 +33,20 @@ import { edited } from '../components/input'
 /**
  * What the reviewer can do from here, by the command it runs. Only commands a
  * person types (`audience: 'user'` in cli.ts) may appear; a test checks it.
- * `y` and `Y` run no command: they copy, and are listed in LOCAL_ACTIONS.
+ * `c` and `C` run no command: they copy, and are listed in LOCAL_ACTIONS. The
+ * run commands (x, F, R) are run-commands.tsx's.
  */
 export const ACTIONS = [
   { key: 'f', command: 'finding file', does: 'record that you filed the finding, and where' },
   { key: 'd', command: 'finding dismiss', does: 'dismiss it: contradicted, decided or not worth it' },
-  { key: 'r', command: 'status', does: 'history: pick another run, finished or still going' },
+  { key: 'r', command: 'status', does: 'history: pick another review, finished or still going' },
   { key: 's', command: 'settings', does: 'settings and doctor, read-only' },
 ] as const
 
 /** What the report browser does without a command: copying to the clipboard. */
 export const LOCAL_ACTIONS = [
-  { key: 'y', does: 'copy the selected finding as Markdown' },
-  { key: 'Y', does: 'copy every finding as Markdown' },
+  { key: 'c', does: 'copy the selected row as Markdown' },
+  { key: 'C', does: 'copy the whole tab as Markdown' },
 ] as const
 
 const KINDS = [
@@ -47,55 +55,81 @@ const KINDS = [
   { key: 'n', kind: 'not-worth-it', ask: 'Why (optional)' },
 ] as const
 
+/** Where a decision is recorded: the run, and the finding's id there. */
+type DecideOn = { run: string; findingId: string }
+
 type Mode =
   | { name: 'browse' }
   | { name: 'help' }
   | { name: 'filter' }
-  | { name: 'kind'; findingId: string }
-  | { name: 'reason'; findingId: string; action: 'file' | 'dismiss'; kind?: string; ask: string; text: string }
+  | { name: 'kind'; on: DecideOn }
+  | { name: 'reason'; on: DecideOn; action: 'file' | 'dismiss'; kind?: string; ask: string; text: string }
 
 /** The body's rows from which the selected row's details get a pane under the list. */
 export const DETAIL_FROM = 22
 
-/** The report's tabs, before the review screen's Stages. */
+/** A finished run's report tabs: the findings, the reading guide, and a QA run's hand-off or a code review's manual checks. */
 export function tabsOf(review: Review | undefined): string[] {
   if (!review) return ['Report']
   if (layoutOf(review) === 'cases') return ['Hand-off', 'Reading guide']
   return ['Findings', 'Reading guide', ...(review.manualChecks?.length ? ['Manual checks'] : [])]
 }
 
-export function countOf(tab: string, review: Review | undefined): number | undefined {
+export const RUNS = 'Runs'
+export const STAGES = 'Stages'
+
+/**
+ * A target's tabs: Findings, merged across its runs, when it has a finished
+ * code review; the newest finished run's other report tabs; then Runs and
+ * Stages.
+ */
+export function targetTabs(target: OpenedTarget): string[] {
+  const reviewed = target.runs.some((run) => run.codeFindings && run.state === 'finished')
+  const report = target.latest ? tabsOf(target.latest.review).filter((tab) => tab !== 'Findings') : []
+  return [...(reviewed ? ['Findings'] : []), ...report, RUNS, STAGES]
+}
+
+export function countOf(tab: string, target: OpenedTarget): number | undefined {
+  const review = target.latest?.review
+  // Those still open, as history counts them (findingFate): a dismissed or resolved finding is decided.
+  if (tab === 'Findings') return findingCounts(target.findings).open
+  if (tab === RUNS) return target.runs.length
   if (!review) return undefined
-  if (tab === 'Findings') return review.findings.length
   if (tab === 'Reading guide') return review.readingGuide?.length ?? 0
-  return (review.testing?.cases.length ?? 0) + (review.manualChecks?.length ?? 0)
+  if (tab === 'Hand-off' || tab === 'Manual checks') return (review.testing?.cases.length ?? 0) + (review.manualChecks?.length ?? 0)
+  return undefined
 }
 
-function sectionsOf(tab: string, opened: OpenedRun, width: number): Section[] {
-  const review = opened.review!
-  if (tab === 'Findings') return findingSections(review, opened.marks, width)
+function sectionsOf(tab: string, target: OpenedTarget, width: number, stagesRun: string | undefined): Section[] {
+  const review = target.latest?.review
+  if (tab === 'Findings') return mergedSections(target.findings, width, { sources: new Set(target.findings.flatMap((f) => [f.firstRaised.id, f.lastRaised.id])).size > 1 })
+  if (tab === RUNS) return runSections(target.runs, stagesRun)
+  if (!review) return []
   if (tab === 'Reading guide') return guideSections(review)
-  return handoffSections(review)
+  if (tab === 'Hand-off' || tab === 'Manual checks') return handoffSections(review)
+  return []
 }
 
-function emptyText(tab: string, opened: OpenedRun, filter: string): string {
-  if (!opened.review) return `Run ${opened.run.id} kept only its Markdown report: \`reviewkit report ${opened.run.id} --show\` prints it.`
+function emptyText(tab: string, target: OpenedTarget, filter: string): string {
+  const latest = target.latest
   if (filter) return `Nothing matches /${filter}. Esc clears the filter.`
   if (tab === 'Findings') return 'No findings: nothing to file or dismiss.'
+  if (tab === RUNS) return 'No runs.'
+  if (latest && !latest.review) return `Run ${latest.run.id} kept only its Markdown report: \`reviewkit report ${latest.run.id} --show\` prints it.`
   if (tab === 'Reading guide') return 'No reading guide for this run.'
   return 'No cases or checks to hand off.'
 }
 
-/** What the review screen keeps of the report while another tab is open: each tab's cursor, by its name. */
+/** What the review screen keeps of its list tabs while another tab is open: each tab's cursor, by its name. */
 export interface ReportMemory { cursors: Record<string, number> }
 
-export function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload, onSettings, copy = copyText, strip, tab: shownTab, onTab, memory }: {
-  opened: OpenedRun
-  /** The review screen's whole tab strip (the report's tabs, then Stages); the report's own tabs without it. */
-  strip?: Tab[]
+export function ReportBrowser({ target, source, width, height, onPick, onBack, onReload, onSettings, strip, tab, onTab, memory, stagesRun, onStages, commandRun }: {
+  target: OpenedTarget
+  /** The review screen's whole tab strip: the list tabs (targetTabs), then Stages. */
+  strip: Tab[]
   /** The open tab, an index into `strip`, and how to open another: the review screen decides. */
-  tab?: number
-  onTab?: (index: number) => void
+  tab: number
+  onTab: (index: number) => void
   memory?: ReportMemory
   source: ReviewSource
   width: number
@@ -104,22 +138,28 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   onPick: () => void
   /** esc with nothing left to undo: the screen this one was opened from, else history. */
   onBack?: () => void
+  /** Read the target again: after a decision or a run command. */
   onReload: () => void
   /** Opens settings and doctor; undefined when they can't open. */
   onSettings?: () => void
-  /** The clipboard (clipboard.ts); tests give their own. */
-  copy?: (text: string, name: string) => Copied
+  /** The run whose stages Stages shows. */
+  stagesRun?: string
+  /** enter on a run of Runs: its stages. */
+  onStages: (id: string) => void
+  /** The run x, F and R act on off the Runs tab: the newest still going, else the newest. */
+  commandRun?: RunSummary
 }) {
   const { exit, suspendTerminal } = useApp()
-  const { active, focusNav, hasNav } = useShell()
-  const tabs = tabsOf(opened.review)
-  const [ownTab, setTab] = useState(0)
-  const tab = shownTab ?? ownTab
-  const allTabs: Tab[] = strip ?? tabs.map((t) => ({ label: t, count: countOf(t, opened.review) }))
-  const [cursors, setShownCursors] = useState<number[]>(() => tabs.map((t) => memory?.cursors[t] ?? 0))
-  const setCursors = (next: (all: number[]) => number[]) => setShownCursors((all) => {
+  const { active, focusNav, hasNav, copy } = useShell()
+  const tabName = strip[tab]?.label ?? strip[0].label
+  const [cursors, setShownCursors] = useState<Record<string, number>>(() => ({
+    // The Runs tab starts on the run whose stages are open, else the newest.
+    [RUNS]: Math.max(0, [...target.runs].reverse().findIndex((run) => run.id === stagesRun)),
+    ...memory?.cursors,
+  }))
+  const setCursors = (next: (all: Record<string, number>) => Record<string, number>) => setShownCursors((all) => {
     const now = next(all)
-    if (memory) tabs.forEach((t, i) => { memory.cursors[t] = now[i] })
+    if (memory) Object.assign(memory.cursors, now)
     return now
   })
   const [expanded, setExpanded] = useState(false)
@@ -138,28 +178,33 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   const listHeight = body.height - detailHeight
   const listInner = body.width - PANE_X
   const bodyHeight = Math.max(1, listHeight - PANE_Y)
-  const tabName = tabs[tab]
-  const sections = opened.review ? sectionsOf(tabName, opened, listInner) : []
+  const sections = sectionsOf(tabName, target, listInner, stagesRun)
   const inline = expanded && !split
-  let built = layout(sections, { cursor: cursors[tab], expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
+  const saved = cursors[tabName] ?? 0
+  let built = layout(sections, { cursor: saved, expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
   // The filter may have left fewer items than the cursor's index: select the last.
-  const cursor = Math.min(cursors[tab], Math.max(0, built.items.length - 1))
-  if (cursor !== cursors[tab]) built = layout(sections, { cursor, expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
+  const cursor = Math.min(saved, Math.max(0, built.items.length - 1))
+  if (cursor !== saved) built = layout(sections, { cursor, expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
   const { rows, items, ranges } = built
   const selected = items[cursor]
   const setCursor = (next: (current: number) => number) => {
     setDetailTop(0)
-    setCursors((all) => all.map((c, i) => (i === tab ? Math.max(0, Math.min(next(Math.min(c, items.length - 1)), items.length - 1)) : c)))
+    setCursors((all) => ({ ...all, [tabName]: Math.max(0, Math.min(next(Math.min(all[tabName] ?? 0, items.length - 1)), items.length - 1)) }))
   }
   const switchTo = (next: number) => {
-    const to = (next + allTabs.length) % allTabs.length
     setDetailTop(0)
-    return onTab ? onTab(to) : setTab(to)
+    onTab((next + strip.length) % strip.length)
   }
 
-  const decide = (findingId: string, action: 'file' | 'dismiss', reason?: string, kind?: string) => {
+  // The selected merged finding, on Findings.
+  const finding = tabName === 'Findings' ? target.findings.find((f, i) => mergedId(f, i) === selected?.id) : undefined
+  // On Runs, the selected run; elsewhere the screen's.
+  const runOf = tabName === RUNS ? target.runs.find((run) => run.id === selected?.id) : commandRun
+  const runCommands = useRunCommands({ source, run: runOf, setToast: setMessage, copy, onChanged: onReload })
+
+  const decide = (on: DecideOn, action: 'file' | 'dismiss', reason?: string, kind?: string) => {
     setBusy(true)
-    source.decide(opened.run.id, [findingId], action, reason, kind)
+    source.decide(on.run, [on.findingId], action, reason, kind)
       .then((lines) => { setMessage({ text: lines.join(' · '), tone: 'good' }); onReload() })
       .catch((error: unknown) => setMessage({ text: `refused: ${(error as Error).message}`, tone: 'bad' }))
       .finally(() => setBusy(false))
@@ -175,21 +220,34 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
     setMessage(problem ? { text: problem, tone: 'bad' } : { text: `opened ${at.path}:${at.line}` })
   }
 
-  const copied = (what: string, result: Copied): Toast => (result.program
-    ? { text: `copied ${what} as Markdown`, tone: 'good' }
-    : { text: `copied ${what} via OSC 52 · also in ${result.file}`, tone: 'good' })
+  const copied = (what: string, text: string, name: string) => setMessage({ text: copiedMessage(what, copy(text, name), ' as Markdown'), tone: 'good' })
+  /** Copies are named after the target: `reviewkit-pr-7-findings.md`. */
+  const base = `reviewkit-${target.target}`
+  /** The file a tab's rows are saved as when no clipboard program took them: `reading-guide`. */
+  const slug = tabName.toLowerCase().replace(/[^a-z]+/g, '-')
+  /** `c`: the selected row, a finding on Findings, a run, a file, a case or a check on the others. */
   const copyOne = () => {
-    const finding = opened.review?.findings.find((f) => f.findingId === selected?.id)
-    if (!finding) return setMessage({ text: 'Nothing to copy here: select a finding first.' })
-    setMessage(copied(finding.title ?? finding.rule, copy(findingMarkdown(finding, opened.marks.get(finding.findingId)), `reviewkit-${opened.run.id}-${finding.findingId}.md`)))
+    if (tabName === 'Findings') {
+      if (!finding) return setMessage({ text: 'Nothing to copy here: select a finding first.' })
+      return copied(mergedTitle(finding), mergedFindingMarkdown(finding, mergedMark(finding)), `${base}-${finding.findingId}.md`)
+    }
+    if (!selected) return setMessage({ text: 'Nothing to copy here: select a row first.' })
+    copied(selected.title, itemMarkdown(selected), `${base}-${slug}-row.md`)
   }
+  /** `C`: everything on the tab, every finding (the resolved ones marked) on Findings. */
   const copyAll = () => {
-    if (!opened.review) return setMessage({ text: 'This run kept only its Markdown report: nothing to copy here.' })
-    const n = orderedFindings(opened.review).length
-    setMessage(copied(`${n} finding${n === 1 ? '' : 's'}`, copy(findingsMarkdown(opened.review, opened.marks), `reviewkit-${opened.run.id}-findings.md`)))
+    if (tabName === 'Findings') {
+      const n = target.findings.length
+      return copied(`${n} finding${n === 1 ? '' : 's'}`, mergedFindingsMarkdown(target.subject, target.latest?.review, target.findings, mergedMark), `${base}-findings.md`)
+    }
+    if (!sections.some((section) => section.items.length)) return setMessage({ text: 'Nothing to copy here.' })
+    copied(`the ${tabName.toLowerCase()}`, sectionsMarkdown(`${tabName}: ${target.latest?.review && tabName !== RUNS ? subjectText(target.latest.review) : target.subject}`, sections), `${base}-${slug}.md`)
   }
-  const startFile = () => setMode({ name: 'reason', findingId: selected!.id, action: 'file', ask: 'Where you filed it: a link or a short note (optional)', text: '' })
-  const onFinding = tabName === 'Findings' && Boolean(selected)
+  /** Why f and d can't record a decision on the selected row, or undefined. */
+  const undecidable = tabName !== 'Findings' ? 'not a finding' : !finding ? 'select a finding'
+    : !finding.decideOn ? 'no finished run still has it to record it on' : undefined
+  const startFile = () => finding?.decideOn && setMode({ name: 'reason', on: finding.decideOn, action: 'file', ask: 'Where you filed it: a link or a short note (optional)', text: '' })
+  const startDismiss = () => finding?.decideOn && setMode({ name: 'kind', on: finding.decideOn })
 
   useInput((input, key) => {
     setMessage(undefined)
@@ -199,40 +257,44 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
       if (key.return) return setMode({ name: 'browse' })
       if (key.escape) { setFilter(''); return setMode({ name: 'browse' }) }
       const next = edited(filter, input, key)
-      if (next !== undefined) { setFilter(next); setCursors((all) => all.map((c, i) => (i === tab ? 0 : c))) }
+      if (next !== undefined) { setFilter(next); setCursors((all) => ({ ...all, [tabName]: 0 })) }
       return
     }
     if (mode.name === 'kind') {
       if (key.escape) return setMode({ name: 'browse' })
+      // ctrl-n and ctrl-d arrive as n and d with ctrl: not a choice.
+      if (key.ctrl || key.meta) return
       const choice = KINDS.find((k, i) => input === k.key || input === String(i + 1))
-      if (choice) setMode({ name: 'reason', findingId: mode.findingId, action: 'dismiss', kind: choice.kind, ask: choice.ask, text: '' })
+      if (choice) setMode({ name: 'reason', on: mode.on, action: 'dismiss', kind: choice.kind, ask: choice.ask, text: '' })
       return
     }
     if (mode.name === 'reason') {
       if (key.escape) return setMode({ name: 'browse' })
       if (key.return) {
         setMode({ name: 'browse' })
-        return decide(mode.findingId, mode.action, mode.text.trim() || undefined, mode.kind)
+        return decide(mode.on, mode.action, mode.text.trim() || undefined, mode.kind)
       }
       const next = edited(mode.text, input, key)
       if (next !== undefined) setMode({ ...mode, text: next })
       return
     }
+    // A run command's confirmation takes the next key, before anything else.
+    if (runCommands.handle(input, key)) return
     // Browsing.
     if (input === 'q') return exit()
     if (input === '?') return setMode({ name: 'help' })
     if (input === '/') return setMode({ name: 'filter' })
     if (input === 'r') return onPick()
     if (input === 's' && onSettings) return onSettings()
-    if (input === 'y') return copyOne()
-    if (input === 'Y') return copyAll()
+    if (input === 'c') return copyOne()
+    if (input === 'C') return copyAll()
     // tab moves between the list and the details pane. Left and right are the tabs.
     if (key.tab) return split ? setPane(pane === 'list' ? 'detail' : 'list') : undefined
     if (input === 'l' || key.rightArrow) return switchTo(tab + 1)
     if (input === 'h' || key.leftArrow) return switchTo(tab - 1)
     if (input === ']') return switchTo(tab + 1)
     if (input === '[') return switchTo(tab - 1)
-    if (/^[1-9]$/.test(input) && Number(input) <= allTabs.length) return switchTo(Number(input) - 1)
+    if (/^[1-9]$/.test(input) && Number(input) <= strip.length) return switchTo(Number(input) - 1)
     if (pane === 'detail') {
       if (input === 'j' || key.downArrow) return setDetailTop((t) => t + 1)
       if (input === 'k' || key.upArrow) return setDetailTop((t) => Math.max(0, t - 1))
@@ -244,6 +306,8 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
     if (key.pageUp || (key.ctrl && input === 'u')) return setCursor((c) => c - Math.max(1, Math.floor(bodyHeight / 2)))
     if (input === 'g' || key.home) return setCursor(() => 0)
     if (input === 'G' || key.end) return setCursor(() => items.length - 1)
+    // On Runs, enter opens the selected run's stages.
+    if ((key.return || input === ' ') && tabName === RUNS && pane === 'list') return selected ? onStages(selected.id) : undefined
     if (key.return || input === ' ') return split ? setPane(pane === 'list' ? 'detail' : 'list') : setExpanded((e) => !e)
     // esc undoes the nearest thing first: the filter, the detail pane's focus, an expanded row, then the report itself.
     if (key.escape) {
@@ -254,17 +318,17 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
       return hasNav ? focusNav() : (onBack ?? onPick)()
     }
     if (input === 'e' || input === 'o') return void openEditor()
-    if ((input === 'f' || input === 'd') && onFinding) {
+    if ((input === 'f' || input === 'd') && tabName === 'Findings') {
+      if (undecidable) return setMessage({ text: `can't ${input === 'f' ? 'file' : 'dismiss'} here: ${undecidable}`, tone: 'warn' })
       if (busy) return setMessage({ text: 'still recording the last decision' })
-      if (input === 'f') return startFile()
-      return setMode({ name: 'kind', findingId: selected!.id })
+      return input === 'f' ? startFile() : startDismiss()
     }
   }, { isActive: active })
 
-  const hide = onSettings ? [] : ['s']
+  const hide = [...(onSettings ? [] : ['s']), ...(runOf ? [] : ['x', 'F', 'R'])]
   if (mode.name === 'help') return <KeyHelp screen="report" width={width} height={height} hide={hide} onClose={() => setMode({ name: 'browse' })} />
 
-  const listRows: Row[] = rows.length ? rows : [{ key: 'empty', node: <Text color={MUTED}>{emptyText(tabName, opened, filter)}</Text> }]
+  const listRows: Row[] = rows.length ? rows : [{ key: 'empty', node: <Text color={MUTED}>{emptyText(tabName, target, filter)}</Text> }]
   const focus = !ranges.length ? ([0, 0] as const) : ranges[cursor]
 
   const detailInner = listInner
@@ -279,23 +343,30 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   const more = maxTop ? `${top ? '↑ ' : ''}${top < maxTop ? `↓ ${detailShown.length - detailRoom - top} more` : ''}`.trim() : ''
 
   const statusLeft = (() => {
+    if (runCommands.prompt) return runCommands.prompt
     if (mode.name === 'filter') return <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse>{' '}</Text><Text color={MUTED}>  enter keep · esc clear</Text></Text>
     if (mode.name === 'kind') return <Text><Text bold>Dismiss as:</Text> {KINDS.map((k) => `${k.key} ${k.kind}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
     if (mode.name === 'reason') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
     return undefined
   })()
 
-  const review = opened.review
+  const review = target.latest?.review
   const verdict = review && verdictOf(review)
-  const verdictWord = verdict ? verdict.text.split(' · ')[0].toLowerCase() : ''
   const { node: headerRight, width: headerRightWidth } = verdictBadges(review, width)
-  const crumb = reviewCrumb(opened)
+  const crumb = targetCrumb(target)
 
   const commands: Command[] = [
-    { id: 'copy-one', label: 'Copy this finding as Markdown', key: 'y', ...(onFinding ? {} : { reason: 'select a finding' }), run: copyOne },
-    { id: 'copy-all', label: 'Copy all findings as Markdown', key: 'Y', ...(review ? {} : { reason: 'no review.json' }), run: copyAll },
-    { id: 'file', label: 'File this finding', key: 'f', ...(onFinding ? {} : { reason: 'select a finding' }), run: startFile },
-    { id: 'dismiss', label: 'Dismiss this finding', key: 'd', ...(onFinding ? {} : { reason: 'select a finding' }), run: () => setMode({ name: 'kind', findingId: selected!.id }) },
+    ...(tabName === 'Findings' ? [
+      { id: 'copy-one', label: 'Copy this finding as Markdown', key: 'c', ...(finding ? {} : { reason: 'select a finding' }), run: copyOne },
+      { id: 'copy-all', label: 'Copy all findings as Markdown', key: 'C', run: copyAll },
+      { id: 'file', label: 'File this finding', key: 'f', ...(undecidable ? { reason: undecidable } : {}), run: startFile },
+      { id: 'dismiss', label: 'Dismiss this finding', key: 'd', ...(undecidable ? { reason: undecidable } : {}), run: startDismiss },
+    ] : [
+      { id: 'copy-one', label: tabName === RUNS ? 'Copy this run' : 'Copy this row as Markdown', key: 'c', ...(selected ? {} : { reason: 'select a row' }), run: copyOne },
+      { id: 'copy-all', label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: 'C', ...(rows.length ? {} : { reason: 'nothing on this tab' }), run: copyAll },
+      ...(tabName === RUNS ? [{ id: 'stages', label: selected ? `Show the stages of run ${selected.id}` : 'Show the stages of the selected run', key: 'enter', ...(selected ? {} : { reason: 'select a run' }), run: () => selected && onStages(selected.id) }] : []),
+    ]),
+    ...runCommands.commands,
     { id: 'filter', label: 'Filter the rows', key: '/', run: () => setMode({ name: 'filter' }) },
     { id: 'editor', label: 'Open path:line in the editor', key: 'e', ...(selected?.location ? {} : { reason: 'no path:line here' }), run: () => void openEditor() },
   ]
@@ -303,7 +374,7 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   // The verdict's own line, the first thing in the list pane, so it reads before the findings.
   // Wrapped, not cut: the verdict in its colour, then the counts and the risk under it in the muted tone.
   // Only where the header has no room for it: otherwise the verdict is said once, there, and the sections count the rest.
-  const verdictRow: Row[] = verdict && !headerRight ? [
+  const verdictRow: Row[] = verdict && !headerRight && tabName !== RUNS ? [
     ...wrapParts(verdict.text.split(' · '), Math.max(10, listInner - 2)).map((text, i): Row => ({
       key: `verdict:${i}`,
       node: i === 0
@@ -323,21 +394,21 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
       crumb={crumb}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
-      mode={mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' ? 'DECIDE' : 'BROWSE'}
-      keys={tabName === 'Findings' ? HELP.findings : HELP.other}
+      mode={runCommands.asking ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' ? 'DECIDE' : 'BROWSE'}
+      keys={tabName === 'Findings' ? HELP.findings : tabName === RUNS ? HELP.runs : HELP.other}
       hide={hide}
       statusLeft={statusLeft}
       statusRight={items.length ? `${cursor + 1}/${items.length}` : undefined}
       toast={message}
       commands={commands}
-      typing={mode.name !== 'browse'}
+      typing={mode.name !== 'browse' || runCommands.asking}
     >
       <Box flexDirection="column" width={body.width} height={body.height}>
-        <Pane tabs={allTabs} active={tab} right={filter ? `/${filter}` : undefined} width={body.width} height={listHeight} focused={active && pane === 'list'}>
+        <Pane tabs={strip} active={tab} right={filter ? `/${filter}` : undefined} width={body.width} height={listHeight} focused={active && pane === 'list'}>
           <Viewport rows={allRows} focus={listFocus} height={bodyHeight} width={listInner} />
         </Pane>
         {split ? (
-          <Pane title={selected && tabName === 'Findings' ? (titleOfId(review, selected.id) ?? 'Details') : 'Details'} right={more || undefined} width={body.width} height={detailHeight} focused={active && pane === 'detail'}>
+          <Pane title={finding ? mergedTitle(finding) : tabName === RUNS && selected ? `Run ${selected.id}` : 'Details'} right={more || undefined} width={body.width} height={detailHeight} focused={active && pane === 'detail'}>
             <Viewport rows={detailShown.slice(top)} focus={[0, 0]} height={Math.min(detailRoom, Math.max(1, detailShown.length - top))} width={detailInner} />
           </Pane>
         ) : null}
@@ -357,12 +428,6 @@ function wrapParts(parts: string[], width: number): string[] {
   return lines
 }
 
-/** The title of the finding `id`, as its row names it. */
-const titleOfId = (review: Review | undefined, id: string): string | undefined => {
-  const finding = review?.findings.find((f) => f.findingId === id)
-  return finding && titleOf(finding)
-}
-
 /** The verdict and the risk as badges, for the header of every tab of a finished review. */
 export function verdictBadges(review: Review | undefined, width: number): { node?: ReactNode; width: number } {
   const verdict = review && verdictOf(review)
@@ -374,6 +439,12 @@ export function verdictBadges(review: Review | undefined, width: number): { node
   }
 }
 
-/** Where a finished review is, for the header of every one of its tabs. */
-export const reviewCrumb = (opened: OpenedRun): string =>
-  `review  ›  ${opened.review ? subjectText(opened.review) : opened.run.subject} · ${opened.review?.level ?? opened.run.level}${opened.review?.title ? ` · ${opened.review.title}` : ''}`
+/** Where a target's review is, for the header of every one of its tabs: its subject, its runs when more than one, and the newest finished run's level and title. */
+export function targetCrumb(target: OpenedTarget): string {
+  const review = target.latest?.review
+  const subject = review ? subjectText(review) : shortRun(target.subject)
+  const newest = target.latest?.run ?? target.runs.at(-1)
+  const level = review?.level ?? (newest && runLevelText(newest))
+  const runs = target.runs.length > 1 ? ` · ${target.runs.length} runs` : ''
+  return `review  ›  ${subject}${runs}${level ? ` · ${level}` : ''}${review?.title ? ` · ${review.title}` : ''}`
+}

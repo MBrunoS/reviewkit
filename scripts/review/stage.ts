@@ -30,7 +30,9 @@ import { checkRunReview, hasStructuredReview } from './check-review'
 import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
-import { needsDeep, renderRecord, requireHumanConfirmation } from './report'
+import { needsDeep, renderRecord } from './report'
+import { guardFinish } from './finish-refusal'
+export { guardFinish }
 import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, STAGES, type Stage, type StageAction } from './runs'
 import { checkStep, coordinatorWait, runDetails, finishedRuns, hashArtifacts, recordArtifactHashes, openRepoDb, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
@@ -103,28 +105,15 @@ export function guardPinned(run: Pick<Run, 'id' | 'mode'>, stage: Stage, action:
   }
 }
 
-/**
- * Finish belongs to the human reviewer. A headless launch never acts on it,
- * and beginning it on a headless draft needs the reviewer's results first.
- * Every path that begins or takes over finish runs this: stage begin, work,
- * and work --adopt. Throws `Refused`.
- */
-export function guardFinish(run: Run, action: StageAction): void {
-  if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {
-    throw new Refused('headless Phase A stops after report; finish belongs to the human reviewer')
-  }
-  if (action === 'begin' && run.mode === 'headless' && run.headlessLeaseUntil === undefined) {
-    try { requireHumanConfirmation(join(run.root, run.workspace)) } catch (error) { throw new Refused((error as Error).message) }
-  }
-}
 
 /**
  * Mark a running stage done: its output file must exist, report and finish
  * must pass their review checks, and with an `attempt` it must be the stage's
  * current attempt. Records the output's hash. Throws `Refused` and changes
  * nothing when a check fails, so the stage stays running and can be fixed.
+ * `reason` is recorded on the done stage, as `run finish` notes how it finished.
  */
-export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt, inlineReason }: { model?: string; session?: string; attempt?: string; inlineReason?: string } = {}): Run {
+export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt, inlineReason, reason }: { model?: string; session?: string; attempt?: string; inlineReason?: string; reason?: string } = {}): Run {
   // Owner, state and attempt first: a stale worker must hear that, not to write the output the live attempt owns.
   const { stages } = checkStep(db, run.key, 'done', stage, { session, attempt })
   if (stage === 'second-explain') {
@@ -167,7 +156,7 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   } catch (error) {
     throw new Refused(`could not read ${stage}'s output to record it: ${(error as Error).message}`)
   }
-  return stageStep(db, run.key, 'done', stage, undefined, {
+  return stageStep(db, run.key, 'done', stage, reason, {
     model,
     inlineReason,
     session,

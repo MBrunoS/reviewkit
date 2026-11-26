@@ -5,9 +5,11 @@ import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
 import { ORG_NON_FINDINGS_PATH } from './config'
 import { matchFindings } from './fingerprint'
-import { openRun } from './run-context'
+import { openRun, repoRoot } from './run-context'
+import { parseRunId } from './runs'
 import { SCOPE_RULE } from './scope'
-import { addAll, allRows, getRun, Refused, transaction, type Db, type Run } from './state'
+import { addAll, allRows, getRun, openRepoDb, Refused, targetNumber, transaction, type Db, type Run } from './state'
+import { describeTarget, isTargetKey, prKey, short } from './target'
 import { parseBatch } from './json'
 
 export const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
@@ -143,21 +145,67 @@ export async function decideFindings(
   return { recorded, suggestions }
 }
 
-/** `finding file|dismiss <run> <id>…` and `finding status <run>`: the reviewer's decisions and the lifecycle (lifecycle.ts). */
+/** `finding status <pr|target>`: the target's findings merged across its runs (lifecycle.ts `targetFindings`). */
+async function targetStatus(target: string, json: boolean): Promise<void> {
+  const { targetFindings } = await import('./lifecycle')
+  const key = isTargetKey(target) ? target : prKey(Number(target))
+  const { db, repo } = openRepoDb(repoRoot())
+  try {
+    const pr = targetNumber(db, repo, key)
+    const view = pr === undefined ? undefined : targetFindings(db, repo, pr)
+    if (!view?.runs.length) {
+      console.error(`reviewkit: no code review of ${describeTarget(key)} in this repository`)
+      process.exitCode = 1
+      return
+    }
+    if (json) {
+      console.log(JSON.stringify(view, null, 2))
+      return
+    }
+    const at = ({ id, head }: { id: string; head: string }) => `run ${id} (${short(head)})`
+    const open = view.findings.filter((f) => f.open).length
+    console.log(`${describeTarget(key)}: ${view.runs.length} run${view.runs.length === 1 ? '' : 's'}, ${view.findings.length} finding${view.findings.length === 1 ? '' : 's'}, ${open} open`)
+    for (const r of view.runs) {
+      console.log(`  ${r.id}  ${short(r.head)}  ${r.level}  ${r.state}  ${r.findings} finding${r.findings === 1 ? '' : 's'}${r.state === 'finished' && !r.tracked ? '  (predates finding statuses)' : ''}`)
+    }
+    for (const f of view.findings) {
+      const where = f.path ? `${f.path}:${f.startLine}` : '(no path)'
+      const status = f.resolvedBy ? `resolved in ${at(f.resolvedBy)}` : f.status
+      const decision = f.decision && f.decision.status !== f.status ? `, ${f.decision.status} in run ${f.decision.run}` : ''
+      const kind = f.decision?.dismissalKind ? ` (${f.decision.dismissalKind})` : ''
+      const reason = f.decision?.reason ? `  (${f.decision.reason})` : ''
+      console.log(`${f.findingId}  ${status}${decision}${kind}  ${f.rule}  ${where}  raised in ${at(f.lastRaised)}${reason}`)
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/** `finding file|dismiss <run> <id>…`, `finding status <run|pr|target>` and `finding resolved <run>`: the reviewer's decisions and the lifecycle (lifecycle.ts). */
 async function lifecycleCommand({ positionals, values }: Args): Promise<void> {
   const [action, run, ...ids] = positionals
-  const usage = `usage: ${DECISION_USAGE} | finding status <run> [--json]`
-  if (action === 'status' ? ids.length || values.reason !== undefined : !ids.length || values.json) usageError(usage)
+  const usage = `usage: ${DECISION_USAGE} | finding status <run|pr|target> [--json] | finding resolved <run> [--json]`
+  const reads = action === 'status' || action === 'resolved'
+  if (run === undefined || (reads ? ids.length || values.reason !== undefined : !ids.length || values.json)) usageError(usage)
   if (action !== 'dismiss' && values.kind !== undefined) usageError('--kind is only for finding dismiss')
   const reason = typeof values.reason === 'string' ? values.reason.trim() || undefined : undefined
   const kind = typeof values.kind === 'string' ? values.kind.trim() : undefined
-  const { dismissalProblem, runStatus } = await import('./lifecycle')
+  const { dismissalProblem, resolvedFindings, resolvedSection, runStatus } = await import('./lifecycle')
   if (action === 'dismiss') {
     const problem = dismissalProblem(kind, reason)
     if (problem) usageError(`reviewkit finding dismiss: ${problem}`)
   }
+  if (action === 'status' && !parseRunId(run)) {
+    if (!/^[1-9]\d*$/.test(run) && !isTargetKey(run)) usageError(usage)
+    return targetStatus(run, values.json === true)
+  }
   const { db, run: current, repo, root } = openRun(run)
   try {
+    if (action === 'resolved') {
+      if (values.json) console.log(JSON.stringify(resolvedFindings(db, current), null, 2))
+      else process.stdout.write(resolvedSection(db, current))
+      return
+    }
     if (action !== 'status') {
       const { recorded, suggestions } = await decideFindings(db, { run: current, repo, root }, ids, action as keyof typeof DECIDE, reason, kind)
       console.log(recorded)
@@ -189,7 +237,7 @@ async function lifecycleCommand({ positionals, values }: Args): Promise<void> {
 
 export function main(args: Args): void | Promise<void> {
   const { positionals, values } = args
-  if (positionals[0] === 'file' || positionals[0] === 'dismiss' || positionals[0] === 'status') return lifecycleCommand(args)
+  if (['file', 'dismiss', 'status', 'resolved'].includes(positionals[0])) return lifecycleCommand(args)
   if (values.reason !== undefined) usageError('--reason is only for finding file and finding dismiss')
   if (values.kind !== undefined) usageError('--kind is only for finding dismiss')
   const [action, run, id] = positionals
@@ -197,7 +245,7 @@ export function main(args: Args): void | Promise<void> {
   const update = action === 'update' && positionals.length === 3 && values.json
   const remove = action === 'remove' && positionals.length === 3 && !values.json
   if (!add && !update && !remove) {
-    usageError('usage: reviewkit finding add <run> --json (one object or an array) | update <run> <finding-id> --json | remove <run> <finding-id> | file <run> <finding-id>… [--reason <text>] | dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>] | status <run> [--json]')
+    usageError('usage: reviewkit finding add <run> --json (one object or an array) | update <run> <finding-id> --json | remove <run> <finding-id> | file <run> <finding-id>… [--reason <text>] | dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>] | status <run|pr|target> [--json] | resolved <run> [--json]')
   }
   let input: { items: FindingInput[]; batch: boolean } | undefined
   if (!remove) {

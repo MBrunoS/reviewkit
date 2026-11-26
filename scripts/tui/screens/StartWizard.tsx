@@ -13,6 +13,7 @@ import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
+import { copiedMessage } from '../clipboard'
 import { labelOf, matches, safeText, truncate, wrap } from '../model'
 import {
   commandLine, commandRows, estimateText, excludeGlobProblem, fixedLevel, fullProblem, intentProblem, levelProblem, levelText, nextSteps, prProblem,
@@ -24,7 +25,7 @@ import type { Targets } from '../targets'
 import { ACCENT, C, GLYPH, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
 import { HalfRow } from '../components/Pane'
-import { Shell, shellBody, useShell } from '../components/Shell'
+import { Shell, shellBody, useShell, type Toast } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
 import { edited } from '../components/input'
 
@@ -80,7 +81,9 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   onStarted: (id: string) => void
 }) {
   const { exit } = useApp()
-  const { active, hasNav } = useShell()
+  const { active, copy } = useShell()
+  const [toast, setShownToast] = useState<Toast>()
+  const setToast = (next: Toast | undefined) => setShownToast(next && { ...next, text: safeText(next.text) })
   const [step, setStep] = useState<Step>('what')
   const [kind, setKind] = useState<Kind>('pr')
   const [targets, setTargets] = useState<{ data?: Targets; error?: string; done: boolean }>({ done: !starter.targets })
@@ -303,6 +306,20 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   }
   const started = outcome && outcome.code === 0 ? startedRun(outcome.stdout) : undefined
 
+  /**
+   * `c`: the command, exactly as it runs (no `$ `), once there is a target;
+   * once run start made a run, how to hand it to your agent instead.
+   */
+  const copyCommand = () => {
+    if (step === 'done' && started) {
+      const text = `${nextSteps(started.id).map((line) => line.trim()).join('\n')}\n`
+      return setToast({ text: copiedMessage(`how to hand run ${started.id} to your agent`, copy(text, `reviewkit-${started.id}-next.txt`)), tone: 'good' })
+    }
+    if (!argv) return setToast({ text: 'Nothing to copy yet: pick a target first.' })
+    setToast({ text: copiedMessage('the command', copy(`${commandLine(argv)}\n`, 'reviewkit-run-start.txt')), tone: 'good' })
+  }
+  const canCopy = Boolean(argv) || Boolean(step === 'done' && started)
+
   const choose = () => {
     if (!selected || selected.disabled) return
     if (step === 'what') {
@@ -359,6 +376,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
 
   useInput((input, key) => {
     if (help) return
+    setToast(undefined)
     if (live.current) {
       const now = live.current
       if (key.escape) return setPrompt(undefined)
@@ -371,13 +389,14 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     if (input === '?') return setHelp(true)
     if (showCommand) {
       if (input === 'q') return exit()
-      if (input === 'c' || key.escape || key.return) return setShowCommand(false)
+      if (input === 'c') return copyCommand()
+      if (input === 'v' || key.escape || key.return) return setShowCommand(false)
       if (input === 'j' || key.downArrow) return setCommandTop((top) => Math.min(top + 1, lastRow.current))
       if (input === 'k' || key.upArrow) return setCommandTop((top) => Math.max(0, top - 1))
       return
     }
-    if (input === 'c' && argv && step !== 'done') { setCommandTop(0); return setShowCommand(true) }
     if (step === 'done') {
+      if (input === 'c') return copyCommand()
       if (input === 'q') return exit()
       if (key.return && started) return onStarted(started.id)
       if (key.escape || key.return) return go('confirm')
@@ -392,6 +411,9 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       return
     }
     if (input === 'q') return exit()
+    // After the filter: typed there, c and v are text.
+    if (input === 'c') return copyCommand()
+    if (input === 'v' && argv) { setCommandTop(0); return setShowCommand(true) }
     if (input === '/' && step === 'which' && kind !== 'uncommitted') return setFiltering(true)
     if (input === ' ' && step === 'which' && selected?.id.startsWith('commit:')) {
       const sha = selected.id.slice(7)
@@ -537,7 +559,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     }
   }
 
-  // The command, only where it is the thing to read: the confirm step (all of it with c, anywhere).
+  // The command, only where it is the thing to read: the confirm step (all of it with v, anywhere).
   const commandRoom = Math.max(1, Math.min(3, body.height - (compact ? 6 : 14)))
   const room = allCommandRows.length > commandRoom ? Math.max(2, commandRoom) : commandRoom
   const elided = allCommandRows.length > room
@@ -545,7 +567,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const commandLines = showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, W)]
     : !showCommandBlock ? []
       : !commandText ? (argvProblem ? [truncate(argvProblem, W)] : [])
-        : elided ? [...allCommandRows.slice(0, room - 1), truncate(`… ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? '' : 's'}: c shows the whole command`, W)]
+        : elided ? [...allCommandRows.slice(0, room - 1), truncate(`… ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? '' : 's'}: v shows the whole command`, W)]
           : allCommandRows
 
   // A field, inline under the options, as a form would have it.
@@ -564,7 +586,10 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const listHeight = Math.max(1, Math.min(rows.length, body.height - above - below))
 
   const statusKeys = prompt ? ['enter ok', 'esc cancel'] : showCommand ? HELP.startCommand : step === 'done' ? (started ? HELP.startDone : HELP.startFailed) : step === 'which' ? HELP.startWhich : HELP.start
-  const statusHide = prompt || showCommand || step === 'done' ? [] : step === 'which' ? [...(kind === 'commits' ? [] : ['space']), ...(kind === 'uncommitted' ? ['/'] : [])] : [...(step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']), ...(elided ? [] : ['c'])]
+  const statusHide = [
+    ...(prompt || showCommand || step === 'done' ? [] : step === 'which' ? [...(kind === 'commits' ? [] : ['space']), ...(kind === 'uncommitted' ? ['/'] : [])] : [...(step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']), ...(elided ? [] : ['v'])]),
+    ...(canCopy ? [] : ['c']),
+  ]
 
   return (
     <Shell
@@ -575,8 +600,12 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       keys={statusKeys}
       hide={statusHide}
       statusLeft={step === 'starting' ? <Text color={MUTED}>run start is working…</Text> : undefined}
+      toast={toast}
       typing={Boolean(prompt) || filtering}
-      commands={argv ? [{ id: 'command', label: 'Show the whole command', key: 'c', run: () => { setCommandTop(0); setShowCommand(true) } }] : []}
+      commands={[
+        ...(canCopy ? [{ id: 'copy-command', label: step === 'done' && started ? 'Copy how to hand the run to your agent' : 'Copy the command', key: 'c', run: copyCommand }] : []),
+        ...(argv && step !== 'done' ? [{ id: 'command', label: 'Show the whole command', key: 'v', run: () => { setCommandTop(0); setShowCommand(true) } }] : []),
+      ]}
       bare
     >
       <Box flexDirection="column" width={body.width} height={body.height} alignItems="center" justifyContent={compact ? 'flex-start' : 'center'}>
