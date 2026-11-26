@@ -82,6 +82,9 @@ describe('editing the settings', () => {
     await press(' ')
     // Leaving (r: history) asks once first; the second time leaves without them.
     expect(await press('r')).toContain('1 unsaved: ctrl-s saves them; leave again to drop them')
+    // ctrl-r is not r again: the changes stay, and the next r asks again.
+    expect(await press('\u0012')).not.toContain('last active first')
+    expect(await press('r')).toContain('1 unsaved: ctrl-s saves them; leave again to drop them')
     expect(await press('r')).toContain('last active first')
     expect(loadSettings().stages.nearby).toBe(true)
     app.unmount()

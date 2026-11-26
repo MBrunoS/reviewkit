@@ -346,8 +346,10 @@ export function Settings({ setup, width, height, onBack, onPick }: {
       return
     }
     if ((key.ctrl && input === 's') || (input === 'w' && isForm)) return save()
-    if (input === 'r') return leave() && onPick()
-    if (input === 'q') {
+    // r and q confirm leaving without the changes the second time: ctrl-r and ctrl-q, which arrive as r and q with ctrl, don't.
+    const plain = !key.ctrl && !key.meta
+    if (input === 'r' && plain) return leave() && onPick()
+    if (input === 'q' && plain) {
       if (edits.size && !leaving) { setLeaving(true); return setToast({ text: `${edits.size} unsaved: ctrl-s saves them, q again quits without them`, tone: 'warn' }) }
       return exit()
     }
