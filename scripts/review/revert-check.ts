@@ -94,10 +94,11 @@ export function main({ positionals, values }: Args): void {
   const databaseUrl = flag('database-url')
   const useDb = Boolean(databaseUrl)
 
-  const gitRaw = (args: string[], cwd?: string) =>
+  const root = repoRoot()
+  // From the top of the repository unless told otherwise: pathspecs are relative to the current directory.
+  const gitRaw = (args: string[], cwd = root) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
   const git = (args: string[], cwd?: string) => gitRaw(args, cwd).trim()
-  const root = repoRoot()
   let cfg: ReturnType<typeof loadConfig>
 
   let base: string
