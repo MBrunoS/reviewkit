@@ -66,3 +66,9 @@ export function escapeInline(text: string, { collapse = false, trim = false, pip
   if (trim) value = value.trim()
   return value.replace(/[&<>]/g, (c) => ENTITIES[c]).replace(pipes ? /[\\`*_\[\]|]/g : /[\\`*_\[\]]/g, '\\$&')
 }
+
+/** Text as a Markdown code span, fenced with more backticks than it holds. */
+export function codeSpan(text: string): string {
+  const fence = '`'.repeat(Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length)) + 1)
+  return text.includes('`') ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
+}

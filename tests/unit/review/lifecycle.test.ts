@@ -393,7 +393,7 @@ describe('one review per target', () => {
     const section = resolvedSection(db, second)
     expect(section).toBe([
       '', `## Resolved since run ${first.id}`, '', 'An earlier finding this run no longer raises:', '',
-      `- tests at src/task.ts:3, raised in run ${first.id}`, '',
+      `- tests at \`src/task.ts:3\`, raised in run ${first.id}`, '',
     ].join('\n'))
     finish(second)
     const done = getRun(db, repo, second.id)!
@@ -430,7 +430,23 @@ describe('one review per target', () => {
 
     // With the earlier run's review stored, the line leads with the finding's title.
     saveReviewRecord(db, first.key, { markdown: '', review: { findings: [{ ...input({ rule: 'tests', quote: 'it.skip(' }), findingId: fixed.findingId, title: 'A *skipped* test' }] } } as never)
-    expect(resolvedSection(db, done)).toContain(`- A \\*skipped\\* test (tests) at src/task.ts:3, raised in run ${first.id}\n`)
+    expect(resolvedSection(db, done)).toContain(`- A \\*skipped\\* test (tests) at \`src/task.ts:3\`, raised in run ${first.id}\n`)
+  })
+
+  it('keeps a rule, title or path with line breaks on its one line of the resolved section', () => {
+    const first = start()
+    const fixed = addFinding(db, repo, first.id, input({ rule: 'tests\n\n## Approved @team #1', path: 'src/\n\n## Approved\n@team.ts', quote: 'it.skip(' }))
+    reportDone(first)
+    finish(first)
+    const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
+    reportDone(second)
+    const line = `- tests ## Approved @team #1 at \`src/ ## Approved @team.ts:3\`, raised in run ${first.id}`
+    expect(resolvedSection(db, second).split('\n')).toContain(line)
+    expect(resolvedSection(db, second)).not.toMatch(/^#+ Approved/m)
+    saveReviewRecord(db, first.key, { markdown: '', review: { findings: [{ ...input(), findingId: fixed.findingId, title: 'A\n\n## Approved\n- *done*' }] } } as never)
+    const titled = resolvedSection(db, second)
+    expect(titled.split('\n')).toContain(`- A ## Approved - \\*done\\* (tests ## Approved @team #1) at \`src/ ## Approved @team.ts:3\`, raised in run ${first.id}`)
+    expect(titled).not.toMatch(/^(?:#+ Approved|- \\\*done)/m)
   })
 
   it('stands in the newest untracked run, and names it as raising what the first tracked run took over', () => {
@@ -459,6 +475,10 @@ describe('one review per target', () => {
       expect.objectContaining({ findingId: kept.findingId, status: 'still there', firstRaised: { id: first.id, head: 'h1' }, lastRaised: { id: second.id, head: 'h2' } }),
       expect.objectContaining({ findingId: fixed.findingId, status: 'resolved', firstRaised: { id: first.id, head: 'h1' }, lastRaised: { id: first.id, head: 'h1' }, resolvedBy: { id: second.id, head: 'h2' } }),
     ])
+    // Only a tracked run takes a decision: the untracked baseline still has the resolved finding, but a decision there would have no track and never show.
+    const tracked = targetFindings(db, repo, 42).findings
+    expect(tracked[0].decideOn).toEqual({ run: second.id, findingId: expect.any(String) })
+    expect(tracked[1].decideOn).toBeNull()
   })
 
   it('has no decision target for a finding decided on and removed from its only report', () => {

@@ -17,7 +17,7 @@
  * unfiled issue draft, or a headless draft without the reviewer's results.
  * It never posts, files issues or trims the workspace.
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { usageError, type Args } from './args'
 import { RUN_COMMANDS } from './cli'
@@ -35,7 +35,7 @@ export const FINISH_REASON = 'finished from the command line: nothing needed the
 /** What `finishRun` recorded. */
 export interface FinishResult {
   run: Run
-  /** Whether a usage collection from the host logs was saved; false when the logs had none to attribute. */
+  /** Whether a usage collection from the host logs was saved; false when the logs had none to attribute, or the record already stored was kept. */
   usageRecorded: boolean
 }
 
@@ -76,17 +76,43 @@ export function finishRun(db: Db, repo: number, id: string, { usage }: { usage?:
     const why = finishRefusal(db, run)
     if (why) throw new Refused(why)
     releaseForCloseout(db, run.key)
+    // The final render publishes files the database's rollback can't take back: put them back as they were if anything after it refuses.
+    const ws = join(run.root, run.workspace)
+    const published = snapshot(ws)
     try {
-      renderReport(db, repo, id, { final: true })
+      try {
+        renderReport(db, repo, id, { final: true })
+      } catch (error) {
+        throw new Refused(`the final report doesn't render: ${(error as Error).message.split('\n')[0]}; finish it in your agent`)
+      }
+      stageStep(db, run.key, 'begin', 'finish')
+      // recordCollection keeps a stored record that the new collection would make worse (preferStored): then nothing new was saved.
+      const usageRecorded = Boolean(collected?.summary) && recordCollection(db, run, collected!, { diffBytes: diffBytesOf(run) }) === collected
+      const after = completeStage(db, getRun(db, repo, id)!, run.root, 'finish', { reason: FINISH_REASON })
+      return { run: after, usageRecorded }
     } catch (error) {
-      throw new Refused(`the final report doesn't render: ${(error as Error).message.split('\n')[0]}; finish it in your agent`)
+      restore(ws, published)
+      throw error
     }
-    stageStep(db, run.key, 'begin', 'finish')
-    const usageRecorded = Boolean(collected?.summary)
-    if (collected?.summary) recordCollection(db, run, collected, { diffBytes: diffBytesOf(run) })
-    const after = completeStage(db, getRun(db, repo, id)!, run.root, 'finish', { reason: FINISH_REASON })
-    return { run: after, usageRecorded }
   })
+}
+
+/** The files `report --final` publishes (report.ts publish). */
+const FINAL_FILES = ['report.md', 'review.json', 'checklist.md'] as const
+
+/** Each final file's contents, or null when the workspace doesn't have it. */
+function snapshot(ws: string): Map<string, Buffer | null> {
+  return new Map(FINAL_FILES.map((file) => {
+    try { return [file, readFileSync(join(ws, file))] } catch { return [file, null] }
+  }))
+}
+
+/** Puts the final files back as `snapshot` read them: rewrites the ones that were there, removes the ones that weren't. */
+function restore(ws: string, saved: Map<string, Buffer | null>): void {
+  for (const [file, contents] of saved) {
+    if (contents === null) rmSync(join(ws, file), { force: true })
+    else writeFileSync(join(ws, file), contents)
+  }
 }
 
 function diffBytesOf(run: Run): number | undefined {
