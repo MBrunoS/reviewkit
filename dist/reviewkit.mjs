@@ -11174,6 +11174,8 @@ __export(settings_exports, {
   main: () => main3,
   mergeSettings: () => mergeSettings,
   mutationStage: () => mutationStage,
+  runVerificationModels: () => runVerificationModels,
+  runVerifyStage: () => runVerifyStage,
   secondExplainStage: () => secondExplainStage,
   settingsPath: () => settingsPath,
   setup: () => setup,
@@ -11198,6 +11200,16 @@ function limitsFor(budget, level, higherLimits = false) {
 function verificationModels(settings, host) {
   const { verify, nearby, explain, explainDeep } = settings.models[host];
   return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter(knownModel);
+}
+function runVerifyStage(run2, current = loadSettings) {
+  const pinned = run2.config ?? current();
+  return verifySetting(pinned.stages.verifyFindings, pinned.subagents);
+}
+function runVerificationModels(run2, host, current = loadSettings) {
+  return verificationModels(run2.config ?? current(), host);
+}
+function verifySetting(on, subagents) {
+  return !on ? { run: false, reason: SETTINGS_OFF } : subagents ? { run: true } : { run: false, reason: "subagents are off" };
 }
 function configDir(env = process.env) {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
@@ -11385,7 +11397,7 @@ function effectiveStages(settings, projectRunsApp2) {
   return {
     subagents: settings.subagents,
     nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
-    verifyFindings: !settings.stages.verifyFindings ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
+    verifyFindings: verifySetting(settings.stages.verifyFindings, settings.subagents),
     revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
     mutation: mutationSetting(settings.stages),
     secondExplain: !settings.stages.secondExplain ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
@@ -14353,7 +14365,7 @@ function readReview(target) {
     const review = JSON.parse(readFileSync11(file, "utf8"));
     const problems = reviewProblems(review);
     if (problems.length) throw new Error(problems.join("\n"));
-    if (!completeSpec(review.specVersion)) throw new Error("delivery needs v0.7; older exports need their saved report");
+    if (!completeSpec(review.specVersion)) throw new Error("delivery needs a v0.7 or later review; older exports need their saved report");
     return { review, reportPath: join10(dirname4(file), "report.md") };
   }
   const { db, run: run2 } = openRun(target);
@@ -14375,9 +14387,13 @@ function reviewOfRun(db, run2, { withReport = true, needs = "delivery" } = {}) {
   if (!completeSpec(review.specVersion)) throw new Error(`${needs} needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run2.id} --show)`);
   return review;
 }
+function countLine(counts) {
+  const n = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  return `${n(counts.Blocker, "blocker")} \xB7 ${counts["Should fix"]} should fix \xB7 ${n(counts["Test improvement"], "test improvement")} \xB7 ${n(counts["Follow-up"], "follow-up")}`;
+}
 function verdictLine(review) {
   const counts = review.verdict.counts;
-  return `${counts.Blocker} blockers \xB7 ${counts["Should fix"]} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups: ${review.verdict.blocking ? "recommend requesting changes" : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
+  return `${countLine(counts)}: ${review.verdict.blocking ? "recommend requesting changes" : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
 }
 function closeoutLines(review, reportPath, command = `reviewkit report ${review.reviewId} --show`) {
   if (isTestingReview(review)) return testingCloseout(review, reportPath, command);
@@ -14552,10 +14568,11 @@ function renderReviewPage(doc) {
   const byRisk2 = (items) => [...items].sort((a, b) => RISKS3.indexOf(a.risk) - RISKS3.indexOf(b.risk));
   const source = (path, start, end, at2 = "head") => {
     const label = `${path}:${start}${end !== start ? `-${end}` : ""}`;
-    if (local || !linkable(origin)) return `<code class="where">${esc(label)}</code>`;
-    const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
+    const plain6 = `<code class="where">${esc(label)}</code>`;
+    if (local || !linkable(origin)) return plain6;
+    const encoded = path.split("/").map((part) => encodeURIComponent(part).replace(/[()']/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join("/");
     const href = `${origin}/${subject.repository}/blob/${subject[at2]}/${encoded}#L${start}${end !== start ? `-L${end}` : ""}`;
-    return link(href, esc(label), ' class="where"');
+    return linkable(href) ? link(href, esc(label), ' class="where"') : plain6;
   };
   const thread = (href) => linkable(href) && href.toLowerCase().startsWith(`${origin.toLowerCase()}/`) ? link(href, "review thread") : `review thread <code>${esc(href)}</code>`;
   const facts = (rows) => `<dl class="about">${rows.map(([dt, dd]) => `<dt>${esc(dt)}</dt><dd>${dd}</dd>`).join("")}</dl>`;
@@ -15091,9 +15108,9 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const { counts, blocking } = review.verdict;
   const asks = counts["Should fix"];
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
-  const countLine = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
+  const countLine2 = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain4(title)}
-**${countLine}**: ${verdict}`;
+**${countLine2}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
   const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
   const coverage = [];
@@ -15316,17 +15333,16 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     }
     const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run2.target, subject));
     if (settledIssues.length) throw new Error(settledIssues.join("\n"));
-    const settings = loadSettings();
     const selectedHost = run2.config?.host ?? host;
     const hosts = selectedHost ? [selectedHost] : ["claude", "codex"];
     const strongModels = hosts.flatMap((selectedHost2) => ultraVerification(run2, selectedHost2)?.model ?? []);
     const allFindings = strongModels.length > 0;
     const claims = allFindings ? findings : findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run2.level, prose.details?.[finding.findingId]));
     const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId], allFindings) ?? []);
-    const verifyStage = prose.trivial ? void 0 : run2.level === "lite" ? { run: false, reason: "Lite" } : allFindings ? { run: true } : effectiveStages(settings, false).verifyFindings;
+    const verifyStage = prose.trivial ? void 0 : run2.level === "lite" ? { run: false, reason: "Lite" } : allFindings ? { run: true } : runVerifyStage(run2);
     if (values2["verification-input"]) {
       if (!verifyStage?.run || allFindings && selectedHost !== host) return JSON.stringify({ model: null, candidates: [] });
-      const batch = selectVerificationBatch(allFindings ? strongModels : verificationModels(settings, host), candidates);
+      const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run2, host), candidates);
       const citations2 = checkCitations(run2.root, run2.head, batch.candidates);
       const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join12(ws, file)).filter((file) => existsSync11(file));
       return JSON.stringify({
@@ -15446,7 +15462,7 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const mechanical = mechanicalSection(meta?.mechanical);
     const files = meta?.readingFiles ?? (saved && "prose" in saved && !meta ? saved.readingGuide : void 0) ?? (() => {
       try {
-        return readingFiles(run2.root, run2.base, run2.head, loadConfig(run2.root), readIfThere(join12(ws, "project.md")) ?? "", run2.config?.exclude?.files);
+        return readingFiles(run2.root, run2.base, run2.head, projectConfigOf(run2), readIfThere(join12(ws, "project.md")) ?? "", run2.config?.exclude?.files);
       } catch {
         return void 0;
       }
@@ -15618,7 +15634,6 @@ var init_report = __esm({
     init_budget();
     init_evidence();
     init_ultra_lenses();
-    init_config();
     init_reading_guide();
     init_manual_checklist();
     init_review_content();
@@ -21089,8 +21104,9 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     ...profile.singlePass === stage && fastApprovalInput(run2) ? { liteFastApproval: true } : {},
     ...stage === "report" && profile.verifiesFindings ? {
       verification: {
-        ...strong ? { run: true } : effectiveStages(settings, false).verifyFindings,
-        models: strong ? [strong.model] : verificationModels(settings, host),
+        // Settled at run start, as `report --verification-input` reads it; older runs fall back to the current settings.
+        ...strong ? { run: true } : runVerifyStage(run2, () => settings),
+        models: strong ? [strong.model] : runVerificationModels(run2, host, () => settings),
         ...strong ? { allFindings: true } : {},
         ...host === "codex" ? { reasoningEffort: strong ? "high" : "low" } : {},
         independence: "Give the verifier only the verification input, the settled files it lists in context, and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier."

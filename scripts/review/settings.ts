@@ -152,9 +152,29 @@ export function limitsFor(budget: Budget, level: string, higherLimits = false): 
   return resolved as unknown as InvestigationLimits & Partial<ContextLimits>
 }
 
-export function verificationModels(settings: UserSettings, host: Host): string[] {
+export function verificationModels(settings: { models: Record<Host, Pick<UserSettings['models'][Host], 'verify' | 'nearby' | 'explain' | 'explainDeep'>> }, host: Host): string[] {
   const { verify, nearby, explain, explainDeep } = settings.models[host]
   return [...new Set([verify, nearby, explain, explainDeep])].filter(knownModel)
+}
+
+/**
+ * Whether a run verifies its findings. Settled at run start, like the
+ * verifier models ({@link runVerificationModels}), so a settings edit
+ * mid-review changes neither. Runs started before run settings were saved
+ * fall back to the current settings.
+ */
+export function runVerifyStage(run: Pick<Run, 'config'>, current: () => UserSettings = loadSettings): EffectiveStage {
+  const pinned = run.config ?? current()
+  return verifySetting(pinned.stages.verifyFindings, pinned.subagents)
+}
+
+/** The models that may verify a run's findings on `host`, as {@link runVerifyStage} settles them. */
+export function runVerificationModels(run: Pick<Run, 'config'>, host: Host, current: () => UserSettings = loadSettings): string[] {
+  return verificationModels(run.config ?? current(), host)
+}
+
+function verifySetting(on: boolean, subagents: boolean): EffectiveStage {
+  return !on ? { run: false, reason: SETTINGS_OFF } : subagents ? { run: true } : { run: false, reason: 'subagents are off' }
 }
 
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -411,8 +431,7 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
   return {
     subagents: settings.subagents,
     nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
-    verifyFindings: !settings.stages.verifyFindings ? { run: false, reason: off }
-      : settings.subagents ? { run: true } : { run: false, reason: 'subagents are off' },
+    verifyFindings: verifySetting(settings.stages.verifyFindings, settings.subagents),
     revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
     mutation: mutationSetting(settings.stages),
     secondExplain: !settings.stages.secondExplain ? { run: false, reason: off }
