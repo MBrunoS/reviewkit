@@ -22,7 +22,7 @@ import {
 import type { PreviewInput, StartOutcome, StartPreview, Starter } from '../start-preview'
 import { ACCENT, GLYPH, MUTED, TONE, TONE_GLYPH } from '../theme'
 import { Footer, Rule } from '../components/Chrome'
-import { KeyHelp } from '../components/Help'
+import { HELP, KeyHelp, keysLine } from '../components/Help'
 import { Viewport, type Row } from '../components/Viewport'
 import { edited } from './ReportBrowser'
 
@@ -410,7 +410,9 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
 
   const footer = prompt
     ? <Text><Text bold>{prompt.ask}:</Text> {prompt.text}<Text inverse>{' '}</Text><Text color={MUTED}>  enter ok · esc cancel</Text></Text>
-    : <Text color={MUTED}>{showCommand ? 'j/k scroll · c or esc back' : step === 'starting' ? 'run start is working…' : step === 'done' ? (started ? 'enter follow its progress · j/k scroll · q quit' : 'enter or esc back to the options · j/k scroll · q quit') : `j/k move · enter choose${step === 'confirm' && selected?.id === 'exclude' ? ' · x remove' : ''}${elided ? ' · c command' : ''} · esc back · ? help · q quit`}</Text>
+    : <Text color={MUTED}>{showCommand ? keysLine(HELP.startCommand, width) : step === 'starting' ? 'run start is working…'
+      : step === 'done' ? keysLine(started ? HELP.startDone : HELP.startFailed, width)
+        : keysLine(HELP.start, width, [...(step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']), ...(elided ? [] : ['c'])])}</Text>
 
   return (
     <Box flexDirection="column" width={width} height={height}>

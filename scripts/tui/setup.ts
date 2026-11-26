@@ -7,10 +7,10 @@
  * (source.ts): the keys keep answering while it works, and closing the screen
  * stops it, with every program it started.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
 import type { Check } from '../review/doctor'
 import { settingsInForce, type SettingsInForce } from '../review/settings'
 import { safeText, sanitize } from './model'
+import { spawnGroup, stopGroup } from './process-group'
 import { cliBundle } from './source'
 
 export type { Check, SettingsInForce }
@@ -33,41 +33,15 @@ export interface SetupSource {
  * at worst. The TUI waits a little longer than that.
  */
 export const DOCTOR_TIMEOUT_MS = 120_000
-/** After SIGTERM, how long the doctor and what it runs get before SIGKILL. */
-const KILL_GRACE_MS = 2_000
-
-/** The doctor children still running, so the TUI's exit takes them with it. */
-const running = new Set<ChildProcess>()
-let exitHook = false
-
-/**
- * Signal the doctor and everything it started. Doctor waits in execFileSync on
- * gh, git or an agent CLI, and killing only the doctor would leave that program
- * running, reparented to init. So the doctor runs in its own process group, and
- * the signal goes to the whole group.
- */
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined) return
-  try {
-    if (process.platform === 'win32') child.kill(signal)
-    else process.kill(-child.pid, signal)
-  } catch {
-    // Already gone.
-  }
-}
 
 /** `reviewkit doctor --json` in its own process group; on abort, timeout or exit the group gets SIGTERM, then SIGKILL. */
 export function doctorInChild(root: string, signal?: AbortSignal, { bundle = cliBundle(), timeoutMs = DOCTOR_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<DoctorResult> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('reviewkit doctor was stopped'))
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'doctor', '--json'], {
-      cwd: root, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'],
+    // In its own process group (process-group.ts): stopping it stops the gh, git or agent CLI it waits on.
+    const child = spawnGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'doctor', '--json'], {
+      cwd: root, stdio: ['ignore', 'pipe', 'ignore'],
     })
-    running.add(child)
-    if (!exitHook) {
-      exitHook = true
-      process.on('exit', () => { for (const live of running) signalGroup(live, 'SIGKILL') })
-    }
     let stdout = ''
     let stopped: string | undefined
     child.stdout!.setEncoding('utf8')
@@ -75,8 +49,7 @@ export function doctorInChild(root: string, signal?: AbortSignal, { bundle = cli
     const stop = (why: string) => {
       if (stopped) return
       stopped = why
-      signalGroup(child, 'SIGTERM')
-      setTimeout(() => signalGroup(child, 'SIGKILL'), KILL_GRACE_MS).unref()
+      stopGroup(child)
     }
     const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1000)} s`), timeoutMs)
     const onAbort = () => stop('was stopped')
@@ -87,7 +60,6 @@ export function doctorInChild(root: string, signal?: AbortSignal, { bundle = cli
       settled = true
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
-      running.delete(child)
       if (stopped) return reject(new Error(`reviewkit doctor ${stopped}`))
       // doctor exits 1 when a check fails, and still prints every check.
       try {

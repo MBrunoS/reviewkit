@@ -34174,7 +34174,12 @@ var HELP = {
   picker: ["j/k move", "enter open", "n new review", "s settings", "/ filter", "esc back"],
   progress: ["r history", "j/k scroll", "s settings", "esc back", "updates every second"],
   progressDone: ["enter open the report", "r history", "s settings", "esc back"],
-  settings: ["j/k scroll", "tab switch", "c check again", "r history", "esc back"]
+  settings: ["j/k scroll", "tab switch", "c check again", "r history", "esc back"],
+  // esc back before the step's own keys, so a narrow footer keeps it with `? help · q quit`.
+  start: ["j/k move", "enter choose", "esc back", "x remove", "c command"],
+  startCommand: ["c or esc back", "j/k scroll"],
+  startDone: ["enter follow its progress", "j/k scroll"],
+  startFailed: ["enter or esc back to the options", "j/k scroll"]
 };
 var ALWAYS = ["? help", "q quit"];
 function keysLine(keys, width, hide = []) {
@@ -35188,8 +35193,9 @@ function Settings({ setup, width, height, onBack, onPick }) {
 
 // scripts/tui/setup.ts
 init_settings();
+
+// scripts/tui/process-group.ts
 import { spawn } from "node:child_process";
-var DOCTOR_TIMEOUT_MS = 12e4;
 var KILL_GRACE_MS = 2e3;
 var running = /* @__PURE__ */ new Set();
 var exitHook = false;
@@ -35201,21 +35207,33 @@ function signalGroup(child, signal) {
   } catch {
   }
 }
+function spawnGroup(command, args, options) {
+  const child = spawn(command, args, { ...options, detached: process.platform !== "win32" });
+  running.add(child);
+  child.on("close", () => running.delete(child));
+  child.on("error", () => running.delete(child));
+  if (!exitHook) {
+    exitHook = true;
+    process.on("exit", () => {
+      for (const live2 of running) signalGroup(live2, "SIGKILL");
+    });
+  }
+  return child;
+}
+function stopGroup(child) {
+  signalGroup(child, "SIGTERM");
+  setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
+}
+
+// scripts/tui/setup.ts
+var DOCTOR_TIMEOUT_MS = 12e4;
 function doctorInChild(root, signal, { bundle = cliBundle(), timeoutMs = DOCTOR_TIMEOUT_MS } = {}) {
   return new Promise((resolve3, reject) => {
     if (signal?.aborted) return reject(new Error("reviewkit doctor was stopped"));
-    const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", bundle, "doctor", "--json"], {
+    const child = spawnGroup(process.execPath, ["--disable-warning=ExperimentalWarning", bundle, "doctor", "--json"], {
       cwd: root,
-      detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "ignore"]
     });
-    running.add(child);
-    if (!exitHook) {
-      exitHook = true;
-      process.on("exit", () => {
-        for (const live2 of running) signalGroup(live2, "SIGKILL");
-      });
-    }
     let stdout = "";
     let stopped;
     child.stdout.setEncoding("utf8");
@@ -35225,8 +35243,7 @@ function doctorInChild(root, signal, { bundle = cliBundle(), timeoutMs = DOCTOR_
     const stop = (why) => {
       if (stopped) return;
       stopped = why;
-      signalGroup(child, "SIGTERM");
-      setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
+      stopGroup(child);
     };
     const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
     const onAbort = () => stop("was stopped");
@@ -35237,7 +35254,6 @@ function doctorInChild(root, signal, { bundle = cliBundle(), timeoutMs = DOCTOR_
       settled2 = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      running.delete(child);
       if (stopped) return reject(new Error(`reviewkit doctor ${stopped}`));
       try {
         const out = JSON.parse(stdout);
@@ -35494,7 +35510,7 @@ function routeRun(input) {
   const depth = chooseDepth(changes, riskPaths, patterns, unstated ? UNSTATED_LEVEL : override ?? defaultLevel, renames, units, shared);
   const automatic = chooseDepth(changes, riskPaths, patterns, void 0, renames, units, shared);
   const routing = { source: unstated || override || defaultLevel ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
-  return { depth, routing };
+  return { depth, automatic, routing };
 }
 function startSkips(input) {
   const skip = plannedSkips(input.plan, input.effective);
@@ -36022,7 +36038,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     prompt.text,
     /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { inverse: true, children: " " }),
     /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
-  ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: showCommand ? "j/k scroll \xB7 c or esc back" : step === "starting" ? "run start is working\u2026" : step === "done" ? started ? "enter follow its progress \xB7 j/k scroll \xB7 q quit" : "enter or esc back to the options \xB7 j/k scroll \xB7 q quit" : `j/k move \xB7 enter choose${step === "confirm" && selected?.id === "exclude" ? " \xB7 x remove" : ""}${elided ? " \xB7 c command" : ""} \xB7 esc back \xB7 ? help \xB7 q quit` });
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: showCommand ? keysLine(HELP.startCommand, width) : step === "starting" ? "run start is working\u2026" : step === "done" ? keysLine(started ? HELP.startDone : HELP.startFailed, width) : keysLine(HELP.start, width, [...step === "confirm" && selected?.id === "exclude" ? [] : ["x"], ...elided ? [] : ["c"]]) });
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate("ReviewKit \xB7 start a review", Math.max(1, width - right.length - 2)) }),
@@ -36039,14 +36055,63 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
 }
 
 // scripts/tui/start-preview.ts
+init_config();
+init_depth();
+init_paths();
+init_repo();
+init_run_context();
+init_spawn();
+import { execFile as execFile2, execFileSync as execFileSync9 } from "node:child_process";
+import { copyFileSync as copyFileSync2, existsSync as existsSync13, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync as utimesSync2 } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
+import { dirname as dirname4, join as join14 } from "node:path";
+import { fileURLToPath as fileURLToPath3, pathToFileURL } from "node:url";
+
+// scripts/review/start-diff.ts
+init_paths();
+function gitDiff(sh, headless) {
+  return (args) => sh("git", [
+    "--literal-pathspecs",
+    "diff",
+    ...headless ? ["--no-ext-diff", "--no-textconv"] : [],
+    ...args
+  ], !args.includes("-z"));
+}
+function parseNumstat(raw, cfg, excluded) {
+  return raw.split("\0").filter(Boolean).map((line) => {
+    const [add, del, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(line).slice(1);
+    return { path, add, del, kind: classifyPath(path, cfg), excluded: isExcluded(path, excluded, cfg) };
+  });
+}
+var ofKind = (files, kind) => files.filter((f) => f.kind === kind && !f.excluded);
+var changedLines = (rows) => rows.reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0);
+var visibleFiles = (files) => files.filter((f) => !f.excluded && (f.kind === "source" || f.kind === "config" || f.kind === "docs"));
+var routedFiles = (files) => files.filter((f) => f.kind !== "generated" && !f.excluded).map((f) => f.path);
+function captureDiff(diff2, base, head, cfg, excluded) {
+  const files = parseNumstat(diff2(["--no-renames", "--numstat", "-z", base, head]), cfg, excluded);
+  const diffOf = (paths, renameMode) => paths.length ? diff2([renameMode, base, head, "--", ...paths]) : "";
+  const visible = visibleFiles(files);
+  const sourceDiff = diffOf(visible.map((f) => f.path), "--find-renames=100%");
+  const testsDiff = diffOf(ofKind(files, "test").map((f) => f.path), "--no-renames");
+  const routedPaths = routedFiles(files);
+  const routingDiff = routedPaths.length ? diff2(["--find-renames", "--ignore-all-space", "--unified=0", base, head, "--", ...routedPaths]) : "";
+  return { files, excludedFiles: files.filter((f) => f.excluded), visible, sourceDiff, testsDiff, routedPaths, routingDiff };
+}
+function chooseBaseline(input) {
+  const { last, mergeBase, head } = input;
+  const filesGone = last !== void 0 && !input.hasReport;
+  const compatible = last && !filesGone && last.mergeBase === mergeBase && input.isAncestor(last.head, head) ? last : void 0;
+  const relevel = compatible !== void 0 && compatible.head === head && input.level !== void 0 && !input.headless;
+  return { filesGone, compatible, relevel, previous: relevel ? void 0 : compatible };
+}
+
+// scripts/review/start-plan.ts
 init_package();
 init_config();
 init_depth();
-import { execFile as execFile2, execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
-import { copyFileSync as copyFileSync2, existsSync as existsSync12, mkdtempSync as mkdtempSync3, readFileSync as readFileSync13, rmSync as rmSync5, statSync as statSync3, utimesSync as utimesSync2 } from "node:fs";
-import { tmpdir as tmpdir2 } from "node:os";
-import { dirname as dirname4, join as join13 } from "node:path";
-import { fileURLToPath as fileURLToPath3, pathToFileURL } from "node:url";
+import { spawnSync as spawnSync3 } from "node:child_process";
+import { existsSync as existsSync12, readFileSync as readFileSync13 } from "node:fs";
+import { join as join13 } from "node:path";
 
 // scripts/review/estimate.ts
 init_depth();
@@ -36139,64 +36204,233 @@ function estimateReview(input) {
   return estimate;
 }
 
-// scripts/tui/start-preview.ts
+// scripts/review/start-plan.ts
 init_mechanical();
 init_paths();
+init_profiles();
 init_rates();
 init_report();
-init_repo();
 init_routing_signals();
-init_run_context();
 init_settings();
-init_spawn();
-
-// scripts/review/start-diff.ts
-init_paths();
-function gitDiff(sh, headless) {
-  return (args) => sh("git", [
-    "--literal-pathspecs",
-    "diff",
-    ...headless ? ["--no-ext-diff", "--no-textconv"] : [],
-    ...args
-  ], !args.includes("-z"));
-}
-function parseNumstat(raw, cfg, excluded) {
-  return raw.split("\0").filter(Boolean).map((line) => {
-    const [add, del, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(line).slice(1);
-    return { path, add, del, kind: classifyPath(path, cfg), excluded: isExcluded(path, excluded, cfg) };
+init_state();
+init_target();
+init_ultra_lenses();
+var isAncestor = (root) => (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { cwd: root, stdio: "ignore" }).status === 0;
+function planReview(request, sides) {
+  const { subject, headless } = request;
+  const { root, sh, log, warn } = sides;
+  const cfg = loadConfig(root);
+  for (const glob of cfg.exclude) {
+    const problem = excludeProblem(glob);
+    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check config\``);
+  }
+  const excluded = excludePatterns(cfg, request.exclude);
+  const settings = loadSettings();
+  const local = typeof subject === "string" ? void 0 : resolveLocal(subject, sh, request.pinned, sides.snapshot ?? snapshot2);
+  const pr = typeof subject === "string" ? subject : "";
+  const key = local ? local.key : prKey(Number(pr));
+  const label = describeTarget(key);
+  const sinceLast = !local && request.sinceLast === true;
+  const unstated = local?.uncommitted !== void 0 && local.uncommitted.intent === void 0;
+  sides.onTarget?.({ key, label, local, unstated, settings });
+  let head;
+  let mergeBase;
+  let baseBranch;
+  let view;
+  if (local) {
+    head = local.head;
+    mergeBase = local.base;
+  } else {
+    const found2 = sides.pullRequest(pr);
+    if ("end" in found2) return found2;
+    ({ view, head, mergeBase, baseBranch } = found2);
+  }
+  const db = sides.db;
+  const last = sinceLast && db ? lastFinished(db.db, db.repo, Number(pr)) : void 0;
+  const previousDir = last && join13(last.root, last.workspace);
+  const record3 = last && db ? reviewRecordOf(db.db, last.key) : void 0;
+  const readPrevious = (file) => {
+    if (!previousDir) return void 0;
+    try {
+      return readFileSync13(join13(previousDir, file), "utf8");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  };
+  const storedReport = record3 && renderRecord(record3);
+  const baselineReport = storedReport ?? readPrevious("report.md");
+  const ancestor = isAncestor(root);
+  const { filesGone, compatible, relevel, previous: found } = chooseBaseline({
+    last,
+    hasReport: baselineReport !== void 0,
+    mergeBase,
+    head,
+    isAncestor: ancestor,
+    level: request.level,
+    headless
   });
+  if (relevel) log(`${label} was already reviewed at this head (run ${compatible.id}): --${request.level} reviews it again in full.`);
+  if (sinceLast && found === void 0 && !relevel && (last !== void 0 || request.explicitSinceLast)) {
+    warn(filesGone ? `The last completed review (run ${last.id}) has no saved report. Reviewing from the PR merge base.` : "No compatible completed review was found. Reviewing from the PR merge base.");
+  }
+  let unchangedSince;
+  if (found && found.head === head) {
+    if (!request.stopWhenUnchanged) unchangedSince = found;
+    else {
+      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join13(found.root, found.workspace, "report.md");
+      log(`${label} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}` + (headless ? "" : `
+  Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`));
+      return { unchanged: found };
+    }
+  }
+  const previous = unchangedSince ? void 0 : found;
+  const incremental = previous !== void 0;
+  const base = previous ? previous.head : mergeBase;
+  const diff2 = gitDiff(sh, headless);
+  const capture = captureDiff(diff2, base, head, cfg, excluded);
+  const newName = (name) => {
+    try {
+      sh("git", ["grep", "-q", "-w", "-F", "-e", name, base, "--"]);
+      return false;
+    } catch (error) {
+      return error.status === 1;
+    }
+  };
+  const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName);
+  const changes = changeSignals(mechanical);
+  const localFile = (file) => {
+    const path = join13(root, file);
+    return existsSync12(path) ? readFileSync13(path, "utf8") : "";
+  };
+  const notes = localFile(PROJECT_NOTES_PATH);
+  const risk = riskPathRules(notes);
+  for (const e of risk.errors) warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
+  const nonMechanical = new Set(mechanical.riskPaths);
+  const unitCandidates = capture.visible.filter(({ path, kind }) => kind !== "docs" && nonMechanical.has(path)).map(({ path }) => path);
+  const workspaces = workspacesTouched(root, unitCandidates, cfg.paths.units, head, base);
+  const sharedRules = sharedPathRules(notes);
+  for (const e of sharedRules.errors) warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
+  const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules);
+  const { depth, automatic, routing } = routeRun({
+    changes,
+    riskPaths: mechanical.riskPaths,
+    patterns: risk.patterns,
+    override: request.level,
+    unstated,
+    renames: mechanical.groups,
+    units,
+    shared,
+    defaultLevel: request.defaultLevel
+  });
+  const diffBytes = Buffer.byteLength(capture.sourceDiff) + Buffer.byteLength(capture.testsDiff);
+  const history = db ? usageHistory(db.db, db.repo) : [];
+  const stageSamples = db ? stageHistory(db.db, db.repo) : [];
+  let rates;
+  if (settings.rates) {
+    try {
+      rates = ratesFrom(settings.rates);
+    } catch (error) {
+      warn(`warning: rates file ${settings.rates} not used: ${error.message}`);
+    }
+  }
+  const effective = effectiveStages(settings, projectRunsApp(root));
+  const layoutOf2 = (profile) => profile.layout({ subagents: settings.subagents, host: request.host, headless });
+  const estimateFor = (level, skip, ultra = { secondExplain: false, lenses: false }) => estimateReview({
+    level,
+    incremental,
+    diffBytes,
+    skip,
+    history,
+    stageHistory: stageSamples,
+    rates,
+    explainInline: layoutOf2(resolveProfile(DEFAULT_PURPOSE, level)).inline,
+    secondExplain: ultra.secondExplain,
+    lenses: ultra.lenses
+  });
+  const atLevel = (level, purpose) => {
+    const profile = resolveProfile(purpose, level);
+    const layout2 = layoutOf2(profile);
+    const skip = startSkips({ plan: profile, effective, headless });
+    const config = {
+      schema: 1,
+      version: package_default.version,
+      host: request.host ?? null,
+      diffBytes,
+      project: cfg,
+      subagents: settings.subagents,
+      explainInline: layout2.inline,
+      stages: settings.stages,
+      models: settings.models,
+      ...purpose === DEFAULT_PURPOSE ? {} : { purpose }
+    };
+    const second = secondExplainStage({ level, mode: headless ? "headless" : "interactive", config });
+    const lenses = enabledLenses({ level, config });
+    if (second.reason) skip["second-explain"] = second.reason;
+    const estimate = estimateFor(level, skip, { secondExplain: profile.additions && second.run, lenses: profile.additions && lenses.length > 0 });
+    return { profile, layout: layout2, skip, second, lenses, estimate };
+  };
+  return {
+    root,
+    cfg,
+    settings,
+    excluded,
+    key,
+    label,
+    local,
+    view,
+    baseBranch,
+    unstated,
+    head,
+    mergeBase,
+    previous,
+    unchangedSince,
+    incremental,
+    base,
+    record: record3,
+    storedReport,
+    readPrevious,
+    diff: diff2,
+    capture,
+    mechanical,
+    localFile,
+    notes,
+    risk,
+    sharedRules,
+    units,
+    shared,
+    depth,
+    automatic,
+    routing,
+    diffBytes,
+    rates,
+    effective,
+    estimateFor,
+    atLevel
+  };
 }
-var ofKind = (files, kind) => files.filter((f) => f.kind === kind && !f.excluded);
-var changedLines = (rows) => rows.reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0);
-var visibleFiles = (files) => files.filter((f) => !f.excluded && (f.kind === "source" || f.kind === "config" || f.kind === "docs"));
-var routedFiles = (files) => files.filter((f) => f.kind !== "generated" && !f.excluded).map((f) => f.path);
-function captureDiff(diff2, base, head, cfg, excluded) {
-  const files = parseNumstat(diff2(["--no-renames", "--numstat", "-z", base, head]), cfg, excluded);
-  const diffOf = (paths, renameMode) => paths.length ? diff2([renameMode, base, head, "--", ...paths]) : "";
-  const visible = visibleFiles(files);
-  const sourceDiff = diffOf(visible.map((f) => f.path), "--find-renames=100%");
-  const testsDiff = diffOf(ofKind(files, "test").map((f) => f.path), "--no-renames");
-  const routedPaths = routedFiles(files);
-  const routingDiff = routedPaths.length ? diff2(["--find-renames", "--ignore-all-space", "--unified=0", base, head, "--", ...routedPaths]) : "";
-  return { files, excludedFiles: files.filter((f) => f.excluded), visible, sourceDiff, testsDiff, routedPaths, routingDiff };
-}
-function chooseBaseline(input) {
-  const { last, mergeBase, head } = input;
-  const filesGone = last !== void 0 && !input.hasReport;
-  const compatible = last && !filesGone && last.mergeBase === mergeBase && input.isAncestor(last.head, head) ? last : void 0;
-  const relevel = compatible !== void 0 && compatible.head === head && input.level !== void 0 && !input.headless;
-  return { filesGone, compatible, relevel, previous: relevel ? void 0 : compatible };
+function nothingNew(prHead, sh, ancestor) {
+  let ahead = 0;
+  try {
+    if (ancestor(prHead, "HEAD")) ahead = Number(sh("git", ["rev-list", "--count", `${prHead}..HEAD`]));
+  } catch {
+  }
+  let dirty = false;
+  try {
+    dirty = sh("git", ["status", "--porcelain", "--untracked-files=normal"]) !== "";
+  } catch {
+  }
+  const parts = [];
+  if (ahead) parts.push(`this branch has ${ahead} commit${ahead === 1 ? "" : "s"} the PR doesn't: push and run this again, or review ${ahead === 1 ? "it" : "them"} now with --range ${short(prHead)}..HEAD.`);
+  if (dirty) parts.push(`${ahead ? "There are also" : "there are"} uncommitted changes: --uncommitted reviews them.`);
+  return parts.length ? parts.join(" ") : "if you fixed something, push it and run this again.";
 }
 
 // scripts/tui/start-preview.ts
-init_state();
 init_target();
 init_testing();
-init_profiles();
-init_ultra_lenses();
 function readOnlyDb(root) {
   const path = dbPath();
-  if (!existsSync12(path)) return void 0;
+  if (!existsSync13(path)) return void 0;
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   const db = new DatabaseSync(path);
   try {
@@ -36210,12 +36444,12 @@ function readOnlyDb(root) {
 }
 function previewSnapshot(parent, staged) {
   const fixed = "ReviewKit", at2 = "@0 +0000";
-  const dir = mkdtempSync3(join13(tmpdir2(), "reviewkit-preview-index-"));
+  const dir = mkdtempSync3(join14(tmpdir2(), "reviewkit-preview-index-"));
   try {
     const run = (args, env4 = process.env) => execFileSync9("git", args, { encoding: "utf8", env: env4, stdio: noInput() }).trim();
     const index = run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-    const copy = join13(dir, "index");
-    if (existsSync12(index)) {
+    const copy = join14(dir, "index");
+    if (existsSync13(index)) {
       const stat = statSync3(index);
       copyFileSync2(index, copy);
       utimesSync2(copy, stat.atime, stat.mtime);
@@ -36245,7 +36479,13 @@ function detectTarget() {
   if (typeof values.range === "string") return { kind: "range", range: values.range };
   return { kind: "uncommitted", staged: false };
 }
-var isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
+var Unavailable = class extends Error {
+  constructor(message, label) {
+    super(message);
+    this.label = label;
+  }
+  label;
+};
 function previewStart(input) {
   const notes = [];
   const note = (line) => {
@@ -36258,140 +36498,57 @@ function previewStart(input) {
     return trim ? output.trim() : output;
   };
   const qa = input.purpose === TESTING_PURPOSE;
-  const local = target.kind === "commit" ? { commit: target.rev } : target.kind === "range" ? { range: target.range } : target.kind === "uncommitted" ? { uncommitted: true, staged: target.staged } : void 0;
+  const subject = target.kind === "commit" ? { commit: target.rev } : target.kind === "range" ? { range: target.range } : target.kind === "uncommitted" ? { uncommitted: true, staged: target.staged } : String(target.pr);
   const fallbackLabel = target.kind === "pr" ? `PR #${target.pr}` : target.kind === "commit" ? `commit ${target.rev}` : target.kind === "range" ? `range ${target.range}` : `${target.staged ? "staged" : "uncommitted"} changes`;
-  const stop = (problem, label2 = fallbackLabel) => ({ target, label: label2, notes, problem, estimates: [] });
+  const stop = (problem, label = fallbackLabel) => ({ target, label, notes, problem, estimates: [] });
   const cfg = loadConfig(root);
   for (const glob of [...cfg.exclude, ...input.exclude]) {
     const problem = excludeProblem(glob);
     if (problem) return stop(`exclude ${JSON.stringify(glob)} ${problem}`);
   }
-  const excluded = excludePatterns(cfg, input.exclude);
-  const settings = loadSettings();
-  let key;
-  let head;
-  let mergeBase;
   let asOf;
-  if (local) {
-    let resolved;
-    try {
-      resolved = resolveLocal(local, sh, void 0, previewSnapshot);
-    } catch (error) {
-      if (error instanceof TargetUnresolved) return stop(error.message);
-      throw error;
-    }
-    ;
-    ({ key, head, base: mergeBase } = resolved);
-  } else {
-    const pr = String(target.pr);
-    key = prKey(Number(pr));
+  const fromClone = (pr) => {
+    const label = describeTarget(prKey(Number(pr)));
     let view;
     try {
       view = viewPr(pr, sh);
     } catch (error) {
-      return stop(`gh couldn't read PR #${pr}: ${(error.stderr || error.message).trim().split("\n")[0]}`);
+      throw new Unavailable(`gh couldn't read PR #${pr}: ${(error.stderr || error.message).trim().split("\n")[0]}`);
     }
-    head = view.headRefOid;
+    const head = view.headRefOid;
     try {
       sh("git", ["cat-file", "-e", `${head}^{commit}`]);
     } catch {
-      return stop(`PR #${pr}'s head ${short(head)} isn't in this clone yet. run start fetches it; the level and estimates show once it is here (git fetch origin pull/${pr}/head)`, describeTarget(key));
+      throw new Unavailable(`PR #${pr}'s head ${short(head)} isn't in this clone yet. run start fetches it; the level and estimates show once it is here (git fetch origin pull/${pr}/head)`, label);
     }
+    let mergeBase;
     try {
       mergeBase = sh("git", ["merge-base", `origin/${view.baseRefName}`, head]);
     } catch {
-      return stop(`origin/${view.baseRefName}, PR #${pr}'s base, isn't in this clone or shares no history with its head. run start fetches it`, describeTarget(key));
+      throw new Unavailable(`origin/${view.baseRefName}, PR #${pr}'s base, isn't in this clone or shares no history with its head. run start fetches it`, label);
     }
     asOf = `As of your last fetch: the PR's head and origin/${view.baseRefName} as this clone has them. run start fetches both first, so its diff and estimates can differ.`;
-  }
-  const label = describeTarget(key);
+    return { view, head, mergeBase };
+  };
   const opened = readOnlyDb(root);
   try {
-    const sinceLast = !local && !input.full && !qa;
-    const last = sinceLast && opened ? lastFinished(opened.db, opened.repo, Number(key.slice(3))) : void 0;
-    const hasReport = last !== void 0 && (() => {
-      const record3 = opened && reviewRecordOf(opened.db, last.key);
-      return record3 !== void 0 && renderRecord(record3) !== void 0 || existsSync12(join13(last.root, last.workspace, "report.md"));
-    })();
-    const { previous } = chooseBaseline({ last, hasReport, mergeBase, head, isAncestor, level: void 0, headless: false });
-    const unchanged = previous && previous.head === head ? previous.id : void 0;
-    const builtOn = unchanged ? void 0 : previous;
-    const incremental = builtOn !== void 0;
-    const base = builtOn ? builtOn.head : mergeBase;
-    const diff2 = gitDiff(sh, false);
-    const capture = captureDiff(diff2, base, head, cfg, excluded);
-    const newName = (name) => {
-      try {
-        sh("git", ["grep", "-q", "-w", "-F", "-e", name, base, "--"]);
-        return false;
-      } catch (error) {
-        return error.status === 1;
-      }
-    };
-    const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName);
-    const changes = changeSignals(mechanical);
-    const notesFile = join13(root, PROJECT_NOTES_PATH);
-    const projectNotes = existsSync12(notesFile) ? readFileSync13(notesFile, "utf8") : "";
-    const risk = riskPathRules(projectNotes);
-    for (const e of risk.errors) note(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
-    const nonMechanical = new Set(mechanical.riskPaths);
-    const unitCandidates = capture.visible.filter(({ path, kind }) => kind !== "docs" && nonMechanical.has(path)).map(({ path }) => path);
-    const workspaces = workspacesTouched(root, unitCandidates, cfg.paths.units, head, base);
-    const sharedRules = sharedPathRules(projectNotes);
-    for (const e of sharedRules.errors) note(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
-    const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules);
-    const { depth } = routeRun({
-      changes,
-      riskPaths: mechanical.riskPaths,
-      patterns: risk.patterns,
-      override: void 0,
-      unstated: false,
-      defaultLevel: void 0,
-      renames: mechanical.groups,
-      units,
-      shared
-    });
-    const diffBytes = Buffer.byteLength(capture.sourceDiff) + Buffer.byteLength(capture.testsDiff);
-    const history = opened ? usageHistory(opened.db, opened.repo) : [];
-    const samples = opened ? stageHistory(opened.db, opened.repo) : [];
-    let rates;
-    if (settings.rates) {
-      try {
-        rates = ratesFrom(settings.rates);
-      } catch (error) {
-        note(`warning: rates file ${settings.rates} not used: ${error.message}`);
-      }
+    let plan;
+    try {
+      plan = planReview({
+        subject,
+        sinceLast: !input.full && !qa,
+        exclude: input.exclude,
+        stopWhenUnchanged: false
+      }, { root, sh, snapshot: previewSnapshot, db: opened, pullRequest: fromClone, log: note, warn: note });
+    } catch (error) {
+      if (error instanceof Unavailable) return stop(error.message, error.label);
+      if (error instanceof TargetUnresolved) return stop(error.message);
+      throw error;
     }
-    const effective = effectiveStages(settings, projectRunsApp(root));
+    if (!("automatic" in plan)) throw new Error("the preview stopped before its plan");
+    const { label, capture, previous, unchangedSince, automatic } = plan;
     const estimates = LEVELS.map((level) => {
-      const profile = resolveProfile(input.purpose, level);
-      const layout2 = profile.layout({ subagents: settings.subagents, headless: false });
-      const skip = startSkips({ plan: profile, effective, headless: false });
-      const config = {
-        schema: 1,
-        version: package_default.version,
-        host: null,
-        diffBytes,
-        project: cfg,
-        subagents: settings.subagents,
-        explainInline: layout2.inline,
-        stages: settings.stages,
-        models: settings.models
-      };
-      const second = secondExplainStage({ level, mode: "interactive", config });
-      if (second.reason) skip["second-explain"] = second.reason;
-      const estimate = estimateReview({
-        level,
-        incremental,
-        diffBytes,
-        skip,
-        history,
-        stageHistory: samples,
-        rates,
-        explainInline: layout2.inline,
-        secondExplain: profile.additions && second.run,
-        lenses: profile.additions && enabledLenses({ level, config }).length > 0
-      });
+      const { estimate } = plan.atLevel(level, input.purpose);
       return {
         level,
         inputTokens: estimate.inputTokens,
@@ -36409,10 +36566,12 @@ function previewStart(input) {
       label,
       notes,
       change: { files: routed2.length, lines: changedLines(routed2), excluded: capture.excludedFiles.length },
-      ...builtOn ? { incremental: { run: builtOn.id, since: short(builtOn.head) } } : {},
-      ...unchanged ? { unchanged } : {},
+      ...previous ? { incremental: { run: previous.id, since: short(previous.head) } } : {},
+      // With no commits since that review, run start only points at it, unless a level or --full asks for a new look:
+      // that reviews it in full, so the estimates are for a full review.
+      ...unchangedSince ? { unchanged: unchangedSince.id } : {},
       ...asOf ? { asOf } : {},
-      route: { level: depth.level, reason: depth.reason, risk: depth.risk },
+      route: { level: automatic.level, reason: automatic.reason, risk: automatic.risk },
       estimates
     };
   } finally {
@@ -36437,7 +36596,7 @@ function previewChild(json) {
   }
 }
 function tuiBundle(from = dirname4(fileURLToPath3(import.meta.url))) {
-  const file = [join13(from, "reviewkit-tui.mjs"), join13(from, "..", "..", "dist", "reviewkit-tui.mjs")].find((path) => existsSync12(path));
+  const file = [join14(from, "reviewkit-tui.mjs"), join14(from, "..", "..", "dist", "reviewkit-tui.mjs")].find((path) => existsSync13(path));
   if (!file) throw new Error("reviewkit ui: dist/reviewkit-tui.mjs not found, so the start can't be previewed");
   return file;
 }
@@ -36447,31 +36606,62 @@ function previewEnv(root, objects) {
   const alternates = [own, process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(":");
   return { ...withoutSession(process.env), GIT_OPTIONAL_LOCKS: "0", GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" };
 }
-function previewInChild(root, input, signal, bundle = tuiBundle()) {
+var PREVIEW_TIMEOUT_MS = 5 * 6e4;
+var MAX_OUTPUT = 64 * 1024 * 1024;
+function previewInChild(root, input, signal, bundle = tuiBundle(), timeoutMs = PREVIEW_TIMEOUT_MS) {
   return new Promise((resolve3, reject) => {
+    if (signal?.aborted) return reject(new Error("the preview was stopped"));
     let objects;
     let env3;
     try {
-      objects = mkdtempSync3(join13(tmpdir2(), "reviewkit-preview-objects-"));
+      objects = mkdtempSync3(join14(tmpdir2(), "reviewkit-preview-objects-"));
       env3 = previewEnv(root, objects);
     } catch (error) {
       return reject(error);
     }
     const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`;
-    execFile2(
+    const child = spawnGroup(
       process.execPath,
       ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script, JSON.stringify(input)],
-      { cwd: root, env: env3, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 6e4 },
-      (error, stdout, stderr) => {
-        rmSync5(objects, { recursive: true, force: true });
-        if (error) return reject(new Error(firstLine(stderr, error.message.split("\n")[0])));
-        try {
-          resolve3(JSON.parse(stdout));
-        } catch {
-          reject(new Error("the preview printed no result"));
-        }
-      }
+      { cwd: root, env: env3, stdio: ["ignore", "pipe", "pipe"] }
     );
+    let stdout = "";
+    let stderr = "";
+    let stopped;
+    const stop = (why) => {
+      if (stopped) return;
+      stopped = why;
+      stopGroup(child);
+    };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (stdout.length > MAX_OUTPUT) stop("printed too much");
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < MAX_OUTPUT) stderr += chunk;
+    });
+    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
+    const onAbort = () => stop("was stopped");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    let settled2 = false;
+    const done = (code, error) => {
+      if (settled2) return;
+      settled2 = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      rmSync5(objects, { recursive: true, force: true });
+      if (stopped) return reject(new Error(`the preview ${stopped}`));
+      if (error || code !== 0) return reject(new Error(firstLine(stderr, error?.message ?? `the preview exited with ${code}`)));
+      try {
+        resolve3(JSON.parse(stdout));
+      } catch {
+        reject(new Error("the preview printed no result"));
+      }
+    };
+    child.on("error", (error) => done(null, error));
+    child.on("close", (code) => done(code));
   });
 }
 var SESSION_ENV = ["REVIEWKIT_SESSION", "REVIEWKIT_HEADLESS_RUN", "REVIEWKIT_HEADLESS_STAGE"];
