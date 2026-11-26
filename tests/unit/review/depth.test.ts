@@ -131,6 +131,15 @@ describe('risk paths', () => {
     expect(errors).toEqual([expect.stringMatching(/^line 5: Risk paths bullet `\[` is not a valid regex/)])
     expect(() => riskPatterns(notes)).not.toThrow()
   })
+
+  it('ignores headings inside a code fence (#42)', () => {
+    // A fenced example of the notes format must not turn Risk paths on, or off.
+    const notes = [
+      '## Example', '```md', '## Risk paths', '```', '- `^docs/`',
+      '## Risk paths', '- `^src/sends/`', '~~~', '## Other', '~~~', '- `^src/billing/`',
+    ].join('\n')
+    expect(riskPathRules(notes).patterns.map(String)).toEqual(['/^src\\/sends\\//', '/^src\\/billing\\//'])
+  })
 })
 
 describe('review input estimate', () => {

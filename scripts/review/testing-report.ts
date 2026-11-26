@@ -15,6 +15,7 @@ import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { isStoredLevel } from './depth'
 import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
+import { escapeInline } from './markdown'
 import { manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
 import type { ReportView, RunRender } from './profiles'
 import { checklistFor, inlineNote, plain as reportText, publish, renderReview, type Prose } from './report'
@@ -43,7 +44,7 @@ export type Outcome = 'failed' | 'worked' | 'unclear' | 'person' | 'untested'
 export const OUTCOME_WORDS: Record<Outcome, string> = { failed: 'Failed', worked: 'Worked', unclear: "Couldn't tell", person: 'Left for a person', untested: 'Not tested' }
 const RISKS = ['H', 'M', 'L']
 
-const plain = (value: string) => value.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]|]/g, '\\$&')
+const plain = (value: string) => escapeInline(value, { collapse: true, trim: true, pipes: true })
 const singleLine = (value: string) => value.replace(/[\r\n\t]+/g, ' ').trim()
 
 /** A case's outcome: its probe, or the result of the manual check that covers it. */

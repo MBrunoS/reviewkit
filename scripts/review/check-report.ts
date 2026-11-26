@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import type { Args } from './args'
 import { openRun } from './run-context'
 import { kindOf, NON_PR_KEY } from './target'
+import { sectionBody } from './markdown'
 import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
 import { reviewRecordOf } from './state'
@@ -136,9 +137,9 @@ export const REMOVED_VERDICTS = ['Replaced', 'Fewer situations', 'Dropped on pur
  * slip a gap past the report.
  */
 export function removedBehaviourVerdicts(explain: string): { verdict: string; known: boolean; text: string }[] {
-  const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain)
-  if (!m) return []
-  return m[1]
+  const body = sectionBody(explain, String.raw`Removed behaviour\s*$`)
+  if (body === undefined) return []
+  return body
     .split('\n')
     .filter((l) => /^\|/.test(l))
     .slice(2)
@@ -237,8 +238,7 @@ export function reportProblems(
     problems.push('missing the verdict line ("**n blockers · n should fix · n test improvements · n follow-ups**: …")')
   }
   const section = (heading: string) => {
-    const m = new RegExp(`^## ${heading}\\s*$([\\s\\S]*?)(?=^## |^---|$(?![\\s\\S]))`, 'm').exec(report)
-    return m ? m[1].trim() : undefined
+    return sectionBody(report, String.raw`${heading}\s*$`, { stopAt: '^---' })?.trim()
   }
   const what = section('What this PR does')
   if (what === undefined) problems.push('missing "## What this PR does"')

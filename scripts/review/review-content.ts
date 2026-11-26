@@ -4,6 +4,7 @@ import type { RenderableReview } from './state'
 import type { ReadingEntry } from './reading-guide'
 import type { ManualCheck } from './manual-checklist'
 import type { SettledNote, SettledRef } from './settled'
+import { escapeInline, sectionBody, sectionPattern } from './markdown'
 
 export interface FindingText {
   title?: string
@@ -33,10 +34,10 @@ const unescape = (value: string) => value.replace(/\\([\\`*_\[\]])/g, '$1')
 const cells = (row: string) => row.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim())
 
 export function parseSummary(markdown: string, subject: Review['subject']): { summary: string[]; changes: ReviewChange[]; changesLabel: string; summaryNotes?: string } {
-  markdown = markdown.replace(/^## Focus\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm, '')
+  markdown = markdown.replace(sectionPattern(String.raw`Focus\s*\n`, { flags: 'gm' }), '')
   const intro = markdown.split(/^## /m)[0]
   const summary = [...intro.matchAll(/^- (.+)$/gm)].map((match) => match[1])
-  const body = /^## How it's built\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(markdown)?.[1] ?? ''
+  const body = sectionBody(markdown, String.raw`How it's built\s*\n`) ?? ''
   const rows = body.split('\n').filter((row) => /^\|/.test(row))
   const changes = rows.slice(2).map((row): ReviewChange => {
     const [change, where = '', explainedBy = ''] = cells(row)
@@ -66,13 +67,13 @@ export function parseSummary(markdown: string, subject: Review['subject']): { su
     return { change, locations, explainedBy }
   })
   const introNotes = intro.replace(/^- .+$/gm, '').trim()
-  const other = markdown.slice(intro.length).replace(/^## How it's built\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/m, '').trim()
+  const other = markdown.slice(intro.length).replace(sectionPattern(String.raw`How it's built\s*\n`), '').trim()
   const tableNotes = body.split('\n').filter((row) => !/^\|/.test(row)).join('\n').trim()
   const summaryNotes = [introNotes, tableNotes, other].filter(Boolean).join('\n\n')
   return { summary, changes, changesLabel: cells(rows[0] ?? '')[2] ?? 'Explained by', ...(summaryNotes ? { summaryNotes } : {}) }
 }
 
-const plain = (value: string) => value.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]]/g, '\\$&')
+const plain = (value: string) => escapeInline(value)
 export function sourceLocation(subject: Review['subject'], point: ChangeLocation, local: boolean): string {
   const { path, startLine, endLine, revision } = point
   const label = `${path}:${startLine}${startLine === endLine ? '' : `-${endLine}`}`
