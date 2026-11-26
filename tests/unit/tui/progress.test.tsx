@@ -14,7 +14,7 @@ import { App, type Size } from '../../../scripts/tui/app'
 import { duration } from '../../../scripts/tui/progress'
 import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
 import { initialRun, openSource, type ReviewSource } from '../../../scripts/tui/source'
-import { codeReview, INJECTED, PAYLOADS } from './fixtures'
+import { codeReview, flat, INJECTED, paneText, PAYLOADS } from './fixtures'
 import { makeRepo, seedActive, seedRun, step } from './seed'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -135,15 +135,15 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
       fits(text, size)
       expect(text).toMatchSnapshot(`${name} ${label}`)
     }
-    expect(frames.starting).toMatch(/▶ plan\s+(?:running\s+)?1m 01s/)
-    expect(frames.starting).toMatch(/· audit\s+(?:pending\s+)?after plan/)
-    expect(frames.starting).toMatch(/- nearby\s+(?:skipped\s+)?Standard: runs at/)
+    expect(frames.starting).toMatch(/▶ Plan\s+(?:running\s+)?1m 01s/)
+    expect(frames.starting).toMatch(/· Audit\s+(?:pending\s+)?after plan/)
+    expect(frames.starting).toMatch(/- Nearby\s+(?:skipped\s+)?Standard: runs at/)
     expect(frames.starting).toContain('Revert  waiting · starts before the audit')
-    expect(frames.auditing).toMatch(/✓ plan\s+(?:done\s+)?1m 41s/)
-    expect(frames.auditing).toMatch(/▶ audit\s+(?:running\s+)?3s/)
+    expect(frames.auditing).toMatch(/✓ Plan\s+(?:done\s+)?1m 41s/)
+    expect(frames.auditing).toMatch(/▶ Audit\s+(?:running\s+)?3s/)
     expect(frames.auditing).toContain('Revert  running')
-    expect(frames.failed).toMatch(/✗ audit\s+(?:failed\s+)?33s  audit.md was not written/)
-    expect(frames.failed).toContain('Revert  done · 3 detects-change · 1 still-passes (new case)')
+    expect(frames.failed).toMatch(/✗ Audit\s+(?:failed\s+)?33s\s+audit.md was not written/)
+    expect(paneText(frames.failed)).toContain(flat('Revert  done · 3 detects-change · 1 still-passes (new case)'))
     // A failed stage may begin again.
     expect(frames.failed).toContain('Next: audit')
     view.close()
@@ -167,7 +167,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     view.close()
   })
 
-  it('offers the report once the run finishes, and opens it on enter', async () => {
+  it('adds the report\'s tabs once the run finishes, stays on Stages, and opens Findings with 1', async () => {
     const run = seedActive(dbFile, root, { skip: { nearby: STANDARD_NEARBY, handoff: 'off', execute: 'off' } })
     for (const stage of ['plan', 'explain', 'audit', 'report'] as const) {
       step(dbFile, run, 'begin', stage)
@@ -177,7 +177,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     step(dbFile, run, 'begin', 'finish')
     const view = watch(run, size)
     await view.start()
-    expect(view.frame()).toMatch(/▶ finish\s+(?:running\s+)?/)
+    expect(view.frame()).toMatch(/▶ Finish\s+(?:running\s+)?/)
     const db = openDb(dbFile)
     try {
       const { saveReviewRecord, stageStep } = await import('../../../scripts/review/state')
@@ -187,13 +187,21 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     } finally {
       db.close()
     }
-    const finished = await view.tick()
+    await view.tick()
+    // Finding it finished, the review screen loads its report: one more render.
+    await settle()
+    const finished = view.frame()
     fits(finished, size)
     expect(finished).toMatchSnapshot(`${name} finished`)
-    expect(finished).toContain('Finished in 2m 05s · enter opens the report')
-    view.app.stdin.write('\r')
+    expect(finished).toContain('Finished in 2m 05s')
+    // The report's tabs join the strip in front of Stages, and Stages stays open.
+    expect(finished).toMatch(/Findings 5 {3}Reading guide 8 {3}Stages 5\/8/)
+    expect(finished).toMatch(/✓ Finish\s+(?:done\s+)?5s/)
+    // 1: the first tab, Findings.
+    view.app.stdin.write('1')
     await settle()
     expect(view.frame()).toContain('Request changes')
+    expect(view.frame()).toMatch(/Findings 5 {3}Reading guide 8 {3}Stages/)
     view.close()
   })
 })
@@ -206,7 +214,7 @@ describe('run progress follows the run profile', () => {
     await view.start()
     const frame = await view.tick()
     expect(frame).toMatchSnapshot('lite')
-    expect(frame).toMatch(/▶ report\s+running\s+1s\s+the whole review, in one pass/)
+    expect(frame).toMatch(/▶ Report\s+running\s+1s\s+the whole review, in one pass/)
     expect(frame).toContain('Revert  off · Lite runs no revert check')
     view.close()
   })
@@ -219,14 +227,15 @@ describe('run progress follows the run profile', () => {
     const frame = await view.tick()
     expect(frame).toMatchSnapshot('qa')
     expect(frame).toContain('PR #7 · standard QA')
-    expect(frame).toMatch(/- audit\s+skipped\s+QA run: no code review/)
+    expect(frame).toMatch(/- Audit\s+skipped\s+QA run: no code review/)
     expect(frame).not.toContain('only for an untested')
     view.close()
 
     const review = seedActive(dbFile, root, { head: 'h10' })
-    const standard = watch(review, SIZES[0])
+    // Wide enough for the whole of the execute stage's reason on its row.
+    const standard = watch(review, { columns: 140, rows: 30 })
     await standard.start()
-    expect(await standard.tick()).toMatch(/· execute\s+pending\s+after plan, audit · only for an untested high-risk case/)
+    expect(await standard.tick()).toMatch(/· Execute\s+pending\s+after plan, audit · only for an untested high-risk case/)
     standard.close()
   })
 })
@@ -242,7 +251,7 @@ describe('polling', () => {
     expect(await view.tick(2)).toMatch(/Running plan · 3s/)
     step(dbFile, run, 'done', 'plan')
     const after = await view.tick()
-    expect(after).toMatch(/✓ plan\s+done\s+3s/)
+    expect(after).toMatch(/✓ Plan\s+done\s+3s/)
     expect(after).toMatch(/Next: explain, audit · 4s/)
     view.close()
   })
@@ -252,7 +261,7 @@ describe('polling', () => {
     const view = watch(run, SIZES[0])
     await view.start()
     expect(view.measure).toHaveBeenCalledTimes(1)
-    expect(await view.tick()).toContain('~850k of 2.00M input tokens · within the soft budget · measured 1s ago')
+    expect(paneText(await view.tick())).toContain('~850k of 2.00M input tokens · within the soft budget · measured 1s ago')
     await view.tick(13)
     expect(view.measure).toHaveBeenCalledTimes(1)
     await view.tick(1)
@@ -290,7 +299,7 @@ describe('polling', () => {
     expect(view.frame()).toContain('Tokens  not measured yet')
     view.app.stdin.write('r')
     await settle()
-    expect(view.frame()).toContain('ReviewKit · history')
+    expect(view.frame()).toContain('reviewkit  history')
     expect(signal?.aborted).toBe(true)
     view.close()
   })
@@ -325,7 +334,7 @@ describe('polling', () => {
     }
     const stopped = await view.tick()
     expect(stopped).toContain('Stopped after 30s: cancelled')
-    expect(stopped).toMatch(/✗ plan\s+failed\s+30s\s+Run cancelled/)
+    expect(stopped).toMatch(/✗ Plan\s+failed\s+30s\s+Run cancelled/)
     const polls = view.progress.mock.calls.length
     await view.tick(5)
     expect(view.progress.mock.calls.length).toBe(polls)
@@ -365,7 +374,7 @@ describe('the budget, as checkpoint() checks it', () => {
     await view.start()
     const frame = await view.tick()
     expect(frame).toContain('Running plan')
-    expect(frame).toContain('Tokens  ? of 1k input tokens · No attributable host token records were found · last recorded ~5k')
+    expect(paneText(frame)).toContain(flat('Tokens  ? of 1k input tokens · No attributable host token records were found · last recorded ~5k'))
     expect(frame).not.toContain('checkpoint')
     expect(frame).not.toContain('measured')
     view.close()
@@ -379,7 +388,7 @@ describe('the budget, as checkpoint() checks it', () => {
     const running = await view.tick()
     // The headline keeps the running stage; the box says when the agent asks.
     expect(running).toContain('▶ Running plan')
-    expect(running).toContain('~5k of 1k input tokens · budget spent; the agent asks at its next `next` or `work` call')
+    expect(paneText(running)).toContain('~5k of 1k input tokens · budget spent; the agent asks at its next `next` or `work` call')
     expect(running).toContain('Budget checkpoint: spent with optional work left (execute, nearby)')
     step(dbFile, run, 'done', 'plan')
     const between = await view.tick()
@@ -407,15 +416,15 @@ describe('run progress entry points', () => {
     await settle()
     const picker = stripVTControlCharacters(app.lastFrame() ?? '')
     expect(picker).toMatchSnapshot('picker with an active run')
-    expect(picker).toContain('1 still going · 1 finished')
-    expect(picker.indexOf(active.id)).toBeLessThan(picker.indexOf(finished.id))
+    expect(picker).toMatch(/Still going 1[\s\S]*Finished 1/)
     app.stdin.write('\r')
     await settle()
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain(`run ${active.id}`)
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Next: plan, explain')
+    // History, and enter on the run still going (first) follows it again.
     app.stdin.write('r')
     await settle()
-    app.stdin.write('\u001B')
+    app.stdin.write('\r')
     await settle()
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Next: plan, explain')
     app.unmount()

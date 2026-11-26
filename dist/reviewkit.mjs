@@ -12751,6 +12751,7 @@ __export(settings_exports, {
   DEFAULT_CONTEXT_LIMITS: () => DEFAULT_CONTEXT_LIMITS,
   DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
   HEADLESS_BUDGET_POLICIES: () => HEADLESS_BUDGET_POLICIES,
+  applySettingsPatch: () => applySettingsPatch,
   configDir: () => configDir,
   effectiveStages: () => effectiveStages,
   limitsFor: () => limitsFor,
@@ -13012,27 +13013,29 @@ function mergeLimits(current, patch) {
   }
   return merged;
 }
+function applySettingsPatch(patch, env = process.env) {
+  mergeSettings(patch);
+  const current = loadSettings(env);
+  const next2 = mergeSettings({
+    ...current,
+    ...patch,
+    retention: { ...current.retention, ...patch.retention },
+    budget: {
+      ...current.budget,
+      ...patch.budget,
+      tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
+      limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits))
+    },
+    stages: { ...current.stages, ...patch.stages },
+    models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } }
+  });
+  return setupSettings(env, { settings: next2 });
+}
 function main6({ positionals, values: values2 }) {
   if (positionals.join(" ") === "init" && !values2.json) return setup({ positionals: [], values: values2 });
   if (positionals.length) {
     if (positionals.join(" ") !== "set" || !values2.json) usageError("usage: reviewkit settings [init | set --json] (patch on stdin)");
-    const patch = JSON.parse(readFileSync11(0, "utf8"));
-    mergeSettings(patch);
-    const current = loadSettings();
-    const next2 = mergeSettings({
-      ...current,
-      ...patch,
-      retention: { ...current.retention, ...patch.retention },
-      budget: {
-        ...current.budget,
-        ...patch.budget,
-        tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
-        limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits))
-      },
-      stages: { ...current.stages, ...patch.stages },
-      models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } }
-    });
-    setupSettings(process.env, { settings: next2 });
+    applySettingsPatch(JSON.parse(readFileSync11(0, "utf8")));
   } else if (values2.json) usageError("usage: reviewkit settings [init | set --json]");
   console.log(JSON.stringify(settingsInForce(), null, 2));
 }

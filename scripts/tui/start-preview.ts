@@ -27,6 +27,7 @@
  * - The child process leads its own process group: leaving the wizard stops
  *   it and the gh or git it waits on, which would otherwise run to the end.
  */
+import { readTargets, type Targets } from './targets'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -381,6 +382,8 @@ export interface Starter {
   preview(input: PreviewInput, signal?: AbortSignal): Promise<StartPreview>
   /** Run `reviewkit` with these arguments (the wizard's `run start …`). */
   start(argv: string[], signal?: AbortSignal): Promise<StartOutcome>
+  /** The open PRs, this branch's commits and the uncommitted work, for the wizard's lists (targets.ts). Without it, targets are typed. */
+  targets?(signal?: AbortSignal): Promise<Targets>
 }
 
 export function openStarter(root: string): Starter {
@@ -388,6 +391,7 @@ export function openStarter(root: string): Starter {
     runsApp: () => projectRunsApp(root),
     preview: (input, signal) => previewInChild(root, input, signal),
     start: (argv, signal) => runCli(root, argv, signal),
+    targets: (signal) => readTargets(root, signal),
   }
 }
 
@@ -410,5 +414,14 @@ export function safeStarter(starter: Starter): Starter {
         return Promise.reject(new Error(safeText((error as Error).message)))
       }
     },
+    ...(starter.targets ? {
+      targets: (signal?: AbortSignal) => {
+        try {
+          return starter.targets!(signal).then(sanitize, clean)
+        } catch (error) {
+          return Promise.reject(new Error(safeText((error as Error).message)))
+        }
+      },
+    } : {}),
   }
 }

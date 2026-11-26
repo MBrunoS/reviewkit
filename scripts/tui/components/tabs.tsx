@@ -4,7 +4,8 @@ import {
   disputed, guideEntries, lineOf, handoff, howTested, locationOf, locationText, SECTIONS, titleOf, GROUPS,
   type Mark, type Review, type ReviewFinding,
 } from '../model'
-import { CHECK_GLYPH, GLYPH, MUTED, OUTCOME_GLYPH, riskColor, TONE } from '../theme'
+import { C, CHECK_GLYPH, GLYPH, MUTED, OUTCOME_GLYPH, riskTone, TONE } from '../theme'
+import { Badge } from './Pane'
 import type { Detail, Section } from './List'
 
 const markText = (mark: Mark | undefined): string =>
@@ -27,8 +28,10 @@ function findingDetails(finding: ReviewFinding, mark: Mark | undefined): Detail[
 
 export function findingSections(review: Review, marks: ReadonlyMap<string, Mark>, width: number): Section[] {
   const wide = width >= 80
+  const colors: Record<string, string> = { Blockers: TONE.bad, 'Should fix': TONE.warn, 'Also noted': C.info }
   return SECTIONS.map((section) => ({
     heading: section.name,
+    color: colors[section.name],
     items: review.findings
       .filter((f) => (section.categories as readonly string[]).includes(f.category))
       .map((finding) => {
@@ -41,11 +44,12 @@ export function findingSections(review: Review, marks: ReadonlyMap<string, Mark>
           search: [titleOf(finding), finding.rule, finding.category, at?.path, finding.evidence.text, finding.fix],
           head: (selected: boolean) => (
             <Text>
-              <Text color={riskColor(finding.risk)}>{mark ? (mark.decision === 'filed' ? GLYPH.filed : GLYPH.dismissed) : GLYPH.finding} {finding.risk} </Text>
+              <Badge tone={riskTone(finding.risk)}>{finding.risk}</Badge>{' '}
+              {mark ? <Text color={selected ? undefined : mark.decision === 'filed' ? TONE.good : MUTED}>{mark.decision === 'filed' ? GLYPH.filed : GLYPH.dismissed} </Text> : null}
               <Text bold={selected} strikethrough={mark?.decision === 'dismissed'}>{label}</Text>
-              {disputed(finding) ? <Text color={MUTED}> (disputed)</Text> : null}
-              {mark ? <Text color={MUTED}> [{markText(mark)}]</Text> : null}
-              {wide && at ? <Text color={MUTED}>  {locationText(at)}</Text> : null}
+              {disputed(finding) ? <Text color={selected ? undefined : MUTED}> (disputed)</Text> : null}
+              {mark ? <Text color={selected ? undefined : MUTED}> [{markText(mark)}]</Text> : null}
+              {wide && at ? <Text color={selected ? undefined : MUTED}>  {locationText(at)}</Text> : null}
             </Text>
           ),
           details: () => findingDetails(finding, mark),
@@ -59,7 +63,8 @@ export function guideSections(review: Review): Section[] {
   return GROUPS.map((group) => {
     const inGroup = entries.filter((entry) => entry.group === group)
     return {
-      heading: `${group} (${inGroup.length})`,
+      heading: group,
+      color: group === GROUPS[0] ? TONE.warn : group === GROUPS[1] ? C.accent : MUTED,
       items: inGroup.map((entry) => ({
         id: `${group}:${entry.path}`,
         location: { path: entry.path, line: lineOf(entry.line) },
@@ -67,7 +72,7 @@ export function guideSections(review: Review): Section[] {
         head: (selected: boolean) => (
           <Text>
             <Text bold={selected}>{entry.path}:{lineOf(entry.line)}</Text>
-            <Text color={MUTED}>  +{entry.changed}{entry.removed ? ' removed' : ''}  </Text>
+            <Text color={selected ? undefined : MUTED}>  +{entry.changed}{entry.removed ? ' removed' : ''}  </Text>
             {entry.evidence.join('; ')}
           </Text>
         ),
@@ -86,16 +91,16 @@ export function handoffSections(review: Review): Section[] {
   const checkGlyph = (status: string | undefined) => CHECK_GLYPH[(status ?? 'pending') as keyof typeof CHECK_GLYPH] ?? ' '
   return [
     {
-      heading: `Cases (${cases.length})`,
+      heading: 'Cases',
       items: cases.map(({ item, outcome, word }) => ({
         id: `case:${item.id}`,
         search: [item.id, item.title, item.scenario, item.evidence, word],
         head: (selected: boolean) => (
           <Text>
-            <Text color={outcome === 'failed' ? TONE.bad : outcome === 'worked' ? TONE.good : MUTED}>{OUTCOME_GLYPH[outcome]} </Text>
-            <Text color={riskColor(item.risk)}>{item.risk} </Text>
+            <Text color={selected ? undefined : outcome === 'failed' ? TONE.bad : outcome === 'worked' ? TONE.good : MUTED}>{OUTCOME_GLYPH[outcome]} </Text>
+            <Badge tone={riskTone(item.risk)}>{item.risk}</Badge>{' '}
             <Text bold={selected}>{item.title}</Text>
-            <Text color={MUTED}>  {word}</Text>
+            <Text color={selected ? undefined : MUTED}>  {word}</Text>
           </Text>
         ),
         details: (): Detail[] => [
@@ -106,16 +111,16 @@ export function handoffSections(review: Review): Section[] {
       })),
     },
     {
-      heading: `Check by hand (${checks.length})`,
+      heading: 'Check by hand',
       items: checks.map((check) => ({
         id: `check:${check.id}`,
         search: [check.id, check.title, check.expected, ...check.steps, check.result?.notes],
         head: (selected: boolean) => (
           <Text>
-            [<Text color={check.result?.status === 'fail' ? TONE.bad : check.result?.status === 'pass' ? TONE.good : undefined}>{checkGlyph(check.result?.status)}</Text>]
-            {' '}<Text color={riskColor(check.risk)}>{check.risk} </Text>
+            [<Text color={selected ? undefined : check.result?.status === 'fail' ? TONE.bad : check.result?.status === 'pass' ? TONE.good : undefined}>{checkGlyph(check.result?.status)}</Text>]
+            {' '}<Badge tone={riskTone(check.risk)}>{check.risk}</Badge>{' '}
             <Text bold={selected}>{check.id} {check.title}</Text>
-            <Text color={MUTED}>  {check.result?.status ?? 'pending'}</Text>
+            <Text color={selected ? undefined : MUTED}>  {check.result?.status ?? 'pending'}</Text>
           </Text>
         ),
         details: (): Detail[] => [

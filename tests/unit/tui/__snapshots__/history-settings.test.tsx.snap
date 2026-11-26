@@ -1,10 +1,11 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 closed 1`] = `
-"ReviewKit · history                   enter opens its report
-1 still going · 2 finished · newest first · as \`reviewkit s…
-────────────────────────────────────────────────────────────
-› 7-2   PR #7      standard QA
+"◆ reviewkit  history
+  Runs · 3                                             /qa
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ● Finished 1
+  › PR #7    #2  standard QA  ✓ done
 
 
 
@@ -19,15 +20,15 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 
 
-
-/qa · j/k move · enter open · s settings · ? help · q quit"
+ BROWSE  j/k move · enter open · ? help · q quit         1/1"
 `;
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 filtered 1`] = `
-"ReviewKit · history                   enter opens its report
-1 still going · 2 finished · newest first · as \`reviewkit s…
-────────────────────────────────────────────────────────────
-› 7-2   PR #7      standard QA
+"◆ reviewkit  history
+  Runs · 3                                             /qa
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ● Finished 1
+  › PR #7    #2  standard QA  ✓ done
 
 
 
@@ -42,40 +43,42 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 
 
-
-/qa · j/k move · enter open · s settings · ? help · q quit"
+ BROWSE  j/k move · enter open · ? help · q quit         1/1"
 `;
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 help 1`] = `
-"ReviewKit · History · keys
-────────────────────────────────────────────────────────────
-Keys: History
-  j / k, ↓ / ↑  move
-  enter, space  open the run: its report once finished, els…
-  /             filter the rows; enter keeps it, esc clears…
-  s             settings and doctor, read-only
-  ?             this help; esc or ? closes it
-  q, Ctrl-C     quit; a review goes on without it
+"◆ reviewkit  history  ›  keys
+  Keys: History
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    j / k, ↓ / ↑  move
+    enter, space  open the run: its report once finished,…
+    /             filter the rows; enter keeps it, esc cl…
+    s             settings and doctor, read-only
+    ctrl-p, :     the command palette: type to filter, en…
+    ?             this help; esc or ? closes it
+    q, Ctrl-C     quit; a review goes on without it
 
-  Shell: reviewkit status
-
-
-
+    Shell: reviewkit status
 
 
 
 
 
-esc or ? closes the help"
+
+
+ HELP  esc close · ? help · q quit"
 `;
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 list 1`] = `
-"ReviewKit · history               enter follows its progress
-1 still going · 2 finished · newest first · as \`reviewkit s…
-────────────────────────────────────────────────────────────
-› 7-3   PR #7      deep        ▶ running
-  7-1   PR #7      standard    5 findings
-  7-2   PR #7      standard QA
+"◆ reviewkit  history
+  Runs · 3                                    newest first
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ● Still going 1
+  › PR #7    #3  deep         ▶ running
+
+  ● Finished 2
+    PR #7    #1  standard     5 findings
+    PR #7    #2  standard QA  ✓ done
 
 
 
@@ -86,19 +89,19 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 
 
-
-
-
-j/k move · enter open · s settings · ? help · q quit"
+ BROWSE  j/k move · enter open · ? help · q quit         1/3"
 `;
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 moved 1`] = `
-"ReviewKit · history                   enter opens its report
-1 still going · 2 finished · newest first · as \`reviewkit s…
-────────────────────────────────────────────────────────────
-  7-3   PR #7      deep        ▶ running
-› 7-1   PR #7      standard    5 findings
-  7-2   PR #7      standard QA
+"◆ reviewkit  history
+  Runs · 3                                    newest first
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ● Still going 1
+    PR #7    #3  deep         ▶ running
+
+  ● Finished 2
+  › PR #7    #1  standard     5 findings
+    PR #7    #2  standard QA  ✓ done
 
 
 
@@ -109,209 +112,205 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 
 
-
-
-
-j/k move · enter open · s settings · ? help · q quit"
+ BROWSE  j/k move · enter open · ? help · q quit         2/3"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 closed 1`] = `
-"ReviewKit · history                                                           enter opens its report
-1 still going · 2 finished · newest first · as \`reviewkit status\` lists them
-────────────────────────────────────────────────────────────────────────────────────────────────────
-› 7-2   PR #7      aaaaaaaaaaaa standard QA 2026-11-21 09:00
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/qa · j/k move · enter open · s settings · / filter · ? help · q quit"
+"◆ reviewkit  history
+  … │  Runs · 3                                                                                /qa
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ● Finished 1
+▌ … │  › PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+  … │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  PR #7                                                                                ✓ done
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Run      7-2
+    │  Target   pr-7
+    │  Head     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    │  Level    standard QA
+    │  Started  Nov 20 09:40
+    │  Finished Nov 21 09:00
+    │
+ BROWSE  j/k move · enter open · s settings · / filter · ? help · q quit                         1/1"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 filtered 1`] = `
-"ReviewKit · history                                                           enter opens its report
-1 still going · 2 finished · newest first · as \`reviewkit status\` lists them
-────────────────────────────────────────────────────────────────────────────────────────────────────
-› 7-2   PR #7      aaaaaaaaaaaa standard QA 2026-11-21 09:00
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/qa · j/k move · enter open · s settings · / filter · ? help · q quit"
+"◆ reviewkit  history
+  … │  Runs · 3                                                                                /qa
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ● Finished 1
+▌ … │  › PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+  … │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  PR #7                                                                                ✓ done
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Run      7-2
+    │  Target   pr-7
+    │  Head     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    │  Level    standard QA
+    │  Started  Nov 20 09:40
+    │  Finished Nov 21 09:00
+    │
+ BROWSE  j/k move · enter open · s settings · / filter · ? help · q quit                         1/1"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 help 1`] = `
-"ReviewKit · History · keys
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Keys: History
-  j / k, ↓ / ↑  move
-  enter, space  open the run: its report once finished, else its progress
-  /             filter the rows; enter keeps it, esc clears it
-  s             settings and doctor, read-only
-  ?             this help; esc or ? closes it
-  q, Ctrl-C     quit; a review goes on without it
-
-  The same list from a shell: reviewkit status
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-esc or ? closes the help"
+"◆ reviewkit  history  ›  keys
+  … │  Keys: History
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │    j / k, ↓ / ↑   move
+▌ … │    enter, space   open the run: its report once finished, else its progress
+  … │    /              filter the rows; enter keeps it, esc clears it
+    │    s              settings and doctor, read-only
+    │    ctrl-p, :      the command palette: type to filter, enter runs, esc closes
+    │    esc (sidebar)  in the sidebar: back to the screen; enter opens the selected one
+    │    ?              this help; esc or ? closes it
+    │    q, Ctrl-C      quit; a review goes on without it
+    │
+    │    The same list from a shell: reviewkit status
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ HELP  esc close · ? help · q quit"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 list 1`] = `
-"ReviewKit · history                                                       enter follows its progress
-1 still going · 2 finished · newest first · as \`reviewkit status\` lists them
-────────────────────────────────────────────────────────────────────────────────────────────────────
-› 7-3   PR #7      cccccccccccc deep        ▶ running  since 2026-11-22 08:15
-  7-1   PR #7      aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings
-  7-2   PR #7      aaaaaaaaaaaa standard QA 2026-11-21 09:00
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter open · s settings · / filter · ? help · q quit"
+"◆ reviewkit  history
+  … │  Runs · 3                                                                       newest first
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ● Still going 1
+▌ … │  › PR #7    #3  deep         ▶ running                                          Nov 22 08:15
+  … │
+    │  ● Finished 2
+    │    PR #7    #1  standard     5 findings                                         Nov 20 10:00
+    │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  PR #7                                                                             ▶ running
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Run     7-3
+    │  Target  pr-7
+    │  Head    cccccccccccccccccccc
+    │  Level   deep
+    │  Started Nov 22 08:15
+    │  State   running
+    │
+ BROWSE  j/k move · enter open · s settings · / filter · ? help · q quit                         1/3"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 moved 1`] = `
-"ReviewKit · history                                                           enter opens its report
-1 still going · 2 finished · newest first · as \`reviewkit status\` lists them
-────────────────────────────────────────────────────────────────────────────────────────────────────
-  7-3   PR #7      cccccccccccc deep        ▶ running  since 2026-11-22 08:15
-› 7-1   PR #7      aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings
-  7-2   PR #7      aaaaaaaaaaaa standard QA 2026-11-21 09:00
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter open · s settings · / filter · ? help · q quit"
+"◆ reviewkit  history
+  … │  Runs · 3                                                                       newest first
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ● Still going 1
+▌ … │    PR #7    #3  deep         ▶ running                                          Nov 22 08:15
+  … │
+    │  ● Finished 2
+    │  › PR #7    #1  standard     5 findings                                         Nov 20 10:00
+    │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  PR #7                                                                            5 findings
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Run      7-1
+    │  Target   pr-7
+    │  Head     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    │  Level    standard
+    │  Started  Nov 20 09:40
+    │  Finished Nov 20 10:00
+    │  Findings 5
+ BROWSE  j/k move · enter open · s settings · / filter · ? help · q quit                         2/3"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 doctor 1`] = `
-"ReviewKit · settings and doctor                    not ready
-reviewkit doctor: is this machine and repository ready for …
- 1 Settings  [2 Doctor]
-────────────────────────────────────────────────────────────
-  ✓ node      Node v22.13.0
-  ✓ git       git 2.47.0, in /home/reviewer/tasks
-  ✓ origin    github.com/example/tasks
-  · project   no .reviewkit/ files; reviews use the defaults
-              → optional: \`/review init\` drafts notes and
-              config so reviews know this project
-  ✓ tests     vitest, from the test script
-  ✗ gh        gh 2.60.0, not logged in
-              → run \`gh auth login\`
-  ✓ agents    claude on PATH
-  · settings  not created yet; defaults apply
-              → run \`reviewkit settings init\`, or start a
-              review: the first one creates them
+"◆ reviewkit  settings                           ✗ not ready
+  In force   Doctor
+  ───────────━━━━━━───────────────────────────────────────
+    ✓ node      Node v22.13.0
+    ✓ git       git 2.47.0, in /home/reviewer/tasks
+    ✓ Origin    github.com/example/tasks
+    · Project   no .reviewkit/ files; reviews use the
+                defaults
+                → optional: \`/review init\` drafts notes
+                and config so reviews know this project
+    ✓ Tests     vitest, from the test script
+    ✗ gh        gh 2.60.0, not logged in
+                → run \`gh auth login\`
+    ✓ Agents    claude on PATH
+    · Settings  not created yet; defaults apply
+                → run \`reviewkit settings init\`, or start
+                a review: the first one creates them
 
-✗ 1 problem to fix before a review
-j/k scroll · tab switch · c check again · ? help · q quit"
+  ✗ 1 problem to fix before a review
+ READ-ONLY  j/k scroll · h/l switch · ? help · q quit"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 doctorRunning 1`] = `
-"ReviewKit · settings and doctor                    checking…
-reviewkit doctor: is this machine and repository ready for …
- 1 Settings  [2 Doctor]
-────────────────────────────────────────────────────────────
-Running reviewkit doctor: Node, git, the GitHub origin, gh
-and its login, the agent CLIs, your settings and this
-repository's setup. \`gh auth status\` asks GitHub, so it
-can take a few seconds.
+"◆ reviewkit  settings                              checking…
+  In force   Doctor
+  ───────────━━━━━━───────────────────────────────────────
+  Running reviewkit doctor: Node, git, the GitHub
+  origin, gh and its login, the agent CLIs, your
+  settings and this repository's setup. \`gh auth status\`
+  asks GitHub, so it can take a few seconds.
 
 
 
@@ -323,239 +322,240 @@ can take a few seconds.
 
 
 
-j/k scroll · tab switch · c check again · ? help · q quit"
+
+ CHECKING  j/k scroll · h/l switch · ? help · q quit"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 help 1`] = `
-"ReviewKit · Settings and doctor · keys
-────────────────────────────────────────────────────────────
-Keys: Settings and doctor
-  j / k, ↓ / ↑        scroll
-  g / G, PgUp / PgDn  first, last, half a page
-  tab, h / l, 1-2     switch between Settings and Doctor
-  c                   run the doctor again
-  r                   history: every run here, finished or …
-  esc                 back to the screen you opened it from
-  ?                   this help; esc or ? closes it
-  q, Ctrl-C           quit; a review goes on without it
+"◆ reviewkit  settings and doctor  ›  keys
+  Keys: Settings and doctor
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    j / k, ↓ / ↑        scroll
+    g / G, PgUp / PgDn  first, last, half a page
+    h / l, 1-6          switch tabs: stages, budget, mode…
+    space, enter        switch a setting on or off, pick …
+    ctrl-s, w           save every change, as reviewkit s…
+    u                   undo the change to the selected s…
+    c                   run the doctor again
+    r                   history: every run here, finished…
+    esc                 the sidebar (without one, back to…
+    ctrl-p, :           the command palette: type to filt…
+    ?                   this help; esc or ? closes it
+    q, Ctrl-C           quit; a review goes on without it
 
-  Shell: reviewkit settings, doctor
+    Shell: reviewkit settings, doctor
 
 
-
-
-
-
-esc or ? closes the help"
+ HELP  esc close · ? help · q quit"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 settings 1`] = `
-"ReviewKit · settings and doctor                    read-only
-reviewkit settings: your settings, and what they mean in th…
-[1 Settings]  2 Doctor
-────────────────────────────────────────────────────────────
-  File      /home/reviewer/.config/reviewkit/settings.json
+"◆ reviewkit  settings                              read-only
+  In force   Doctor
+  ━━━━━━━━────────────────────────────────────────────────
+    File      /home/reviewer/.config/reviewkit/settings.js
+              on
 
-Optional stages: what a review here runs
-  ✓ nearby              runs
-  ✓ verifyFindings      runs
-  ✓ revertCheck         runs
-  · mutation            off: turned off in your reviewkit
-                        settings
-  · secondExplain       off: turned off in your reviewkit
-                        settings
-  · higherLimits        off: turned off in your reviewkit
-                        settings
-  · fullCallChains      off: turned off in your reviewkit
-                        settings
-  · mediumRiskVariants  off: turned off in your reviewkit
-j/k scroll · tab switch · r history · ? help · q quit"
+  Optional stages: what a review here runs
+    ✓ Nearby                runs
+    ✓ Verify findings       runs
+    ✓ Revert check          runs
+    · Mutation              off: turned off in your
+                            reviewkit settings
+    · Second explain        off: turned off in your
+                            reviewkit settings
+    · Higher limits         off: turned off in your
+                            reviewkit settings
+    · Full call chains      off: turned off in your
+                            reviewkit settings
+    · Medium risk variants  off: turned off in your
+ READ-ONLY  j/k scroll · h/l switch · ? help · q quit"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 settingsEnd 1`] = `
-"ReviewKit · settings and doctor                    read-only
-reviewkit settings: your settings, and what they mean in th…
-[1 Settings]  2 Doctor
-────────────────────────────────────────────────────────────
-                  budget is spent
-  limits          additionalFiles 5 · leads 2 · probes 6 ·
-                  checks 8 · intentChars 12,000 ·
-                  signalsChars 16,000 · callersChars 8,000 ·
-                  callerCandidates 40 · commentsChars 12,000
-    lite          additionalFiles 2
-    standard      additionalFiles 3 · leads 1
+"◆ reviewkit  settings                              read-only
+  In force   Doctor
+  ━━━━━━━━────────────────────────────────────────────────
+                    budget is spent
+    Limits          additionalFiles 5 · leads 2 · probes 6
+                    · checks 8 · intentChars 12,000 ·
+                    signalsChars 16,000 · callersChars
+                    8,000 · callerCandidates 40 ·
+                    commentsChars 12,000
+      lite          additionalFiles 2
+      standard      additionalFiles 3 · leads 1
 
-Retention and rates
-  retention       keeps every finished review
-  rates           none: estimates show tokens only
+  Retention and rates
+    Retention       keeps every finished review
+    Rates           none: estimates show tokens only
 
-Read-only here. Change them with \`reviewkit settings set
---json\`, the review skill's settings, or by editing the
-file (docs/configuration.md).
-j/k scroll · tab switch · r history · ? help · q quit"
+  What a review here runs with these settings. Change
+  them in the tabs before this one, or with \`reviewkit
+  settings set --json\` (docs/configuration.md).
+ READ-ONLY  j/k scroll · h/l switch · ? help · q quit"
 `;
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 doctor 1`] = `
-"ReviewKit · settings and doctor                                                            not ready
-reviewkit doctor: is this machine and repository ready for a review
- 1 Settings  [2 Doctor]
-────────────────────────────────────────────────────────────────────────────────────────────────────
-  ✓ node      Node v22.13.0
-  ✓ git       git 2.47.0, in /home/reviewer/tasks
-  ✓ origin    github.com/example/tasks
-  · project   no .reviewkit/ files; reviews use the defaults
-              → optional: \`/review init\` drafts notes and config so reviews know this project
-  ✓ tests     vitest, from the test script
-  ✗ gh        gh 2.60.0, not logged in
-              → run \`gh auth login\`
-  ✓ agents    claude on PATH
-  · settings  not created yet; defaults apply
-              → run \`reviewkit settings init\`, or start a review: the first one creates them
-
-✗ 1 problem to fix before a review
-
-
-
-
-
-
-
-
-
-
-
-
-j/k scroll · tab switch · c check again · r history · esc back · ? help · q quit"
+"◆ reviewkit  settings                                                                   ✗ not ready
+  … │  In force   Doctor
+  … │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
+  … │  Is this machine and repository ready for a review
+  … │
+▌ … │    ✓ node      Node v22.13.0
+    │    ✓ git       git 2.47.0, in /home/reviewer/tasks
+    │    ✓ Origin    github.com/example/tasks
+    │    · Project   no .reviewkit/ files; reviews use the defaults
+    │                → optional: \`/review init\` drafts notes and config so reviews know this
+    │                project
+    │    ✓ Tests     vitest, from the test script
+    │    ✗ gh        gh 2.60.0, not logged in
+    │                → run \`gh auth login\`
+    │    ✓ Agents    claude on PATH
+    │    · Settings  not created yet; defaults apply
+    │                → run \`reviewkit settings init\`, or start a review: the first one creates
+    │                them
+    │
+    │  ✗ 1 problem to fix before a review
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ READ-ONLY  j/k scroll · h/l switch · c check again · r history · ? help · q quit"
 `;
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 doctorRunning 1`] = `
-"ReviewKit · settings and doctor                                                            checking…
-reviewkit doctor: is this machine and repository ready for a review
- 1 Settings  [2 Doctor]
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your
-settings and this repository's setup. \`gh auth status\` asks GitHub, so it can take a few seconds.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k scroll · tab switch · c check again · r history · esc back · ? help · q quit"
+"◆ reviewkit  settings                                                                      checking…
+  … │  In force   Doctor
+  … │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
+  … │  Is this machine and repository ready for a review
+  … │
+▌ … │  Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs,
+    │  your settings and this repository's setup. \`gh auth status\` asks GitHub, so it can take a
+    │  few seconds.
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ CHECKING  j/k scroll · h/l switch · c check again · r history · ? help · q quit"
 `;
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 help 1`] = `
-"ReviewKit · Settings and doctor · keys
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Keys: Settings and doctor
-  j / k, ↓ / ↑        scroll
-  g / G, PgUp / PgDn  first, last, half a page
-  tab, h / l, 1-2     switch between Settings and Doctor
-  c                   run the doctor again
-  r                   history: every run here, finished or still going
-  esc                 back to the screen you opened it from
-  ?                   this help; esc or ? closes it
-  q, Ctrl-C           quit; a review goes on without it
-
-  The same from a shell: reviewkit settings, reviewkit doctor
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-esc or ? closes the help"
+"◆ reviewkit  settings and doctor  ›  keys
+  … │  Keys: Settings and doctor
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │    j / k, ↓ / ↑        scroll
+  … │    g / G, PgUp / PgDn  first, last, half a page
+▌ … │    h / l, 1-6          switch tabs: stages, budget, models, general, in force, doctor (tab …
+    │    space, enter        switch a setting on or off, pick the next choice, or type a number o…
+    │    ctrl-s, w           save every change, as reviewkit settings set --json does
+    │    u                   undo the change to the selected setting
+    │    c                   run the doctor again
+    │    r                   history: every run here, finished or still going
+    │    esc                 the sidebar (without one, back to the screen you opened it from); wi…
+    │    ctrl-p, :           the command palette: type to filter, enter runs, esc closes
+    │    esc (sidebar)       in the sidebar: back to the screen; enter opens the selected one
+    │    ?                   this help; esc or ? closes it
+    │    q, Ctrl-C           quit; a review goes on without it
+    │
+    │    The same from a shell: reviewkit settings, reviewkit doctor
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ HELP  esc close · ? help · q quit"
 `;
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 settings 1`] = `
-"ReviewKit · settings and doctor                                                            read-only
-reviewkit settings: your settings, and what they mean in this repository
-[1 Settings]  2 Doctor
-────────────────────────────────────────────────────────────────────────────────────────────────────
-  File      /home/reviewer/.config/reviewkit/settings.json
-
-Optional stages: what a review here runs
-  ✓ nearby              runs
-  ✓ verifyFindings      runs
-  ✓ revertCheck         runs
-  · mutation            off: turned off in your reviewkit settings
-  · secondExplain       off: turned off in your reviewkit settings
-  · higherLimits        off: turned off in your reviewkit settings
-  · fullCallChains      off: turned off in your reviewkit settings
-  · mediumRiskVariants  off: turned off in your reviewkit settings
-  · strongVerifier      off: turned off in your reviewkit settings
-  · securityLens        off: turned off in your reviewkit settings
-  · dataLens            off: turned off in your reviewkit settings
-  · migrationsLens      off: turned off in your reviewkit settings
-  · execute             off: no "Running the app" section in .reviewkit/project.md
-  ✓ handoff             runs
-  ✓ subagents           on: model-specific subagents may run
-
-Models
-  claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku · verifyUltra
-                  sonnet
-  codex           explain gpt-6-luna · explainDeep gpt-6.1-sol · nearby gpt-6-luna · verify
-                  gpt-6-luna · verifyUltra gpt-6.2-sol
-
-j/k scroll · tab switch · r history · esc back · ? help · q quit"
+"◆ reviewkit  settings                                                                      read-only
+  … │  In force   Doctor
+  … │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
+  … │  Your settings, and what they mean in this repository
+  … │
+▌ … │    File      /home/reviewer/.config/reviewkit/settings.json
+    │
+    │  Optional stages: what a review here runs
+    │    ✓ Nearby                runs
+    │    ✓ Verify findings       runs
+    │    ✓ Revert check          runs
+    │    · Mutation              off: turned off in your reviewkit settings
+    │    · Second explain        off: turned off in your reviewkit settings
+    │    · Higher limits         off: turned off in your reviewkit settings
+    │    · Full call chains      off: turned off in your reviewkit settings
+    │    · Medium risk variants  off: turned off in your reviewkit settings
+    │    · Strong verifier       off: turned off in your reviewkit settings
+    │    · Security lens         off: turned off in your reviewkit settings
+    │    · Data lens             off: turned off in your reviewkit settings
+    │    · Migrations lens       off: turned off in your reviewkit settings
+    │    · Execute               off: no "Running the app" section in .reviewkit/project.md
+    │    ✓ Handoff               runs
+    │    ✓ Subagents             on: model-specific subagents may run
+    │
+    │  Models
+    │    Claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku ·
+    │                    verifyUltra sonnet
+    │    Codex           explain gpt-6-luna · explainDeep gpt-6.1-sol · nearby gpt-6-luna · verify
+    │                    gpt-6-luna · verifyUltra gpt-6.2-sol
+ READ-ONLY  j/k scroll · h/l switch · r history · esc sidebar · ? help · q quit"
 `;
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 settingsEnd 1`] = `
-"ReviewKit · settings and doctor                                                            read-only
-reviewkit settings: your settings, and what they mean in this repository
-[1 Settings]  2 Doctor
-────────────────────────────────────────────────────────────────────────────────────────────────────
-  · execute             off: no "Running the app" section in .reviewkit/project.md
-  ✓ handoff             runs
-  ✓ subagents           on: model-specific subagents may run
-
-Models
-  claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku · verifyUltra
-                  sonnet
-  codex           explain gpt-6-luna · explainDeep gpt-6.1-sol · nearby gpt-6-luna · verify
-                  gpt-6-luna · verifyUltra gpt-6.2-sol
-
-Budget
-  tokens          lite 200,000; other levels have none
-  headless        skip-optional once a headless review's budget is spent
-  limits          additionalFiles 5 · leads 2 · probes 6 · checks 8 · intentChars 12,000 ·
-                  signalsChars 16,000 · callersChars 8,000 · callerCandidates 40 · commentsChars
-                  12,000
-    lite          additionalFiles 2
-    standard      additionalFiles 3 · leads 1
-
-Retention and rates
-  retention       keeps every finished review
-  rates           none: estimates show tokens only
-
-Read-only here. Change them with \`reviewkit settings set --json\`, the review skill's settings, or
-by editing the file (docs/configuration.md).
-j/k scroll · tab switch · r history · esc back · ? help · q quit"
+"◆ reviewkit  settings                                                                      read-only
+  … │  In force   Doctor
+  … │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
+  … │  Your settings, and what they mean in this repository
+  … │
+▌ … │    ✓ Handoff               runs
+    │    ✓ Subagents             on: model-specific subagents may run
+    │
+    │  Models
+    │    Claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku ·
+    │                    verifyUltra sonnet
+    │    Codex           explain gpt-6-luna · explainDeep gpt-6.1-sol · nearby gpt-6-luna · verify
+    │                    gpt-6-luna · verifyUltra gpt-6.2-sol
+    │
+    │  Budget
+    │    Tokens          lite 200,000; other levels have none
+    │    Headless        skip-optional once a headless review's budget is spent
+    │    Limits          additionalFiles 5 · leads 2 · probes 6 · checks 8 · intentChars 12,000 ·
+    │                    signalsChars 16,000 · callersChars 8,000 · callerCandidates 40 ·
+    │                    commentsChars 12,000
+    │      lite          additionalFiles 2
+    │      standard      additionalFiles 3 · leads 1
+    │
+    │  Retention and rates
+    │    Retention       keeps every finished review
+    │    Rates           none: estimates show tokens only
+    │
+    │  What a review here runs with these settings. Change them in the tabs before this one, or
+    │  with \`reviewkit settings set --json\` (docs/configuration.md).
+ READ-ONLY  j/k scroll · h/l switch · r history · esc sidebar · ? help · q quit"
 `;

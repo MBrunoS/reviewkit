@@ -1,90 +1,92 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`report browser actions > picks another run with r, and opens the picker when there is no run > picker 1`] = `
-"ReviewKit · history                                                           enter opens its report
-2 finished · newest first · as \`reviewkit status\` lists them
-────────────────────────────────────────────────────────────────────────────────────────────────────
-› 7-1   PR #7      aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings  (open)
-  7-2   PR #7      aaaaaaaaaaaa standard QA 2026-11-21 09:00
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter open · / filter · esc back · ? help · q quit"
+"◆ reviewkit  history
+  … │  Runs · 2                                                                       newest first
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ● Finished 2
+▌ … │  › PR #7    #1  standard     5 findings · open                                  Nov 20 10:00
+  … │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  PR #7                                                                            5 findings
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Run      7-1
+    │  Target   pr-7
+    │  Head     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    │  Level    standard
+    │  Started  Nov 20 09:40
+    │  Finished Nov 20 10:00
+    │  Findings 5
+ BROWSE  j/k move · enter open · / filter · esc sidebar · ? help · q quit                        1/2"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa caseExpanded 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ QA, not a code review · 6 cases · 2 failed · 2 worked · 1…
-[1 Hand-off]  2 Reading guide
-────────────────────────────────────────────────────────────
-Cases (6)
-› ▾ ✓ H A timeout retries once  Worked
-    Scenario Given a save that times out once, when the user
-             saves, then one task is stored.
-    How      Probe on the local app
-    Happened POST /tasks with a forced timeout returned 201
-             once; one row for the probe user.
-  ▸ ✗ H Two timeouts report failure  Failed
-  ▸ ? H Another tenant cannot read the task  Couldn't tell
-  ▸ ✗ H Offline save retries on reconnect  Failed
-  ▸ · M Retry is logged  Not tested
-  ▸ ✓ L Saved banner  Worked
-Check by hand (2)
-  ▸ [✗] H M1 Offline retry  fail
-  ▸ [✓] L M2 Saved banner wording  pass
-j/k move · enter expand · tab switch · ? help · q quit   1/8"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Hand-off 8   Reading guide 0   Stages
+  ━━━━━━━━━━──────────────────────────────────────────────
+  ✗ QA, not a code review · 6 cases · 2 failed · 2 worked
+    1 couldn't tell · 0 left for a person · 1 not tested
+
+  ● Cases 6
+  › ▾ ✓  H  A timeout retries once  Worked
+      Scenario Given a save that times out once, when the
+               user saves, then one task is stored.
+      How      Probe on the local app
+      Happened POST /tasks with a forced timeout returned
+               201 once; one row for the probe user.
+    ▸ ✗  H  Two timeouts report failure  Failed
+    ▸ ?  H  Another tenant cannot read the task  Couldn't…
+    ▸ ✗  H  Offline save retries on reconnect  Failed
+    ▸ ·  M  Retry is logged  Not tested
+    ▸ ✓  L  Saved banner  Worked
+
+ BROWSE  j/k move · enter details · ? help · q quit      1/8"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa checkExpanded 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ QA, not a code review · 6 cases · 2 failed · 2 worked · 1…
-[1 Hand-off]  2 Reading guide
-────────────────────────────────────────────────────────────
-  ▸ ? H Another tenant cannot read the task  Couldn't tell
-  ▸ ✗ H Offline save retries on reconnect  Failed
-  ▸ · M Retry is logged  Not tested
-  ▸ ✓ L Saved banner  Worked
-Check by hand (2)
-› ▾ [✗] H M1 Offline retry  fail
-    Start    Editor signed in with an unsaved task. (web)
-    Steps    1. Set Network to Offline
-             2. Save the task
-             3. Restore Online
-    Expected One task appears after the retry.
-    Break it Save twice quickly while offline → Still one
-             task; the error stays visible.
-    Result   fail: Two tasks appeared after reconnecting.
-             (Tester)
-j/k move · enter expand · tab switch · ? help · q quit   7/8"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Hand-off 8   Reading guide 0   Stages
+  ━━━━━━━━━━──────────────────────────────────────────────
+    ▸ ✗  H  Offline save retries on reconnect  Failed
+    ▸ ·  M  Retry is logged  Not tested
+    ▸ ✓  L  Saved banner  Worked
+
+  ● Check by hand 2
+  › ▾ [✗]  H  M1 Offline retry  fail
+      Start    Editor signed in with an unsaved task.
+               (web)
+      Steps    1. Set Network to Offline
+               2. Save the task
+               3. Restore Online
+      Expected One task appears after the retry.
+      Break it Save twice quickly while offline → Still
+               one task; the error stays visible.
+      Result   fail: Two tasks appeared after
+               reconnecting. (Tester)
+ BROWSE  j/k move · enter details · ? help · q quit      7/8"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa guide 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ QA, not a code review · 6 cases · 2 failed · 2 worked · 1…
- 1 Hand-off  [2 Reading guide]
-────────────────────────────────────────────────────────────
-No reading guide for this run.
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Hand-off 8   Reading guide 0   Stages
+  ─────────────━━━━━━━━━━━━━━━────────────────────────────
+  ✗ QA, not a code review · 6 cases · 2 failed · 2 worked
+    1 couldn't tell · 0 left for a person · 1 not tested
+
+  No reading guide for this run.
 
 
 
@@ -97,64 +99,64 @@ No reading guide for this run.
 
 
 
-
-
-j/k move · enter expand · tab switch · ? help · q quit"
+ BROWSE  j/k move · enter details · ? help · q quit"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa handoff 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ QA, not a code review · 6 cases · 2 failed · 2 worked · 1…
-[1 Hand-off]  2 Reading guide
-────────────────────────────────────────────────────────────
-Cases (6)
-› ▸ ✓ H A timeout retries once  Worked
-  ▸ ✗ H Two timeouts report failure  Failed
-  ▸ ? H Another tenant cannot read the task  Couldn't tell
-  ▸ ✗ H Offline save retries on reconnect  Failed
-  ▸ · M Retry is logged  Not tested
-  ▸ ✓ L Saved banner  Worked
-Check by hand (2)
-  ▸ [✗] H M1 Offline retry  fail
-  ▸ [✓] L M2 Saved banner wording  pass
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Hand-off 8   Reading guide 0   Stages
+  ━━━━━━━━━━──────────────────────────────────────────────
+  ✗ QA, not a code review · 6 cases · 2 failed · 2 worked
+    1 couldn't tell · 0 left for a person · 1 not tested
+
+  ● Cases 6
+  › ▸ ✓  H  A timeout retries once  Worked
+    ▸ ✗  H  Two timeouts report failure  Failed
+    ▸ ?  H  Another tenant cannot read the task  Couldn't…
+    ▸ ✗  H  Offline save retries on reconnect  Failed
+    ▸ ·  M  Retry is logged  Not tested
+    ▸ ✓  L  Saved banner  Worked
+
+  ● Check by hand 2
+    ▸ [✗]  H  M1 Offline retry  fail
+    ▸ [✓]  L  M2 Saved banner wording  pass
 
 
-
-
-
-j/k move · enter expand · tab switch · ? help · q quit   1/8"
+ BROWSE  j/k move · enter details · ? help · q quit      1/8"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 expanded 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted…
-[1 Findings]  2 Reading guide
-────────────────────────────────────────────────────────────
-Blockers
-  ▸ ● H Tenant check is skipped on the retry path
-Should fix
-› ▾ ● H A retry can save twice
-    Where    src/task.ts:12 "save(task)"
-    Evidence (claim) Two retries may save two tasks.
-    Check    Save again after a timeout.
-    Why      The reviewer must verify deduplication.
-    Fix      Deduplicate requests with a stable key.
-  ▸ ● M Timeout error is swallowed
-Also noted
-  ▸ ● L Test improvement: The retry test never times out tw…
-  ▸ ● L Follow-up: Retry log line has no request id
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Findings 5   Reading guide 8   Stages
+  ━━━━━━━━━━──────────────────────────────────────────────
+  ✗ Request changes · 1 blocker · 2 should fix
+    2 also noted · risk H
 
+  ● Blockers 1
+    ▸  H  Tenant check is skipped on the retry path
 
-j/k move · enter expand · f file · ? help · q quit       2/5"
+  ● Should fix 2
+  › ▾  H  A retry can save twice
+      Where    src/task.ts:12 "save(task)"
+      Evidence (claim) Two retries may save two tasks.
+      Check    Save again after a timeout.
+      Why      The reviewer must verify deduplication.
+      Fix      Deduplicate requests with a stable key.
+    ▸  M  Timeout error is swallowed
+
+  ● Also noted 2
+ BROWSE  j/k move · h/l tabs · ? help · q quit           2/5"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 filtered 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted…
-[1 Findings]  2 Reading guide
-────────────────────────────────────────────────────────────
-Blockers
-› ▸ ● H Tenant check is skipped on the retry path
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Findings 5   Reading guide 8   Stages            /tenant
+  ━━━━━━━━━━──────────────────────────────────────────────
+  ✗ Request changes · 1 blocker · 2 should fix
+    2 also noted · risk H
+
+  ● Blockers 1
+  › ▸  H  Tenant check is skipped on the retry path
 
 
 
@@ -166,485 +168,483 @@ Blockers
 
 
 
-
-
-/tenant · j/k move · enter expand · ? help · q quit      1/1"
+ BROWSE  j/k move · h/l tabs · ? help · q quit           1/1"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 guide 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted…
- 1 Findings  [2 Reading guide]
-────────────────────────────────────────────────────────────
-Read closely (4)
-› ▾ src/api/tasks.ts:41  +24  Blocker finding; Touches tena…
-    Evidence Blocker finding
-             Touches tenant isolation
-    Changed  24 lines (source)
-  ▸ src/task.ts:12  +8  Should fix finding
-  ▸ tests/task.test.ts:18  +16  Test improvement finding
-  ▸ src/log.ts:7  +2  Follow-up finding
-Skim (2)
-  ▸ src/util/retry.ts:4  +12  Small helper, no finding
-  ▸ docs/tasks.md:1  +6  Docs for the retry
-Safe to skip (2)
-  ▸ package.json:3  +1  Version bump only
-  ▸ pnpm-lock.yaml:1  +40  Lockfile
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Findings 5   Reading guide 8   Stages
+  ─────────────━━━━━━━━━━━━━━━────────────────────────────
+  ✗ Request changes · 1 blocker · 2 should fix
+    2 also noted · risk H
 
-j/k move · enter expand · tab switch · ? help · q quit   1/8"
+  ● Read closely 4
+  › ▾ src/api/tasks.ts:41  +24  Blocker finding; Touches …
+      Evidence Blocker finding
+               Touches tenant isolation
+      Changed  24 lines (source)
+    ▸ src/task.ts:12  +8  Should fix finding
+    ▸ tests/task.test.ts:18  +16  Test improvement finding
+    ▸ src/log.ts:7  +2  Follow-up finding
+
+  ● Skim 2
+    ▸ src/util/retry.ts:4  +12  Small helper, no finding
+    ▸ docs/tasks.md:1  +6  Docs for the retry
+
+ BROWSE  j/k move · enter details · ? help · q quit      1/8"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 guideExpanded 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted…
- 1 Findings  [2 Reading guide]
-────────────────────────────────────────────────────────────
-Read closely (4)
-› ▸ src/api/tasks.ts:41  +24  Blocker finding; Touches tena…
-  ▸ src/task.ts:12  +8  Should fix finding
-  ▸ tests/task.test.ts:18  +16  Test improvement finding
-  ▸ src/log.ts:7  +2  Follow-up finding
-Skim (2)
-  ▸ src/util/retry.ts:4  +12  Small helper, no finding
-  ▸ docs/tasks.md:1  +6  Docs for the retry
-Safe to skip (2)
-  ▸ package.json:3  +1  Version bump only
-  ▸ pnpm-lock.yaml:1  +40  Lockfile
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Findings 5   Reading guide 8   Stages
+  ─────────────━━━━━━━━━━━━━━━────────────────────────────
+  ✗ Request changes · 1 blocker · 2 should fix
+    2 also noted · risk H
 
+  ● Read closely 4
+  › ▸ src/api/tasks.ts:41  +24  Blocker finding; Touches …
+    ▸ src/task.ts:12  +8  Should fix finding
+    ▸ tests/task.test.ts:18  +16  Test improvement finding
+    ▸ src/log.ts:7  +2  Follow-up finding
 
+  ● Skim 2
+    ▸ src/util/retry.ts:4  +12  Small helper, no finding
+    ▸ docs/tasks.md:1  +6  Docs for the retry
 
-
-j/k move · enter expand · tab switch · ? help · q quit   1/8"
+  ● Safe to skip 2
+    ▸ package.json:3  +1  Version bump only
+    ▸ pnpm-lock.yaml:1  +40  Lockfile
+ BROWSE  j/k move · enter details · ? help · q quit      1/8"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 help 1`] = `
-"ReviewKit · Report · keys
-────────────────────────────────────────────────────────────
-Keys: Report
-  j / k, ↓ / ↑        move
-  g / G, PgUp / PgDn  first, last, half a page
-  enter, space        expand or fold the selected row
-  tab, h / l, 1-3     switch tabs
-  /                   filter the rows; enter keeps it, esc …
-  e                   open path:line in $VISUAL or $EDITOR
-  f                   finding file: record that you filed i…
-  d                   finding dismiss: contradicted, decide…
-  r                   history: every run here, finished or …
-  esc                 clear the filter, else fold the row, …
-  ?                   this help; esc or ? closes it
-  q, Ctrl-C           quit; a review goes on without it
-
-  Shell: reviewkit finding file|dismiss
-
-
-esc or ? closes the help"
+"◆ reviewkit  review  ›  keys
+  Keys: Review
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    j / k, ↓ / ↑        move
+    g / G, PgUp / PgDn  first, last, half a page
+    enter, space        the selected row's details: into …
+    h / l, ← / →        switch tabs; 1-3 and [ / ] too
+    y                   copy the selected finding as Mark…
+    Y                   copy every finding as Markdown
+    /                   filter the rows; enter keeps it, …
+    e                   open path:line in $VISUAL or $EDI…
+    f                   finding file: record that you fil…
+    d                   finding dismiss: contradicted, de…
+    r                   history: every run here, finished…
+    esc                 clear the filter, else back to th…
+    ctrl-p, :           the command palette: type to filt…
+    tab                 move between the list and the det…
+    ?                   this help; esc or ? closes it
+    q, Ctrl-C           quit; a review goes on without it
+ HELP  j/k scroll · esc close · ? help · q quit"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 list 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted…
-[1 Findings]  2 Reading guide
-────────────────────────────────────────────────────────────
-Blockers
-› ▸ ● H Tenant check is skipped on the retry path
-Should fix
-  ▸ ● H A retry can save twice
-  ▸ ● M Timeout error is swallowed
-Also noted
-  ▸ ● L Test improvement: The retry test never times out tw…
-  ▸ ● L Follow-up: Retry log line has no request id
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Findings 5   Reading guide 8   Stages
+  ━━━━━━━━━━──────────────────────────────────────────────
+  ✗ Request changes · 1 blocker · 2 should fix
+    2 also noted · risk H
+
+  ● Blockers 1
+  › ▸  H  Tenant check is skipped on the retry path
+
+  ● Should fix 2
+    ▸  H  A retry can save twice
+    ▸  M  Timeout error is swallowed
+
+  ● Also noted 2
+    ▸  L  Test improvement: The retry test never times ou…
+    ▸  L  Follow-up: Retry log line has no request id
 
 
 
-
-
-
-
-j/k move · enter expand · f file · ? help · q quit       1/5"
+ BROWSE  j/k move · h/l tabs · ? help · q quit           1/5"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 movedWhileExpanded 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted…
-[1 Findings]  2 Reading guide
-────────────────────────────────────────────────────────────
-Blockers
-  ▸ ● H Tenant check is skipped on the retry path
-Should fix
-  ▸ ● H A retry can save twice
-› ▾ ● M Timeout error is swallowed
-    Where    src/task.ts:30 "catch {}"
-    Evidence (claim) catch {} drops the TimeoutError, so a
-             second timeout reports success to the caller.
-    Check    Save again after a timeout.
-    Why      The reviewer must verify deduplication.
-    Fix      Rethrow after the second attempt and return
-             504.
-Also noted
-  ▸ ● L Test improvement: The retry test never times out tw…
-  ▸ ● L Follow-up: Retry log line has no request id
-j/k move · enter expand · f file · ? help · q quit       3/5"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Findings 5   Reading guide 8   Stages
+  ━━━━━━━━━━──────────────────────────────────────────────
+    2 also noted · risk H
+
+  ● Blockers 1
+    ▸  H  Tenant check is skipped on the retry path
+
+  ● Should fix 2
+    ▸  H  A retry can save twice
+  › ▾  M  Timeout error is swallowed
+      Where    src/task.ts:30 "catch {}"
+      Evidence (claim) catch {} drops the TimeoutError, so
+               a second timeout reports success to the
+               caller.
+      Check    Save again after a timeout.
+      Why      The reviewer must verify deduplication.
+      Fix      Rethrow after the second attempt and return
+               504.
+ BROWSE  j/k move · h/l tabs · ? help · q quit           3/5"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa caseExpanded 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ QA, not a code review · 6 cases · 2 failed · 2 worked · 1 couldn't tell · 0 left for a person · 1…
-[1 Hand-off]  2 Reading guide
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Cases (6)
-› ▾ ✓ H A timeout retries once  Worked
-    Scenario Given a save that times out once, when the user saves, then one task is stored.
-    How      Probe on the local app
-    Happened POST /tasks with a forced timeout returned 201 once; one row for the probe user.
-  ▸ ✗ H Two timeouts report failure  Failed
-  ▸ ? H Another tenant cannot read the task  Couldn't tell
-  ▸ ✗ H Offline save retries on reconnect  Failed
-  ▸ · M Retry is logged  Not tested
-  ▸ ✓ L Saved banner  Worked
-Check by hand (2)
-  ▸ [✗] H M1 Offline retry  fail
-  ▸ [✓] L M2 Saved banner wording  pass
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter expand · tab switch · r history · e editor · / filter · ? help · q quit         1/8"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
+  … │  Hand-off 8   Reading guide 0   Stages
+  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+▌ … │  ● Cases 6
+  … │  › ✓  H  A timeout retries once  Worked
+  … │    ✗  H  Two timeouts report failure  Failed
+    │    ?  H  Another tenant cannot read the task  Couldn't tell
+    │    ✗  H  Offline save retries on reconnect  Failed
+    │    ·  M  Retry is logged  Not tested
+    │    ✓  L  Saved banner  Worked
+    │
+    │  ● Check by hand 2
+    │    [✗]  H  M1 Offline retry  fail
+    │    [✓]  L  M2 Saved banner wording  pass
+    │
+    │
+    │
+    │
+    │  Details
+    │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │  Scenario Given a save that times out once, when the user saves, then one task is stored.
+    │  How      Probe on the local app
+    │  Happened POST /tasks with a forced timeout returned 201 once; one row for the probe user.
+    │
+    │
+    │
+    │
+    │
+    │
+ BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        1/8"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa checkExpanded 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ QA, not a code review · 6 cases · 2 failed · 2 worked · 1 couldn't tell · 0 left for a person · 1…
-[1 Hand-off]  2 Reading guide
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Cases (6)
-  ▸ ✓ H A timeout retries once  Worked
-  ▸ ✗ H Two timeouts report failure  Failed
-  ▸ ? H Another tenant cannot read the task  Couldn't tell
-  ▸ ✗ H Offline save retries on reconnect  Failed
-  ▸ · M Retry is logged  Not tested
-  ▸ ✓ L Saved banner  Worked
-Check by hand (2)
-› ▾ [✗] H M1 Offline retry  fail
-    Start    Editor signed in with an unsaved task. (web)
-    Steps    1. Set Network to Offline
-             2. Save the task
-             3. Restore Online
-    Expected One task appears after the retry.
-    Break it Save twice quickly while offline → Still one task; the error stays visible.
-    Result   fail: Two tasks appeared after reconnecting. (Tester)
-  ▸ [✓] L M2 Saved banner wording  pass
-
-
-
-
-
-
-
-
-j/k move · enter expand · tab switch · r history · e editor · / filter · ? help · q quit         7/8"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
+  … │  Hand-off 8   Reading guide 0   Stages
+  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+▌ … │  ● Cases 6
+  … │    ✓  H  A timeout retries once  Worked
+  … │    ✗  H  Two timeouts report failure  Failed
+    │    ?  H  Another tenant cannot read the task  Couldn't tell
+    │    ✗  H  Offline save retries on reconnect  Failed
+    │    ·  M  Retry is logged  Not tested
+    │    ✓  L  Saved banner  Worked
+    │
+    │  ● Check by hand 2
+    │  › [✗]  H  M1 Offline retry  fail
+    │    [✓]  L  M2 Saved banner wording  pass
+    │
+    │
+    │
+    │
+    │  Details
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Start    Editor signed in with an unsaved task. (web)
+    │  Steps    1. Set Network to Offline
+    │           2. Save the task
+    │           3. Restore Online
+    │  Expected One task appears after the retry.
+    │  Break it Save twice quickly while offline → Still one task; the error stays visible.
+    │  Result   fail: Two tasks appeared after reconnecting. (Tester)
+    │
+    │
+ BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        7/8"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa guide 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ QA, not a code review · 6 cases · 2 failed · 2 worked · 1 couldn't tell · 0 left for a person · 1…
- 1 Hand-off  [2 Reading guide]
-────────────────────────────────────────────────────────────────────────────────────────────────────
-No reading guide for this run.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter expand · tab switch · r history · e editor · / filter · esc back · ? help · q quit"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
+  … │  Hand-off 8   Reading guide 0   Stages
+  … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
+▌ … │  No reading guide for this run.
+  … │
+  … │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  Details
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa handoff 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ QA, not a code review · 6 cases · 2 failed · 2 worked · 1 couldn't tell · 0 left for a person · 1…
-[1 Hand-off]  2 Reading guide
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Cases (6)
-› ▸ ✓ H A timeout retries once  Worked
-  ▸ ✗ H Two timeouts report failure  Failed
-  ▸ ? H Another tenant cannot read the task  Couldn't tell
-  ▸ ✗ H Offline save retries on reconnect  Failed
-  ▸ · M Retry is logged  Not tested
-  ▸ ✓ L Saved banner  Worked
-Check by hand (2)
-  ▸ [✗] H M1 Offline retry  fail
-  ▸ [✓] L M2 Saved banner wording  pass
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter expand · tab switch · r history · e editor · / filter · ? help · q quit         1/8"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
+  … │  Hand-off 8   Reading guide 0   Stages
+  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+▌ … │  ● Cases 6
+  … │  › ✓  H  A timeout retries once  Worked
+  … │    ✗  H  Two timeouts report failure  Failed
+    │    ?  H  Another tenant cannot read the task  Couldn't tell
+    │    ✗  H  Offline save retries on reconnect  Failed
+    │    ·  M  Retry is logged  Not tested
+    │    ✓  L  Saved banner  Worked
+    │
+    │  ● Check by hand 2
+    │    [✗]  H  M1 Offline retry  fail
+    │    [✓]  L  M2 Saved banner wording  pass
+    │
+    │
+    │
+    │
+    │  Details
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Scenario Given a save that times out once, when the user saves, then one task is stored.
+    │  How      Probe on the local app
+    │  Happened POST /tasks with a forced timeout returned 201 once; one row for the probe user.
+    │
+    │
+    │
+    │
+    │
+    │
+ BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 expanded 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted · risk H
-[1 Findings]  2 Reading guide
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Blockers
-  ▸ ● H Tenant check is skipped on the retry path  src/api/tasks.ts:41
-Should fix
-› ▾ ● H A retry can save twice  src/task.ts:12
-    Where    src/task.ts:12 "save(task)"
-    Evidence (claim) Two retries may save two tasks.
-    Check    Save again after a timeout.
-    Why      The reviewer must verify deduplication.
-    Fix      Deduplicate requests with a stable key.
-  ▸ ● M Timeout error is swallowed  src/task.ts:30
-Also noted
-  ▸ ● L Test improvement: The retry test never times out twice  tests/task.test.ts:18
-  ▸ ● L Follow-up: Retry log line has no request id  src/log.ts:7
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter expand · f file · d dismiss · r history · e editor · / filter · ? help · q quit 2/5"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
+  … │  Findings 5   Reading guide 8   Stages
+  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+▌ … │  ● Blockers 1
+  … │     H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  … │
+    │  ● Should fix 2
+    │  ›  H  A retry can save twice  src/task.ts:12
+    │     M  Timeout error is swallowed  src/task.ts:30
+    │
+    │  ● Also noted 2
+    │     L  Test improvement: The retry test never times out twice  tests/task.test.ts:18
+    │     L  Follow-up: Retry log line has no request id  src/log.ts:7
+    │
+    │
+    │
+    │
+    │
+    │  A retry can save twice
+    │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │  Where    src/task.ts:12 "save(task)"
+    │  Evidence (claim) Two retries may save two tasks.
+    │  Check    Save again after a timeout.
+    │  Why      The reviewer must verify deduplication.
+    │  Fix      Deduplicate requests with a stable key.
+    │
+    │
+    │
+    │
+ BROWSE  j/k move · h/l tabs · enter details · y copy · ? help · q quit                          2/5"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 filtered 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted · risk H
-[1 Findings]  2 Reading guide
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Blockers
-› ▸ ● H Tenant check is skipped on the retry path  src/api/tasks.ts:41
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/tenant · j/k move · enter expand · f file · d dismiss · r history · e editor · ? help · q quit  1/1"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
+  … │  Findings 5   Reading guide 8   Stages                                               /tenant
+  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+▌ … │  ● Blockers 1
+  … │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  … │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  Tenant check is skipped on the retry path
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Where    src/api/tasks.ts:41 "if (timedOut) return save(task)"
+    │  Evidence (proof) Reproduced: tenant B read tenant A task after a forced timeout (pnpm
+    │           vitest run tests/tenant.test.ts).
+    │  Check    Save again after a timeout.
+    │  Why      The reviewer must verify deduplication.
+    │  Fix      Call assertTenant() before the retry branch, and add a test with two tenants.
+    │
+    │
+    │
+ BROWSE  j/k move · h/l tabs · enter details · y copy · ? help · q quit                          1/1"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 guide 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted · risk H
- 1 Findings  [2 Reading guide]
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Read closely (4)
-› ▾ src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
-    Evidence Blocker finding
-             Touches tenant isolation
-    Changed  24 lines (source)
-  ▸ src/task.ts:12  +8  Should fix finding
-  ▸ tests/task.test.ts:18  +16  Test improvement finding
-  ▸ src/log.ts:7  +2  Follow-up finding
-Skim (2)
-  ▸ src/util/retry.ts:4  +12  Small helper, no finding
-  ▸ docs/tasks.md:1  +6  Docs for the retry
-Safe to skip (2)
-  ▸ package.json:3  +1  Version bump only
-  ▸ pnpm-lock.yaml:1  +40  Lockfile
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter expand · tab switch · r history · e editor · / filter · ? help · q quit         1/8"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
+  … │  Findings 5   Reading guide 8   Stages
+  … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
+▌ … │  ● Read closely 4
+  … │  › src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
+  … │    src/task.ts:12  +8  Should fix finding
+    │    tests/task.test.ts:18  +16  Test improvement finding
+    │    src/log.ts:7  +2  Follow-up finding
+    │
+    │  ● Skim 2
+    │    src/util/retry.ts:4  +12  Small helper, no finding
+    │    docs/tasks.md:1  +6  Docs for the retry
+    │
+    │  ● Safe to skip 2
+    │    package.json:3  +1  Version bump only
+    │    pnpm-lock.yaml:1  +40  Lockfile
+    │
+    │
+    │  Details
+    │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │  Evidence Blocker finding
+    │           Touches tenant isolation
+    │  Changed  24 lines (source)
+    │
+    │
+    │
+    │
+    │
+    │
+ BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 guideExpanded 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted · risk H
- 1 Findings  [2 Reading guide]
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Read closely (4)
-› ▸ src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
-  ▸ src/task.ts:12  +8  Should fix finding
-  ▸ tests/task.test.ts:18  +16  Test improvement finding
-  ▸ src/log.ts:7  +2  Follow-up finding
-Skim (2)
-  ▸ src/util/retry.ts:4  +12  Small helper, no finding
-  ▸ docs/tasks.md:1  +6  Docs for the retry
-Safe to skip (2)
-  ▸ package.json:3  +1  Version bump only
-  ▸ pnpm-lock.yaml:1  +40  Lockfile
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter expand · tab switch · r history · e editor · / filter · ? help · q quit         1/8"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
+  … │  Findings 5   Reading guide 8   Stages
+  … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
+▌ … │  ● Read closely 4
+  … │  › src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
+  … │    src/task.ts:12  +8  Should fix finding
+    │    tests/task.test.ts:18  +16  Test improvement finding
+    │    src/log.ts:7  +2  Follow-up finding
+    │
+    │  ● Skim 2
+    │    src/util/retry.ts:4  +12  Small helper, no finding
+    │    docs/tasks.md:1  +6  Docs for the retry
+    │
+    │  ● Safe to skip 2
+    │    package.json:3  +1  Version bump only
+    │    pnpm-lock.yaml:1  +40  Lockfile
+    │
+    │
+    │  Details
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Evidence Blocker finding
+    │           Touches tenant isolation
+    │  Changed  24 lines (source)
+    │
+    │
+    │
+    │
+    │
+    │
+ BROWSE  j/k move · enter details · h/l tabs · e editor · ? help · q quit                        1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 help 1`] = `
-"ReviewKit · Report · keys
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Keys: Report
-  j / k, ↓ / ↑        move
-  g / G, PgUp / PgDn  first, last, half a page
-  enter, space        expand or fold the selected row
-  tab, h / l, 1-3     switch tabs
-  /                   filter the rows; enter keeps it, esc clears it
-  e                   open path:line in $VISUAL or $EDITOR
-  f                   finding file: record that you filed it, and where
-  d                   finding dismiss: contradicted, decided or not worth it
-  r                   history: every run here, finished or still going
-  esc                 clear the filter, else fold the row, else history
-  ?                   this help; esc or ? closes it
-  q, Ctrl-C           quit; a review goes on without it
-
-  The same decisions from a shell: reviewkit finding file|dismiss <run> <id>
-
-
-
-
-
-
-
-
-
-
-
-
-esc or ? closes the help"
+"◆ reviewkit  review  ›  keys
+  … │  Keys: Review
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌ … │    j / k, ↓ / ↑        move
+  … │    g / G, PgUp / PgDn  first, last, half a page
+  … │    enter, space        the selected row's details: into the pane under the list to scroll i…
+    │    h / l, ← / →        switch tabs; 1-3 and [ / ] too
+    │    y                   copy the selected finding as Markdown
+    │    Y                   copy every finding as Markdown
+    │    /                   filter the rows; enter keeps it, esc clears it
+    │    e                   open path:line in $VISUAL or $EDITOR
+    │    f                   finding file: record that you filed it, and where
+    │    d                   finding dismiss: contradicted, decided or not worth it
+    │    r                   history: every run here, finished or still going
+    │    esc                 clear the filter, else back to the list, else fold the row, else the…
+    │    ctrl-p, :           the command palette: type to filter, enter runs, esc closes
+    │    tab                 move between the list and the details pane under it
+    │    esc (sidebar)       in the sidebar: back to the screen; enter opens the selected one
+    │    ?                   this help; esc or ? closes it
+    │    q, Ctrl-C           quit; a review goes on without it
+    │
+    │    The same decisions from a shell: reviewkit finding file|dismiss <run> <id>
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ HELP  esc close · ? help · q quit"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 list 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted · risk H
-[1 Findings]  2 Reading guide
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Blockers
-› ▸ ● H Tenant check is skipped on the retry path  src/api/tasks.ts:41
-Should fix
-  ▸ ● H A retry can save twice  src/task.ts:12
-  ▸ ● M Timeout error is swallowed  src/task.ts:30
-Also noted
-  ▸ ● L Test improvement: The retry test never times out twice  tests/task.test.ts:18
-  ▸ ● L Follow-up: Retry log line has no request id  src/log.ts:7
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter expand · f file · d dismiss · r history · e editor · / filter · ? help · q quit 1/5"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
+  … │  Findings 5   Reading guide 8   Stages
+  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+▌ … │  ● Blockers 1
+  … │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  … │
+    │  ● Should fix 2
+    │     H  A retry can save twice  src/task.ts:12
+    │     M  Timeout error is swallowed  src/task.ts:30
+    │
+    │  ● Also noted 2
+    │     L  Test improvement: The retry test never times out twice  tests/task.test.ts:18
+    │     L  Follow-up: Retry log line has no request id  src/log.ts:7
+    │
+    │
+    │
+    │
+    │
+    │  Tenant check is skipped on the retry path
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Where    src/api/tasks.ts:41 "if (timedOut) return save(task)"
+    │  Evidence (proof) Reproduced: tenant B read tenant A task after a forced timeout (pnpm
+    │           vitest run tests/tenant.test.ts).
+    │  Check    Save again after a timeout.
+    │  Why      The reviewer must verify deduplication.
+    │  Fix      Call assertTenant() before the retry branch, and add a test with two tenants.
+    │
+    │
+    │
+ BROWSE  j/k move · h/l tabs · enter details · y copy · ? help · q quit                          1/5"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 movedWhileExpanded 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted · risk H
-[1 Findings]  2 Reading guide
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Blockers
-  ▸ ● H Tenant check is skipped on the retry path  src/api/tasks.ts:41
-Should fix
-  ▸ ● H A retry can save twice  src/task.ts:12
-› ▾ ● M Timeout error is swallowed  src/task.ts:30
-    Where    src/task.ts:30 "catch {}"
-    Evidence (claim) catch {} drops the TimeoutError, so a second timeout reports success to the
-             caller.
-    Check    Save again after a timeout.
-    Why      The reviewer must verify deduplication.
-    Fix      Rethrow after the second attempt and return 504.
-Also noted
-  ▸ ● L Test improvement: The retry test never times out twice  tests/task.test.ts:18
-  ▸ ● L Follow-up: Retry log line has no request id  src/log.ts:7
-
-
-
-
-
-
-
-
-
-
-
-j/k move · enter expand · f file · d dismiss · r history · e editor · / filter · ? help · q quit 3/5"
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
+  … │  Findings 5   Reading guide 8   Stages
+  … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+▌ … │  ● Blockers 1
+  … │     H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  … │
+    │  ● Should fix 2
+    │  ›  H  A retry can save twice  src/task.ts:12
+    │     M  Timeout error is swallowed  src/task.ts:30
+    │
+    │  ● Also noted 2
+    │     L  Test improvement: The retry test never times out twice  tests/task.test.ts:18
+    │     L  Follow-up: Retry log line has no request id  src/log.ts:7
+    │
+    │
+    │
+    │
+    │
+    │  A retry can save twice
+    │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    │  Where    src/task.ts:12 "save(task)"
+    │  Evidence (claim) Two retries may save two tasks.
+    │  Check    Save again after a timeout.
+    │  Why      The reviewer must verify deduplication.
+    │  Fix      Deduplicate requests with a stable key.
+    │
+    │
+    │
+    │
+ BROWSE  j/k move · h/l tabs · enter details · y copy · ? help · q quit                          2/5"
 `;

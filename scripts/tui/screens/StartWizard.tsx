@@ -13,20 +13,26 @@ import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
-import { safeText, truncate, wrap } from '../model'
+import { labelOf, matches, safeText, truncate, wrap } from '../model'
 import {
   commandLine, commandRows, estimateText, excludeGlobProblem, fixedLevel, fullProblem, intentProblem, levelProblem, levelText, nextSteps, prProblem,
   purposeFor, purposeOptions, purposeText, rangeProblem, revProblem, startArgv, startedRun, targetText,
   type Existing, type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
 import type { PreviewInput, StartOutcome, StartPreview, Starter } from '../start-preview'
-import { ACCENT, GLYPH, MUTED, TONE, TONE_GLYPH } from '../theme'
-import { Footer, Rule } from '../components/Chrome'
-import { HELP, KeyHelp, keysLine } from '../components/Help'
+import type { Targets } from '../targets'
+import { ACCENT, C, GLYPH, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
+import { HELP, KeyHelp } from '../components/Help'
+import { HalfRow } from '../components/Pane'
+import { Shell, shellBody, useShell } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
-import { edited } from './ReportBrowser'
+import { edited } from '../components/input'
 
-export const STEPS = ['target', 'purpose', 'level', 'confirm'] as const
+/** What to review (a PR, commits or uncommitted work), which one, then purpose, level and the command. */
+export const STEPS = ['what', 'which', 'purpose', 'level', 'confirm'] as const
+type Kind = 'pr' | 'commits' | 'uncommitted'
+/** The row of the first step for each kind of target run start can find. */
+const KIND_OF: Record<TargetChoice['kind'], number> = { pr: 0, commit: 1, range: 1, uncommitted: 2 }
 type Step = (typeof STEPS)[number] | 'starting' | 'done'
 
 type Field = 'pr' | 'commit' | 'range' | 'intent' | 'exclude'
@@ -74,7 +80,14 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   onStarted: (id: string) => void
 }) {
   const { exit } = useApp()
-  const [step, setStep] = useState<Step>('target')
+  const { active, hasNav } = useShell()
+  const [step, setStep] = useState<Step>('what')
+  const [kind, setKind] = useState<Kind>('pr')
+  const [targets, setTargets] = useState<{ data?: Targets; error?: string; done: boolean }>({ done: !starter.targets })
+  /** Commits marked with space: the ends of a range. */
+  const [marks, setMarks] = useState<string[]>([])
+  const [filter, setFilter] = useState('')
+  const [filtering, setFiltering] = useState(false)
   const [cursor, setCursor] = useState(0)
   const [detected, setDetected] = useState<Detected>({ state: 'looking' })
   const [target, setTarget] = useState<TargetChoice>()
@@ -102,12 +115,21 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
 
   const remember = (input: PreviewInput, entry: Previewed) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }))
 
+  // The open PRs, this branch's commits and the uncommitted work, for the lists.
+  useEffect(() => {
+    starter.targets?.(abort.current.signal).then(
+      (data) => { if (!abort.current.signal.aborted) setTargets({ data, done: true }) },
+      (error: unknown) => { if (!abort.current.signal.aborted) setTargets({ error: safeText((error as Error).message), done: true }) },
+    )
+  }, [starter])
+
   // Find the target as run start with no target does, and preview it, as soon as the wizard opens.
   useEffect(() => {
     starter.preview({ purpose: DEFAULT_PURPOSE, full: false, exclude: [] }, abort.current.signal).then(
       (preview) => {
         if (abort.current.signal.aborted) return
         setDetected({ state: 'found', preview })
+        // The kind run start found is marked (found); the cursor stays on the first option, as on Home.
         remember(previewInput({ target: preview.target, purpose: DEFAULT_PURPOSE, full: false, exclude: [] }), { data: preview })
       },
       (error: unknown) => { if (!abort.current.signal.aborted) setDetected({ state: 'none', why: safeText((error as Error).message) }) },
@@ -136,7 +158,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     argvProblem = (error as Error).message
   }
 
-  const go = (next: Step) => { setStep(next); setCursor(0) }
+  const go = (next: Step) => { setStep(next); setCursor(0); setFilter(''); setFiltering(false); if (next !== 'which') setMarks([]) }
   const pickTarget = (picked: TargetChoice) => {
     setTarget(picked)
     // A choice the new target rules out goes back to its default.
@@ -148,19 +170,76 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
 
   // ── the options of each step ──
   const options = ((): Option[] => {
-    if (step === 'target') {
-      const found: Option = detected.state === 'looking'
-        ? { id: 'detected', label: 'Looking for what to review…', note: 'git and gh, in the background', disabled: 'still looking: the branch\'s open PR, else uncommitted work, else its commits', details: [] }
-        : detected.state === 'none'
-          ? { id: 'detected', label: 'Nothing found to review on its own', disabled: detected.why }
-          : { id: 'detected', label: `${detected.preview.label} (found)`, details: detected.preview.notes.length ? detected.preview.notes : ['What run start with no target would review.'] }
+    const t = targets.data
+    const found = detected.state === 'found' ? detected.preview.target : undefined
+    if (step === 'what') {
+      const here = t?.prs.find((pr) => pr.here)
+      const ahead = t?.commits.filter((c) => c.ahead).length ?? 0
+      const looking = !targets.done ? 'looking…' : undefined
+      const mark = (row: number) => (found && KIND_OF[found.kind] === row ? ' (found)' : '')
       return [
-        found,
-        { id: 'pr', label: 'A pull request…', details: ['Its description, linked issues and review threads come with it.'] },
-        { id: 'commit', label: 'One commit…', details: ['Against its first parent; its message is the intent.'] },
-        { id: 'range', label: 'A range of commits…', details: ['The commits in <head> that <base> lacks, as git log <base>..<head> lists them.'] },
-        { id: 'uncommitted', label: 'Uncommitted work', details: ['Staged and unstaged changes, and new files, against HEAD. Snapshotted, so later edits don\'t change it.'] },
-        { id: 'staged', label: 'Only what is staged', details: ['The index against HEAD.'] },
+        {
+          id: 'pr', label: `A pull request${mark(0)}`,
+          note: (looking ?? (t ? `${t.prs.length} open${here ? ` · #${here.number} is this branch` : ''}` : 'by number')),
+          details: [found?.kind === 'pr' ? `run start would pick PR #${found.pr}, open for this branch.` : 'Its description, linked issues and review threads come with it.', ...(t?.prProblem ? [t.prProblem] : [])],
+        },
+        {
+          id: 'commits', label: `Commits${mark(1)}`,
+          note: (looking ?? (t ? (ahead ? `${ahead} ahead of ${t.base} · or any range` : `one commit or a range`) : 'by name')),
+          details: ['One commit, against its first parent, or a range of them.'],
+        },
+        {
+          id: 'uncommitted', label: `Uncommitted work${mark(2)}`,
+          note: (looking ?? (t ? `${t.uncommitted} changed file${t.uncommitted === 1 ? '' : 's'}${t.staged ? `, ${t.staged} staged` : ''}` : '')),
+          details: ['Staged and unstaged changes, and new files, against HEAD. Snapshotted, so later edits don\'t change it.'],
+          ...(t && !t.uncommitted && found?.kind !== 'uncommitted' ? { disabled: 'nothing changed here' } : {}),
+        },
+      ]
+    }
+    if (step === 'which') {
+      const keep = (option: Option) => matches(filter, option.label, option.note)
+      if (kind === 'pr') {
+        const prs: Option[] = (t?.prs ?? []).map((pr) => ({
+          id: `pr:${pr.number}`,
+          label: `#${pr.number}  ${pr.title}${found?.kind === 'pr' && found.pr === pr.number ? ' (found)' : ''}`,
+          note: `${pr.here ? 'this branch · ' : ''}${pr.draft ? 'draft · ' : ''}${pr.author} · ${pr.age} · +${pr.additions} −${pr.deletions}`,
+        }))
+        const listed = new Set((t?.prs ?? []).map((pr) => pr.number))
+        const foundPr: Option[] = found?.kind === 'pr' && !listed.has(found.pr) ? [{ id: `pr:${found.pr}`, label: `#${found.pr}  ${detected.state === 'found' ? detected.preview.label : ''} (found)`, note: 'this branch' }] : []
+        return [
+          ...[...foundPr, ...prs].filter(keep),
+          ...(!targets.done ? [{ id: 'loading', label: 'Listing the open PRs…', disabled: 'gh, in the background' }] : []),
+          { id: 'pr-other', label: 'Another PR, by number…', details: [t?.prProblem ?? 'Any PR of this repository, open or not.'] },
+        ]
+      }
+      if (kind === 'commits') {
+        const ahead = (t?.commits ?? []).filter((c) => c.ahead).length
+        // The range run start found, else this branch against its base.
+        const whole = found?.kind === 'range' ? found.range : ahead > 1 ? `${t!.base}..HEAD` : undefined
+        const branch: Option[] = whole ? [{
+          id: 'branch', label: `The whole branch: ${whole}${found?.kind === 'range' ? ' (found)' : ''}`,
+          note: ahead ? `${ahead} commits` : undefined, details: ['Every commit on this branch that its base lacks.'],
+        }] : []
+        const commits: Option[] = (t?.commits ?? []).map((c, i, all) => {
+          const firstOld = !c.ahead && (i === 0 || all[i - 1].ahead)
+          const mark = marks.includes(c.sha) ? '◆ ' : '  '
+          return {
+            id: `commit:${c.sha}`, label: `${mark}${c.sha}  ${c.subject}${found?.kind === 'commit' && found.rev.startsWith(c.sha) ? ' (found)' : ''}`,
+            note: `${firstOld ? `on ${t!.base} · ` : ''}${c.age}`,
+            details: [marks.length === 1 && !marks.includes(c.sha) ? `enter: the range from ${marks[0]} to ${c.sha}.` : 'enter takes this commit; space marks it as one end of a range.'],
+          }
+        })
+        return [
+          ...[...branch, ...commits].filter(keep),
+          ...(!targets.done ? [{ id: 'loading', label: 'Listing the commits…', disabled: 'git, in the background' }] : []),
+          { id: 'commit-other', label: 'A commit, by name…', details: ['A SHA, HEAD~1, a branch or a tag.'] },
+          { id: 'range-other', label: 'A range, by name…', details: ['<base>..<head>: the commits in head that base lacks.'] },
+        ]
+      }
+      const staged = t?.staged ?? 1
+      return [
+        { id: 'uncommitted', label: `All uncommitted work${found?.kind === 'uncommitted' && !found.staged ? ' (found)' : ''}`, note: t ? `${t.uncommitted} file${t.uncommitted === 1 ? '' : 's'}` : undefined, details: ['Staged and unstaged changes, and new files, against HEAD.'] },
+        { id: 'staged', label: `Only what is staged${found?.kind === 'uncommitted' && found.staged ? ' (found)' : ''}`, note: t ? `${staged} file${staged === 1 ? '' : 's'}` : undefined, details: ['The index against HEAD.'], ...(t && !staged ? { disabled: 'nothing is staged' } : {}) },
       ]
     }
     if (step === 'purpose') {
@@ -226,13 +305,27 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
 
   const choose = () => {
     if (!selected || selected.disabled) return
-    if (step === 'target') {
-      if (selected.id === 'detected' && detected.state === 'found') {
-        const found = detected.preview.target
-        return found.kind === 'uncommitted' ? setPrompt({ field: 'intent', ask: FIELD.intent.ask, text: '', staged: found.staged }) : pickTarget(found)
+    if (step === 'what') {
+      setKind(selected.id as Kind)
+      return go('which')
+    }
+    if (step === 'which') {
+      const id = selected.id
+      if (id.startsWith('pr:')) return pickTarget({ kind: 'pr', pr: Number(id.slice(3)) })
+      if (id === 'branch') return pickTarget({ kind: 'range', range: detected.state === 'found' && detected.preview.target.kind === 'range' ? detected.preview.target.range : `${targets.data!.base}..HEAD` })
+      if (id.startsWith('commit:')) {
+        const sha = id.slice(7)
+        const other = marks.find((m) => m !== sha)
+        if (!other) return pickTarget({ kind: 'commit', rev: sha })
+        // A range from the older end's parent to the newer end: the list is newest first.
+        const order = (targets.data?.commits ?? []).map((c) => c.sha)
+        const [newer, older] = order.indexOf(sha) < order.indexOf(other) ? [sha, other] : [other, sha]
+        return pickTarget({ kind: 'range', range: `${older}~1..${newer}` })
       }
-      if (selected.id === 'pr' || selected.id === 'commit' || selected.id === 'range') return setPrompt({ field: selected.id, ask: FIELD[selected.id].ask, text: '' })
-      if (selected.id === 'uncommitted' || selected.id === 'staged') return setPrompt({ field: 'intent', ask: FIELD.intent.ask, text: '', staged: selected.id === 'staged' })
+      if (id === 'pr-other') return setPrompt({ field: 'pr', ask: FIELD.pr.ask, text: '' })
+      if (id === 'commit-other') return setPrompt({ field: 'commit', ask: FIELD.commit.ask, text: '' })
+      if (id === 'range-other') return setPrompt({ field: 'range', ask: FIELD.range.ask, text: '' })
+      if (id === 'uncommitted' || id === 'staged') return setPrompt({ field: 'intent', ask: FIELD.intent.ask, text: '', staged: id === 'staged' })
     }
     if (step === 'purpose') {
       setPurpose(selected.id as Purpose)
@@ -292,7 +385,19 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       if (input === 'k' || key.upArrow) return setCursor((c) => Math.max(0, c - 1))
       return
     }
+    if (filtering) {
+      if (key.return || key.escape) { if (key.escape) setFilter(''); return setFiltering(false) }
+      const next = edited(filter, input, key)
+      if (next !== undefined) { setFilter(next); setCursor(0) }
+      return
+    }
     if (input === 'q') return exit()
+    if (input === '/' && step === 'which' && kind !== 'uncommitted') return setFiltering(true)
+    if (input === ' ' && step === 'which' && selected?.id.startsWith('commit:')) {
+      const sha = selected.id.slice(7)
+      return setMarks((now) => (now.includes(sha) ? now.filter((m) => m !== sha) : [...now, sha].slice(-2)))
+    }
+    if (key.escape && filter) return setFilter('')
     if (key.escape) {
       const index = STEPS.indexOf(step)
       return index === 0 ? onBack() : go(STEPS[index - 1])
@@ -301,134 +406,240 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     if (input === 'k' || key.upArrow) return setCursor(Math.max(at - 1, 0))
     if (input === 'x' && step === 'confirm' && selected?.id === 'exclude') return setExclude(exclude.slice(0, -1))
     if (key.return || input === ' ') return choose()
-  })
+  }, { isActive: active })
 
   // ── drawing ──
   if (help) return <KeyHelp screen="start" width={width} height={height} hide={step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']} onClose={() => setHelp(false)} />
 
-  const inner = Math.max(10, width - 4)
+  // Home's layout: no sidebar, one centred column, one question at a time.
+  const body = shellBody(width, height, false)
+  const W = Math.max(10, Math.min(COLUMN, body.width - 4))
+  const compact = body.height < 16
+
+  const stepIndex = STEPS.indexOf(step as (typeof STEPS)[number])
   const summary = [
     target ? targetText(target) : undefined,
-    STEPS.indexOf(step as (typeof STEPS)[number]) > 0 || step === 'starting' || step === 'done' ? purposeText(purpose) : undefined,
+    stepIndex > 2 || step === 'starting' || step === 'done' ? purposeText(purpose) : undefined,
     step === 'confirm' || step === 'starting' || step === 'done' ? levelText(level) : undefined,
   ].filter(Boolean).join(' · ')
 
-  const rows: Row[] = []
-  const text = (key: string, line: string, color?: string, bold = false) => rows.push({ key, node: <Text color={color} bold={bold}>{line}</Text> })
-  let focus: [number, number] = [0, 0]
+  const ok = outcome?.code === 0
+  const question = step === 'done' && outcome
+    ? { text: started ? `${TONE_GLYPH.good} ${started.joined ? 'Joined' : 'Started'} run ${started.id}` : ok ? `${TONE_GLYPH.warn} run start made no run` : `${TONE_GLYPH.bad} run start refused (exit ${outcome.code})`, color: started ? TONE.good : ok ? TONE.warn : TONE.bad }
+    : { text: QUESTION[step === 'which' ? `which:${kind}` : step] ?? '', color: undefined }
 
-  // The command exactly as it runs: cut at the width, every character kept, so the rows joined are the command.
-  const commandText = argv ? `$ ${commandLine(argv)}` : target ? '' : '$ reviewkit run start'
-  const allCommandRows = commandText ? commandRows(commandText, width) : []
-  const commandRoom = Math.max(1, Math.min(3, height - 9))
-
-  if (showCommand && argv) {
-    for (const [i, line] of allCommandRows.entries()) text(`cmd:${i}`, line, ACCENT)
-    lastRow.current = Math.max(0, rows.length - 1)
-    const top = Math.min(commandTop, lastRow.current)
-    focus = [top, Math.min(rows.length - 1, top + Math.max(1, height - 8) - 1)]
-  } else if (step === 'level' || step === 'confirm') {
+  // What the preview says, under the question: muted, only on the steps it matters to.
+  const info: { text: string; color?: string; label?: string }[] = []
+  /** Under the options, dimmed: what the numbers rest on (a PR as of your last fetch). */
+  const footnote: string[] = []
+  /** The size of the change, after the picks so far. */
+  let changed: string | undefined
+  const say = (line: string, color?: string) => { for (const [i, part] of wrap(line, W).entries()) info.push({ text: i && color ? `  ${part}` : part, color }) }
+  if (!showCommand && (step === 'level' || (step === 'confirm' && !compact))) {
     const data = current?.data
-    if (!current || (!current.data && !current.error)) text('pending', 'Working out the level and estimates: git and gh run in the background…', MUTED)
-    else if (current.error) for (const [i, line] of wrap(`Couldn't preview: ${current.error}`, width - 2).entries()) text(`err:${i}`, `${i ? '  ' : `${TONE_GLYPH.warn} `}${line}`, TONE.warn)
+    if (!current || (!current.data && !current.error)) say('Working out the level and estimates: git and gh run in the background…')
+    else if (current.error) say(`${TONE_GLYPH.warn} Couldn't preview: ${current.error}`, TONE.warn)
     else if (data) {
-      if (data.problem) for (const [i, line] of wrap(data.problem, width - 2).entries()) text(`problem:${i}`, `${i ? '  ' : `${TONE_GLYPH.warn} `}${line}`, TONE.warn)
-      if (data.asOf) for (const [i, line] of wrap(data.asOf, width - 2).entries()) text(`asof:${i}`, line, MUTED)
-      if (data.change) {
-        const since = data.incremental ? ` · incremental: the commits since run ${data.incremental.run} (${data.incremental.since})` : ''
-        text('change', truncate(`${data.label}: ${data.change.files} file${data.change.files === 1 ? '' : 's'}, ${data.change.lines} lines changed${data.change.excluded ? `, ${data.change.excluded} excluded` : ''}${since}`, width), MUTED)
+      if (data.problem) say(`${TONE_GLYPH.warn} ${data.problem}`, TONE.warn)
+      if (data.asOf) footnote.push(...wrap(data.asOf, W))
+      if (data.change && step === 'confirm') {
+        info.push({ label: 'Change', text: truncate(`${count(data.change.files)} file${data.change.files === 1 ? '' : 's'}, ${count(data.change.lines)} lines${data.change.excluded ? `, ${data.change.excluded} excluded` : ''}${data.incremental ? ` · since run ${data.incremental.run}` : ''}`, W - CARD) })
+      } else if (data.change) {
+        changed = `${count(data.change.files)} file${data.change.files === 1 ? '' : 's'}, ${count(data.change.lines)} lines changed${data.change.excluded ? `, ${count(data.change.excluded)} excluded` : ''}${data.incremental ? ` since run ${data.incremental.run}` : ''}`
       }
     }
     if (step === 'confirm' && data?.estimates.length) {
       const effective = level === 'auto' ? (target && fixedLevel(target, purpose)?.level) ?? data.route?.level : level
       const e = effective && data.estimates.find((x) => x.level === effective)
-      if (e) text('estimate', truncate(`${levelText(level)}${level === 'auto' && effective ? ` → ${levelName(effective)}` : ''}: ${estimateText(e)}`, width), MUTED)
+      if (e) info.push({ label: 'Level', text: truncate(`${levelText(level)}${level === 'auto' && effective ? ` → ${levelName(effective)}` : ''} · ${estimateText(e)}`, W - CARD) })
     }
-    text('gap', ' ')
   }
 
+  // The confirm step reads as a card: what you picked, one line each.
+  if (step === 'confirm' && !showCommand && target && !compact) {
+    info.unshift({ label: 'Target', text: truncate(targetText(target), W - CARD) }, { label: 'Purpose', text: purposeText(purpose) })
+    if (!info.some((line) => line.label === 'Level')) info.push({ label: 'Level', text: levelText(level) })
+  }
+
+  // The command exactly as it runs: cut at the column's width, every character kept, so the rows joined are the command.
+  const commandText = argv ? `$ ${commandLine(argv)}` : ''
+  const allCommandRows = commandText ? commandRows(commandText, W) : []
+
+  const rows: Row[] = []
+  const text = (key: string, line: string, color?: string, bold = false) => rows.push({ key, node: <Text color={color} bold={bold}>{line}</Text> })
+  let focus: [number, number] = [0, 0]
+
   if (showCommand && argv) {
-    // Drawn above.
+    rows.push({ key: 'cmd:rule', node: <Text color={C.border}>{GLYPH.rule.repeat(W)}</Text> })
+    for (const [i, line] of allCommandRows.entries()) text(`cmd:${i}`, line, ACCENT)
+    lastRow.current = Math.max(0, rows.length - 1)
+    const top = Math.min(commandTop, lastRow.current)
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (compact ? 6 : 10)) - 1)]
   } else if (step === 'starting') {
-    text('running', 'Running the command below.', ACCENT, true)
-    for (const [i, line] of wrap('run start fetches a PR first, captures the diff, routes it and writes the run\'s workspace. It takes a few seconds; nothing reviews it yet.', width - 2).entries()) text(`about:${i}`, line, MUTED)
+    for (const [i, line] of wrap('run start fetches a PR first, captures the diff, routes it and writes the run\'s workspace. It takes a few seconds; nothing reviews it yet.', W).entries()) text(`about:${i}`, line, MUTED)
   } else if (step === 'done' && outcome) {
-    const ok = outcome.code === 0
-    const head = started ? `${TONE_GLYPH.good} ${started.joined ? 'Joined' : 'Started'} run ${started.id}` : ok ? `${TONE_GLYPH.warn} run start made no run` : `${TONE_GLYPH.bad} run start refused (exit ${outcome.code})`
-    text('head', head, started ? TONE.good : ok ? TONE.warn : TONE.bad, true)
     // What to do next comes first: run start only set the run up. Then what run start printed.
     if (started) {
       for (const [n, entry] of nextSteps(started.id, { waiting: /Confirmation required/.test(outcome.stdout) }).entries()) {
         const command = entry.startsWith('  ')
-        for (const [w, line] of wrap(entry.trim(), width - (command ? 6 : 2)).entries()) text(`next:${n}:${w}`, `${command ? '    ' : ''}${line}`, command ? ACCENT : undefined)
+        for (const [w, line] of wrap(entry.trim(), W - (command ? 4 : 0)).entries()) text(`next:${n}:${w}`, `${command ? '    ' : ''}${line}`, command ? ACCENT : undefined)
       }
       text('gap2', ' ')
     }
     const printed = [outcome.error, outcome.stderr, outcome.stdout].filter(Boolean).join('\n').trim()
-    for (const [i, line] of printed.split('\n').flatMap((l) => wrap(l, width - 2)).entries()) text(`out:${i}`, line, started ? MUTED : undefined)
+    for (const [i, line] of printed.split('\n').flatMap((l) => wrap(l, W)).entries()) text(`out:${i}`, line, started ? MUTED : undefined)
     // j/k scroll what run start printed.
     lastRow.current = Math.max(0, rows.length - 1)
     const top = Math.min(cursor, lastRow.current)
-    focus = [top, Math.min(rows.length - 1, top + Math.max(1, height - 8) - 1)]
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (compact ? 6 : 10)) - 1)]
   } else {
+    // Home's rows: the label left, its note right, the selected one on the accent fill, its details under it.
+    const spaced = step !== 'which' && !compact && body.height >= options.length * 2 + 17
+    if (spaced) rows.push({ key: 'gap:top', node: null })
     for (const [i, option] of options.entries()) {
       const isAt = i === at
       const first = rows.length
-      const labelWidth = Math.min(28, Math.max(14, ...options.map((o) => o.label.length + 2)))
+      const note = option.disabled ? (option.id === 'detected' && option.note) || 'unavailable' : option.note ?? ''
+      const room = W - 4
+      // The label wins: a PR's title or a commit's subject keeps most of the row, and the note takes what is left.
+      const label = truncate(option.label, Math.max(8, Math.min(option.label.length, room - 2 - Math.min(note.length, Math.floor(room * 0.4)))))
+      const noteShown = truncate(note, Math.max(0, room - label.length - 2))
+      const line = `${isAt ? GLYPH.cursor : ' '} ${label}${' '.repeat(Math.max(2, room - label.length - noteShown.length))}${noteShown}`
+      const on = isAt && !option.disabled
       rows.push({
         key: `o:${option.id}`,
+        bg: on ? C.selectedBg : undefined,
+        fg: on ? C.selectedFg : undefined,
         node: (
           <Text>
-            <Text color={isAt ? ACCENT : undefined} bold={isAt}>{isAt ? `${GLYPH.cursor} ` : '  '}</Text>
-            <Text color={option.disabled ? MUTED : isAt ? ACCENT : undefined} bold={isAt && !option.disabled}>{option.label.padEnd(labelWidth)}</Text>
-            <Text color={MUTED}>{option.disabled ? (option.id === 'detected' && option.note) || 'unavailable' : option.note ?? ''}</Text>
+            <Text color={on ? undefined : option.disabled ? MUTED : undefined} bold={on} dimColor={Boolean(option.disabled)}>{` ${line.slice(0, 2 + label.length)}`}</Text>
+            <Text color={on ? undefined : MUTED}>{line.slice(2 + label.length)}</Text>
           </Text>
         ),
       })
       if (isAt) {
         const lines = [...(option.disabled ? [`Unavailable: ${option.disabled}`] : []), ...(option.details ?? [])]
         for (const [d, detail] of lines.entries()) {
-          for (const [w, line] of wrap(detail, inner).entries()) rows.push({ key: `d:${option.id}:${d}:${w}`, node: <Text color={d === 0 && option.disabled ? TONE.warn : MUTED}>{`    ${line}`}</Text> })
+          // An option you can pick takes its details into its fill: one card, the option and what it means.
+          for (const [w, part] of wrap(detail, W - 6).entries()) {
+            rows.push(on
+              ? { key: `d:${option.id}:${d}:${w}`, bg: C.selectedBg, fg: C.selectedMuted, node: <Text>{`     ${part}`}</Text> }
+              : { key: `d:${option.id}:${d}:${w}`, node: <Text color={d === 0 && option.disabled ? TONE.warn : MUTED}>{`     ${part}`}</Text> })
+          }
         }
         focus = [first, rows.length - 1]
       }
+      if (spaced) rows.push({ key: `gap:${option.id}`, node: null })
+    }
+    // The blank rows between the options: a fill over or under one reaches halfway into it, so the card reads as a pill.
+    for (const [i, row] of rows.entries()) {
+      if (row.node === null) row.node = <HalfRow width={W} above={PLAIN ? undefined : rows[i - 1]?.bg} below={PLAIN ? undefined : rows[i + 1]?.bg} />
     }
   }
 
-  // Under the body: the whole command when it fits, else its first rows and a marker that says how to see the rest.
+  // The command, only where it is the thing to read: the confirm step (all of it with c, anywhere).
+  const commandRoom = Math.max(1, Math.min(3, body.height - (compact ? 6 : 14)))
   const room = allCommandRows.length > commandRoom ? Math.max(2, commandRoom) : commandRoom
   const elided = allCommandRows.length > room
-  const commandLines = !commandText ? [truncate(argvProblem ?? '', width)]
-    : showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, width)]
-      : elided ? [...allCommandRows.slice(0, room - 1), truncate(`… ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? '' : 's'}: c shows the whole command`, width)]
-        : allCommandRows
-  const stepIndex = STEPS.indexOf(step as (typeof STEPS)[number])
-  const right = stepIndex >= 0 ? `step ${stepIndex + 1}/${STEPS.length} · ${step}` : step === 'starting' ? 'starting' : 'started'
-  // A refused value gets a line of its own above the prompt, so it is never cut off.
-  const promptError = prompt?.error ? truncate(`${TONE_GLYPH.bad} ${prompt.error}`, width) : undefined
-  const bodyHeight = Math.max(1, height - 6 - commandLines.length - (promptError ? 1 : 0))
+  const showCommandBlock = !showCommand && (step === 'confirm' || step === 'starting')
+  const commandLines = showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, W)]
+    : !showCommandBlock ? []
+      : !commandText ? (argvProblem ? [truncate(argvProblem, W)] : [])
+        : elided ? [...allCommandRows.slice(0, room - 1), truncate(`… ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? '' : 's'}: c shows the whole command`, W)]
+          : allCommandRows
 
-  const footer = prompt
-    ? <Text><Text bold>{prompt.ask}:</Text> {prompt.text}<Text inverse>{' '}</Text><Text color={MUTED}>  enter ok · esc cancel</Text></Text>
-    : <Text color={MUTED}>{showCommand ? keysLine(HELP.startCommand, width) : step === 'starting' ? 'run start is working…'
-      : step === 'done' ? keysLine(started ? HELP.startDone : HELP.startFailed, width)
-        : keysLine(HELP.start, width, [...(step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']), ...(elided ? [] : ['c'])])}</Text>
+  // A field, inline under the options, as a form would have it.
+  const promptRows = prompt ? [
+    { key: 'p:ask', node: <Text color={MUTED} wrap="truncate-end">{prompt.ask}</Text> },
+    { key: 'p:field', node: <Text wrap="truncate-end"><Text color={ACCENT}>{'› '}</Text>{prompt.text.slice(-(W - 4))}<Text inverse>{' '}</Text></Text> },
+    ...(prompt.error ? [{ key: 'p:error', node: <Text color={TONE.bad} wrap="truncate-end">{`${TONE_GLYPH.bad} ${prompt.error}`}</Text> }] : []),
+  ] : []
+  const filterRow = filtering || filter
+    ? <Text wrap="truncate-end"><Text color={ACCENT}>/ </Text>{filter}{filtering ? <Text inverse> </Text> : null}<Text color={MUTED}>{filtering ? '   enter keep · esc clear' : '   esc clears it'}</Text></Text>
+    : null
+
+  const stepper = STEPS.map((name, i) => ({ name, i, here: name === step, past: stepIndex > i || step === 'starting' || step === 'done' }))
+  const above = (compact ? 0 : 3) + 1 + (summary && step !== 'confirm' ? 1 : 0) + (step === 'confirm' && info.length ? 1 : 0) + info.length + (filterRow ? 1 : 0) + (compact ? 0 : 1)
+  const below = (footnote.length && !compact ? footnote.length + 1 : 0) + (promptRows.length ? promptRows.length + 1 : 0) + (commandLines.length ? commandLines.length + (showCommand ? 0 : compact ? 1 : 2) : 0)
+  const listHeight = Math.max(1, Math.min(rows.length, body.height - above - below))
+
+  const statusKeys = prompt ? ['enter ok', 'esc cancel'] : showCommand ? HELP.startCommand : step === 'done' ? (started ? HELP.startDone : HELP.startFailed) : step === 'which' ? HELP.startWhich : HELP.start
+  const statusHide = prompt || showCommand || step === 'done' ? [] : step === 'which' ? [...(kind === 'commits' ? [] : ['space']), ...(kind === 'uncommitted' ? ['/'] : [])] : [...(step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']), ...(elided ? [] : ['c'])]
 
   return (
-    <Box flexDirection="column" width={width} height={height}>
-      <Box height={1} width={width} flexShrink={0} justifyContent="space-between">
-        <Text bold wrap="truncate-end">{truncate('ReviewKit · start a review', Math.max(1, width - right.length - 2))}</Text>
-        <Text color={MUTED}>{width >= 50 ? right : ''}</Text>
+    <Shell
+      width={width}
+      height={height}
+      crumb="new review"
+      mode={prompt ? 'TYPE' : filtering ? 'FILTER' : step === 'starting' ? 'STARTING' : step === 'done' ? 'DONE' : 'START'}
+      keys={statusKeys}
+      hide={statusHide}
+      statusLeft={step === 'starting' ? <Text color={MUTED}>run start is working…</Text> : undefined}
+      typing={Boolean(prompt) || filtering}
+      commands={argv ? [{ id: 'command', label: 'Show the whole command', key: 'c', run: () => { setCommandTop(0); setShowCommand(true) } }] : []}
+      bare
+    >
+      <Box flexDirection="column" width={body.width} height={body.height} alignItems="center" justifyContent={compact ? 'flex-start' : 'center'}>
+        <Box flexDirection="column" width={W} flexShrink={0}>
+          {compact ? null : (
+            <>
+              <Text wrap="truncate-end">
+                <Text color={C.brand} bold>New review</Text>
+                <Text color={MUTED}>{`   step ${Math.min(STEPS.length, (stepIndex < 0 ? STEPS.length : stepIndex + 1))} of ${STEPS.length}`}</Text>
+              </Text>
+              <Text wrap="truncate-end">
+                {stepper.map(({ name, i, here, past }) => (
+                  <Text key={name}>
+                    {i ? <Text color={past ? C.accent : C.border}>{' ── '}</Text> : null}
+                    <Text color={here ? ACCENT : past ? C.accent : MUTED} bold={here}>{past && !here ? TONE_GLYPH.good : here ? '●' : '○'} {labelOf(name)}</Text>
+                  </Text>
+                ))}
+              </Text>
+              <Text> </Text>
+            </>
+          )}
+          <Text bold color={question.color} wrap="truncate-end">{question.text}</Text>
+          {summary && step !== 'confirm' ? <Text color={MUTED} wrap="truncate-end">{changed ? `${summary} · ${changed}` : summary}</Text> : null}
+          {step === 'confirm' && info.length ? <Text> </Text> : null}
+          {info.map((line, i) => line.label
+            ? <Text key={`info:${i}`} wrap="truncate-end"><Text color={MUTED}>{line.label.padEnd(CARD)}</Text><Text>{line.text}</Text></Text>
+            : <Text key={`info:${i}`} color={line.color ?? MUTED} wrap="truncate-end">{line.text}</Text>)}
+          {compact ? null : <Text> </Text>}
+          {filterRow}
+          <Viewport rows={rows} focus={focus} height={listHeight} width={W} />
+          {footnote.length && !compact ? <><Text> </Text>{footnote.map((line, i) => <Text key={`fn:${i}`} color={MUTED} dimColor wrap="truncate-end">{line}</Text>)}</> : null}
+          {promptRows.length ? <><Text> </Text>{promptRows.map((row) => <Box key={row.key} height={1} width={W}>{row.node}</Box>)}</> : null}
+          {commandLines.length ? (
+            <>
+              {showCommand ? null : <>{compact ? null : <Text> </Text>}<Text color={C.border}>{GLYPH.rule.repeat(W)}</Text></>}
+              {commandLines.map((line, i) => (
+                <Box key={`cmd:${i}`} height={1} width={W} flexShrink={0}><Text color={argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED} wrap="truncate-end">{line}</Text></Box>
+              ))}
+            </>
+          ) : null}
+        </Box>
       </Box>
-      <Box height={1} width={width} flexShrink={0}><Text color={MUTED} wrap="truncate-end">{summary || 'What to review, code review or QA, and how deep.'}</Text></Box>
-      <Rule width={width} />
-      <Viewport rows={rows} focus={focus} height={bodyHeight} width={width} />
-      <Rule width={width} />
-      {commandLines.map((line, i) => (
-        <Box key={`cmd:${i}`} height={1} width={width} flexShrink={0}><Text color={argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED} wrap="truncate-end">{line}</Text></Box>
-      ))}
-      {promptError ? <Box height={1} width={width} flexShrink={0}><Text color={TONE.bad} wrap="truncate-end">{promptError}</Text></Box> : null}
-      <Footer width={width} left={footer} />
-    </Box>
+    </Shell>
   )
+}
+
+/** A count with thousands separated: 11,603. */
+const count = (n: number) => n.toLocaleString('en-US')
+
+/** The width of a label on the confirm step's card. */
+const CARD = 10
+
+/** The column's widest, as Home's. */
+const COLUMN = 72
+
+/** The question each step asks. */
+const QUESTION: Record<string, string> = {
+  what: 'What do you want to review?',
+  'which:pr': 'Which pull request?',
+  'which:commits': 'Which commits?',
+  'which:uncommitted': 'Which changes?',
+  purpose: 'Code review, or QA?',
+  level: 'How deep should it go?',
+  confirm: 'Ready to start',
+  starting: 'Starting the run…',
 }

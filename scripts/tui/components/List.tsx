@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Text } from 'ink'
 import { matches, wrap } from '../model'
-import { ACCENT, GLYPH, MUTED } from '../theme'
+import { ACCENT, C, GLYPH, MUTED } from '../theme'
 import type { Row } from './Viewport'
 
 /** A labelled paragraph of an expanded item: "Evidence (proof) Reproduced: …". */
@@ -16,8 +16,8 @@ export interface Item {
   id: string
   /** What `/` matches against. */
   search: (string | undefined)[]
-  /** The row, after the cursor column. */
-  head: (selected: boolean) => ReactNode
+  /** The row, after the cursor column. `filled`: it is drawn on the selected row's fill, so it takes the row's colour, not its own. */
+  head: (filled: boolean) => ReactNode
   details: () => Detail[]
   /** Where `e` opens the editor. */
   location?: { path: string; line: number }
@@ -25,6 +25,8 @@ export interface Item {
 
 export interface Section {
   heading: string
+  /** The heading's colour: a section's severity. */
+  color?: string
   items: Item[]
 }
 
@@ -39,15 +41,15 @@ export interface Layout {
 const INDENT = 4
 
 /** Wrap a detail under its label: the label on the first line, the text continuing under itself. */
-export function detailRows(key: string, details: Detail[], width: number): Row[] {
+export function detailRows(key: string, details: Detail[], width: number, indent = INDENT): Row[] {
   const labelWidth = Math.min(Math.max(0, ...details.map((d) => d.label.length)) + 1, 14)
-  const textWidth = Math.max(10, width - INDENT - labelWidth)
+  const textWidth = Math.max(10, width - indent - labelWidth)
   return details.flatMap((detail, d) => wrap(detail.text, textWidth).map((line, i) => ({
     key: `${key}:${d}:${i}`,
     node: (
       <Text>
-        {' '.repeat(INDENT)}
-        <Text bold color={detail.color}>{(i === 0 ? detail.label : '').padEnd(labelWidth)}</Text>
+        {' '.repeat(indent)}
+        <Text bold color={detail.color ?? (indent ? undefined : MUTED)}>{(i === 0 ? detail.label : '').padEnd(labelWidth)}</Text>
         {line}
       </Text>
     ),
@@ -58,26 +60,30 @@ export function detailRows(key: string, details: Detail[], width: number): Row[]
  * The rows of a tab: each section's heading, then its items, filtered by
  * `filter`; the selected item shows a cursor, and its details when expanded.
  */
-export function layout(sections: Section[], { cursor, expanded, width, filter }: { cursor: number; expanded: boolean; width: number; filter: string }): Layout {
+export function layout(sections: Section[], { cursor, expanded, width, filter, selectedBg = C.selectedBg, foldable = true }: { cursor: number; expanded: boolean; width: number; filter: string; selectedBg?: string; /** Rows expand in place: each carries its fold mark (▸/▾). Without, the details are elsewhere. */ foldable?: boolean }): Layout {
   const rows: Row[] = []
   const items: Item[] = []
   const ranges: [number, number][] = []
   for (const section of sections) {
     const shown = section.items.filter((item) => matches(filter, ...item.search))
     if (!shown.length) continue
-    rows.push({ key: `h:${section.heading}`, node: <Text bold underline>{section.heading}</Text> })
+    if (rows.length) rows.push({ key: `gap:${section.heading}`, node: <Text> </Text> })
+    rows.push({ key: `h:${section.heading}`, node: <Text bold color={section.color}>{GLYPH.finding} {section.heading} <Text color={MUTED}>{shown.length}</Text></Text> })
     for (const [n, item] of shown.entries()) {
       const index = items.length
       const selected = index === cursor
       // The first item of a section brings its heading on screen with it.
       const start = n === 0 ? rows.length - 1 : rows.length
+      const filled = selected && Boolean(selectedBg)
       rows.push({
         key: `i:${item.id}`,
+        bg: filled ? selectedBg : undefined,
+        fg: filled ? C.selectedFg : undefined,
         node: (
           <Text>
-            <Text color={selected ? ACCENT : undefined} bold={selected}>{selected ? `${GLYPH.cursor} ` : '  '}</Text>
-            <Text color={MUTED}>{selected && expanded ? GLYPH.open : GLYPH.closed} </Text>
-            {item.head(selected)}
+            <Text color={selected && !filled ? ACCENT : undefined} bold={selected}>{selected ? `${GLYPH.cursor} ` : '  '}</Text>
+            {foldable ? <Text color={filled ? undefined : MUTED}>{selected && expanded ? GLYPH.open : GLYPH.closed} </Text> : null}
+            {item.head(filled)}
           </Text>
         ),
       })
