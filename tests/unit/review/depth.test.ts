@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, estimateInput, explanationLayout, HEADLESS_CODEX_INLINE, inlineExplanationBefore86, riskPath, riskPathRules, riskPatterns, sizeNote } from '../../../scripts/review/depth'
+import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, HEADLESS_CODEX_INLINE, riskPath, riskPathRules, riskPatterns, sizeNote, type StoredLevel } from '../../../scripts/review/depth'
+import { estimateInput } from '../../../scripts/review/estimate'
+import { levelTraits } from '../../../scripts/review/profiles'
+
+/** A level's explain layout (#86), which its profile holds. */
+const explanationLayout = (level: StoredLevel, ctx: Parameters<ReturnType<typeof levelTraits>['layout']>[0]) => levelTraits(level).layout(ctx)
+const inlineExplanationBefore86 = (level: StoredLevel, diffBytes: number) => levelTraits(level).inlineExplainBefore86(diffBytes)
 import type { ChangeSignals } from '../../../scripts/review/routing-signals'
 
 /** Signals for `regions` change regions over `files` files, two non-trivial lines a region unless `more` says otherwise. */

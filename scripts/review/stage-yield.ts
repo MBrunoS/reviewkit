@@ -22,7 +22,7 @@
  * (testing.ts) look for no findings and are left out.
  */
 import type { StatsRun } from './stats-export'
-import { isTestingRun } from './testing'
+import { countsAsReview } from './profiles'
 import { STAGES, inputOf } from './usage'
 
 export const UNATTRIBUTED = 'unattributed'
@@ -76,7 +76,7 @@ interface Track { decision: 'filed' | 'dismissed' | null; resolved: boolean }
 const raisedBy = (run: StatsRun) => [...run.findings?.items ?? [], ...run.withdrawnFindings ?? []]
 
 export function stageYield(all: StatsRun[]): StageYield {
-  const runs = all.filter((run) => !isTestingRun({ config: run.settings }))
+  const runs = all.filter((run) => countsAsReview({ config: run.settings }))
   // Each track's latest decision and resolution, over every run in view, oldest first.
   const tracks = new Map<string, Track>()
   const key = (run: StatsRun, track: string) => JSON.stringify([run.repository, run.target ?? run.pr, track])

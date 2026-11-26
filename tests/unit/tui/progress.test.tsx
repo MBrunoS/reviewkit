@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
-import { LITE_SKIPS, STANDARD_NEARBY } from '../../../scripts/review/runs'
-import { TESTING_SKIP_REASON, TESTING_SKIPS } from '../../../scripts/review/testing'
+import { STANDARD_NEARBY } from '../../../scripts/review/profiles'
+import { TESTING_SKIP_REASON } from '../../../scripts/review/testing'
 import { abandonRun, openDb, type Run } from '../../../scripts/review/state'
 import { App, type Size } from '../../../scripts/tui/app'
 import { duration } from '../../../scripts/tui/progress'
@@ -200,7 +200,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
 
 describe('run progress follows the run profile', () => {
   it("names a Lite run's single pass, and its revert check is off", async () => {
-    const run = seedActive(dbFile, root, { level: 'lite', skip: Object.fromEntries(LITE_SKIPS.map((s) => [s, 'Lite'])) })
+    const run = seedActive(dbFile, root, { level: 'lite', skip: Object.fromEntries(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((s) => [s, 'Lite'])) })
     step(dbFile, run, 'begin', 'report')
     const view = watch(run, SIZES[0])
     await view.start()
@@ -212,7 +212,7 @@ describe('run progress follows the run profile', () => {
   })
 
   it('shows a QA run skipping the code review stages, and execute on demand only at Standard code review', async () => {
-    const run = seedActive(dbFile, root, { testing: true, skip: Object.fromEntries(TESTING_SKIPS.map((s) => [s, TESTING_SKIP_REASON])) })
+    const run = seedActive(dbFile, root, { testing: true, skip: Object.fromEntries(['explain', 'audit', 'nearby'].map((s) => [s, TESTING_SKIP_REASON])) })
     step(dbFile, run, 'begin', 'plan')
     const view = watch(run, SIZES[0])
     await view.start()

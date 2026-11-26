@@ -33,7 +33,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import versionInfo from '../../package.json'
 import { loadConfig, PROJECT_NOTES_PATH, projectRunsApp } from '../review/config'
-import { explanationLayout, LEVELS, riskPathRules, type ReviewLevel } from '../review/depth'
+import { LEVELS, riskPathRules, type ReviewLevel } from '../review/depth'
 import { estimateReview, type ReviewEstimate } from '../review/estimate'
 import { mechanicalChanges } from '../review/mechanical'
 import { excludePatterns, excludeProblem } from '../review/paths'
@@ -50,7 +50,8 @@ import { routeRun, startSkips, unitsTouched, workspacesTouched } from '../review
 import { inferTarget, resolveLocal, TargetUnresolved, viewPr, type LocalRequest, type Sh } from '../review/start-target'
 import { lastFinished, reviewRecordOf, stageHistory, usageHistory, type Db, type Run } from '../review/state'
 import { describeTarget, prKey, short } from '../review/target'
-import { testingSkips } from '../review/testing'
+import { TESTING_PURPOSE } from '../review/testing'
+import { resolveProfile } from '../review/profiles'
 import { enabledLenses } from '../review/ultra-lenses'
 import { safeText, sanitize } from './model'
 import { cliBundle } from './source'
@@ -178,7 +179,8 @@ export function previewStart(input: PreviewInput): StartPreview {
     const output = execFileSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
     return trim ? output.trim() : output
   }
-  const testing = input.purpose === 'qa'
+  // A QA run builds on no review and always covers the whole change, as run start's.
+  const qa = input.purpose === TESTING_PURPOSE
   const local: LocalRequest | undefined = target.kind === 'commit' ? { commit: target.rev }
     : target.kind === 'range' ? { range: target.range }
       : target.kind === 'uncommitted' ? { uncommitted: true, staged: target.staged } : undefined
@@ -235,7 +237,7 @@ export function previewStart(input: PreviewInput): StartPreview {
   // ── what this run builds on: run start's choice, read from the database ──
   const opened = readOnlyDb(root)
   try {
-    const sinceLast = !local && !input.full && !testing
+    const sinceLast = !local && !input.full && !qa
     const last: Run | undefined = sinceLast && opened ? lastFinished(opened.db, opened.repo, Number(key.slice(3))) : undefined
     const hasReport = last !== undefined && ((() => {
       const record = opened && reviewRecordOf(opened.db, last.key)
@@ -273,7 +275,7 @@ export function previewStart(input: PreviewInput): StartPreview {
     for (const e of sharedRules.errors) note(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
     const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules)
     const { depth } = routeRun({
-      changes, riskPaths: mechanical.riskPaths, patterns: risk.patterns, override: undefined, unstated: false, testing: false,
+      changes, riskPaths: mechanical.riskPaths, patterns: risk.patterns, override: undefined, unstated: false, defaultLevel: undefined,
       renames: mechanical.groups, units, shared,
     })
 
@@ -291,8 +293,10 @@ export function previewStart(input: PreviewInput): StartPreview {
     }
     const effective = effectiveStages(settings, projectRunsApp(root))
     const estimates = LEVELS.map((level): LevelEstimate => {
-      const layout = explanationLayout(level, { subagents: settings.subagents, headless: false })
-      const skip = startSkips({ level, effective, testingSkip: testing ? testingSkips(effective).skip : undefined, headless: false })
+      // The run's profile, as run start resolves it: its layout and the stages it has.
+      const profile = resolveProfile(input.purpose, level)
+      const layout = profile.layout({ subagents: settings.subagents, headless: false })
+      const skip = startSkips({ plan: profile, effective, headless: false })
       const config = {
         schema: 1, version: versionInfo.version, host: null, diffBytes, project: cfg, subagents: settings.subagents,
         explainInline: layout.inline, stages: settings.stages, models: settings.models,
@@ -301,7 +305,7 @@ export function previewStart(input: PreviewInput): StartPreview {
       if (second.reason) skip['second-explain'] = second.reason
       const estimate = estimateReview({
         level, incremental, diffBytes, skip, history, stageHistory: samples, rates, explainInline: layout.inline,
-        secondExplain: level === 'ultra' && second.run, lenses: level === 'ultra' && enabledLenses(level, settings.stages).length > 0,
+        secondExplain: profile.additions && second.run, lenses: profile.additions && enabledLenses({ level, config }).length > 0,
       })
       return {
         level, inputTokens: estimate.inputTokens, basis: estimate.basis, samples: estimate.samples, usual: estimate.usual,

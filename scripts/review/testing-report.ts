@@ -299,4 +299,11 @@ export const TESTING_REPORT: ReportView = {
     verdict: testingOutcome(review),
     notCodeReview: NOT_A_CODE_REVIEW,
   }),
+  layout: 'cases',
+  pageLayout: { purposeRow: `${TESTING_NAME}: the change tried on the running app`, summary: 'What it should do', checks: 'Hand-off checklist', verdictClass: 'qa' },
+  outcome: (review) => ({
+    text: `${TESTING_NAME}, not a code review · ${testingOutcome(review)}`,
+    failed: (review.testing?.cases ?? []).some((c) => outcomeOf(c, review.manualChecks ?? []) === 'failed') ||
+      (review.manualChecks ?? []).some((check) => check.result?.status === 'fail'),
+  }),
 }

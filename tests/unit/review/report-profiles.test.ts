@@ -14,7 +14,7 @@ import { resolveProfile } from '../../../scripts/review/profiles'
 import { reviewPageDoc } from '../../../scripts/review/review-page'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { ensureRepo, getRun, openDb, startRun, type Db, type RunConfig } from '../../../scripts/review/state'
-import { testingSkips } from '../../../scripts/review/testing'
+import { plannedSkips } from '../../../scripts/review/runs'
 
 const root = resolve(__dirname, '../../..')
 const fixtures = join(root, 'tests', 'fixtures')
@@ -189,7 +189,7 @@ function runView(ref: (text: string) => string, dir: string): Record<string, unk
           const result = startRun(db, {
             repo: repoId, pr, root: repo, base, mergeBase: base, head, level, incremental: false, previous: null, ...(configName === 'default' ? {} : { scope: { expectedPaths: ['src/**'], outsidePaths: [] } }),
             config: testing ? { ...config, purpose: 'testing' } : config,
-            skip: testing ? testingSkips({ execute: { run: true }, handoff: { run: true } }).skip : { nearby: 'settings turn it off' },
+            skip: testing ? plannedSkips(resolveProfile('testing', 'standard'), { nearby: { run: true }, execute: { run: true }, handoff: { run: true } }) : { nearby: 'settings turn it off' },
           })
           if (!('started' in result)) throw new Error('expected a new run')
           const run = result.started

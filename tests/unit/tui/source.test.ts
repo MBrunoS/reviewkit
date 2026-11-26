@@ -37,7 +37,7 @@ describe('the TUI data source', () => {
     try {
       const recent = source.recent()
       expect(recent.map((run) => run.id)).toEqual([second.id, first.id])
-      expect(recent[1]).toMatchObject({ subject: 'PR #7', level: 'standard', qa: false, findings: 5 })
+      expect(recent[1]).toMatchObject({ subject: 'PR #7', level: 'standard', codeFindings: true, findings: 5 })
       expect(initialRun(recent)).toBe(second.id)
       expect(initialRun(recent, '7')).toBe(second.id)
       expect(initialRun(recent, 'pr-7')).toBe(second.id)

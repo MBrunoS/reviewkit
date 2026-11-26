@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './cli'
-import { deepWorkflow, explanationLayout, isStoredLevel } from './depth'
+import { isStoredLevel } from './depth'
 import { openRun } from './run-context'
 import { isOptInStage, isStage, OUTPUT, pinnedStages, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
@@ -85,7 +85,7 @@ function auditRevertCheck(run: Run, settings: UserSettings, root: string): { run
 /**
  * Whether a stage runs in a background subagent rather than inline, and for
  * explain and nearby, why one runs inline. The level's layout decides
- * (`explanationLayout`); a trivial candidate and a nearby with no leads stay
+ * (the profile's `layout`); a trivial candidate and a nearby with no leads stay
  * inline at any level.
  */
 function routing(run: Run, stage: Stage, host: Host, settings: UserSettings, trivialCandidate: boolean, noNearbyLeads: boolean): { background: boolean; reason?: string } {
@@ -94,7 +94,7 @@ function routing(run: Run, stage: Stage, host: Host, settings: UserSettings, tri
   // Plan goes first on a trivial candidate (`explainBeforePlan`), whatever the level's layout says.
   if (stage === 'explain' && trivialCandidate) return { background: false, reason: 'trivial candidate: plan runs first and may skip explain' }
   const pinned = stage === 'explain' && secondExplainStage(run, host).run
-  const layout = explanationLayout(run.level, { subagents: pinned ? run.config!.subagents : settings.subagents, host, headless: run.mode === 'headless' })
+  const layout = profileOf(run).layout({ subagents: pinned ? run.config!.subagents : settings.subagents, host, headless: run.mode === 'headless' })
   if (layout.inline) return { background: false, reason: layout.reason }
   if (stage === 'nearby' && noNearbyLeads) return { background: false, reason: 'the CLI found no nearby leads' }
   if (trivialCandidate) return { background: false, reason: 'trivial candidate: the plan may skip it' }
@@ -114,14 +114,15 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
   const profile = profileOf(run)
   const workspace = join(run.root, run.workspace)
   const second = stage === 'second-explain'
-  const lenses = enabledLenses(run.level, run.config?.stages)
-  const ultra = run.level === 'ultra' ? run.config?.stages : undefined
+  const lenses = enabledLenses(run)
+  // The opt-in additions a level offers (Ultra's), as the run's settings saved them.
+  const ultra = profile.additions ? run.config?.stages : undefined
   const fullCallChains = stage === 'explain' && ultra?.fullCallChains
   const mediumRiskVariants = ['plan', 'audit', 'execute'].includes(stage) && ultra?.mediumRiskVariants
   const strong = ultraVerification(run, host)
   const route = routing(run, stage, host, settings, trivialCandidate, noNearbyLeads)
   const background = route.background
-  const role = stage === 'nearby' ? 'nearby' : deepWorkflow(run.level) ? 'explainDeep' : 'explain'
+  const role = stage === 'nearby' ? 'nearby' : profile.explainer.role
   // Settled at run start; older runs fall back to the current settings.
   const pinnedModels = second || (stage === 'explain' && secondExplainStage(run, host).run)
     ? run.config?.models[host]
@@ -137,7 +138,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     execution: {
       mode: background ? 'subagent' : 'inline',
       model: background ? (pinnedModels ?? settings.models[host])[second ? 'explain' : role] : 'inherit',
-      ...(background && host === 'codex' ? { reasoningEffort: stage === 'nearby' ? 'low' : deepWorkflow(run.level) ? 'medium' : 'high' } : {}),
+      ...(background && host === 'codex' ? { reasoningEffort: stage === 'nearby' ? 'low' : profile.explainer.codexEffort } : {}),
       ...(route.reason ? { reason: route.reason } : {}),
     },
     ...(second ? { paraphrase: { blind: true } } : {}),
@@ -152,7 +153,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     // background check (revert-job.ts). Off for Lite, headless runs, uncommitted work (#58) and in settings.
     ...(stage === 'audit' ? { revertCheck: auditRevertCheck(run, settings, root) } : {}),
     ...(fullCallChains || mediumRiskVariants ? { ultra: { ...(fullCallChains ? { fullCallChains: true } : {}), ...(mediumRiskVariants ? { mediumRiskVariants: true } : {}) } } : {}),
-    ...(stage === 'audit' && run.level === 'ultra' ? { mutationCheck: mutationStage(run) } : {}),
+    ...(stage === 'audit' && profile.additions ? { mutationCheck: mutationStage(run) } : {}),
     ...(profile.singlePass === stage && fastApprovalInput(run) ? { liteFastApproval: true } : {}),
     ...(stage === 'report' && profile.verifiesFindings ? {
       verification: {

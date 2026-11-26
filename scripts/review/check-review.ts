@@ -18,7 +18,7 @@ import { independent, isVerificationClaim, knownModel, knownSourceModels, modelN
 import type { FindingText, ReviewContent } from './review-content'
 import { renderReview } from './report'
 import { manualCheckProblems } from './manual-checklist'
-import { reviewReportProfile, runReportProfile } from './profiles'
+import { reviewReportProfile, runReportProfile, type RecordedPurpose } from './profiles'
 import type { TestingCase } from './testing-report'
 
 type Evidence =
@@ -38,8 +38,8 @@ type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>> & FindingText
 
 export interface Review extends Partial<ReviewContent> {
   specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5' | '0.6' | '0.7' | '0.8'
-  /** v0.8: what the review is for. A testing review (#59) tests the change and looks for no code findings. */
-  purpose?: 'codeReview' | 'testing'
+  /** v0.8: what the review is for: `codeReview`, or the name of the purpose that isn't one (profiles.ts), such as `testing` (#59). spec/review.schema.json lists them. */
+  purpose?: 'codeReview' | RecordedPurpose
   /** v0.8 testing reviews: the plan's cases and what probing them showed. */
   testing?: { cases: TestingCase[] }
   reviewId: string

@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
 import { LEVELS, type ReviewLevel } from './depth'
+import { levelTraits, profileOf } from './profiles'
 import { repoRoot } from './run-context'
 import type { Run } from './state'
 import { kindOf } from './target'
@@ -140,11 +141,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true },
 }
 
-/** The limits a review at `level` follows: the shared limits with that level's overrides applied. */
+/** The limits a review at `level` follows: the shared limits with that level's overrides applied, raised when the level offers higher limits and they're on. */
 export function limitsFor(budget: Budget, level: string, higherLimits = false): InvestigationLimits & Partial<ContextLimits> {
   const resolved: Record<string, number> = {}
   for (const key of LIMIT_KEYS) if (typeof budget.limits[key] === 'number') resolved[key] = budget.limits[key]!
-  if (level === 'ultra' && higherLimits) {
+  if (levelTraits(level).additions && higherLimits) {
     for (const key of ['additionalFiles', 'leads', 'probes'] as const) resolved[key] = Math.max(resolved[key], DEFAULT_SETTINGS.budget.limits[key] * 2)
   }
   const own = (LEVELS as readonly string[]).includes(level) ? budget.limits[level as BudgetLevel] : undefined
@@ -391,9 +392,9 @@ function mutationSetting(stages: { mutation?: boolean; revertCheck?: boolean } |
   return { run: true }
 }
 
-/** Mutation runs only on an eligible Ultra run, using the settings saved at its start. */
+/** Mutation runs only on an eligible run at a level with Ultra's additions, using the settings saved at its start. */
 export function mutationStage(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>): EffectiveStage {
-  if (run.level !== 'ultra') return { run: false, reason: 'only Ultra runs mutation checks' }
+  if (!profileOf(run).additions) return { run: false, reason: 'only Ultra runs mutation checks' }
   if (run.mode === 'headless') return { run: false, reason: 'headless review does not run PR code' }
   if (kindOf(run.target) === 'uncommitted') return { run: false, reason: 'uncommitted work has no commit of its own to revert' }
   return mutationSetting(run.config?.stages)
@@ -402,7 +403,7 @@ export function mutationStage(run: Pick<Run, 'level' | 'mode' | 'target' | 'conf
 /** The extra explanation needs a pinned primary and a distinct alternate model. */
 export function secondExplainStage(run: Pick<Run, 'level' | 'mode' | 'config'>, host = run.config?.host): EffectiveStage {
   const config = run.config
-  if (run.level !== 'ultra' || !config?.stages.secondExplain) return { run: false }
+  if (!profileOf(run).additions || !config?.stages.secondExplain) return { run: false }
   if (!config.subagents) return { run: false, reason: 'subagents are off in settings' }
   if (run.mode === 'headless' && host === 'codex') return { run: false, reason: 'headless Codex cannot dispatch a distinct explainer model' }
   if (host) {
@@ -417,7 +418,7 @@ export function secondExplainStage(run: Pick<Run, 'level' | 'mode' | 'config'>, 
 /** The stronger verifier is pinned in the run and requires a model-specific worker. */
 export function ultraVerification(run: Pick<Run, 'level' | 'mode' | 'config'>, host: Host): { model: string } | undefined {
   const config = run.config
-  if (run.level !== 'ultra' || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents ||
+  if (!profileOf(run).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents ||
       (config.host && config.host !== host) || (run.mode === 'headless' && host === 'codex')) return undefined
   const model = config.models[host]?.verifyUltra
   return knownModel(model) ? { model } : undefined

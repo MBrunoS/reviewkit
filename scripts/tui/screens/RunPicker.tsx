@@ -37,7 +37,7 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew 
   const { exit } = useApp()
   const [filter, setFilter] = useState('')
   const [filtering, setFiltering] = useState(false)
-  const shown = runs.filter((run) => matches(filter, run.id, run.subject, run.level, run.qa ? 'qa' : 'review', run.state))
+  const shown = runs.filter((run) => matches(filter, run.id, run.subject, run.level, run.label ?? 'review', run.state))
   const going = runs.filter((run) => run.state !== 'finished').length
   const [cursor, setCursor] = useState(() => Math.max(0, shown.findIndex((run) => run.id === current)))
   const at = Math.min(cursor, Math.max(0, shown.length - 1))
@@ -65,9 +65,9 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew 
       node: (
         <Text>
           <Text color={i === at ? ACCENT : undefined} bold={i === at}>{i === at ? `${GLYPH.cursor} ` : '  '}{run.id.padEnd(idWidth)}</Text>
-          {run.subject.padEnd(10)} {`${run.level}${run.qa ? ' QA' : ''}`.padEnd(12)}
+          {run.subject.padEnd(10)} {`${run.level}${run.label ? ` ${run.label}` : ''}`.padEnd(12)}
           {run.state === 'finished'
-            ? <Text color={MUTED}>{width >= 70 ? `${when(run.finishedAt)}  ` : ''}{run.qa ? '' : `${run.findings} finding${run.findings === 1 ? '' : 's'}`}</Text>
+            ? <Text color={MUTED}>{width >= 70 ? `${when(run.finishedAt)}  ` : ''}{!run.codeFindings ? '' : `${run.findings} finding${run.findings === 1 ? '' : 's'}`}</Text>
             : <Text color={run.state === 'active' || run.state === 'preparing' ? ACCENT : TONE.warn}>{run.state === 'active' || run.state === 'preparing' ? STAGE_GLYPH.running : '!'} {run.state === 'active' ? 'running' : run.state}{width >= 70 ? <Text color={MUTED}>{`  since ${when(run.createdAt)}`}</Text> : null}</Text>}
           {run.id === current ? <Text color={MUTED}>  (open)</Text> : null}
         </Text>

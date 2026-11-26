@@ -23,7 +23,7 @@ export interface StageRow {
  * What must be done or skipped before a stage begins. Explain needs nothing, so
  * a background explainer can start before the plan. The audit needs the plan,
  * because the plan is written before anyone reads the PR's tests. Execute
- * needs the plan too: a testing run (testing.ts) skips the audit from the start.
+ * needs the plan too: a run without an audit (a QA run) executes from the plan.
  */
 export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
   plan: [],
@@ -136,37 +136,46 @@ export const parseRunId = parseRunIdOf
 /** Where a run's files live, relative to the repository root. Derived from the id, so any session can find it. */
 export const workspaceOf = (target: string, seq: number) => `.review/${target}/runs/${seq}`
 
-/** The stages a Lite review never runs: its one pass is the report stage. */
-export const LITE_SKIPS: readonly Stage[] = ['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff']
+/**
+ * The stages a run has, from its profile (profiles.ts): the engine reads this, never the
+ * run's purpose or level, so a new purpose is a new profile and no change here.
+ */
+export interface StagePlan {
+  /** The stages the run has. Every other stage but the opt-in ones is skipped from the start. */
+  stages: readonly Stage[]
+  /** The reason the report's `Skipped:` line gives for a stage the run doesn't have. */
+  absentReason: string
+  /** Whether the reviewer's settings can turn nearby, execute and hand-off off. Their reason comes first. */
+  followsStageSettings: boolean
+}
 
-/** Why a Standard run skips nearby: the search for older bugs is Deep's and Ultra's. */
-export const STANDARD_NEARBY = 'Standard: runs at Deep and Ultra'
+/** The stages the reviewer's settings can turn off, in the order their skips are recorded. */
+const SETTING_STAGES = ['nearby', 'execute', 'handoff'] as const
+type StageSettings = Record<(typeof SETTING_STAGES)[number], { run: boolean; reason?: string }>
 
 /**
  * The stages a new run skips from the start, with the reason the report's
  * `Skipped:` line gives. `settings` is `effectiveStages` from settings.ts: the
- * reviewer's choices limited by what the project supports. Lite skips every
- * analysis stage and the hand-off; its single pass runs as the report stage.
- * Standard skips nearby. Its execute runs on demand: `work` skips it when the
- * audit leaves no untested high-risk case (`executeOnDemand` in stage-spec.ts).
+ * reviewer's choices limited by what the project supports. A stage the plan
+ * doesn't have is skipped with its reason; when the plan follows the settings,
+ * a stage they turn off is skipped with theirs first. Opt-in stages are left
+ * out: a run gets them as pending rows only when its settings enable them.
  */
-export function plannedSkips(
-  level: string,
-  settings: Record<'nearby' | 'execute' | 'handoff', { run: boolean; reason?: string }>,
-): Partial<Record<Stage, string>> {
+export function plannedSkips(plan: StagePlan, settings: StageSettings): Partial<Record<Stage, string>> {
   const skips: Partial<Record<Stage, string>> = {}
-  if (level === 'lite') {
-    for (const stage of LITE_SKIPS) skips[stage] = 'Lite'
-    return skips
-  }
-  for (const stage of ['nearby', 'execute', 'handoff'] as const) {
-    const s = settings[stage]
-    if (!s.run) skips[stage] = s.reason ?? 'turned off'
-    // Quick runs started before Lite existed keep their old skips.
-    else if (level === 'quick' && stage !== 'handoff') skips[stage] = 'Quick'
-    else if (level === 'standard' && stage === 'nearby') skips[stage] = STANDARD_NEARBY
+  const order = plan.followsStageSettings ? [...new Set<Stage>([...SETTING_STAGES, ...STAGES])] : STAGES
+  for (const stage of order) {
+    if (isOptInStage(stage)) continue
+    const setting = plan.followsStageSettings && (SETTING_STAGES as readonly Stage[]).includes(stage) ? settings[stage as keyof StageSettings] : undefined
+    if (setting && !setting.run) skips[stage] = setting.reason ?? 'turned off'
+    else if (!plan.stages.includes(stage)) skips[stage] = plan.absentReason
   }
   return skips
+}
+
+/** The stages a plan has although the settings turn them off: a plan that doesn't follow the settings runs them anyway. */
+export function overriddenSettings(plan: StagePlan, settings: StageSettings): ('nearby' | 'execute' | 'handoff')[] {
+  return plan.followsStageSettings ? [] : SETTING_STAGES.filter((stage) => plan.stages.includes(stage) && !settings[stage].run)
 }
 
 /**

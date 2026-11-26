@@ -23,7 +23,7 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `skills/review-init/` | Drafts `.reviewkit/` for a repository |
 | `skills/*/agents/openai.yaml` | Makes each skill invocable in Codex |
 | `scripts/review/stage-spec.ts` | Stage specs from the run's profile: output contracts and live host model routing; generic workers need no agent definitions |
-| `scripts/review/profiles.ts` | One run profile per purpose and level: each stage's skill, inputs, limits and the instructions that purpose and level add, and its report profile: which report the run writes (a code review's, `report.ts`, or a QA run's, `testing-report.ts`), its findings sections and caps, the notes its level adds, its verification scope and its length target. Stage specs, the report and its checks read it instead of checking the purpose or level |
+| `scripts/review/profiles.ts` | One run profile per purpose and level: the stages the run has, each stage's skill, inputs, limits and the instructions that purpose and level add, what its level does (explain layout, Ultra's additions, Lite's coverage, headless sessions, the estimate's baseline), whether it counts as code-review history, and its report profile: which report the run writes (a code review's, `report.ts`, or a QA run's, `testing-report.ts`), its findings sections and caps, the notes its level adds, its verification scope and its length target. Every other module reads it instead of checking the purpose or level ([Run profiles](#run-profiles)) |
 | `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` | Host manifests and marketplace catalogs |
 | `hooks/` | Quiet SessionStart setup, also used by the review skill |
 | `bin/reviewkit` | The command every skill runs. It runs the bundled scripts with plain `node`, from the repository under review |
@@ -82,7 +82,7 @@ Library modules, without a command:
 - `paths.ts` classifies a path into its kind.
 - `signals.ts` pulls facts out of a diff.
 - `config.ts` reads `.reviewkit/config.json`.
-- `runs.ts` is the run model: the stages, what each needs first, and which steps are allowed. Pure.
+- `runs.ts` is the run model: the stages, what each needs first, which steps are allowed, and which stages a run skips from the start given the stages its profile has. Pure.
 - `state.ts` keeps the records, in SQLite (below).
 - `run start` (`run-start.ts`) is split by what it does (#122): `start-target.ts` resolves the target and reads what the PR says, `start-diff.ts` captures the diffs and picks the review an incremental run builds on, `start-routing.ts` turns them into a level (`depth.ts`) and the stages skipped from the start, and `start-workspace.ts` renders the files the stages read. `run-start.ts` orchestrates them and keeps git, the database and the filesystem at the edges.
 
@@ -120,8 +120,32 @@ Each review of a PR is a **run**, recorded in a database rather than inferred fr
   | handoff | report |
   | finish | report, handoff |
 
-  `stage done` needs the stage's file (`plan.md`, `audit.md`…) in the run's folder, and records its hash. Each `begin` binds a new attempt id to the stage, kept with it in the database. Plan, report and finish can't be skipped. `run start` skips, with their reasons, the stages the review level and the reviewer's settings turn off. Marking `finish` done finishes the run: it's frozen from then on, and a later incremental run builds on it.
+  `stage done` needs the stage's file (`plan.md`, `audit.md`…) in the run's folder, and records its hash. Each `begin` binds a new attempt id to the stage, kept with it in the database. Plan, report and finish can't be skipped. `run start` skips, with their reasons, the stages the run's profile doesn't have and those the reviewer's settings turn off (`plannedSkips`). The skips are stored as stage rows, so a run started by an older version keeps the skips it started with. Marking `finish` done finishes the run: it's frozen from then on, and a later incremental run builds on it.
 - **Stale.** `status` calls an active run stale once a newer run of the PR exists. Finishing it still records the review of its own head, never of the newer one.
+
+### Run profiles
+
+What a run's purpose (code review or QA) and level (Lite, Standard, Deep, Ultra, legacy Quick) decide is one `RunProfile` in `profiles.ts` (#122), resolved from the purpose and level the run recorded every time it's read. Nothing new is stored, so old runs load as before. A run at a level no version knows gets its purpose's unlevelled profile, which does nothing a level does, and a purpose it doesn't know is read as a code review.
+
+Each purpose is one entry in `BUILT_IN_PURPOSES` (a `PurposeDefinition`): its label, whether it records code findings and counts as review history, the levels `run start` starts it at, its stages when they aren't the level's, its inputs and instruction, and its report. The entry's name is what its runs record as `RunConfig.purpose` and review.json's `purpose`; the code review (`DEFAULT_PURPOSE`) records none. The TypeScript types of those fields (`RecordedPurpose`) come from the same table.
+
+- **`stages`**: the stages the run has. `plannedSkips` in `runs.ts` skips the others at start with the profile's `absentReason`, and, when `followsStageSettings`, the stages the settings turn off, with the settings' reason first. A QA run has plan, execute, report, hand-off and finish; Lite has its one pass (report) and finish.
+- **`history.countsAsReview`**: whether the run is code-review history: incremental bases, reviewed heads, finding lifecycle, Lite escalation, estimate samples, retention and stage yield. Queries read it through `reviewHistorySql()`, a SQL predicate built from the same table (it names the purposes that aren't review history, so a run that records no purpose, or one this version doesn't know, counts), and runs already read through `countsAsReview(run)`.
+- **`label`** and **`codeFindings`**: what run lists show after the level (`standard QA`), and whether the run has findings to count.
+- **Level traits** (`levelTraits(level)` for a level alone): the explain layout, the explainer model and effort, Ultra's opt-in additions and its confirmation, Lite's coverage and no revert check, headless sessions per stage, the estimate's typical input, and what the start wizard says about the level.
+- **Stage specs** read its skills, inputs, limits and instructions; **the report** reads its `report` profile (`ReportProfile`), whose `ReportView` also says how the web page and the TUI lay the review out (`layout`, `pageLayout`, `outcome`).
+
+Only `profiles.ts` and `run start` check the purpose or compare the level to a literal. Run start is `run-start.ts` and `start-*.ts`, which turn flags into a profile, and the TUI's start wizard (`scripts/tui/start.ts`, `start-preview.ts`), which turns a person's choices into the same flags. `tests/unit/review/profile-lint.test.ts` parses every other module under `scripts/review/` and `scripts/tui/` with the TypeScript compiler. It fails on any read of a purpose (a name holding one may be handed on, but not compared or tested for truth); a level compared with anything but another level (constants followed to their values), ordered against a string, tested by a regular expression, or compared through what a call made of it (`levelName(run.level) === 'Deep'`); a level or purpose name compared, switched on, found in a list (by membership or by a callback), picked from one or used as a map key; a level taken apart (`level.startsWith`, `level.length`); a value indexed by the level; a level handed to one of run start's own helpers, or to any helper together with a level's name; SQL that selects by level or purpose; a retired helper (`isTestingRun`, `deepWorkflow`…); or a `testing` flag. Its exceptions (the level definitions, CLI flag parsing, stored settings keyed by level, stats counted per level, the wizard screen's choice) are listed in the test by file and exact code, each with why.
+
+**Adding a purpose** (a security-only review, say) means adding a profile, plus its report, its data contract and its skill text, with no edit to the stage engine (`runs.ts`, `state.ts`, `stage.ts`, `work.ts`, `stage-spec.ts`) or the history queries:
+
+1. **The profile:** one entry in `BUILT_IN_PURPOSES` in `profiles.ts`, named as its runs will record it: its label, `codeFindings`, `history.countsAsReview`, `startsAt`, its `plan` of stages (or none, to follow the level's), the `inputs` and `instruction` its stages get, and its `view`. `RecordedPurpose`, and with it `RunConfig.purpose` and review.json's `purpose` type, follow.
+2. **The report:** a `ReportView` (as `testing-report.ts` is QA's): how it renders, checks, closes out and exports, its page labels, `layout`, `pageLayout`, and `outcome` when it has no findings verdict.
+3. **The data contract:** its name in the `purpose` enum of `spec/review.schema.json`, and any review.json fields of its own there (a new `specVersion` if so). Nothing in the database changes.
+4. **The skill text:** what its stages do differently, under `skills/` (the instruction tells each stage its purpose), and the review skill's request table for how a person asks for one.
+5. **Starting one:** its flag in `cli.ts` (the profile's `flag` names it), and in `run-start.ts` the purpose chosen from it and its option checks; its levels and the level it starts at without a flag are the profile's `startsAt` and `defaultLevel`. In the start wizard's model (`scripts/tui/start.ts`), its option text (`PURPOSE_DETAILS`) and whatever rules it out (`purposeProblem`); the wizard's screen offers what the model lists, with no edit.
+
+`tests/unit/review/profile-new-purpose.test.ts` registers a purpose no module knows (`registerPurpose`, the same table) and runs it through the unchanged engine, stage specs and history queries from its profile alone.
 
 ### The database
 

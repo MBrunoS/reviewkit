@@ -10,7 +10,8 @@ import { addFinding, findingsOf } from '../../../scripts/review/findings'
 import { findingStats, ledger, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { renderReview } from '../../../scripts/review/report'
 import { repoKey } from '../../../scripts/review/repo'
-import { nextStages, plannedSkips, PREREQUISITES, STAGES, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { nextStages, overriddenSettings, plannedSkips as planned, PREREQUISITES, STAGES, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { countsAsReview, profileOf, resolveProfile, reviewHistorySql, startLevels } from '../../../scripts/review/profiles'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { executeOnDemand, EXECUTE_NOT_NEEDED, stageSpec } from '../../../scripts/review/stage-spec'
 import { stageYield } from '../../../scripts/review/stage-yield'
@@ -20,7 +21,7 @@ import {
 } from '../../../scripts/review/state'
 import type { StatsRun } from '../../../scripts/review/stats-export'
 import {
-  codeReviewRuns, isTestingRun, NEEDS_RUNNING_THE_APP, NOT_A_CODE_REVIEW, notTestingSql, TESTING_FLAG, TESTING_NAME, TESTING_SKIP_REASON, testingOptionProblem, testingSkips,
+  NEEDS_RUNNING_THE_APP, NOT_A_CODE_REVIEW, TESTING_FLAG, TESTING_NAME, TESTING_SKIP_REASON, testingOptionProblem,
 } from '../../../scripts/review/testing'
 import { renderTestingReview, testingReportProblems } from '../../../scripts/review/testing-report'
 import draftFixture from '../../fixtures/reviews-v0.8/testing.json'
@@ -36,6 +37,14 @@ const config = {
   models: { claude: { explain: 'a', explainDeep: 'a', nearby: 'a', verify: 'a' }, codex: { explain: 'a', explainDeep: 'a', nearby: 'a', verify: 'a' } },
 }
 const testingConfig = { ...config, purpose: 'testing' as const }
+type Effective = Parameters<typeof planned>[1]
+/** A QA run's skips and the settings it overrides, from its profile's stages. */
+const testingSkips = (effective: Pick<Effective, 'execute' | 'handoff'>) => {
+  const all = { nearby: { run: true }, ...effective }
+  const profile = resolveProfile('testing', 'standard')
+  return { skip: planned(profile, all), overridden: overriddenSettings(profile, all) }
+}
+const plannedSkips = (level: string, effective: Effective) => planned(resolveProfile('review', level), effective)
 
 describe('sequencing', () => {
   const rows = (skip: Partial<Record<Stage, string>>, states: Partial<Record<Stage, StageState>> = {}): StageRow[] =>
@@ -81,11 +90,13 @@ describe('sequencing', () => {
   })
 
   it('refuses options a testing run cannot honor', () => {
-    expect(testingOptionProblem({ level: 'lite' })).toMatch(/--lite doesn't apply/)
-    expect(testingOptionProblem({ level: 'ultra' })).toMatch(/--ultra doesn't apply/)
-    expect(testingOptionProblem({ sinceLast: true })).toMatch(/drop --since-last/)
-    expect(testingOptionProblem({ uncommitted: true })).toMatch(/needs --intent/)
-    expect(testingOptionProblem({ level: 'deep', uncommitted: true, intent: 'Save tasks' })).toBeUndefined()
+    const startsAt = startLevels('testing')
+    expect(startsAt).toEqual(['standard', 'deep'])
+    expect(testingOptionProblem({ level: 'lite', startsAt })).toBe("reviewkit run start: --qa runs at Standard, or Deep with --deep; --lite doesn't apply")
+    expect(testingOptionProblem({ level: 'ultra', startsAt })).toMatch(/--ultra doesn't apply/)
+    expect(testingOptionProblem({ sinceLast: true, startsAt })).toMatch(/drop --since-last/)
+    expect(testingOptionProblem({ uncommitted: true, startsAt })).toMatch(/needs --intent/)
+    expect(testingOptionProblem({ level: 'deep', uncommitted: true, intent: 'Save tasks', startsAt })).toBeUndefined()
   })
 })
 
@@ -155,10 +166,10 @@ describe('history stays code-review only', () => {
   it('uses one predicate that keeps rows without a purpose and drops testing ones', () => {
     const code = start()
     const testing = start({ config: testingConfig, head: 't'.repeat(40) })
-    const ids = db.prepare(`SELECT id FROM runs WHERE ${notTestingSql()} ORDER BY seq`).all().map((row) => (row as { id: string }).id)
+    const ids = db.prepare(`SELECT id FROM runs WHERE ${reviewHistorySql()} ORDER BY seq`).all().map((row) => (row as { id: string }).id)
     expect(ids).toEqual([code.id])
-    expect(codeReviewRuns([code, testing]).map((run) => run.id)).toEqual([code.id])
-    expect(isTestingRun(testing)).toBe(true)
+    expect([code, testing].filter(countsAsReview).map((run) => run.id)).toEqual([code.id])
+    expect(profileOf(testing).history.countsAsReview).toBe(false)
   })
 
   it('never builds an incremental review on a testing run (lastFinished)', () => {

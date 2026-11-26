@@ -23,6 +23,7 @@ import {
   type Decision, type Lifecycle, type NonFindingSuggestion, type ReadDismissalKind, type Status,
 } from './lifecycle'
 import { LEVELS } from './depth'
+import { levelTraits } from './profiles'
 import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
@@ -361,7 +362,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     resolvedFindings: status.tracked ? lifecycle.resolved : null,
     withdrawnFindings: status.tracked ? withdrawn : null,
     routing: run.config?.routing ?? null,
-    liteSuggestion: run.level === 'lite' ? suggestionOf(run) : null,
+    liteSuggestion: levelTraits(run.level).recordsCoverage ? suggestionOf(run) : null,
     fastApproval,
     escalates,
   }
@@ -461,7 +462,7 @@ function runCells(run: StatsRun): Cell[] {
     findings?.byCategory['Test improvement'], findings?.byCategory['Follow-up'],
     outcomes?.new, outcomes?.stillThere, outcomes?.resolved, outcomes?.filed, outcomes?.dismissed,
     run.estimate?.basis, run.estimate?.inputTokens,
-    run.routing?.source, run.routing?.automatic, run.level === 'lite' && run.routing ? run.liteSuggestion !== null : null,
+    run.routing?.source, run.routing?.automatic, levelTraits(run.level).recordsCoverage && run.routing ? run.liteSuggestion !== null : null,
     run.escalates?.run, run.escalates?.misses, run.fastApproval, run.escalates?.readyMisses,
   ]
 }

@@ -149,7 +149,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   const line = runLine(progress, now)
   const lineGlyph = line.tone === 'accent' ? STAGE_GLYPH.running : TONE_GLYPH[line.tone]
   const tokens = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now - usage.at : undefined)
-  const title = `ReviewKit · ${progress.run.subject} · ${progress.run.level}${progress.run.qa ? ' QA' : ''}`
+  const title = `ReviewKit · ${progress.run.subject} · ${progress.run.level}${progress.run.label ? ` ${progress.run.label}` : ''}`
   const right = `run ${progress.run.id}`
 
   const stageWidth = Math.max(...progress.stages.map((s) => s.stage.length)) + 1
