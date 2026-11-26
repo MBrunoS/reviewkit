@@ -69,7 +69,7 @@ import { projectConfigOf } from './state'
 import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
 import {
-  detectRunner, groupKey, invocation, isRunnableTest, parseReport, RUNNER_LABEL,
+  detectRunner, E2E, groupKey, invocation, isRunnableTest, JS_FILE, parseReport, RUNNER_LABEL,
   type Assignment, type CaseStatus, type FileResult, type Group,
 } from './runners'
 
@@ -193,9 +193,9 @@ export function main({ positionals, values }: Args): void {
   const assigned = new Map<string, Assignment>()
   const notChecked: { file: string; reason: string }[] = []
   for (const p of changed) {
-    if (!isTestFile(p) || /(^|\/)e2e\//.test(p)) continue
+    if (!isTestFile(p) || E2E.test(p)) continue
     // Tests in other languages: listed, never run.
-    if (!/\.[cm]?[jt]sx?$/.test(p)) {
+    if (!JS_FILE.test(p)) {
       if (/(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p)) notChecked.push({ file: p, reason: 'not JS/TS: no adapter runs it' })
       continue
     }
@@ -212,7 +212,7 @@ export function main({ positionals, values }: Args): void {
     console.warn('reviewkit revert-check: revert.vitestConfigs is ignored: it is now revert.runners ({ "match", "runner": "vitest", "config" })')
   }
   // e2e suites need a running app started from the temp tree. Never run here.
-  const e2eTests = changed.filter((p) => /(^|\/)e2e\//.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p))
+  const e2eTests = changed.filter((p) => E2E.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p))
   // A changed migration or schema file means one database can't serve both sides.
   const schemaChanged = changed.some((p) => /schema|migrations?\//i.test(p) && classifyPath(p, cfg) !== 'test')
 

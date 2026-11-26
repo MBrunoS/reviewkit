@@ -47,9 +47,9 @@ export const RUNNER_LABEL: Record<Assignment['runner'], string> = {
 
 // ── which files a runner runs ─────────────────────────────────────────────────
 
-const SPEC_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/
-const JS_FILE = /\.[cm]?[jt]sx?$/
-const E2E = /(^|\/)e2e\//
+export const SPEC_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/
+export const JS_FILE = /\.[cm]?[jt]sx?$/
+export const E2E = /(^|\/)e2e\//
 // node --test's own default names, besides *.test.js: test.js, test-x.js, x-test.js, x_test.js.
 const NODE_TEST_NAME = /(^|\/)(test|test-[^/]+|[^/]+[-_]test)\.[cm]?[jt]s$/
 // A file under test/ with test calls in it: mocha's and node's default layout.

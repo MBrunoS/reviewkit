@@ -10868,12 +10868,13 @@ function parseRunIdOf(id) {
   const seq = Number(m[3]);
   return m[1] !== void 0 ? { target: prKey(Number(m[1])), pr: Number(m[1]), seq } : { target: m[2], seq };
 }
-var SHA12, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, UNCOMMITTED_REVERT, short;
+var SHA12, NON_PR_KEY, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, UNCOMMITTED_REVERT, short;
 var init_target = __esm({
   "scripts/review/target.ts"() {
     "use strict";
     SHA12 = "[0-9a-f]{12}";
-    KEY = `pr-[1-9]\\d*|commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    KEY = `pr-[1-9]\\d*|${NON_PR_KEY}`;
     TARGET_KEY = new RegExp(`^(?:${KEY})$`);
     prKey = (pr) => `pr-${pr}`;
     isTargetKey = (key) => TARGET_KEY.test(key);
@@ -19292,6 +19293,17 @@ var init_json = __esm({
   }
 });
 
+// scripts/review/runners.ts
+var SPEC_NAME, E2E;
+var init_runners = __esm({
+  "scripts/review/runners.ts"() {
+    "use strict";
+    init_config();
+    SPEC_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/;
+    E2E = /(^|\/)e2e\//;
+  }
+});
+
 // scripts/review/markdown.ts
 function markdownHeadings(lines) {
   let fence;
@@ -19379,14 +19391,15 @@ var init_paths = __esm({
   "scripts/review/paths.ts"() {
     "use strict";
     init_config();
+    init_runners();
     init_scope();
     TEST_PATTERNS = [
       /(^|\/)tests?\//,
       // tests/**, test/**, packages/*/tests/** (incl. fixtures and helpers)
       /(^|\/)__tests__\//,
       /(^|\/)spec\//,
-      /(^|\/)e2e\//,
-      /\.(test|spec)\.[cm]?[jt]sx?$/,
+      E2E,
+      SPEC_NAME,
       /_test\.(go|py|exs?)$/,
       /(^|\/)test_[^/]+\.py$/,
       /_spec\.rb$/,
@@ -20363,7 +20376,7 @@ function formatTokens(n) {
   if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
   return String(n);
 }
-var STAGES2, inputOf, RANK, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
+var STAGES2, inputOf, RANK, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, SKILL_MARKER, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -20379,11 +20392,12 @@ var init_usage = __esm({
     STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
     inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
-    RUN_STEM = String.raw`(?:\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})`;
+    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
     RUN_ID = String.raw`${RUN_STEM}-\d+`;
     CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
-    STAGE_NAMES = "plan|explain|second-explain|audit|execute|nearby|lenses|report|handoff|finish";
+    STAGE_NAMES = STAGES.join("|");
     REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
+    SKILL_MARKER = new RegExp(String.raw`skills\/review-(${STAGES.filter((s) => s !== "report" && s !== "finish").join("|")})\/SKILL\.md`);
     LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
     otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
     ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
@@ -21539,7 +21553,7 @@ var init_check_report = __esm({
     init_report();
     init_fast_approval();
     DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
-    VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
+    VERIFICATION_WORKSPACE_REFERENCES = new RegExp(String.raw`(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|${NON_PR_KEY})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)`, "g");
     PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
     GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
     GITHUB_ORIGIN = "https://github.com";

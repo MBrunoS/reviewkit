@@ -13,7 +13,13 @@
 export type TargetKind = 'pr' | 'commit' | 'range' | 'uncommitted'
 
 const SHA12 = '[0-9a-f]{12}'
-const KEY = `pr-[1-9]\\d*|commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`
+/**
+ * Regex source for the keys that aren't a PR's, for patterns elsewhere that
+ * match a key inside other text. Each spells its own PR part: a key is
+ * `pr-<n>`, a run id stem is the bare number.
+ */
+export const NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`
+const KEY = `pr-[1-9]\\d*|${NON_PR_KEY}`
 const TARGET_KEY = new RegExp(`^(?:${KEY})$`)
 
 export const prKey = (pr: number) => `pr-${pr}`

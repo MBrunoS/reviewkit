@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
 import { openRun } from './run-context'
-import { kindOf } from './target'
+import { kindOf, NON_PR_KEY } from './target'
 import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
 import { reviewRecordOf } from './state'
@@ -37,7 +37,7 @@ import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastAppro
 const DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
 // Verifier artifact names can also be repository files. A run path or a link
 // relative to report.md identifies the temporary copy.
-const VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g
+const VERIFICATION_WORKSPACE_REFERENCES = new RegExp(String.raw`(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|${NON_PR_KEY})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)`, 'g')
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
 const GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g
 

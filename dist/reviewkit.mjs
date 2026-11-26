@@ -384,6 +384,433 @@ var init_config = __esm({
   }
 });
 
+// scripts/review/runners.ts
+import { posix } from "node:path";
+function isRunnableTest(path, runner, text3 = "") {
+  if (E2E.test(path) || !JS_FILE.test(path)) return false;
+  if (SPEC_NAME.test(path)) return true;
+  if (runner === "jest" && /(^|\/)__tests__\//.test(path)) return true;
+  if (runner === "node" && NODE_TEST_NAME.test(path)) return true;
+  if (runner === "node" || runner === "mocha" || runner === "command") return CALLS_TESTS.test(text3);
+  return false;
+}
+function runnerInScript(script) {
+  const hits = [];
+  const find = (runner, re) => {
+    const m = re.exec(script);
+    if (m) hits.push({ at: m.index, runner });
+  };
+  find("vitest", /\bvitest\b/);
+  find("jest", /\bjest\b/);
+  find("mocha", /\bmocha\b/);
+  find("bun", /\bbun\s+test\b/);
+  find("node", /\bnode\b[^&|;]*\s--test\b/);
+  const first = hits.sort((a, b) => a.at - b.at)[0];
+  if (!first) return void 0;
+  return first.runner === "node" ? { runner: "node", nodeFlags: nodeFlags(script) } : { runner: first.runner };
+}
+function nodeFlags(script) {
+  const m = /\bnode\b([^&|;]*?)\s--test\b/.exec(script);
+  if (!m) return [];
+  const words = m[1].trim().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (/^(--import|--require|-r|--loader|--experimental-loader)$/.test(w) && words[i + 1]) out.push(w, words[++i]);
+    else if (/^(--import|--require|--loader|--experimental-loader|--env-file)=/.test(w) || /^--experimental-[\w-]+$/.test(w) || /^--no-warnings/.test(w)) out.push(w);
+  }
+  return out.map((w) => w.replace(/^(['"])(.*)\1$/, "$2"));
+}
+function packageJson(repo, dir) {
+  const text3 = repo.read(dir ? `${dir}/package.json` : "package.json");
+  if (text3 === void 0) return void 0;
+  try {
+    return JSON.parse(text3);
+  } catch {
+    return void 0;
+  }
+}
+function byDir(repo) {
+  let m = indexes.get(repo);
+  if (!m) {
+    m = /* @__PURE__ */ new Map();
+    for (const f of repo.files) {
+      const i = f.lastIndexOf("/");
+      const dir = i < 0 ? "" : f.slice(0, i);
+      m.set(dir, [...m.get(dir) ?? [], f.slice(i + 1)]);
+    }
+    indexes.set(repo, m);
+  }
+  return m;
+}
+function detectRunner(path, repo, cfg = DEFAULT_CONFIG) {
+  const found = detect(path, repo, cfg);
+  if (found.runner !== "jest") return found;
+  const script = ancestors(path).map((d) => packageJson(repo, d)?.scripts?.test).find((x) => typeof x === "string") ?? "";
+  return /--experimental-vm-modules\b/.test(script) ? { ...found, nodeOptions: ["--experimental-vm-modules"] } : found;
+}
+function detect(path, repo, cfg) {
+  const dirs = ancestors(path);
+  const exists = (p) => (byDir(repo).get(posix.dirname(p) === "." ? "" : posix.dirname(p)) ?? []).includes(posix.basename(p));
+  const nearestPackage = (from = path) => ancestors(from).find((d) => exists(inDir(d, "package.json"))) ?? "";
+  const configDir2 = (config) => posix.dirname(config) === "." ? "" : posix.dirname(config);
+  const entry = cfg.revert.runners.find((r) => new RegExp(r.match).test(path));
+  if (entry) {
+    const why = `revert.runners entry ${JSON.stringify(entry.match)}`;
+    if (entry.command) return { runner: "command", command: entry.command, cwd: "", why };
+    if (!isRunnerName(entry.runner)) return { runner: null, reason: `${why} names no runner or command` };
+    const runner = entry.runner;
+    if (entry.config) return { runner, config: entry.config, cwd: configDir2(entry.config), why };
+    return { ...defaults(runner), why };
+  }
+  function defaults(runner) {
+    if (runner === "vitest") {
+      const config = vitestConfigFor(path, exists);
+      return config ? { runner, config, cwd: configDir2(config) } : { runner, cwd: nearestPackage() };
+    }
+    const cwd = nearestPackage();
+    if (runner === "node") return { runner, cwd, nodeFlags: nodeFlags(packageJson(repo, cwd)?.scripts?.test ?? "") };
+    return { runner, cwd };
+  }
+  const text3 = repo.read(path) ?? "";
+  for (const { runner, re } of IMPORTS) if (re.test(text3)) return { ...defaults(runner), why: `it imports ${runner}:test` };
+  for (const dir of dirs) {
+    const names = byDir(repo).get(dir) ?? [];
+    for (const { runner, re } of CONFIGS) {
+      const name = names.find((n) => re.test(n));
+      if (!name) continue;
+      if (runner === "vitest") return { ...defaults("vitest"), why: `nearest runner config is ${inDir(dir, name)}` };
+      return { runner, config: inDir(dir, name), cwd: dir, why: `nearest runner config is ${inDir(dir, name)}` };
+    }
+    const pkg = names.includes("package.json") ? packageJson(repo, dir) : void 0;
+    if (pkg?.jest) return { runner: "jest", cwd: dir, why: `${inDir(dir, "package.json")} has a jest config` };
+    if (pkg?.mocha) return { runner: "mocha", cwd: dir, why: `${inDir(dir, "package.json")} has a mocha config` };
+  }
+  for (const dir of dirs) {
+    const script = packageJson(repo, dir)?.scripts?.test;
+    const hit = typeof script === "string" ? runnerInScript(script) : void 0;
+    if (hit) {
+      const why = `${inDir(dir, "package.json")} test script runs ${RUNNER_LABEL[hit.runner]}`;
+      if (hit.runner === "vitest") return { ...defaults("vitest"), why };
+      return { runner: hit.runner, cwd: dir, ...hit.nodeFlags ? { nodeFlags: hit.nodeFlags } : {}, why };
+    }
+  }
+  for (const dir of dirs) {
+    const pkg = packageJson(repo, dir);
+    const dep = pkg && RUNNER_DEPS.find(({ dep: dep2 }) => dep2 in depsOf(pkg));
+    if (dep) return { ...defaults(dep.runner), why: `${inDir(dir, "package.json")} depends on ${dep.dep}` };
+  }
+  const used = /* @__PURE__ */ new Set();
+  for (const f of repo.files) {
+    if (!/(^|\/)package\.json$/.test(f) || f.includes("node_modules/")) continue;
+    const pkg = packageJson(repo, configDir2(f));
+    for (const { runner, dep } of RUNNER_DEPS) if (pkg && dep in depsOf(pkg)) used.add(runner);
+  }
+  if (used.size === 1) {
+    const [runner] = used;
+    return { ...defaults(runner), why: `the repository depends only on ${runner}` };
+  }
+  return {
+    runner: null,
+    reason: used.size ? `no runner config, test script or dependency near it says which of ${[...used].join(", ")} runs it (add a revert.runners entry)` : "no runner config, test script or dependency says which runner runs it (add a revert.runners entry)"
+  };
+}
+function vitestConfigFor(path, exists) {
+  const names = (re) => ["ts", "mts", "cts", "js", "mjs", "cjs"].map((ext) => `${re === VITEST_CONFIG ? "vitest" : "vite"}.config.${ext}`);
+  for (const re of [VITEST_CONFIG, VITE_CONFIG]) {
+    for (const dir of ancestors(path)) {
+      for (const n of names(re)) if (exists(inDir(dir, n))) return inDir(dir, n);
+    }
+  }
+  return null;
+}
+function groupKey(a) {
+  return JSON.stringify([a.runner, a.config ?? "", a.cwd, a.command ?? "", a.nodeFlags ?? [], a.nodeOptions ?? []]);
+}
+function invocation(g, ctx) {
+  const abs = (p) => posix.join(ctx.wt, p);
+  const cwd = abs(g.cwd);
+  const files = g.files.map(abs);
+  const out = (ext) => abs(`.review-${ctx.slug}.${ext}`);
+  const withExec = (bin, args) => {
+    const [cmd, pre] = ctx.exec(bin);
+    return { cmd, args: [...pre, ...args] };
+  };
+  switch (g.runner) {
+    case "vitest": {
+      const dir = g.config ? abs(posix.dirname(g.config)) : cwd;
+      const wrapper = posix.join(dir, `.review-wrapper-${ctx.slug}.mts`);
+      const report = out("json");
+      const setup2 = {
+        [wrapper]: g.config ? `import { mergeConfig } from 'vitest/config'
+import base from './${posix.basename(g.config)}'
+export default mergeConfig(base, { test: { includeTaskLocation: true } })
+` : `import { defineConfig } from 'vitest/config'
+export default defineConfig({ test: { includeTaskLocation: true } })
+`
+      };
+      return { ...withExec("vitest", ["run", "--config", wrapper, "--reporter=json", `--outputFile=${report}`, ...files]), cwd: dir, report, format: "jest-json", setup: setup2 };
+    }
+    case "jest": {
+      const report = out("json");
+      const config = g.config ? ["--config", abs(g.config)] : [];
+      return {
+        ...withExec("jest", ["--ci", "--no-watchman", "--json", "--testLocationInResults", `--outputFile=${report}`, ...config, "--runTestsByPath", ...files]),
+        cwd,
+        report,
+        format: "jest-json",
+        setup: {},
+        ...g.nodeOptions?.length ? { nodeOptions: g.nodeOptions } : {}
+      };
+    }
+    case "node": {
+      const report = out("jsonl");
+      const reporter = abs(".review-node-reporter.mjs");
+      return {
+        cmd: "node",
+        args: [...g.nodeFlags ?? [], "--test", `--test-reporter=${reporter}`, `--test-reporter-destination=${report}`, ...files],
+        cwd,
+        report,
+        format: "node-events",
+        setup: { [reporter]: NODE_REPORTER }
+      };
+    }
+    case "mocha": {
+      const report = out("xml");
+      const config = g.config ? ["--config", abs(g.config)] : [];
+      return { ...withExec("mocha", [...config, "--reporter", "xunit", "--reporter-option", `output=${report}`, ...files]), cwd, report, format: "junit", setup: {} };
+    }
+    case "bun": {
+      const report = out("xml");
+      return { cmd: "bun", args: ["test", "--reporter=junit", `--reporter-outfile=${report}`, ...files], cwd, report, format: "junit", setup: {} };
+    }
+    case "command": {
+      const report = out("xml");
+      const command = (g.command ?? "").replaceAll("{files}", files.map(quote).join(" ")).replaceAll("{report}", quote(report));
+      return { cmd: command, args: [], cwd, shell: true, report, format: "junit", setup: {} };
+    }
+  }
+}
+function relPath(p, ctx) {
+  const full = posix.isAbsolute(p) ? p : posix.join(ctx.cwd, p);
+  for (const root of ctx.roots) if (full.startsWith(`${root}/`)) return full.slice(root.length + 1);
+  return p;
+}
+function parseReport(format, text3, ctx) {
+  if (format === "jest-json") return parseJestJson(text3, ctx);
+  if (format === "node-events") return parseNodeEvents(text3, ctx);
+  return parseJunit(text3, ctx);
+}
+function parseJestJson(text3, ctx) {
+  const json = JSON.parse(text3);
+  return (json.testResults ?? []).map((tr) => {
+    const file = relPath(String(tr.name), ctx);
+    const cases2 = (tr.assertionResults ?? []).map((a) => ({
+      file,
+      name: a.fullName ?? a.title,
+      title: a.title,
+      status: a.status === "disabled" ? "skipped" : a.status,
+      line: a.location?.line ?? void 0,
+      failure: clip(a.failureMessages?.join("\n"))
+    }));
+    const message = String(tr.message ?? tr.failureMessage ?? "").replace(ANSI, "").replace(/^\s*● Test suite failed to run\s*/, "").trim();
+    return { file, cases: cases2, loadError: cases2.length === 0 && tr.status === "failed" ? clip(message || "the file failed to load") : void 0 };
+  });
+}
+function parseNodeEvents(text3, ctx) {
+  const pending = /* @__PURE__ */ new Map();
+  const stderr = /* @__PURE__ */ new Map();
+  const loadErrors = /* @__PURE__ */ new Map();
+  for (const line of text3.split("\n")) {
+    if (!line.trim()) continue;
+    const e = JSON.parse(line);
+    if (!e.file) continue;
+    const file = relPath(String(e.file), ctx);
+    if (e.event === "stderr") {
+      const lines = stderr.get(file) ?? [];
+      if (lines.length < 200) stderr.set(file, [...lines, String(e.message)]);
+      continue;
+    }
+    if (e.nesting === 0 && (e.name === e.file || relPath(String(e.name), ctx) === file)) {
+      if (e.event === "fail") loadErrors.set(file, e.error ?? "the file failed to load");
+      continue;
+    }
+    const stack = pending.get(file) ?? [];
+    pending.set(file, stack);
+    let i = stack.length;
+    while (i > 0 && stack[i - 1].nesting > e.nesting) i--;
+    const children = stack.splice(i);
+    if (children.length || e.suite) {
+      stack.push({ nesting: e.nesting, cases: children.flatMap((c) => c.cases).map((c) => ({ ...c, name: `${e.name} > ${c.name}` })) });
+      continue;
+    }
+    const status2 = e.todo ? "todo" : e.skip ? "skipped" : e.event === "pass" ? "passed" : "failed";
+    stack.push({ nesting: e.nesting, cases: [{ file, name: e.name, title: e.name, status: status2, line: e.line, failure: status2 === "failed" ? clip(e.error) : void 0 }] });
+  }
+  const files = [.../* @__PURE__ */ new Set([...pending.keys(), ...loadErrors.keys()])];
+  return files.map((file) => {
+    const cases2 = (pending.get(file) ?? []).flatMap((c) => c.cases);
+    const why = loadErrors.get(file);
+    if (!why || cases2.length) return { file, cases: cases2 };
+    const out = (stderr.get(file) ?? []).join("").split("\n");
+    return { file, cases: cases2, loadError: clip(out.find((l) => /^\w*(Error|Exception)\b/.test(l.trim()))?.trim() ?? why) };
+  });
+}
+function parseXml(xml) {
+  const root = { name: "#document", attrs: {}, children: [], text: "" };
+  const stack = [root];
+  let i = 0;
+  while (i < xml.length) {
+    const lt = xml.indexOf("<", i);
+    if (lt < 0) break;
+    if (lt > i) stack[stack.length - 1].text += decode(xml.slice(i, lt));
+    if (xml.startsWith("<!--", lt)) i = end(xml.indexOf("-->", lt), 3);
+    else if (xml.startsWith("<![CDATA[", lt)) {
+      const close = xml.indexOf("]]>", lt);
+      stack[stack.length - 1].text += xml.slice(lt + 9, close < 0 ? xml.length : close);
+      i = end(close, 3);
+    } else if (xml.startsWith("<?", lt)) i = end(xml.indexOf("?>", lt), 2);
+    else if (xml.startsWith("<!", lt)) i = end(xml.indexOf(">", lt), 1);
+    else if (xml.startsWith("</", lt)) {
+      const gt = xml.indexOf(">", lt);
+      const name = xml.slice(lt + 2, gt).trim();
+      const at2 = stack.map((n) => n.name).lastIndexOf(name);
+      if (at2 > 0) stack.length = at2;
+      i = end(gt, 1);
+    } else {
+      const tag = /^<([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/.exec(xml.slice(lt));
+      if (!tag) throw new Error(`malformed XML at offset ${lt}`);
+      const node = { name: tag[1], attrs: {}, children: [], text: "" };
+      for (const a of tag[2].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) node.attrs[a[1]] = decode(a[2] ?? a[3]);
+      stack[stack.length - 1].children.push(node);
+      if (!tag[3]) stack.push(node);
+      i = lt + tag[0].length;
+    }
+  }
+  return root.children.find((n) => n.name !== "#text") ?? root;
+  function end(at2, len) {
+    return at2 < 0 ? xml.length : at2 + len;
+  }
+}
+function locateTitle(source, candidates, occurrence = 0) {
+  const lines = source.split("\n");
+  const tries = [];
+  for (const c of candidates) {
+    const words = c.trim().split(/\s+/);
+    for (let i = 0; i < words.length; i++) tries.push(words.slice(i).join(" "));
+  }
+  for (const t of [...new Set(tries)].filter((t2) => t2.length >= 2)) {
+    const quoted = ["'", '"', "`"].map((q) => `${q}${t}${q}`);
+    const hits = lines.flatMap((l, n) => quoted.some((q) => l.includes(q)) ? [n + 1] : []);
+    if (hits.length) return { line: hits[Math.min(occurrence, hits.length - 1)], title: t };
+  }
+  return void 0;
+}
+function parseJunit(text3, ctx) {
+  const results = new Map(ctx.files.map((f) => [f, []]));
+  const seen = /* @__PURE__ */ new Map();
+  const walk2 = (node, file) => {
+    const here = node.attrs.file ?? node.attrs.filepath ?? file;
+    if (node.name !== "testcase") {
+      for (const c of node.children) walk2(c, here);
+      return;
+    }
+    const name = node.attrs.name ?? "";
+    const classname = node.attrs.classname ?? "";
+    const failed = node.children.find((c) => c.name === "failure" || c.name === "error");
+    const skipped = node.children.some((c) => c.name === "skipped");
+    const candidates = [name, classname && name.startsWith(`${classname} `) ? name.slice(classname.length + 1) : "", classname].filter(Boolean);
+    const fromAttr = here ? relPath(here, ctx) : void 0;
+    const caseFile = (fromAttr && (results.has(fromAttr) ? fromAttr : ctx.files.find((f) => f.endsWith(`/${fromAttr}`)) ?? fromAttr)) ?? (ctx.files.length === 1 ? ctx.files[0] : ctx.files.find((f) => locateTitle(ctx.source(f) ?? "", [name]) !== void 0)) ?? ctx.files[0];
+    const fullName = classname && !name.includes(classname) ? `${classname} ${name}` : name;
+    const key = `${caseFile}\0${name}`;
+    const n = seen.get(key) ?? 0;
+    seen.set(key, n + 1);
+    const attrLine = Number(node.attrs.line);
+    const found = locateTitle(ctx.source(caseFile) ?? "", candidates, n);
+    results.set(caseFile, [
+      ...results.get(caseFile) ?? [],
+      {
+        file: caseFile,
+        name: fullName,
+        title: found?.title ?? name,
+        status: failed ? "failed" : skipped ? "skipped" : "passed",
+        line: Number.isFinite(attrLine) && attrLine > 0 ? attrLine : found?.line,
+        failure: failed ? clip((failed.attrs.message || failed.text).trim() || failed.text.trim()) : void 0
+      }
+    ]);
+  };
+  walk2(parseXml(text3));
+  return [...results].filter(([, cases2]) => cases2.length).map(([file, cases2]) => ({ file, cases: cases2 }));
+}
+var RUNNER_LABEL, SPEC_NAME, JS_FILE, E2E, NODE_TEST_NAME, CALLS_TESTS, CONFIGS, IMPORTS, depsOf, RUNNER_DEPS, ancestors, inDir, indexes, VITEST_CONFIG, VITE_CONFIG, NODE_REPORTER, quote, ANSI, clip, decode, isRunnerName;
+var init_runners = __esm({
+  "scripts/review/runners.ts"() {
+    "use strict";
+    init_config();
+    RUNNER_LABEL = {
+      vitest: "vitest",
+      jest: "jest",
+      node: "node:test",
+      mocha: "mocha",
+      bun: "bun test",
+      command: "JUnit command"
+    };
+    SPEC_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/;
+    JS_FILE = /\.[cm]?[jt]sx?$/;
+    E2E = /(^|\/)e2e\//;
+    NODE_TEST_NAME = /(^|\/)(test|test-[^/]+|[^/]+[-_]test)\.[cm]?[jt]s$/;
+    CALLS_TESTS = /^\s*(describe|it|test|suite)(\.\w+)?\s*\(/m;
+    CONFIGS = [
+      { runner: "vitest", re: /^vitest(\.[\w-]+)?\.(config|workspace)\.[cm]?[jt]s$/ },
+      { runner: "vitest", re: /^vite(\.[\w-]+)?\.config\.[cm]?[jt]s$/ },
+      { runner: "jest", re: /^jest(\.[\w-]+)?\.config\.([cm]?[jt]s|json)$/ },
+      { runner: "mocha", re: /^\.mocharc\.(js|cjs|mjs|json|jsonc|ya?ml)$/ }
+    ];
+    IMPORTS = [
+      { runner: "node", re: /(from\s+|require\(\s*|import\(\s*)['"]node:test['"]/ },
+      { runner: "bun", re: /(from\s+|require\(\s*|import\(\s*)['"]bun:test['"]/ }
+    ];
+    depsOf = (pkg) => ({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies });
+    RUNNER_DEPS = [
+      { runner: "vitest", dep: "vitest" },
+      { runner: "jest", dep: "jest" },
+      { runner: "mocha", dep: "mocha" }
+    ];
+    ancestors = (path) => {
+      const parts = path.split("/").slice(0, -1);
+      return Array.from({ length: parts.length + 1 }, (_, i) => parts.slice(0, parts.length - i).join("/"));
+    };
+    inDir = (dir, name) => dir ? `${dir}/${name}` : name;
+    indexes = /* @__PURE__ */ new WeakMap();
+    VITEST_CONFIG = /^vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/;
+    VITE_CONFIG = /^vite(\.[\w-]+)?\.config\.[cm]?[jt]s$/;
+    NODE_REPORTER = `export default async function* reviewkitReporter(source) {
+  for await (const { type, data } of source) {
+    if (type === 'test:pass' || type === 'test:fail') {
+      const error = data.details?.error
+      yield JSON.stringify({
+        event: type === 'test:pass' ? 'pass' : 'fail', file: data.file, line: data.line, name: data.name, nesting: data.nesting,
+        suite: data.details?.type === 'suite', skip: Boolean(data.skip), todo: Boolean(data.todo),
+        error: error ? String(error.cause?.message ?? error.message ?? error) : undefined,
+      }) + '\\n'
+    } else if (type === 'test:stderr' && data.file) {
+      yield JSON.stringify({ event: 'stderr', file: data.file, message: String(data.message) }) + '\\n'
+    }
+  }
+}
+`;
+    quote = (s) => /^[\w./@:=+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+    ANSI = /\u001b\[[0-9;]*m/g;
+    clip = (s) => s === void 0 ? void 0 : s.replace(ANSI, "").slice(0, 600);
+    decode = (s) => s.replace(
+      /&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi,
+      (_, e) => e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[e.toLowerCase()]
+    );
+    isRunnerName = (x) => typeof x === "string" && RUNNER_NAMES.includes(x);
+  }
+});
+
 // scripts/review/markdown.ts
 function markdownHeadings(lines) {
   let fence;
@@ -409,12 +836,12 @@ var init_markdown = __esm({
 
 // scripts/review/scope.ts
 import { createHash } from "node:crypto";
-import { posix } from "node:path";
+import { posix as posix2 } from "node:path";
 function pathPattern(pattern) {
   return !/[\\\x00-\x1f]/.test(pattern) && !pattern.startsWith("!") && pattern.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== "..");
 }
 function matchesPath(path, pattern) {
-  return pattern.endsWith("/") ? path.startsWith(pattern) : path === pattern || posix.matchesGlob(path, pattern);
+  return pattern.endsWith("/") ? path.startsWith(pattern) : path === pattern || posix2.matchesGlob(path, pattern);
 }
 function expectedPaths(markdown) {
   const lines = markdown.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
@@ -528,19 +955,20 @@ function trivialClaimConflicts(paths, cfg = DEFAULT_CONFIG) {
   const never = cfg.neverTrivial.map((x) => new RegExp(x));
   return paths.filter((p) => never.some((re) => re.test(p)));
 }
-var TEST_PATTERNS, GENERATED_PATTERNS, DOCS_PATTERNS, CONFIG_PATTERNS, compiled;
+var TEST_PATTERNS, GENERATED_PATTERNS, isBuiltInGenerated, DOCS_PATTERNS, CONFIG_PATTERNS, compiled;
 var init_paths = __esm({
   "scripts/review/paths.ts"() {
     "use strict";
     init_config();
+    init_runners();
     init_scope();
     TEST_PATTERNS = [
       /(^|\/)tests?\//,
       // tests/**, test/**, packages/*/tests/** (incl. fixtures and helpers)
       /(^|\/)__tests__\//,
       /(^|\/)spec\//,
-      /(^|\/)e2e\//,
-      /\.(test|spec)\.[cm]?[jt]sx?$/,
+      E2E,
+      SPEC_NAME,
       /_test\.(go|py|exs?)$/,
       /(^|\/)test_[^/]+\.py$/,
       /_spec\.rb$/,
@@ -556,6 +984,7 @@ var init_paths = __esm({
       // routeTree.gen.ts, api.generated.ts
       /(^|\/)__snapshots__\//
     ];
+    isBuiltInGenerated = (path) => GENERATED_PATTERNS.some((re) => re.test(path));
     DOCS_PATTERNS = [/^docs\//, /\.mdx?$/, /\.txt$/, /\.rst$/];
     CONFIG_PATTERNS = [
       /(^|\/)package\.json$/,
@@ -674,12 +1103,13 @@ function parseRunIdOf(id) {
   const seq = Number(m[3]);
   return m[1] !== void 0 ? { target: prKey(Number(m[1])), pr: Number(m[1]), seq } : { target: m[2], seq };
 }
-var SHA12, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, UNCOMMITTED_REVERT, short, runIdOf;
+var SHA12, NON_PR_KEY, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, UNCOMMITTED_REVERT, short, runIdOf;
 var init_target = __esm({
   "scripts/review/target.ts"() {
     "use strict";
     SHA12 = "[0-9a-f]{12}";
-    KEY = `pr-[1-9]\\d*|commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    KEY = `pr-[1-9]\\d*|${NON_PR_KEY}`;
     TARGET_KEY = new RegExp(`^(?:${KEY})$`);
     prKey = (pr) => `pr-${pr}`;
     isTargetKey = (key) => TARGET_KEY.test(key);
@@ -3193,7 +3623,7 @@ var init_check_report = __esm({
     init_report();
     init_fast_approval();
     DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
-    VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
+    VERIFICATION_WORKSPACE_REFERENCES = new RegExp(String.raw`(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|${NON_PR_KEY})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)`, "g");
     PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
     GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
     GITHUB_ORIGIN = "https://github.com";
@@ -12921,7 +13351,7 @@ function claimedStages(text3, pr, result) {
 function stageMarker(text3, pr) {
   const explicit = explicitStage(text3, pr);
   if (explicit) return explicit;
-  const skill = text3.match(/skills\/review-(plan|explain|second-explain|nearby|audit|execute|lenses|handoff)\/SKILL\.md/);
+  const skill = text3.match(SKILL_MARKER);
   if (skill) return skill[1];
   const n = `${pr}(?!\\d)`;
   if (new RegExp(`\\.review/${folderOf(pr)}(?!\\d)/runs/\\d+/verification-input\\.json`).test(text3)) return "report";
@@ -13457,7 +13887,7 @@ function main7({ positionals, values: values2 }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
-var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, stemOf, folderOf, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, NOTHING_NEW, NOT_STARTED, LOCAL_START, contextCall, otherContext, ANY_START, startedIn, startsTarget, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
+var STAGES2, zero2, add, inputOf, num, OUTPUT_HEAD, RANK, stemOf, folderOf, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, SKILL_MARKER, NOTHING_NEW, NOT_STARTED, LOCAL_START, contextCall, otherContext, ANY_START, startedIn, startsTarget, finishOf, touches, GUARDIAN_GRACE_MS, pct, versus, claudeProjectDir, inRepo;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -13484,11 +13914,12 @@ var init_usage = __esm({
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
     stemOf = (run2) => run2.pr > 0 ? run2.pr : run2.target;
     folderOf = (pr) => typeof pr === "number" ? `pr-${pr}` : pr;
-    RUN_STEM = String.raw`(?:\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})`;
+    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
     RUN_ID = String.raw`${RUN_STEM}-\d+`;
     CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
-    STAGE_NAMES = "plan|explain|second-explain|audit|execute|nearby|lenses|report|handoff|finish";
+    STAGE_NAMES = STAGES.join("|");
     REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
+    SKILL_MARKER = new RegExp(String.raw`skills\/review-(${STAGES.filter((s) => s !== "report" && s !== "finish").join("|")})\/SKILL\.md`);
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
     LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
@@ -18575,7 +19006,7 @@ var init_estimate = __esm({
 // scripts/review/workspaces.ts
 import { execFileSync as execFileSync11 } from "node:child_process";
 import { lstatSync as lstatSync2, readFileSync as readFileSync19 } from "node:fs";
-import { join as join18, posix as posix2 } from "node:path";
+import { join as join18, posix as posix3 } from "node:path";
 function workspaceFiles(root, revision) {
   const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
   return execFileSync11("git", args, {
@@ -18680,8 +19111,8 @@ function discoverWorkspaces(root, paths, unitPatterns = [], revision) {
   const matches = (path, globs) => globs.some((glob) => matchesPath(path, glob.replace(/^\.\//, "").replace(/\/$/, "")));
   const units = [];
   if (includes.length) for (const file of new Set(paths)) {
-    const path = posix2.dirname(file);
-    if (posix2.basename(file) !== MANIFEST || path === ROOT_UNIT) continue;
+    const path = posix3.dirname(file);
+    if (posix3.basename(file) !== MANIFEST || path === ROOT_UNIT) continue;
     if (path.split("/").includes("node_modules") || !matches(path, includes) || matches(path, excludes)) continue;
     units.push(packageUnit(path, readPackage(root, file, revision)));
   }
@@ -20362,433 +20793,6 @@ var init_run_start = __esm({
   }
 });
 
-// scripts/review/runners.ts
-import { posix as posix3 } from "node:path";
-function isRunnableTest(path, runner, text3 = "") {
-  if (E2E.test(path) || !JS_FILE.test(path)) return false;
-  if (SPEC_NAME.test(path)) return true;
-  if (runner === "jest" && /(^|\/)__tests__\//.test(path)) return true;
-  if (runner === "node" && NODE_TEST_NAME.test(path)) return true;
-  if (runner === "node" || runner === "mocha" || runner === "command") return CALLS_TESTS.test(text3);
-  return false;
-}
-function runnerInScript(script) {
-  const hits = [];
-  const find = (runner, re) => {
-    const m = re.exec(script);
-    if (m) hits.push({ at: m.index, runner });
-  };
-  find("vitest", /\bvitest\b/);
-  find("jest", /\bjest\b/);
-  find("mocha", /\bmocha\b/);
-  find("bun", /\bbun\s+test\b/);
-  find("node", /\bnode\b[^&|;]*\s--test\b/);
-  const first = hits.sort((a, b) => a.at - b.at)[0];
-  if (!first) return void 0;
-  return first.runner === "node" ? { runner: "node", nodeFlags: nodeFlags(script) } : { runner: first.runner };
-}
-function nodeFlags(script) {
-  const m = /\bnode\b([^&|;]*?)\s--test\b/.exec(script);
-  if (!m) return [];
-  const words = m[1].trim().split(/\s+/).filter(Boolean);
-  const out = [];
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
-    if (/^(--import|--require|-r|--loader|--experimental-loader)$/.test(w) && words[i + 1]) out.push(w, words[++i]);
-    else if (/^(--import|--require|--loader|--experimental-loader|--env-file)=/.test(w) || /^--experimental-[\w-]+$/.test(w) || /^--no-warnings/.test(w)) out.push(w);
-  }
-  return out.map((w) => w.replace(/^(['"])(.*)\1$/, "$2"));
-}
-function packageJson(repo, dir) {
-  const text3 = repo.read(dir ? `${dir}/package.json` : "package.json");
-  if (text3 === void 0) return void 0;
-  try {
-    return JSON.parse(text3);
-  } catch {
-    return void 0;
-  }
-}
-function byDir(repo) {
-  let m = indexes.get(repo);
-  if (!m) {
-    m = /* @__PURE__ */ new Map();
-    for (const f of repo.files) {
-      const i = f.lastIndexOf("/");
-      const dir = i < 0 ? "" : f.slice(0, i);
-      m.set(dir, [...m.get(dir) ?? [], f.slice(i + 1)]);
-    }
-    indexes.set(repo, m);
-  }
-  return m;
-}
-function detectRunner(path, repo, cfg = DEFAULT_CONFIG) {
-  const found = detect(path, repo, cfg);
-  if (found.runner !== "jest") return found;
-  const script = ancestors(path).map((d) => packageJson(repo, d)?.scripts?.test).find((x) => typeof x === "string") ?? "";
-  return /--experimental-vm-modules\b/.test(script) ? { ...found, nodeOptions: ["--experimental-vm-modules"] } : found;
-}
-function detect(path, repo, cfg) {
-  const dirs = ancestors(path);
-  const exists = (p) => (byDir(repo).get(posix3.dirname(p) === "." ? "" : posix3.dirname(p)) ?? []).includes(posix3.basename(p));
-  const nearestPackage = (from = path) => ancestors(from).find((d) => exists(inDir(d, "package.json"))) ?? "";
-  const configDir2 = (config) => posix3.dirname(config) === "." ? "" : posix3.dirname(config);
-  const entry = cfg.revert.runners.find((r) => new RegExp(r.match).test(path));
-  if (entry) {
-    const why = `revert.runners entry ${JSON.stringify(entry.match)}`;
-    if (entry.command) return { runner: "command", command: entry.command, cwd: "", why };
-    if (!isRunnerName(entry.runner)) return { runner: null, reason: `${why} names no runner or command` };
-    const runner = entry.runner;
-    if (entry.config) return { runner, config: entry.config, cwd: configDir2(entry.config), why };
-    return { ...defaults(runner), why };
-  }
-  function defaults(runner) {
-    if (runner === "vitest") {
-      const config = vitestConfigFor(path, exists);
-      return config ? { runner, config, cwd: configDir2(config) } : { runner, cwd: nearestPackage() };
-    }
-    const cwd = nearestPackage();
-    if (runner === "node") return { runner, cwd, nodeFlags: nodeFlags(packageJson(repo, cwd)?.scripts?.test ?? "") };
-    return { runner, cwd };
-  }
-  const text3 = repo.read(path) ?? "";
-  for (const { runner, re } of IMPORTS) if (re.test(text3)) return { ...defaults(runner), why: `it imports ${runner}:test` };
-  for (const dir of dirs) {
-    const names = byDir(repo).get(dir) ?? [];
-    for (const { runner, re } of CONFIGS) {
-      const name = names.find((n) => re.test(n));
-      if (!name) continue;
-      if (runner === "vitest") return { ...defaults("vitest"), why: `nearest runner config is ${inDir(dir, name)}` };
-      return { runner, config: inDir(dir, name), cwd: dir, why: `nearest runner config is ${inDir(dir, name)}` };
-    }
-    const pkg = names.includes("package.json") ? packageJson(repo, dir) : void 0;
-    if (pkg?.jest) return { runner: "jest", cwd: dir, why: `${inDir(dir, "package.json")} has a jest config` };
-    if (pkg?.mocha) return { runner: "mocha", cwd: dir, why: `${inDir(dir, "package.json")} has a mocha config` };
-  }
-  for (const dir of dirs) {
-    const script = packageJson(repo, dir)?.scripts?.test;
-    const hit = typeof script === "string" ? runnerInScript(script) : void 0;
-    if (hit) {
-      const why = `${inDir(dir, "package.json")} test script runs ${RUNNER_LABEL[hit.runner]}`;
-      if (hit.runner === "vitest") return { ...defaults("vitest"), why };
-      return { runner: hit.runner, cwd: dir, ...hit.nodeFlags ? { nodeFlags: hit.nodeFlags } : {}, why };
-    }
-  }
-  for (const dir of dirs) {
-    const pkg = packageJson(repo, dir);
-    const dep = pkg && RUNNER_DEPS.find(({ dep: dep2 }) => dep2 in depsOf(pkg));
-    if (dep) return { ...defaults(dep.runner), why: `${inDir(dir, "package.json")} depends on ${dep.dep}` };
-  }
-  const used = /* @__PURE__ */ new Set();
-  for (const f of repo.files) {
-    if (!/(^|\/)package\.json$/.test(f) || f.includes("node_modules/")) continue;
-    const pkg = packageJson(repo, configDir2(f));
-    for (const { runner, dep } of RUNNER_DEPS) if (pkg && dep in depsOf(pkg)) used.add(runner);
-  }
-  if (used.size === 1) {
-    const [runner] = used;
-    return { ...defaults(runner), why: `the repository depends only on ${runner}` };
-  }
-  return {
-    runner: null,
-    reason: used.size ? `no runner config, test script or dependency near it says which of ${[...used].join(", ")} runs it (add a revert.runners entry)` : "no runner config, test script or dependency says which runner runs it (add a revert.runners entry)"
-  };
-}
-function vitestConfigFor(path, exists) {
-  const names = (re) => ["ts", "mts", "cts", "js", "mjs", "cjs"].map((ext) => `${re === VITEST_CONFIG ? "vitest" : "vite"}.config.${ext}`);
-  for (const re of [VITEST_CONFIG, VITE_CONFIG]) {
-    for (const dir of ancestors(path)) {
-      for (const n of names(re)) if (exists(inDir(dir, n))) return inDir(dir, n);
-    }
-  }
-  return null;
-}
-function groupKey(a) {
-  return JSON.stringify([a.runner, a.config ?? "", a.cwd, a.command ?? "", a.nodeFlags ?? [], a.nodeOptions ?? []]);
-}
-function invocation(g, ctx) {
-  const abs = (p) => posix3.join(ctx.wt, p);
-  const cwd = abs(g.cwd);
-  const files = g.files.map(abs);
-  const out = (ext) => abs(`.review-${ctx.slug}.${ext}`);
-  const withExec = (bin, args) => {
-    const [cmd, pre] = ctx.exec(bin);
-    return { cmd, args: [...pre, ...args] };
-  };
-  switch (g.runner) {
-    case "vitest": {
-      const dir = g.config ? abs(posix3.dirname(g.config)) : cwd;
-      const wrapper = posix3.join(dir, `.review-wrapper-${ctx.slug}.mts`);
-      const report = out("json");
-      const setup2 = {
-        [wrapper]: g.config ? `import { mergeConfig } from 'vitest/config'
-import base from './${posix3.basename(g.config)}'
-export default mergeConfig(base, { test: { includeTaskLocation: true } })
-` : `import { defineConfig } from 'vitest/config'
-export default defineConfig({ test: { includeTaskLocation: true } })
-`
-      };
-      return { ...withExec("vitest", ["run", "--config", wrapper, "--reporter=json", `--outputFile=${report}`, ...files]), cwd: dir, report, format: "jest-json", setup: setup2 };
-    }
-    case "jest": {
-      const report = out("json");
-      const config = g.config ? ["--config", abs(g.config)] : [];
-      return {
-        ...withExec("jest", ["--ci", "--no-watchman", "--json", "--testLocationInResults", `--outputFile=${report}`, ...config, "--runTestsByPath", ...files]),
-        cwd,
-        report,
-        format: "jest-json",
-        setup: {},
-        ...g.nodeOptions?.length ? { nodeOptions: g.nodeOptions } : {}
-      };
-    }
-    case "node": {
-      const report = out("jsonl");
-      const reporter = abs(".review-node-reporter.mjs");
-      return {
-        cmd: "node",
-        args: [...g.nodeFlags ?? [], "--test", `--test-reporter=${reporter}`, `--test-reporter-destination=${report}`, ...files],
-        cwd,
-        report,
-        format: "node-events",
-        setup: { [reporter]: NODE_REPORTER }
-      };
-    }
-    case "mocha": {
-      const report = out("xml");
-      const config = g.config ? ["--config", abs(g.config)] : [];
-      return { ...withExec("mocha", [...config, "--reporter", "xunit", "--reporter-option", `output=${report}`, ...files]), cwd, report, format: "junit", setup: {} };
-    }
-    case "bun": {
-      const report = out("xml");
-      return { cmd: "bun", args: ["test", "--reporter=junit", `--reporter-outfile=${report}`, ...files], cwd, report, format: "junit", setup: {} };
-    }
-    case "command": {
-      const report = out("xml");
-      const command = (g.command ?? "").replaceAll("{files}", files.map(quote).join(" ")).replaceAll("{report}", quote(report));
-      return { cmd: command, args: [], cwd, shell: true, report, format: "junit", setup: {} };
-    }
-  }
-}
-function relPath(p, ctx) {
-  const full = posix3.isAbsolute(p) ? p : posix3.join(ctx.cwd, p);
-  for (const root of ctx.roots) if (full.startsWith(`${root}/`)) return full.slice(root.length + 1);
-  return p;
-}
-function parseReport(format, text3, ctx) {
-  if (format === "jest-json") return parseJestJson(text3, ctx);
-  if (format === "node-events") return parseNodeEvents(text3, ctx);
-  return parseJunit(text3, ctx);
-}
-function parseJestJson(text3, ctx) {
-  const json = JSON.parse(text3);
-  return (json.testResults ?? []).map((tr) => {
-    const file = relPath(String(tr.name), ctx);
-    const cases2 = (tr.assertionResults ?? []).map((a) => ({
-      file,
-      name: a.fullName ?? a.title,
-      title: a.title,
-      status: a.status === "disabled" ? "skipped" : a.status,
-      line: a.location?.line ?? void 0,
-      failure: clip(a.failureMessages?.join("\n"))
-    }));
-    const message = String(tr.message ?? tr.failureMessage ?? "").replace(ANSI, "").replace(/^\s*● Test suite failed to run\s*/, "").trim();
-    return { file, cases: cases2, loadError: cases2.length === 0 && tr.status === "failed" ? clip(message || "the file failed to load") : void 0 };
-  });
-}
-function parseNodeEvents(text3, ctx) {
-  const pending = /* @__PURE__ */ new Map();
-  const stderr = /* @__PURE__ */ new Map();
-  const loadErrors = /* @__PURE__ */ new Map();
-  for (const line of text3.split("\n")) {
-    if (!line.trim()) continue;
-    const e = JSON.parse(line);
-    if (!e.file) continue;
-    const file = relPath(String(e.file), ctx);
-    if (e.event === "stderr") {
-      const lines = stderr.get(file) ?? [];
-      if (lines.length < 200) stderr.set(file, [...lines, String(e.message)]);
-      continue;
-    }
-    if (e.nesting === 0 && (e.name === e.file || relPath(String(e.name), ctx) === file)) {
-      if (e.event === "fail") loadErrors.set(file, e.error ?? "the file failed to load");
-      continue;
-    }
-    const stack = pending.get(file) ?? [];
-    pending.set(file, stack);
-    let i = stack.length;
-    while (i > 0 && stack[i - 1].nesting > e.nesting) i--;
-    const children = stack.splice(i);
-    if (children.length || e.suite) {
-      stack.push({ nesting: e.nesting, cases: children.flatMap((c) => c.cases).map((c) => ({ ...c, name: `${e.name} > ${c.name}` })) });
-      continue;
-    }
-    const status2 = e.todo ? "todo" : e.skip ? "skipped" : e.event === "pass" ? "passed" : "failed";
-    stack.push({ nesting: e.nesting, cases: [{ file, name: e.name, title: e.name, status: status2, line: e.line, failure: status2 === "failed" ? clip(e.error) : void 0 }] });
-  }
-  const files = [.../* @__PURE__ */ new Set([...pending.keys(), ...loadErrors.keys()])];
-  return files.map((file) => {
-    const cases2 = (pending.get(file) ?? []).flatMap((c) => c.cases);
-    const why = loadErrors.get(file);
-    if (!why || cases2.length) return { file, cases: cases2 };
-    const out = (stderr.get(file) ?? []).join("").split("\n");
-    return { file, cases: cases2, loadError: clip(out.find((l) => /^\w*(Error|Exception)\b/.test(l.trim()))?.trim() ?? why) };
-  });
-}
-function parseXml(xml) {
-  const root = { name: "#document", attrs: {}, children: [], text: "" };
-  const stack = [root];
-  let i = 0;
-  while (i < xml.length) {
-    const lt = xml.indexOf("<", i);
-    if (lt < 0) break;
-    if (lt > i) stack[stack.length - 1].text += decode(xml.slice(i, lt));
-    if (xml.startsWith("<!--", lt)) i = end(xml.indexOf("-->", lt), 3);
-    else if (xml.startsWith("<![CDATA[", lt)) {
-      const close = xml.indexOf("]]>", lt);
-      stack[stack.length - 1].text += xml.slice(lt + 9, close < 0 ? xml.length : close);
-      i = end(close, 3);
-    } else if (xml.startsWith("<?", lt)) i = end(xml.indexOf("?>", lt), 2);
-    else if (xml.startsWith("<!", lt)) i = end(xml.indexOf(">", lt), 1);
-    else if (xml.startsWith("</", lt)) {
-      const gt = xml.indexOf(">", lt);
-      const name = xml.slice(lt + 2, gt).trim();
-      const at2 = stack.map((n) => n.name).lastIndexOf(name);
-      if (at2 > 0) stack.length = at2;
-      i = end(gt, 1);
-    } else {
-      const tag = /^<([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/.exec(xml.slice(lt));
-      if (!tag) throw new Error(`malformed XML at offset ${lt}`);
-      const node = { name: tag[1], attrs: {}, children: [], text: "" };
-      for (const a of tag[2].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) node.attrs[a[1]] = decode(a[2] ?? a[3]);
-      stack[stack.length - 1].children.push(node);
-      if (!tag[3]) stack.push(node);
-      i = lt + tag[0].length;
-    }
-  }
-  return root.children.find((n) => n.name !== "#text") ?? root;
-  function end(at2, len) {
-    return at2 < 0 ? xml.length : at2 + len;
-  }
-}
-function locateTitle(source, candidates, occurrence = 0) {
-  const lines = source.split("\n");
-  const tries = [];
-  for (const c of candidates) {
-    const words = c.trim().split(/\s+/);
-    for (let i = 0; i < words.length; i++) tries.push(words.slice(i).join(" "));
-  }
-  for (const t of [...new Set(tries)].filter((t2) => t2.length >= 2)) {
-    const quoted = ["'", '"', "`"].map((q) => `${q}${t}${q}`);
-    const hits = lines.flatMap((l, n) => quoted.some((q) => l.includes(q)) ? [n + 1] : []);
-    if (hits.length) return { line: hits[Math.min(occurrence, hits.length - 1)], title: t };
-  }
-  return void 0;
-}
-function parseJunit(text3, ctx) {
-  const results = new Map(ctx.files.map((f) => [f, []]));
-  const seen = /* @__PURE__ */ new Map();
-  const walk2 = (node, file) => {
-    const here = node.attrs.file ?? node.attrs.filepath ?? file;
-    if (node.name !== "testcase") {
-      for (const c of node.children) walk2(c, here);
-      return;
-    }
-    const name = node.attrs.name ?? "";
-    const classname = node.attrs.classname ?? "";
-    const failed = node.children.find((c) => c.name === "failure" || c.name === "error");
-    const skipped = node.children.some((c) => c.name === "skipped");
-    const candidates = [name, classname && name.startsWith(`${classname} `) ? name.slice(classname.length + 1) : "", classname].filter(Boolean);
-    const fromAttr = here ? relPath(here, ctx) : void 0;
-    const caseFile = (fromAttr && (results.has(fromAttr) ? fromAttr : ctx.files.find((f) => f.endsWith(`/${fromAttr}`)) ?? fromAttr)) ?? (ctx.files.length === 1 ? ctx.files[0] : ctx.files.find((f) => locateTitle(ctx.source(f) ?? "", [name]) !== void 0)) ?? ctx.files[0];
-    const fullName = classname && !name.includes(classname) ? `${classname} ${name}` : name;
-    const key = `${caseFile}\0${name}`;
-    const n = seen.get(key) ?? 0;
-    seen.set(key, n + 1);
-    const attrLine = Number(node.attrs.line);
-    const found = locateTitle(ctx.source(caseFile) ?? "", candidates, n);
-    results.set(caseFile, [
-      ...results.get(caseFile) ?? [],
-      {
-        file: caseFile,
-        name: fullName,
-        title: found?.title ?? name,
-        status: failed ? "failed" : skipped ? "skipped" : "passed",
-        line: Number.isFinite(attrLine) && attrLine > 0 ? attrLine : found?.line,
-        failure: failed ? clip((failed.attrs.message || failed.text).trim() || failed.text.trim()) : void 0
-      }
-    ]);
-  };
-  walk2(parseXml(text3));
-  return [...results].filter(([, cases2]) => cases2.length).map(([file, cases2]) => ({ file, cases: cases2 }));
-}
-var RUNNER_LABEL, SPEC_NAME, JS_FILE, E2E, NODE_TEST_NAME, CALLS_TESTS, CONFIGS, IMPORTS, depsOf, RUNNER_DEPS, ancestors, inDir, indexes, VITEST_CONFIG, VITE_CONFIG, NODE_REPORTER, quote, ANSI, clip, decode, isRunnerName;
-var init_runners = __esm({
-  "scripts/review/runners.ts"() {
-    "use strict";
-    init_config();
-    RUNNER_LABEL = {
-      vitest: "vitest",
-      jest: "jest",
-      node: "node:test",
-      mocha: "mocha",
-      bun: "bun test",
-      command: "JUnit command"
-    };
-    SPEC_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/;
-    JS_FILE = /\.[cm]?[jt]sx?$/;
-    E2E = /(^|\/)e2e\//;
-    NODE_TEST_NAME = /(^|\/)(test|test-[^/]+|[^/]+[-_]test)\.[cm]?[jt]s$/;
-    CALLS_TESTS = /^\s*(describe|it|test|suite)(\.\w+)?\s*\(/m;
-    CONFIGS = [
-      { runner: "vitest", re: /^vitest(\.[\w-]+)?\.(config|workspace)\.[cm]?[jt]s$/ },
-      { runner: "vitest", re: /^vite(\.[\w-]+)?\.config\.[cm]?[jt]s$/ },
-      { runner: "jest", re: /^jest(\.[\w-]+)?\.config\.([cm]?[jt]s|json)$/ },
-      { runner: "mocha", re: /^\.mocharc\.(js|cjs|mjs|json|jsonc|ya?ml)$/ }
-    ];
-    IMPORTS = [
-      { runner: "node", re: /(from\s+|require\(\s*|import\(\s*)['"]node:test['"]/ },
-      { runner: "bun", re: /(from\s+|require\(\s*|import\(\s*)['"]bun:test['"]/ }
-    ];
-    depsOf = (pkg) => ({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies });
-    RUNNER_DEPS = [
-      { runner: "vitest", dep: "vitest" },
-      { runner: "jest", dep: "jest" },
-      { runner: "mocha", dep: "mocha" }
-    ];
-    ancestors = (path) => {
-      const parts = path.split("/").slice(0, -1);
-      return Array.from({ length: parts.length + 1 }, (_, i) => parts.slice(0, parts.length - i).join("/"));
-    };
-    inDir = (dir, name) => dir ? `${dir}/${name}` : name;
-    indexes = /* @__PURE__ */ new WeakMap();
-    VITEST_CONFIG = /^vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/;
-    VITE_CONFIG = /^vite(\.[\w-]+)?\.config\.[cm]?[jt]s$/;
-    NODE_REPORTER = `export default async function* reviewkitReporter(source) {
-  for await (const { type, data } of source) {
-    if (type === 'test:pass' || type === 'test:fail') {
-      const error = data.details?.error
-      yield JSON.stringify({
-        event: type === 'test:pass' ? 'pass' : 'fail', file: data.file, line: data.line, name: data.name, nesting: data.nesting,
-        suite: data.details?.type === 'suite', skip: Boolean(data.skip), todo: Boolean(data.todo),
-        error: error ? String(error.cause?.message ?? error.message ?? error) : undefined,
-      }) + '\\n'
-    } else if (type === 'test:stderr' && data.file) {
-      yield JSON.stringify({ event: 'stderr', file: data.file, message: String(data.message) }) + '\\n'
-    }
-  }
-}
-`;
-    quote = (s) => /^[\w./@:=+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
-    ANSI = /\u001b\[[0-9;]*m/g;
-    clip = (s) => s === void 0 ? void 0 : s.replace(ANSI, "").slice(0, 600);
-    decode = (s) => s.replace(
-      /&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi,
-      (_, e) => e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[e.toLowerCase()]
-    );
-    isRunnerName = (x) => typeof x === "string" && RUNNER_NAMES.includes(x);
-  }
-});
-
 // scripts/review/check-config.ts
 var check_config_exports = {};
 __export(check_config_exports, {
@@ -20893,7 +20897,7 @@ function inspect(files, cfg, raw) {
     kinds[kind].count++;
     if (kinds[kind].samples.length < 5) kinds[kind].samples.push(f);
     if (kind === "source" && LOOKS_LIKE_TEST.test(f)) testLikeSource.push(f);
-    if (kind === "generated" && !LOOKS_GENERATED_BY_DEFAULT.test(f)) handWrittenGenerated.push(f);
+    if (kind === "generated" && !isBuiltInGenerated(f)) handWrittenGenerated.push(f);
   }
   const list = (xs) => xs.slice(0, 8).join(", ") + (xs.length > 8 ? `, +${xs.length - 8} more` : "");
   if (testLikeSource.length)
@@ -20975,7 +20979,7 @@ function main15({ values: values2 }) {
   }
   process.exit(report.errors.length ? 1 : 0);
 }
-var isStringArray, LOOKS_LIKE_TEST, LOOKS_GENERATED_BY_DEFAULT;
+var isStringArray, LOOKS_LIKE_TEST;
 var init_check_config = __esm({
   "scripts/review/check-config.ts"() {
     "use strict";
@@ -20991,7 +20995,6 @@ var init_check_config = __esm({
     init_workspaces();
     isStringArray = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
     LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i;
-    LOOKS_GENERATED_BY_DEFAULT = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|go\.sum|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock)$|\.snap$|__snapshots__\/|\.(gen|generated)\.[cm]?[jt]sx?$/;
   }
 });
 
@@ -38403,8 +38406,8 @@ function main20({ positionals, values: values2 }) {
   const assigned = /* @__PURE__ */ new Map();
   const notChecked = [];
   for (const p of changed) {
-    if (!isTestFile(p) || /(^|\/)e2e\//.test(p)) continue;
-    if (!/\.[cm]?[jt]sx?$/.test(p)) {
+    if (!isTestFile(p) || E2E.test(p)) continue;
+    if (!JS_FILE.test(p)) {
       if (/(^|\/)(test_[^/]+\.py|[^/]+_test\.\w+|[^/]+_spec\.rb|[^/]+\.(test|spec)\.\w+)$/.test(p)) notChecked.push({ file: p, reason: "not JS/TS: no adapter runs it" });
       continue;
     }
@@ -38419,7 +38422,7 @@ function main20({ positionals, values: values2 }) {
   if (cfg.revert.vitestConfigs !== void 0) {
     console.warn('reviewkit revert-check: revert.vitestConfigs is ignored: it is now revert.runners ({ "match", "runner": "vitest", "config" })');
   }
-  const e2eTests = changed.filter((p) => /(^|\/)e2e\//.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p));
+  const e2eTests = changed.filter((p) => E2E.test(p) && /\.(test|spec)\./.test(p) && existsAt(head, p));
   const schemaChanged = changed.some((p) => /schema|migrations?\//i.test(p) && classifyPath(p, cfg) !== "test");
   function existsAt(rev, path) {
     return spawnSync7("git", ["cat-file", "-e", `${rev}:${path}`], { cwd: root, stdio: "ignore" }).status === 0;
@@ -39034,8 +39037,7 @@ function preparationPlan(manifest, files, config = {}) {
     throw new Error("Unsupported package manager in package.json; choose installation instructions explicitly");
   }
   const manager = typeof declared2 === "string" ? declared2.split("@")[0] : files.includes("pnpm-lock.yaml") ? "pnpm" : files.includes("yarn.lock") ? "yarn" : files.some((file) => /^bun\.lockb?$/.test(file)) ? "bun" : "npm";
-  const locks = { npm: ["package-lock.json", "npm-shrinkwrap.json"], pnpm: ["pnpm-lock.yaml"], yarn: ["yarn.lock"], bun: ["bun.lock", "bun.lockb"] };
-  const locked = files.some((file) => locks[manager].includes(file));
+  const locked = files.some((file) => LOCKFILES[manager].includes(file));
   const yarnModern = manager === "yarn" && typeof declared2 === "string" && Number(declared2.split("@")[1].split(".")[0]) >= 2;
   const install = manager === "npm" ? [locked ? "ci" : "install", "--ignore-scripts"] : yarnModern ? ["install", ...locked ? ["--immutable"] : [], "--mode=skip-builds"] : ["install", ...locked ? ["--frozen-lockfile"] : [], "--ignore-scripts", ...manager === "pnpm" ? ["--ignore-pnpmfile"] : []];
   const scripts = manifest.scripts && typeof manifest.scripts === "object" ? manifest.scripts : {};
@@ -39116,7 +39118,7 @@ function main22({ positionals, values: values2 }) {
         const readConfig = (file) => existsSync26(join32(path, file)) ? readFileSync29(join32(path, file), "utf8") : void 0;
         result.plan = preparationPlan(
           JSON.parse(readFileSync29(manifestPath, "utf8")),
-          ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].filter((file) => existsSync26(join32(path, file))),
+          Object.values(LOCKFILES).flat().filter((file) => existsSync26(join32(path, file))),
           { yarnrcYml: readConfig(".yarnrc.yml"), yarnrc: readConfig(".yarnrc") }
         );
         if (values2.install && !result.installed && result.plan.blocked) {
@@ -39143,6 +39145,7 @@ function main22({ positionals, values: values2 }) {
     db.close();
   }
 }
+var LOCKFILES;
 var init_prepare = __esm({
   "scripts/review/prepare.ts"() {
     "use strict";
@@ -39150,6 +39153,7 @@ var init_prepare = __esm({
     init_run_context();
     init_cleanup();
     init_spawn();
+    LOCKFILES = { npm: ["package-lock.json", "npm-shrinkwrap.json"], pnpm: ["pnpm-lock.yaml"], yarn: ["yarn.lock"], bun: ["bun.lock", "bun.lockb"] };
   }
 });
 
