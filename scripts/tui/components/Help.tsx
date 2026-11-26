@@ -11,8 +11,8 @@ export type HelpScreen = 'home' | 'history' | 'report' | 'progress' | 'start' | 
 export const SCREEN_NAMES: Record<HelpScreen, string> = {
   home: 'Home',
   history: 'History',
-  report: 'Report',
-  progress: 'Run progress',
+  report: 'Review',
+  progress: 'Review: stages',
   start: 'Start a review',
   settings: 'Settings and doctor',
 }
@@ -28,7 +28,7 @@ export const HELP = {
   other: ['j/k move', 'enter details', 'h/l tabs', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
   picker: ['j/k move', 'enter open', 'n new review', 's settings', '/ filter', 'esc back'],
   progress: ['j/k move', 'r history', 's settings', 'esc back', 'updates every second'],
-  progressDone: ['enter open the report', 'j/k move', 'r history', 's settings', 'esc back'],
+  progressDone: ['j/k move', 'h/l tabs', 'r history', 's settings', 'esc back'],
   settings: ['j/k scroll', 'h/l switch', 'c check again', 'r history', 'esc back'],
   settingsEdit: ['j/k move', 'space change', 'enter edit', 'ctrl-s save', 'u undo', 'h/l switch', 'esc back'],
   // esc back before the step's own keys, so a narrow footer keeps it with `? help · q quit`.
@@ -74,7 +74,7 @@ export const KEYS: readonly Key[] = [
   { keys: 'g / G, PgUp / PgDn', does: 'first, last, half a page', on: ['report', 'settings'] },
   { keys: 'enter, space', does: 'open the run: its report once finished, else its progress', on: ['history'] },
   { keys: 'enter, space', does: 'the selected row\'s details: into the pane under the list to scroll it, or in place when short', on: ['report'] },
-  { keys: 'enter', does: 'open the report once the run finishes', on: ['progress'] },
+  { keys: 'h / l, ← / →', does: 'switch tabs: the report\'s, once the run is finished, and Stages; 1-9 and [ / ] too', on: ['progress'] },
   { keys: 'enter, space', does: 'choose', on: ['start'] },
   { keys: 'h / l, ← / →', does: 'switch tabs; 1-3 and [ / ] too', on: ['report'] },
   { keys: 'y', does: 'copy the selected finding as Markdown', on: ['report'] },

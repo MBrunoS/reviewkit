@@ -14,7 +14,7 @@ export const PANE_X = 4
 export const PANE_Y = 2
 
 /** A tab in a pane's header: its label, and a count after it when it has one. */
-export interface Tab { label: string; count?: number }
+export interface Tab { label: string; count?: number | string }
 
 /**
  * A titled column. By default a section: no box, its title on the first row and

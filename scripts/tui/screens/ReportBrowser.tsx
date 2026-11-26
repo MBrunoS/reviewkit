@@ -5,7 +5,7 @@
  * enter expands it in place. `f` and `d` record the reviewer's decision through the same function
  * as `finding file|dismiss`; `y` and `Y` copy findings as Markdown.
  */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { checkoutFile, openInEditor } from '../editor'
 import { copyText, type Copied } from '../clipboard'
@@ -16,7 +16,7 @@ import { detailRows, layout, type Section } from '../components/List'
 import { findingSections, guideSections, handoffSections } from '../components/tabs'
 import { Viewport, type Row } from '../components/Viewport'
 import { HELP, KeyHelp } from '../components/Help'
-import { Badge, badgeWidth, Pane, PANE_X, PANE_Y } from '../components/Pane'
+import { Badge, badgeWidth, Pane, PANE_X, PANE_Y, type Tab } from '../components/Pane'
 import { Shell, shellBody, useShell, type Toast } from '../components/Shell'
 import type { Command } from '../components/Palette'
 
@@ -57,13 +57,14 @@ type Mode =
 /** The body's rows from which the selected row's details get a pane under the list. */
 export const DETAIL_FROM = 22
 
-function tabsOf(review: Review | undefined): string[] {
+/** The report's tabs, before the review screen's Stages. */
+export function tabsOf(review: Review | undefined): string[] {
   if (!review) return ['Report']
   if (layoutOf(review) === 'cases') return ['Hand-off', 'Reading guide']
   return ['Findings', 'Reading guide', ...(review.manualChecks?.length ? ['Manual checks'] : [])]
 }
 
-function countOf(tab: string, review: Review | undefined): number | undefined {
+export function countOf(tab: string, review: Review | undefined): number | undefined {
   if (!review) return undefined
   if (tab === 'Findings') return review.findings.length
   if (tab === 'Reading guide') return review.readingGuide?.length ?? 0
@@ -85,8 +86,17 @@ function emptyText(tab: string, opened: OpenedRun, filter: string): string {
   return 'No cases or checks to hand off.'
 }
 
-export function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload, onSettings, copy = copyText }: {
+/** What the review screen keeps of the report while another tab is open: each tab's cursor, by its name. */
+export interface ReportMemory { cursors: Record<string, number> }
+
+export function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload, onSettings, copy = copyText, strip, tab: shownTab, onTab, memory }: {
   opened: OpenedRun
+  /** The review screen's whole tab strip (the report's tabs, then Stages); the report's own tabs without it. */
+  strip?: Tab[]
+  /** The open tab, an index into `strip`, and how to open another: the review screen decides. */
+  tab?: number
+  onTab?: (index: number) => void
+  memory?: ReportMemory
   source: ReviewSource
   width: number
   height: number
@@ -103,8 +113,15 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   const { exit, suspendTerminal } = useApp()
   const { active, focusNav, hasNav } = useShell()
   const tabs = tabsOf(opened.review)
-  const [tab, setTab] = useState(0)
-  const [cursors, setCursors] = useState<number[]>(() => tabs.map(() => 0))
+  const [ownTab, setTab] = useState(0)
+  const tab = shownTab ?? ownTab
+  const allTabs: Tab[] = strip ?? tabs.map((t) => ({ label: t, count: countOf(t, opened.review) }))
+  const [cursors, setShownCursors] = useState<number[]>(() => tabs.map((t) => memory?.cursors[t] ?? 0))
+  const setCursors = (next: (all: number[]) => number[]) => setShownCursors((all) => {
+    const now = next(all)
+    if (memory) tabs.forEach((t, i) => { memory.cursors[t] = now[i] })
+    return now
+  })
   const [expanded, setExpanded] = useState(false)
   const [filter, setFilter] = useState('')
   const [mode, setMode] = useState<Mode>({ name: 'browse' })
@@ -134,7 +151,11 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
     setDetailTop(0)
     setCursors((all) => all.map((c, i) => (i === tab ? Math.max(0, Math.min(next(Math.min(c, items.length - 1)), items.length - 1)) : c)))
   }
-  const switchTo = (next: number) => { setTab((next + tabs.length) % tabs.length); setDetailTop(0) }
+  const switchTo = (next: number) => {
+    const to = (next + allTabs.length) % allTabs.length
+    setDetailTop(0)
+    return onTab ? onTab(to) : setTab(to)
+  }
 
   const decide = (findingId: string, action: 'file' | 'dismiss', reason?: string, kind?: string) => {
     setBusy(true)
@@ -211,7 +232,7 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
     if (input === 'h' || key.leftArrow) return switchTo(tab - 1)
     if (input === ']') return switchTo(tab + 1)
     if (input === '[') return switchTo(tab - 1)
-    if (/^[1-9]$/.test(input) && Number(input) <= tabs.length) return switchTo(Number(input) - 1)
+    if (/^[1-9]$/.test(input) && Number(input) <= allTabs.length) return switchTo(Number(input) - 1)
     if (pane === 'detail') {
       if (input === 'j' || key.downArrow) return setDetailTop((t) => t + 1)
       if (input === 'k' || key.upArrow) return setDetailTop((t) => Math.max(0, t - 1))
@@ -267,11 +288,8 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   const review = opened.review
   const verdict = review && verdictOf(review)
   const verdictWord = verdict ? verdict.text.split(' · ')[0].toLowerCase() : ''
-  const headerRight = verdict && width >= 70
-    ? <Text><Badge tone={verdict.tone} bold>{verdict.tone === 'bad' ? '✗' : verdict.tone === 'warn' ? '!' : '✓'} {verdictWord}</Badge> <Badge tone={riskTone(review!.verdict.risk)}>risk {review!.verdict.risk}</Badge></Text>
-    : undefined
-  const headerRightWidth = verdict && width >= 70 ? badgeWidth(`x ${verdictWord}`) + 1 + badgeWidth(`risk ${review!.verdict.risk}`) : 0
-  const crumb = `report  ›  ${review ? subjectText(review) : opened.run.subject} · ${review?.level ?? opened.run.level}${review?.title ? ` · ${review.title}` : ''}`
+  const { node: headerRight, width: headerRightWidth } = verdictBadges(review, width)
+  const crumb = reviewCrumb(opened)
 
   const commands: Command[] = [
     { id: 'copy-one', label: 'Copy this finding as Markdown', key: 'y', ...(onFinding ? {} : { reason: 'select a finding' }), run: copyOne },
@@ -314,7 +332,7 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
       typing={mode.name !== 'browse'}
     >
       <Box flexDirection="column" width={body.width} height={body.height}>
-        <Pane tabs={tabs.map((t) => ({ label: t, count: countOf(t, review) }))} active={tab} right={filter ? `/${filter}` : undefined} width={body.width} height={listHeight} focused={active && pane === 'list'}>
+        <Pane tabs={allTabs} active={tab} right={filter ? `/${filter}` : undefined} width={body.width} height={listHeight} focused={active && pane === 'list'}>
           <Viewport rows={allRows} focus={listFocus} height={bodyHeight} width={listInner} />
         </Pane>
         {split ? (
@@ -343,3 +361,18 @@ const titleOfId = (review: Review | undefined, id: string): string | undefined =
   const finding = review?.findings.find((f) => f.findingId === id)
   return finding && titleOf(finding)
 }
+
+/** The verdict and the risk as badges, for the header of every tab of a finished review. */
+export function verdictBadges(review: Review | undefined, width: number): { node?: ReactNode; width: number } {
+  const verdict = review && verdictOf(review)
+  if (!verdict || !review || width < 70) return { width: 0 }
+  const word = verdict.text.split(' · ')[0].toLowerCase()
+  return {
+    node: <Text><Badge tone={verdict.tone} bold>{verdict.tone === 'bad' ? '✗' : verdict.tone === 'warn' ? '!' : '✓'} {word}</Badge> <Badge tone={riskTone(review.verdict.risk)}>risk {review.verdict.risk}</Badge></Text>,
+    width: badgeWidth(`x ${word}`) + 1 + badgeWidth(`risk ${review.verdict.risk}`),
+  }
+}
+
+/** Where a finished review is, for the header of every one of its tabs. */
+export const reviewCrumb = (opened: OpenedRun): string =>
+  `review  ›  ${opened.review ? subjectText(opened.review) : opened.run.subject} · ${opened.review?.level ?? opened.run.level}${opened.review?.title ? ` · ${opened.review.title}` : ''}`

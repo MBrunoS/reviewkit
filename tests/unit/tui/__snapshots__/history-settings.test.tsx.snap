@@ -120,9 +120,9 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  Runs · 3  /qa
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   … │  1 still going · 2 finished · newest first
-  … │    RUN   TARGET   HEAD         LEVEL       STATE
-▌ … │  › 7-2   PR #7    aaaaaaaaaaaa standard QA 2026-11-21 09:00
-  … │
+▌ … │    RUN   TARGET   HEAD         LEVEL       STATE
+  … │  › 7-2   PR #7    aaaaaaaaaaaa standard QA 2026-11-21 09:00
+    │
     │
     │
     │
@@ -153,9 +153,9 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  Runs · 3  /qa
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   … │  1 still going · 2 finished · newest first
-  … │    RUN   TARGET   HEAD         LEVEL       STATE
-▌ … │  › 7-2   PR #7    aaaaaaaaaaaa standard QA 2026-11-21 09:00
-  … │
+▌ … │    RUN   TARGET   HEAD         LEVEL       STATE
+  … │  › 7-2   PR #7    aaaaaaaaaaaa standard QA 2026-11-21 09:00
+    │
     │
     │
     │
@@ -186,9 +186,9 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  Keys: History
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   … │    j / k, ↓ / ↑   move
-  … │    enter, space   open the run: its report once finished, else its progress
-▌ … │    /              filter the rows; enter keeps it, esc clears it
-  … │    s              settings and doctor, read-only
+▌ … │    enter, space   open the run: its report once finished, else its progress
+  … │    /              filter the rows; enter keeps it, esc clears it
+    │    s              settings and doctor, read-only
     │    ctrl-p, :      the command palette: type to filter, enter runs, esc closes
     │    esc (sidebar)  in the sidebar: back to the screen; enter opens the selected one
     │    ?              this help; esc or ? closes it
@@ -219,9 +219,9 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  Runs · 3
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   … │  1 still going · 2 finished · newest first
-  … │    RUN   TARGET   HEAD         LEVEL       STATE
-▌ … │  › 7-3   PR #7    cccccccccccc deep        ▶ running  since 2026-11-22 08:15
-  … │    7-1   PR #7    aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings
+▌ … │    RUN   TARGET   HEAD         LEVEL       STATE
+  … │  › 7-3   PR #7    cccccccccccc deep        ▶ running  since 2026-11-22 08:15
+    │    7-1   PR #7    aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings
     │    7-2   PR #7    aaaaaaaaaaaa standard QA 2026-11-21 09:00
     │
     │
@@ -252,9 +252,9 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  Runs · 3
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   … │  1 still going · 2 finished · newest first
-  … │    RUN   TARGET   HEAD         LEVEL       STATE
-▌ … │    7-3   PR #7    cccccccccccc deep        ▶ running  since 2026-11-22 08:15
-  … │  › 7-1   PR #7    aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings
+▌ … │    RUN   TARGET   HEAD         LEVEL       STATE
+  … │    7-3   PR #7    cccccccccccc deep        ▶ running  since 2026-11-22 08:15
+    │  › 7-1   PR #7    aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings
     │    7-2   PR #7    aaaaaaaaaaaa standard QA 2026-11-21 09:00
     │
     │
@@ -401,8 +401,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
   … │  Is this machine and repository ready for a review
   … │
-  … │    ✓ node      Node v22.13.0
-▌ … │    ✓ git       git 2.47.0, in /home/reviewer/tasks
+▌ … │    ✓ node      Node v22.13.0
+    │    ✓ git       git 2.47.0, in /home/reviewer/tasks
     │    ✓ Origin    github.com/example/tasks
     │    · Project   no .reviewkit/ files; reviews use the defaults
     │                → optional: \`/review init\` drafts notes and config so reviews know this
@@ -434,8 +434,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
   … │  Is this machine and repository ready for a review
   … │
-  … │  Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs,
-▌ … │  your settings and this repository's setup. \`gh auth status\` asks GitHub, so it can take a
+▌ … │  Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs,
+    │  your settings and this repository's setup. \`gh auth status\` asks GitHub, so it can take a
     │  few seconds.
     │
     │
@@ -467,8 +467,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   … │    j / k, ↓ / ↑        scroll
   … │    g / G, PgUp / PgDn  first, last, half a page
-  … │    h / l, 1-6          switch tabs: stages, budget, models, general, in force, doctor (tab …
-▌ … │    space, enter        switch a setting on or off, pick the next choice, or type a number o…
+▌ … │    h / l, 1-6          switch tabs: stages, budget, models, general, in force, doctor (tab …
+    │    space, enter        switch a setting on or off, pick the next choice, or type a number o…
     │    ctrl-s, w           save every change, as reviewkit settings set --json does
     │    u                   undo the change to the selected setting
     │    c                   run the doctor again
@@ -500,8 +500,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
   … │  Your settings, and what they mean in this repository
   … │
-  … │    File      /home/reviewer/.config/reviewkit/settings.json
-▌ … │
+▌ … │    File      /home/reviewer/.config/reviewkit/settings.json
+    │
     │  Optional stages: what a review here runs
     │    ✓ Nearby                runs
     │    ✓ Verify findings       runs
@@ -533,8 +533,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
   … │  Your settings, and what they mean in this repository
   … │
-  … │    ✓ Handoff               runs
-▌ … │    ✓ Subagents             on: model-specific subagents may run
+▌ … │    ✓ Handoff               runs
+    │    ✓ Subagents             on: model-specific subagents may run
     │
     │  Models
     │    Claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku ·

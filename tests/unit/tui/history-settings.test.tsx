@@ -202,7 +202,7 @@ describe('moving between the screens', () => {
     const { app, press } = open(size, { starter })
     await settle()
     const report = await press('?')
-    expect(report).toContain('Keys: Report')
+    expect(report).toContain('Keys: Review')
     expect(report).toMatch(/f\s+finding file/)
     expect(await press(KEY.escape)).toContain('Request changes')
     await press('r')

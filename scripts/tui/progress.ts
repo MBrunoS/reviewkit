@@ -154,7 +154,7 @@ export function runLine(progress: RunProgress, now: number): { text: string; ton
   const ready = progress.stages.filter((s) => s.ready).map((s) => s.stage)
   switch (progress.state) {
     case 'finished':
-      return { text: `Finished in ${elapsed} · enter opens the report`, tone: 'good' }
+      return { text: `Finished in ${elapsed}`, tone: 'good' }
     case 'abandoned':
       return { text: `Stopped after ${elapsed}: ${progress.disposition ?? 'abandoned'}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ''}`, tone: 'bad' }
     case 'interrupted':

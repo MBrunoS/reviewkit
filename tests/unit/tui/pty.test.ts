@@ -272,13 +272,13 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       { wait: 'Follow the running review' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Home' }, { send: '\u001B' },
       { wait: 'Follow the running review' }, { sleep: 0.1 }, { send: '3' },
       // The report. Dismiss its finding, as `finding dismiss` does.
-      { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Report' }, { send: '\u001B' },
+      { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Review' }, { send: '\u001B' },
       { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Dismiss as' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
       // History: both runs, the one still going first.
       { send: 'r' }, { wait: 'newest first' }, { wait: going }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
       // Run progress of the run still going.
       { wait: 'newest first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: `run ${going}` }, { wait: 'Next: report' },
-      { send: '?' }, { wait: 'Keys: Run progress' }, { send: '\u001B' },
+      { send: '?' }, { wait: 'Keys: Review: stages' }, { send: '\u001B' },
       // Settings, then the doctor in its child process, then back to run progress.
       { wait: 'Next: report' }, { send: 's' }, { wait: 'Verify findings' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
       { wait: 'Verify findings' }, { send: '6' }, { wait: 'to fix before a review', timeout: 60 },

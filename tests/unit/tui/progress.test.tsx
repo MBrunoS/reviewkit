@@ -167,7 +167,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     view.close()
   })
 
-  it('offers the report once the run finishes, and opens it on enter', async () => {
+  it('adds the report\'s tabs once the run finishes, stays on Stages, and opens Findings with 1', async () => {
     const run = seedActive(dbFile, root, { skip: { nearby: STANDARD_NEARBY, handoff: 'off', execute: 'off' } })
     for (const stage of ['plan', 'explain', 'audit', 'report'] as const) {
       step(dbFile, run, 'begin', stage)
@@ -187,13 +187,21 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     } finally {
       db.close()
     }
-    const finished = await view.tick()
+    await view.tick()
+    // Finding it finished, the review screen loads its report: one more render.
+    await settle()
+    const finished = view.frame()
     fits(finished, size)
     expect(finished).toMatchSnapshot(`${name} finished`)
-    expect(finished).toContain('Finished in 2m 05s · enter opens the report')
-    view.app.stdin.write('\r')
+    expect(finished).toContain('Finished in 2m 05s')
+    // The report's tabs join the strip in front of Stages, and Stages stays open.
+    expect(finished).toMatch(/Findings 5 {3}Reading guide 8 {3}Stages 5\/8/)
+    expect(finished).toMatch(/✓ Finish\s+(?:done\s+)?5s/)
+    // 1: the first tab, Findings.
+    view.app.stdin.write('1')
     await settle()
     expect(view.frame()).toContain('Request changes')
+    expect(view.frame()).toMatch(/Findings 5 {3}Reading guide 8 {3}Stages/)
     view.close()
   })
 })

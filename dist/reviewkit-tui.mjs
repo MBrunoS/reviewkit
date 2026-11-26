@@ -34137,7 +34137,7 @@ var GLYPH = {
 var OUTCOME_GLYPH = { failed: "\u2717", worked: "\u2713", unclear: "?", person: "\u2026", untested: "\xB7" };
 var CHECK_GLYPH = { fail: "\u2717", pass: "\u2713", pending: " ", skip: "-" };
 var STAGE_GLYPH = { pending: "\xB7", running: "\u25B6", done: "\u2713", skipped: "-", failed: "\u2717" };
-var NAV_ICON = { home: "\u2302", start: "\u25B6", report: "\u25A4", progress: "\u25C9", history: "\u21BA", settings: "\u2699" };
+var NAV_ICON = { home: "\u2302", start: "\u25B6", review: "\u25A4", history: "\u21BA", settings: "\u2699" };
 
 // scripts/tui/components/Shell.tsx
 var import_react39 = __toESM(require_react(), 1);
@@ -34287,8 +34287,8 @@ var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
 var SCREEN_NAMES = {
   home: "Home",
   history: "History",
-  report: "Report",
-  progress: "Run progress",
+  report: "Review",
+  progress: "Review: stages",
   start: "Start a review",
   settings: "Settings and doctor"
 };
@@ -34298,7 +34298,7 @@ var HELP = {
   other: ["j/k move", "enter details", "h/l tabs", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
   picker: ["j/k move", "enter open", "n new review", "s settings", "/ filter", "esc back"],
   progress: ["j/k move", "r history", "s settings", "esc back", "updates every second"],
-  progressDone: ["enter open the report", "j/k move", "r history", "s settings", "esc back"],
+  progressDone: ["j/k move", "h/l tabs", "r history", "s settings", "esc back"],
   settings: ["j/k scroll", "h/l switch", "c check again", "r history", "esc back"],
   settingsEdit: ["j/k move", "space change", "enter edit", "ctrl-s save", "u undo", "h/l switch", "esc back"],
   // esc back before the step's own keys, so a narrow footer keeps it with `? help · q quit`.
@@ -34324,7 +34324,7 @@ var KEYS = [
   { keys: "g / G, PgUp / PgDn", does: "first, last, half a page", on: ["report", "settings"] },
   { keys: "enter, space", does: "open the run: its report once finished, else its progress", on: ["history"] },
   { keys: "enter, space", does: "the selected row's details: into the pane under the list to scroll it, or in place when short", on: ["report"] },
-  { keys: "enter", does: "open the report once the run finishes", on: ["progress"] },
+  { keys: "h / l, \u2190 / \u2192", does: "switch tabs: the report's, once the run is finished, and Stages; 1-9 and [ / ] too", on: ["progress"] },
   { keys: "enter, space", does: "choose", on: ["start"] },
   { keys: "h / l, \u2190 / \u2192", does: "switch tabs; 1-3 and [ / ] too", on: ["report"] },
   { keys: "y", does: "copy the selected finding as Markdown", on: ["report"] },
@@ -35122,12 +35122,21 @@ function emptyText(tab, opened, filter) {
   if (tab === "Reading guide") return "No reading guide for this run.";
   return "No cases or checks to hand off.";
 }
-function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload, onSettings, copy = copyText }) {
+function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload, onSettings, copy = copyText, strip, tab: shownTab, onTab, memory }) {
   const { exit, suspendTerminal } = useApp();
   const { active, focusNav, hasNav } = useShell();
   const tabs = tabsOf(opened.review);
-  const [tab, setTab] = (0, import_react41.useState)(0);
-  const [cursors, setCursors] = (0, import_react41.useState)(() => tabs.map(() => 0));
+  const [ownTab, setTab] = (0, import_react41.useState)(0);
+  const tab = shownTab ?? ownTab;
+  const allTabs = strip ?? tabs.map((t) => ({ label: t, count: countOf(t, opened.review) }));
+  const [cursors, setShownCursors] = (0, import_react41.useState)(() => tabs.map((t) => memory?.cursors[t] ?? 0));
+  const setCursors = (next) => setShownCursors((all2) => {
+    const now2 = next(all2);
+    if (memory) tabs.forEach((t, i) => {
+      memory.cursors[t] = now2[i];
+    });
+    return now2;
+  });
   const [expanded, setExpanded] = (0, import_react41.useState)(false);
   const [filter, setFilter] = (0, import_react41.useState)("");
   const [mode, setMode] = (0, import_react41.useState)({ name: "browse" });
@@ -35155,8 +35164,9 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
     setCursors((all2) => all2.map((c, i) => i === tab ? Math.max(0, Math.min(next(Math.min(c, items.length - 1)), items.length - 1)) : c));
   };
   const switchTo = (next) => {
-    setTab((next + tabs.length) % tabs.length);
+    const to = (next + allTabs.length) % allTabs.length;
     setDetailTop(0);
+    return onTab ? onTab(to) : setTab(to);
   };
   const decide = (findingId, action, reason, kind) => {
     setBusy(true);
@@ -35233,7 +35243,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
     if (input === "h" || key.leftArrow) return switchTo(tab - 1);
     if (input === "]") return switchTo(tab + 1);
     if (input === "[") return switchTo(tab - 1);
-    if (/^[1-9]$/.test(input) && Number(input) <= tabs.length) return switchTo(Number(input) - 1);
+    if (/^[1-9]$/.test(input) && Number(input) <= allTabs.length) return switchTo(Number(input) - 1);
     if (pane === "detail") {
       if (input === "j" || key.downArrow) return setDetailTop((t) => t + 1);
       if (input === "k" || key.upArrow) return setDetailTop((t) => Math.max(0, t - 1));
@@ -35298,20 +35308,8 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
   const review = opened.review;
   const verdict = review && verdictOf2(review);
   const verdictWord = verdict ? verdict.text.split(" \xB7 ")[0].toLowerCase() : "";
-  const headerRight = verdict && width >= 70 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Badge, { tone: verdict.tone, bold: true, children: [
-      verdict.tone === "bad" ? "\u2717" : verdict.tone === "warn" ? "!" : "\u2713",
-      " ",
-      verdictWord
-    ] }),
-    " ",
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Badge, { tone: riskTone(review.verdict.risk), children: [
-      "risk ",
-      review.verdict.risk
-    ] })
-  ] }) : void 0;
-  const headerRightWidth = verdict && width >= 70 ? badgeWidth(`x ${verdictWord}`) + 1 + badgeWidth(`risk ${review.verdict.risk}`) : 0;
-  const crumb = `report  \u203A  ${review ? subjectText(review) : opened.run.subject} \xB7 ${review?.level ?? opened.run.level}${review?.title ? ` \xB7 ${review.title}` : ""}`;
+  const { node: headerRight, width: headerRightWidth } = verdictBadges(review, width);
+  const crumb = reviewCrumb(opened);
   const commands2 = [
     { id: "copy-one", label: "Copy this finding as Markdown", key: "y", ...onFinding ? {} : { reason: "select a finding" }, run: copyOne },
     { id: "copy-all", label: "Copy all findings as Markdown", key: "Y", ...review ? {} : { reason: "no review.json" }, run: copyAll },
@@ -35357,7 +35355,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
       commands: commands2,
       typing: mode.name !== "browse",
       children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Pane, { tabs: tabs.map((t) => ({ label: t, count: countOf(t, review) })), active: tab, right: filter ? `/${filter}` : void 0, width: body.width, height: listHeight, focused: active && pane === "list", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows: allRows2, focus: listFocus, height: bodyHeight, width: listInner }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Pane, { tabs: allTabs, active: tab, right: filter ? `/${filter}` : void 0, width: body.width, height: listHeight, focused: active && pane === "list", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows: allRows2, focus: listFocus, height: bodyHeight, width: listInner }) }),
         split ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Pane, { title: selected && tabName === "Findings" ? titleOfId(review, selected.id) ?? "Details" : "Details", right: more || void 0, width: body.width, height: detailHeight, focused: active && pane === "detail", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows: detailShown.slice(top), focus: [0, 0], height: Math.min(detailRoom, Math.max(1, detailShown.length - top)), width: detailInner }) }) : null
       ] })
     }
@@ -35376,6 +35374,27 @@ var titleOfId = (review, id) => {
   const finding = review?.findings.find((f) => f.findingId === id);
   return finding && titleOf2(finding);
 };
+function verdictBadges(review, width) {
+  const verdict = review && verdictOf2(review);
+  if (!verdict || !review || width < 70) return { width: 0 };
+  const word2 = verdict.text.split(" \xB7 ")[0].toLowerCase();
+  return {
+    node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Badge, { tone: verdict.tone, bold: true, children: [
+        verdict.tone === "bad" ? "\u2717" : verdict.tone === "warn" ? "!" : "\u2713",
+        " ",
+        word2
+      ] }),
+      " ",
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Badge, { tone: riskTone(review.verdict.risk), children: [
+        "risk ",
+        review.verdict.risk
+      ] })
+    ] }),
+    width: badgeWidth(`x ${word2}`) + 1 + badgeWidth(`risk ${review.verdict.risk}`)
+  };
+}
+var reviewCrumb = (opened) => `review  \u203A  ${opened.review ? subjectText(opened.review) : opened.run.subject} \xB7 ${opened.review?.level ?? opened.run.level}${opened.review?.title ? ` \xB7 ${opened.review.title}` : ""}`;
 
 // scripts/tui/screens/RunPicker.tsx
 var import_react42 = __toESM(require_react(), 1);
@@ -35557,7 +35576,7 @@ function runLine(progress, now2) {
   const ready = progress.stages.filter((s) => s.ready).map((s) => s.stage);
   switch (progress.state) {
     case "finished":
-      return { text: `Finished in ${elapsed} \xB7 enter opens the report`, tone: "good" };
+      return { text: `Finished in ${elapsed}`, tone: "good" };
     case "abandoned":
       return { text: `Stopped after ${elapsed}: ${progress.disposition ?? "abandoned"}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ""}`, tone: "bad" };
     case "interrupted":
@@ -35623,15 +35642,23 @@ function read(source, id, measured) {
     return { error: safeText(error.message) };
   }
 }
-function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onReport, onPick, onBack = onPick, onSettings }) {
+function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, header, crumb }) {
   const { exit } = useApp();
   const { active, focusNav, hasNav } = useShell();
-  const measured = (0, import_react43.useRef)(void 0);
+  const measured = (0, import_react43.useRef)(memory?.usage?.used);
   const stopped = (0, import_react43.useRef)(false);
-  const [state, setState] = (0, import_react43.useState)(() => read(source, id, void 0));
+  const [state, setState] = (0, import_react43.useState)(() => read(source, id, memory?.usage?.used));
   const [now2, setNow] = (0, import_react43.useState)(() => Date.now());
-  const [usage, setUsage] = (0, import_react43.useState)();
-  const [picked, setPicked] = (0, import_react43.useState)();
+  const [usage, setShownUsage] = (0, import_react43.useState)(memory?.usage);
+  const setUsage = (next) => {
+    if (memory) memory.usage = next;
+    setShownUsage(next);
+  };
+  const [picked, setShownPicked] = (0, import_react43.useState)(memory?.stage);
+  const setPicked = (next) => {
+    if (memory) memory.stage = next;
+    setShownPicked(next);
+  };
   const [help, setHelp] = (0, import_react43.useState)(false);
   const progress = state.progress;
   const done = progress ? settled(progress) : false;
@@ -35647,6 +35674,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     return () => clearInterval(timer);
   }, [source, id, pollMs, done]);
   (0, import_react43.useEffect)(() => {
+    if (done && memory?.usage) return;
     const abort = new AbortController();
     let busy = false;
     let due = 0;
@@ -35679,6 +35707,9 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
       if (timer) clearInterval(timer);
     };
   }, [source, id, pollMs, measureMs, done]);
+  (0, import_react43.useEffect)(() => {
+    if (progress?.state === "finished") onFinished?.();
+  }, [progress?.state]);
   const body = shellBody(width, height, hasNav);
   const stagesWidth = body.width;
   const quiet = progress ? stalledFor(progress, now2) : void 0;
@@ -35706,7 +35737,12 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     if (key.escape) return hasNav ? focusNav() : onBack();
     if (input === "r") return onPick();
     if (input === "s" && onSettings) return onSettings();
-    if (key.return && progress?.state === "finished") return onReport(id);
+    if (onTab && strip) {
+      const last = strip.length - 1;
+      if (input === "l" || key.rightArrow || input === "]") return onTab((last + 1) % strip.length);
+      if (input === "h" || key.leftArrow || input === "[") return onTab((last - 1 + strip.length) % strip.length);
+      if (/^[1-9]$/.test(input) && Number(input) <= strip.length) return onTab(Number(input) - 1);
+    }
     if (input === "j" || key.downArrow) return pick(at2 + 1);
     if (input === "k" || key.upArrow) return pick(at2 - 1);
     if (input === "g" || key.home) return pick(0);
@@ -35715,7 +35751,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   const hide = onSettings ? [] : ["s"];
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(KeyHelp, { screen: "progress", width, height, hide, onClose: () => setHelp(false) });
   if (!progress) {
-    return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Shell, { width, height, crumb: `progress  \u203A  run ${id}`, mode: "LIVE", keys: ["r history"], statusLeft: state.error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.bad, children: state.error }) : void 0, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Pane, { title: "Run", width: body.width, height: body.height, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: state.error ?? `run ${id} can't be read` }) }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Shell, { width, height, crumb: `review  \u203A  run ${id}`, mode: "LIVE", keys: ["r history"], statusLeft: state.error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.bad, children: state.error }) : void 0, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Pane, { title: "Run", width: body.width, height: body.height, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: state.error ?? `run ${id} can't be read` }) }) });
   }
   const line = runLine(progress, now2);
   const lineGlyph = line.tone === "accent" ? STAGE_GLYPH.running : TONE_GLYPH[line.tone];
@@ -35767,53 +35803,61 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     ] })
   }))) : [];
   const focusRow = linked ? at2 * 2 : at2;
-  const headerRight = width >= 70 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Badge, { tone: line.tone === "accent" ? "info" : line.tone, children: [
+  const doneOf = `${progress.stages.filter((s) => s.state === "done").length}/${progress.stages.length}`;
+  const headerRight = header?.node ? header.node : width >= 70 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Badge, { tone: line.tone === "accent" ? "info" : line.tone, children: [
     lineGlyph,
     " ",
     progress.state === "active" ? "running" : progress.state
   ] }) : void 0;
-  const headerRightWidth = width >= 70 ? badgeWidth(`x ${progress.state === "active" ? "running" : progress.state}`) : 0;
+  const headerRightWidth = header?.node ? header.width : width >= 70 ? badgeWidth(`x ${progress.state === "active" ? "running" : progress.state}`) : 0;
   return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
     Shell,
     {
       width,
       height,
-      crumb: `progress  \u203A  run ${progress.run.id} \xB7 ${progress.run.subject} \xB7 ${runLevelText(progress.run)}`,
+      crumb: crumb ?? `review  \u203A  run ${progress.run.id} \xB7 ${progress.run.subject} \xB7 ${runLevelText(progress.run)}`,
       headerRight,
       headerRightWidth,
       mode: done ? "DONE" : "LIVE",
       keys: progress.state === "finished" ? HELP.progressDone : HELP.progress,
       hide,
       statusLeft: state.error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.bad, children: state.error }) : void 0,
-      commands: [
-        { id: "open-report", label: "Open the report", key: "enter", ...progress.state === "finished" ? {} : { reason: "the run is still going" }, run: () => onReport(id) }
-      ],
+      commands: (strip ?? []).slice(0, -1).map((tab, i) => ({ id: `tab:${i}`, label: `Open ${tab.label.toLowerCase()}`, key: String(i + 1), run: () => onTab?.(i) })),
       children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Pane, { title: `Stages \xB7 ${progress.stages.filter((s) => s.state === "done").length}/${progress.stages.length}`, width: stagesWidth, height: listHeight, focused: active, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { bold: true, color: colour(line.tone), wrap: "truncate-end", children: [
-              lineGlyph,
-              " ",
-              line.text
-            ] }) }),
-            tokenLines.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { wrap: "truncate-end", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, children: i ? "        " : "Tokens  " }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(tokens2.tone), children: text2 })
-            ] }) }, `tokens:${i}`)),
-            revertLines.map((text2, i) => {
-              const state2 = progress.revert.state;
-              const head = i === 0 && text2.startsWith(state2);
-              return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { wrap: "truncate-end", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, children: i ? "        " : "Revert  " }),
-                head ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(REVERT_TONE[state2]), children: state2 }) : null,
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: head ? text2.slice(state2.length) : text2 })
-              ] }) }, `revert:${i}`);
-            }),
-            checkpoint.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.warn, bold: i === 0, wrap: "truncate-end", children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text2}` }) }, `checkpoint:${i}`)),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Viewport, { rows, focus: [focusRow, focusRow], height: bodyHeight, width: stagesInner })
-        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+          Pane,
+          {
+            ...strip && strip.length > 1 ? { tabs: strip.map((tab, i) => i === strip.length - 1 ? { label: tab.label, count: doneOf } : tab), active: strip.length - 1 } : { title: `Stages \xB7 ${doneOf}` },
+            width: stagesWidth,
+            height: listHeight,
+            focused: active,
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { bold: true, color: colour(line.tone), wrap: "truncate-end", children: [
+                  lineGlyph,
+                  " ",
+                  line.text
+                ] }) }),
+                tokenLines.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { wrap: "truncate-end", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, children: i ? "        " : "Tokens  " }),
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(tokens2.tone), children: text2 })
+                ] }) }, `tokens:${i}`)),
+                revertLines.map((text2, i) => {
+                  const state2 = progress.revert.state;
+                  const head = i === 0 && text2.startsWith(state2);
+                  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { wrap: "truncate-end", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, children: i ? "        " : "Revert  " }),
+                    head ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(REVERT_TONE[state2]), children: state2 }) : null,
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: head ? text2.slice(state2.length) : text2 })
+                  ] }) }, `revert:${i}`);
+                }),
+                checkpoint.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.warn, bold: i === 0, wrap: "truncate-end", children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text2}` }) }, `checkpoint:${i}`)),
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Viewport, { rows, focus: [focusRow, focusRow], height: bodyHeight, width: stagesInner })
+            ]
+          }
+        ),
         split && selected ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Pane, { title: title2(selected.stage), right: selected.state, width: stagesWidth, height: stageHeight, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Viewport, { rows: about, focus: [0, 0], height: stageHeight - PANE_Y, width: stagesInner }) }) : null
       ] })
     }
@@ -38332,7 +38376,8 @@ function TooSmall({ width }) {
   });
   return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
 }
-var NAV_OF = { home: "home", picker: "history", browser: "report", progress: "progress", start: "start", settings: "settings" };
+var NAV_OF = { home: "home", picker: "history", review: "review", start: "start", settings: "settings" };
+var STAGES3 = "Stages";
 function App2({ source: given, starter: givenStarter, setup: givenSetup, initial, watch, start, home, repo, size, pollMs, measureMs, copy }) {
   const source = (0, import_react46.useMemo)(() => safeSource(given), [given]);
   const starter = (0, import_react46.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
@@ -38342,8 +38387,14 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const height = size?.rows ?? terminal.rows ?? 24;
   const [opened, setOpened] = (0, import_react46.useState)(() => initial && sanitize(initial));
   const [stack, setStack] = (0, import_react46.useState)(() => [
-    home ? { name: "home" } : watch !== void 0 ? { name: "progress", id: watch } : initial ? { name: "browser", id: initial.run.id } : start && givenStarter ? { name: "start" } : { name: "picker" }
+    home ? { name: "home" } : watch !== void 0 ? { name: "review", id: watch, tab: STAGES3 } : initial ? { name: "review", id: initial.run.id, tab: tabsOf(initial.review)[0] } : start && givenStarter ? { name: "start" } : { name: "picker" }
   ]);
+  const memories = (0, import_react46.useRef)(/* @__PURE__ */ new Map());
+  const memoryOf = (id) => {
+    if (!memories.current.has(id)) memories.current.set(id, { report: { cursors: {} }, stages: {} });
+    return memories.current.get(id);
+  };
+  const lastReview = (0, import_react46.useRef)(initial?.run.id ?? watch);
   const screen = stack[stack.length - 1];
   const [runs, setRuns] = (0, import_react46.useState)(() => [...source.active(), ...source.recent()]);
   const [error, setError] = (0, import_react46.useState)();
@@ -38361,7 +38412,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     if (stack.length > 1) {
       const under = stack[stack.length - 2];
       if (under.name === "picker" || under.name === "home") list();
-      if (under.name === "browser" && opened?.run.id !== under.id) {
+      if (under.name === "review" && opened?.run.id !== under.id) {
         try {
           setOpened(source.open(under.id));
         } catch {
@@ -38376,21 +38427,20 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     push({ name: "picker" });
   };
   const settings = setup ? () => push({ name: "settings" }) : void 0;
-  const report = (id) => {
-    try {
-      setOpened(source.open(id));
-      setError(void 0);
-      push({ name: "browser", id });
-    } catch (e) {
-      setError(e.message);
-      list();
-      push({ name: "picker" });
-    }
-  };
-  const follow = (id) => {
+  const review = (id, tab) => {
     setError(void 0);
-    push({ name: "progress", id });
+    lastReview.current = id;
+    let first = STAGES3;
+    try {
+      const run2 = source.open(id);
+      setOpened(run2);
+      first = tabsOf(run2.review)[0];
+    } catch {
+    }
+    push({ name: "review", id, tab: tab ?? first });
   };
+  const report = (id) => review(id);
+  const follow = (id) => review(id, STAGES3);
   const newReview = starter ? () => {
     setError(void 0);
     push({ name: "start" });
@@ -38417,8 +38467,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const nav = [
     { id: "home", label: "Home" },
     { id: "start", label: "New review", ...starter ? {} : { reason: "no review can start here" } },
-    { id: "report", label: "Report", ...finished.length || opened ? {} : { reason: "no finished review yet" } },
-    { id: "progress", label: "Progress", live: going.length > 0, ...going.length || screen.name === "progress" ? {} : { reason: "no run is going" } },
+    { id: "review", label: "Review", live: going.length > 0, ...runs.length || screen.name === "review" ? {} : { reason: "no review yet" } },
     { id: "history", label: "History" },
     { id: "settings", label: "Settings", ...setup ? {} : { reason: "settings can\u2019t be read here" } }
   ];
@@ -38428,10 +38477,14 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         return goHome();
       case "start":
         return newReview?.();
-      case "report":
-        return opened && screen.name !== "browser" ? push({ name: "browser", id: opened.run.id }) : finished[0] && report(finished[0].id);
-      case "progress":
-        return going[0] && follow(going[0].id);
+      // The review last open, else the run still going, else the latest finished.
+      case "review": {
+        if (screen.name === "review") return;
+        const open = stack.find((s) => s.name === "review");
+        if (open) return push(open);
+        const id2 = lastReview.current ?? going[0]?.id ?? finished[0]?.id;
+        return id2 ? review(id2) : void 0;
+      }
       case "history":
         return pick();
       case "settings":
@@ -38448,6 +38501,66 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     setPaletteOpen,
     repo
   };
+  function reviewScreen(at2) {
+    const memory = memoryOf(at2.id);
+    const report2 = opened?.run.id === at2.id ? opened : void 0;
+    const strip = [
+      ...report2 ? tabsOf(report2.review).map((t) => ({ label: t, count: countOf(t, report2.review) })) : [],
+      { label: STAGES3 }
+    ];
+    const index = Math.max(0, strip.findIndex((t) => t.label === at2.tab));
+    const onTab = (i) => setStack((all) => all.map((s) => s === at2 ? { ...at2, tab: strip[i].label } : s));
+    const onBack = back(pick);
+    if (report2 && strip[index].label !== STAGES3) {
+      return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        ReportBrowser,
+        {
+          opened: report2,
+          source,
+          width,
+          height,
+          onPick: pick,
+          onBack,
+          onReload: () => setOpened(source.open(report2.run.id)),
+          onSettings: settings,
+          copy,
+          strip,
+          tab: index,
+          onTab,
+          memory: memory.report
+        },
+        report2.run.id
+      );
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+      RunProgress,
+      {
+        source,
+        id: at2.id,
+        width,
+        height,
+        pollMs,
+        measureMs,
+        onPick: pick,
+        onBack,
+        onSettings: settings,
+        strip,
+        onTab,
+        memory: memory.stages,
+        header: report2 ? verdictBadges(report2.review, width) : void 0,
+        crumb: report2 ? reviewCrumb(report2) : void 0,
+        onFinished: () => {
+          if (opened?.run.id === at2.id) return;
+          list();
+          try {
+            setOpened(source.open(at2.id));
+          } catch {
+          }
+        }
+      },
+      at2.id
+    );
+  }
   const content = (() => {
     if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(TooSmall, { width });
     if (screen.name === "home") {
@@ -38481,7 +38594,8 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           }),
           onStarted: (id) => {
             list();
-            setStack((all) => [...all.slice(0, -1), { name: "progress", id }]);
+            lastReview.current = id;
+            setStack((all) => [...all.slice(0, -1), { name: "review", id, tab: STAGES3 }]);
           }
         }
       );
@@ -38489,17 +38603,15 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     if (screen.name === "settings" && setup) {
       return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Settings, { setup, width, height, onBack: back(() => setStack([{ name: "picker" }])), onPick: pick });
     }
-    if (screen.name === "progress") {
-      return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(RunProgress, { source, id: screen.id, width, height, pollMs, measureMs, onReport: report, onPick: pick, onBack: back(pick), onSettings: settings }, screen.id);
-    }
-    if (screen.name === "picker" || !opened) {
+    if (screen.name === "review") return reviewScreen(screen);
+    {
       const under = stack[stack.length - 2];
       return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", children: [
         /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           RunPicker,
           {
             runs,
-            current: under?.name === "progress" ? under.id : under?.name === "browser" ? under.id : void 0,
+            current: under?.name === "review" ? under.id : void 0,
             width,
             height: error ? height - 1 : height,
             onOpen: (id) => {
@@ -38516,21 +38628,6 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         error ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: error }) : null
       ] });
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-      ReportBrowser,
-      {
-        opened,
-        source,
-        width,
-        height,
-        onPick: pick,
-        onBack: back(pick),
-        onReload: () => setOpened(source.open(opened.run.id)),
-        onSettings: settings,
-        copy
-      },
-      opened.run.id
-    );
   })();
   return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(ShellContext.Provider, { value: shell, children: content });
 }

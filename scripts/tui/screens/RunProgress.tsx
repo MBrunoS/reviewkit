@@ -5,7 +5,7 @@
  * waits for the reviewer. It changes nothing: the agent session runs the
  * review, and this screen watches. Once the run finishes, enter opens its report.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { runLevelText } from '../history'
 import { safeText, truncate, wrap } from '../model'
@@ -17,7 +17,7 @@ import { formatTokens } from '../../review/usage'
 import type { ReviewSource } from '../source'
 import { ACCENT, C, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
-import { Badge, badgeWidth, Pane, PANE_X, PANE_Y } from '../components/Pane'
+import { Badge, badgeWidth, Pane, PANE_X, PANE_Y, type Tab } from '../components/Pane'
 import { Shell, shellBody, useShell } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
 
@@ -53,14 +53,26 @@ function read(source: ReviewSource, id: string, measured: number | null | undefi
   }
 }
 
-export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onReport, onPick, onBack = onPick, onSettings }: {
+/** What the review screen keeps of the stages while another tab is open: the selected stage, and the last measurement. */
+export interface StagesMemory { stage?: string; usage?: Usage & { at: number } }
+
+export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, header, crumb }: {
   source: ReviewSource
   id: string
   width: number
   height: number
   pollMs?: number
   measureMs?: number
-  onReport: (id: string) => void
+  /** The review screen's whole tab strip: the report's tabs once the run is finished, then Stages, the last. */
+  strip?: Tab[]
+  onTab?: (index: number) => void
+  memory?: StagesMemory
+  /** Called once when the run is found finished, so the review screen can load its report. */
+  onFinished?: () => void
+  /** The header's right end in place of the run's state: a finished review's verdict, the same on every tab. */
+  header?: { node?: ReactNode; width: number }
+  /** Where you are, in place of the run's id: the report's, so the header is the same on every tab. */
+  crumb?: string
   /** History (`r`). */
   onPick: () => void
   /** esc: the screen this one was opened from; history when there is none. */
@@ -70,14 +82,16 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
 }) {
   const { exit } = useApp()
   const { active, focusNav, hasNav } = useShell()
-  const measured = useRef<number | null | undefined>(undefined)
+  const measured = useRef<number | null | undefined>(memory?.usage?.used)
   /** Set by the read that finds the run stopped, before React re-renders and clears the timers. */
   const stopped = useRef(false)
-  const [state, setState] = useState(() => read(source, id, undefined))
+  const [state, setState] = useState(() => read(source, id, memory?.usage?.used))
   const [now, setNow] = useState(() => Date.now())
-  const [usage, setUsage] = useState<Usage & { at: number }>()
+  const [usage, setShownUsage] = useState<Usage & { at: number } | undefined>(memory?.usage)
+  const setUsage = (next: Usage & { at: number }) => { if (memory) memory.usage = next; setShownUsage(next) }
   /** The selected stage, by name, so it stays put as the stages move on. The first until you move. */
-  const [picked, setPicked] = useState<string>()
+  const [picked, setShownPicked] = useState<string | undefined>(memory?.stage)
+  const setPicked = (next: string) => { if (memory) memory.stage = next; setShownPicked(next) }
   const [help, setHelp] = useState(false)
   const progress = state.progress
   const done = progress ? settled(progress) : false
@@ -99,8 +113,9 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   // Measure the tokens from the host logs: soon after the first frame, then measureMs after each
   // measurement ends (BACKOFF_MS after a slow one). The measurement runs in a child process and
   // resolves later, so the screen and its keys never wait for it; closing the screen stops it.
-  // A finished run is measured once, for its tokens per stage; one still going, over and over.
+  // A finished run is measured once, for its tokens per stage (not again when its tab reopens); one still going, over and over.
   useEffect(() => {
+    if (done && memory?.usage) return
     const abort = new AbortController()
     let busy = false
     let due = 0
@@ -135,6 +150,9 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
     }
   }, [source, id, pollMs, measureMs, done])
 
+  // The review screen loads the report once the run is found finished: here, while watching, or on opening.
+  useEffect(() => { if (progress?.state === 'finished') onFinished?.() }, [progress?.state])
+
   const body = shellBody(width, height, hasNav)
   const stagesWidth = body.width
   const quiet = progress ? stalledFor(progress, now) : undefined
@@ -163,7 +181,13 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
     if (key.escape) return hasNav ? focusNav() : onBack()
     if (input === 'r') return onPick()
     if (input === 's' && onSettings) return onSettings()
-    if (key.return && progress?.state === 'finished') return onReport(id)
+    if (onTab && strip) {
+      const last = strip.length - 1
+      // Stages is the last tab: right wraps to the first, left goes to the one before.
+      if (input === 'l' || key.rightArrow || input === ']') return onTab((last + 1) % strip.length)
+      if (input === 'h' || key.leftArrow || input === '[') return onTab((last - 1 + strip.length) % strip.length)
+      if (/^[1-9]$/.test(input) && Number(input) <= strip.length) return onTab(Number(input) - 1)
+    }
     if (input === 'j' || key.downArrow) return pick(at + 1)
     if (input === 'k' || key.upArrow) return pick(at - 1)
     if (input === 'g' || key.home) return pick(0)
@@ -175,7 +199,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
 
   if (!progress) {
     return (
-      <Shell width={width} height={height} crumb={`progress  ›  run ${id}`} mode="LIVE" keys={['r history']} statusLeft={state.error ? <Text color={TONE.bad}>{state.error}</Text> : undefined}>
+      <Shell width={width} height={height} crumb={`review  ›  run ${id}`} mode="LIVE" keys={['r history']} statusLeft={state.error ? <Text color={TONE.bad}>{state.error}</Text> : undefined}>
         <Pane title="Run" width={body.width} height={body.height}>
           <Text color={TONE.bad} wrap="wrap">{state.error ?? `run ${id} can't be read`}</Text>
         </Pane>
@@ -231,26 +255,32 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   }))) : []
   const focusRow = linked ? at * 2 : at
 
-  const headerRight = width >= 70 ? <Badge tone={line.tone === 'accent' ? 'info' : line.tone}>{lineGlyph} {progress.state === 'active' ? 'running' : progress.state}</Badge> : undefined
-  const headerRightWidth = width >= 70 ? badgeWidth(`x ${progress.state === 'active' ? 'running' : progress.state}`) : 0
+  const doneOf = `${progress.stages.filter((s) => s.state === 'done').length}/${progress.stages.length}`
+  const headerRight = header?.node ? header.node : width >= 70 ? <Badge tone={line.tone === 'accent' ? 'info' : line.tone}>{lineGlyph} {progress.state === 'active' ? 'running' : progress.state}</Badge> : undefined
+  const headerRightWidth = header?.node ? header.width : width >= 70 ? badgeWidth(`x ${progress.state === 'active' ? 'running' : progress.state}`) : 0
 
   return (
     <Shell
       width={width}
       height={height}
-      crumb={`progress  ›  run ${progress.run.id} · ${progress.run.subject} · ${runLevelText(progress.run)}`}
+      crumb={crumb ?? `review  ›  run ${progress.run.id} · ${progress.run.subject} · ${runLevelText(progress.run)}`}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
       mode={done ? 'DONE' : 'LIVE'}
       keys={progress.state === 'finished' ? HELP.progressDone : HELP.progress}
       hide={hide}
       statusLeft={state.error ? <Text color={TONE.bad}>{state.error}</Text> : undefined}
-      commands={[
-        { id: 'open-report', label: 'Open the report', key: 'enter', ...(progress.state === 'finished' ? {} : { reason: 'the run is still going' }), run: () => onReport(id) },
-      ]}
+      commands={(strip ?? []).slice(0, -1).map((tab, i) => ({ id: `tab:${i}`, label: `Open ${tab.label.toLowerCase()}`, key: String(i + 1), run: () => onTab?.(i) }))}
     >
       <Box flexDirection="column" width={body.width} height={body.height}>
-        <Pane title={`Stages · ${progress.stages.filter((s) => s.state === 'done').length}/${progress.stages.length}`} width={stagesWidth} height={listHeight} focused={active}>
+        <Pane
+          {...(strip && strip.length > 1
+            ? { tabs: strip.map((tab, i) => (i === strip.length - 1 ? { label: tab.label, count: doneOf } : tab)), active: strip.length - 1 }
+            : { title: `Stages · ${doneOf}` })}
+          width={stagesWidth}
+          height={listHeight}
+          focused={active}
+        >
           {(
             <>
               <Box height={1}><Text bold color={colour(line.tone)} wrap="truncate-end">{lineGlyph} {line.text}</Text></Box>

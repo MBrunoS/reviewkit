@@ -123,12 +123,12 @@ describe('the sidebar', () => {
     // esc, with nothing left to undo: the sidebar.
     const nav = await press(KEY.escape)
     expect(nav).toContain(' NAV ')
-    // From Report down to History, then open it.
-    const history = await press('j', 'j', KEY.enter)
+    // From Review down to History, then open it.
+    const history = await press('j', KEY.enter)
     expect(history).toContain('newest first')
     expect(history).not.toContain(' NAV ')
     // Back to the report from the sidebar; its tabs are over its list, and l is the next one.
-    const guide = await press(KEY.escape, 'k', 'k', KEY.enter, 'l')
+    const guide = await press(KEY.escape, 'k', KEY.enter, 'l')
     expect(guide).toContain('Read closely')
     app.unmount()
   })
