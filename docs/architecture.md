@@ -30,7 +30,7 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `dist/reviewkit.mjs` | The scripts bundled into one file by `pnpm build`. Committed, so running a review needs no `node_modules` |
 | `dist/reviewkit-tui.mjs` | The TUI (`reviewkit ui`), bundled apart by `pnpm build` and loaded only when it opens. Committed beside the CLI bundle, so the plugins and the installer ship it with no change |
 | `scripts/review/` | The scripts (below) |
-| `scripts/tui/` | The TUI: `index.tsx` (entry), `app.tsx`, `screens/`, `components/`, `model.ts` (the view model over `review.json`), `source.ts` (the state database, through the CLI's own functions) and `setup.ts` (`reviewkit settings`, and `reviewkit doctor --json` in a child process). Ink and React ([tui.md](tui.md)) |
+| `scripts/tui/` | The TUI: `index.tsx` (entry), `app.tsx`, `screens/`, `components/`, `model.ts` (the view model over `review.json`), `source.ts` (the state database, through the CLI's own functions) `setup.ts` (`reviewkit settings`, and `reviewkit doctor --json` in a child process), and `process-group.ts` (the doctor's and the start preview's child processes, each in its own process group so stopping it stops what it runs). Ink and React ([tui.md](tui.md)) |
 | `scripts/install/` | The installer (below) |
 | `install.sh` | Checks prerequisites, installs the installer's dependencies, starts the installer |
 | `templates/pull_request_template.md` | The optional PR template ReviewKit ships ([pr-template.md](pr-template.md)). `review init` drafts a repository's copy from it |

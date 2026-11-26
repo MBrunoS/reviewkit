@@ -134,7 +134,7 @@ Deep: ~1.5M tokens · a rough guess
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep --exc
 lude src/list.ts
-j/k move · enter choose · x remove · ? help · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -470,7 +470,7 @@ Deep: ~1.5M tokens · a rough guess
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep --exclude src/list.ts
-j/k move · enter choose · x remove · esc back · ? help · q quit
+j/k move · enter choose · esc back · x remove · ? help · q quit
 "
 `;
 
