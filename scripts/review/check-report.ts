@@ -17,7 +17,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
 import { openRun } from './run-context'
-import { kindOf } from './target'
+import { kindOf, NON_PR_KEY } from './target'
+import { sectionBody } from './markdown'
 import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
 import { reviewRecordOf } from './state'
@@ -37,7 +38,7 @@ import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastAppro
 const DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g
 // Verifier artifact names can also be repository files. A run path or a link
 // relative to report.md identifies the temporary copy.
-const VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g
+const VERIFICATION_WORKSPACE_REFERENCES = new RegExp(String.raw`(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|${NON_PR_KEY})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)`, 'g')
 const PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/
 const GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g
 
@@ -136,9 +137,9 @@ export const REMOVED_VERDICTS = ['Replaced', 'Fewer situations', 'Dropped on pur
  * slip a gap past the report.
  */
 export function removedBehaviourVerdicts(explain: string): { verdict: string; known: boolean; text: string }[] {
-  const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain)
-  if (!m) return []
-  return m[1]
+  const body = sectionBody(explain, String.raw`Removed behaviour\s*$`)
+  if (body === undefined) return []
+  return body
     .split('\n')
     .filter((l) => /^\|/.test(l))
     .slice(2)
@@ -237,8 +238,7 @@ export function reportProblems(
     problems.push('missing the verdict line ("**n blockers · n should fix · n test improvements · n follow-ups**: …")')
   }
   const section = (heading: string) => {
-    const m = new RegExp(`^## ${heading}\\s*$([\\s\\S]*?)(?=^## |^---|$(?![\\s\\S]))`, 'm').exec(report)
-    return m ? m[1].trim() : undefined
+    return sectionBody(report, String.raw`${heading}\s*$`, { stopAt: '^---' })?.trim()
   }
   const what = section('What this PR does')
   if (what === undefined) problems.push('missing "## What this PR does"')

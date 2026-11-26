@@ -10548,15 +10548,62 @@ var init_args = __esm({
   }
 });
 
+// scripts/review/markdown.ts
+function markdownLines(lines) {
+  let fence;
+  const headings = [];
+  const fenced = /* @__PURE__ */ new Set();
+  lines.forEach((line, index) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      fenced.add(index);
+      if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) fence = void 0;
+      return;
+    }
+    if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      fence = { marker: marker[1], index };
+      fenced.add(index);
+      return;
+    }
+    const heading2 = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?\s*$/.exec(line);
+    if (heading2) headings.push({ level: heading2[1].length, title: heading2[2].trim(), index });
+  });
+  return { headings, fenced, ...fence ? { unclosedFence: fence.index } : {} };
+}
+function markdownHeadings(lines) {
+  return markdownLines(lines).headings;
+}
+function sectionPattern(heading2, { flags = "m", stopAt } = {}) {
+  return new RegExp(`^(## ${heading2})([\\s\\S]*?)(?=^## |${stopAt ? `${stopAt}|` : ""}$(?![\\s\\S]))`, flags);
+}
+function sectionBody(text2, heading2, options = {}) {
+  return sectionPattern(heading2, options).exec(text2)?.[2];
+}
+function escapeInline(text2, { collapse = false, trim = false, pipes = false } = {}) {
+  let value = collapse ? text2.replace(/\s+/g, " ") : text2;
+  if (trim) value = value.trim();
+  return value.replace(/[&<>]/g, (c) => ENTITIES[c]).replace(pipes ? /[\\`*_\[\]|]/g : /[\\`*_\[\]]/g, "\\$&");
+}
+var ENTITIES;
+var init_markdown = __esm({
+  "scripts/review/markdown.ts"() {
+    "use strict";
+    ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+  }
+});
+
 // scripts/review/path-rules.ts
 function pathRules(notes, section) {
   const patterns = [];
   const errors = [];
+  const lines = notes.split(/\r?\n/);
+  const fenced = closedFences(lines);
   let inSection = false;
-  notes.split(/\r?\n/).forEach((line, i) => {
-    const heading2 = /^#{1,2} (.*)$/.exec(line);
+  lines.forEach((line, i) => {
+    if (fenced.has(i)) return;
+    const heading2 = HEADING.exec(line);
     if (heading2) inSection = heading2[1].trimEnd() === section;
-    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
+    const bullet = inSection ? BULLET.exec(line) : null;
     if (!bullet) return;
     try {
       patterns.push(new RegExp(bullet[1]));
@@ -10566,9 +10613,17 @@ function pathRules(notes, section) {
   });
   return { patterns, errors };
 }
+function closedFences(lines) {
+  const { fenced, unclosedFence } = markdownLines(lines);
+  return unclosedFence === void 0 ? fenced : /* @__PURE__ */ new Set();
+}
+var HEADING, BULLET;
 var init_path_rules = __esm({
   "scripts/review/path-rules.ts"() {
     "use strict";
+    init_markdown();
+    HEADING = /^#{1,2} (.*)$/;
+    BULLET = /^\s*-\s+`([^`]+)`/;
   }
 });
 
@@ -10868,12 +10923,13 @@ function parseRunIdOf(id) {
   const seq = Number(m[3]);
   return m[1] !== void 0 ? { target: prKey(Number(m[1])), pr: Number(m[1]), seq } : { target: m[2], seq };
 }
-var SHA12, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, UNCOMMITTED_REVERT, short;
+var SHA12, NON_PR_KEY, KEY, TARGET_KEY, prKey, isTargetKey, isPrTarget, UNCOMMITTED_REVERT, short;
 var init_target = __esm({
   "scripts/review/target.ts"() {
     "use strict";
     SHA12 = "[0-9a-f]{12}";
-    KEY = `pr-[1-9]\\d*|commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    KEY = `pr-[1-9]\\d*|${NON_PR_KEY}`;
     TARGET_KEY = new RegExp(`^(?:${KEY})$`);
     prKey = (pr) => `pr-${pr}`;
     isTargetKey = (key) => TARGET_KEY.test(key);
@@ -19292,26 +19348,14 @@ var init_json = __esm({
   }
 });
 
-// scripts/review/markdown.ts
-function markdownHeadings(lines) {
-  let fence;
-  return lines.flatMap((line, index) => {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = void 0;
-      return [];
-    }
-    if (marker) {
-      fence = marker[1];
-      return [];
-    }
-    const heading2 = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line);
-    return heading2 ? [{ level: heading2[1].length, title: heading2[2].trim(), index }] : [];
-  });
-}
-var init_markdown = __esm({
-  "scripts/review/markdown.ts"() {
+// scripts/review/runners.ts
+var SPEC_NAME, E2E;
+var init_runners = __esm({
+  "scripts/review/runners.ts"() {
     "use strict";
+    init_config();
+    SPEC_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/;
+    E2E = /(^|\/)e2e\//;
   }
 });
 
@@ -19379,14 +19423,15 @@ var init_paths = __esm({
   "scripts/review/paths.ts"() {
     "use strict";
     init_config();
+    init_runners();
     init_scope();
     TEST_PATTERNS = [
       /(^|\/)tests?\//,
       // tests/**, test/**, packages/*/tests/** (incl. fixtures and helpers)
       /(^|\/)__tests__\//,
       /(^|\/)spec\//,
-      /(^|\/)e2e\//,
-      /\.(test|spec)\.[cm]?[jt]sx?$/,
+      E2E,
+      SPEC_NAME,
       /_test\.(go|py|exs?)$/,
       /(^|\/)test_[^/]+\.py$/,
       /_spec\.rb$/,
@@ -19564,7 +19609,7 @@ function buildReadingGuide(files, input) {
 }
 function guideConcerns(text2, headings) {
   return headings.flatMap((heading2) => {
-    const body = new RegExp(`^## ${heading2}[^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(text2)?.[1] ?? "";
+    const body = sectionBody(text2, String.raw`${heading2}[^\n]*\n`) ?? "";
     return body.split("\n").map((line) => line.replace(/^\s*[-*]\s*/, "").trim()).filter((line) => line && !/^\|[\s:|-]*$/.test(line) && !/^[_*(` ]*(?:none|n\/a|nothing|no (?:open|unexplained|untested))\b/i.test(line));
   });
 }
@@ -19584,14 +19629,14 @@ function guideMarkdown(guide, location2, why = {}) {
   ].join("\n");
 }
 function guideProblems(report, guide, location2, why = {}) {
-  const sections = [...report.matchAll(/^## Reading guide\s*\n([\s\S]*?)(?=^## |^---\s*$|$(?![\s\S]))/gm)];
+  const sections = [...report.matchAll(sectionPattern(String.raw`Reading guide\s*\n`, { flags: "gm", stopAt: String.raw`^---\s*$` }))];
   if (sections.length !== 1) return ["the report must contain exactly one generated Reading guide"];
   const expected = guideMarkdown(guide, location2, why);
   return sections[0][0].trim() === expected.trim() ? [] : ["Reading guide differs from stored evidence: every changed file must appear exactly once in its assigned group, with evidence for Safe to skip"];
 }
 function orderExplanation(summary, guide) {
-  const withoutFocus = summary.replace(/^## Focus\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm, "").trim();
-  return withoutFocus.replace(/(^## How it's built[^\n]*\n)([\s\S]*?)(?=^## |$(?![\s\S]))/m, (_all, heading2, body) => {
+  const withoutFocus = summary.replace(sectionPattern(String.raw`Focus\s*\n`, { flags: "gm" }), "").trim();
+  return withoutFocus.replace(sectionPattern(String.raw`How it's built[^\n]*\n`), (_all, heading2, body) => {
     const lines = body.split("\n");
     const rows = lines.filter((l) => /^\|/.test(l));
     const rank = (row) => Math.min(3, ...guide.filter((f) => row.replace(/\\([\\`*_\[\]])/g, "$1").includes(`${f.path}:`)).map((f) => READING_GROUPS.indexOf(f.group)));
@@ -19607,12 +19652,13 @@ var init_reading_guide = __esm({
     init_depth();
     init_paths();
     init_lite_misses();
+    init_markdown();
     READING_GROUPS = ["Read closely", "Skim", "Safe to skip"];
     substantive = (lines) => lines.filter((line) => line.trim()).length;
     SETTLED_VERDICTS = ["Replaced", "Mechanical", "Dropped on purpose"];
     NEARBY_LINES = 2;
     baseCell = (row) => row.split("|").slice(1, -1)[0] ?? "";
-    clean = (value) => value.replace(/\s+/g, " ").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    clean = (value) => escapeInline(value, { collapse: true });
   }
 });
 
@@ -19664,7 +19710,7 @@ function checklistMarkdown(title, checks2) {
 function checklistResults(checks2, markdown) {
   return checks2.map((check2) => {
     if (check2.result && check2.result.status !== "pending") return check2;
-    const body = new RegExp(`^## ${check2.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(markdown)?.[1] ?? "";
+    const body = sectionBody(markdown, String.raw`${check2.id}: [^\n]*\n`) ?? "";
     const status = /^\*\*Result:\*\*\s*(pending|pass|fail|skip)\b/im.exec(body)?.[1]?.toLowerCase();
     if (!status) return check2;
     const notes = /^\*\*Notes:\*\*[ \t]*([\s\S]*)/m.exec(body)?.[1]?.trim() ?? "";
@@ -19676,7 +19722,7 @@ function updateChecklistResults(markdown, checks2) {
     const result = check2.result;
     if (!result) continue;
     markdown = markdown.replace(
-      new RegExp(`(^## ${check2.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m"),
+      sectionPattern(String.raw`${check2.id}: [^\n]*\n`),
       (_section, heading2, body) => heading2 + body.replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`).replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes) => notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}
 
 `)
@@ -19686,9 +19732,9 @@ function updateChecklistResults(markdown, checks2) {
 }
 function checklistProblems(markdown, checks2) {
   return checks2.flatMap((check2) => {
-    const sections = [...markdown.matchAll(new RegExp(`^## ${check2.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "gm"))];
+    const sections = [...markdown.matchAll(sectionPattern(String.raw`${check2.id}: [^\n]*\n`, { flags: "gm" }))];
     if (sections.length !== 1) return [`checklist.md must contain exactly one ${check2.id} check`];
-    const body = sections[0][1];
+    const body = sections[0][2];
     const expected = checklistMarkdown("", [{ ...check2, result: void 0 }]).split(`## ${check2.id}: `)[1].split("\n").slice(1).filter((line) => line && !line.startsWith("**Result:**") && !line.startsWith("**Notes:**"));
     return expected.every((line) => body.includes(line)) && /\*\*Result:\*\*/.test(body) && /\*\*Notes:\*\*/.test(body) ? [] : [`checklist.md ${check2.id} is missing its starting state, steps, expected result, broken condition or result fields`];
   });
@@ -19716,12 +19762,13 @@ var init_manual_checklist = __esm({
   "scripts/review/manual-checklist.ts"() {
     "use strict";
     init_check_report();
+    init_markdown();
     record = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
     text = (value) => typeof value === "string" && Boolean(value.trim()) && value.length <= 2e3 && !/[\r\n]/.test(value) && !copiedTextProblem(value);
     steps = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
     pendingChecks = (checks2 = []) => checks2.filter((check2) => !check2.result || ["pending", "skip"].includes(check2.result.status));
-    plain = (value) => value.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
-    sectionsOf = (markdown) => [...markdown.matchAll(/^## [^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm)].map(([text2]) => text2);
+    plain = (value) => escapeInline(value);
+    sectionsOf = (markdown) => [...markdown.matchAll(sectionPattern(String.raw`[^\n]*\n`, { flags: "gm" }))].map(([text2]) => text2);
     checkIdOf = (section) => /^## (M[1-9]\d*): /.exec(section)?.[1];
   }
 });
@@ -19803,10 +19850,10 @@ var init_delivery = __esm({
 
 // scripts/review/review-content.ts
 function parseSummary(markdown, subject) {
-  markdown = markdown.replace(/^## Focus\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm, "");
+  markdown = markdown.replace(sectionPattern(String.raw`Focus\s*\n`, { flags: "gm" }), "");
   const intro = markdown.split(/^## /m)[0];
   const summary = [...intro.matchAll(/^- (.+)$/gm)].map((match) => match[1]);
-  const body = /^## How it's built\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(markdown)?.[1] ?? "";
+  const body = sectionBody(markdown, String.raw`How it's built\s*\n`) ?? "";
   const rows = body.split("\n").filter((row) => /^\|/.test(row));
   const changes = rows.slice(2).map((row) => {
     const [change, where = "", explainedBy = ""] = cells(row);
@@ -19834,7 +19881,7 @@ function parseSummary(markdown, subject) {
     return { change, locations: locations2, explainedBy };
   });
   const introNotes = intro.replace(/^- .+$/gm, "").trim();
-  const other = markdown.slice(intro.length).replace(/^## How it's built\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/m, "").trim();
+  const other = markdown.slice(intro.length).replace(sectionPattern(String.raw`How it's built\s*\n`), "").trim();
   const tableNotes = body.split("\n").filter((row) => !/^\|/.test(row)).join("\n").trim();
   const summaryNotes = [introNotes, tableNotes, other].filter(Boolean).join("\n\n");
   return { summary, changes, changesLabel: cells(rows[0] ?? "")[2] ?? "Explained by", ...summaryNotes ? { summaryNotes } : {} };
@@ -19904,9 +19951,10 @@ var unescape, cells, plain2, SCOPE_TEXT;
 var init_review_content = __esm({
   "scripts/review/review-content.ts"() {
     "use strict";
+    init_markdown();
     unescape = (value) => value.replace(/\\([\\`*_\[\]])/g, "$1").replace(/&(amp|lt|gt);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">" })[entity]);
     cells = (row) => row.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim());
-    plain2 = (value) => value.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]]/g, "\\$&");
+    plain2 = (value) => escapeInline(value);
     SCOPE_TEXT = {
       title: "Changes outside the stated scope",
       what: "The pull request changes files outside the expected path list.",
@@ -19993,6 +20041,7 @@ var init_adapters = __esm({
     init_reading_guide();
     init_review_content();
     init_lite_misses();
+    init_markdown();
     init_repo();
     init_profiles();
   }
@@ -20363,7 +20412,7 @@ function formatTokens(n) {
   if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
   return String(n);
 }
-var STAGES2, inputOf, RANK, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
+var STAGES2, inputOf, RANK, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, SKILL_MARKER, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -20379,11 +20428,12 @@ var init_usage = __esm({
     STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
     inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
-    RUN_STEM = String.raw`(?:\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})`;
+    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
     RUN_ID = String.raw`${RUN_STEM}-\d+`;
     CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
-    STAGE_NAMES = "plan|explain|second-explain|audit|execute|nearby|lenses|report|handoff|finish";
+    STAGE_NAMES = STAGES.join("|");
     REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
+    SKILL_MARKER = new RegExp(String.raw`skills\/review-(${STAGES.filter((s) => s !== "report" && s !== "finish").join("|")})\/SKILL\.md`);
     LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
     otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
     ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
@@ -20789,7 +20839,7 @@ function isNoneNote(line) {
   return /^\(\s*(?:none|nothing|n\/a)\b/i.test(text2) || /^(?:none|n\/a)(?:[\s.:;,!—–-]*$|\s*[:—–-]|\s*\()/i.test(text2) || /^nothing\b/i.test(text2) || /^no (?:further |other |additional |more )?(?:risks?|leads?|concerns?|items?|issues?)\b/i.test(text2);
 }
 function needsDeep(text2 = "") {
-  return /^## Needs Deep\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text2)?.[1].split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, "").trim()).filter((line) => line && !isNoneNote(line)).map((line) => line.replace(/[\s.;:,]+$/, "")) ?? [];
+  return sectionBody(text2, String.raw`Needs Deep\s*$`)?.split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, "").trim()).filter((line) => line && !isNoneNote(line)).map((line) => line.replace(/[\s.;:,]+$/, "")) ?? [];
 }
 function deepReasons(blockers, gaps, outputs = {}) {
   const texts = typeof outputs === "string" ? { explain: outputs } : outputs;
@@ -21281,6 +21331,7 @@ var init_report = __esm({
     init_manual_checklist();
     init_review_content();
     init_depth();
+    init_markdown();
     init_fast_approval();
     init_state();
     init_settled();
@@ -21292,7 +21343,7 @@ var init_report = __esm({
       { stage: "audit", who: "the audit" }
     ];
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
-    plain3 = (text2) => text2.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]).replace(/[\\[`*_\]]/g, "\\$&");
+    plain3 = (text2) => escapeInline(text2, { collapse: true, trim: true });
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
     locations = (at2) => at2.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at2.length > LOCATIONS_SHOWN ? ` and ${at2.length - LOCATIONS_SHOWN} more` : "");
@@ -21351,9 +21402,9 @@ function isGithubLocation(label, href, origin) {
   }
 }
 function removedBehaviourVerdicts(explain) {
-  const m = /^## Removed behaviour\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(explain);
-  if (!m) return [];
-  return m[1].split("\n").filter((l) => /^\|/.test(l)).slice(2).map((row) => {
+  const body = sectionBody(explain, String.raw`Removed behaviour\s*$`);
+  if (body === void 0) return [];
+  return body.split("\n").filter((l) => /^\|/.test(l)).slice(2).map((row) => {
     const cells2 = row.split("|").slice(1, -1).map((c) => c.trim());
     const cell = (cells2[cells2.length - 1] ?? "").replace(/\*+/g, "").replace(/^_+/, "");
     const verdict = REMOVED_VERDICTS.find((v) => cell.toLowerCase().startsWith(v.toLowerCase()));
@@ -21421,8 +21472,7 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
     problems.push('missing the verdict line ("**n blockers \xB7 n should fix \xB7 n test improvements \xB7 n follow-ups**: \u2026")');
   }
   const section = (heading2) => {
-    const m = new RegExp(`^## ${heading2}\\s*$([\\s\\S]*?)(?=^## |^---|$(?![\\s\\S]))`, "m").exec(report);
-    return m ? m[1].trim() : void 0;
+    return sectionBody(report, String.raw`${heading2}\s*$`, { stopAt: "^---" })?.trim();
   };
   const what = section("What this PR does");
   if (what === void 0) problems.push('missing "## What this PR does"');
@@ -21530,6 +21580,7 @@ var init_check_report = __esm({
     "use strict";
     init_run_context();
     init_target();
+    init_markdown();
     init_evidence();
     init_findings();
     init_state();
@@ -21539,7 +21590,7 @@ var init_check_report = __esm({
     init_report();
     init_fast_approval();
     DELETED_FILES = /\b(?:plan|(?:second-)?explain|nearby|audit|execute|lenses|signals|callers|intent|files|comments)\.md\b|\b(?:revert|mutation)-check\.(?:md|json)\b|\b(?:source|tests)\.diff\b|\bmeta\.json\b/g;
-    VERIFICATION_WORKSPACE_REFERENCES = /(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)/g;
+    VERIFICATION_WORKSPACE_REFERENCES = new RegExp(String.raw`(?:(?<!\\)\]\((?:\.\/)?|(?<![\w.-])\.review\/(?:pr-\d+|${NON_PR_KEY})\/runs\/\d+\/)(verification(?:-input)?\.json)\b(?![/-]|\.\w)`, "g");
     PLAN_ID = /(?<![\w/.-])P\d{1,2}(?![\w])/;
     GITHUB_LINK = /\[((?:\\.|[^\]\\\r\n])+)\]\((https:\/\/[^\s)]+)\)/g;
     GITHUB_ORIGIN = "https://github.com";
@@ -23192,6 +23243,7 @@ var init_testing_report = __esm({
     init_depth();
     init_evidence();
     init_findings();
+    init_markdown();
     init_manual_checklist();
     init_report();
     init_state();
@@ -23199,7 +23251,7 @@ var init_testing_report = __esm({
     init_testing();
     OUTCOME_WORDS = { failed: "Failed", worked: "Worked", unclear: "Couldn't tell", person: "Left for a person", untested: "Not tested" };
     RISKS2 = ["H", "M", "L"];
-    plain4 = (value) => value.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/[\\`*_\[\]|]/g, "\\$&");
+    plain4 = (value) => escapeInline(value, { collapse: true, trim: true, pipes: true });
     singleLine2 = (value) => value.replace(/[\r\n\t]+/g, " ").trim();
     cases = (review) => review.testing?.cases ?? [];
     checks = (review) => review.manualChecks ?? [];
@@ -34733,6 +34785,7 @@ var import_react41 = __toESM(require_react(), 1);
 init_config();
 init_depth();
 init_paths();
+init_path_rules();
 
 // scripts/review/review-rules.ts
 init_markdown();
@@ -34741,9 +34794,7 @@ init_scope();
 // scripts/review/check-config.ts
 init_run_context();
 init_settled();
-
-// scripts/review/runners.ts
-init_config();
+init_runners();
 
 // scripts/review/shared-paths.ts
 init_path_rules();
@@ -34923,6 +34974,7 @@ init_scope();
 // scripts/review/doctor.ts
 init_config();
 init_repo();
+init_runners();
 init_settings();
 var GLYPH2 = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
 var COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };

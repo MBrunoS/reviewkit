@@ -22,7 +22,8 @@ import { join } from 'node:path'
 import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_NON_FINDINGS_PATH, ORG_RULES_PATH, PROJECT_NOTES_PATH, RUNNER_NAMES, type ReviewConfig } from './config'
 import type { Args } from './args'
 import { riskPathRules } from './depth'
-import { classifyPath, excludeProblem, type PathKind } from './paths'
+import { classifyPath, excludeProblem, isBuiltInGenerated, type PathKind } from './paths'
+import { pathRuleWarnings } from './path-rules'
 import { reviewRules } from './review-rules'
 import { repoRoot } from './run-context'
 import { nonFindingEntries } from './settled'
@@ -134,7 +135,6 @@ function runnerEntryErrors(v: any, where: string, regex: (where: string, value: 
 }
 
 const LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i
-const LOOKS_GENERATED_BY_DEFAULT = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|go\.sum|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock)$|\.snap$|__snapshots__\/|\.(gen|generated)\.[cm]?[jt]sx?$/
 
 /** Classify the repository's files and look for likely mistakes. Pure: files and config in, report out. */
 export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, any> | null): Omit<ConfigReport, 'configFile' | 'errors'> {
@@ -147,7 +147,7 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
     kinds[kind].count++
     if (kinds[kind].samples.length < 5) kinds[kind].samples.push(f)
     if (kind === 'source' && LOOKS_LIKE_TEST.test(f)) testLikeSource.push(f)
-    if (kind === 'generated' && !LOOKS_GENERATED_BY_DEFAULT.test(f)) handWrittenGenerated.push(f)
+    if (kind === 'generated' && !isBuiltInGenerated(f)) handWrittenGenerated.push(f)
   }
   const list = (xs: string[]) => xs.slice(0, 8).join(', ') + (xs.length > 8 ? `, +${xs.length - 8} more` : '')
   if (testLikeSource.length)
@@ -206,6 +206,7 @@ export function main({ values }: Args): void {
     report.units = [...new Set(files.map((path) => workspaceUnit(path, workspaces)))].sort()
     for (const pattern of workspaces.unmatchedPatterns)
       report.warnings.push(`paths.units pattern ${JSON.stringify(pattern)} matches no file in the repository`)
+    report.warnings.push(...pathRuleWarnings(projectNotes).map((warning) => `${notes} ${warning}`))
     const eligible = files.filter((path) => {
       const kind = classifyPath(path, cfg)
       return (kind === 'source' || kind === 'config') && !cfg.exclude.some((pattern) => matchesPath(path, pattern))

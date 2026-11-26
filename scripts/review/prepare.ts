@@ -27,6 +27,9 @@ export function installerCodeSettings(manager: string, config: { yarnrcYml?: str
   ]
 }
 
+/** Each package manager's lockfiles: a run in a worktree looks for exactly these. */
+const LOCKFILES: Record<string, string[]> = { npm: ['package-lock.json', 'npm-shrinkwrap.json'], pnpm: ['pnpm-lock.yaml'], yarn: ['yarn.lock'], bun: ['bun.lock', 'bun.lockb'] }
+
 export function preparationPlan(manifest: { packageManager?: unknown; scripts?: unknown }, files: string[], config: { yarnrcYml?: string; yarnrc?: string } = {}): PreparationPlan {
   const declared = manifest.packageManager
   if (declared !== undefined && (typeof declared !== 'string' || !/^(npm|pnpm|yarn|bun)@\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(declared))) {
@@ -35,8 +38,7 @@ export function preparationPlan(manifest: { packageManager?: unknown; scripts?: 
   const manager = typeof declared === 'string' ? declared.split('@')[0]
     : files.includes('pnpm-lock.yaml') ? 'pnpm' : files.includes('yarn.lock') ? 'yarn'
     : files.some((file) => /^bun\.lockb?$/.test(file)) ? 'bun' : 'npm'
-  const locks: Record<string, string[]> = { npm: ['package-lock.json', 'npm-shrinkwrap.json'], pnpm: ['pnpm-lock.yaml'], yarn: ['yarn.lock'], bun: ['bun.lock', 'bun.lockb'] }
-  const locked = files.some((file) => locks[manager].includes(file))
+  const locked = files.some((file) => LOCKFILES[manager].includes(file))
   const yarnModern = manager === 'yarn' && typeof declared === 'string' && Number(declared.split('@')[1].split('.')[0]) >= 2
   const install = manager === 'npm' ? [locked ? 'ci' : 'install', '--ignore-scripts']
     : yarnModern ? ['install', ...(locked ? ['--immutable'] : []), '--mode=skip-builds']
@@ -120,7 +122,7 @@ export function main({ positionals, values }: Args): void {
       if (!existsSync(manifestPath)) result.limitations.push('No root package.json; dependency installation and startup need project instructions.')
       else {
         const readConfig = (file: string) => existsSync(join(path, file)) ? readFileSync(join(path, file), 'utf8') : undefined
-        result.plan = preparationPlan(JSON.parse(readFileSync(manifestPath, 'utf8')), ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'].filter((file) => existsSync(join(path, file))),
+        result.plan = preparationPlan(JSON.parse(readFileSync(manifestPath, 'utf8')), Object.values(LOCKFILES).flat().filter((file) => existsSync(join(path, file))),
           { yarnrcYml: readConfig('.yarnrc.yml'), yarnrc: readConfig('.yarnrc') })
         if (values.install && !result.installed && result.plan.blocked) {
           result.limitations.push(`Dependency installation refused: ${result.plan.blocked}. Inspect that file, then install yourself if you trust it.`)

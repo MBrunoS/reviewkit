@@ -5,6 +5,7 @@ import { type ReviewConfig } from './config'
 import { classifyPath, type PathKind } from './paths'
 import { filesOf, type Hunk } from './lite-misses'
 import type { MechanicalSummary } from './mechanical'
+import { escapeInline, sectionBody, sectionPattern } from './markdown'
 
 export const READING_GROUPS = ['Read closely', 'Skim', 'Safe to skip'] as const
 export interface ReadingFile {
@@ -211,13 +212,13 @@ export function buildReadingGuide(files: ReadingFile[], input: {
 /** Extract only actionable sections; none-notes never create an attention signal. */
 export function guideConcerns(text: string, headings: string[]): string[] {
   return headings.flatMap((heading) => {
-    const body = new RegExp(`^## ${heading}[^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm').exec(text)?.[1] ?? ''
+    const body = sectionBody(text, String.raw`${heading}[^\n]*\n`) ?? ''
     return body.split('\n').map((line) => line.replace(/^\s*[-*]\s*/, '').trim())
       .filter((line) => line && !/^\|[\s:|-]*$/.test(line) && !/^[_*(` ]*(?:none|n\/a|nothing|no (?:open|unexplained|untested))\b/i.test(line))
   })
 }
 
-const clean = (value: string) => value.replace(/\s+/g, ' ').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]]/g, '\\$&')
+const clean = (value: string) => escapeInline(value, { collapse: true })
 
 export function guideMarkdown(guide: ReadingEntry[], location: (file: ReadingFile) => string, why: Record<string, string> = {}): string {
   if (new Set(guide.map((f) => f.path)).size !== guide.length) throw new Error('Reading guide must contain each changed file exactly once')
@@ -235,7 +236,7 @@ export function guideMarkdown(guide: ReadingEntry[], location: (file: ReadingFil
 
 /** The generated section must match the saved facts, including uniqueness and skip evidence. */
 export function guideProblems(report: string, guide: ReadingEntry[], location: (file: ReadingFile) => string, why: Record<string, string> = {}): string[] {
-  const sections = [...report.matchAll(/^## Reading guide\s*\n([\s\S]*?)(?=^## |^---\s*$|$(?![\s\S]))/gm)]
+  const sections = [...report.matchAll(sectionPattern(String.raw`Reading guide\s*\n`, { flags: 'gm', stopAt: String.raw`^---\s*$` }))]
   if (sections.length !== 1) return ['the report must contain exactly one generated Reading guide']
   const expected = guideMarkdown(guide, location, why)
   return sections[0][0].trim() === expected.trim() ? [] : ['Reading guide differs from stored evidence: every changed file must appear exactly once in its assigned group, with evidence for Safe to skip']
@@ -243,8 +244,8 @@ export function guideProblems(report: string, guide: ReadingEntry[], location: (
 
 /** Preserve the agent's explanation but place highest-priority rows first. */
 export function orderExplanation(summary: string, guide: ReadingEntry[]): string {
-  const withoutFocus = summary.replace(/^## Focus\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm, '').trim()
-  return withoutFocus.replace(/(^## How it's built[^\n]*\n)([\s\S]*?)(?=^## |$(?![\s\S]))/m, (_all, heading: string, body: string) => {
+  const withoutFocus = summary.replace(sectionPattern(String.raw`Focus\s*\n`, { flags: 'gm' }), '').trim()
+  return withoutFocus.replace(sectionPattern(String.raw`How it's built[^\n]*\n`), (_all, heading: string, body: string) => {
     const lines = body.split('\n')
     const rows = lines.filter((l) => /^\|/.test(l))
     const rank = (row: string) => Math.min(3, ...guide.filter((f) => row.replace(/\\([\\`*_\[\]])/g, '$1').includes(`${f.path}:`)).map((f) => READING_GROUPS.indexOf(f.group)))
