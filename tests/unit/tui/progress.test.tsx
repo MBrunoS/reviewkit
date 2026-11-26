@@ -290,7 +290,7 @@ describe('polling', () => {
     expect(view.frame()).toContain('Tokens  not measured yet')
     view.app.stdin.write('r')
     await settle()
-    expect(view.frame()).toContain('reviews in this repository')
+    expect(view.frame()).toContain('ReviewKit · history')
     expect(signal?.aborted).toBe(true)
     view.close()
   })

@@ -40,6 +40,8 @@ export interface RunSummary {
   createdAt: string
   finishedAt: string | null
   findings: number
+  /** The commit reviewed, as `status` lists it. */
+  head: string
 }
 
 export interface OpenedRun {
@@ -84,7 +86,7 @@ function labelOf(run: Run): Pick<RunSummary, 'label' | 'codeFindings'> {
 
 function summaryOf(run: Run & { findingCount?: number }): RunSummary {
   return {
-    id: run.id, state: run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state, pr: run.pr, target: run.target,
+    id: run.id, head: run.head, state: run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state, pr: run.pr, target: run.target,
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
     ...labelOf(run), createdAt: run.createdAt, finishedAt: run.finishedAt, findings: run.findingCount ?? 0,
   }

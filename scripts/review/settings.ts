@@ -492,13 +492,28 @@ export function main({ positionals, values }: Args): void {
     })
     setupSettings(process.env, { settings: next })
   } else if (values.json) usageError('usage: reviewkit settings [init | set --json]')
-  let root: string | undefined
+  console.log(JSON.stringify(settingsInForce(), null, 2))
+}
+
+/**
+ * What `reviewkit settings` prints: the settings file, then what a review in
+ * the current repository runs, each optional stage with why it's off. Reads only;
+ * throws when the settings file can't be read. `root` is the repository, null
+ * outside one. The TUI's settings screen shows the same.
+ */
+export function settingsInForce(env: NodeJS.ProcessEnv = process.env, root: string | null = currentRoot()) {
+  const settings = loadSettings(env)
+  return { settingsFile: settingsPath(env), ...(settings.rates && { rates: settings.rates }), models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }
+}
+
+export type SettingsInForce = ReturnType<typeof settingsInForce>
+
+/** The repository a command runs in, or null outside one. */
+function currentRoot(): string | null {
   try {
-    root = repoRoot()
+    return repoRoot()
   } catch {
-    root = undefined
+    return null
   }
-  const settings = loadSettings()
-  console.log(JSON.stringify({ settingsFile: settingsPath(), ...(settings.rates && { rates: settings.rates }), models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2))
 }
 

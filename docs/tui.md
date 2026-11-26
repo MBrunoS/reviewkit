@@ -1,6 +1,6 @@
 # Browsing a review in the terminal
 
-> **Audience:** anyone starting, following or reading a review in a terminal, instead of composing `run start` flags, polling `reviewkit status` or scrolling `report.md`. It covers how to open the TUI, the start wizard, what run progress and each tab of the report show, the keys, and what it changes.
+> **Audience:** anyone starting, following or reading a review in a terminal, instead of composing `run start` flags, polling `reviewkit status` or scrolling `report.md`. It covers how to open the TUI, its screens (history, the start wizard, run progress, the report, settings and doctor), the keys, and what it changes.
 
 `reviewkit ui` opens a finished review full screen, or the progress of a run still going. In a repository with no review yet, it opens the start wizard. Plain `reviewkit`, typed in a terminal inside a repository, opens it too. Anywhere else plain `reviewkit` prints the help as before: without a terminal, outside a repository, with `TERM=dumb`, or with `CI` set (some agents' shell tools run in a terminal, and the browser would wait for keys). Hooks and headless runs never see the browser.
 
@@ -10,7 +10,21 @@ reviewkit ui 42       # the newest run of PR 42: its progress while it runs, els
 reviewkit ui 42-3     # that run: its progress, or its review once finished
 ```
 
-`r` lists the runs still going, then the finished reviews `reviewkit status` lists, newest first. A run still going opens in run progress, a finished one in the report. `n` in that list starts a new review.
+## Screens and keys
+
+| Screen | What it is | Opens with |
+|---|---|---|
+| [History](#history) | Every run in this repository, the ones still going first | `r` from any screen but the start wizard |
+| [Start a review](#starting-a-review) | The start wizard: target, purpose, level, then `run start` | `n` in history |
+| [Run progress](#run-progress) | A run still going, live | `enter` on a running run in history |
+| [Report](#what-it-shows) | A finished review: findings, reading guide, hand-off | `enter` on a finished run in history |
+| [Settings and doctor](#settings-and-doctor) | `reviewkit settings` and `reviewkit doctor`, read-only | `s` from history, the report or run progress |
+
+The keys are the same everywhere they apply: `j`/`k` (or the arrows) move or scroll, `enter` opens or chooses, `/` filters a list, `esc` goes back (in the report it first clears a filter, then folds a row, then goes to history; run progress goes back to history; history goes back to the report or run progress you came from), `?` lists the keys of the screen you are on, only those that work there now, and `q` or Ctrl-C quits. `?` opens over the screen and `esc` or `?` closes it, so nothing on the screen is lost. On a narrow terminal the footer keeps `? help` and `q quit` and drops the least used keys first. In the start wizard `r` and `s` aren't keys (`esc` goes back to history), and while you type in a prompt every key is text.
+
+## History
+
+`r` lists the runs of this repository: the runs still going first, then the finished reviews `reviewkit status` lists, newest first. Each row has what `status` shows: the run, its target, its head commit (from 90 columns), its level with what the run's profile adds (`standard QA` for a QA run), when it finished, and its findings; a run still going shows how long it has been going instead. The top right says what `enter` does with the selected run: a run still going opens in run progress, a finished one in its report. `/` filters by run, target, head, level or state. `n` starts a new review in the start wizard, `s` opens settings and doctor, and `esc` goes back to the report or run progress you came from.
 
 ## Starting a review
 
@@ -41,7 +55,7 @@ While a review runs in a Claude Code or Codex session, or headless, run progress
 - **Revert check:** off and why, waiting to start before the audit, running, or its result ([Revert check](revert-check.md)).
 - **A budget checkpoint**, when a fresh measurement shows the budget spent with optional work left in an interactive run. The agent checks the budget each time it runs `reviewkit next` or `work`, which can be while a stage runs (a running stage can overshoot it), and asks you then. Run progress shows the checkpoint as soon as it is due, but you answer it in the agent session that asks you, which records it with `reviewkit budget <run> --continue <tokens>` or `--finish`. Those are commands the review session runs (`reviewkit help agent`), refused from a session that doesn't own the run, so run progress offers no key for them.
 
-Run progress changes nothing. When the run finishes, `enter` opens its report. `j`/`k` scroll the stages on a short terminal, `r` picks another run, and `q` or Ctrl-C quits; the review goes on without it. Redrawing rewrites only the lines that changed (the clock, a stage), so the screen doesn't flicker.
+Run progress changes nothing. When the run finishes, `enter` opens its report. `j`/`k` scroll the stages on a short terminal, `r` or `esc` goes to history, `s` to settings and doctor, and `q` or Ctrl-C quits; the review goes on without it. Redrawing rewrites only the lines that changed (the clock, a stage), so the screen doesn't flicker.
 
 ## What it shows
 
@@ -51,14 +65,23 @@ The verdict comes first: request changes, ask before approving, or nothing block
 - **Reading guide**: Read closely, Skim and Safe to skip, each file with its changed lines and the evidence for its group ([How attention is assigned](the-report.md#how-attention-is-assigned)).
 - **Hand-off** (QA runs): each case, riskiest first, with what probing it showed, then the checks left for a person: steps, expected result, how to try to break it, and the result once recorded. A code review with manual checks has them in a **Manual checks** tab.
 
-`/` filters the rows of the tab as you type; `enter` keeps the filter and `esc` clears it. `?` lists every key; `q` or Ctrl-C quits, and the terminal is left as it was.
+`/` filters the rows of the tab as you type; `enter` keeps the filter and `esc` clears it. `esc` with no filter folds the open row, and with none open goes to history, as `r` does and `s` to settings and doctor. `?` lists every key; `q` or Ctrl-C quits, and the terminal is left as it was.
 
 ## Filing and dismissing
 
 On the Findings tab, `f` records that you filed the selected finding, with an optional link or note. `d` dismisses it: choose contradicted, decided or not worth it, then give the reason the kind needs (a `path:line` for contradicted, where it was decided for decided). These are `reviewkit finding file` and `reviewkit finding dismiss`, run through the same code, so the same rules refuse the same things and `reviewkit finding status` shows the result ([Finding lifecycle](finding-lifecycle.md)). Nothing else changes: the browser reads `review.json`, as the state database keeps it, and never `report.md`.
 
+## Settings and doctor
+
+`s` opens what `reviewkit settings` and `reviewkit doctor` print, read-only, in two tabs (`tab`, `h`/`l`, `1`/`2`):
+
+- **Settings**: your settings file, then what a review in this repository runs: each optional stage, and why it doesn't run when it doesn't (off in your settings, or the project can't run its app), subagent use, the models per host, the token budgets, what a headless review does once its budget is spent, the limits for every level and each level's own, retention and rates. It is the same object `reviewkit settings` prints, read the same way, from the same code. To change a setting, use `reviewkit settings set --json`, the review skill's settings, or edit the file ([Configuration](configuration.md)); the screen offers no key that writes.
+- **Doctor**: whether this machine and repository are ready for a review: Node, git and the repository, the GitHub origin, gh and its login, an agent CLI for headless reviews, your settings, this repository's `.reviewkit/` files and a test runner for the revert check. Each problem says what to do, and the last line is the one `reviewkit doctor` ends on. The doctor runs the first time you open its tab, and again on `c`. It runs `reviewkit doctor --json` in a separate process, because `gh auth status` asks GitHub and can take a few seconds: the keys keep answering. Leaving the screen stops it and every program it started (gh, git, an agent CLI), and so does a 2-minute limit, longer than doctor's own worst case of seven checks at 15 seconds each. It writes nothing.
+
+`j`/`k`, `g`/`G` and PgUp/PgDn scroll. `esc` goes back to the screen you opened it from, `r` to history.
+
 ## Terminals
 
 It draws on the terminal's alternate screen, so your scrollback is untouched, in the terminal's own 16 colours, so a light or dark theme applies its palette. With `NO_COLOR` set it draws no colour, and `›` marks the selected row. Below 40×10 it says the terminal is too small; long lines are cut to the width. Text from a review, and what git, gh and `run start` print, is drawn as text only: escape sequences, control characters and invisible format characters in it (colours, links, clears, clipboard writes, bidi overrides) are removed before they reach the terminal.
 
-The report browser, run progress and the start wizard are the first screens of [#124](https://github.com/MBrunoS/reviewkit/issues/124). History and settings come later.
+Plain commands don't load the TUI: it is a separate file, `dist/reviewkit-tui.mjs`, that `reviewkit ui` imports only when it opens, so `reviewkit status` or `reviewkit --help` start as fast as before ([#124](https://github.com/MBrunoS/reviewkit/issues/124)).

@@ -12,6 +12,7 @@ import { usageError, type Args } from '../review/args'
 import { App } from './app'
 import { initialRun, openSource, safeSource, type OpenedRun } from './source'
 import { openStarter } from './start-preview'
+import { openSetup } from './setup'
 
 export { previewChild } from './start-preview'
 
@@ -31,7 +32,7 @@ export async function main({ positionals }: Args): Promise<void> {
     }
     // With no review at all here yet, it opens on starting one.
     const none = id === undefined && !source.active().length
-    const app = render(<App source={source} starter={openStarter(source.root)} initial={initial} watch={watch} start={none} />, {
+    const app = render(<App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} watch={watch} start={none} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,
