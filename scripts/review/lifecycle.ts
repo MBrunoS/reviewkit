@@ -359,19 +359,25 @@ const zero = (): Counts => ({
   dismissedByKind: Object.fromEntries(READ_DISMISSAL_KINDS.map((k) => [k, 0])) as Record<ReadDismissalKind, number>,
 })
 
+/** One finding followed across the runs of a PR: its rule, models, latest decision and whether it is resolved now. */
+export interface FindingTrack {
+  rule: string
+  models: string[]
+  decision?: Decision
+  dismissalKind?: ReadDismissalKind
+  resolved: boolean
+}
+
 /**
- * Precision inputs: per rule and per model, how many tracked findings were
- * filed, dismissed (by kind) or resolved. A finding counts once per PR, by its
- * latest decision and latest lifecycle status. Findings of runs that predate statuses
- * count as unknown. Counts, not a quality score.
- *
- * `filter` is a repository, or which finished runs to read (state.ts). With a
- * `since`, only statuses set by runs finished in that window count.
+ * The findings of the runs `filter` selects, once per PR: `tracks` from runs
+ * with statuses, each at its latest decision and lifecycle status, and
+ * `unknown` from code reviews that predate statuses (by fingerprint, left out
+ * when a track already has the finding). `runs` counts the code reviews with
+ * and without statuses. What findingStats and the overview (overview.ts) count.
  */
-export function findingStats(db: Db, filter: number | RunFilter) {
+export function findingTracks(db: Db, filter: number | RunFilter) {
   const { where, params } = runFilterSql(typeof filter === 'number' ? { repo: filter } : filter)
-  type Track = { rule: string; models: string[]; decision?: Decision; dismissalKind?: ReadDismissalKind; resolved: boolean }
-  const tracks = new Map<string, Track>()
+  const tracks = new Map<string, FindingTrack>()
   for (const row of statusRows(db, where, ...params)) {
     const key = JSON.stringify([row.repo, row.pr, row.track])
     const track = tracks.get(key) ?? { rule: row.rule, models: [], resolved: false }
@@ -393,6 +399,27 @@ export function findingStats(db: Db, filter: number | RunFilter) {
       unknown.set(JSON.stringify([row.repo, row.pr, fingerprint(finding)]), { rule: finding.rule, models: finding.models })
     }
   }
+  return {
+    tracks: [...tracks.values()],
+    unknown: [...unknown.values()],
+    runs: {
+      tracked: (db.prepare(`SELECT COUNT(*) AS n FROM runs r WHERE ${where} AND r.findings_tracked_at IS NOT NULL AND ${reviewHistorySql('r')}`).get(...params) as { n: number }).n,
+      untracked: untracked.length,
+    },
+  }
+}
+
+/**
+ * Precision inputs: per rule and per model, how many tracked findings were
+ * filed, dismissed (by kind) or resolved. A finding counts once per PR, by its
+ * latest decision and latest lifecycle status. Findings of runs that predate statuses
+ * count as unknown. Counts, not a quality score.
+ *
+ * `filter` is a repository, or which finished runs to read (state.ts). With a
+ * `since`, only statuses set by runs finished in that window count.
+ */
+export function findingStats(db: Db, filter: number | RunFilter) {
+  const { tracks, unknown, runs } = findingTracks(db, filter)
   const byRule = new Map<string, Counts>()
   const byModel = new Map<string, Counts>()
   const count = (rule: string, models: string[], add: (c: Counts) => void) => {
@@ -404,7 +431,7 @@ export function findingStats(db: Db, filter: number | RunFilter) {
       }
     }
   }
-  for (const { rule, models, decision, dismissalKind, resolved } of tracks.values()) {
+  for (const { rule, models, decision, dismissalKind, resolved } of tracks) {
     count(rule, models, (c) => {
       c.findings++
       if (decision) c[decision]++
@@ -412,15 +439,12 @@ export function findingStats(db: Db, filter: number | RunFilter) {
       if (resolved) c.resolved++
     })
   }
-  for (const { rule, models } of unknown.values()) count(rule, models, (c) => { c.unknown++ })
+  for (const { rule, models } of unknown) count(rule, models, (c) => { c.unknown++ })
   const rows = (table: Map<string, Counts>, name: 'rule' | 'model') =>
     [...table].sort(([a], [b]) => a.localeCompare(b)).map(([key, counts]) => ({ [name]: key, ...counts }))
   return {
     schema: 1 as const,
-    runs: {
-      tracked: (db.prepare(`SELECT COUNT(*) AS n FROM runs r WHERE ${where} AND r.findings_tracked_at IS NOT NULL AND ${reviewHistorySql('r')}`).get(...params) as { n: number }).n,
-      untracked: untracked.length,
-    },
+    runs,
     byRule: rows(byRule, 'rule') as ({ rule: string } & Counts)[],
     byModel: rows(byModel, 'model') as ({ model: string } & Counts)[],
   }
