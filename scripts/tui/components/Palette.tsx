@@ -65,7 +65,8 @@ export function Palette({ commands, width, height, onClose }: { commands: Comman
         <Text color={C.border}>{'─'.repeat(inner)}</Text>
         {shown.length ? shown.slice(top, top + listRoom).map((command, i) => {
           const selected = top + i === at
-          const right = command.reason ? `(${command.reason})` : command.key ?? ''
+          // A long reason gives way to the label: it takes at most half the row.
+          const right = command.reason ? `(${truncate(command.reason, Math.max(8, Math.floor(inner / 2) - 2))})` : command.key ?? ''
           const label = truncate(command.label, Math.max(4, inner - right.length - 3))
           return (
             <Box key={command.id} width={inner} height={1} justifyContent="space-between" backgroundColor={selected ? C.selectedBg : undefined}>

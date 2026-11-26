@@ -253,3 +253,13 @@ it("the-report.md's example header has the counts line report.md prints", () => 
   review.verdict = { ...review.verdict, blocking: blockers > 0, counts: { Blocker: blockers, 'Should fix': asks, 'Test improvement': tests, 'Follow-up': followUps } }
   expect(renderReview(review).split('\n')).toContain(example)
 })
+
+describe('the docs carry no merge leftovers', () => {
+  it('has no conflict marker in any doc or skill', () => {
+    const skills = readdirSync(join(root, 'skills'), { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.md')).map((name) => join('skills', name))
+    for (const file of [...docs.map((name) => join('docs', name)), ...skills, 'README.md']) {
+      const marked = readFileSync(join(root, file), 'utf8').split('\n').findIndex((line) => /^(?:<{7}|>{7})(?: |$)|^={7}$/.test(line))
+      expect(marked, `${file}:${marked + 1}`).toBe(-1)
+    }
+  })
+})

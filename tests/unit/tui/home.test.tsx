@@ -25,7 +25,7 @@ const starter: Starter = {
   start: () => new Promise(() => {}),
 }
 
-function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], active = [] as RunSummary[], withStarter = true } = {}) {
+function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], active = [] as RunSummary[], withStarter = true } = {}) {
   const { source } = fixtureSource(runs)
   source.active = () => active
   const app = render(<App source={source} home starter={withStarter ? starter : undefined} repo="my-app · main" size={size} />)
@@ -94,7 +94,7 @@ describe('Home', () => {
     expect(await press('g', KEY.enter)).toContain('What do you want to do now?')
     expect(await press('1')).toContain('What do you want to review?')
     expect(await press(KEY.escape)).toContain('What do you want to do now?')
-    expect(await press('4')).toContain('newest first')
+    expect(await press('4')).toContain('last active first')
     expect(await press(KEY.escape, 'g', KEY.enter)).toContain('What do you want to do now?')
     app.unmount()
   })
@@ -125,7 +125,7 @@ describe('the sidebar', () => {
     expect(nav).toContain(' NAV ')
     // From Review down to History, then open it.
     const history = await press('j', KEY.enter)
-    expect(history).toContain('newest first')
+    expect(history).toContain('last active first')
     expect(history).not.toContain(' NAV ')
     // Back to the report from the sidebar; its tabs are over its list, and l is the next one.
     const guide = await press(KEY.escape, 'k', KEY.enter, 'l')

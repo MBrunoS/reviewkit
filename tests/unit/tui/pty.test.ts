@@ -275,16 +275,16 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Review' }, { send: '\u001B' },
       { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Dismiss as' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
       // History: both runs, the one still going first.
-      { send: 'r' }, { wait: 'newest first' }, { wait: 'Still going' }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
-      // Run progress of the run still going.
-      { wait: 'newest first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: `run ${going}` }, { wait: 'Next: report' },
+      { send: 'r' }, { wait: 'last active first' }, { wait: 'Still going' }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
+      // The review of the run still going opens on its stages.
+      { wait: 'last active first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Next: report' },
       { send: '?' }, { wait: 'Keys: Review: stages' }, { send: '\u001B' },
       // Settings, then the doctor in its child process, then back to run progress.
       { wait: 'Next: report' }, { send: 's' }, { wait: 'Verify findings' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
       { wait: 'Verify findings' }, { send: '6' }, { wait: 'to fix before a review', timeout: 60 },
       // r: history. Then the start wizard from history, and esc back out of it.
-      { send: 'r' }, { wait: 'newest first' }, { send: 'n' }, { wait: 'What do you want to review?' }, { send: '?' }, { wait: 'Keys: Start a review' },
-      { send: '\u001B' }, { wait: 'What do you want to review?' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'newest first' },
+      { send: 'r' }, { wait: 'last active first' }, { send: 'n' }, { wait: 'What do you want to review?' }, { send: '?' }, { wait: 'Keys: Start a review' },
+      { send: '\u001B' }, { wait: 'What do you want to review?' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'last active first' },
       // esc: the sidebar; its first entry is Home.
       { sleep: 0.2 }, { send: '\u001B' }, { wait: 'back to the screen' }, { send: 'g' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: 'q' },
     ], extra, fresh.root)
@@ -293,6 +293,14 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     // The dismissal went through the CLI's own code; settings and the doctor wrote no settings file.
     expect(JSON.parse(cli(['finding', 'status', finished, '--json'])).findings[0]).toMatchObject({ decision: 'dismissed' })
     expect(existsSync(env.REVIEWKIT_CONFIG_DIR!)).toBe(false)
+    expect(cli(['status', going])).toContain('active')
+
+    // `reviewkit ui <run>`: its target's review, on the stages of that run still going; x asks before cancelling it, and n leaves it.
+    const named = drive(['ui', going], [
+      { wait: 'Next: report' }, { sleep: 0.2 }, { send: 'x' }, { wait: 'Cancel run' }, { send: 'n' }, { wait: 'left as it is' }, { sleep: 0.1 }, { send: 'q' },
+    ], extra, fresh.root)
+    if (named.timedOut) console.log(named.output.slice(-3000).replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, ''))
+    leftCleanly(named)
     expect(cli(['status', going])).toContain('active')
   }, 120_000)
 })

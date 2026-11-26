@@ -515,7 +515,8 @@ export function addAll<T, R>(db: Db, items: T[], batch: boolean, add: (item: T) 
 const now = () => new Date().toISOString()
 
 export type WaitingFor = 'confirmation' | 'reviewer'
-type Disposition = 'cancelled' | 'replaced' | 'setup failed' | 'failed' | 'interrupted'
+/** How a stopped run stopped: abandoned (cancelled, replaced, setup failed) or interrupted (failed, interrupted). */
+export type Disposition = 'cancelled' | 'replaced' | 'setup failed' | 'failed' | 'interrupted'
 
 export interface Run {
   /** Internal: what stages, files, findings and usage reference. */
@@ -941,7 +942,7 @@ function interruptRun(db: Db, key: number, disposition: 'failed' | 'interrupted'
 
 export class Refused extends Error {}
 
-export const leaseExpired = (run: Run) => run.headlessLeaseUntil !== undefined && run.headlessLeaseUntil <= Date.now()
+export const leaseExpired = (run: Pick<Run, 'headlessLeaseUntil'>) => run.headlessLeaseUntil !== undefined && run.headlessLeaseUntil <= Date.now()
 
 /** Published headless drafts can show finish as ready after the coordinator is released. A level that always confirms waits for that confirmation too. */
 export function coordinatorWait(run: Run): Run['waitingFor'] {
@@ -982,6 +983,16 @@ export function waitForReviewer(db: Db, key: number, session: string, waitingFor
     db.prepare('UPDATE runs SET waiting_for = ?, coordinator_session = ? WHERE key = ?').run(waitingFor, session, key)
     return runByKey(db, key)!
   })
+}
+
+/**
+ * Let `run finish` close a run out from the command line: no owner, no
+ * reviewer wait, so the finish steps that follow run unowned. Only inside the
+ * transaction that finishes the run, after its checks: finishing clears both
+ * anyway, and a refusal rolls this back with the rest.
+ */
+export function releaseForCloseout(db: Db, key: number): void {
+  db.prepare('UPDATE runs SET coordinator_session = NULL, waiting_for = NULL WHERE key = ?').run(key)
 }
 
 export function resumeRun(db: Db, key: number, session: string, recover?: string): Run {
@@ -1232,10 +1243,22 @@ export function finishedRuns(db: Db, repo: number): (Run & { findingCount: numbe
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }))
 }
 
-/** A run as `status` and `next` report it: interrupted once a headless lease ran out, what an active run is doing, and how a stopped one stopped. */
-export function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>) {
+/**
+ * How a run reads now: an active headless run whose lease ran out is
+ * interrupted, and a stopped (abandoned or interrupted) run says how it
+ * stopped. `disposition` is undefined for a run still going or finished, and
+ * for a stopped run that predates dispositions.
+ */
+export function runOutcome(run: Pick<Run, 'state' | 'headlessLeaseUntil' | 'disposition'>): { state: RunState; expired: boolean; disposition: Disposition | undefined } {
   const expired = run.state === 'active' && leaseExpired(run)
   const state: RunState = expired ? 'interrupted' : run.state
+  const stopped = state === 'abandoned' || state === 'interrupted'
+  return { state, expired, disposition: expired ? 'interrupted' : stopped ? run.disposition : undefined }
+}
+
+/** A run as `status` and `next` report it: interrupted once a headless lease ran out, what an active run is doing, and how a stopped one stopped. */
+export function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>) {
+  const { state, expired, disposition } = runOutcome(run)
   const draft = run.mode === 'headless' && run.headlessLeaseUntil === undefined && !run.coordinatorSession
     && reportDone(db, run.key)
   const stopped = state === 'abandoned' || state === 'interrupted'
@@ -1243,7 +1266,7 @@ export function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>
     : stages.some((row) => row.state === 'running') ? 'analyzing' : 'ready'
   return {
     state, activity, coordinatorSession: run.coordinatorSession, waitingFor: state === 'active' ? run.waitingFor : undefined,
-    disposition: expired ? 'interrupted' : stopped ? run.disposition : undefined,
+    disposition,
     dispositionDetail: expired ? 'Headless coordinator lease expired' : stopped ? run.dispositionDetail : undefined,
     dispositionAt: expired ? new Date(run.headlessLeaseUntil!).toISOString() : stopped ? run.dispositionAt : undefined,
     replacedBy: run.replacedBy, finishedAt: run.finishedAt,

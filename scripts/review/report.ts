@@ -23,7 +23,7 @@ import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderEx
 import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
-import { escapeInline, sectionBody } from './markdown'
+import { codeSpan, escapeInline, sectionBody } from './markdown'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
 import { getRun, projectConfigOf, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type Run, type ReviewRecord, type RunExclusions } from './state'
@@ -249,12 +249,6 @@ function location(review: Review, { path, startLine, endLine }: CodeFinding, loc
   const urlRange = range ? `-L${endLine}` : ''
   const encoded = path.split('/').map((part) => encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
   return `[${plain(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`
-}
-
-/** Text as a Markdown code span, fenced with more backticks than it holds. */
-function codeSpan(text: string): string {
-  const fence = '`'.repeat(Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length)) + 1)
-  return text.includes('`') ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
 }
 
 /** How to read the locations of a review whose head GitHub doesn't have. */

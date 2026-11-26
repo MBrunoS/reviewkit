@@ -61,17 +61,19 @@ For a requested same-head benchmark, compare the completed findings against the 
 
 Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check review R`.
 
-3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): show the report and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes, for a v0.7 structured draft or a v0.8 testing draft:
+3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): run `"<cli>" finding resolved R`. When an earlier run of the PR raised findings this run no longer raises, it prints a `## Resolved since run …` section, else nothing; the comment ends with it. Show the report and that section, and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes, for a v0.7 structured draft or a v0.8 testing draft:
 
    ```bash
-   "<cli>" render "<ws>/review.json" | grep -v '^Usage: ' | gh pr comment N --body-file -
+   body=$(mktemp) && { "<cli>" render "<ws>/review.json" && "<cli>" finding resolved R; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment N --body-file -
    ```
 
    For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:
 
    ```bash
-   cat "<ws>/report.md" | grep -v '^Usage: ' | gh pr comment N --body-file -
+   body=$(mktemp) && { cat "<ws>/report.md" && "<cli>" finding resolved R; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment N --body-file -
    ```
+
+   Both build the body in a temporary file first, so nothing is posted when either command fails.
 
    For a testing run (`purpose: "testing"`), stop here: it has no findings to record. Otherwise, record the findings the posted report shows as filed: `"<cli>" finding file R ID… --reason "PR comment"`. `"<cli>" finding status R` lists the run's finding IDs.
 

@@ -1,15 +1,15 @@
 import { useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
-import type { Copied } from './clipboard'
-import { sanitize } from './model'
-import { safeSource, type OpenedRun, type ReviewSource, type RunSummary } from './source'
+import { copyText, type Copied } from './clipboard'
+import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary, type TargetSummary } from './source'
 import { Home } from './screens/Home'
-import { countOf, ReportBrowser, reviewCrumb, tabsOf, verdictBadges, type ReportMemory } from './screens/ReportBrowser'
+import { countOf, ReportBrowser, RUNS, STAGES, targetCrumb, targetTabs, verdictBadges, type ReportMemory } from './screens/ReportBrowser'
 import { RunPicker } from './screens/RunPicker'
 import { RunProgress, type StagesMemory } from './screens/RunProgress'
 import { Settings } from './screens/Settings'
 import { safeSetup, type SetupSource } from './setup'
 import { StartWizard } from './screens/StartWizard'
+import { Usage } from './screens/Usage'
 import { safeStarter, type Starter } from './start-preview'
 import { ShellContext, type NavEntry, type NavId, type ShellState } from './components/Shell'
 import { TONE } from './theme'
@@ -26,27 +26,41 @@ function TooSmall({ width }: { width: number }) {
 }
 
 /**
- * The screens. A run, finished or still going, is one screen: its review, with
- * the report's tabs once it is finished, then Stages. `tab` is the open tab by
- * name, so the report's tabs arriving in front of Stages when a run finishes
- * leave you where you were.
+ * The screens. A target (a PR, commits, a commit, uncommitted work) is one
+ * screen, its review (#154): the findings of all its runs, merged, the newest
+ * finished run's report tabs, its runs, then Stages, of the run `run` (the
+ * newest when unset). `tab` is the open tab by name, so the report's tabs
+ * arriving in front of Runs when a run finishes leave you where you were.
  */
 type Screen =
   | { name: 'home' }
   | { name: 'picker' }
-  | { name: 'run'; id: string; tab: string }
+  | { name: 'run'; pr: number; tab: string; run?: string }
   | { name: 'start' }
   | { name: 'settings' }
+  | { name: 'usage' }
 
-const NAV_OF: Record<Screen['name'], NavId> = { home: 'home', picker: 'history', run: 'run', start: 'start', settings: 'settings' }
+const NAV_OF: Record<Screen['name'], NavId> = { home: 'home', picker: 'history', run: 'run', start: 'start', settings: 'settings', usage: 'usage' }
 
-/** The tab a run's review opens on: the report's first for a finished run with one, else Stages. */
-const STAGES = 'Stages'
+/** A run still going, as history and the run commands read it. */
+const going_ = (run: RunSummary) => run.state !== 'finished' && run.state !== 'abandoned'
 
 /**
- * The TUI. With `home` it opens on Home; otherwise on the report browser for
- * `initial`, run progress for `watch` (a run still going), the start wizard
- * on `start`, or history (the run picker) when there is none of them.
+ * The tab a target's review opens on. With a run named: its stages while it
+ * goes, else Runs with it selected. Otherwise Stages while its newest run
+ * goes, else its first tab (Findings, or a QA run's hand-off).
+ */
+function defaultTab(target: OpenedTarget, run?: string): string {
+  const named = run && target.runs.find((one) => one.id === run)
+  if (named) return going_(named) ? STAGES : RUNS
+  const newest = target.runs.at(-1)
+  return newest && going_(newest) ? STAGES : targetTabs(target)[0]
+}
+
+/**
+ * The TUI. With `home` it opens on Home; otherwise on the review of the
+ * target `initial` (with its run `run` selected), the start wizard on
+ * `start`, or history when there is none of them.
  * Every screen opened from there goes on a stack, and esc goes back down it.
  * `starter` is what the start wizard previews and runs with; without one
  * no new review can start. `setup` is what settings and doctor read; without
@@ -54,19 +68,19 @@ const STAGES = 'Stages'
  * the screen size (tests); otherwise it follows the terminal. `pollMs` and
  * `measureMs` set how often run progress reads the database and the logs.
  */
-export function App({ source: given, starter: givenStarter, setup: givenSetup, initial, watch, start, home, repo, size, pollMs, measureMs, copy }: {
+export function App({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy }: {
   source: ReviewSource
   starter?: Starter
   setup?: SetupSource
-  initial?: OpenedRun
-  watch?: string
+  /** The target whose review opens first, by its `pr`, and the run to select in it. */
+  initial?: { pr: number; run?: string }
   start?: boolean
   home?: boolean
   repo?: string
   size?: Size
   pollMs?: number
   measureMs?: number
-  /** The clipboard the report browser copies to (clipboard.ts); tests give their own. */
+  /** The clipboard every screen's `c` and `C` copy to (clipboard.ts); tests give their own. */
   copy?: (text: string, name: string) => Copied
 }) {
   // Everything the screens draw from the source and the starter passes through sanitize, here, once.
@@ -76,28 +90,51 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const terminal = useWindowSize()
   const width = size?.columns ?? terminal.columns ?? 80
   const height = size?.rows ?? terminal.rows ?? 24
-  const [opened, setOpened] = useState(() => initial && sanitize(initial))
+  /** The review open: its target, read again after a decision, a run command, or a run finishing. */
+  const [opened, setOpened] = useState<OpenedTarget | undefined>(() => {
+    if (!initial) return undefined
+    try { return source.openTarget(initial.pr) } catch { return undefined }
+  })
   const [stack, setStack] = useState<Screen[]>(() => [
     home ? { name: 'home' }
-      : watch !== undefined ? { name: 'run', id: watch, tab: STAGES }
-        : initial ? { name: 'run', id: initial.run.id, tab: tabsOf(initial.review)[0] }
-          : start && givenStarter ? { name: 'start' } : { name: 'picker' },
+      : initial && opened ? { name: 'run', pr: initial.pr, tab: defaultTab(opened, initial.run), ...(initial.run ? { run: initial.run } : {}) }
+        : start && givenStarter ? { name: 'start' } : { name: 'picker' },
   ])
-  /** Per run, what its review keeps while another tab is open: the report's cursors, the selected stage, the tokens measured. */
-  const memories = useRef(new Map<string, { report: ReportMemory; stages: StagesMemory }>())
-  const memoryOf = (id: string) => {
-    if (!memories.current.has(id)) memories.current.set(id, { report: { cursors: {} }, stages: {} })
-    return memories.current.get(id)!
+  /** Per target, what its review keeps while another tab is open: each list tab's cursor, and each run's selected stage and tokens measured. */
+  const memories = useRef(new Map<number, { report: ReportMemory; stages: Map<string, StagesMemory> }>())
+  const memoryOf = (pr: number) => {
+    if (!memories.current.has(pr)) memories.current.set(pr, { report: { cursors: {} }, stages: new Map() })
+    return memories.current.get(pr)!
   }
-  /** The review last open, for the sidebar's Review. */
-  const lastReview = useRef<string | undefined>(initial?.run.id ?? watch)
+  const stagesMemory = (pr: number, id: string) => {
+    const { stages } = memoryOf(pr)
+    if (!stages.has(id)) stages.set(id, {})
+    return stages.get(id)!
+  }
+  /** The review last open, by its target, for the sidebar's Review. */
+  const lastReview = useRef<number | undefined>(initial?.pr)
   const screen = stack[stack.length - 1]
   const [runs, setRuns] = useState<RunSummary[]>(() => [...source.active(), ...source.recent()])
+  const [targets, setTargets] = useState<TargetSummary[]>(() => source.targets())
   const [error, setError] = useState<string>()
   const [navFocused, setNavFocused] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
 
-  const list = () => setRuns([...source.active(), ...source.recent()])
+  const list = () => {
+    setRuns([...source.active(), ...source.recent()])
+    setTargets(source.targets())
+  }
+  /** Read a target's review again, or say why it can't be read. */
+  const load = (pr: number): OpenedTarget | undefined => {
+    try {
+      const target = source.openTarget(pr)
+      setOpened(target)
+      return target
+    } catch (failed) {
+      setError((failed as Error).message)
+      return undefined
+    }
+  }
   /**
    * Open a screen over this one. The stack holds one screen of each kind: a
    * screen already on it moves to the top, so esc never walks through the
@@ -116,32 +153,34 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     if (stack.length > 1) {
       const under = stack[stack.length - 2]
       if (under.name === 'picker' || under.name === 'home') list()
-      if (under.name === 'run' && opened?.run.id !== under.id) {
-        try { setOpened(source.open(under.id)) } catch { /* a run still going has no report yet: its Stages show */ }
-      }
+      if (under.name === 'run' && opened?.pr !== under.pr) load(under.pr)
       setStack((all) => all.slice(0, -1))
     } else fallback()
   }
   const pick = () => { list(); setError(undefined); push({ name: 'picker' }) }
   const settings = setup ? () => push({ name: 'settings' }) : undefined
+  const usage = () => { setError(undefined); push({ name: 'usage' }) }
   /**
-   * Open a run's review on `tab`, or its default: the report's first tab for a
-   * finished run, Stages for one still going (or one that stopped without a
-   * report, which `open` refuses).
+   * Open a target's review, on `tab` or its default (defaultTab), with the run
+   * `run` selected; `report` opens it on its first report tab (Findings, or a
+   * QA run's hand-off), even while a newer run goes. When it can't be read,
+   * history opens, with why under it, wherever this was asked from.
    */
-  const review = (id: string, tab?: string) => {
+  const review = (pr: number, { run, tab, report }: { run?: string; tab?: string; report?: boolean } = {}) => {
     setError(undefined)
-    lastReview.current = id
-    let first = STAGES
-    try {
-      const run = source.open(id)
-      setOpened(run)
-      first = tabsOf(run.review)[0]
-    } catch { /* not finished: Stages */ }
-    push({ name: 'run', id, tab: tab ?? first })
+    const target = load(pr)
+    if (!target) {
+      // Not through pick, which clears the error load just set.
+      list()
+      return push({ name: 'picker' })
+    }
+    lastReview.current = pr
+    push({ name: 'run', pr, tab: tab ?? (report ? targetTabs(target)[0] : defaultTab(target, run)), ...(run ? { run } : {}) })
   }
-  const report = (id: string) => review(id)
-  const follow = (id: string) => review(id, STAGES)
+  /** A run's target, from the runs listed. */
+  const prOf = (id: string) => runs.find((run) => run.id === id)?.pr
+  const report = (id: string) => { const pr = prOf(id); if (pr !== undefined) review(pr, { report: true }) }
+  const follow = (id: string) => { const pr = prOf(id); if (pr !== undefined) review(pr, { run: id, tab: STAGES }) }
   const newReview = starter ? () => { setError(undefined); push({ name: 'start' }) } : undefined
   const goHome = () => {
     list()
@@ -156,30 +195,35 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const finished = runs.filter((run) => run.state === 'finished')
   const latest = useMemo(() => {
     if (!finished[0]) return undefined
-    if (opened?.run.id === finished[0].id) return opened
+    if (opened?.latest?.run.id === finished[0].id) return opened.latest
     try { return source.open(finished[0].id) } catch { return undefined }
   }, [finished[0]?.id, opened, source])
 
+  // No New review entry: ctrl-n starts one from any screen, and Home's first entry does too.
   const nav: NavEntry[] = [
     { id: 'home', label: 'Home' },
-    { id: 'start', label: 'New review', ...(starter ? {} : { reason: 'no review can start here' }) },
     { id: 'run', label: 'Review', live: going.length > 0, ...(runs.length || screen.name === 'run' ? {} : { reason: 'no review yet' }) },
     { id: 'history', label: 'History' },
+    { id: 'usage', label: 'Usage' },
     { id: 'settings', label: 'Settings', ...(setup ? {} : { reason: 'settings can’t be read here' }) },
   ]
   const go = (id: NavId) => {
     switch (id) {
       case 'home': return goHome()
       case 'start': return newReview?.()
-      // The review last open, else the run still going, else the latest finished.
+      // The review last open, else the target of the run still going, else of the latest finished.
       case 'run': {
         if (screen.name === 'run') return
         const open = stack.find((s): s is Extract<Screen, { name: 'run' }> => s.name === 'run')
-        if (open) return push(open)
-        const id = lastReview.current ?? going[0]?.id ?? finished[0]?.id
-        return id ? review(id) : undefined
+        if (open) {
+          if (opened?.pr !== open.pr) load(open.pr)
+          return push(open)
+        }
+        const pr = lastReview.current ?? going[0]?.pr ?? finished[0]?.pr
+        return pr !== undefined ? review(pr) : undefined
       }
       case 'history': return pick()
+      case 'usage': return usage()
       case 'settings': return settings?.()
     }
   }
@@ -192,44 +236,56 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     paletteOpen,
     setPaletteOpen,
     repo,
+    copy: copy ?? copyText,
+    // ctrl-n everywhere but the start wizard itself.
+    newReview: screen.name === 'start' ? undefined : { run: newReview, reason: starter ? undefined : 'no review can start here' },
+    // `u` everywhere but Usage itself, the start wizard and settings, where `u` undoes a change.
+    usage: screen.name === 'usage' || screen.name === 'start' || screen.name === 'settings' ? undefined : usage,
   }
 
-  /** A run's review: the report's tabs while it has one, then Stages, all in one strip. */
+  /** A target's review: Findings, the report's tabs, Runs, then Stages of the selected run, all in one strip. */
   function reviewScreen(at: Extract<Screen, { name: 'run' }>) {
-    const memory = memoryOf(at.id)
-    const report = opened?.run.id === at.id ? opened : undefined
-    const strip = [
-      ...(report ? tabsOf(report.review).map((t) => ({ label: t, count: countOf(t, report.review) })) : []),
-      { label: STAGES },
-    ]
+    const target = opened?.pr === at.pr ? opened : undefined
+    // A review that can't be read now: history, with why under it.
+    if (!target) return undefined
+    const memory = memoryOf(at.pr)
+    const reload = () => { list(); load(at.pr) }
+    const strip = targetTabs(target).map((label) => ({ label, count: countOf(label, target) }))
     const index = Math.max(0, strip.findIndex((t) => t.label === at.tab))
-    const onTab = (i: number) => setStack((all) => all.map((s) => (s === at ? { ...at, tab: strip[i].label } : s)))
+    const setAt = (change: Partial<Extract<Screen, { name: 'run' }>>) => setStack((all) => all.map((s) => (s === at ? { ...at, ...change } : s)))
+    const onTab = (i: number) => setAt({ tab: strip[i].label })
     const onBack = back(pick)
-    if (report && strip[index].label !== STAGES) {
+    // Stages shows the run selected on Runs, else the newest.
+    const stagesRun = target.runs.find((run) => run.id === at.run) ?? target.runs.at(-1)!
+    // Off Runs, x, F and R act on the newest run still going, else on the run whose stages are open.
+    const commandRun = [...target.runs].reverse().find(going_) ?? stagesRun
+    if (strip[index].label !== STAGES) {
       return (
         <ReportBrowser
-          key={report.run.id}
-          opened={report}
+          key={`target:${at.pr}`}
+          target={target}
           source={source}
           width={width}
           height={height}
           onPick={pick}
           onBack={onBack}
-          onReload={() => setOpened(source.open(report.run.id))}
+          onReload={reload}
           onSettings={settings}
-          copy={copy}
           strip={strip}
           tab={index}
           onTab={onTab}
           memory={memory.report}
+          stagesRun={stagesRun.id}
+          onStages={(id) => setAt({ run: id, tab: STAGES })}
+          commandRun={commandRun}
         />
       )
     }
     return (
       <RunProgress
-        key={at.id}
+        key={`stages:${stagesRun.id}`}
         source={source}
-        id={at.id}
+        id={stagesRun.id}
         width={width}
         height={height}
         pollMs={pollMs}
@@ -237,17 +293,15 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
         onPick={pick}
         onBack={onBack}
         onSettings={settings}
-        strip={strip}
+        // With more than one run, the Stages tab names whose they are.
+        strip={strip.map((tab) => (tab.label === STAGES ? { label: STAGES, ...(target.runs.length > 1 ? { count: `run ${stagesRun.id.split('-').pop()}` } : {}) } : tab))}
         onTab={onTab}
-        memory={memory.stages}
-        header={report ? verdictBadges(report.review, width) : undefined}
-        crumb={report ? reviewCrumb(report) : undefined}
-        // Found finished (now, or when it opened): load its report once, so its tabs join the strip.
-        onFinished={() => {
-          if (opened?.run.id === at.id) return
-          list()
-          try { setOpened(source.open(at.id)) } catch { /* finished without a review.json: Stages only */ }
-        }}
+        memory={stagesMemory(at.pr, stagesRun.id)}
+        header={target.latest?.review ? verdictBadges(target.latest.review, width) : undefined}
+        crumb={targetCrumb(target)}
+        // Found finished (now, or when it opened) before the review knew: read the target again, so its findings and report join.
+        onFinished={() => { if (stagesRun.state !== 'finished') reload() }}
+        onChanged={reload}
       />
     )
   }
@@ -280,7 +334,17 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
           width={width}
           height={height}
           onBack={back(() => { list(); setStack([{ name: 'picker' }]) })}
-          onStarted={(id) => { list(); lastReview.current = id; setStack((all) => [...all.slice(0, -1), { name: 'run', id, tab: STAGES }]) }}
+          onStarted={(id) => {
+            list()
+            let pr: number | undefined
+            try { pr = source.progress(id).run.pr } catch { /* not readable yet: history lists it */ }
+            const target = pr === undefined ? undefined : load(pr)
+            // In place of the wizard, and once: a review already on the stack (another target's) goes, so the sidebar's Review and esc find this one.
+            const instead = (next: Screen) => setStack((all) => [...all.slice(0, -1).filter((s) => s.name !== next.name), next])
+            if (pr === undefined || !target) return instead({ name: 'picker' })
+            lastReview.current = pr
+            instead({ name: 'run', pr, tab: STAGES, run: id })
+          }}
         />
       )
     }
@@ -289,22 +353,27 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
       return <Settings setup={setup} width={width} height={height} onBack={back(() => setStack([{ name: 'picker' }]))} onPick={pick} />
     }
 
-    if (screen.name === 'run') return reviewScreen(screen)
+    if (screen.name === 'run') {
+      const shown = reviewScreen(screen)
+      if (shown) return shown
+    }
+
+    if (screen.name === 'usage') {
+      return <Usage source={source} width={width} height={height} onBack={back(pick)} onPick={pick} onSettings={settings} />
+    }
 
     {
       const under = stack[stack.length - 2]
       return (
         <Box flexDirection="column">
           <RunPicker
-            runs={runs}
-            current={under?.name === 'run' ? under.id : undefined}
+            targets={targets}
+            source={source}
+            current={under?.name === 'run' ? under.pr : undefined}
             width={width}
             height={error ? height - 1 : height}
-            onOpen={(id) => {
-              const run = runs.find((r) => r.id === id)
-              if (run && run.state !== 'finished') return follow(id)
-              report(id)
-            }}
+            onOpen={(pr) => review(pr)}
+            onChanged={list}
             onBack={stack.length > 1 && under?.name !== 'start' ? back(() => {}) : undefined}
             onNew={newReview}
             onSettings={settings}

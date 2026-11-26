@@ -67,6 +67,15 @@ export interface StageYield {
   }[]
 }
 
+/** Usage stages (usage.ts) in workflow order, then any other name by name, then `unattributed`: a sort comparator. */
+export function byStage(a: string, b: string): number {
+  const order = (stage: string) => {
+    const at = (STAGES as readonly string[]).indexOf(stage)
+    return stage === UNATTRIBUTED ? STAGES.length + 1 : at < 0 ? STAGES.length : at
+  }
+  return order(a) - order(b) || a.localeCompare(b)
+}
+
 const zero = (): YieldCounts => ({ findings: 0, filed: 0, resolved: 0, accepted: 0, dismissed: 0, open: 0, confirmed: 0, disputed: 0 })
 const rate = (accepted: number, input: number | null) => input ? Math.round((accepted / (input / 1000)) * 1e4) / 1e4 : null
 
@@ -141,16 +150,11 @@ export function stageYield(all: StatsRun[]): StageYield {
           }
         }
       }
-      // Usage stages in workflow order, then any other name, then unattributed.
-      const order = (stage: string) => {
-        const at = (STAGES as readonly string[]).indexOf(stage)
-        return stage === UNATTRIBUTED ? STAGES.length + 1 : at < 0 ? STAGES.length : at
-      }
       const { input, ...counts } = total
       return {
         level,
         total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input) },
-        stages: [...rows].sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b)).map(([stage, { runs: seen, input: tokens, ...rest }]) => ({
+        stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens, ...rest }]) => ({
           stage, runs: seen.size, ...rest, inputTokens: tokens, acceptedPer1kInputTokens: rate(rest.accepted, tokens),
         })),
       }

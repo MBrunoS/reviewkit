@@ -4,6 +4,7 @@
  * Pure: no terminal, no database. It never reads report.md.
  */
 import type { Review } from '../review/check-review'
+import type { TargetFinding } from '../review/lifecycle'
 import type { ManualCheck } from '../review/manual-checklist'
 import { reviewReportProfile } from '../review/profiles'
 import { READING_GROUPS } from '../review/reading-guide'
@@ -159,7 +160,7 @@ export function sanitize<T>(value: T): T {
   return value
 }
 
-/** One finding as Markdown: its title, risk and place, then its evidence, why and fix. What `y` copies. */
+/** One finding as Markdown: its title, risk and place, then its evidence, why and fix. What `c` copies on Findings. */
 export function findingMarkdown(finding: ReviewFinding, mark?: Mark): string {
   const at = locationOf(finding)
   const lines = [`- **${titleOf(finding)}** (${finding.category}, risk ${finding.risk})${at ? ` \`${locationText(at)}\`` : ''}`]
@@ -171,7 +172,7 @@ export function findingMarkdown(finding: ReviewFinding, mark?: Mark): string {
   return lines.join('\n')
 }
 
-/** Every finding as Markdown: the verdict, then Blockers, Should fix and Also noted. What `Y` copies. */
+/** Every finding as Markdown: the verdict, then Blockers, Should fix and Also noted. What `C` copies on Findings. */
 export function findingsMarkdown(review: Review, marks: ReadonlyMap<string, Mark> = new Map()): string {
   const out = [`## Review: ${subjectText(review)}${review.title ? ` · ${review.title}` : ''}`, '', `**${verdictOf(review).text}**`]
   for (const section of SECTIONS) {
@@ -195,3 +196,90 @@ export function labelOf(name: string): string {
 }
 
 const COMMAND_NAMES = new Set(['git', 'gh', 'node', 'npm', 'pnpm'])
+
+/** A finding of a target merged across its runs (source.ts MergedFinding): its lifecycle, and the details its last run gives. */
+export type MergedLike = TargetFinding & { detail?: ReviewFinding }
+
+/** `117-2` → `2`: which run of its target, as the CLI numbers them. */
+export const runSeq = (id: string): string => id.split('-').pop() ?? id
+
+/** `run 2 · abc1234`: a run of a target, as a finding names it. */
+export const runRef = (ref: { id: string; head: string }): string => `run ${runSeq(ref.id)} · ${ref.head.slice(0, 7)}`
+
+export const mergedTitle = (finding: MergedLike): string => (finding.detail ? titleOf(finding.detail) : finding.rule)
+
+/** Which run raised it: the first, and the last when another raised it again. `short`: only the first, for a row. */
+export function raisedText(finding: MergedLike, short = false): string {
+  const first = runRef(finding.firstRaised)
+  if (short || finding.lastRaised.id === finding.firstRaised.id) return first
+  return `${first}, still there in ${runRef(finding.lastRaised)}`
+}
+
+/**
+ * Where a merged finding stands, as history and the Findings tab's count both
+ * read it: resolved (a newer run no longer raised it), dismissed (the latest
+ * decision, or a dismissal on a run from before statuses), else open (new,
+ * still there, filed or unknown: what is left to do).
+ */
+export function findingFate(finding: Pick<MergedLike, 'status' | 'decision'>): 'open' | 'dismissed' | 'resolved' {
+  if (finding.status === 'resolved') return 'resolved'
+  if (finding.status === 'dismissed' || (finding.status === 'unknown' && finding.decision?.status === 'dismissed')) return 'dismissed'
+  return 'open'
+}
+
+/** How many of a target's merged findings are open, dismissed and resolved (findingFate). */
+export function findingCounts(findings: Pick<MergedLike, 'status' | 'decision'>[]): { open: number; dismissed: number; resolved: number } {
+  const counts = { open: 0, dismissed: 0, resolved: 0 }
+  for (const finding of findings) counts[findingFate(finding)]++
+  return counts
+}
+
+export const resolvedText = (finding: MergedLike): string => (finding.resolvedBy ? `resolved in ${runRef(finding.resolvedBy)}` : 'resolved')
+
+/** Where a run stands, in a word: running, interrupted, finished, cancelled. */
+export function runState(run: { state: string }): string {
+  if (run.state === 'active' || run.state === 'preparing') return 'running'
+  if (run.state === 'abandoned') return 'cancelled'
+  return run.state
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** `2026-11-25T13:22:26Z` → `Nov 25 13:22`, as the state database keeps it (UTC). */
+export function runDate(iso: string | null): string {
+  if (!iso) return '-'
+  const month = MONTHS[Number(iso.slice(5, 7)) - 1] ?? iso.slice(5, 7)
+  return `${month} ${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`
+}
+
+/** One merged finding as Markdown: what findingMarkdown says, then which run raised it, and whether a newer run resolved it. */
+export function mergedFindingMarkdown(finding: MergedLike, mark?: Mark): string {
+  const resolved = finding.status === 'resolved'
+  const head = finding.detail
+    ? findingMarkdown(finding.detail, mark)
+    : [`- **${finding.rule}**${finding.path ? ` \`${finding.path}:${finding.startLine ?? 1}\`` : ''}`, ...(finding.evidence ? [`  - Evidence: ${finding.evidence}`] : []), ...(mark ? [`  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ''}${mark.reason ? `: ${mark.reason}` : ''}`] : [])].join('\n')
+  const lines = head.split('\n')
+  if (resolved) lines[0] = lines[0].replace(/^- \*\*(.*?)\*\*/, '- ~~**$1**~~ (resolved)')
+  return [...lines, `  - Raised: ${raisedText(finding)}`, ...(resolved ? [`  - Resolved: ${resolvedText(finding)}`] : [])].join('\n')
+}
+
+/**
+ * Every finding of a target's review as Markdown: its subject and the newest
+ * finished run's verdict, then the open findings by section, then the
+ * resolved ones, marked. What `C` copies on a target's Findings.
+ */
+export function mergedFindingsMarkdown(subject: string, review: Review | undefined, findings: MergedLike[], markOf: (finding: MergedLike) => Mark | undefined): string {
+  const out = [`## Review: ${subject}${review?.title ? ` · ${review.title}` : ''}`]
+  if (review && layoutOf(review) === 'findings') out.push('', `**${verdictOf(review).text}**`)
+  const open = findings.filter((f) => f.status !== 'resolved')
+  for (const section of SECTIONS) {
+    const found = open.filter((f) => f.detail && (section.categories as readonly string[]).includes(f.detail.category))
+    if (found.length) out.push('', `### ${section.name}`, '', ...found.map((f) => mergedFindingMarkdown(f, markOf(f))))
+  }
+  const other = open.filter((f) => !f.detail)
+  if (other.length) out.push('', '### Other', '', ...other.map((f) => mergedFindingMarkdown(f, markOf(f))))
+  const resolved = findings.filter((f) => f.status === 'resolved')
+  if (resolved.length) out.push('', '### Resolved', '', ...resolved.map((f) => mergedFindingMarkdown(f, markOf(f))))
+  if (!findings.length) out.push('', 'No findings.')
+  return `${out.join('\n')}\n`
+}

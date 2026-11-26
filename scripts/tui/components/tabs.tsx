@@ -4,11 +4,14 @@ import {
   disputed, guideEntries, lineOf, handoff, howTested, locationOf, locationText, SECTIONS, titleOf, GROUPS,
   type Mark, type Review, type ReviewFinding,
 } from '../model'
-import { C, CHECK_GLYPH, GLYPH, MUTED, OUTCOME_GLYPH, riskTone, TONE } from '../theme'
+import { mergedTitle, raisedText, resolvedText, runDate, runSeq, runState, type MergedLike } from '../model'
+import { C, CHECK_GLYPH, GLYPH, MUTED, OUTCOME_GLYPH, riskTone, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
+import { runLevelText } from '../history'
+import type { RunSummary } from '../source'
 import { Badge } from './Pane'
 import type { Detail, Section } from './List'
 
-const markText = (mark: Mark | undefined): string =>
+export const markText = (mark: Mark | undefined): string =>
   !mark ? '' : mark.decision === 'filed' ? 'filed' : `dismissed${mark.kind ? `: ${mark.kind}` : ''}`
 
 function findingDetails(finding: ReviewFinding, mark: Mark | undefined): Detail[] {
@@ -40,6 +43,7 @@ export function findingSections(review: Review, marks: ReadonlyMap<string, Mark>
         const label = section.name === 'Also noted' ? `${finding.category}: ${titleOf(finding)}` : titleOf(finding)
         return {
           id: finding.findingId,
+          title: titleOf(finding),
           location: at,
           search: [titleOf(finding), finding.rule, finding.category, at?.path, finding.evidence.text, finding.fix],
           head: (selected: boolean) => (
@@ -67,6 +71,7 @@ export function guideSections(review: Review): Section[] {
       color: group === GROUPS[0] ? TONE.warn : group === GROUPS[1] ? C.accent : MUTED,
       items: inGroup.map((entry) => ({
         id: `${group}:${entry.path}`,
+        title: `${entry.path}:${lineOf(entry.line)}`,
         location: { path: entry.path, line: lineOf(entry.line) },
         search: [entry.path, ...entry.evidence, entry.why],
         head: (selected: boolean) => (
@@ -94,6 +99,7 @@ export function handoffSections(review: Review): Section[] {
       heading: 'Cases',
       items: cases.map(({ item, outcome, word }) => ({
         id: `case:${item.id}`,
+        title: `${item.title} (${item.risk}, ${word})`,
         search: [item.id, item.title, item.scenario, item.evidence, word],
         head: (selected: boolean) => (
           <Text>
@@ -114,6 +120,7 @@ export function handoffSections(review: Review): Section[] {
       heading: 'Check by hand',
       items: checks.map((check) => ({
         id: `check:${check.id}`,
+        title: `${check.id} ${check.title} (${check.risk}, ${check.result?.status ?? 'pending'})`,
         search: [check.id, check.title, check.expected, ...check.steps, check.result?.notes],
         head: (selected: boolean) => (
           <Text>
@@ -136,3 +143,116 @@ export function handoffSections(review: Review): Section[] {
     },
   ]
 }
+
+/** A merged finding's decision, as a mark: the reviewer's latest decision on it, on whichever run it was recorded. */
+export const mergedMark = (finding: MergedLike): Mark | undefined =>
+  finding.decision && (finding.decision.status === 'filed' || finding.decision.status === 'dismissed')
+    ? { decision: finding.decision.status, ...(finding.decision.dismissalKind ? { kind: finding.decision.dismissalKind } : {}), ...(finding.decision.reason ? { reason: finding.decision.reason } : {}) }
+    : undefined
+
+/** A merged finding's row id: unique even for a finding resolved and then raised again, which is listed twice. */
+export const mergedId = (finding: MergedLike, index: number): string => `${index}:${finding.lastRaised.id}:${finding.findingId}`
+
+/** What a merged finding says in full: its details from the run that last raised it (or its snapshot), then where it came from and where it stands. */
+export function mergedDetails(finding: MergedLike): Detail[] {
+  const mark = mergedMark(finding)
+  const own: Detail[] = finding.detail ? findingDetails(finding.detail, mark) : [
+    ...(finding.path ? [{ label: 'Where', text: `${finding.path}:${finding.startLine ?? 1}${finding.quote ? `  "${finding.quote}"` : ''}` }] : []),
+    ...(finding.evidence ? [{ label: 'Evidence', text: finding.evidence }] : []),
+    { label: 'Rule', text: finding.rule },
+    ...(mark ? [{ label: 'Decision', text: `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ''}` }] : []),
+  ]
+  return [
+    ...own,
+    { label: 'Raised', text: raisedText(finding) },
+    ...(finding.status === 'resolved' ? [{ label: 'Resolved', text: resolvedText(finding), color: TONE.good }] : []),
+  ]
+}
+
+/**
+ * The Findings tab of a target's review: every finding of its runs once,
+ * by category, each saying which run raised it (once more than one run
+ * did); the ones a newer run
+ * resolved in a Resolved section at the end, dimmed and struck through.
+ */
+export function mergedSections(findings: MergedLike[], width: number, { sources = true }: { /** Say on each row which run raised it: off when one run raised them all. */ sources?: boolean } = {}): Section[] {
+  const wide = width >= 80
+  const colors: Record<string, string> = { Blockers: TONE.bad, 'Should fix': TONE.warn, 'Also noted': C.info }
+  const indexed = findings.map((finding, index) => ({ finding, index }))
+  const item = ({ finding, index }: { finding: MergedLike; index: number }, also: boolean) => {
+    const mark = mergedMark(finding)
+    const resolved = finding.status === 'resolved'
+    const detail = finding.detail
+    const at = detail ? locationOf(detail) : finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : undefined
+    const title = mergedTitle(finding)
+    const label = also && detail ? `${detail.category}: ${title}` : title
+    const source = resolved ? resolvedText(finding) : raisedText(finding, true)
+    return {
+      id: mergedId(finding, index),
+      title,
+      location: at,
+      search: [title, finding.rule, detail?.category, at?.path, detail?.evidence.text ?? finding.evidence, detail?.fix, source, finding.status],
+      head: (selected: boolean) => (
+        <Text dimColor={resolved && !selected}>
+          {detail ? <><Badge tone={resolved ? 'neutral' : riskTone(detail.risk)}>{detail.risk}</Badge>{' '}</> : null}
+          {resolved ? <Text color={selected ? undefined : TONE.good}>{TONE_GLYPH.good} </Text> : null}
+          {mark && !resolved ? <Text color={selected ? undefined : mark.decision === 'filed' ? TONE.good : MUTED}>{mark.decision === 'filed' ? GLYPH.filed : GLYPH.dismissed} </Text> : null}
+          <Text bold={selected} strikethrough={resolved || mark?.decision === 'dismissed'}>{label}</Text>
+          {detail && disputed(detail) ? <Text color={selected ? undefined : MUTED}> (disputed)</Text> : null}
+          {mark && !resolved ? <Text color={selected ? undefined : MUTED}> [{markText(mark)}]</Text> : null}
+          {sources || resolved ? <Text color={selected ? undefined : MUTED}>  {source}</Text> : null}
+          {wide && at ? <Text color={selected ? undefined : MUTED}>  {locationText(at)}</Text> : null}
+        </Text>
+      ),
+      details: () => mergedDetails(finding),
+    }
+  }
+  const open = indexed.filter(({ finding }) => finding.status !== 'resolved')
+  return [
+    ...SECTIONS.map((section) => ({
+      heading: section.name,
+      color: colors[section.name],
+      items: open.filter(({ finding }) => finding.detail && (section.categories as readonly string[]).includes(finding.detail.category)).map((one) => item(one, section.name === 'Also noted')),
+    })),
+    // A finding whose run's review.json can't be read: its snapshot, without a category.
+    { heading: 'Other', color: MUTED, items: open.filter(({ finding }) => !finding.detail).map((one) => item(one, false)) },
+    { heading: 'Resolved', color: MUTED, items: indexed.filter(({ finding }) => finding.status === 'resolved').map((one) => item(one, false)) },
+  ]
+}
+
+/** The Runs tab: a target's runs, newest first, the one whose stages are open marked. */
+export function runSections(runs: RunSummary[], stagesOf: string | undefined): Section[] {
+  return [{
+    heading: 'Runs',
+    items: [...runs].reverse().map((run) => {
+      const state = runState(run)
+      const findings = run.codeFindings && run.state === 'finished' ? `${run.findings} finding${run.findings === 1 ? '' : 's'}` : ''
+      return {
+        id: run.id,
+        title: `run ${run.id} · ${runLevelText(run)} · ${state} · ${run.head.slice(0, 7)}`,
+        search: [run.id, runLevelText(run), state, run.head],
+        head: (selected: boolean) => (
+          <Text>
+            <Text bold={selected}>{`run ${runSeq(run.id)}`.padEnd(8)}</Text>
+            <Text color={selected ? undefined : MUTED}>{runLevelText(run).padEnd(13)}</Text>
+            <Text color={selected ? undefined : run.state === 'finished' ? undefined : run.state === 'active' || run.state === 'preparing' ? C.info : TONE.warn}>{`${run.state === 'active' || run.state === 'preparing' ? `${STAGE_GLYPH.running} ` : ''}${state}`.padEnd(13)}</Text>
+            <Text color={selected ? undefined : MUTED}>{run.head.slice(0, 7).padEnd(9)}{findings.padEnd(12)}{runDate(run.finishedAt ?? run.createdAt)}</Text>
+            {run.id === stagesOf ? <Text color={selected ? undefined : C.accent}>  · stages</Text> : null}
+          </Text>
+        ),
+        details: (): Detail[] => [
+          { label: 'Run', text: run.id },
+          { label: 'Level', text: runLevelText(run) },
+          { label: 'State', text: state },
+          { label: 'Head', text: run.head },
+          ...('incremental' in run ? [{ label: 'Reviewed', text: (run as RunSummary & { incremental: boolean }).incremental ? 'the commits since the last review' : 'the whole change' }] : []),
+          { label: 'Started', text: runDate(run.createdAt) },
+          ...(run.finishedAt ? [{ label: 'Finished', text: runDate(run.finishedAt) }] : []),
+          ...(findings ? [{ label: 'Findings', text: findings }] : []),
+          { label: '', text: 'enter shows its stages' },
+        ],
+      }
+    }),
+  }]
+}
+

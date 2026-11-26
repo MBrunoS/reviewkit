@@ -385,6 +385,18 @@ const LEVEL_TRAITS: Readonly<Record<StoredLevel, LevelTraits>> = {
 }
 
 /** What a level does, for a level alone (a history row, a usage sample). A level no run can have does nothing a level does. */
+/**
+ * Rows that each carry a level, in level order (lite → standard → deep → ultra,
+ * then any other level by name), each with the level's name as people read it:
+ * for screens that list levels side by side.
+ */
+export function inLevelOrder<T extends { level: string }>(rows: readonly T[]): (T & { levelLabel: string })[] {
+  const rank = (level: string) => { const i = (LEVELS as readonly string[]).indexOf(level); return i < 0 ? LEVELS.length : i }
+  return [...rows]
+    .sort((a, b) => rank(a.level) - rank(b.level) || a.level.localeCompare(b.level))
+    .map((row) => ({ ...row, levelLabel: isStoredLevel(row.level) ? levelName(row.level) : row.level }))
+}
+
 export const levelTraits = (level: string): LevelTraits => isStoredLevel(level) ? LEVEL_TRAITS[level] : NO_LEVEL
 
 // The stages a run has.

@@ -254,10 +254,21 @@ export const purposeText = (purpose: Purpose): string => purposeDefinition(purpo
 export function nextSteps(id: string, { waiting }: { waiting?: boolean } = {}): string[] {
   return [
     `Run ${id} is set up, and nothing reviews it yet: an agent session does the review. In the repository, ask your agent to resume it:`,
-    `  Claude Code: /reviewkit:review resume run ${id}   (/review with a manual install)`,
-    `  Codex: $review resume run ${id}`,
+    ...resumeLines(id),
     ...(waiting ? ['The run waits for you to confirm its estimate: the agent asks before any stage begins.'] : []),
     'Run progress follows it here while the agent works. To cancel it instead: reviewkit run cancel ' + id,
+  ]
+}
+
+/**
+ * How to hand a run back to an agent: the line to give it in Claude Code and
+ * in Codex. Resuming is the review skill's (an agent command), so the TUI
+ * only shows and copies this.
+ */
+export function resumeLines(id: string): string[] {
+  return [
+    `  Claude Code: /reviewkit:review resume run ${id}   (/review with a manual install)`,
+    `  Codex: $review resume run ${id}`,
   ]
 }
 

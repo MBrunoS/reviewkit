@@ -12,9 +12,10 @@ import { basename } from 'node:path'
 import { render } from 'ink'
 import { usageError, type Args } from '../review/args'
 import { App } from './app'
-import { initialRun, openSource, safeSource, type OpenedRun } from './source'
-import { keptGroups } from './process-group'
-import { openStarter, RUN_START_WAITING } from './start-preview'
+import { parseRunId } from '../review/runs'
+import { initialRun, openSource, safeSource } from './source'
+import { keptCommands, keptGroups, waitingMessage } from './process-group'
+import { openStarter } from './start-preview'
 import { openSetup } from './setup'
 import { MODE, PLAIN, screenColors } from './theme'
 
@@ -32,17 +33,16 @@ export async function main({ positionals }: Args): Promise<void> {
   if (positionals.length > 1) usageError('usage: reviewkit ui [<run|pr>]')
   const source = openSource()
   try {
-    // With no run named it opens on Home; a run, PR or target opens that run.
+    // With nothing named it opens on Home; a PR or target opens its review, and a run its target's review with that run selected.
     const named = positionals[0]
     const id = named === undefined ? undefined : initialRun(source.recent(), named, source.active())
-    // Open it before taking over the screen, so a bad run is a plain error:
-    // a finished run opens in the report browser, any other in run progress.
-    let initial: OpenedRun | undefined
-    let watch: string | undefined
+    // Read it before taking over the screen, so a bad run or target is a plain error.
+    let initial: { pr: number; run?: string } | undefined
     if (id !== undefined) {
-      const { run } = safeSource(source).progress(id)
-      if (run.state === 'finished') initial = source.open(id)
-      else watch = id
+      const safe = safeSource(source)
+      const { run } = safe.progress(id)
+      safe.openTarget(run.pr)
+      initial = { pr: run.pr, ...(named !== undefined && parseRunId(named) ? { run: id } : {}) }
     }
     // Truecolor: the terminal's own background and text colour become the theme's while the TUI runs, and go back on exit, however it exits.
     const recolor = MODE === 'truecolor' && !PLAIN && process.stdout.isTTY
@@ -51,7 +51,7 @@ export async function main({ positionals }: Args): Promise<void> {
       process.stdout.write(screenColors.set)
       process.once('exit', restore)
     }
-    const app = render(<App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} watch={watch} home={named === undefined} repo={repoName(source.root)} />, {
+    const app = render(<App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} home={named === undefined} repo={repoName(source.root)} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,
@@ -64,8 +64,8 @@ export async function main({ positionals }: Args): Promise<void> {
     await app.waitUntilExit().finally(() => {
       if (recolor) { restore(); process.off('exit', restore) }
     })
-    // ctrl-c closed the wizard while run start writes the run: this process waits for it (process-group.ts).
-    if (keptGroups()) console.error(RUN_START_WAITING)
+    // Closed while run start writes the run, or run cancel or finish changes it: this process waits for it (process-group.ts), and says which.
+    if (keptGroups()) console.error(waitingMessage(keptCommands()))
   } finally {
     source.close()
   }

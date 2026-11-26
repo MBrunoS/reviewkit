@@ -1,5 +1,6 @@
 /**
- * Copy text to the reader's clipboard (`y` and `Y` in the report browser).
+ * Copy text to the reader's clipboard: `c` copies the selected thing on any
+ * screen with something to copy, and `C` everything on the tab.
  *
  * It writes the OSC 52 sequence, which sets the clipboard through the
  * terminal itself (over SSH too, and in tmux with `set-clipboard on`), and
@@ -71,4 +72,9 @@ export function copyText(text: string, name: string, deps: ClipboardDeps = realD
     if (deps.run(program.command, program.args, text)) return { program: program.command }
   }
   return { file: deps.save(name, text) }
+}
+
+/** What the status bar says once `what` is copied (`as`: how, ` as Markdown`), or where it also went when no program took it. */
+export function copiedMessage(what: string, result: Copied, as = ''): string {
+  return result.program ? `copied ${what}${as}` : `copied ${what} via OSC 52 · also in ${result.file}`
 }

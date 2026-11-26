@@ -100,6 +100,12 @@ export const RUN_COMMANDS: Record<string, Command> = {
     audience: 'user',
     load: async () => ({ main: (await import('./run-start')).cancel }),
   },
+  finish: {
+    usage: 'run finish <run>',
+    summary: 'finish a delivered review that needs nothing more from you',
+    audience: 'user',
+    load: () => import('./run-finish'),
+  },
   wait: {
     usage: 'run wait <run> [--session <uuid>] --reason confirmation|reviewer',
     summary: 'record a wait for confirmation or reviewer input',
@@ -152,7 +158,7 @@ export const CHECK_COMMANDS: Record<string, Command> = {
  */
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
-    usage: 'run <start|cancel|wait|resume> [options]',
+    usage: 'run <start|cancel|finish|wait|resume> [options]',
     summary: 'start or manage a review run',
     subcommands: RUN_COMMANDS,
   },
@@ -217,7 +223,8 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     'finding remove': { usage: 'finding remove <run> <finding-id>', summary: 'remove a finding', audience: 'agent' },
     'finding file': { usage: 'finding file <run> <finding-id>… [--reason <text>]', summary: 'record that you filed a finding, and where', audience: 'user' },
     'finding dismiss': { usage: 'finding dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>]', summary: 'record that you dismissed a finding, and why', audience: 'user' },
-    'finding status': { usage: 'finding status <run> [--json]', summary: "what happened to a run's findings", audience: 'user' },
+    'finding status': { usage: 'finding status <run|pr|target> [--json]', summary: "what happened to a run's findings, or to all of a PR's or target's", audience: 'user' },
+    'finding resolved': { usage: 'finding resolved <run> [--json]', summary: 'the earlier findings a run no longer raises, as the section its PR comment ends with', audience: 'agent' },
   }, {
     options: { json: flag, reason: value, kind: value },
     load: () => import('./findings'),
@@ -435,9 +442,8 @@ export function helpText({ audience = 'user', all = false }: { audience?: Audien
     'usage: reviewkit <command> [args]',
     '',
     ...(audience === 'agent' && !all ? plumbing : [
-      // One line, so every command a person types still fits one 24-line screen.
+      // One line, right above the list, so every command a person types still fits one 24-line screen.
       'Run /review <N> in Claude Code or $review <N> in Codex. Which fits: docs/choosing-a-review.md',
-      '',
       ...user,
       ...(all ? ['', ...plumbing] : []),
     ]),

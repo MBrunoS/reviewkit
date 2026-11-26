@@ -6,8 +6,10 @@ import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { runStatus } from '../../../scripts/review/lifecycle'
 import { getRun, openDb, openRepoDb, saveUsageCollection } from '../../../scripts/review/state'
+import { keptCommands, waitingMessage } from '../../../scripts/tui/process-group'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
-import { ACTIONS } from '../../../scripts/tui/screens/ReportBrowser'
+import { ACTIONS, countOf } from '../../../scripts/tui/screens/ReportBrowser'
+import { RUN_ACTIONS, RUN_LOCAL_ACTIONS } from '../../../scripts/tui/run-commands'
 import { initialRun, openSource } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
 import { makeRepo, seedActive, seedRun } from './seed'
@@ -85,8 +87,98 @@ describe('the TUI data source', () => {
 
   it('offers only commands a person types (#123)', () => {
     const user = COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name)
-    for (const action of ACTIONS) expect(user, action.command).toContain(action.command)
+    for (const action of [...ACTIONS, ...RUN_ACTIONS]) expect(user, action.command).toContain(action.command)
     expect(user).toContain('ui')
+    // Resuming is the review skill's: the TUI copies the line for the agent, and runs no command for it.
+    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')?.audience).toBe('agent')
+    expect(RUN_ACTIONS.map((action) => action.command)).not.toContain('run resume')
+    expect(RUN_LOCAL_ACTIONS.map((action) => action.key)).toEqual(['R'])
+  })
+
+  it('merges the runs of a target into one review: its timeline, its findings with their details, and the newest finished run\'s report', () => {
+    const first = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h1' })
+    const going = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h3', finish: false })
+    const source = openSource(root)
+    try {
+      expect(source.targets()).toHaveLength(1)
+      const [target] = source.targets()
+      expect(target).toMatchObject({ pr: 7, target: 'pr-7', subject: 'PR #7', findings: { open: 5, resolved: 0 } })
+      // Newest first: the run still going, then the code review.
+      expect(target.runs.map((run) => [run.id, run.state])).toEqual([[going.id, 'active'], [first.id, 'finished']])
+      const opened = source.openTarget(7)
+      expect(opened.runs.map((run) => [run.id, run.findings])).toEqual([[first.id, 5], [going.id, 0]])
+      expect(opened.codeReview).toBe(true)
+      // The newest finished run gives the verdict and the report's other tabs.
+      expect(opened.latest?.run.id).toBe(first.id)
+      // Each finding once, raised by the code review, with its details from that run's review and where a decision goes.
+      expect(opened.findings).toHaveLength(5)
+      expect(opened.findings[0]).toMatchObject({ firstRaised: { id: first.id, head: 'h1' }, lastRaised: { id: first.id }, decideOn: { run: first.id } })
+      expect(opened.findings.find((f) => f.findingId === BLOCKER)?.detail?.title).toBe('Tenant check is skipped on the retry path')
+      expect(() => source.openTarget(8)).toThrow(/no review of PR #8 here/)
+      // Finish refuses a run with no report, and says why.
+      expect(source.finishRefusal(going.id)).toMatch(/has no finished report yet/)
+      expect(source.finishRefusal(first.id)).toMatch(/already finished/)
+    } finally {
+      source.close()
+    }
+  })
+
+  it('lists every target with a run: one only interrupted, or only cancelled, too', () => {
+    const file = process.env.REVIEWKIT_STATE_DB!
+    seedRun(file, root, codeReview(), { head: 'h1' })
+    // PR 8's only run was cancelled; PR 9's only run is interrupted, its headless lease run out.
+    const cancelled = seedActive(file, root, { head: 'h8' })
+    const db = openDb(file)
+    db.prepare("UPDATE runs SET pr = 8, state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
+    db.close()
+    const interrupted = seedActive(file, root, { head: 'h9', mode: 'headless' })
+    const again = openDb(file)
+    again.prepare("UPDATE runs SET pr = 9, state = 'interrupted', disposition = 'interrupted' WHERE key = ?").run(interrupted.key)
+    again.close()
+    const source = openSource(root)
+    try {
+      const targets = source.targets()
+      expect(targets.map((target) => [target.pr, target.runs.map((run) => run.state)]).sort()).toEqual([[7, ['finished']], [8, ['abandoned']], [9, ['interrupted']]])
+      expect(targets.find((target) => target.pr === 7)?.findings).toEqual({ open: 5, dismissed: 0, resolved: 0 })
+      expect(targets.find((target) => target.pr === 8)?.findings).toBeUndefined()
+    } finally {
+      source.close()
+    }
+  })
+
+  it('counts a dismissed finding as dismissed in history and off the Findings tab\'s count', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const source = openSource(root)
+    try {
+      await source.decide(run.id, [BLOCKER], 'dismiss', 'not worth it', 'not-worth-it')
+      expect(source.targets()[0].findings).toEqual({ open: 4, dismissed: 1, resolved: 0 })
+      expect(countOf('Findings', source.openTarget(7))).toBe(4)
+    } finally {
+      source.close()
+    }
+  })
+
+  it('cancels and finishes a run as `reviewkit run cancel|finish` do, in a child process, and passes on their refusal', async () => {
+    const first = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h1' })
+    const going = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h2', finish: false })
+    const source = openSource(root)
+    try {
+      await expect(source.act(going.id, 'finish')).rejects.toThrow(/has no finished report yet/)
+      let ticks = 0
+      const timer = setInterval(() => { ticks++ }, 5)
+      const cancelling = source.act(going.id, 'cancel')
+      // Kept on exit, and named: quitting now says run cancel is still running, not run start.
+      expect(keptCommands()).toEqual(['run cancel'])
+      expect(waitingMessage(keptCommands())).toBe('reviewkit ui: run cancel is still running; waiting for it to finish (ctrl-c stops it)')
+      expect(await cancelling).toEqual([`run ${going.id}: cancelled`])
+      expect(keptCommands()).toEqual([])
+      clearInterval(timer)
+      expect(ticks).toBeGreaterThan(0)
+      expect(source.openTarget(7).runs.at(-1)).toMatchObject({ id: going.id, state: 'abandoned' })
+      await expect(source.act(first.id, 'cancel')).rejects.toThrow(/only an active, preparing or interrupted run can be cancelled/)
+    } finally {
+      source.close()
+    }
   })
 
   it("measures a run's tokens in a child process, as status --verbose --json reports them, without blocking", async () => {
