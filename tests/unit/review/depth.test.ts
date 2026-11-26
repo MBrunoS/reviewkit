@@ -95,9 +95,10 @@ describe('review depth', () => {
 })
 
 describe('built-in risk paths (#120)', () => {
-  it('matches auth, permissions, tenancy, migrations, payments, and database, ORM and API contract schemas', () => {
+  it('matches auth (OAuth, authn, authz too), permissions, tenancy, migrations, payments, and database, ORM and API contract schemas', () => {
     for (const path of [
       'src/auth/session.ts', 'app/permissions.py', 'lib/tenancy/scope.rb', 'db/migrations/0042_add_index.sql', 'src/payments/charge.ts',
+      'src/oauth/callback.ts', 'lib/oauth2/token.ts', 'lib/oauth2.ts', 'src/server/oauth.ts', 'src/authn/login.ts', 'src/authz/policy.ts', 'api/authz.go',
       'prisma/schema.prisma', 'packages/db/prisma/seed.ts', 'src/models.prisma', 'drizzle/0001_init.sql', 'alembic/versions/abc.py',
       'db/schema.rb', 'db/structure.sql', 'sql/schema.sql', 'packages/db/schema.sql', 'src/db/schema.ts',
       'packages/database/src/schema/users.ts', 'server/db/user-schema.ts', 'db/schema/generated.ts',
@@ -112,6 +113,7 @@ describe('built-in risk paths (#120)', () => {
       'spec/review.schema.json', 'spec/stats.schema.json', 'src/forms/create-api-key-form-schema.ts',
       'apps/web/src/features/vehicles/vehicle-form-schema.ts', 'src/forms/user.schema.ts', 'spec/schema/review.json',
       'docs/schema.md', 'src/authoring/editor.ts', 'src/dbg/schema.json', 'src/schemaless.ts', 'src/protocol.ts',
+      'src/author.ts', 'docs/authoring.md', 'src/oauthor.ts', 'src/oauth3/x.ts', 'src/authzone.ts',
       'src/queries/getUser.graphql', 'src/components/UserCard.gql', 'public/swagger-ui/index.css', 'public/swagger-ui/config.json', 'src/swagger-theme.css', 'docs/openapi-guide.md',
     ]) expect(riskPath([path], []), path).toBeUndefined()
   })

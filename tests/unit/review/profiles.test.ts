@@ -40,7 +40,7 @@ function profileView(): { instructions: string[]; specs: Record<string, unknown>
   for (const [purpose, runConfig] of Object.entries(CONFIGS)) {
     for (const level of STORED_LEVELS) {
       for (const stage of STAGES) {
-        const spec = stageSpec({ ...run, level, config: runConfig }, stage, 'claude', settings, root, 1000)
+        const spec = stageSpec({ ...run, level, config: runConfig }, stage, 'claude', settings, root)
         specs[`${purpose} ${level} ${stage}`] = {
           purpose: 'purpose' in spec ? spec.purpose : null,
           skill: basename(dirname(spec.skillPath)),
