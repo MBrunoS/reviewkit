@@ -10,6 +10,7 @@ import { STORED_LEVELS } from '../../../scripts/review/depth'
 import { closeoutLines } from '../../../scripts/review/delivery'
 import { addFinding } from '../../../scripts/review/findings'
 import { renderReport, renderReview } from '../../../scripts/review/report'
+import { resolveProfile } from '../../../scripts/review/profiles'
 import { reviewPageDoc } from '../../../scripts/review/review-page'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { ensureRepo, getRun, openDb, startRun, type Db, type RunConfig } from '../../../scripts/review/state'
@@ -113,7 +114,7 @@ function savedView(ref: (text: string) => string, dir: string): Record<string, u
 }
 
 /** `check report`'s length warning for a code review at a level, or at none. */
-const lengthWarningAt = (level: string | undefined, report: string) => lengthWarning(level ?? '', report)
+const lengthWarningAt = (level: string | undefined, report: string) => lengthWarning(level ? resolveProfile('review', level).report : {}, report)
 
 const settings = mergeSettings({})
 const baseConfig: RunConfig = { schema: 1, version: '0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }

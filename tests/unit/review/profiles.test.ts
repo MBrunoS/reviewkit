@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { STORED_LEVELS } from '../../../scripts/review/depth'
-import { PURPOSES, profileOf, resolveProfile } from '../../../scripts/review/profiles'
+import { LITE_NOTE, PURPOSES, profileOf, resolveProfile, reviewReportProfile, runReportProfile, STANDARD_NOTE } from '../../../scripts/review/profiles'
+import { CODE_REVIEW_REPORT } from '../../../scripts/review/report'
 import { STAGES } from '../../../scripts/review/runs'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { executeOnDemand, stageSpec } from '../../../scripts/review/stage-spec'
+import { TESTING_REPORT } from '../../../scripts/review/testing-report'
 import type { Run } from '../../../scripts/review/state'
 
 const root = resolve(__dirname, '../../..')
@@ -121,5 +123,55 @@ describe('profiles', () => {
     const source = readFileSync(join(root, 'scripts/review/stage-spec.ts'), 'utf8')
     expect(source).not.toMatch(/isTestingRun|TESTING_PURPOSE|from '\.\/testing'/)
     expect(source).not.toMatch(/'(?:lite|standard)'/)
+  })
+})
+
+describe('report profiles', () => {
+  it('gives a QA run the testing report and a code review the code review report, at every level', () => {
+    for (const level of STORED_LEVELS) {
+      expect(resolveProfile('testing', level).report.view).toBe(TESTING_REPORT)
+      expect(resolveProfile('review', level).report.view).toBe(CODE_REVIEW_REPORT)
+      expect(resolveProfile('testing', level).report.sections).toEqual([])
+      expect(resolveProfile('review', level).report.sections.map((section) => section.heading)).toEqual(['Blockers', 'Should fix', 'Test improvements', 'Follow-ups'])
+    }
+  })
+
+  it('puts what each level says and allows in the report in its profile', () => {
+    const report = (level: string) => resolveProfile('review', level).report
+    expect(report('lite')).toMatchObject({ leftOut: LITE_NOTE, verifierOff: 'Lite', fastApproval: true, suggestsDeep: false, verificationScope: 'claims' })
+    expect(report('standard')).toMatchObject({ scopeNote: STANDARD_NOTE, suggestsDeep: true, verificationScope: 'demoted-blockers', lengthTarget: 50, fastApproval: false })
+    expect(report('ultra')).toMatchObject({ ultraNotes: true, verifiesEveryFinding: true, verificationScope: 'claims' })
+    for (const level of ['deep', 'quick']) {
+      expect(report(level)).toMatchObject({ ultraNotes: false, verifiesEveryFinding: false, suggestsDeep: false, fastApproval: false, verificationScope: 'claims' })
+      expect(report(level)).not.toHaveProperty('leftOut')
+      expect(report(level)).not.toHaveProperty('lengthTarget')
+    }
+    // A QA report has no findings to shorten.
+    expect(resolveProfile('testing', 'standard').report).not.toHaveProperty('lengthTarget')
+  })
+
+  it('reads a run by its recorded purpose and level, and a saved review by what review.json records', () => {
+    expect(runReportProfile({ level: 'lite', config: { purpose: 'testing' } })).toBe(resolveProfile('testing', 'lite').report)
+    expect(runReportProfile({ level: 'deep', config: null })).toBe(resolveProfile('review', 'deep').report)
+    expect(reviewReportProfile({ purpose: 'testing', level: 'standard' })).toBe(resolveProfile('testing', 'standard').report)
+    expect(reviewReportProfile({ purpose: 'codeReview', level: 'ultra' })).toBe(resolveProfile('review', 'ultra').report)
+    expect(reviewReportProfile({ level: 'lite' })).toBe(resolveProfile('review', 'lite').report)
+  })
+
+  it('gives a review saved without a level, or a run at a level no run can have, none of a level\'s notes or allowances', () => {
+    for (const report of [reviewReportProfile({}), runReportProfile({ level: 'huge' }), reviewReportProfile({ purpose: 'testing' })]) {
+      expect(report).toMatchObject({ suggestsDeep: false, ultraNotes: false, verificationScope: 'claims', verifiesEveryFinding: false, fastApproval: false })
+      for (const field of ['leftOut', 'scopeNote', 'verifierOff', 'lengthTarget']) expect(report).not.toHaveProperty(field)
+    }
+    expect(reviewReportProfile({ purpose: 'testing' }).view).toBe(TESTING_REPORT)
+    expect(runReportProfile({ level: 'huge' }).view).toBe(CODE_REVIEW_REPORT)
+  })
+
+  it('leaves the report and its checks no purpose check or level literal of their own', () => {
+    for (const file of ['report.ts', 'check-report.ts', 'check-review.ts', 'delivery.ts', 'adapters.ts', 'verification.ts']) {
+      const source = readFileSync(join(root, 'scripts/review', file), 'utf8')
+      expect(source, file).not.toMatch(/isTestingRun|isTestingReview|TESTING_PURPOSE|from '\.\/testing'|purpose === 'testing'/)
+      expect(source, file).not.toMatch(/level [!=]==? '|'(?:lite|standard|deep|ultra|quick)'/)
+    }
   })
 })
