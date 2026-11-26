@@ -8,7 +8,7 @@ Every `.md` under `docs/` (other than this index) is listed here exactly once. N
 - `how-it-works.md` — The idea behind the review, the two phases, what each stage does, and the rules that shape the findings
 - [`review-spec.md`](review-spec.md) — the versioned JSON contract for review consumers.
 - `the-report.md` — How to read `report.md`: the verdict line, the four finding categories, and every section
-- [Browsing a review in the terminal](tui.md) — `reviewkit ui`: the verdict, findings, reading guide and QA hand-off full screen, with keys to file or dismiss a finding
+- [Browsing a review in the terminal](tui.md) — `reviewkit ui`: a run's stages, tokens and revert check while it runs; then the verdict, findings, reading guide and QA hand-off full screen, with keys to file or dismiss a finding
 - [Compare review runs](review-comparison.md) — Usage, timing, finding differences and cost estimates
 - [Export review stats](stats-export.md) — `reviewkit status --verbose`: the summary, and the versioned JSON and CSV export contract
 - [The review as a web page](the-report.md#the-review-as-a-web-page) — `reviewkit report <run|pr> --open`: one review as a self-contained HTML page

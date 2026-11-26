@@ -33,7 +33,7 @@ import { openRun, repoRoot } from './run-context'
 import { needsDeep, renderRecord, requireHumanConfirmation } from './report'
 import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, STAGES, type RunState, type Stage, type StageAction } from './runs'
-import { checkStep, coordinatorWait, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
+import { checkStep, coordinatorWait, runDetails, finishedRuns, hashArtifacts, recordArtifactHashes, leaseExpired, openRepoDb, recordArtifacts, Refused, reportDone, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
 import { independent, knownModel, modelName } from './verification'
 import { mutationStage, secondExplainStage } from './settings'
 import { enabledLenses, lensOutputProblem } from './ultra-lenses'
@@ -204,6 +204,8 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   })
 }
 
+export { runDetails }
+
 const AFTER_WORD: Record<StageAction, string> = { begin: 'begun', done: 'done', fail: 'failed', skip: 'skipped' }
 
 export function next({ positionals, values }: Args): void {
@@ -236,22 +238,6 @@ export function next({ positionals, values }: Args): void {
   }
 }
 
-export function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>) {
-  const expired = run.state === 'active' && leaseExpired(run)
-  const state: RunState = expired ? 'interrupted' : run.state
-  const draft = run.mode === 'headless' && run.headlessLeaseUntil === undefined && !run.coordinatorSession
-    && reportDone(db, run.key)
-  const stopped = state === 'abandoned' || state === 'interrupted'
-  const activity = state !== 'active' ? undefined : draft ? 'draft' : run.waitingFor ? 'waiting'
-    : stages.some((row) => row.state === 'running') ? 'analyzing' : 'ready'
-  return {
-    state, activity, coordinatorSession: run.coordinatorSession, waitingFor: state === 'active' ? run.waitingFor : undefined,
-    disposition: expired ? 'interrupted' : stopped ? run.disposition : undefined,
-    dispositionDetail: expired ? 'Headless coordinator lease expired' : stopped ? run.dispositionDetail : undefined,
-    dispositionAt: expired ? new Date(run.headlessLeaseUntil!).toISOString() : stopped ? run.dispositionAt : undefined,
-    replacedBy: run.replacedBy, finishedAt: run.finishedAt,
-  }
-}
 
 function dispositionText({ disposition, dispositionAt, dispositionDetail, replacedBy }: Pick<Run, 'disposition' | 'dispositionAt' | 'dispositionDetail' | 'replacedBy'>): string {
   return (disposition ? ` · ${disposition}${dispositionAt ? ` at ${dispositionAt}` : ''}` : '')

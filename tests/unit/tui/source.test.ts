@@ -43,7 +43,7 @@ describe('the TUI data source', () => {
       expect(initialRun(recent, 'pr-7')).toBe(second.id)
       expect(initialRun(recent, first.id)).toBe(first.id)
       expect(initialRun([])).toBeUndefined()
-      expect(() => initialRun(recent, '8')).toThrow(/PR #8 has no finished review here/)
+      expect(() => initialRun(recent, '8')).toThrow(/PR #8 has no review here/)
       expect(() => initialRun(recent, 'nope')).toThrow(/not a run, PR or target: nope/)
       const opened = source.open(first.id)
       expect(opened.review?.findings).toHaveLength(5)

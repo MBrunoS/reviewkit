@@ -1,0 +1,196 @@
+/**
+ * The run progress screen's view model (#124): a run's stages, budget and
+ * revert check as the state database records them, turned into the words and
+ * tones the screen draws. Pure: no terminal, no database, no clock (callers
+ * pass `now`). source.ts reads the database into a RunProgress.
+ */
+import type { BudgetState, Decision } from '../review/budget'
+import type { RunState, Stage, StageState } from '../review/runs'
+import { formatTokens } from '../review/usage'
+import type { Tone } from './model'
+import type { RunSummary } from './source'
+
+export interface StageProgress {
+  stage: Stage
+  state: StageState
+  /** Why it was skipped, or what failed. */
+  reason?: string
+  startedAt?: string
+  endedAt?: string
+  model?: string
+  /** Why a stage meant for a subagent ran inline. */
+  inlineReason?: string
+  /** Pending in a run still going: its prerequisites not yet done or skipped (runs.ts PREREQUISITES). */
+  waitingOn: Stage[]
+  /** Pending or failed, and allowed to begin (again) now. */
+  ready: boolean
+  /** What the run's profile says about this stage (profiles.ts), e.g. a Lite run's single pass. */
+  note?: string
+}
+
+export interface BudgetProgress {
+  /** The soft input-token budget, or null for none. */
+  tokens: number | null
+  /** Input tokens measured from the host logs, or the last count the run recorded; null when neither exists. */
+  used: number | null
+  state: BudgetState
+  decision: Decision | null
+  /** The interactive reviewer has to choose before optional work goes on (budget.ts `assess`). */
+  decisionRequired: boolean
+  optionalPending: Stage[]
+}
+
+export type RevertState = 'off' | 'waiting' | 'running' | 'done' | 'not run'
+
+export interface RevertProgress {
+  state: RevertState
+  text: string
+}
+
+/** One read of a run in progress: what `reviewkit status <run>` shows, with its budget and revert check. */
+export interface RunProgress {
+  run: RunSummary
+  /** `interrupted` too when a headless run's lease ran out, as `status` reports it. */
+  state: RunState
+  mode: 'interactive' | 'headless'
+  /** Active only: analyzing (a stage running), ready (one may begin), waiting (for a person), draft (a headless draft). */
+  activity?: 'analyzing' | 'ready' | 'waiting' | 'draft'
+  waitingFor?: string
+  disposition?: string
+  dispositionDetail?: string
+  dispositionAt?: string
+  createdAt: string
+  finishedAt: string | null
+  stages: StageProgress[]
+  budget: BudgetProgress
+  revert: RevertProgress
+}
+
+/** What measuring the host logs found: `status --verbose`'s input-token total, and why it may be short. */
+export interface Usage {
+  used: number | null
+  gaps: string[]
+}
+
+/** The run has stopped changing: polling it again shows nothing new. */
+export const settled = (progress: Pick<RunProgress, 'state'>): boolean => progress.state === 'finished' || progress.state === 'abandoned'
+
+/** "12s", "3m 05s", "1h 02m". */
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
+}
+
+const at = (iso: string | null | undefined): number | undefined => {
+  const t = iso ? Date.parse(iso) : NaN
+  return Number.isNaN(t) ? undefined : t
+}
+
+/** How long the run has taken: to now while it goes on, to its end once it stopped. */
+export function runElapsed(progress: RunProgress, now: number): string {
+  const start = at(progress.createdAt)
+  if (start === undefined) return '-'
+  const end = at(progress.finishedAt) ?? (progress.state === 'active' || progress.state === 'preparing' ? now : at(progress.dispositionAt) ?? now)
+  return duration(end - start)
+}
+
+/** A stage's time: running so far, or from begin to end. Blank for a stage that never began. */
+export function stageElapsed(stage: StageProgress, now: number): string {
+  const start = at(stage.startedAt)
+  if (start === undefined) return ''
+  if (stage.state === 'running') return duration(now - start)
+  const end = at(stage.endedAt)
+  return end === undefined ? '' : duration(end - start)
+}
+
+export const STAGE_TONE: Record<StageState, Tone | 'muted' | 'accent' | undefined> = {
+  pending: undefined, running: 'accent', done: 'good', skipped: 'muted', failed: 'bad',
+}
+
+/** What follows a stage's state on its row: the skip reason, the failure, what it waits for, the model that did it. */
+export function stageDetail(stage: StageProgress): string {
+  const parts: string[] = []
+  switch (stage.state) {
+    case 'skipped':
+    case 'failed':
+      parts.push(stage.reason ?? (stage.state === 'failed' ? 'Stage failed' : 'no reason recorded'))
+      break
+    case 'pending':
+      parts.push(stage.ready ? 'ready to begin' : stage.waitingOn.length ? `after ${stage.waitingOn.join(', ')}` : 'not begun')
+      break
+    case 'done':
+      if (stage.model) parts.push(stage.model)
+      if (stage.inlineReason) parts.push(`ran inline: ${stage.inlineReason}`)
+      break
+    case 'running':
+      break
+  }
+  if (stage.note && (stage.state === 'pending' || stage.state === 'running')) parts.push(stage.note)
+  return parts.join(' · ')
+}
+
+/** The line under the title: where the run is, and how long it has taken. */
+export function runLine(progress: RunProgress, now: number): { text: string; tone: Tone | 'accent' } {
+  const elapsed = runElapsed(progress, now)
+  const running = progress.stages.filter((s) => s.state === 'running').map((s) => s.stage)
+  const ready = progress.stages.filter((s) => s.ready).map((s) => s.stage)
+  switch (progress.state) {
+    case 'finished':
+      return { text: `Finished in ${elapsed} · enter opens the report`, tone: 'good' }
+    case 'abandoned':
+      return { text: `Stopped after ${elapsed}: ${progress.disposition ?? 'abandoned'}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ''}`, tone: 'bad' }
+    case 'interrupted':
+      return { text: `Interrupted after ${elapsed}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ''}`, tone: 'warn' }
+    case 'preparing':
+      return { text: `Preparing the workspace · ${elapsed}`, tone: 'accent' }
+    case 'active':
+      if (progress.activity === 'waiting') return { text: `Waiting for the ${progress.waitingFor ?? 'reviewer'}: answer in the agent session · ${elapsed}`, tone: 'warn' }
+      if (progress.activity === 'draft') return { text: `Headless draft ready; finish it from an agent session · ${elapsed}`, tone: 'accent' }
+      if (progress.budget.decisionRequired) return { text: `Budget checkpoint: waiting for your choice · ${elapsed}`, tone: 'warn' }
+      if (running.length) return { text: `Running ${running.join(', ')} · ${elapsed}`, tone: 'accent' }
+      return { text: `${ready.length ? `Next: ${ready.join(', ')}` : 'Between stages'} · ${elapsed}`, tone: 'accent' }
+  }
+}
+
+/** The tokens line: what the run used against its soft budget. `measuredAgo` is how long ago the logs were read, when they were. */
+export function tokensLine(budget: BudgetProgress, gaps: string[], measuredAgo?: number): { text: string; tone?: Tone } {
+  const used = budget.used === null ? undefined : `~${formatTokens(budget.used)}`
+  const when = measuredAgo === undefined ? '' : ` · measured ${duration(measuredAgo)} ago`
+  // Nothing measured: before the first read of the logs, or what that read found missing (collectUsage's gaps).
+  const unknown = measuredAgo === undefined ? 'not measured yet' : (gaps[0]?.replace(/\.$/, '') ?? 'no usage in the host logs yet')
+  switch (budget.state) {
+    case 'none':
+      return { text: `${used ? `${used} input tokens` : unknown} · no token budget${when}` }
+    case 'unmeasured':
+      return { text: `? of ${formatTokens(budget.tokens!)} input tokens · ${unknown}${when}` }
+    case 'within':
+      return { text: `${used} of ${formatTokens(budget.tokens!)} input tokens · within the soft budget${when}`, tone: 'good' }
+    case 'spent': {
+      const decided = budget.decision === 'continue' ? '; continued past it' : budget.decision === 'finish' ? '; optional work stopped' : ''
+      return { text: `${used} of ${formatTokens(budget.tokens!)} input tokens · budget spent${decided}${when}`, tone: budget.decision ? 'warn' : 'bad' }
+    }
+  }
+}
+
+export const REVERT_TONE: Record<RevertState, Tone | 'muted' | 'accent'> = {
+  off: 'muted', waiting: 'muted', 'not run': 'muted', running: 'accent', done: 'good',
+}
+
+/**
+ * The budget checkpoint, read-only: who answers it and the command that
+ * records the answer. `budget --continue|--finish` is an agent command
+ * (COMMAND_REGISTRY), refused outside the run's coordinator session, so the
+ * reviewer answers the agent that asks, not this screen.
+ */
+export function checkpointLines(progress: RunProgress): string[] {
+  const { budget, run } = progress
+  if (!budget.decisionRequired) return []
+  return [
+    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(', ')}).`,
+    'Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.',
+    `It records the answer with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`.`,
+  ]
+}
