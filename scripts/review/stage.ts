@@ -123,8 +123,9 @@ export function guardFinish(run: Run, action: StageAction): void {
  * must pass their review checks, and with an `attempt` it must be the stage's
  * current attempt. Records the output's hash. Throws `Refused` and changes
  * nothing when a check fails, so the stage stays running and can be fixed.
+ * `reason` is recorded on the done stage, as `run finish` notes how it finished.
  */
-export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt, inlineReason }: { model?: string; session?: string; attempt?: string; inlineReason?: string } = {}): Run {
+export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt, inlineReason, reason }: { model?: string; session?: string; attempt?: string; inlineReason?: string; reason?: string } = {}): Run {
   // Owner, state and attempt first: a stale worker must hear that, not to write the output the live attempt owns.
   const { stages } = checkStep(db, run.key, 'done', stage, { session, attempt })
   if (stage === 'second-explain') {
@@ -167,7 +168,7 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
   } catch (error) {
     throw new Refused(`could not read ${stage}'s output to record it: ${(error as Error).message}`)
   }
-  return stageStep(db, run.key, 'done', stage, undefined, {
+  return stageStep(db, run.key, 'done', stage, reason, {
     model,
     inlineReason,
     session,

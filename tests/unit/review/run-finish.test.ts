@@ -1,0 +1,170 @@
+// `reviewkit run finish` (#153, #154): finishing a delivered review from the command line when nothing needs the reviewer.
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
+import { renderReport } from '../../../scripts/review/report'
+import { FINISH_REASON, finishRefusal, finishRun } from '../../../scripts/review/run-finish'
+import {
+  ensureRepo, getRun, lastFinished, openDb, Refused, stagesOf, stageStep, startRun, usageCollectionOf,
+  type Db, type Run, type StartRun,
+} from '../../../scripts/review/state'
+import type { UsageCollection } from '../../../scripts/review/usage'
+
+const SESSION = '11111111-2222-3333-4444-555555555555'
+const CHECK = {
+  id: 'M1', title: 'Offline retry', risk: 'H', kind: 'web', startingState: 'Editor signed in with an unsaved task.',
+  steps: ['Set Network to Offline', 'Save the task', 'Restore Online'], expected: 'One task appears after the retry.',
+  breakCondition: { notApplicable: 'Saving has no other path.' },
+}
+
+let dir: string
+let repoDir: string
+let db: Db
+let repo: number
+let base: string
+let head: string
+let pr = 0
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'reviewkit-run-finish-'))
+  repoDir = join(dir, 'repo')
+  mkdirSync(join(repoDir, 'src'), { recursive: true })
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: repoDir, encoding: 'utf8', stdio: 'pipe' }).trim()
+  git('init', '--quiet')
+  writeFileSync(join(repoDir, 'src', 'values.ts'), 'export const value = 0\n')
+  git('add', '.')
+  git('commit', '-qm', 'Base')
+  base = git('rev-parse', 'HEAD')
+  writeFileSync(join(repoDir, 'src', 'values.ts'), 'export const value = 1\n')
+  git('commit', '-qam', 'Value')
+  head = git('rev-parse', 'HEAD')
+  db = openDb(join(dir, 'state.db'))
+  repo = ensureRepo(db, repoDir)
+})
+afterEach(() => {
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/** A run whose report is drafted and done, at the point a session stops after delivering it. */
+function delivered({ prose = { trivial: 'Trivial: sets the value to 1.' } as Record<string, unknown>, report = true, handoff = 'skip' as 'skip' | 'pending', ...over }: Partial<StartRun> & { prose?: Record<string, unknown>; report?: boolean; handoff?: 'skip' | 'pending' } = {}): Run {
+  pr++
+  const result = startRun(db, { repo, pr, root: repoDir, base, mergeBase: base, head, level: 'standard', incremental: false, previous: null, skip: { nearby: 'off', execute: 'off' }, ...over })
+  if (!('started' in result)) throw new Error('expected a new run')
+  const run = result.started
+  const ws = join(repoDir, run.workspace)
+  mkdirSync(ws, { recursive: true })
+  writeFileSync(join(ws, 'intent.md'), `# PR #${pr}: Set the value\nhttps://github.com/example/values/pull/${pr} — by @test\n`)
+  writeFileSync(join(ws, 'plan.md'), '# Plan\n\n## Cases\n- Setting works.\n')
+  writeFileSync(join(ws, 'report-prose.json'), JSON.stringify(prose))
+  const session = over.coordinatorSession
+  if (over.waitingFor) return run
+  for (const stage of ['plan', 'explain', 'audit'] as const) {
+    stageStep(db, run.key, 'begin', stage, undefined, { session })
+    stageStep(db, run.key, 'done', stage, undefined, { session })
+  }
+  if (!report) return getRun(db, repo, run.id)!
+  renderReport(db, repo, run.id)
+  stageStep(db, run.key, 'begin', 'report', undefined, { session })
+  stageStep(db, run.key, 'done', 'report', undefined, { session })
+  if (handoff === 'skip') stageStep(db, run.key, 'skip', 'handoff', 'off', { session })
+  return getRun(db, repo, run.id)!
+}
+
+const finish = (run: Run, usage: UsageCollection | null = null) => finishRun(db, repo, run.id, { usage })
+const refusalOf = (run: Run) => finishRefusal(db, getRun(db, repo, run.id)!)
+
+describe('run finish', () => {
+  it('is a user command, so the TUI may offer it', () => {
+    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run finish')).toMatchObject({ audience: 'user', usage: 'run finish <run>' })
+    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run cancel')).toMatchObject({ audience: 'user' })
+    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')).toMatchObject({ audience: 'agent' })
+  })
+
+  it('finishes a delivered run that needs no one: final report, finding statuses, finish done with its reason, and it becomes the baseline', () => {
+    const run = delivered()
+    expect(refusalOf(run)).toBeUndefined()
+    const { run: after, usageRecorded } = finish(run)
+    expect(usageRecorded).toBe(false)
+    expect(after).toMatchObject({ state: 'finished', coordinatorSession: undefined, waitingFor: undefined })
+    expect(stagesOf(db, run.key).find(({ stage }) => stage === 'finish')).toMatchObject({ state: 'done', reason: FINISH_REASON })
+    expect((db.prepare('SELECT findings_tracked_at FROM runs WHERE key = ?').get(run.key) as { findings_tracked_at: string | null }).findings_tracked_at).not.toBeNull()
+    expect(lastFinished(db, repo, run.pr)?.id).toBe(run.id)
+    expect(refusalOf(run)).toBe(`run ${run.id} is already finished`)
+    expect(() => finish(run)).toThrow(Refused)
+  })
+
+  it('takes over a run a session still owns, and ends its reviewer wait', () => {
+    const run = delivered({ coordinatorSession: SESSION })
+    db.prepare("UPDATE runs SET waiting_for = 'reviewer' WHERE key = ?").run(run.key)
+    expect(finish(run).run).toMatchObject({ state: 'finished', coordinatorSession: undefined, waitingFor: undefined })
+    // The session's next step hears the run is finished.
+    expect(() => stageStep(db, run.key, 'begin', 'finish', undefined, { session: SESSION })).toThrow(/finished/)
+  })
+
+  it('records the usage collection it is given, as closeout', () => {
+    const run = delivered()
+    const usage = { schema: 1, collectedAt: '2026-11-26T00:00:00.000Z', phase: 'closeout', summary: { rows: [{}] }, gaps: [] } as unknown as UsageCollection
+    expect(finish(run, usage).usageRecorded).toBe(true)
+    expect(usageCollectionOf(db, run.key)).toMatchObject({ phase: 'closeout' })
+  })
+
+  it('refuses, in one line, while the review is not delivered or something runs or waits', () => {
+    const early = delivered({ report: false })
+    expect(refusalOf(early)).toBe(`run ${early.id} has no finished report yet; resume it in your agent, or cancel it`)
+    const confirming = delivered({ report: false, coordinatorSession: SESSION, waitingFor: 'confirmation' })
+    expect(refusalOf(confirming)).toMatch(/waiting for its estimate to be confirmed/)
+    const handoff = delivered({ handoff: 'pending' })
+    expect(refusalOf(handoff)).toBe(`run ${handoff.id}'s hand-off is pending; it needs the reviewer, so finish it in your agent`)
+    stageStep(db, handoff.key, 'begin', 'handoff')
+    expect(refusalOf(handoff)).toBe(`handoff is still running in run ${handoff.id}; let the session finish it, or cancel the run`)
+    const begun = delivered()
+    stageStep(db, begun.key, 'begin', 'finish')
+    expect(refusalOf(begun)).toMatch(/finish is still running/)
+    const leased = delivered()
+    db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() + 60_000, leased.key)
+    expect(refusalOf(leased)).toBe(`the headless launcher still holds run ${leased.id}; wait for it to publish its draft, or cancel the run`)
+    const cancelled = delivered()
+    db.prepare("UPDATE runs SET state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
+    expect(refusalOf(cancelled)).toBe(`run ${cancelled.id} is abandoned (cancelled); only an active run can be finished`)
+  })
+
+  it('refuses while the workspace still needs the reviewer: a pending hand-off, a check without a result, a failed check, an unfiled draft', () => {
+    const pendingLine = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', header: '**Hand-off:** pending, 1 check for the reviewer' } })
+    expect(refusalOf(pendingLine)).toBe(`run ${pendingLine.id}'s hand-off is pending; give your agent the checklist results`)
+
+    const summary = 'Trivial: sets the value to 1.'
+    const unchecked = delivered({ prose: { trivial: summary, manualChecks: [CHECK] } })
+    expect(refusalOf(unchecked)).toBe('manual check M1 has no result; record pass or skip in checklist.md, or finish it in your agent')
+    expect(() => finish(unchecked)).toThrow('manual check M1 has no result')
+    expect(getRun(db, repo, unchecked.id)!.state).toBe('active')
+
+    const failed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'fail', notes: 'Two tasks appeared.' } }] } })
+    expect(refusalOf(failed)).toMatch(/^manual check M1 failed; your agent turns a failure into a finding/)
+
+    const passed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'pass', notes: 'One task.' } }] } })
+    expect(refusalOf(passed)).toBeUndefined()
+
+    const drafted = delivered()
+    const issues = join(repoDir, drafted.workspace, 'issues')
+    mkdirSync(issues)
+    writeFileSync(join(issues, 'retry.md'), 'Retries duplicate tasks\n\nBody.\n')
+    expect(refusalOf(drafted)).toBe(`run ${drafted.id} has 1 unfiled issue draft (retry.md); your agent offers to file them`)
+    writeFileSync(join(issues, 'retry.md'), 'Retries duplicate tasks\n\nBody.\nFiled: https://github.com/example/values/issues/9\n')
+    expect(refusalOf(drafted)).toBeUndefined()
+
+    const unreadable = delivered()
+    writeFileSync(join(repoDir, unreadable.workspace, 'report-prose.json'), '{')
+    expect(refusalOf(unreadable)).toMatch(/report-prose.json can't be read, so ReviewKit can't tell whether it still needs you/)
+  })
+
+  it('changes nothing when the final render fails', () => {
+    const run = delivered({ coordinatorSession: SESSION })
+    writeFileSync(join(repoDir, run.workspace, 'intent.md'), '# Not a PR heading\n')
+    expect(() => finish(run)).toThrow(/^the final report doesn't render: /)
+    expect(getRun(db, repo, run.id)).toMatchObject({ state: 'active', coordinatorSession: SESSION })
+    expect(stagesOf(db, run.key).find(({ stage }) => stage === 'finish')?.state).toBe('pending')
+  })
+})
