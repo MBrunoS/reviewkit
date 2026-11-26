@@ -1,6 +1,7 @@
 /**
  * Pick another run of this repository: the runs still going first, which open
- * in run progress, then the finished reviews `reviewkit status` lists, newest first.
+ * in run progress, then the finished reviews `reviewkit status` lists, newest
+ * first. `n` starts a new review in the start wizard.
  */
 import { useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
@@ -12,9 +13,17 @@ import { HELP } from '../components/Help'
 import { Viewport, type Row } from '../components/Viewport'
 import { edited } from './ReportBrowser'
 
+/** The picker's keys: esc only with somewhere to go back to, n only when a review can start here. */
+function pickerHelp({ back, start }: { back: boolean; start: boolean }): string {
+  let help: string = HELP.picker
+  if (!back) help = help.replace(' · esc back', '')
+  if (!start) help = help.replace(' · n new review', '')
+  return help
+}
+
 const when = (iso: string | null) => (iso ? iso.slice(0, 16).replace('T', ' ') : '-')
 
-export function RunPicker({ runs, current, width, height, onOpen, onBack }: {
+export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew }: {
   runs: RunSummary[]
   current?: string
   width: number
@@ -22,6 +31,8 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack }: {
   onOpen: (id: string) => void
   /** Undefined when there is nothing to go back to. */
   onBack?: () => void
+  /** Opens the start wizard; undefined when it can't open. */
+  onNew?: () => void
 }) {
   const { exit } = useApp()
   const [filter, setFilter] = useState('')
@@ -41,6 +52,7 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack }: {
     if (input === 'q') return exit()
     if (key.escape) return filter ? setFilter('') : onBack?.()
     if (input === '/') return setFiltering(true)
+    if (input === 'n' && onNew) return onNew()
     if (input === 'j' || key.downArrow) return setCursor(Math.min(at + 1, shown.length - 1))
     if (input === 'k' || key.upArrow) return setCursor(Math.max(at - 1, 0))
     if ((key.return || input === ' ') && shown[at]) return onOpen(shown[at].id)
@@ -61,7 +73,7 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack }: {
         </Text>
       ),
     }))
-    : [{ key: 'empty', node: <Text color={MUTED}>{runs.length ? `Nothing matches /${filter}.` : 'No reviews in this repository yet. Start one with /review <N> in Claude Code or $review <N> in Codex; `reviewkit doctor` checks the setup first.'}</Text> }]
+    : [{ key: 'empty', node: <Text color={MUTED}>{runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? 'n starts one here, or ' : 'Start one with '}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.`}</Text> }]
 
   return (
     <Box flexDirection="column" width={width} height={height}>
@@ -69,7 +81,7 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack }: {
       <Box height={1} width={width} flexShrink={0}><Text color={MUTED} wrap="truncate-end">{going ? `${going} still going · ` : ''}{runs.length - going} finished · newest first</Text></Box>
       <Rule width={width} />
       <Viewport rows={rows} focus={[at, at]} height={Math.max(1, height - 4)} width={width} />
-      <Footer width={width} left={filtering ? <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse> </Text></Text> : <Text color={MUTED}>{filter ? `/${filter} · ` : ''}{onBack ? HELP.picker : HELP.picker.replace(' · esc back', '')}</Text>} />
+      <Footer width={width} left={filtering ? <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse> </Text></Text> : <Text color={MUTED}>{filter ? `/${filter} · ` : ''}{pickerHelp({ back: Boolean(onBack), start: Boolean(onNew) })}</Text>} />
     </Box>
   )
 }

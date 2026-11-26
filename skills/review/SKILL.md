@@ -28,6 +28,7 @@ People ask in their own words, and need not know any command or flag. Arguments,
 | "review commit abc", "review the last 3 commits" | `--commit abc`, `--range HEAD~3..HEAD` |
 | "QA this PR", "what should I test?", "test it without a code review" | `--qa`: plan, execute and hand-off only, with a QA report instead of a code review. It needs a `## Running the app` section in `.reviewkit/project.md`: if the CLI refuses for want of it, relay its message and offer `init`. Uncommitted work also needs `--intent` |
 | "go deeper", "be thorough" / "just a quick look" | `--deep` / `--lite`. At a head that was already reviewed, a level reviews it again in full |
+| "resume run R", for a run started in `reviewkit ui` or left by another session | An explicit resume of R: below, under Review or resume. Don't start a new run for it |
 | "I did the checks", results of the hand-off | `--finish` for that PR, with their results |
 | "post it", "comment it on the PR" | `--finish --post` for that PR: closeout shows the exact text and asks before posting. If its run is already finished, posting has passed: say so and show the report's path |
 | "how much did that cost", "tokens" | `cost N` |

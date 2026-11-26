@@ -39494,7 +39494,7 @@ var init_cli = __esm({
       }),
       ui: {
         usage: "ui [<run|pr>]",
-        summary: "follow a run or browse a review in the terminal; plain reviewkit opens it too",
+        summary: "start, follow or read reviews in the terminal; plain reviewkit opens it too",
         audience: "user",
         load: async () => ({ main: openTui })
       },

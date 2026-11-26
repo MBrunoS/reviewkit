@@ -5,6 +5,8 @@ import { safeSource, type OpenedRun, type ReviewSource, type RunSummary } from '
 import { ReportBrowser } from './screens/ReportBrowser'
 import { RunPicker } from './screens/RunPicker'
 import { RunProgress } from './screens/RunProgress'
+import { StartWizard } from './screens/StartWizard'
+import { safeStarter, type Starter } from './start-preview'
 import { TONE } from './theme'
 
 export interface Size { columns: number; rows: number }
@@ -18,30 +20,36 @@ function TooSmall({ width }: { width: number }) {
   return <Text wrap="wrap">{`Terminal too small for the review browser: ${MIN_SIZE.columns}×${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4)}</Text>
 }
 
-type Screen = { name: 'picker' } | { name: 'browser' } | { name: 'progress'; id: string }
+type Screen = { name: 'picker' } | { name: 'browser' } | { name: 'progress'; id: string } | { name: 'start' }
 
 /**
  * The TUI: the report browser on `initial`, run progress on `watch` (a run
- * still going), or the run picker when there is neither. `size` fixes the
- * screen size (tests); otherwise it follows the terminal. `pollMs` and
- * `measureMs` set how often run progress reads the database and the logs.
+ * still going), the start wizard on `start`, or the run picker when there is
+ * none of them. `starter` is what the start wizard previews and runs with;
+ * without one the picker offers no new review. `size` fixes the screen size
+ * (tests); otherwise it follows the terminal. `pollMs` and `measureMs` set
+ * how often run progress reads the database and the logs.
  */
-export function App({ source: given, initial, watch, size, pollMs, measureMs }: {
+export function App({ source: given, starter: givenStarter, initial, watch, start, size, pollMs, measureMs }: {
   source: ReviewSource
+  starter?: Starter
   initial?: OpenedRun
   watch?: string
+  start?: boolean
   size?: Size
   pollMs?: number
   measureMs?: number
 }) {
-  // Everything the screens draw from the source passes through sanitize, here, once.
+  // Everything the screens draw from the source and the starter passes through sanitize, here, once.
   const source = useMemo(() => safeSource(given), [given])
+  const starter = useMemo(() => givenStarter && safeStarter(givenStarter), [givenStarter])
   const terminal = useWindowSize()
   const width = size?.columns ?? terminal.columns ?? 80
   const height = size?.rows ?? terminal.rows ?? 24
   const [opened, setOpened] = useState(() => initial && sanitize(initial))
-  const [screen, setScreen] = useState<Screen>(() => (watch !== undefined ? { name: 'progress', id: watch } : initial ? { name: 'browser' } : { name: 'picker' }))
-  const [runs, setRuns] = useState<RunSummary[]>(() => (screen.name === 'picker' ? [...source.active(), ...source.recent()] : []))
+  const [screen, setScreen] = useState<Screen>(() => (watch !== undefined ? { name: 'progress', id: watch } : initial ? { name: 'browser' }
+    : start && givenStarter ? { name: 'start' } : { name: 'picker' }))
+  const [runs, setRuns] = useState<RunSummary[]>(() => (screen.name === 'picker' || screen.name === 'start' ? [...source.active(), ...source.recent()] : []))
   const [error, setError] = useState<string>()
   // Where esc in the picker goes back to: the screen it was opened from.
   const [back, setBack] = useState<Screen>()
@@ -62,6 +70,18 @@ export function App({ source: given, initial, watch, size, pollMs, measureMs }: 
   }
 
   if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return <TooSmall width={width} />
+
+  if (screen.name === 'start' && starter) {
+    return (
+      <StartWizard
+        starter={starter}
+        width={width}
+        height={height}
+        onBack={() => { list(); setBack(undefined); setScreen({ name: 'picker' }) }}
+        onStarted={(id) => { setBack(undefined); setScreen({ name: 'progress', id }) }}
+      />
+    )
+  }
 
   if (screen.name === 'progress') {
     return <RunProgress key={screen.id} source={source} id={screen.id} width={width} height={height} pollMs={pollMs} measureMs={measureMs} onReport={report} onPick={pick} />
@@ -84,7 +104,8 @@ export function App({ source: given, initial, watch, size, pollMs, measureMs }: 
             }
             report(id)
           }}
-          onBack={back && back.name !== 'picker' ? () => setScreen(back) : undefined}
+          onBack={back && back.name !== 'picker' && back.name !== 'start' ? () => setScreen(back) : undefined}
+          onNew={starter ? () => { setError(undefined); setScreen({ name: 'start' }) } : undefined}
         />
         {error ? <Text color={TONE.bad} wrap="truncate-end">{error}</Text> : null}
       </Box>

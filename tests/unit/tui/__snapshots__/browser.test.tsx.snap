@@ -231,11 +231,11 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
   f                   finding file: record that you filed i…
   d                   finding dismiss: contradicted, decide…
   r                   pick another run, finished or still g…
+  n                   in the run list: start a new review
   ?                   this help
   q, Ctrl-C           quit
 
   Shell: reviewkit finding file|dismiss
-
 
 esc or ? closes the help"
 `;
@@ -564,11 +564,11 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
   f                   finding file: record that you filed it, and where
   d                   finding dismiss: contradicted, decided or not worth it
   r                   pick another run, finished or still going
+  n                   in the run list: start a new review
   ?                   this help
   q, Ctrl-C           quit
 
   The same decisions from a shell: reviewkit finding file|dismiss <run> <id>
-
 
 
 

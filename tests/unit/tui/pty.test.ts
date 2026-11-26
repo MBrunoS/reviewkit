@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { codeReview, hostileReview, INJECTED } from './fixtures'
 import { helpText } from '../../../scripts/review/cli'
 import { makeRepo, seedActive, seedRun } from './seed'
+import { edit, GIT_ENV, seedGit, TASK } from './git-seed'
 
 const clone = join(__dirname, '..', '..', '..')
 const bundle = join(clone, 'dist', 'reviewkit.mjs')
@@ -33,10 +34,10 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-function drive(args: string[], steps: Step[], extra: NodeJS.ProcessEnv = {}): Result {
+function drive(args: string[], steps: Step[], extra: NodeJS.ProcessEnv = {}, cwd = root): Result {
   const plan = join(dir, 'plan.json')
   writeFileSync(plan, JSON.stringify({
-    cmd: [process.execPath, '--disable-warning=ExperimentalWarning', bundle, ...args], cwd: root,
+    cmd: [process.execPath, '--disable-warning=ExperimentalWarning', bundle, ...args], cwd,
     env: { ...env, ...extra }, cols: 100, rows: 30, steps,
   }))
   const result = spawnSync('python3', ['-I', driver, plan], { encoding: 'utf8', timeout: 60_000 })
@@ -175,5 +176,29 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     // A tick rewrites a few cells of a line or two, not the 30-row frame.
     const frame = result.output.slice(result.output.indexOf(ALT_ON), result.output.indexOf('\u001B[?2026l', first)).length
     for (const tick of updates.split('\u001B[?2026h').slice(1, 3)) expect(tick.length).toBeLessThan(frame / 4)
+  })
+
+  it('opens the start wizard where there is no review yet, starts the run it shows, and leaves cleanly', () => {
+    const fresh = seedGit(join(dir, 'fresh'))
+    fresh.put('src/task.ts', edit(TASK, [2]))
+    const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db') }
+    const result = drive([], [
+      { wait: '(found)' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'What it is for' }, { send: 'Retry saves' }, { sleep: 0.1 }, { send: '\r' },
+      { wait: 'step 2/4' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
+      { wait: 'step 4/4' }, { sleep: 0.2 }, { send: '\r' },
+      { wait: 'Started run uncommitted-' }, { sleep: 0.2 }, { send: 'q' },
+    ], extra, fresh.root)
+    leftCleanly(result)
+    expect(result.output).toContain('$review resume run uncommitted-')
+  })
+
+  it('restores the terminal on Ctrl-C in the start wizard, and draws it without colour with NO_COLOR', () => {
+    const fresh = seedGit(join(dir, 'fresh'))
+    fresh.put('src/task.ts', edit(TASK, [2]))
+    const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db'), NO_COLOR: '1' }
+    const result = drive(['ui'], [{ wait: '(found)' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: '\u0003' }], extra, fresh.root)
+    leftCleanly(result)
+    expect(colours(result.output)).toBe(0)
+    expect(result.output).toContain('›')
   })
 })

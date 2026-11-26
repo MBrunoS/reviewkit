@@ -3,11 +3,17 @@
  * dist/reviewkit-tui.mjs, apart from the CLI, and cli.ts imports it only when
  * the TUI opens, so plain commands never load Ink, React or Yoga. cli.ts
  * checks for a terminal and handles NO_COLOR before importing this file.
+ *
+ * The start wizard's preview runs this bundle again in a child process, as
+ * `previewChild` (start-preview.ts), so it is exported here.
  */
 import { render } from 'ink'
 import { usageError, type Args } from '../review/args'
 import { App } from './app'
 import { initialRun, openSource, safeSource, type OpenedRun } from './source'
+import { openStarter } from './start-preview'
+
+export { previewChild } from './start-preview'
 
 export async function main({ positionals }: Args): Promise<void> {
   if (positionals.length > 1) usageError('usage: reviewkit ui [<run|pr>]')
@@ -23,7 +29,9 @@ export async function main({ positionals }: Args): Promise<void> {
       if (run.state === 'finished') initial = source.open(id)
       else watch = id
     }
-    const app = render(<App source={source} initial={initial} watch={watch} />, {
+    // With no review at all here yet, it opens on starting one.
+    const none = id === undefined && !source.active().length
+    const app = render(<App source={source} starter={openStarter(source.root)} initial={initial} watch={watch} start={none} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,
