@@ -3,15 +3,24 @@
  * has one profile, built from the shared parts below, and consumers read the profile
  * instead of checking the purpose or comparing the level to a literal.
  *
- * Step 1 covers the stage specs: skills, inputs, limits and instructions. Later steps add
- * the report profile, the stages a run has (replacing TESTING_SKIPS) and history filtering.
+ * Step 1 covers the stage specs: skills, inputs, limits and instructions. Step 2 adds the
+ * report profile: which report a run writes, and what its level says and checks there. Later
+ * steps add the stages a run has (replacing TESTING_SKIPS) and history filtering.
  */
+import type { Args } from './args'
+import type { Review } from './check-review'
+import type { GuideCheck } from './check-report'
 import { isStoredLevel, STANDARD_OUTPUT, STANDARD_PLAN_CASES, STORED_LEVELS, type StoredLevel } from './depth'
+import type { FastApproval } from './fast-approval'
+import type { Finding } from './findings'
 import { MECHANICAL_FILE } from './mechanical'
+import { CODE_REVIEW_REPORT, type Prose } from './report'
 import { STAGES, type Stage } from './runs'
-import type { InvestigationLimits } from './settings'
+import type { Host, InvestigationLimits } from './settings'
 import { COMMENTS_FILE, NON_FINDINGS_FILE } from './settled'
+import type { Db, Run } from './state'
 import { isTestingRun, TESTING_PURPOSE } from './testing'
+import { TESTING_REPORT } from './testing-report'
 
 export const PURPOSES = ['review', TESTING_PURPOSE] as const
 export type Purpose = (typeof PURPOSES)[number]
@@ -45,6 +54,94 @@ export interface RunProfile {
   readsSettled: boolean
   /** Whether execute runs only when the audit leaves an untested high-risk case. */
   executeOnDemand: boolean
+  /** What the run's report is, and what its level says and checks there. */
+  report: ReportProfile
+}
+
+/**
+ * What a purpose and level decide in the report, its review.json and the checks on them (#122, step 2).
+ * A run's comes from its recorded purpose and level (`runReportProfile`), a saved review's from the
+ * purpose and level its review.json records (`reviewReportProfile`).
+ */
+export interface ReportProfile {
+  /** The report this purpose writes: how it renders, what its review.json holds, and how both are checked and delivered. */
+  readonly view: ReportView
+  /** The findings sections, in category order, each with its cap: past it, a finding goes to Also noted. Empty for a report with no findings. */
+  sections: readonly FindingSection[]
+  /** One header line that says what the level left out, in place of the list of skipped stages. */
+  leftOut?: string
+  /** The header line on what this level leaves to Deep, for a report that isn't trivial. */
+  scopeNote?: string
+  /** Whether a report that isn't trivial suggests Deep when the run found reasons to (a Blocker, a gap, a `## Needs Deep` line). */
+  suggestsDeep: boolean
+  /** Whether the header says what Ultra's additions did: higher limits, full call chains, medium-risk variants and the mutation check. */
+  ultraNotes: boolean
+  /** Why findings go to no verifier at this level, whatever the settings say. */
+  verifierOff?: string
+  /** The unproven claims a verifier checks: all of them, or only Blockers demoted for want of proof (Standard, #61). */
+  verificationScope: VerificationScope
+  /** Whether a stronger verifier may check every finding, not only claims (Ultra). */
+  verifiesEveryFinding: boolean
+  /** Whether review.json may carry a Lite fast-approval verdict. */
+  fastApproval: boolean
+  /** The non-blank lines report.md should stay within; `check report` warns past it. */
+  lengthTarget?: number
+}
+
+export type VerificationScope = 'claims' | 'demoted-blockers'
+
+/** A findings section of a code review's report. */
+export interface FindingSection {
+  category: Finding['category']
+  heading: string
+  /** How many findings the section shows; the rest go to Also noted. */
+  cap: number
+  /** The label of a shown finding's reason, in the sections that list findings in full. */
+  why?: string
+}
+
+/** What `reviewkit report` renders a run with: what it was asked for, and what intent.md and report-prose.json say. */
+export interface RunRender {
+  subject: { heading: string; origin: string; repository: string; number?: number }
+  title: string
+  prose: Prose
+  final: boolean
+  /** Return the verifier's batch for this host instead of rendering. */
+  verificationInput?: Host
+}
+
+/** What `check report` checks a run's report.md with. */
+export interface ReportCheck extends GuideCheck {
+  report: string
+  /** The workspace's review.json, if there is one. */
+  exported?: Review
+  ws: string
+  run: Run
+  values: Args['values']
+  origin?: string
+  fastApproval?: FastApproval
+}
+
+/** A purpose's report, one implementation per purpose: a code review (report.ts) or a QA run (testing-report.ts). */
+export interface ReportView {
+  /** Render a run's report.md and review.json, or return the verifier's batch, as `reviewkit report` does. Called inside its transaction. */
+  renderRun(db: Db, run: Run, ws: string, render: RunRender): string
+  /** The Markdown view of a complete review.json. */
+  render(review: Review): string
+  /** The cross-field rules review.json must meet beyond its schema. */
+  reviewProblems(review: Review): string[]
+  /** What `check report` finds wrong with a run's report.md, besides its manual checks. */
+  reportProblems(check: ReportCheck): string[]
+  /** Whether review.json records the run's expected-path scope, and its scope finding. */
+  measuresScope: boolean
+  /** What `closeout` prints. */
+  closeout(review: Review, reportPath: string | undefined, command: string): string
+  /** The neutral GitHub check `export --github-check` builds. */
+  githubCheck(review: Review): { output: { summary: string } }
+  /** Why `export` refuses this format for this report, or undefined. */
+  exportRefusal(format: string): string | undefined
+  /** The web page's heading, verdict line and banner. */
+  pageLabels(review: Review): { heading: string; verdict: string; notCodeReview: string | null }
 }
 
 // Shared parts.
@@ -131,6 +228,43 @@ function standardInstructions(stage: Stage, testing: boolean): string[] {
   ]
 }
 
+/** A code review's findings sections: Blockers and Should fix in full up to their caps, the others one line each. */
+const CODE_REVIEW_SECTIONS: readonly FindingSection[] = [
+  { category: 'Blocker', heading: 'Blockers', cap: Infinity, why: 'Why this is a blocker' },
+  { category: 'Should fix', heading: 'Should fix', cap: 5, why: 'Why ask before approving' },
+  { category: 'Test improvement', heading: 'Test improvements', cap: 3 },
+  { category: 'Follow-up', heading: 'Follow-ups', cap: 3 },
+]
+
+/** A Lite report's header says in one line what it left out, in place of the list of skipped stages. */
+export const LITE_NOTE = 'Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.'
+
+/** What a Standard review leaves to Deep beyond its skipped stages (#61). The `Skipped:` line still lists those. */
+export const STANDARD_NOTE = 'Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.'
+
+/**
+ * The report profile of a purpose at a level, or at no known level (a review saved before levels, or a
+ * level no run can have), which gets none of a level's notes or allowances. A QA report has no length
+ * target: it has no findings to shorten.
+ */
+function buildReport(purpose: Purpose, level: StoredLevel | undefined): ReportProfile {
+  const testing = purpose === TESTING_PURPOSE
+  const standard = level === 'standard'
+  return {
+    // A getter: report.ts and testing-report.ts load this module, so their views may not exist yet while it loads.
+    get view() { return testing ? TESTING_REPORT : CODE_REVIEW_REPORT },
+    sections: testing ? [] : CODE_REVIEW_SECTIONS,
+    ...(level === 'lite' ? { leftOut: LITE_NOTE, verifierOff: 'Lite' } : {}),
+    ...(standard ? { scopeNote: STANDARD_NOTE } : {}),
+    suggestsDeep: standard,
+    ultraNotes: level === 'ultra',
+    verificationScope: standard ? 'demoted-blockers' : 'claims',
+    verifiesEveryFinding: level === 'ultra',
+    fastApproval: level === 'lite',
+    ...(standard && !testing ? { lengthTarget: STANDARD_OUTPUT.reportLines } : {}),
+  }
+}
+
 /** Per stage, the non-empty lists only. */
 function perStage<T>(of: (stage: Stage) => readonly T[]): Partial<PerStage<readonly T[]>> {
   return Object.fromEntries(STAGES.flatMap((stage) => {
@@ -164,10 +298,12 @@ function build(purpose: Purpose, level: StoredLevel): RunProfile {
     verifiesFindings: !testing && !singlePass,
     readsSettled: !testing,
     executeOnDemand: standard && !testing,
+    report: buildReport(purpose, level),
   }
 }
 
 const PROFILES: ReadonlyMap<string, RunProfile> = new Map(PURPOSES.flatMap((purpose) => STORED_LEVELS.map((level) => [`${purpose} ${level}`, build(purpose, level)] as const)))
+const UNLEVELLED_REPORTS: Readonly<Record<Purpose, ReportProfile>> = { review: buildReport('review', undefined), testing: buildReport(TESTING_PURPOSE, undefined) }
 
 /** The profile for a purpose and level. Throws on a level no run can have. */
 export function resolveProfile(purpose: Purpose, level: string): RunProfile {
@@ -175,6 +311,18 @@ export function resolveProfile(purpose: Purpose, level: string): RunProfile {
   return PROFILES.get(`${purpose} ${level}`)!
 }
 
+const purposeOf = (run: { config?: { purpose?: string } | null }): Purpose => isTestingRun(run) ? TESTING_PURPOSE : 'review'
+
 /** A run's profile, from its recorded purpose and level. */
-export const profileOf = (run: { level: string; config?: { purpose?: string } | null }): RunProfile =>
-  resolveProfile(isTestingRun(run) ? TESTING_PURPOSE : 'review', run.level)
+export const profileOf = (run: { level: string; config?: { purpose?: string } | null }): RunProfile => resolveProfile(purposeOf(run), run.level)
+
+/** The report profile of a purpose at a level, or at no known level. Never throws, so old runs and reviews still render and check. */
+const reportProfile = (purpose: Purpose, level: string | undefined): ReportProfile =>
+  level !== undefined && isStoredLevel(level) ? resolveProfile(purpose, level).report : UNLEVELLED_REPORTS[purpose]
+
+/** A run's report profile, from its recorded purpose and level. */
+export const runReportProfile = (run: { level: string; config?: { purpose?: string } | null }): ReportProfile => reportProfile(purposeOf(run), run.level)
+
+/** A saved review's report profile, from the purpose and level its review.json records. */
+export const reviewReportProfile = (review: Pick<Review, 'purpose' | 'level'>): ReportProfile =>
+  reportProfile(review.purpose === TESTING_PURPOSE ? TESTING_PURPOSE : 'review', review.level)

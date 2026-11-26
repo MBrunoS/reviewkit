@@ -1,13 +1,25 @@
 /**
  * The testing run's report (#59): the plan's cases with what probing them on
- * the running app showed, and the checks left for a person. Pure: a complete
- * v0.8 testing review in, Markdown or closeout lines out. It never prints a
- * code-review verdict: a testing review looks for no findings, so "nothing
- * blocks" would be a claim it can't make (NOT_A_CODE_REVIEW says so instead).
+ * the running app showed, and the checks left for a person. A testing run's
+ * report profile selects it (`TESTING_REPORT`, #122), as a code review's selects
+ * report.ts. Apart from `renderTestingRun`, which writes a run's report, it is
+ * pure: a complete v0.8 testing review in, Markdown or closeout lines out. It
+ * never prints a code-review verdict: a testing review looks for no findings,
+ * so "nothing blocks" would be a claim it can't make (NOT_A_CODE_REVIEW says so instead).
  */
+import versionInfo from '../../package.json'
 import type { Review } from './check-review'
-import { subjectLabel } from './check-review'
+import { reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf } from './check-review'
+import { citationsOf, copiedTextProblem, GITHUB_ORIGIN } from './check-report'
+import { budgetNote, budgetRowOf, tokensOf } from './budget'
+import { isStoredLevel } from './depth'
+import { uncheckedOf } from './evidence'
+import { findingsOf } from './findings'
 import { manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import type { ReportView, RunRender } from './profiles'
+import { checklistFor, inlineNote, plain as reportText, publish, renderReview, type Prose } from './report'
+import { recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, type Db, type Run } from './state'
+import { isPrTarget, kindOf, short } from './target'
 import { NOT_A_CODE_REVIEW, TESTING_NAME } from './testing'
 
 export const PROBE_RESULTS = ['confirmed', 'defect', 'inconclusive', 'notProbed'] as const
@@ -33,8 +45,6 @@ const RISKS = ['H', 'M', 'L']
 
 const plain = (value: string) => value.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]|]/g, '\\$&')
 const singleLine = (value: string) => value.replace(/[\r\n\t]+/g, ' ').trim()
-
-export const isTestingReview = (review: Pick<Review, 'purpose'>): boolean => review.purpose === 'testing'
 
 /** A case's outcome: its probe, or the result of the manual check that covers it. */
 export function outcomeOf(item: TestingCase, checks: ManualCheck[]): Outcome {
@@ -179,4 +189,114 @@ export function testingReportProblems(report: string, review: Review): string[] 
   if (checks(review).length && !report.includes('[Manual testing checklist](checklist.md)')) problems.push('missing the checklist link')
   if (report !== renderTestingReview(review)) problems.push('report.md differs from the rendered view of review.json')
   return problems
+}
+
+const TESTING_ONLY_FIELDS: (keyof Prose)[] = ['details', 'focusReasons', 'settled', 'explainerDisagreements', 'trivial', 'liteChecks']
+
+/**
+ * A testing run's report (#59): a v0.8 review with its cases and manual
+ * checks, and no findings. Called inside renderReport's transaction. A testing
+ * run sends nothing to a verifier, so its verifier input is an empty batch.
+ */
+export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title, prose, final, verificationInput }: RunRender): string {
+  if (verificationInput !== undefined) return JSON.stringify({ model: null, candidates: [] })
+  const extra = TESTING_ONLY_FIELDS.filter((field) => prose[field] !== undefined)
+  if (extra.length) throw new Error(`report-prose.json: a testing report has no ${extra.join(', ')}; write summary, cases and manualChecks`)
+  if (findingsOf(db, run.key).length) throw new Error('a testing run records no findings; remove them')
+  const summary = [...(prose.summary ?? '').matchAll(/^- (.+)$/gm)].map((match) => match[1].trim())
+  if (!summary.length || (prose.summary ?? '').split(/\r?\n/).some((line) => line.trim() && !/^- /.test(line))) {
+    throw new Error('report-prose.json: summary must be "- " bullets saying what the change should do, in plain words')
+  }
+  for (const [field, text] of [['summary', prose.summary], ['header', prose.header], ['notes', prose.notes]] as const) {
+    for (const line of (text ?? '').split(/\r?\n/)) {
+      const problem = line.trim() ? copiedTextProblem(line) : undefined
+      if (problem) throw new Error(`report-prose.json: ${field} ${problem}`)
+    }
+  }
+  if (!Array.isArray(prose.cases)) throw new Error('report-prose.json: cases must list the plan\'s cases with their probe results')
+  for (const [i, item] of prose.cases.entries()) {
+    for (const field of ['title', 'scenario', 'evidence'] as const) {
+      const text = item?.[field]
+      if (text === undefined && field === 'evidence') continue
+      if (typeof text !== 'string' || !text.trim() || /[\r\n]/.test(text) || copiedTextProblem(text)) throw new Error(`report-prose.json: cases[${i}].${field} must be standalone, one-line text`)
+    }
+  }
+  const { origin, repository } = subject
+  const saved = reviewRecordOf(db, run.key)
+  const citations = citationsOf(run)
+  const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
+  const unchecked = uncheckedOf(db, run.key)
+  const stages = stagesOf(db, run.key)
+  const budgetRow = budgetRowOf(db, run.key)
+  const budgetTokens = tokensOf(db, run)
+  const review: Review = {
+    specVersion: '0.8',
+    purpose: 'testing',
+    reviewId: run.id,
+    phase: final ? 'final' : 'draft',
+    mode: final ? 'interactive' : run.mode,
+    confirmedBy: run.mode === 'headless' && !final ? undefined : prose.confirmedBy,
+    subject: {
+      repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
+      ...(origin === GITHUB_ORIGIN ? {} : { origin }),
+    },
+    verdict: { ...verdictOf([]), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
+    findings: [],
+    verification: { checked: 0, refuted: 0 },
+    provenance: prose.provenance ?? {},
+    ...(isStoredLevel(run.level) ? { level: run.level } : {}),
+    coverage: {
+      complete: !unchecked.some((item) => item.required),
+      unchecked,
+      skipped: stages.filter((row) => row.state === 'skipped').map((row) => ({ stage: row.stage, reason: row.reason ?? '' })),
+      ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
+    },
+  }
+  const stageNotes = [
+    local.localHead ? `Tested at ${short(run.head)}, which was not on GitHub when this report was first rendered.` : '',
+    inlineNote(stages),
+    budgetNote(db, run),
+    unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => reportText(item.what)).join('; ')})` : '',
+    unchecked.length ? `Not checked: ${unchecked.map((item) => `${reportText(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
+  ].filter(Boolean)
+  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)
+  Object.assign(review, {
+    title, summary, changes: [], readingGuide: [], manualChecks: checks,
+    presentation: {
+      stageNotes, scopeUnknown: false,
+      ...(prose.header ? { header: prose.header } : {}), ...(prose.notes ? { notes: prose.notes } : {}), ...(prose.usage ? { usage: prose.usage } : {}),
+      ...local,
+    },
+    testing: { cases: prose.cases },
+  })
+  const problems = reviewProblems(review)
+  if (problems.length) throw new Error(problems.join('\n'))
+  const report = renderReview(review)
+  const issues = testingReportProblems(report, review)
+  if (issues.length) throw new Error(issues.join('\n'))
+  publish(ws, report, review, checklist)
+  recordArtifacts(db, run, ['report.md', 'review.json', ...(checklist !== undefined ? ['checklist.md'] : [])])
+  saveReviewRecord(db, run.key, { review, title, prose, stageNotes, scopeUnknown: false, ...local })
+  return 'rendered report.md and review.json'
+}
+
+/** The report a testing run's profile selects (profiles.ts): this module's views of a testing review, in place of a code review's. */
+export const TESTING_REPORT: ReportView = {
+  renderRun: renderTestingRun,
+  render: renderTestingReview,
+  reviewProblems: testingReviewProblems,
+  // A testing run's report has no verdict, findings or reading guide: check its own sections instead.
+  reportProblems: ({ report, exported }) => exported ? testingReportProblems(report, exported) : ['missing review.json for the testing report'],
+  // A testing review measures no scope: it looks for no code findings, the scope one included.
+  measuresScope: false,
+  closeout: testingCloseout,
+  githubCheck: testingCheckOf,
+  // An empty SARIF run reads as clean, and uploading one can close earlier ReviewKit alerts.
+  exportRefusal: (format) => format === 'github-check' ? undefined
+    : `reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`,
+  pageLabels: (review) => ({
+    heading: testingHeading(review).replace(/^# /, '').replace(/, $/, '').replace(/\\([\\`*_[\]|])/g, '$1').replace(/&(amp|lt|gt);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>' })[e]!),
+    verdict: testingOutcome(review),
+    notCodeReview: NOT_A_CODE_REVIEW,
+  }),
 }
