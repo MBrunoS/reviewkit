@@ -2,10 +2,13 @@
 // run start would pick, its route and the estimate per level, all in a child process
 // running dist/reviewkit-tui.mjs, as the TUI runs it. Previewing writes nothing (state
 // database, refs, .review/, git objects, the index), and it agrees with what run start
-// then records. Runs dist/, like the pty test: `pnpm build` first.
+// then records. Both run one plan (start-plan.ts's planReview), so the side-by-side checks
+// hold the preview's own sides to run start's: the clone's PR instead of a fetch, the private
+// snapshot and the read-only database must not change the plan. Leaving the wizard stops the
+// preview and what it waits on. Runs dist/, like the pty test: `pnpm build` first.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { repoKey } from '../../../scripts/review/repo'
@@ -282,5 +285,36 @@ describe('the run the wizard starts', () => {
       { cwd: repo.root, encoding: 'utf8', env: { ...process.env, REVIEWKIT_SESSION: '22222222-2222-4222-8222-222222222222' } })
     expect(resumed.status, resumed.stderr).toBe(0)
     expect(resumed.stdout).toContain(`run ${id}: resumed`)
+  }, 60_000)
+})
+
+describe('leaving the wizard while it previews', () => {
+  it.skipIf(process.platform === 'win32')('stops the preview and the gh it waits on, on abort and on timeout', async () => {
+    // A gh that never answers: the preview waits on it in execFileSync.
+    const seconds = 8000 + (process.pid % 1000)
+    const hang = join(dir, 'hang')
+    mkdirSync(hang)
+    writeFileSync(join(hang, 'gh'), `#!/bin/sh\nexec sleep ${seconds}\n`, { mode: 0o755 })
+    process.env.PATH = `${hang}:${process.env.PATH}`
+    const hanging = () => spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8' }).stdout.split('\n').filter((line) => line.trim() === `sleep ${seconds}`)
+    const until = async (check: () => boolean, ms = 10_000) => {
+      const deadline = Date.now() + ms
+      while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
+      return check()
+    }
+    const input: PreviewInput = { target: { kind: 'pr', pr: 7 }, purpose: 'review', full: false, exclude: [] }
+
+    // Leaving the wizard aborts it.
+    const abort = new AbortController()
+    const stopped = previewInChild(repo.root, input, abort.signal)
+    expect(await until(() => hanging().length === 1)).toBe(true)
+    abort.abort()
+    await expect(stopped).rejects.toThrow('the preview was stopped')
+    expect(await until(() => hanging().length === 0)).toBe(true)
+
+    // So does running out of time.
+    const timedOut = previewInChild(repo.root, input, undefined, undefined, 2_000)
+    await expect(timedOut).rejects.toThrow('the preview timed out after 2 s')
+    expect(await until(() => hanging().length === 0)).toBe(true)
   }, 60_000)
 })
