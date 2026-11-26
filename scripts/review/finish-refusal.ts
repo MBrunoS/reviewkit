@@ -10,7 +10,7 @@ import { unfiledDrafts } from './cleanup'
 import { checklistResults, manualCheckProblems, type ManualCheck } from './manual-checklist'
 import { requireHumanConfirmation } from './report'
 import type { StageAction } from './runs'
-import { Refused, reportDone, stagesOf, type Db, type Run } from './state'
+import { leaseExpired, Refused, reportDone, stagesOf, type Db, type Run } from './state'
 
 /**
  * Finish belongs to the human reviewer. A headless launch never acts on it,
@@ -35,6 +35,7 @@ export function guardFinish(run: Run, action: StageAction): void {
 export function finishRefusal(db: Db, run: Run): string | undefined {
   if (run.state === 'finished') return `run ${run.id} is already finished`
   if (run.state !== 'active') return `run ${run.id} is ${run.disposition ? `${run.state} (${run.disposition})` : run.state}; only an active run can be finished`
+  if (leaseExpired(run)) return `run ${run.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it`
   if (run.headlessLeaseUntil !== undefined) return `the headless launcher still holds run ${run.id}; wait for it to publish its draft, or cancel the run`
   if (run.waitingFor === 'confirmation') return `run ${run.id} is waiting for its estimate to be confirmed; it has no report to finish`
   if (!reportDone(db, run.key)) return `run ${run.id} has no finished report yet; resume it in your agent, or cancel it`

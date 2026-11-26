@@ -85,7 +85,7 @@ In `--json`, `target` is the key, `pr` the run number (negative for a target tha
 | `firstRaised`, `lastRaised` | The runs that first and last raised it, each as `id` and `head` |
 | `resolvedBy` | The run that resolved it, when its status is resolved |
 | `decision` | The latest decision on it: `status`, the `run` it was recorded on, `reason` and `dismissalKind` when present |
-| `decideOn` | Where a new decision goes: the newest run that still has the finding, as `run` and `findingId`. Null when no run has it, such as a finding decided on and then removed from every report |
+| `decideOn` | Where a new decision goes: the newest run that records statuses and still has the finding, as `run` and `findingId`. Null when no such run has it, such as a finding decided on and then removed from every report, or one only a run from before statuses still has (a decision there would have no track, so nothing would show it). When no run of the PR records statuses, it's the newest finished run |
 
 `lifecycle.ts` exports this view as `targetFindings(db, repo, pr)`, for the TUI.
 
@@ -94,8 +94,10 @@ In `--json`, `target` is the key, `pr` the run number (negative for a target tha
 `--post` ends the PR comment with the earlier findings the run no longer raises, under `## Resolved since run <id>`, where the run is the PR's newest earlier finished review. Each line names the finding, its location and the run that last raised it. With nothing resolved, the comment has no such section. `reviewkit finding resolved <run>` prints the section, and the finish skill appends it to the rendered report:
 
 ```sh
-{ reviewkit render <ws>/review.json; reviewkit finding resolved 42-2; } | gh pr comment 42 --body-file -
+body=$(mktemp) && { reviewkit render <ws>/review.json && reviewkit finding resolved 42-2; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment 42 --body-file -
 ```
+
+The body is built in a temporary file first, so a failed render or `finding resolved` posts nothing, and the reviewer's `Usage:` line is left out.
 
 The finish skill posts before the finish stage records statuses, so the section shows what finishing will record. `review.json` and `report.md` never carry it. A headless review posts nothing: its draft waits for a person's closeout, and that posts the same way.
 

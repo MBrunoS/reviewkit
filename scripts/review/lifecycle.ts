@@ -27,7 +27,7 @@ import { fingerprint, matchFindings, normalizeText } from './fingerprint'
 import { findingsOf, type Finding } from './findings'
 import { SCOPE_RULE } from './scope'
 import { countsAsReview, reviewHistorySql } from './profiles'
-import { escapeInline } from './markdown'
+import { codeSpan, escapeInline } from './markdown'
 import { allRows, Refused, reviewRecordOf, runFilterSql, runsOf, reportDone, targetKeyOf, transaction, type Db, type Run, type RunFilter } from './state'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
@@ -442,9 +442,11 @@ export function resolvedFindings(db: Db, run: Run): { since: RunRef | null; find
 export function resolvedSection(db: Db, run: Run): string {
   const { since, findings } = resolvedFindings(db, run)
   if (!since || !findings.length) return ''
+  // As the report renders them (report.ts): text on one line and escaped, a location in a code span, so nothing here starts a heading or a list.
+  const plain = (text: string) => escapeInline(text, { collapse: true, trim: true })
   const line = (f: ResolvedFinding) => {
-    const what = f.title ? `${escapeInline(f.title, { collapse: true, trim: true })} (${escapeInline(f.rule)})` : escapeInline(f.rule)
-    const where = f.path ? ` at ${escapeInline(`${f.path}:${f.startLine}`)}` : ''
+    const what = f.title ? `${plain(f.title)} (${plain(f.rule)})` : plain(f.rule)
+    const where = f.path ? ` at ${codeSpan(`${f.path}:${f.startLine}`.replace(/\s+/g, ' ').trim())}` : ''
     return `- ${what}${where}, raised in run ${f.raisedBy.id}`
   }
   return [
@@ -564,7 +566,8 @@ export function targetFindings(db: Db, repo: number, pr: number): TargetView {
     if (!raising.length) continue
     const last = rows.raised.at(-1) ?? rows.first
     const { latest, decision } = rows
-    const target = [...raising].reverse().find(({ run, findingId }) => canDecide(run, findingId))
+    // Only a tracked run takes the decision: one on the untracked baseline would have no track, so `ledger` would never read it.
+    const target = [...raising].reverse().find(({ run, findingId }) => trackedKeys.has(run.key) && canDecide(run, findingId))
     findings.push({
       ...fromRow(last), track, fingerprint: last.fingerprint, status: latest.status, open: OPEN.includes(latest.status),
       firstRaised: ref(raising[0].run), lastRaised: ref(raising.at(-1)!.run),

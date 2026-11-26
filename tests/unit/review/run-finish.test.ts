@@ -1,13 +1,13 @@
 // `reviewkit run finish` (#153, #154): finishing a delivered review from the command line when nothing needs the reviewer.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { renderReport } from '../../../scripts/review/report'
 import { FINISH_REASON, finishRefusal, finishRun } from '../../../scripts/review/run-finish'
 import {
-  ensureRepo, getRun, lastFinished, openDb, Refused, stagesOf, stageStep, startRun, usageCollectionOf,
+  ensureRepo, getRun, lastFinished, openDb, Refused, saveUsageCollection, stagesOf, stageStep, startRun, usageCollectionOf,
   type Db, type Run, type StartRun,
 } from '../../../scripts/review/state'
 import type { UsageCollection } from '../../../scripts/review/usage'
@@ -111,6 +111,18 @@ describe('run finish', () => {
     expect(usageCollectionOf(db, run.key)).toMatchObject({ phase: 'closeout' })
   })
 
+  it('says no usage was recorded when it keeps the better record already stored', () => {
+    const run = delivered()
+    const summary = (claude: number) => ({ start: '2026-11-26T00:00:00.000Z', sessions: { claude, codex: 0 }, rows: [], total: { calls: 0, tokens: {} } })
+    const stored = { schema: 1, collectedAt: '2026-11-26T00:00:00.000Z', phase: 'report', summary: summary(2), gaps: [] } as unknown as UsageCollection
+    saveUsageCollection(db, run.key, stored)
+    expect(usageCollectionOf(db, run.key)).toMatchObject({ phase: 'report' })
+    // Fewer sessions than the stored record: pruned logs, which must not replace it.
+    const pruned = { ...stored, phase: 'closeout', summary: summary(1) } as unknown as UsageCollection
+    expect(finish(run, pruned).usageRecorded).toBe(false)
+    expect(usageCollectionOf(db, run.key)).toMatchObject({ phase: 'report' })
+  })
+
   it('refuses, in one line, while the review is not delivered or something runs or waits', () => {
     const early = delivered({ report: false })
     expect(refusalOf(early)).toBe(`run ${early.id} has no finished report yet; resume it in your agent, or cancel it`)
@@ -126,6 +138,10 @@ describe('run finish', () => {
     const leased = delivered()
     db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() + 60_000, leased.key)
     expect(refusalOf(leased)).toBe(`the headless launcher still holds run ${leased.id}; wait for it to publish its draft, or cancel the run`)
+    // A lease that ran out means the launcher stopped: nothing will publish, so waiting is the wrong advice.
+    const lapsed = delivered()
+    db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, lapsed.key)
+    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it`)
     const cancelled = delivered()
     db.prepare("UPDATE runs SET state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
     expect(refusalOf(cancelled)).toBe(`run ${cancelled.id} is abandoned (cancelled); only an active run can be finished`)
@@ -166,5 +182,21 @@ describe('run finish', () => {
     expect(() => finish(run)).toThrow(/^the final report doesn't render: /)
     expect(getRun(db, repo, run.id)).toMatchObject({ state: 'active', coordinatorSession: SESSION })
     expect(stagesOf(db, run.key).find(({ stage }) => stage === 'finish')?.state).toBe('pending')
+  })
+
+  it('puts the final files back as they were when the finish stage refuses after the render', () => {
+    const run = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', manualChecks: [{ ...CHECK, result: { status: 'pass', notes: 'One task.' } }] } })
+    const ws = join(repoDir, run.workspace)
+    writeFileSync(join(ws, 'report.md'), 'the report as delivered\n')
+    rmSync(join(ws, 'checklist.md'), { force: true })
+    const review = readFileSync(join(ws, 'review.json'), 'utf8')
+    // An output finish hashes that can't be read: the render succeeds, then the finish stage refuses.
+    rmSync(join(ws, 'plan.md'))
+    mkdirSync(join(ws, 'plan.md'))
+    expect(() => finish(run)).toThrow(Refused)
+    expect(getRun(db, repo, run.id)!.state).toBe('active')
+    expect(readFileSync(join(ws, 'report.md'), 'utf8')).toBe('the report as delivered\n')
+    expect(readFileSync(join(ws, 'review.json'), 'utf8')).toBe(review)
+    expect(existsSync(join(ws, 'checklist.md'))).toBe(false)
   })
 })

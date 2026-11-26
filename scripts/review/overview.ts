@@ -2,8 +2,11 @@
  * One repository's reviews at a glance, for the TUI's status screen (#154):
  * the tokens its finished runs used by level and stage, its runs by outcome,
  * and what became of its findings. Reads only what the state database stores
- * (never host logs), in one pass over the repository's runs plus the
- * finding statuses, so a screen can call it on every visit.
+ * (never host logs): one pass over the repository's runs and one over the
+ * finding statuses, plus, through findingTracks, each finished run from
+ * before statuses read on its own (its findings are parsed to count them as
+ * unknown). So it costs more the more such runs a repository has; it's still
+ * cheap enough for a screen to call on a visit.
  *
  * The numbers are the ones `reviewkit status --verbose` and the analytics page
  * show, from the same sources:
