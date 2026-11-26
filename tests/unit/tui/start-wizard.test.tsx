@@ -177,7 +177,7 @@ describe('the start wizard', () => {
     const view = open(size, { start: false })
     expect(view.frame()).toContain('n new review')
     expect(await view.press('n')).toContain('ReviewKit · start a review')
-    expect(await view.press(KEY.escape)).toContain('reviews in this repository')
+    expect(await view.press(KEY.escape)).toContain('ReviewKit · history')
     view.close()
   }, 60_000)
 

@@ -1,11 +1,11 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`report browser actions > picks another run with r, and opens the picker when there is no run > picker 1`] = `
-"ReviewKit · reviews in this repository
-2 finished · newest first
+"ReviewKit · history                                                           enter opens its report
+2 finished · newest first · the runs \\\`reviewkit status\\\` lists
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-› 7-1   PR #7      standard    2026-11-20 10:00  5 findings  (open)
-  7-2   PR #7      standard QA 2026-11-21 09:00
+› 7-1   PR #7      aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings  (open)
+  7-2   PR #7      aaaaaaaaaaaa standard QA 2026-11-21 09:00
 
 
 
@@ -30,7 +30,7 @@ exports[`report browser actions > picks another run with r, and opens the picker
 
 
 
-j/k move · enter open · / filter · esc back · q quit"
+j/k move · enter open · / filter · esc back · ? help · q quit"
 `;
 
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa caseExpanded 1`] = `
@@ -218,10 +218,9 @@ j/k move · enter expand · e editor · / filter · tab swit 1/8"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 help 1`] = `
-"ReviewKit · PR #7 · Save tasks            run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted…
-[1 Keys]
+"ReviewKit · Report · keys
 ────────────────────────────────────────────────────────────
+Keys: Report
   j / k, ↓ / ↑        move
   g / G, PgUp / PgDn  first, last, half a page
   enter, space        expand or fold the selected row
@@ -230,10 +229,11 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
   e                   open path:line in $VISUAL or $EDITOR
   f                   finding file: record that you filed i…
   d                   finding dismiss: contradicted, decide…
-  r                   pick another run, finished or still g…
-  n                   in the run list: start a new review
-  ?                   this help
-  q, Ctrl-C           quit
+  r                   history: every run here, finished or …
+  s                   settings and doctor, read-only
+  esc                 back: clear a filter, fold a row, or …
+  ?                   this help; esc or ? closes it
+  q, Ctrl-C           quit; a review goes on without it
 
   Shell: reviewkit finding file|dismiss
 
@@ -316,7 +316,7 @@ Check by hand (2)
 
 
 
-j/k move · enter expand · e editor · / filter · tab switch · ? help · q quit                     1/8"
+j/k move · enter expand · e editor · / filter · tab switch · r history · ? help · q quit         1/8"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa checkExpanded 1`] = `
@@ -349,7 +349,7 @@ Check by hand (2)
 
 
 
-j/k move · enter expand · e editor · / filter · tab switch · ? help · q quit                     7/8"
+j/k move · enter expand · e editor · / filter · tab switch · r history · ? help · q quit         7/8"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa guide 1`] = `
@@ -382,7 +382,7 @@ No reading guide for this run.
 
 
 
-j/k move · enter expand · e editor · / filter · tab switch · ? help · q quit"
+j/k move · enter expand · e editor · / filter · tab switch · r history · ? help · q quit"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa handoff 1`] = `
@@ -415,7 +415,7 @@ Check by hand (2)
 
 
 
-j/k move · enter expand · e editor · / filter · tab switch · ? help · q quit                     1/8"
+j/k move · enter expand · e editor · / filter · tab switch · r history · ? help · q quit         1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 expanded 1`] = `
@@ -448,7 +448,7 @@ Also noted
 
 
 
-j/k move · enter expand · e editor · f file · d dismiss · / filter · ? help · q quit             2/5"
+j/k move · enter expand · e editor · f file · d dismiss · / filter · r history · ? help · q quit 2/5"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 filtered 1`] = `
@@ -481,7 +481,7 @@ Blockers
 
 
 
-/tenant · j/k move · enter expand · e editor · f file · d dismiss · / filter · ? help · q quit   1/1"
+/tenant · j/k move · enter expand · e editor · f file · d dismiss · / filter · r history · ? hel 1/1"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 guide 1`] = `
@@ -514,7 +514,7 @@ Safe to skip (2)
 
 
 
-j/k move · enter expand · e editor · / filter · tab switch · ? help · q quit                     1/8"
+j/k move · enter expand · e editor · / filter · tab switch · r history · ? help · q quit         1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 guideExpanded 1`] = `
@@ -547,14 +547,13 @@ Safe to skip (2)
 
 
 
-j/k move · enter expand · e editor · / filter · tab switch · ? help · q quit                     1/8"
+j/k move · enter expand · e editor · / filter · tab switch · r history · ? help · q quit         1/8"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 help 1`] = `
-"ReviewKit · PR #7 · Save tasks                                                    run 7-1 · standard
-✗ Request changes · 1 blocker · 2 should fix · 2 also noted · risk H
-[1 Keys]
+"ReviewKit · Report · keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────
+Keys: Report
   j / k, ↓ / ↑        move
   g / G, PgUp / PgDn  first, last, half a page
   enter, space        expand or fold the selected row
@@ -563,10 +562,11 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
   e                   open path:line in $VISUAL or $EDITOR
   f                   finding file: record that you filed it, and where
   d                   finding dismiss: contradicted, decided or not worth it
-  r                   pick another run, finished or still going
-  n                   in the run list: start a new review
-  ?                   this help
-  q, Ctrl-C           quit
+  r                   history: every run here, finished or still going
+  s                   settings and doctor, read-only
+  esc                 back: clear a filter, fold a row, or the screen before
+  ?                   this help; esc or ? closes it
+  q, Ctrl-C           quit; a review goes on without it
 
   The same decisions from a shell: reviewkit finding file|dismiss <run> <id>
 
@@ -613,7 +613,7 @@ Also noted
 
 
 
-j/k move · enter expand · e editor · f file · d dismiss · / filter · ? help · q quit             1/5"
+j/k move · enter expand · e editor · f file · d dismiss · / filter · r history · ? help · q quit 1/5"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 movedWhileExpanded 1`] = `
@@ -646,5 +646,5 @@ Also noted
 
 
 
-j/k move · enter expand · e editor · f file · d dismiss · / filter · ? help · q quit             3/5"
+j/k move · enter expand · e editor · f file · d dismiss · / filter · r history · ? help · q quit 3/5"
 `;

@@ -414,8 +414,8 @@ var require_react_production = __commonJS({
     exports.createRef = function() {
       return { current: null };
     };
-    exports.forwardRef = function(render3) {
-      return { $$typeof: REACT_FORWARD_REF_TYPE, render: render3 };
+    exports.forwardRef = function(render4) {
+      return { $$typeof: REACT_FORWARD_REF_TYPE, render: render4 };
     };
     exports.isValidElement = isValidElement;
     exports.lazy = function(ctor) {
@@ -6272,14 +6272,14 @@ var require_react_reconciler_production = __commonJS({
       }
       function commitDeletedPairViewTransitions(deletion) {
         if (null !== appearingViewTransitions && 0 !== appearingViewTransitions.size) {
-          var pairs = appearingViewTransitions;
+          var pairs2 = appearingViewTransitions;
           if (0 !== (deletion.subtreeFlags & 18874368))
             for (deletion = deletion.child; null !== deletion; ) {
               if (22 !== deletion.tag || null === deletion.memoizedState) {
                 if (30 === deletion.tag && 0 !== (deletion.flags & 18874368)) {
                   var props = deletion.memoizedProps, name = props.name;
                   if (null != name && "auto" !== name) {
-                    var pair = pairs.get(name);
+                    var pair = pairs2.get(name);
                     if (void 0 !== pair) {
                       var className = getViewTransitionClassName(
                         props.default,
@@ -6295,8 +6295,8 @@ var require_react_reconciler_production = __commonJS({
                         deletion.child,
                         false
                       ));
-                      pairs.delete(name);
-                      if (0 === pairs.size) break;
+                      pairs2.delete(name);
+                      if (0 === pairs2.size) break;
                     }
                   }
                 }
@@ -10554,8 +10554,8 @@ function pathRules(notes, section) {
   const errors = [];
   let inSection = false;
   notes.split(/\r?\n/).forEach((line, i) => {
-    const heading = /^#{1,2} (.*)$/.exec(line);
-    if (heading) inSection = heading[1].trimEnd() === section;
+    const heading2 = /^#{1,2} (.*)$/.exec(line);
+    if (heading2) inSection = heading2[1].trimEnd() === section;
     const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
     if (!bullet) return;
     try {
@@ -10797,13 +10797,13 @@ function fingerprint(finding) {
 }
 function matchFindings(before, after) {
   const prints = new Map([...before, ...after].map((f) => [f, fingerprint(f)]));
-  const pairs = /* @__PURE__ */ new Map();
+  const pairs2 = /* @__PURE__ */ new Map();
   const taken = /* @__PURE__ */ new Set();
   const pair = (b, a) => {
-    pairs.set(b, a);
+    pairs2.set(b, a);
     taken.add(a);
   };
-  const open = () => ({ b: before.filter((f) => !pairs.has(f)), a: after.filter((f) => !taken.has(f)) });
+  const open = () => ({ b: before.filter((f) => !pairs2.has(f)), a: after.filter((f) => !taken.has(f)) });
   for (const b of before) {
     const a = after.find((f) => !taken.has(f) && f.findingId === b.findingId && prints.get(f) === prints.get(b));
     if (a) pair(b, a);
@@ -10822,9 +10822,9 @@ function matchFindings(before, after) {
     if (candidates.length === 1 && left.filter(same).length === 1) pair(b, candidates[0]);
   }
   return {
-    matched: before.filter((b) => pairs.has(b)).map((b) => ({ before: b, after: pairs.get(b) })),
+    matched: before.filter((b) => pairs2.has(b)).map((b) => ({ before: b, after: pairs2.get(b) })),
     added: after.filter((a) => !taken.has(a)),
-    removed: before.filter((b) => !pairs.has(b))
+    removed: before.filter((b) => !pairs2.has(b))
   };
 }
 var normalizeText2, evidenceText, sameRange;
@@ -19305,8 +19305,8 @@ function markdownHeadings(lines) {
       fence = marker[1];
       return [];
     }
-    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line);
-    return heading ? [{ level: heading[1].length, title: heading[2].trim(), index }] : [];
+    const heading2 = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line);
+    return heading2 ? [{ level: heading2[1].length, title: heading2[2].trim(), index }] : [];
   });
 }
 var init_markdown = __esm({
@@ -19563,8 +19563,8 @@ function buildReadingGuide(files, input) {
   }).sort((a, b) => READING_GROUPS.indexOf(a.group) - READING_GROUPS.indexOf(b.group) || a.path.localeCompare(b.path));
 }
 function guideConcerns(text2, headings) {
-  return headings.flatMap((heading) => {
-    const body = new RegExp(`^## ${heading}[^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(text2)?.[1] ?? "";
+  return headings.flatMap((heading2) => {
+    const body = new RegExp(`^## ${heading2}[^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(text2)?.[1] ?? "";
     return body.split("\n").map((line) => line.replace(/^\s*[-*]\s*/, "").trim()).filter((line) => line && !/^\|[\s:|-]*$/.test(line) && !/^[_*(` ]*(?:none|n\/a|nothing|no (?:open|unexplained|untested))\b/i.test(line));
   });
 }
@@ -19591,13 +19591,13 @@ function guideProblems(report, guide, location2, why = {}) {
 }
 function orderExplanation(summary, guide) {
   const withoutFocus = summary.replace(/^## Focus\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm, "").trim();
-  return withoutFocus.replace(/(^## How it's built[^\n]*\n)([\s\S]*?)(?=^## |$(?![\s\S]))/m, (_all, heading, body) => {
+  return withoutFocus.replace(/(^## How it's built[^\n]*\n)([\s\S]*?)(?=^## |$(?![\s\S]))/m, (_all, heading2, body) => {
     const lines = body.split("\n");
     const rows = lines.filter((l) => /^\|/.test(l));
     const rank = (row) => Math.min(3, ...guide.filter((f) => row.replace(/\\([\\`*_\[\]])/g, "$1").includes(`${f.path}:`)).map((f) => READING_GROUPS.indexOf(f.group)));
     const ordered = rows.slice(2).sort((a, b) => rank(a) - rank(b));
     let index = 0;
-    return heading + lines.map((line) => /^\|/.test(line) && index++ >= 2 ? ordered.shift() : line).join("\n");
+    return heading2 + lines.map((line) => /^\|/.test(line) && index++ >= 2 ? ordered.shift() : line).join("\n");
   });
 }
 var READING_GROUPS, substantive, SETTLED_VERDICTS, NEARBY_LINES, baseCell, clean;
@@ -19677,7 +19677,7 @@ function updateChecklistResults(markdown, checks2) {
     if (!result) continue;
     markdown = markdown.replace(
       new RegExp(`(^## ${check2.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m"),
-      (_section, heading, body) => heading + body.replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`).replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes) => notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}
+      (_section, heading2, body) => heading2 + body.replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`).replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes) => notes.trim() === result.notes ? field : `**Notes:** ${plain(result.notes)}
 
 `)
     );
@@ -20269,6 +20269,17 @@ function effectiveStages(settings, projectRunsApp2) {
     handoff: settings.stages.handoff ? { run: true } : { run: false, reason: off }
   };
 }
+function settingsInForce(env3 = process.env, root = currentRoot()) {
+  const settings = loadSettings(env3);
+  return { settingsFile: settingsPath(env3), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) };
+}
+function currentRoot() {
+  try {
+    return repoRoot();
+  } catch {
+    return null;
+  }
+}
 var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount, SETTINGS_OFF;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
@@ -20587,11 +20598,11 @@ function nonFindingEntries(text2) {
 }
 function nonFindingHeadings(root) {
   const file = join5(root, ORG_NON_FINDINGS_PATH);
-  return existsSync4(file) ? nonFindingEntries(readFileSync6(file, "utf8")).entries.map(({ heading }) => heading) : [];
+  return existsSync4(file) ? nonFindingEntries(readFileSync6(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
-  const [, owner, name, , number] = url.pathname.split("/");
+  const [, owner, name, , number2] = url.pathname.split("/");
   return [
     "api",
     "graphql",
@@ -20603,7 +20614,7 @@ function commentsQueryArgs(prUrl) {
     "-f",
     `name=${name}`,
     "-F",
-    `number=${number}`
+    `number=${number2}`
   ];
 }
 function parseClosingIssues(json) {
@@ -20887,7 +20898,7 @@ function render2({ review, title, prose, stageNotes, scopeUnknown, exclusions, l
   const asks = counts["Should fix"];
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
   const countLine2 = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
-  const heading = `# Review: ${subjectLabel(review.subject)}, ${plain3(title)}
+  const heading2 = `# Review: ${subjectLabel(review.subject)}, ${plain3(title)}
 **${countLine2}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
   const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
@@ -20936,7 +20947,7 @@ ${entries.join("\n")}`);
   const disagreements = prose.explainerDisagreements ?? [];
   const pending = pendingChecks(prose.manualChecks);
   const sections = [
-    heading,
+    heading2,
     fastApproval ?? prose.header,
     ...verdictNotes,
     readingGuide ? guideMarkdown(readingGuide, guideLocation(review.subject, local), prose.focusReasons) + "\n\n---" : void 0,
@@ -21409,8 +21420,8 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   if (!/^\*\*\d+ blockers? · \d+ should fix · \d+ test improvements? · \d+ follow-ups?\*\*/m.test(report)) {
     problems.push('missing the verdict line ("**n blockers \xB7 n should fix \xB7 n test improvements \xB7 n follow-ups**: \u2026")');
   }
-  const section = (heading) => {
-    const m = new RegExp(`^## ${heading}\\s*$([\\s\\S]*?)(?=^## |^---|$(?![\\s\\S]))`, "m").exec(report);
+  const section = (heading2) => {
+    const m = new RegExp(`^## ${heading2}\\s*$([\\s\\S]*?)(?=^## |^---|$(?![\\s\\S]))`, "m").exec(report);
     return m ? m[1].trim() : void 0;
   };
   const what = section("What this PR does");
@@ -21427,15 +21438,15 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
       }
     });
   }
-  for (const [heading, reason] of [["Blockers", "Why this is a blocker"], ["Should fix", "Why ask before approving"]]) {
-    const findings = section(heading);
+  for (const [heading2, reason] of [["Blockers", "Why this is a blocker"], ["Should fix", "Why ask before approving"]]) {
+    const findings = section(heading2);
     if (!findings) continue;
     const entries = findings.match(/^(?:\d+\. |- )\S[\s\S]*?(?=^(?:\d+\. |- )|$(?![\s\S]))/gm) ?? [];
-    if (!entries.length) problems.push(`"## ${heading}" has no finding list`);
+    if (!entries.length) problems.push(`"## ${heading2}" has no finding list`);
     entries.forEach((entry, i) => {
       for (const field of ["What happens", "Evidence", reason, "Fix"]) {
         if (!new RegExp(`\\*\\*${field}:\\*\\*[ \\t]+(?!\\*\\*)\\S`).test(entry)) {
-          problems.push(`"## ${heading}" finding ${i + 1}: missing or empty "${field}:". Each finding must stand alone as a PR comment`);
+          problems.push(`"## ${heading2}" finding ${i + 1}: missing or empty "${field}:". Each finding must stand alone as a PR comment`);
         }
       }
     });
@@ -22527,8 +22538,8 @@ function nonFindingSuggestions(db, filter, { headings = [], pending } = {}) {
     const base = suggestedHeading(first.rule, text2);
     const seen = (used.get(JSON.stringify([first.repo, base])) ?? 0) + 1;
     used.set(JSON.stringify([first.repo, base]), seen);
-    const heading = seen > 1 ? `${base} (${seen})` : base;
-    if (existing.has(heading)) continue;
+    const heading2 = seen > 1 ? `${base} (${seen})` : base;
+    if (existing.has(heading2)) continue;
     const dismissals = group.map((row) => ({
       pr: row.pr,
       run: row.run_id,
@@ -22540,7 +22551,7 @@ function nonFindingSuggestions(db, filter, { headings = [], pending } = {}) {
     const paths = [...new Set(group.flatMap(({ path }) => path === null ? [] : [path]))].sort();
     const lines = [...new Set(dismissals.map(({ pr, kind, reason }) => `- #${pr} (${kind})${reason ? `: ${reason}` : ""}`))];
     const entry = [
-      `## ${heading}`,
+      `## ${heading2}`,
       `Dismissed as not a problem on PRs ${prList(prs)}${paths.length ? ` (${paths.join(", ")})` : ""}:`,
       ...lines
     ].join("\n");
@@ -22550,7 +22561,7 @@ function nonFindingSuggestions(db, filter, { headings = [], pending } = {}) {
       quote: coded ? text2 : null,
       evidence: coded ? null : text2,
       paths,
-      heading,
+      heading: heading2,
       entry,
       dismissals
     });
@@ -30610,7 +30621,7 @@ var createStandard = (stream, { showCursor = false } = {}) => {
     const hasCursorChanged = cursorPositionChanged(activeCursor, previousCursorPosition);
     return text2 !== previousOutput || hasCursorChanged;
   };
-  const render3 = (text2) => {
+  const render4 = (text2) => {
     if (!showCursor && !hasHiddenCursor) {
       cli_cursor_default.hide(stream);
       hasHiddenCursor = true;
@@ -30640,14 +30651,14 @@ var createStandard = (stream, { showCursor = false } = {}) => {
     wasCursorShown = activeCursor !== void 0;
     return true;
   };
-  render3.clear = () => {
+  render4.clear = () => {
     stream.write(buildEraseFrame(previousLineCount, previousCursorPosition));
     previousOutput = "";
     previousLineCount = 0;
     previousCursorPosition = void 0;
     wasCursorShown = false;
   };
-  render3.done = () => {
+  render4.done = () => {
     if (previousCursorPosition) {
       stream.write(buildReturnToBottom(previousLineCount, previousCursorPosition));
     }
@@ -30661,13 +30672,13 @@ var createStandard = (stream, { showCursor = false } = {}) => {
     cli_cursor_default.show(stream);
     hasHiddenCursor = false;
   };
-  render3.reset = () => {
+  render4.reset = () => {
     previousOutput = "";
     previousLineCount = 0;
     previousCursorPosition = void 0;
     wasCursorShown = false;
   };
-  render3.sync = (text2) => {
+  render4.sync = (text2) => {
     const activeCursor = isCursorDirty ? cursorPosition : void 0;
     isCursorDirty = false;
     const lines = text2.split("\n");
@@ -30682,14 +30693,14 @@ var createStandard = (stream, { showCursor = false } = {}) => {
     previousCursorPosition = activeCursor ? { ...activeCursor } : void 0;
     wasCursorShown = activeCursor !== void 0;
   };
-  render3.setCursorPosition = (position) => {
+  render4.setCursorPosition = (position) => {
     cursorPosition = position;
     isCursorDirty = true;
   };
-  render3.isCursorDirty = () => isCursorDirty;
-  render3.willRender = (text2) => hasChanges(text2, getActiveCursor());
-  render3.getCursorPosition = () => previousCursorPosition;
-  return render3;
+  render4.isCursorDirty = () => isCursorDirty;
+  render4.willRender = (text2) => hasChanges(text2, getActiveCursor());
+  render4.getCursorPosition = () => previousCursorPosition;
+  return render4;
 };
 var createIncremental = (stream, { showCursor = false } = {}) => {
   let previousLines = [];
@@ -30705,7 +30716,7 @@ var createIncremental = (stream, { showCursor = false } = {}) => {
     const hasCursorChanged = cursorPositionChanged(activeCursor, previousCursorPosition);
     return text2 !== previousOutput || hasCursorChanged;
   };
-  const render3 = (text2) => {
+  const render4 = (text2) => {
     if (!showCursor && !hasHiddenCursor) {
       cli_cursor_default.hide(stream);
       hasHiddenCursor = true;
@@ -30775,14 +30786,14 @@ var createIncremental = (stream, { showCursor = false } = {}) => {
     previousLines = nextLines;
     return true;
   };
-  render3.clear = () => {
+  render4.clear = () => {
     stream.write(buildEraseFrame(previousLines.length, previousCursorPosition));
     previousOutput = "";
     previousLines = [];
     previousCursorPosition = void 0;
     wasCursorShown = false;
   };
-  render3.done = () => {
+  render4.done = () => {
     if (previousCursorPosition) {
       stream.write(buildReturnToBottom(previousLines.length, previousCursorPosition));
     }
@@ -30796,13 +30807,13 @@ var createIncremental = (stream, { showCursor = false } = {}) => {
     cli_cursor_default.show(stream);
     hasHiddenCursor = false;
   };
-  render3.reset = () => {
+  render4.reset = () => {
     previousOutput = "";
     previousLines = [];
     previousCursorPosition = void 0;
     wasCursorShown = false;
   };
-  render3.sync = (text2) => {
+  render4.sync = (text2) => {
     const activeCursor = isCursorDirty ? cursorPosition : void 0;
     isCursorDirty = false;
     previousColumns = stream.columns;
@@ -30818,14 +30829,14 @@ var createIncremental = (stream, { showCursor = false } = {}) => {
     previousCursorPosition = activeCursor ? { ...activeCursor } : void 0;
     wasCursorShown = activeCursor !== void 0;
   };
-  render3.setCursorPosition = (position) => {
+  render4.setCursorPosition = (position) => {
     cursorPosition = position;
     isCursorDirty = true;
   };
-  render3.isCursorDirty = () => isCursorDirty;
-  render3.willRender = (text2) => hasChanges(text2, getActiveCursor());
-  render3.getCursorPosition = () => previousCursorPosition;
-  return render3;
+  render4.isCursorDirty = () => isCursorDirty;
+  render4.willRender = (text2) => hasChanges(text2, getActiveCursor());
+  render4.getCursorPosition = () => previousCursorPosition;
+  return render4;
 };
 var create2 = (stream, { showCursor = false, incremental = false } = {}) => incremental ? createIncremental(stream, { showCursor }) : createStandard(stream, { showCursor });
 var logUpdate = { create: create2 };
@@ -31380,14 +31391,14 @@ var parseKittySpecialKey = (s) => {
   if (!match) {
     return null;
   }
-  const number = parseInt(match[1], 10);
+  const number2 = parseInt(match[1], 10);
   const modifiers = match[2] ? Math.max(0, parseInt(match[2], 10) - 1) : 0;
   const eventType = match[3] ? parseInt(match[3], 10) : 1;
   const terminator = match[4];
-  if (terminator !== "~" && number !== 1) {
+  if (terminator !== "~" && number2 !== 1) {
     return null;
   }
-  const name = terminator === "~" ? kittySpecialNumberKeys[number] : kittySpecialLetterKeys[terminator];
+  const name = terminator === "~" ? kittySpecialNumberKeys[number2] : kittySpecialLetterKeys[terminator];
   if (!name) {
     return null;
   }
@@ -33372,7 +33383,7 @@ var import_react35 = __toESM(require_react(), 1);
 init_args();
 
 // scripts/tui/app.tsx
-var import_react41 = __toESM(require_react(), 1);
+var import_react43 = __toESM(require_react(), 1);
 
 // scripts/tui/model.ts
 init_profiles();
@@ -33550,6 +33561,7 @@ function labelOf(run) {
 function summaryOf(run) {
   return {
     id: run.id,
+    head: run.head,
     state: run.state === "active" && leaseExpired(run) ? "interrupted" : run.state,
     pr: run.pr,
     target: run.target,
@@ -33785,7 +33797,7 @@ function safeSource(source) {
 }
 
 // scripts/tui/screens/ReportBrowser.tsx
-var import_react37 = __toESM(require_react(), 1);
+var import_react38 = __toESM(require_react(), 1);
 
 // scripts/tui/editor.ts
 import { spawnSync } from "node:child_process";
@@ -34095,38 +34107,88 @@ function Viewport({ rows, focus, height, width }) {
 }
 
 // scripts/tui/components/Help.tsx
+var import_react37 = __toESM(require_react(), 1);
 var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
-var HELP = {
-  findings: "j/k move \xB7 enter expand \xB7 e editor \xB7 f file \xB7 d dismiss \xB7 / filter \xB7 ? help \xB7 q quit",
-  other: "j/k move \xB7 enter expand \xB7 e editor \xB7 / filter \xB7 tab switch \xB7 ? help \xB7 q quit",
-  picker: "j/k move \xB7 enter open \xB7 n new review \xB7 / filter \xB7 esc back \xB7 q quit",
-  progress: "j/k scroll \xB7 r runs \xB7 q quit \xB7 updates every second",
-  progressDone: "enter open the report \xB7 r runs \xB7 q quit"
+var SCREEN_NAMES = {
+  history: "History",
+  report: "Report",
+  progress: "Run progress",
+  start: "Start a review",
+  settings: "Settings and doctor"
 };
+var HELP = {
+  findings: "j/k move \xB7 enter expand \xB7 e editor \xB7 f file \xB7 d dismiss \xB7 / filter \xB7 r history \xB7 ? help \xB7 q quit",
+  other: "j/k move \xB7 enter expand \xB7 e editor \xB7 / filter \xB7 tab switch \xB7 r history \xB7 ? help \xB7 q quit",
+  picker: "j/k move \xB7 enter open \xB7 n new review \xB7 / filter \xB7 s settings \xB7 esc back \xB7 ? help \xB7 q quit",
+  progress: "j/k scroll \xB7 r history \xB7 s settings \xB7 ? help \xB7 q quit \xB7 updates every second",
+  progressDone: "enter open the report \xB7 r history \xB7 s settings \xB7 ? help \xB7 q quit",
+  settings: "j/k scroll \xB7 tab switch \xB7 c check again \xB7 r history \xB7 esc back \xB7 ? help \xB7 q quit"
+};
+var withoutSettings = (keys, drop) => drop ? keys.replace(" \xB7 s settings", "") : keys;
+var ALL = ["history", "report", "progress", "start", "settings"];
 var KEYS = [
-  ["j / k, \u2193 / \u2191", "move"],
-  ["g / G, PgUp / PgDn", "first, last, half a page"],
-  ["enter, space", "expand or fold the selected row"],
-  ["tab, h / l, 1-3", "switch tabs"],
-  ["/", "filter the rows; enter keeps it, esc clears it"],
-  ["e", "open path:line in $VISUAL or $EDITOR"],
-  ["f", "finding file: record that you filed it, and where"],
-  ["d", "finding dismiss: contradicted, decided or not worth it"],
-  ["r", "pick another run, finished or still going"],
-  ["n", "in the run list: start a new review"],
-  ["?", "this help"],
-  ["q, Ctrl-C", "quit"]
+  { keys: "j / k, \u2193 / \u2191", does: "move", on: ["history", "report", "start"] },
+  { keys: "j / k, \u2193 / \u2191", does: "scroll", on: ["progress", "settings"] },
+  { keys: "g / G, PgUp / PgDn", does: "first, last, half a page", on: ["report", "settings"] },
+  { keys: "enter, space", does: "open the run: its report once finished, else its progress", on: ["history"] },
+  { keys: "enter, space", does: "expand or fold the selected row", on: ["report"] },
+  { keys: "enter", does: "open the report once the run finishes", on: ["progress"] },
+  { keys: "enter, space", does: "choose", on: ["start"] },
+  { keys: "tab, h / l, 1-3", does: "switch tabs", on: ["report"] },
+  { keys: "tab, h / l, 1-2", does: "switch between Settings and Doctor", on: ["settings"] },
+  { keys: "/", does: "filter the rows; enter keeps it, esc clears it", on: ["history", "report"] },
+  { keys: "e", does: "open path:line in $VISUAL or $EDITOR", on: ["report"] },
+  { keys: "f", does: "finding file: record that you filed it, and where", on: ["report"] },
+  { keys: "d", does: "finding dismiss: contradicted, decided or not worth it", on: ["report"] },
+  { keys: "n", does: "start a new review", on: ["history"] },
+  { keys: "c", does: "show the whole command", on: ["start"] },
+  { keys: "x", does: "remove the last exclude", on: ["start"] },
+  { keys: "c", does: "run the doctor again", on: ["settings"] },
+  { keys: "r", does: "history: every run here, finished or still going", on: ["report", "progress", "settings"] },
+  { keys: "s", does: "settings and doctor, read-only", on: ["history", "report", "progress"] },
+  { keys: "esc", does: "back: clear a filter, fold a row, or the screen before", on: ALL },
+  { keys: "?", does: "this help; esc or ? closes it", on: ALL },
+  { keys: "q, Ctrl-C", does: "quit; a review goes on without it", on: ALL }
 ];
-function helpRows(width) {
-  const keyWidth = Math.max(...KEYS.map(([key]) => key.length)) + 2;
+function helpRows(width, screen) {
+  const keys = KEYS.filter((key) => key.on.includes(screen));
+  const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2;
+  const cli = {
+    report: ["  The same decisions from a shell: reviewkit finding file|dismiss <run> <id>", "  Shell: reviewkit finding file|dismiss"],
+    history: ["  The same list from a shell: reviewkit status", "  Shell: reviewkit status"],
+    progress: ["  The same from a shell: reviewkit status <run>", "  Shell: reviewkit status <run>"],
+    settings: ["  The same from a shell: reviewkit settings, reviewkit doctor", "  Shell: reviewkit settings, doctor"]
+  };
+  const shell = cli[screen];
   return [
-    ...KEYS.map(([key, does]) => ({ key: `k:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: true, children: `  ${key}`.padEnd(keyWidth + 2) }),
+    { key: "title", node: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: true, children: `Keys: ${SCREEN_NAMES[screen]}` }) },
+    ...keys.map(({ keys: k, does }) => ({ key: `k:${k}:${does}`, node: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: true, children: `  ${k}`.padEnd(keyWidth + 2) }),
       does
     ] }) })),
-    { key: "blank", node: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { children: " " }) },
-    { key: "cli", node: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: width >= 70 ? "  The same decisions from a shell: reviewkit finding file|dismiss <run> <id>" : "  Shell: reviewkit finding file|dismiss" }) }
+    ...shell ? [{ key: "blank", node: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { children: " " }) }, { key: "cli", node: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: width >= 70 ? shell[0] : shell[1] }) }] : []
   ];
+}
+function KeyHelp({ screen, width, height, onClose }) {
+  const [top, setTop] = (0, import_react37.useState)(0);
+  const rows = helpRows(width, screen);
+  const bodyHeight = Math.max(1, height - 3);
+  const last = Math.max(0, rows.length - bodyHeight);
+  const at2 = Math.min(top, last);
+  use_input_default((input, key) => {
+    if (key.escape || input === "?" || input === "q" || key.return) return onClose();
+    if (input === "j" || key.downArrow) return setTop(Math.min(at2 + 1, last));
+    if (input === "k" || key.upArrow) return setTop(Math.max(0, at2 - 1));
+  });
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate(`ReviewKit \xB7 ${SCREEN_NAMES[screen]} \xB7 keys`, width) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Rule, { width }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Viewport, { rows, focus: [at2, Math.min(rows.length - 1, at2 + bodyHeight - 1)], height: bodyHeight, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Footer, { width, left: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { color: MUTED, children: [
+      last ? "j/k scroll \xB7 " : "",
+      "esc or ? closes the help"
+    ] }) })
+  ] });
 }
 
 // scripts/tui/screens/ReportBrowser.tsx
@@ -34159,17 +34221,17 @@ function edited(value, input, key) {
   if (key.ctrl || key.meta || key.tab || key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return void 0;
   return input ? value + safeText(input.replace(/[\r\n]+/g, " ")) : void 0;
 }
-function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
+function ReportBrowser({ opened, source, width, height, onPick, onReload, onSettings }) {
   const { exit, suspendTerminal } = useApp();
   const tabs = tabsOf(opened.review);
-  const [tab, setTab] = (0, import_react37.useState)(0);
-  const [cursors, setCursors] = (0, import_react37.useState)(() => tabs.map(() => 0));
-  const [expanded, setExpanded] = (0, import_react37.useState)(false);
-  const [filter, setFilter] = (0, import_react37.useState)("");
-  const [mode, setMode] = (0, import_react37.useState)({ name: "browse" });
-  const [message, setShown] = (0, import_react37.useState)();
+  const [tab, setTab] = (0, import_react38.useState)(0);
+  const [cursors, setCursors] = (0, import_react38.useState)(() => tabs.map(() => 0));
+  const [expanded, setExpanded] = (0, import_react38.useState)(false);
+  const [filter, setFilter] = (0, import_react38.useState)("");
+  const [mode, setMode] = (0, import_react38.useState)({ name: "browse" });
+  const [message, setShown] = (0, import_react38.useState)();
   const setMessage = (next) => setShown(next && { ...next, text: safeText(next.text) });
-  const [busy, setBusy] = (0, import_react37.useState)(false);
+  const [busy, setBusy] = (0, import_react38.useState)(false);
   const bodyHeight = Math.max(1, height - 5);
   const tabName = tabs[tab];
   const sections = opened.review ? sectionsOf2(tabName, opened, width) : [];
@@ -34199,10 +34261,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
   };
   use_input_default((input, key) => {
     setMessage(void 0);
-    if (mode.name === "help") {
-      if (key.escape || input === "?" || input === "q" || key.return) setMode({ name: "browse" });
-      return;
-    }
+    if (mode.name === "help") return;
     if (mode.name === "filter") {
       if (key.return) return setMode({ name: "browse" });
       if (key.escape) {
@@ -34236,6 +34295,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
     if (input === "?") return setMode({ name: "help" });
     if (input === "/") return setMode({ name: "filter" });
     if (input === "r") return onPick();
+    if (input === "s" && onSettings) return onSettings();
     if (input === "j" || key.downArrow) return setCursor((c) => c + 1);
     if (input === "k" || key.upArrow) return setCursor((c) => c - 1);
     if (key.pageDown || key.ctrl && input === "d") return setCursor((c) => c + Math.max(1, Math.floor(bodyHeight / 2)));
@@ -34261,8 +34321,9 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
       return setMode({ name: "kind", findingId: selected.id });
     }
   });
-  const body = mode.name === "help" ? helpRows(width) : rows.length ? rows : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: emptyText(tabName, opened, filter) }) }];
-  const focus = mode.name === "help" || !ranges.length ? [0, 0] : ranges[cursor];
+  if (mode.name === "help") return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(KeyHelp, { screen: "report", width, height, onClose: () => setMode({ name: "browse" }) });
+  const body = rows.length ? rows : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: emptyText(tabName, opened, filter) }) }];
+  const focus = !ranges.length ? [0, 0] : ranges[cursor];
   const footer = (() => {
     if (mode.name === "filter") return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: ACCENT, children: "/" }),
@@ -34286,7 +34347,6 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { inverse: true, children: " " })
     ] });
     if (message) return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: message.tone ? TONE[message.tone] : void 0, children: message.text });
-    if (mode.name === "help") return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: "esc or ? closes the help" });
     const keys = tabName === "Findings" ? HELP.findings : HELP.other;
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: MUTED, children: [
       filter ? `/${filter} \xB7 ` : "",
@@ -34295,7 +34355,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
   })();
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Header, { review: opened.review, runId: opened.run.id, level: opened.run.level, width }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(TabBar, { tabs: mode.name === "help" ? ["Keys"] : tabs, active: mode.name === "help" ? 0 : tab, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(TabBar, { tabs, active: tab, width }),
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Rule, { width }),
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Viewport, { rows: body, focus, height: bodyHeight, width }),
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Footer, { width, left: footer, right: items.length && mode.name === "browse" && !message ? `${cursor + 1}/${items.length}` : void 0 })
@@ -34303,24 +34363,32 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
 }
 
 // scripts/tui/screens/RunPicker.tsx
-var import_react38 = __toESM(require_react(), 1);
+var import_react39 = __toESM(require_react(), 1);
+
+// scripts/tui/history.ts
+var runLevelText = (run) => [run.level, run.label].filter(Boolean).join(" ");
+
+// scripts/tui/screens/RunPicker.tsx
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
-function pickerHelp({ back, start }) {
-  let help = HELP.picker;
+function pickerHelp({ back, start, settings }) {
+  let help = withoutSettings(HELP.picker, !settings);
   if (!back) help = help.replace(" \xB7 esc back", "");
   if (!start) help = help.replace(" \xB7 n new review", "");
   return help;
 }
 var when = (iso) => iso ? iso.slice(0, 16).replace("T", " ") : "-";
-function RunPicker({ runs, current, width, height, onOpen, onBack, onNew }) {
+var HEAD_FROM = 90;
+function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSettings }) {
   const { exit } = useApp();
-  const [filter, setFilter] = (0, import_react38.useState)("");
-  const [filtering, setFiltering] = (0, import_react38.useState)(false);
-  const shown = runs.filter((run) => matches(filter, run.id, run.subject, run.level, run.label ?? "review", run.state));
+  const [filter, setFilter] = (0, import_react39.useState)("");
+  const [filtering, setFiltering] = (0, import_react39.useState)(false);
+  const [help, setHelp] = (0, import_react39.useState)(false);
+  const shown = runs.filter((run) => matches(filter, run.id, run.subject, runLevelText(run), run.head, run.state));
   const going = runs.filter((run) => run.state !== "finished").length;
-  const [cursor, setCursor] = (0, import_react38.useState)(() => Math.max(0, shown.findIndex((run) => run.id === current)));
+  const [cursor, setCursor] = (0, import_react39.useState)(() => Math.max(0, shown.findIndex((run) => run.id === current)));
   const at2 = Math.min(cursor, Math.max(0, shown.length - 1));
   use_input_default((input, key) => {
+    if (help) return;
     if (filtering) {
       if (key.return || key.escape) {
         if (key.escape) setFilter("");
@@ -34334,14 +34402,18 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew }) {
       return;
     }
     if (input === "q") return exit();
+    if (input === "?") return setHelp(true);
     if (key.escape) return filter ? setFilter("") : onBack?.();
     if (input === "/") return setFiltering(true);
     if (input === "n" && onNew) return onNew();
+    if (input === "s" && onSettings) return onSettings();
     if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, shown.length - 1));
     if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
     if ((key.return || input === " ") && shown[at2]) return onOpen(shown[at2].id);
   });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(KeyHelp, { screen: "history", width, height, onClose: () => setHelp(false) });
   const idWidth = Math.max(4, ...runs.map((run) => run.id.length)) + 2;
+  const labelWidth = Math.max(12, ...runs.map((run) => runLevelText(run).length + 1));
   const rows = shown.length ? shown.map((run, i) => ({
     key: run.id,
     node: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
@@ -34351,7 +34423,8 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew }) {
       ] }),
       run.subject.padEnd(10),
       " ",
-      `${run.level}${run.label ? ` ${run.label}` : ""}`.padEnd(12),
+      width >= HEAD_FROM ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: run.head.slice(0, 12).padEnd(13) }) : null,
+      runLevelText(run).padEnd(labelWidth),
       run.state === "finished" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, children: [
         width >= 70 ? `${when(run.finishedAt)}  ` : "",
         !run.codeFindings ? "" : `${run.findings} finding${run.findings === 1 ? "" : "s"}`
@@ -34364,12 +34437,17 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew }) {
       run.id === current ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: "  (open)" }) : null
     ] })
   })) : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or " : "Start one with "}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.` }) }];
+  const selected = shown[at2];
+  const opens = selected ? selected.state === "finished" ? "enter opens its report" : "enter follows its progress" : "";
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, wrap: "truncate-end", children: "ReviewKit \xB7 reviews in this repository" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, wrap: "truncate-end", children: "ReviewKit \xB7 history" }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: width >= 60 ? opens : "" })
+    ] }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, wrap: "truncate-end", children: [
       going ? `${going} still going \xB7 ` : "",
       runs.length - going,
-      " finished \xB7 newest first"
+      " finished \xB7 newest first \xB7 the runs \\`reviewkit status\\` lists"
     ] }) }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Rule, { width }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Viewport, { rows, focus: [at2, at2], height: Math.max(1, height - 4), width }),
@@ -34379,13 +34457,13 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew }) {
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { inverse: true, children: " " })
     ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, children: [
       filter ? `/${filter} \xB7 ` : "",
-      pickerHelp({ back: Boolean(onBack), start: Boolean(onNew) })
+      pickerHelp({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings) })
     ] }) })
   ] });
 }
 
 // scripts/tui/screens/RunProgress.tsx
-var import_react39 = __toESM(require_react(), 1);
+var import_react40 = __toESM(require_react(), 1);
 
 // scripts/tui/progress.ts
 init_usage();
@@ -34512,17 +34590,18 @@ function read(source, id, measured) {
     return { error: safeText(error.message) };
   }
 }
-function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onReport, onPick }) {
+function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onReport, onPick, onSettings }) {
   const { exit } = useApp();
-  const measured = (0, import_react39.useRef)(void 0);
-  const stopped = (0, import_react39.useRef)(false);
-  const [state, setState] = (0, import_react39.useState)(() => read(source, id, void 0));
-  const [now2, setNow] = (0, import_react39.useState)(() => Date.now());
-  const [usage, setUsage] = (0, import_react39.useState)();
-  const [scroll, setScroll] = (0, import_react39.useState)(0);
+  const measured = (0, import_react40.useRef)(void 0);
+  const stopped = (0, import_react40.useRef)(false);
+  const [state, setState] = (0, import_react40.useState)(() => read(source, id, void 0));
+  const [now2, setNow] = (0, import_react40.useState)(() => Date.now());
+  const [usage, setUsage] = (0, import_react40.useState)();
+  const [scroll, setScroll] = (0, import_react40.useState)(0);
+  const [help, setHelp] = (0, import_react40.useState)(false);
   const progress = state.progress;
   const done = progress ? settled(progress) : false;
-  (0, import_react39.useEffect)(() => {
+  (0, import_react40.useEffect)(() => {
     if (done) return;
     const timer = setInterval(() => {
       if (stopped.current) return;
@@ -34533,7 +34612,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     }, pollMs);
     return () => clearInterval(timer);
   }, [source, id, pollMs, done]);
-  (0, import_react39.useEffect)(() => {
+  (0, import_react40.useEffect)(() => {
     if (done) return;
     const abort = new AbortController();
     let busy = false;
@@ -34572,22 +34651,26 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   const maxScroll = Math.max(0, (progress?.stages.length ?? 0) - bodyHeight);
   const offset = Math.min(scroll, maxScroll);
   use_input_default((input, key) => {
+    if (help) return;
     if (input === "q") return exit();
+    if (input === "?") return setHelp(true);
     if (input === "r") return onPick();
+    if (input === "s" && onSettings) return onSettings();
     if (key.return && progress?.state === "finished") return onReport(id);
     if (input === "j" || key.downArrow) return setScroll(Math.min(offset + 1, maxScroll));
     if (input === "k" || key.upArrow) return setScroll(Math.max(0, offset - 1));
   });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(KeyHelp, { screen: "progress", width, height, onClose: () => setHelp(false) });
   if (!progress) {
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: state.error ?? `run ${id} can't be read` }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Footer, { width, left: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: "r runs \xB7 q quit" }) })
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Footer, { width, left: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: "r history \xB7 ? help \xB7 q quit" }) })
     ] });
   }
   const line = runLine(progress, now2);
   const lineGlyph = line.tone === "accent" ? STAGE_GLYPH.running : TONE_GLYPH[line.tone];
   const tokens2 = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now2 - usage.at : void 0);
-  const title = `ReviewKit \xB7 ${progress.run.subject} \xB7 ${progress.run.level}${progress.run.label ? ` ${progress.run.label}` : ""}`;
+  const title = `ReviewKit \xB7 ${progress.run.subject} \xB7 ${runLevelText(progress.run)}`;
   const right = `run ${progress.run.id}`;
   const stageWidth = Math.max(...progress.stages.map((s) => s.stage.length)) + 1;
   const rows = progress.stages.map((stage) => {
@@ -34606,7 +34689,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
       ] })
     };
   });
-  const footer = state.error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, children: state.error }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: progress.state === "finished" ? HELP.progressDone : HELP.progress });
+  const footer = state.error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, children: state.error }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: withoutSettings(progress.state === "finished" ? HELP.progressDone : HELP.progress, !onSettings) });
   return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate(title, Math.max(1, width - right.length - 2)) }),
@@ -34633,197 +34716,24 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   ] });
 }
 
-// scripts/tui/screens/StartWizard.tsx
-init_profiles();
-var import_react40 = __toESM(require_react(), 1);
-init_depth();
+// scripts/tui/screens/Settings.tsx
+var import_react41 = __toESM(require_react(), 1);
 
-// scripts/tui/start.ts
+// scripts/review/check-config.ts
+init_config();
 init_depth();
 init_paths();
-init_runs();
-init_rates();
 
-// scripts/review/start-target.ts
-import { execFileSync as execFileSync7, spawnSync as spawnSync2 } from "node:child_process";
-init_args();
-init_paths();
-init_repo();
+// scripts/review/review-rules.ts
+init_markdown();
+init_scope();
+
+// scripts/review/check-config.ts
+init_run_context();
 init_settled();
-init_spawn();
-init_target();
-import { copyFileSync, existsSync as existsSync11, mkdtempSync as mkdtempSync2, rmSync as rmSync4, statSync as statSync2, utimesSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join as join11 } from "node:path";
-var TargetUnresolved = class extends Error {
-};
-var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
-function inferTarget(args) {
-  const { positionals, values } = args;
-  if (positionals.length || values.commit !== void 0 || values.range !== void 0 || values.uncommitted === true) return args;
-  const git = (...cmd) => execFileSync7("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
-  const picked = (note, target) => {
-    console.log(`No target given: ${note}`);
-    return target;
-  };
-  if (values.staged === true || values.intent !== void 0) {
-    return picked("reviewing uncommitted work.", { positionals: [], values: { ...values, uncommitted: true } });
-  }
-  let dirty;
-  try {
-    dirty = git("status", "--porcelain", "--untracked-files=normal") !== "";
-  } catch {
-    usageError("reviewkit run start: run it inside the repository to review, or name a target");
-  }
-  const lookup = spawnSync2("gh", ["pr", "view", "--json", "number,state,headRefOid,headRefName"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  if (lookup.status === 0) {
-    const found = JSON.parse(lookup.stdout);
-    if (found.state === "OPEN") {
-      const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`];
-      let unpushed = 0;
-      try {
-        unpushed = Number(git("rev-list", "--count", `${found.headRefOid}..HEAD`));
-      } catch {
-      }
-      if (unpushed) notes.push(`This branch has ${unpushed} commit${unpushed === 1 ? "" : "s"} the PR doesn't: push to include ${unpushed === 1 ? "it" : "them"}.`);
-      if (dirty) notes.push("You also have uncommitted changes: --uncommitted reviews those.");
-      return picked(notes.join(" "), { positionals: [String(found.number)], values });
-    }
-  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr ?? "")) {
-    const why = (lookup.stderr || lookup.error?.message || "gh failed").trim().split("\n")[0];
-    console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`);
-  }
-  if (dirty) {
-    return picked(
-      'no open PR for this branch, so reviewing uncommitted work. Without --intent "<one line>" it runs at Lite.',
-      { positionals: [], values: { ...values, uncommitted: true } }
-    );
-  }
-  let upstream;
-  try {
-    upstream = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
-  } catch {
-    usageError("reviewkit run start: no open PR for this branch, no uncommitted changes, and origin has no default branch set (`git remote set-head origin --auto`). Name a target: <pr>, --commit, --range or --uncommitted");
-  }
-  let ahead = 0;
-  try {
-    ahead = Number(git("rev-list", "--count", `${upstream}..HEAD`));
-  } catch {
-  }
-  if (!ahead) usageError(`reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond ${upstream}`);
-  return picked(
-    `no open PR for this branch and no uncommitted changes, so reviewing its ${ahead} commit${ahead === 1 ? "" : "s"} since ${upstream}.`,
-    { positionals: [], values: { ...values, range: `${upstream}..HEAD` } }
-  );
-}
-function parseRange(range) {
-  const ends = range.includes("...") ? null : /^(.+?)\.\.(.+)$/.exec(range);
-  return ends ? { from: ends[1], to: ends[2] } : null;
-}
-function parseCommitLog(log) {
-  return log.split("").map((entry) => entry.replace(/^\n/, "")).filter(Boolean).map((entry) => {
-    const [sha, subject, body] = entry.split("\0");
-    return { sha, subject, body: (body ?? "").trim() };
-  });
-}
-function repositoryUrlOf(remote) {
-  const [host, owner, name] = normaliseRemote(remote).split("/");
-  if (host === "file" || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`);
-  return `https://${host}/${owner}/${name}`;
-}
-function resolveLocal(request, sh, pinned, take = snapshot2) {
-  const rev = (name) => {
-    if (!name || name.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`);
-    try {
-      return sh("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`]);
-    } catch {
-      throw new TargetUnresolved(`${name} is not a commit in this repository`);
-    }
-  };
-  let base;
-  let head;
-  let key;
-  let uncommitted;
-  if ("uncommitted" in request) {
-    base = rev(pinned?.base ?? "HEAD");
-    head = pinned ? rev(pinned.head) : take(base, request.staged);
-    key = uncommittedKey(head);
-    uncommitted = { staged: request.staged, ...request.intent ? { intent: request.intent } : {} };
-  } else if ("commit" in request) {
-    head = rev(request.commit);
-    const [, parent] = sh("git", ["rev-list", "--parents", "-n", "1", head]).split(" ");
-    if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`);
-    base = parent;
-    key = commitKey(head);
-  } else {
-    const ends = parseRange(request.range);
-    if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`);
-    head = rev(ends.to);
-    const from = rev(ends.from);
-    try {
-      base = sh("git", ["merge-base", from, head]);
-    } catch {
-      throw new TargetUnresolved(`${ends.from} and ${ends.to} share no history`);
-    }
-    if (base === head) throw new TargetUnresolved(`${request.range} has no commits: ${ends.to} is already in ${ends.from}`);
-    key = rangeKey(base, head);
-  }
-  const commits = uncommitted ? [] : parseCommitLog(sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${base}..${head}`]));
-  let remote;
-  try {
-    remote = sh("git", ["remote", "get-url", "origin"]);
-  } catch {
-    throw new TargetUnresolved("this repository has no origin remote; report links need its GitHub repository");
-  }
-  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
-}
-function snapshot2(parent, staged) {
-  const fixed = "ReviewKit", at2 = "@0 +0000";
-  const run = (args, env3 = process.env) => execFileSync7("git", args, { encoding: "utf8", env: env3, stdio: noInput() }).trim();
-  let tree;
-  if (staged) tree = run(["write-tree"]);
-  else {
-    const dir = mkdtempSync2(join11(tmpdir(), "reviewkit-index-"));
-    try {
-      const index = run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      const copy = join11(dir, "index");
-      if (existsSync11(index)) {
-        const stat = statSync2(index);
-        copyFileSync(index, copy);
-        utimesSync(copy, stat.atime, stat.mtime);
-      }
-      const env3 = { ...process.env, GIT_INDEX_FILE: copy };
-      run(["add", "-A", "--", ":/"], env3);
-      tree = run(["write-tree"], env3);
-    } finally {
-      rmSync4(dir, { recursive: true, force: true });
-    }
-  }
-  if (tree === run(["rev-parse", `${parent}^{tree}`])) {
-    throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
-  }
-  return run(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
-    ...process.env,
-    GIT_AUTHOR_NAME: fixed,
-    GIT_AUTHOR_EMAIL: "reviewkit@localhost",
-    GIT_AUTHOR_DATE: at2,
-    GIT_COMMITTER_NAME: fixed,
-    GIT_COMMITTER_EMAIL: "reviewkit@localhost",
-    GIT_COMMITTER_DATE: at2
-  });
-}
-function viewPr(pr, sh) {
-  return JSON.parse(sh("gh", ["pr", "view", pr, "--json", PR_VIEW_FIELDS]));
-}
 
-// scripts/tui/start.ts
-init_testing();
-init_profiles();
-
-// scripts/review/start-routing.ts
-init_depth();
-init_lite_misses();
-init_runs();
+// scripts/review/runners.ts
+init_config();
 
 // scripts/review/shared-paths.ts
 init_path_rules();
@@ -34831,15 +34741,15 @@ init_path_rules();
 // scripts/review/workspaces.ts
 init_scope();
 init_spawn();
-import { execFileSync as execFileSync8 } from "node:child_process";
+import { execFileSync as execFileSync7 } from "node:child_process";
 import { lstatSync, readFileSync as readFileSync12 } from "node:fs";
-import { join as join12, posix as posix2 } from "node:path";
+import { join as join11, posix as posix2 } from "node:path";
 var ROOT_UNIT = ".";
 var MANIFEST = "package.json";
 var PNPM_WORKSPACE = "pnpm-workspace.yaml";
 function workspaceFiles(root, revision) {
   const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
-  return execFileSync8("git", args, {
+  return execFileSync7("git", args, {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
@@ -34848,13 +34758,13 @@ function workspaceFiles(root, revision) {
 }
 function readManifest(root, file, revision) {
   try {
-    if (revision) return execFileSync8("git", ["show", `${revision}:${file}`], {
+    if (revision) return execFileSync7("git", ["show", `${revision}:${file}`], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 1024 * 1024,
       stdio: noInput()
     });
-    const path = join12(root, file);
+    const path = join11(root, file);
     if (lstatSync(path).isFile()) return readFileSync12(path, "utf8");
   } catch {
   }
@@ -34997,7 +34907,466 @@ function sharedPaths(paths, workspaces, rules) {
   return matches2;
 }
 
+// scripts/review/check-config.ts
+init_scope();
+
+// scripts/review/doctor.ts
+init_config();
+init_repo();
+init_settings();
+var GLYPH2 = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
+var COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };
+function render3(checks2, colour2 = false) {
+  const paint = (status, text2) => colour2 ? `\x1B[${COLOUR[status]}m${text2}\x1B[0m` : text2;
+  const width = Math.max(...checks2.map((c) => c.name.length));
+  const lines = checks2.flatMap((c) => [
+    `  ${paint(c.status, GLYPH2[c.status])} ${c.name.padEnd(width)}  ${c.detail}`,
+    ...c.fix && c.status !== "ok" ? [`    ${" ".repeat(width)}  ${paint("note", `\u2192 ${c.fix}`)}`] : []
+  ]);
+  const fails = checks2.filter((c) => c.status === "fail").length;
+  const warns = checks2.filter((c) => c.status === "warn").length;
+  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Run /review <N> in Claude Code or $review <N> in Codex`) : paint("ok", "Ready. Run /review <N> in Claude Code or $review <N> in Codex");
+  return [...lines, "", summary].join("\n");
+}
+
+// scripts/tui/screens/Settings.tsx
+var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
+var SETTINGS_TABS = ["Settings", "Doctor"];
+var DOCTOR_GLYPH = { ok: TONE_GLYPH.good, warn: TONE_GLYPH.warn, fail: TONE_GLYPH.bad, note: "\xB7" };
+var DOCTOR_COLOUR = { ok: TONE.good, warn: TONE.warn, fail: TONE.bad, note: MUTED };
+var STAGE_KEYS = [
+  "nearby",
+  "verifyFindings",
+  "revertCheck",
+  "mutation",
+  "secondExplain",
+  "higherLimits",
+  "fullCallChains",
+  "mediumRiskVariants",
+  "strongVerifier",
+  "securityLens",
+  "dataLens",
+  "migrationsLens",
+  "execute",
+  "handoff"
+];
+var number = (n) => n.toLocaleString("en-US");
+var pairs = (entries) => entries.map(([key, value]) => `${key} ${typeof value === "number" ? number(value) : value === null ? "cleared" : String(value)}`).join(" \xB7 ");
+function labelled(rows, key, label, text2, width, { labelWidth = 16, color } = {}) {
+  for (const [i, line] of wrap(text2, Math.max(10, width - labelWidth - 2)).entries()) {
+    rows.push({ key: `${key}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+      "  ",
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, children: (i === 0 ? label : "").padEnd(labelWidth) }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color, children: line })
+    ] }) });
+  }
+}
+var heading = (rows, key, text2) => rows.push({ key: `h:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, underline: true, children: text2 }) });
+var gap = (rows, key) => rows.push({ key: `gap:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " }) });
+function settingsRows(settings, width) {
+  const rows = [];
+  labelled(rows, "file", "File", settings.settingsFile, width, { labelWidth: 10 });
+  gap(rows, "file");
+  heading(rows, "stages", "Optional stages: what a review here runs");
+  const stageWidth = Math.max(...STAGE_KEYS.map((k) => k.length)) + 2;
+  for (const name of STAGE_KEYS) {
+    const stage = settings[name];
+    for (const [i, line] of wrap(stage.run ? "runs" : `off: ${stage.reason ?? "off"}`, Math.max(10, width - stageWidth - 6)).entries()) {
+      rows.push({
+        key: `stage:${name}:${i}`,
+        node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+          "  ",
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: stage.run ? TONE.good : MUTED, children: i > 0 ? " " : stage.run ? TONE_GLYPH.good : "\xB7" }),
+          " ",
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: (i === 0 ? name : "").padEnd(stageWidth) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: line })
+        ] })
+      });
+    }
+  }
+  rows.push({ key: "stage:subagents", node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+    "  ",
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: settings.subagents ? TONE.good : MUTED, children: settings.subagents ? TONE_GLYPH.good : "\xB7" }),
+    " ",
+    "subagents".padEnd(stageWidth),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: settings.subagents ? "on: model-specific subagents may run" : "off" })
+  ] }) });
+  gap(rows, "stages");
+  heading(rows, "models", "Models");
+  for (const [host, roles] of Object.entries(settings.models)) labelled(rows, `model:${host}`, host, pairs(Object.entries(roles)), width);
+  gap(rows, "models");
+  heading(rows, "budget", "Budget");
+  const tokens2 = Object.entries(settings.budget.tokens);
+  labelled(rows, "tokens", "tokens", tokens2.length ? `${pairs(tokens2)}; other levels have none` : "no token budget at any level", width);
+  labelled(rows, "headless", "headless", `${settings.budget.headless} once a headless review's budget is spent`, width);
+  const { limits } = settings.budget;
+  const shared = Object.entries(limits).filter(([, value]) => typeof value === "number");
+  labelled(rows, "limits", "limits", pairs(shared), width);
+  for (const [level, own] of Object.entries(limits)) {
+    if (typeof own === "number") continue;
+    labelled(rows, `limits:${level}`, `  ${level}`, own === null ? "its default overrides cleared" : pairs(Object.entries(own ?? {})), width);
+  }
+  gap(rows, "budget");
+  heading(rows, "other", "Retention and rates");
+  const retention = Object.entries(settings.retention).filter(([, value]) => value !== void 0 && value !== null);
+  labelled(rows, "retention", "retention", retention.length ? pairs(retention) : "keeps every finished review", width);
+  labelled(rows, "rates", "rates", settings.rates ?? "none: estimates show tokens only", width);
+  gap(rows, "other");
+  for (const [i, line] of wrap("Read-only here. Change them with `reviewkit settings set --json`, the review skill's settings, or by editing the file (docs/configuration.md).", width - 2).entries()) {
+    rows.push({ key: `change:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: line }) });
+  }
+  return rows;
+}
+function doctorRows(result, width) {
+  const rows = [];
+  const nameWidth = Math.max(...result.checks.map((c) => c.name.length)) + 2;
+  const textWidth = Math.max(10, width - nameWidth - 4);
+  for (const [n, check2] of result.checks.entries()) {
+    for (const [i, line] of wrap(check2.detail, textWidth).entries()) {
+      rows.push({
+        key: `c:${n}:${i}`,
+        node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+          "  ",
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: DOCTOR_COLOUR[check2.status], children: i === 0 ? DOCTOR_GLYPH[check2.status] : " " }),
+          " ",
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: i === 0, children: (i === 0 ? check2.name : "").padEnd(nameWidth) }),
+          line
+        ] })
+      });
+    }
+    if (check2.fix && check2.status !== "ok") {
+      for (const [i, line] of wrap(`\u2192 ${check2.fix}`, textWidth).entries()) rows.push({ key: `f:${n}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { color: MUTED, children: [
+        " ".repeat(nameWidth + 4),
+        line
+      ] }) });
+    }
+  }
+  gap(rows, "summary");
+  const summary = render3(result.checks).split("\n").at(-1) ?? "";
+  const fails = result.checks.some((c) => c.status === "fail");
+  const warns = result.checks.some((c) => c.status === "warn");
+  for (const [i, line] of wrap(summary, width - 4).entries()) {
+    rows.push({ key: `s:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { bold: true, color: fails ? TONE.bad : warns ? TONE.warn : TONE.good, children: [
+      i === 0 ? `${fails ? TONE_GLYPH.bad : warns ? TONE_GLYPH.warn : TONE_GLYPH.good} ` : "  ",
+      line
+    ] }) });
+  }
+  return rows;
+}
+function Settings({ setup, width, height, onBack, onPick }) {
+  const { exit } = useApp();
+  const [tab, setTab] = (0, import_react41.useState)(0);
+  const [help, setHelp] = (0, import_react41.useState)(false);
+  const [tops, setTops] = (0, import_react41.useState)([0, 0]);
+  const [settings] = (0, import_react41.useState)(() => {
+    try {
+      return { value: setup.settings() };
+    } catch (error) {
+      return { error: error.message };
+    }
+  });
+  const [doctor, setDoctor] = (0, import_react41.useState)({ state: "idle" });
+  const running = (0, import_react41.useRef)(void 0);
+  (0, import_react41.useEffect)(() => () => running.current?.abort(), []);
+  const check2 = () => {
+    running.current?.abort();
+    const abort = new AbortController();
+    running.current = abort;
+    setDoctor({ state: "running" });
+    setup.doctor(abort.signal).then(
+      (result) => {
+        if (!abort.signal.aborted) setDoctor({ state: "done", result });
+      },
+      (error) => {
+        if (!abort.signal.aborted) setDoctor({ state: "failed", error: error.message });
+      }
+    );
+  };
+  (0, import_react41.useEffect)(() => {
+    if (SETTINGS_TABS[tab] === "Doctor" && doctor.state === "idle") check2();
+  }, [tab]);
+  const bodyHeight = Math.max(1, height - 5);
+  const rows = SETTINGS_TABS[tab] === "Settings" ? settings.value ? settingsRows(settings.value, width) : wrap(`Can't read the settings: ${settings.error}`, width - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TONE.bad, children: line }) })) : doctor.state === "done" ? doctorRows(doctor.result, width) : doctor.state === "failed" ? wrap(doctor.error, width - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TONE.bad, children: line }) })) : wrap("Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your settings and this repository's setup. `gh auth status` asks GitHub, so it can take a few seconds.", width - 2).map((line, i) => ({ key: `run:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: ACCENT, children: line }) }));
+  const last = Math.max(0, rows.length - bodyHeight);
+  const top = Math.min(tops[tab], last);
+  const scrollTo = (next) => setTops((all) => all.map((t, i) => i === tab ? Math.max(0, Math.min(next, last)) : t));
+  use_input_default((input, key) => {
+    if (help) return;
+    if (input === "q") return exit();
+    if (input === "?") return setHelp(true);
+    if (key.escape) return onBack();
+    if (input === "r") return onPick();
+    if (input === "c" && SETTINGS_TABS[tab] === "Doctor" && doctor.state !== "running") return check2();
+    const switchTo = (next) => setTab((next + SETTINGS_TABS.length) % SETTINGS_TABS.length);
+    if (key.tab && key.shift) return switchTo(tab - 1);
+    if (key.tab || input === "l" || key.rightArrow) return switchTo(tab + 1);
+    if (input === "h" || key.leftArrow) return switchTo(tab - 1);
+    if (input === "1" || input === "2") return switchTo(Number(input) - 1);
+    if (input === "j" || key.downArrow) return scrollTo(top + 1);
+    if (input === "k" || key.upArrow) return scrollTo(top - 1);
+    if (key.pageDown || key.ctrl && input === "d") return scrollTo(top + Math.max(1, Math.floor(bodyHeight / 2)));
+    if (key.pageUp || key.ctrl && input === "u") return scrollTo(top - Math.max(1, Math.floor(bodyHeight / 2)));
+    if (input === "g" || key.home) return scrollTo(0);
+    if (input === "G" || key.end) return scrollTo(last);
+  });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(KeyHelp, { screen: "settings", width, height, onClose: () => setHelp(false) });
+  const right = SETTINGS_TABS[tab] === "Doctor" ? doctor.state === "running" ? "checking\u2026" : doctor.state === "done" ? doctor.result.ready ? "ready" : "not ready" : "" : "read-only";
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate("ReviewKit \xB7 settings and doctor", Math.max(1, width - right.length - 2)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: right })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: SETTINGS_TABS[tab] === "Settings" ? "reviewkit settings: your settings, and what they mean in this repository" : "reviewkit doctor: is this machine and repository ready for a review" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(TabBar, { tabs: SETTINGS_TABS, active: tab, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Rule, { width }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows, focus: [top, Math.min(rows.length - 1, top + bodyHeight - 1)], height: bodyHeight, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Footer, { width, left: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: SETTINGS_TABS[tab] === "Doctor" ? HELP.settings : HELP.settings.replace(" \xB7 c check again", "") }) })
+  ] });
+}
+
+// scripts/tui/setup.ts
+init_settings();
+import { execFile as execFile2 } from "node:child_process";
+var DOCTOR_TIMEOUT_MS = 6e4;
+function doctorInChild(root, signal) {
+  return new Promise((resolve3, reject) => {
+    execFile2(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", cliBundle(), "doctor", "--json"],
+      { cwd: root, signal, maxBuffer: 4 * 1024 * 1024, timeout: DOCTOR_TIMEOUT_MS },
+      (error, stdout) => {
+        try {
+          const out = JSON.parse(stdout);
+          if (!Array.isArray(out.checks)) throw new Error("no checks");
+          resolve3({ ready: Boolean(out.ready), checks: out.checks });
+        } catch {
+          reject(new Error(`reviewkit doctor didn't finish: ${error?.message.split("\n")[0] ?? "no output"}`));
+        }
+      }
+    );
+  });
+}
+function openSetup(root) {
+  return {
+    settings: () => settingsInForce(process.env, root),
+    doctor: (signal) => doctorInChild(root, signal)
+  };
+}
+function safeSetup(setup) {
+  const message = (error) => new Error(safeText(error instanceof Error ? error.message : String(error)));
+  return {
+    settings: () => {
+      try {
+        return sanitize(setup.settings());
+      } catch (error) {
+        throw message(error);
+      }
+    },
+    doctor: (signal) => {
+      let running;
+      try {
+        running = setup.doctor(signal);
+      } catch (error) {
+        return Promise.reject(message(error));
+      }
+      return running.then((result) => sanitize(result), (error) => {
+        throw message(error);
+      });
+    }
+  };
+}
+
+// scripts/tui/screens/StartWizard.tsx
+init_profiles();
+var import_react42 = __toESM(require_react(), 1);
+init_depth();
+
+// scripts/tui/start.ts
+init_depth();
+init_paths();
+init_runs();
+init_rates();
+
+// scripts/review/start-target.ts
+import { execFileSync as execFileSync8, spawnSync as spawnSync2 } from "node:child_process";
+init_args();
+init_paths();
+init_repo();
+init_settled();
+init_spawn();
+init_target();
+import { copyFileSync, existsSync as existsSync11, mkdtempSync as mkdtempSync2, rmSync as rmSync4, statSync as statSync2, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as join12 } from "node:path";
+var TargetUnresolved = class extends Error {
+};
+var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
+function inferTarget(args) {
+  const { positionals, values } = args;
+  if (positionals.length || values.commit !== void 0 || values.range !== void 0 || values.uncommitted === true) return args;
+  const git = (...cmd) => execFileSync8("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
+  const picked = (note, target) => {
+    console.log(`No target given: ${note}`);
+    return target;
+  };
+  if (values.staged === true || values.intent !== void 0) {
+    return picked("reviewing uncommitted work.", { positionals: [], values: { ...values, uncommitted: true } });
+  }
+  let dirty;
+  try {
+    dirty = git("status", "--porcelain", "--untracked-files=normal") !== "";
+  } catch {
+    usageError("reviewkit run start: run it inside the repository to review, or name a target");
+  }
+  const lookup = spawnSync2("gh", ["pr", "view", "--json", "number,state,headRefOid,headRefName"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (lookup.status === 0) {
+    const found = JSON.parse(lookup.stdout);
+    if (found.state === "OPEN") {
+      const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`];
+      let unpushed = 0;
+      try {
+        unpushed = Number(git("rev-list", "--count", `${found.headRefOid}..HEAD`));
+      } catch {
+      }
+      if (unpushed) notes.push(`This branch has ${unpushed} commit${unpushed === 1 ? "" : "s"} the PR doesn't: push to include ${unpushed === 1 ? "it" : "them"}.`);
+      if (dirty) notes.push("You also have uncommitted changes: --uncommitted reviews those.");
+      return picked(notes.join(" "), { positionals: [String(found.number)], values });
+    }
+  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr ?? "")) {
+    const why = (lookup.stderr || lookup.error?.message || "gh failed").trim().split("\n")[0];
+    console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`);
+  }
+  if (dirty) {
+    return picked(
+      'no open PR for this branch, so reviewing uncommitted work. Without --intent "<one line>" it runs at Lite.',
+      { positionals: [], values: { ...values, uncommitted: true } }
+    );
+  }
+  let upstream;
+  try {
+    upstream = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
+  } catch {
+    usageError("reviewkit run start: no open PR for this branch, no uncommitted changes, and origin has no default branch set (`git remote set-head origin --auto`). Name a target: <pr>, --commit, --range or --uncommitted");
+  }
+  let ahead = 0;
+  try {
+    ahead = Number(git("rev-list", "--count", `${upstream}..HEAD`));
+  } catch {
+  }
+  if (!ahead) usageError(`reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond ${upstream}`);
+  return picked(
+    `no open PR for this branch and no uncommitted changes, so reviewing its ${ahead} commit${ahead === 1 ? "" : "s"} since ${upstream}.`,
+    { positionals: [], values: { ...values, range: `${upstream}..HEAD` } }
+  );
+}
+function parseRange(range) {
+  const ends = range.includes("...") ? null : /^(.+?)\.\.(.+)$/.exec(range);
+  return ends ? { from: ends[1], to: ends[2] } : null;
+}
+function parseCommitLog(log) {
+  return log.split("").map((entry) => entry.replace(/^\n/, "")).filter(Boolean).map((entry) => {
+    const [sha, subject, body] = entry.split("\0");
+    return { sha, subject, body: (body ?? "").trim() };
+  });
+}
+function repositoryUrlOf(remote) {
+  const [host, owner, name] = normaliseRemote(remote).split("/");
+  if (host === "file" || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`);
+  return `https://${host}/${owner}/${name}`;
+}
+function resolveLocal(request, sh, pinned, take = snapshot2) {
+  const rev = (name) => {
+    if (!name || name.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`);
+    try {
+      return sh("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`]);
+    } catch {
+      throw new TargetUnresolved(`${name} is not a commit in this repository`);
+    }
+  };
+  let base;
+  let head;
+  let key;
+  let uncommitted;
+  if ("uncommitted" in request) {
+    base = rev(pinned?.base ?? "HEAD");
+    head = pinned ? rev(pinned.head) : take(base, request.staged);
+    key = uncommittedKey(head);
+    uncommitted = { staged: request.staged, ...request.intent ? { intent: request.intent } : {} };
+  } else if ("commit" in request) {
+    head = rev(request.commit);
+    const [, parent] = sh("git", ["rev-list", "--parents", "-n", "1", head]).split(" ");
+    if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`);
+    base = parent;
+    key = commitKey(head);
+  } else {
+    const ends = parseRange(request.range);
+    if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`);
+    head = rev(ends.to);
+    const from = rev(ends.from);
+    try {
+      base = sh("git", ["merge-base", from, head]);
+    } catch {
+      throw new TargetUnresolved(`${ends.from} and ${ends.to} share no history`);
+    }
+    if (base === head) throw new TargetUnresolved(`${request.range} has no commits: ${ends.to} is already in ${ends.from}`);
+    key = rangeKey(base, head);
+  }
+  const commits = uncommitted ? [] : parseCommitLog(sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${base}..${head}`]));
+  let remote;
+  try {
+    remote = sh("git", ["remote", "get-url", "origin"]);
+  } catch {
+    throw new TargetUnresolved("this repository has no origin remote; report links need its GitHub repository");
+  }
+  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
+}
+function snapshot2(parent, staged) {
+  const fixed = "ReviewKit", at2 = "@0 +0000";
+  const run = (args, env3 = process.env) => execFileSync8("git", args, { encoding: "utf8", env: env3, stdio: noInput() }).trim();
+  let tree;
+  if (staged) tree = run(["write-tree"]);
+  else {
+    const dir = mkdtempSync2(join12(tmpdir(), "reviewkit-index-"));
+    try {
+      const index = run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+      const copy = join12(dir, "index");
+      if (existsSync11(index)) {
+        const stat = statSync2(index);
+        copyFileSync(index, copy);
+        utimesSync(copy, stat.atime, stat.mtime);
+      }
+      const env3 = { ...process.env, GIT_INDEX_FILE: copy };
+      run(["add", "-A", "--", ":/"], env3);
+      tree = run(["write-tree"], env3);
+    } finally {
+      rmSync4(dir, { recursive: true, force: true });
+    }
+  }
+  if (tree === run(["rev-parse", `${parent}^{tree}`])) {
+    throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
+  }
+  return run(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
+    ...process.env,
+    GIT_AUTHOR_NAME: fixed,
+    GIT_AUTHOR_EMAIL: "reviewkit@localhost",
+    GIT_AUTHOR_DATE: at2,
+    GIT_COMMITTER_NAME: fixed,
+    GIT_COMMITTER_EMAIL: "reviewkit@localhost",
+    GIT_COMMITTER_DATE: at2
+  });
+}
+function viewPr(pr, sh) {
+  return JSON.parse(sh("gh", ["pr", "view", pr, "--json", PR_VIEW_FIELDS]));
+}
+
+// scripts/tui/start.ts
+init_testing();
+init_profiles();
+
 // scripts/review/start-routing.ts
+init_depth();
+init_lite_misses();
+init_runs();
 function workspacesTouched(root, candidates, units, head, base) {
   const headInventory = candidates.length ? workspaceFiles(root, head) : [];
   const headMap = discoverWorkspaces(root, headInventory, units, head);
@@ -35202,7 +35571,7 @@ function estimateText(estimate) {
 }
 
 // scripts/tui/screens/StartWizard.tsx
-var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
 var STEPS = ["target", "purpose", "level", "confirm"];
 var EXISTING = ["refuse", "join", "replace"];
 var EXISTING_TEXT = { refuse: "stop and say so (default)", join: "join it (--join)", replace: "replace it (--replace)" };
@@ -35222,32 +35591,33 @@ var FIELD = {
 };
 function StartWizard({ starter, width, height, onBack, onStarted }) {
   const { exit } = useApp();
-  const [step, setStep] = (0, import_react40.useState)("target");
-  const [cursor, setCursor] = (0, import_react40.useState)(0);
-  const [detected, setDetected] = (0, import_react40.useState)({ state: "looking" });
-  const [target, setTarget] = (0, import_react40.useState)();
-  const [purpose, setPurpose] = (0, import_react40.useState)(DEFAULT_PURPOSE);
-  const [level, setLevel] = (0, import_react40.useState)("auto");
-  const [full, setFull] = (0, import_react40.useState)(false);
-  const [existing, setExisting] = (0, import_react40.useState)("refuse");
-  const [exclude, setExclude] = (0, import_react40.useState)([]);
-  const [advanced, setAdvanced] = (0, import_react40.useState)(false);
-  const [showCommand, setShowCommand] = (0, import_react40.useState)(false);
-  const [commandTop, setCommandTop] = (0, import_react40.useState)(0);
-  const [prompt, setShownPrompt] = (0, import_react40.useState)();
-  const live2 = (0, import_react40.useRef)(void 0);
+  const [step, setStep] = (0, import_react42.useState)("target");
+  const [cursor, setCursor] = (0, import_react42.useState)(0);
+  const [detected, setDetected] = (0, import_react42.useState)({ state: "looking" });
+  const [target, setTarget] = (0, import_react42.useState)();
+  const [purpose, setPurpose] = (0, import_react42.useState)(DEFAULT_PURPOSE);
+  const [level, setLevel] = (0, import_react42.useState)("auto");
+  const [full, setFull] = (0, import_react42.useState)(false);
+  const [existing, setExisting] = (0, import_react42.useState)("refuse");
+  const [exclude, setExclude] = (0, import_react42.useState)([]);
+  const [advanced, setAdvanced] = (0, import_react42.useState)(false);
+  const [showCommand, setShowCommand] = (0, import_react42.useState)(false);
+  const [commandTop, setCommandTop] = (0, import_react42.useState)(0);
+  const [help, setHelp] = (0, import_react42.useState)(false);
+  const [prompt, setShownPrompt] = (0, import_react42.useState)();
+  const live2 = (0, import_react42.useRef)(void 0);
   const setPrompt = (next) => {
     live2.current = next;
     setShownPrompt(next);
   };
-  const [previews, setPreviews] = (0, import_react40.useState)({});
-  const [outcome, setOutcome] = (0, import_react40.useState)();
-  const [runsApp] = (0, import_react40.useState)(() => starter.runsApp());
-  const abort = (0, import_react40.useRef)(new AbortController());
-  const lastRow = (0, import_react40.useRef)(0);
-  (0, import_react40.useEffect)(() => () => abort.current.abort(), []);
+  const [previews, setPreviews] = (0, import_react42.useState)({});
+  const [outcome, setOutcome] = (0, import_react42.useState)();
+  const [runsApp] = (0, import_react42.useState)(() => starter.runsApp());
+  const abort = (0, import_react42.useRef)(new AbortController());
+  const lastRow = (0, import_react42.useRef)(0);
+  (0, import_react42.useEffect)(() => () => abort.current.abort(), []);
   const remember = (input, entry) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }));
-  (0, import_react40.useEffect)(() => {
+  (0, import_react42.useEffect)(() => {
     starter.preview({ purpose: DEFAULT_PURPOSE, full: false, exclude: [] }, abort.current.signal).then(
       (preview) => {
         if (abort.current.signal.aborted) return;
@@ -35262,7 +35632,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const choiceSoFar = target && { target, purpose, full, exclude };
   const wanted = choiceSoFar && previewInput(choiceSoFar);
   const current = wanted && previews[keyOf(wanted)];
-  (0, import_react40.useEffect)(() => {
+  (0, import_react42.useEffect)(() => {
     if (!wanted || previews[keyOf(wanted)]) return;
     remember(wanted, {});
     starter.preview(wanted, abort.current.signal).then(
@@ -35412,6 +35782,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     if (entry.field === "exclude" && !exclude.includes(text3)) setExclude([...exclude, text3]);
   };
   use_input_default((input, key) => {
+    if (help) return;
     if (live2.current) {
       const now2 = live2.current;
       if (key.escape) return setPrompt(void 0);
@@ -35421,6 +35792,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       return;
     }
     if (step === "starting") return;
+    if (input === "?") return setHelp(true);
     if (showCommand) {
       if (input === "q") return exit();
       if (input === "c" || key.escape || key.return) return setShowCommand(false);
@@ -35450,6 +35822,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     if (input === "x" && step === "confirm" && selected?.id === "exclude") return setExclude(exclude.slice(0, -1));
     if (key.return || input === " ") return choose();
   });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(KeyHelp, { screen: "start", width, height, onClose: () => setHelp(false) });
   const inner = Math.max(10, width - 4);
   const summary = [
     target ? targetText(target) : void 0,
@@ -35457,7 +35830,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     step === "confirm" || step === "starting" || step === "done" ? levelText(level) : void 0
   ].filter(Boolean).join(" \xB7 ");
   const rows = [];
-  const text2 = (key, line, color, bold = false) => rows.push({ key, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color, bold, children: line }) });
+  const text2 = (key, line, color, bold = false) => rows.push({ key, node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color, bold, children: line }) });
   let focus = [0, 0];
   const commandText = argv ? `$ ${commandLine(argv)}` : target ? "" : "$ reviewkit run start";
   const allCommandRows = commandText ? commandRows(commandText, width) : [];
@@ -35513,16 +35886,16 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       const labelWidth = Math.min(28, Math.max(14, ...options.map((o) => o.label.length + 2)));
       rows.push({
         key: `o:${option.id}`,
-        node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: isAt ? ACCENT : void 0, bold: isAt, children: isAt ? `${GLYPH.cursor} ` : "  " }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: option.disabled ? MUTED : isAt ? ACCENT : void 0, bold: isAt && !option.disabled, children: option.label.padEnd(labelWidth) }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: option.disabled ? option.id === "detected" && option.note || "unavailable" : option.note ?? "" })
+        node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: isAt ? ACCENT : void 0, bold: isAt, children: isAt ? `${GLYPH.cursor} ` : "  " }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: option.disabled ? MUTED : isAt ? ACCENT : void 0, bold: isAt && !option.disabled, children: option.label.padEnd(labelWidth) }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: option.disabled ? option.id === "detected" && option.note || "unavailable" : option.note ?? "" })
         ] })
       });
       if (isAt) {
         const lines = [...option.disabled ? [`Unavailable: ${option.disabled}`] : [], ...option.details ?? []];
         for (const [d, detail] of lines.entries()) {
-          for (const [w, line] of wrap(detail, inner).entries()) rows.push({ key: `d:${option.id}:${d}:${w}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: d === 0 && option.disabled ? TONE.warn : MUTED, children: `    ${line}` }) });
+          for (const [w, line] of wrap(detail, inner).entries()) rows.push({ key: `d:${option.id}:${d}:${w}`, node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: d === 0 && option.disabled ? TONE.warn : MUTED, children: `    ${line}` }) });
         }
         focus = [first, rows.length - 1];
       }
@@ -35535,28 +35908,28 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const right = stepIndex >= 0 ? `step ${stepIndex + 1}/${STEPS.length} \xB7 ${step}` : step === "starting" ? "starting" : "started";
   const promptError = prompt?.error ? truncate(`${TONE_GLYPH.bad} ${prompt.error}`, width) : void 0;
   const bodyHeight = Math.max(1, height - 6 - commandLines.length - (promptError ? 1 : 0));
-  const footer = prompt ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { bold: true, children: [
+  const footer = prompt ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { bold: true, children: [
       prompt.ask,
       ":"
     ] }),
     " ",
     prompt.text,
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { inverse: true, children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
-  ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: showCommand ? "j/k scroll \xB7 c or esc back" : step === "starting" ? "run start is working\u2026" : step === "done" ? started ? "enter follow its progress \xB7 j/k scroll \xB7 q quit" : "enter or esc back to the options \xB7 j/k scroll \xB7 q quit" : `j/k move \xB7 enter choose${step === "confirm" && selected?.id === "exclude" ? " \xB7 x remove" : ""}${elided ? " \xB7 c command" : ""} \xB7 esc back \xB7 q quit` });
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate("ReviewKit \xB7 start a review", Math.max(1, width - right.length - 2)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: width >= 50 ? right : "" })
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { inverse: true, children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: showCommand ? "j/k scroll \xB7 c or esc back" : step === "starting" ? "run start is working\u2026" : step === "done" ? started ? "enter follow its progress \xB7 j/k scroll \xB7 q quit" : "enter or esc back to the options \xB7 j/k scroll \xB7 q quit" : `j/k move \xB7 enter choose${step === "confirm" && selected?.id === "exclude" ? " \xB7 x remove" : ""}${elided ? " \xB7 c command" : ""} \xB7 esc back \xB7 ? help \xB7 q quit` });
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate("ReviewKit \xB7 start a review", Math.max(1, width - right.length - 2)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: width >= 50 ? right : "" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: summary || "What to review, code review or QA, and how deep." }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Rule, { width }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows, focus, height: bodyHeight, width }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Rule, { width }),
-    commandLines.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED, wrap: "truncate-end", children: line }) }, `cmd:${i}`)),
-    promptError ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: promptError }) }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Footer, { width, left: footer })
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: summary || "What to review, code review or QA, and how deep." }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Rule, { width }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows, focus, height: bodyHeight, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Rule, { width }),
+    commandLines.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED, wrap: "truncate-end", children: line }) }, `cmd:${i}`)),
+    promptError ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: promptError }) }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Footer, { width, left: footer })
   ] });
 }
 
@@ -35564,7 +35937,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
 init_package();
 init_config();
 init_depth();
-import { execFile as execFile2, execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
+import { execFile as execFile3, execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
 import { copyFileSync as copyFileSync2, existsSync as existsSync12, mkdtempSync as mkdtempSync3, readFileSync as readFileSync13, rmSync as rmSync5, statSync as statSync3, utimesSync as utimesSync2 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { dirname as dirname4, join as join13 } from "node:path";
@@ -35980,7 +36353,7 @@ function previewInChild(root, input, signal, bundle = tuiBundle()) {
       return reject(error);
     }
     const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`;
-    execFile2(
+    execFile3(
       process.execPath,
       ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script, JSON.stringify(input)],
       { cwd: root, env: env3, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 6e4 },
@@ -36004,7 +36377,7 @@ function withoutSession(env3) {
 }
 function runCli(root, argv, signal, bundle = cliBundle()) {
   return new Promise((resolve3) => {
-    execFile2(
+    execFile3(
       process.execPath,
       ["--disable-warning=ExperimentalWarning", bundle, ...argv],
       { cwd: root, env: withoutSession(process.env), signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 6e4 },
@@ -36046,32 +36419,39 @@ function safeStarter(starter) {
 }
 
 // scripts/tui/app.tsx
-var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
 var MIN_SIZE = { columns: 40, rows: 10 };
 function TooSmall({ width }) {
   const { exit } = useApp();
   use_input_default((input) => {
     if (input === "q") exit();
   });
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
 }
-function App2({ source: given, starter: givenStarter, initial, watch, start, size, pollMs, measureMs }) {
-  const source = (0, import_react41.useMemo)(() => safeSource(given), [given]);
-  const starter = (0, import_react41.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
+function App2({ source: given, starter: givenStarter, setup: givenSetup, initial, watch, start, size, pollMs, measureMs }) {
+  const source = (0, import_react43.useMemo)(() => safeSource(given), [given]);
+  const starter = (0, import_react43.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
+  const setup = (0, import_react43.useMemo)(() => givenSetup && safeSetup(givenSetup), [givenSetup]);
   const terminal = use_window_size_default();
   const width = size?.columns ?? terminal.columns ?? 80;
   const height = size?.rows ?? terminal.rows ?? 24;
-  const [opened, setOpened] = (0, import_react41.useState)(() => initial && sanitize(initial));
-  const [screen, setScreen] = (0, import_react41.useState)(() => watch !== void 0 ? { name: "progress", id: watch } : initial ? { name: "browser" } : start && givenStarter ? { name: "start" } : { name: "picker" });
-  const [runs, setRuns] = (0, import_react41.useState)(() => screen.name === "picker" || screen.name === "start" ? [...source.active(), ...source.recent()] : []);
-  const [error, setError] = (0, import_react41.useState)();
-  const [back, setBack] = (0, import_react41.useState)();
+  const [opened, setOpened] = (0, import_react43.useState)(() => initial && sanitize(initial));
+  const [screen, setScreen] = (0, import_react43.useState)(() => watch !== void 0 ? { name: "progress", id: watch } : initial ? { name: "browser" } : start && givenStarter ? { name: "start" } : { name: "picker" });
+  const [runs, setRuns] = (0, import_react43.useState)(() => screen.name === "picker" || screen.name === "start" ? [...source.active(), ...source.recent()] : []);
+  const [error, setError] = (0, import_react43.useState)();
+  const [back, setBack] = (0, import_react43.useState)();
+  const [settingsBack, setSettingsBack] = (0, import_react43.useState)();
   const list = () => setRuns([...source.active(), ...source.recent()]);
   const pick = () => {
     list();
-    setBack(screen);
+    const from = screen.name === "settings" ? settingsBack : screen;
+    if (from?.name !== "picker") setBack(from);
     setScreen({ name: "picker" });
   };
+  const settings = setup ? () => {
+    setSettingsBack(screen);
+    setScreen({ name: "settings" });
+  } : void 0;
   const report = (id) => {
     try {
       setOpened(source.open(id));
@@ -36084,9 +36464,9 @@ function App2({ source: given, starter: givenStarter, initial, watch, start, siz
       setScreen({ name: "picker" });
     }
   };
-  if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(TooSmall, { width });
+  if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TooSmall, { width });
   if (screen.name === "start" && starter) {
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
       StartWizard,
       {
         starter,
@@ -36104,12 +36484,27 @@ function App2({ source: given, starter: givenStarter, initial, watch, start, siz
       }
     );
   }
+  if (screen.name === "settings" && setup) {
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      Settings,
+      {
+        setup,
+        width,
+        height,
+        onBack: () => {
+          if (settingsBack?.name === "picker") list();
+          setScreen(settingsBack ?? { name: "picker" });
+        },
+        onPick: pick
+      }
+    );
+  }
   if (screen.name === "progress") {
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(RunProgress, { source, id: screen.id, width, height, pollMs, measureMs, onReport: report, onPick: pick }, screen.id);
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(RunProgress, { source, id: screen.id, width, height, pollMs, measureMs, onReport: report, onPick: pick, onSettings: settings }, screen.id);
   }
   if (screen.name === "picker" || !opened) {
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Box_default, { flexDirection: "column", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
         RunPicker,
         {
           runs,
@@ -36129,13 +36524,14 @@ function App2({ source: given, starter: givenStarter, initial, watch, start, siz
           onNew: starter ? () => {
             setError(void 0);
             setScreen({ name: "start" });
-          } : void 0
+          } : void 0,
+          onSettings: settings
         }
       ),
-      error ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: error }) : null
+      error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: error }) : null
     ] });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
     ReportBrowser,
     {
       opened,
@@ -36143,14 +36539,15 @@ function App2({ source: given, starter: givenStarter, initial, watch, start, siz
       width,
       height,
       onPick: pick,
-      onReload: () => setOpened(source.open(opened.run.id))
+      onReload: () => setOpened(source.open(opened.run.id)),
+      onSettings: settings
     },
     opened.run.id
   );
 }
 
 // scripts/tui/index.tsx
-var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
 async function main({ positionals }) {
   if (positionals.length > 1) usageError("usage: reviewkit ui [<run|pr>]");
   const source = openSource();
@@ -36164,7 +36561,7 @@ async function main({ positionals }) {
       else watch = id;
     }
     const none = id === void 0 && !source.active().length;
-    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime11.jsx)(App2, { source, starter: openStarter(source.root), initial, watch, start: none }), {
+    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime12.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, watch, start: none }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

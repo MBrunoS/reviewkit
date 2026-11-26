@@ -128,7 +128,7 @@ describe('report browser actions', () => {
     const { app, press } = open(codeReview(), size)
     await settle()
     const picker = await press('r')
-    expect(picker).toContain('reviews in this repository')
+    expect(picker).toContain('ReviewKit · history')
     expect(picker).toMatchSnapshot('picker')
     const qa = await press('j', KEY.enter)
     expect(qa).toContain('Hand-off')

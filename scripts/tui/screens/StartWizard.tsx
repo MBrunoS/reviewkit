@@ -22,6 +22,7 @@ import {
 import type { PreviewInput, StartOutcome, StartPreview, Starter } from '../start-preview'
 import { ACCENT, GLYPH, MUTED, TONE, TONE_GLYPH } from '../theme'
 import { Footer, Rule } from '../components/Chrome'
+import { KeyHelp } from '../components/Help'
 import { Viewport, type Row } from '../components/Viewport'
 import { edited } from './ReportBrowser'
 
@@ -86,6 +87,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   /** The whole command in the body, when the rows under it can't hold it all. */
   const [showCommand, setShowCommand] = useState(false)
   const [commandTop, setCommandTop] = useState(0)
+  const [help, setHelp] = useState(false)
   const [prompt, setShownPrompt] = useState<Prompt>()
   // The prompt as the keys left it: keys that arrive together (a paste, a fast typist) each see the one before.
   const live = useRef<Prompt>(undefined)
@@ -263,6 +265,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   }
 
   useInput((input, key) => {
+    if (help) return
     if (live.current) {
       const now = live.current
       if (key.escape) return setPrompt(undefined)
@@ -272,6 +275,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       return
     }
     if (step === 'starting') return
+    if (input === '?') return setHelp(true)
     if (showCommand) {
       if (input === 'q') return exit()
       if (input === 'c' || key.escape || key.return) return setShowCommand(false)
@@ -300,6 +304,8 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   })
 
   // ── drawing ──
+  if (help) return <KeyHelp screen="start" width={width} height={height} onClose={() => setHelp(false)} />
+
   const inner = Math.max(10, width - 4)
   const summary = [
     target ? targetText(target) : undefined,
@@ -404,7 +410,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
 
   const footer = prompt
     ? <Text><Text bold>{prompt.ask}:</Text> {prompt.text}<Text inverse>{' '}</Text><Text color={MUTED}>  enter ok · esc cancel</Text></Text>
-    : <Text color={MUTED}>{showCommand ? 'j/k scroll · c or esc back' : step === 'starting' ? 'run start is working…' : step === 'done' ? (started ? 'enter follow its progress · j/k scroll · q quit' : 'enter or esc back to the options · j/k scroll · q quit') : `j/k move · enter choose${step === 'confirm' && selected?.id === 'exclude' ? ' · x remove' : ''}${elided ? ' · c command' : ''} · esc back · q quit`}</Text>
+    : <Text color={MUTED}>{showCommand ? 'j/k scroll · c or esc back' : step === 'starting' ? 'run start is working…' : step === 'done' ? (started ? 'enter follow its progress · j/k scroll · q quit' : 'enter or esc back to the options · j/k scroll · q quit') : `j/k move · enter choose${step === 'confirm' && selected?.id === 'exclude' ? ' · x remove' : ''}${elided ? ' · c command' : ''} · esc back · ? help · q quit`}</Text>
 
   return (
     <Box flexDirection="column" width={width} height={height}>

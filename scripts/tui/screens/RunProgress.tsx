@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
+import { runLevelText } from '../history'
 import { safeText, truncate, wrap } from '../model'
 import {
   checkpointLines, REVERT_TONE, runLine, settled, STAGE_TONE, stageDetail, stageElapsed, tokensLine,
@@ -15,7 +16,7 @@ import {
 import type { ReviewSource } from '../source'
 import { ACCENT, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { Footer, Rule } from '../components/Chrome'
-import { HELP } from '../components/Help'
+import { HELP, KeyHelp, withoutSettings } from '../components/Help'
 import { Viewport, type Row } from '../components/Viewport'
 
 /** How often the database is read: often enough to look live, cheap enough to leave open all day. */
@@ -34,7 +35,8 @@ export const BACKOFF_MS = 60_000
  */
 export const PROGRESS_ACTIONS = [
   { key: 'enter', command: 'ui', does: 'open the report once the run finishes' },
-  { key: 'r', command: 'status', does: 'pick another run' },
+  { key: 'r', command: 'status', does: 'history: pick another run' },
+  { key: 's', command: 'settings', does: 'settings and doctor, read-only' },
 ] as const
 
 type Colour = keyof typeof TONE | 'muted' | 'accent' | undefined
@@ -49,7 +51,7 @@ function read(source: ReviewSource, id: string, measured: number | null | undefi
   }
 }
 
-export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onReport, onPick }: {
+export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onReport, onPick, onSettings }: {
   source: ReviewSource
   id: string
   width: number
@@ -58,6 +60,8 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   measureMs?: number
   onReport: (id: string) => void
   onPick: () => void
+  /** Opens settings and doctor; undefined when they can't open. */
+  onSettings?: () => void
 }) {
   const { exit } = useApp()
   const measured = useRef<number | null | undefined>(undefined)
@@ -67,6 +71,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   const [now, setNow] = useState(() => Date.now())
   const [usage, setUsage] = useState<Usage & { at: number }>()
   const [scroll, setScroll] = useState(0)
+  const [help, setHelp] = useState(false)
   const progress = state.progress
   const done = progress ? settled(progress) : false
 
@@ -130,18 +135,23 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   const offset = Math.min(scroll, maxScroll)
 
   useInput((input, key) => {
+    if (help) return
     if (input === 'q') return exit()
+    if (input === '?') return setHelp(true)
     if (input === 'r') return onPick()
+    if (input === 's' && onSettings) return onSettings()
     if (key.return && progress?.state === 'finished') return onReport(id)
     if (input === 'j' || key.downArrow) return setScroll(Math.min(offset + 1, maxScroll))
     if (input === 'k' || key.upArrow) return setScroll(Math.max(0, offset - 1))
   })
 
+  if (help) return <KeyHelp screen="progress" width={width} height={height} onClose={() => setHelp(false)} />
+
   if (!progress) {
     return (
       <Box flexDirection="column" width={width} height={height}>
         <Text color={TONE.bad} wrap="wrap">{state.error ?? `run ${id} can't be read`}</Text>
-        <Footer width={width} left={<Text color={MUTED}>r runs · q quit</Text>} />
+        <Footer width={width} left={<Text color={MUTED}>r history · ? help · q quit</Text>} />
       </Box>
     )
   }
@@ -149,7 +159,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   const line = runLine(progress, now)
   const lineGlyph = line.tone === 'accent' ? STAGE_GLYPH.running : TONE_GLYPH[line.tone]
   const tokens = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now - usage.at : undefined)
-  const title = `ReviewKit · ${progress.run.subject} · ${progress.run.level}${progress.run.label ? ` ${progress.run.label}` : ''}`
+  const title = `ReviewKit · ${progress.run.subject} · ${runLevelText(progress.run)}`
   const right = `run ${progress.run.id}`
 
   const stageWidth = Math.max(...progress.stages.map((s) => s.stage.length)) + 1
@@ -171,7 +181,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
 
   const footer = state.error
     ? <Text color={TONE.bad}>{state.error}</Text>
-    : <Text color={MUTED}>{progress.state === 'finished' ? HELP.progressDone : HELP.progress}</Text>
+    : <Text color={MUTED}>{withoutSettings(progress.state === 'finished' ? HELP.progressDone : HELP.progress, !onSettings)}</Text>
 
   return (
     <Box flexDirection="column" width={width} height={height}>

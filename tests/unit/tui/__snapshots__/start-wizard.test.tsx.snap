@@ -19,7 +19,7 @@ Deep: ~1.5M tokens · a rough guess
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -42,7 +42,7 @@ Deep: ~1.5M tokens · a rough guess
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -65,7 +65,7 @@ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -134,7 +134,7 @@ Deep: ~1.5M tokens · a rough guess
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep --exc
 lude src/list.ts
-j/k move · enter choose · x remove · esc back · q quit
+j/k move · enter choose · x remove · esc back · ? help · q …
 "
 `;
 
@@ -157,7 +157,7 @@ Deep: ~1.5M tokens · a rough guess
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep --exc
 lude src/list.ts
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -180,7 +180,7 @@ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -203,7 +203,7 @@ What to review, code review or QA, and how deep.
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -226,7 +226,7 @@ range origin/main..HEAD · code review
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -249,7 +249,7 @@ range origin/main..HEAD · code review
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -272,7 +272,7 @@ What to review, code review or QA, and how deep.
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -305,7 +305,7 @@ Deep: ~1.5M tokens · a rough guess
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -338,7 +338,7 @@ Deep: ~1.5M tokens · a rough guess
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -371,7 +371,7 @@ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -470,7 +470,7 @@ Deep: ~1.5M tokens · a rough guess
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep --exclude src/list.ts
-j/k move · enter choose · x remove · esc back · q quit
+j/k move · enter choose · x remove · esc back · ? help · q quit
 "
 `;
 
@@ -503,7 +503,7 @@ Deep: ~1.5M tokens · a rough guess
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep --exclude src/list.ts
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -536,7 +536,7 @@ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -569,7 +569,7 @@ What to review, code review or QA, and how deep.
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -602,7 +602,7 @@ range origin/main..HEAD · code review
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -635,7 +635,7 @@ range origin/main..HEAD · code review
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;
 
@@ -668,6 +668,6 @@ What to review, code review or QA, and how deep.
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start
-j/k move · enter choose · esc back · q quit
+j/k move · enter choose · esc back · ? help · q quit
 "
 `;

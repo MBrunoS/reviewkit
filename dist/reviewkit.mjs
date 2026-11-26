@@ -12279,6 +12279,7 @@ __export(settings_exports, {
   runVerificationModels: () => runVerificationModels,
   runVerifyStage: () => runVerifyStage,
   secondExplainStage: () => secondExplainStage,
+  settingsInForce: () => settingsInForce,
   settingsPath: () => settingsPath,
   setup: () => setup,
   setupSettings: () => setupSettings,
@@ -12551,14 +12552,18 @@ function main6({ positionals, values: values2 }) {
     });
     setupSettings(process.env, { settings: next2 });
   } else if (values2.json) usageError("usage: reviewkit settings [init | set --json]");
-  let root;
+  console.log(JSON.stringify(settingsInForce(), null, 2));
+}
+function settingsInForce(env = process.env, root = currentRoot()) {
+  const settings = loadSettings(env);
+  return { settingsFile: settingsPath(env), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) };
+}
+function currentRoot() {
   try {
-    root = repoRoot();
+    return repoRoot();
   } catch {
-    root = void 0;
+    return null;
   }
-  const settings = loadSettings();
-  console.log(JSON.stringify({ settingsFile: settingsPath(), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) }, null, 2));
 }
 var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject2, positive, isLevel, limitCount, SETTINGS_OFF;
 var init_settings = __esm({

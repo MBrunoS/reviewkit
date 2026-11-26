@@ -18,7 +18,7 @@ It's advisory: it never approves, requests changes, merges, comments or files an
 - A repository whose `origin` is on GitHub. Reviews run from inside it.
 - **A JavaScript or TypeScript repository.** ReviewKit supports only these for now. The revert check runs vitest, jest, node:test, mocha and bun test, and any runner that writes JUnit XML once it's configured. Tests it can't run, such as a repository in another language, are listed as not revert-checked, and the audit reasons about them by hand (`revert-check.md`).
 
-From inside a repository, `reviewkit doctor` checks all of this and says what to fix: Node, git and the origin, gh and its login, an agent CLI for headless reviews, your settings, the repository's `.reviewkit/` files, and a test runner for the revert check. It exits 1 when something would stop a review. `--json` prints the checks for scripts.
+From inside a repository, `reviewkit doctor` checks all of this and says what to fix: Node, git and the origin, gh and its login, an agent CLI for headless reviews, your settings, the repository's `.reviewkit/` files, and a test runner for the revert check. It exits 1 when something would stop a review. `--json` prints the checks for scripts. In a terminal, `reviewkit ui` shows the same checks, and your settings, behind `s` ([tui.md](tui.md#settings-and-doctor)).
 
 ## Install the plugin
 
