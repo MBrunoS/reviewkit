@@ -22,7 +22,8 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 | `skills/review-{plan,explain,nearby,audit,execute,handoff}/` | One stage each |
 | `skills/review-init/` | Drafts `.reviewkit/` for a repository |
 | `skills/*/agents/openai.yaml` | Makes each skill invocable in Codex |
-| `scripts/review/stage-spec.ts` | Stage skill paths, inputs, output contracts and live host model routing; generic workers need no agent definitions |
+| `scripts/review/stage-spec.ts` | Stage specs from the run's profile: output contracts and live host model routing; generic workers need no agent definitions |
+| `scripts/review/profiles.ts` | One run profile per purpose and level: each stage's skill, inputs, limits and the instructions that purpose and level add. Stage specs read it instead of checking the purpose or level |
 | `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` | Host manifests and marketplace catalogs |
 | `hooks/` | Quiet SessionStart setup, also used by the review skill |
 | `bin/reviewkit` | The command every skill runs. It runs the bundled scripts with plain `node`, from the repository under review |
