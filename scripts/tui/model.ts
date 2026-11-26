@@ -4,6 +4,7 @@
  * Pure: no terminal, no database. It never reads report.md.
  */
 import type { Review } from '../review/check-review'
+import type { TargetFinding } from '../review/lifecycle'
 import type { ManualCheck } from '../review/manual-checklist'
 import { reviewReportProfile } from '../review/profiles'
 import { READING_GROUPS } from '../review/reading-guide'
@@ -195,3 +196,71 @@ export function labelOf(name: string): string {
 }
 
 const COMMAND_NAMES = new Set(['git', 'gh', 'node', 'npm', 'pnpm'])
+
+/** A finding of a target merged across its runs (source.ts MergedFinding): its lifecycle, and the details its last run gives. */
+export type MergedLike = TargetFinding & { detail?: ReviewFinding }
+
+/** `117-2` → `2`: which run of its target, as the CLI numbers them. */
+export const runSeq = (id: string): string => id.split('-').pop() ?? id
+
+/** `run 2 · abc1234`: a run of a target, as a finding names it. */
+export const runRef = (ref: { id: string; head: string }): string => `run ${runSeq(ref.id)} · ${ref.head.slice(0, 7)}`
+
+export const mergedTitle = (finding: MergedLike): string => (finding.detail ? titleOf(finding.detail) : finding.rule)
+
+/** Which run raised it: the first, and the last when another raised it again. `short`: only the first, for a row. */
+export function raisedText(finding: MergedLike, short = false): string {
+  const first = runRef(finding.firstRaised)
+  if (short || finding.lastRaised.id === finding.firstRaised.id) return first
+  return `${first}, still there in ${runRef(finding.lastRaised)}`
+}
+
+export const resolvedText = (finding: MergedLike): string => (finding.resolvedBy ? `resolved in ${runRef(finding.resolvedBy)}` : 'resolved')
+
+/** Where a run stands, in a word: running, interrupted, finished, cancelled. */
+export function runState(run: { state: string }): string {
+  if (run.state === 'active' || run.state === 'preparing') return 'running'
+  if (run.state === 'abandoned') return 'cancelled'
+  return run.state
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** `2026-11-25T13:22:26Z` → `Nov 25 13:22`, as the state database keeps it (UTC). */
+export function runDate(iso: string | null): string {
+  if (!iso) return '-'
+  const month = MONTHS[Number(iso.slice(5, 7)) - 1] ?? iso.slice(5, 7)
+  return `${month} ${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`
+}
+
+/** One merged finding as Markdown: what findingMarkdown says, then which run raised it, and whether a newer run resolved it. */
+export function mergedFindingMarkdown(finding: MergedLike, mark?: Mark): string {
+  const resolved = finding.status === 'resolved'
+  const head = finding.detail
+    ? findingMarkdown(finding.detail, mark)
+    : [`- **${finding.rule}**${finding.path ? ` \`${finding.path}:${finding.startLine ?? 1}\`` : ''}`, ...(finding.evidence ? [`  - Evidence: ${finding.evidence}`] : []), ...(mark ? [`  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ''}${mark.reason ? `: ${mark.reason}` : ''}`] : [])].join('\n')
+  const lines = head.split('\n')
+  if (resolved) lines[0] = lines[0].replace(/^- \*\*(.*?)\*\*/, '- ~~**$1**~~ (resolved)')
+  return [...lines, `  - Raised: ${raisedText(finding)}`, ...(resolved ? [`  - Resolved: ${resolvedText(finding)}`] : [])].join('\n')
+}
+
+/**
+ * Every finding of a target's review as Markdown: its subject and the newest
+ * finished run's verdict, then the open findings by section, then the
+ * resolved ones, marked. What `C` copies on a target's Findings.
+ */
+export function mergedFindingsMarkdown(subject: string, review: Review | undefined, findings: MergedLike[], markOf: (finding: MergedLike) => Mark | undefined): string {
+  const out = [`## Review: ${subject}${review?.title ? ` · ${review.title}` : ''}`]
+  if (review && layoutOf(review) === 'findings') out.push('', `**${verdictOf(review).text}**`)
+  const open = findings.filter((f) => f.status !== 'resolved')
+  for (const section of SECTIONS) {
+    const found = open.filter((f) => f.detail && (section.categories as readonly string[]).includes(f.detail.category))
+    if (found.length) out.push('', `### ${section.name}`, '', ...found.map((f) => mergedFindingMarkdown(f, markOf(f))))
+  }
+  const other = open.filter((f) => !f.detail)
+  if (other.length) out.push('', '### Other', '', ...other.map((f) => mergedFindingMarkdown(f, markOf(f))))
+  const resolved = findings.filter((f) => f.status === 'resolved')
+  if (resolved.length) out.push('', '### Resolved', '', ...resolved.map((f) => mergedFindingMarkdown(f, markOf(f))))
+  if (!findings.length) out.push('', 'No findings.')
+  return `${out.join('\n')}\n`
+}

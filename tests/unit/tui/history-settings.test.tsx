@@ -19,7 +19,7 @@ import { SETTINGS_ACTIONS } from '../../../scripts/tui/screens/Settings'
 import { doctorInChild, DOCTOR_TIMEOUT_MS, openSetup, type DoctorResult, type SetupSource } from '../../../scripts/tui/setup'
 import type { RunSummary } from '../../../scripts/tui/source'
 import type { Starter } from '../../../scripts/tui/start-preview'
-import { codeReview, fixtureSource, INJECTED, paneText, PAYLOADS, qaReview } from './fixtures'
+import { codeReview, fixtureSource, type FixtureRun, INJECTED, paneText, PAYLOADS, qaReview } from './fixtures'
 import { GIT_ENV, seedGit, useEnv } from './git-seed'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -58,16 +58,12 @@ function fixtureSetup(doctor: (signal?: AbortSignal) => Promise<DoctorResult> = 
   return setup
 }
 
-/** A run still going, as history lists it first. */
-const ACTIVE: RunSummary = {
-  id: '7-3', state: 'active', subject: 'PR #7', pr: 7, target: 'pr-7', level: 'deep', codeFindings: true,
-  createdAt: '2026-11-22T08:15:00.000Z', finishedAt: null, findings: 0, head: 'cccccccccccccccccccc',
-}
+/** A run still going, of another PR, as history lists it first. */
+const ACTIVE: FixtureRun = { id: '9-1', review: codeReview(), state: 'active', level: 'deep', head: 'cccccccccccccccccccc', createdAt: '2026-11-22T08:15:00.000Z' }
 
 function open(size: Size, { setup = fixtureSetup(), initial = true, starter, copied = [] }: { setup?: SetupSource; initial?: boolean; starter?: Starter; copied?: string[] } = {}) {
-  const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
-  vi.spyOn(source, 'active').mockReturnValue([ACTIVE])
-  const app = render(<App source={source} setup={setup} starter={starter} initial={initial ? source.open('7-1') : undefined} size={size} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+  const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }, ACTIVE])
+  const app = render(<App source={source} setup={setup} starter={starter} initial={initial ? { pr: 7 } : undefined} size={size} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
     for (const key of keys) {
@@ -104,13 +100,13 @@ describe.each(SIZES)('history at $columns×$rows', (size) => {
     }
     expect(frames.list).toContain('reviewkit  history')
     expect(frames.list).toMatch(/Still going 1[\s\S]*Finished 2/)
-    // A row: what was reviewed, which run of it, the level and where it stands; the run still going first.
-    expect(frames.list.indexOf('#3')).toBeLessThan(frames.list.indexOf('#1'))
-    expect(frames.list).toMatch(/PR #7\s+#2\s+standard QA/)
-    // The selected run's id and head are in the pane under the list, where there is room.
-    if (size.rows >= 24) expect(frames.list).toMatch(/Run\s+7-3/)
-    expect(frames.filtered).toContain('#2')
-    expect(frames.filtered).not.toMatch(/#1\s/)
+    // A row per target: what was reviewed, its runs, the latest run's level and where it stands; the review still going first.
+    expect(frames.list.indexOf('PR #9')).toBeLessThan(frames.list.indexOf('PR #7'))
+    expect(frames.list).toMatch(/PR #8\s+1 run\s+standard QA/)
+    // The selected review's runs, as its timeline, are in the pane under the list, where there is room.
+    if (size.rows >= 24) expect(frames.list).toContain('run 1 · deep · running · ccccccc')
+    expect(frames.filtered).toContain('PR #8')
+    expect(frames.filtered).not.toContain('PR #7')
     expect(frames.help).toContain('Keys: History')
     expect(frames.help).toMatch(/s\s+settings and doctor, read-only/)
     // Closing the help keeps the filter.
@@ -171,7 +167,7 @@ describe('moving between the screens', () => {
     // r: history, which still marks the report it came from.
     const history = await press('r')
     expect(history).toContain('reviewkit  history')
-    expect(history).toContain('· open')
+    expect(history).toContain('· viewing')
     // And from history back to the report.
     expect(await press(KEY.enter)).toContain('Request changes')
     // In the report esc leaves the details pane first, then goes to the sidebar.
@@ -230,18 +226,18 @@ describe('moving between the screens', () => {
 })
 
 describe('copying with c and C', () => {
-  it('copies the selected run and the list in history', async () => {
+  it('copies the selected review and the list in history', async () => {
     const copied: string[] = []
     const { app, press } = open(SIZES[0], { initial: false, copied })
     await settle()
-    expect(await press('c')).toContain('copied run 7-3')
-    expect(copied[0]).toBe(['PR #7 · ▶ running', 'Run: 7-3', 'Target: pr-7', 'Head: cccccccccccccccccccc', 'Level: deep', 'Started: Nov 22 08:15', 'State: running', ''].join('\n'))
-    expect(await press('C')).toContain('copied 3 runs')
+    expect(await press('c')).toContain('copied the review of PR #9')
+    expect(copied[0]).toBe(['PR #9 · no report yet', 'run 1 · deep · running · ccccccc · Nov 22 08:15', ''].join('\n'))
+    expect(await press('C')).toContain('copied 3 reviews')
     expect(copied[1].trimEnd().split('\n')).toHaveLength(3)
-    expect(copied[1]).toMatch(/^7-3 · PR #7 · deep · ▶ running · Nov 22 08:15\n7-1 · PR #7 · standard · 5 findings/)
+    expect(copied[1]).toMatch(/^PR #9 · 1 run · deep · running · no report yet · Nov 22 08:15\nPR #8 · 1 run · standard QA · finished · ✓ done · Nov 21 09:00\nPR #7 · 1 run · standard · finished · 5 open/)
     // As filtered.
     await press('/', 'q', 'a', KEY.enter, 'C')
-    expect(copied[2]).toMatch(/^7-2 · PR #7 · standard QA · ✓ done · Nov 21 09:00\n$/)
+    expect(copied[2]).toMatch(/^PR #8 · 1 run · standard QA · finished · ✓ done · Nov 21 09:00\n$/)
     app.unmount()
   })
 

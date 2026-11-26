@@ -129,7 +129,7 @@ describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
     for (const [step, frame] of Object.entries(frames)) expect(frame).toMatchSnapshot(`${name} ${step}`)
     // enter follows the run it started.
     const progress = await view.press(KEY.enter)
-    expect(progress).toContain('review  ›  run range-')
+    expect(progress).toMatch(/review  ›  [0-9a-f]{7}\.\.[0-9a-f]{7}/)
     expect(progress).toContain('Next: plan')
     view.close()
   }, 60_000)

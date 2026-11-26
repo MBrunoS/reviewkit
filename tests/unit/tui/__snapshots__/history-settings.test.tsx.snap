@@ -2,10 +2,10 @@
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 closed 1`] = `
 "◆ reviewkit  history
-  Runs · 3                                             /qa
+  Reviews · 3                                          /qa
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ● Finished 1
-  › PR #7    #2  standard QA  ✓ done
+  › PR #8    1 run   standard QA  ✓ done
 
 
 
@@ -25,10 +25,10 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 filtered 1`] = `
 "◆ reviewkit  history
-  Runs · 3                                             /qa
+  Reviews · 3                                          /qa
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ● Finished 1
-  › PR #7    #2  standard QA  ✓ done
+  › PR #8    1 run   standard QA  ✓ done
 
 
 
@@ -51,9 +51,9 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
   Keys: History
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     ↑ / ↓, j / k  move
-    enter, space  open the run: its report once finished,…
-    c             copy the selected run: its id, target, …
-    C             copy the list of runs, as filtered
+    enter, space  open the review: its findings, else the…
+    c             copy the selected review: what it revie…
+    C             copy the list of reviews, as filtered
     /             filter the rows; enter keeps it, esc cl…
     s             settings and doctor, read-only
     ctrl-p, :     the command palette: type to filter, en…
@@ -71,14 +71,14 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 list 1`] = `
 "◆ reviewkit  history
-  Runs · 3                                    newest first
+  Reviews · 3                            last active first
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ● Still going 1
-  › PR #7    #3  deep         ▶ running
+  › PR #9    1 run   deep         ▶ running
 
   ● Finished 2
-    PR #7    #1  standard     5 findings
-    PR #7    #2  standard QA  ✓ done
+    PR #8    1 run   standard QA  ✓ done
+    PR #7    1 run   standard     5 open
 
 
 
@@ -94,14 +94,14 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 moved 1`] = `
 "◆ reviewkit  history
-  Runs · 3                                    newest first
+  Reviews · 3                            last active first
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ● Still going 1
-    PR #7    #3  deep         ▶ running
+    PR #9    1 run   deep         ▶ running
 
   ● Finished 2
-  › PR #7    #1  standard     5 findings
-    PR #7    #2  standard QA  ✓ done
+  › PR #8    1 run   standard QA  ✓ done
+    PR #7    1 run   standard     5 open
 
 
 
@@ -117,10 +117,10 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 closed 1`] = `
 "◆ reviewkit  history
-  … │  Runs · 3                                                                                /qa
+  … │  Reviews · 3                                                                             /qa
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Finished 1
-  … │  › PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+  … │  › PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
     │
     │
     │
@@ -136,24 +136,24 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
     │
     │
     │
-    │  PR #7                                                                                ✓ done
+    │  PR #8 · runs                                                                         ✓ done
     │  ───────────────────────────────────────────────────────────────────────────────────────────
-    │  Run      7-2
-    │  Target   pr-7
-    │  Head     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    │  Level    standard QA
-    │  Started  Nov 20 09:40
-    │  Finished Nov 21 09:00
+    │  run 1 · standard QA · finished · aaaaaaa · Nov 21 09:00
+    │
+    │
+    │
+    │
+    │
     │
  BROWSE  ↑/↓ move · enter open · s settings · / filter · ? help · q quit                         1/1"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 filtered 1`] = `
 "◆ reviewkit  history
-  … │  Runs · 3                                                                                /qa
+  … │  Reviews · 3                                                                             /qa
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Finished 1
-  … │  › PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+  … │  › PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
     │
     │
     │
@@ -169,14 +169,14 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
     │
     │
     │
-    │  PR #7                                                                                ✓ done
+    │  PR #8 · runs                                                                         ✓ done
     │  ───────────────────────────────────────────────────────────────────────────────────────────
-    │  Run      7-2
-    │  Target   pr-7
-    │  Head     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    │  Level    standard QA
-    │  Started  Nov 20 09:40
-    │  Finished Nov 21 09:00
+    │  run 1 · standard QA · finished · aaaaaaa · Nov 21 09:00
+    │
+    │
+    │
+    │
+    │
     │
  BROWSE  ↑/↓ move · enter open · s settings · / filter · ? help · q quit                         1/1"
 `;
@@ -186,9 +186,9 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  Keys: History
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │    ↑ / ↓, j / k   move
-  … │    enter, space   open the run: its report once finished, else its progress
-    │    c              copy the selected run: its id, target, head, level, times and findings
-    │    C              copy the list of runs, as filtered
+  … │    enter, space   open the review: its findings, else the stages of the run still going
+    │    c              copy the selected review: what it reviewed, where it stands, and its runs
+    │    C              copy the list of reviews, as filtered
     │    /              filter the rows; enter keeps it, esc clears it
     │    s              settings and doctor, read-only
     │    ctrl-p, :      the command palette: type to filter, enter runs, esc closes
@@ -216,14 +216,14 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 list 1`] = `
 "◆ reviewkit  history
-  … │  Runs · 3                                                                       newest first
+  … │  Reviews · 3                                                               last active first
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Still going 1
-  … │  › PR #7    #3  deep         ▶ running                                          Nov 22 08:15
+  … │  › PR #9    1 run   deep         ▶ running  no report yet                       Nov 22 08:15
     │
     │  ● Finished 2
-    │    PR #7    #1  standard     5 findings                                         Nov 20 10:00
-    │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+    │    PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
+    │    PR #7    1 run   standard     finished   5 open                              Nov 20 10:00
     │
     │
     │
@@ -235,28 +235,28 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
     │
     │
     │
-    │  PR #7                                                                             ▶ running
+    │  PR #9 · runs                                                                  no report yet
     │  ───────────────────────────────────────────────────────────────────────────────────────────
-    │  Run     7-3
-    │  Target  pr-7
-    │  Head    cccccccccccccccccccc
-    │  Level   deep
-    │  Started Nov 22 08:15
-    │  State   running
+    │  run 1 · deep · running · ccccccc · Nov 22 08:15
+    │
+    │
+    │
+    │
+    │
     │
  BROWSE  ↑/↓ move · enter open · s settings · / filter · ? help · q quit                         1/3"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 moved 1`] = `
 "◆ reviewkit  history
-  … │  Runs · 3                                                                       newest first
+  … │  Reviews · 3                                                               last active first
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Still going 1
-  … │    PR #7    #3  deep         ▶ running                                          Nov 22 08:15
+  … │    PR #9    1 run   deep         ▶ running  no report yet                       Nov 22 08:15
     │
     │  ● Finished 2
-    │  › PR #7    #1  standard     5 findings                                         Nov 20 10:00
-    │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+    │  › PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
+    │    PR #7    1 run   standard     finished   5 open                              Nov 20 10:00
     │
     │
     │
@@ -268,15 +268,15 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
     │
     │
     │
-    │  PR #7                                                                            5 findings
+    │  PR #8 · runs                                                                         ✓ done
     │  ───────────────────────────────────────────────────────────────────────────────────────────
-    │  Run      7-1
-    │  Target   pr-7
-    │  Head     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    │  Level    standard
-    │  Started  Nov 20 09:40
-    │  Finished Nov 20 10:00
-    │  Findings 5
+    │  run 1 · standard QA · finished · aaaaaaa · Nov 21 09:00
+    │
+    │
+    │
+    │
+    │
+    │
  BROWSE  ↑/↓ move · enter open · s settings · / filter · ? help · q quit                         2/3"
 `;
 
@@ -339,7 +339,7 @@ exports[`settings and doctor at 60×20 > shows the settings in force, then runs 
     c                   copy the selected setting as path…
     C                   copy every setting on the tab; on…
     R                   run the doctor again
-    r                   history: every run here, finished…
+    r                   history: every review here, finis…
     esc                 the sidebar (without one, back to…
     ctrl-p, :           the command palette: type to filt…
     ?                   this help; esc or ? closes it
@@ -474,7 +474,7 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
     │    c                   copy the selected setting as path = value; on in force and doctor, w…
     │    C                   copy every setting on the tab; on in force, what reviewkit settings …
     │    R                   run the doctor again
-    │    r                   history: every run here, finished or still going
+    │    r                   history: every review here, finished or still going
     │    esc                 the sidebar (without one, back to the screen you opened it from); wi…
     │    ctrl-p, :           the command palette: type to filter, enter runs, esc closes
     │    esc (sidebar)       in the sidebar: back to the screen; enter opens the selected one

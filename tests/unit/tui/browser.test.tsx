@@ -3,7 +3,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { App, type Size } from '../../../scripts/tui/app'
-import { codeReview, fixtureSource, hostileReview, INJECTED, paneText, qaReview } from './fixtures'
+import { codeReview, fixtureSource, hostileReview, INJECTED, paneText, qaReview, type FixtureRun } from './fixtures'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
 const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: '\u001B' }
@@ -11,8 +11,8 @@ const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
 function open(review: ReturnType<typeof codeReview>, size: Size) {
-  const { source, decisions } = fixtureSource([{ id: '7-1', review }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
-  const app = render(<App source={source} initial={source.open('7-1')} size={size} />)
+  const { source, decisions } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
+  const app = render(<App source={source} initial={{ pr: 7 }} size={size} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
     for (const key of keys) {
@@ -110,7 +110,7 @@ describe('report browser actions', () => {
   it('shows a refusal instead of recording it', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
     vi.spyOn(source, 'decide').mockRejectedValue(new Error('--kind contradicted needs a --reason that cites the code'))
-    const app = render(<App source={source} initial={source.open('7-1')} size={size} />)
+    const app = render(<App source={source} initial={{ pr: 7 }} size={size} />)
     await settle()
     for (const key of ['d', 'c', KEY.enter]) { app.stdin.write(key); await settle() }
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('refused: --kind contradicted needs a --reason')
@@ -132,7 +132,8 @@ describe('report browser actions', () => {
     const picker = await press('r')
     expect(picker).toContain('reviewkit  history')
     expect(picker).toMatchSnapshot('picker')
-    const qa = await press('j', KEY.enter)
+    // History lists reviews by target, the last active first: PR 8's QA review is the first row.
+    const qa = await press('k', KEY.enter)
     expect(qa).toContain('Hand-off')
     app.unmount()
 
@@ -148,7 +149,7 @@ describe('copying findings', () => {
   it('copies the selected finding with c and every finding with C, as Markdown, and says how', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
     const copied: { text: string; name: string }[] = []
-    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return copied.length === 1 ? { program: 'wl-copy' } : { file: `/tmp/${name}` } }} />)
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return copied.length === 1 ? { program: 'wl-copy' } : { file: `/tmp/${name}` } }} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
     await settle()
     app.stdin.write('c')
@@ -158,7 +159,7 @@ describe('copying findings', () => {
     expect(copied[0].text).toContain('  - Fix: Call assertTenant()')
     app.stdin.write('C')
     await settle()
-    expect(frame()).toContain('copied 5 findings via OSC 52 · also in /tmp/reviewkit-7-1-findings.md')
+    expect(frame()).toContain('copied 5 findings via OSC 52 · also in /tmp/reviewkit-pr-7-findings.md')
     const all = copied[1].text
     expect(all).toMatch(/^## Review: PR #7/)
     expect(all.indexOf('### Blockers')).toBeLessThan(all.indexOf('### Should fix'))
@@ -170,9 +171,9 @@ describe('copying findings', () => {
 
 describe('copying the other tabs', () => {
   it('copies the selected row with c and the whole tab with C on the reading guide and the hand-off, and the palette runs the same', async () => {
-    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
     const copied: { text: string; name: string }[] = []
-    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
     const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
     await settle()
@@ -183,7 +184,7 @@ describe('copying the other tabs', () => {
     await press('l')
     expect(await press('c')).toMatch(/copied \S+:\d+ as Markdown/)
     expect(copied[0].text).toMatch(/^- \*\*\S+:\d+\*\*\n  - Evidence: /)
-    expect(copied[0].name).toBe('reviewkit-7-1-reading-guide-row.md')
+    expect(copied[0].name).toBe('reviewkit-pr-7-reading-guide-row.md')
     expect(await press('C')).toContain('copied the reading guide as Markdown')
     expect(copied[1].text).toMatch(/^## Reading guide: PR #7/)
     expect(copied[1].text).toContain('### Read closely')
@@ -192,7 +193,7 @@ describe('copying the other tabs', () => {
     expect(copied[2].text).toBe(copied[1].text)
     app.unmount()
 
-    const qa = render(<App source={source} initial={source.open('7-2')} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
+    const qa = render(<App source={source} initial={{ pr: 8 }} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
     await settle()
     qa.stdin.write('c')
     await settle()
@@ -209,7 +210,7 @@ describe('the command palette', () => {
   it('opens with ctrl-p or :, filters as you type, runs the command and closes with esc', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
     const copied: string[] = []
-    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
     const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
     await settle()
@@ -235,7 +236,7 @@ describe('the command palette', () => {
 describe('a terminal too small', () => {
   it('says so below 40×10, and draws the browser once there is room', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
-    const initial = source.open('7-1')
+    const initial = { pr: 7 }
     const app = render(<App source={source} initial={initial} size={{ columns: 30, rows: 8 }} />)
     await settle()
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Terminal too small for the review browser: 40×10 at least')
@@ -251,7 +252,7 @@ describe('the editor key', () => {
     const review = codeReview()
     Object.assign(review.findings[0], { path: '../../../../etc/passwd' })
     const { source } = fixtureSource([{ id: '7-1', review }])
-    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} />)
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
     await settle()
     app.stdin.write('e')
     await settle()
@@ -264,7 +265,7 @@ describe('review text in the terminal', () => {
   it('draws escape sequences in review text as nothing: no links, clipboard, colour, hidden text or clears', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: hostileReview() }])
     vi.spyOn(source, 'decide').mockRejectedValue(new Error('refused \u001B]52;c;ZXZpbA==\u0007 here'))
-    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} />)
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
     await settle()
     const frames: string[] = [app.lastFrame() ?? '']
     for (const key of [KEY.enter, 'd', 'n', KEY.enter, '2', KEY.enter]) {
@@ -276,6 +277,162 @@ describe('review text in the terminal', () => {
     const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
     // The text around the escapes still shows.
     for (const text of ['Tenant', 'click here', 'red', 'hidden', 'zerowidthbidiisobommark', 'Fix', 'Guide', 'refused  here']) expect(all).toContain(text)
+    app.unmount()
+  })
+})
+
+/** PR 7 reviewed twice: run 2 (head bbbb…) no longer has the timeout finding, so it resolved it. */
+function twoRuns(extra: FixtureRun[] = [], options?: Parameters<typeof fixtureSource>[1]) {
+  const again = codeReview()
+  again.findings = again.findings.filter((f) => f.findingId !== TIMEOUT)
+  again.subject.head = 'b'.repeat(40)
+  return fixtureSource([{ id: '7-1', review: codeReview() }, { id: '7-2', review: again, finishedAt: '2026-11-21T10:00:00.000Z' }, ...extra], options)
+}
+const TIMEOUT = '33333333-1111-4111-8111-333333333333'
+const BLOCKER = '22222222-1111-4111-8111-222222222222'
+
+function drive(app: ReturnType<typeof render>) {
+  const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+  const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
+  return { frame, press }
+}
+
+describe('one review per target', () => {
+  it('merges the findings of its runs: each once with the run that raised it, the resolved ones at the end with the run that resolved them', async () => {
+    const { source } = twoRuns()
+    const copied: string[] = []
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+    const { frame, press } = drive(app)
+    await settle()
+    const list = frame()
+    expect(list).toContain('review  ›  PR #7 · 2 runs')
+    // Four open findings on the tab; the fifth is resolved, in its own section at the end.
+    expect(list).toMatch(/Findings 4 {3}Reading guide 8 {3}Runs 2 {3}Stages/)
+    expect(list).toMatch(/Tenant check is skipped on the retry path\s+run 1 · aaaaaaa/)
+    expect(list.indexOf('Also noted')).toBeLessThan(list.indexOf('Resolved 1'))
+    expect(list).toMatch(/Timeout error is swallowed\s+resolved in run 2 · bbbbbbb/)
+    // Its details say where it came from, and what resolved it.
+    await press('G')
+    expect(paneText(frame())).toContain('Resolved resolved in run 2 · bbbbbbb')
+    expect(paneText(frame())).toContain('Raised run 1 · aaaaaaa')
+    // C copies the merged view, the resolved one marked.
+    await press('C')
+    expect(copied[0]).toMatch(/^## Review: PR #7/)
+    expect(copied[0].match(/^- \*\*/gm)).toHaveLength(4)
+    expect(copied[0]).toContain('### Resolved\n\n- ~~**Timeout error is swallowed**~~ (resolved)')
+    expect(copied[0]).toContain('  - Resolved: resolved in run 2 · bbbbbbb')
+    app.unmount()
+  })
+
+  it('records file and dismiss on the run where the finding is decided, and says why where there is none', async () => {
+    const { source, decisions } = twoRuns([], { undecidable: [TIMEOUT] })
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    // The blocker was last raised by run 2: the decision is recorded there.
+    const filed = await press('f', 'x', KEY.enter)
+    expect(decisions).toEqual([{ id: '7-2', findingIds: [BLOCKER], decision: 'file', reason: 'x', kind: undefined }])
+    expect(filed).toContain('run 7-2: 1 finding filed')
+    expect(filed).toContain('[filed]')
+    // The resolved finding has nowhere to record a decision here.
+    expect(await press('G', 'd')).toContain("can't dismiss here: no finished run still has it to record it on")
+    expect(decisions).toHaveLength(1)
+    expect(await press('\u0010', ...'file this'.split(''))).toMatch(/File this finding\s+\(no finished/)
+    app.unmount()
+  })
+
+  it('lists its runs on Runs, newest first, and enter shows the selected run\'s stages', async () => {
+    const { source } = twoRuns()
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const { frame, press } = drive(app)
+    await settle()
+    const runs = await press('3')
+    expect(runs).toMatch(/run 2\s+standard\s+finished\s+bbbbbbb\s+4 findings\s+Nov 21 10:00\s+· stages/)
+    expect(runs).toMatch(/run 1\s+standard\s+finished\s+aaaaaaa\s+5 findings/)
+    expect(runs.indexOf('run 2')).toBeLessThan(runs.indexOf('run 1 '))
+    expect(paneText(runs)).toContain('Reviewed the whole change')
+    // enter on run 1: Stages, of run 1.
+    await press('j', KEY.enter)
+    expect(frame()).toContain('Stages run 1')
+    // Back on Runs, run 1 is the one whose stages are open.
+    expect(await press('3')).toMatch(/run 1\s+standard\s+finished\s+aaaaaaa\s+5 findings\s+Nov 20 10:00\s+· stages/)
+    app.unmount()
+  })
+
+  it('opens with a run selected (`reviewkit ui 7-1`): on Runs for a finished one', async () => {
+    const { source } = twoRuns()
+    const app = render(<App source={source} initial={{ pr: 7, run: '7-1' }} size={SIZES[0]} />)
+    const { frame } = drive(app)
+    await settle()
+    expect(frame()).toMatch(/›\s+run 1\s+standard\s+finished[\s\S]*· stages/)
+    app.unmount()
+  })
+})
+
+describe('run commands on a review', () => {
+  const going: FixtureRun = { id: '7-3', review: codeReview(), state: 'active', head: 'c'.repeat(40), createdAt: '2026-11-22T08:15:00.000Z' }
+
+  it('cancels the run still going after asking, and leaves it when the answer is no', async () => {
+    const { source, acted } = twoRuns([going])
+    const app = render(<App source={source} initial={{ pr: 7, run: '7-1' }} size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    // On Findings, x acts on the run still going.
+    await press('1')
+    expect(await press('x')).toContain('Cancel run 7-3? Its work is kept. y yes · any other key no')
+    expect(await press('n')).toContain('run 7-3 left as it is')
+    expect(acted).toEqual([])
+    expect(await press('x', 'y')).toContain('run 7-3: cancelled')
+    expect(acted).toEqual([{ id: '7-3', command: 'cancel' }])
+    // A finished run can't be cancelled: on Runs, the selected one says why.
+    expect(await press('3', 'G', 'x')).toContain("can't cancel: run 7-1 is finished")
+    expect(acted).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('offers finish only when run finish would take it, with the reason otherwise, and asks first', async () => {
+    const refused = twoRuns([going], { refusals: { '7-3': 'run 7-3 has no finished report yet; resume it in your agent, or cancel it' } })
+    const app = render(<App source={refused.source} initial={{ pr: 7, run: '7-1' }} size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    expect(await press('1', 'F')).toContain("can't finish: run 7-3 has no finished report yet")
+    expect(await press('\u0010', ...'finish'.split(''))).toMatch(/Finish run 7-3\s+\(run 7-3 has no/)
+    await press(KEY.escape)
+    expect(refused.acted).toEqual([])
+    app.unmount()
+
+    const ready = twoRuns([going])
+    const again = render(<App source={ready.source} initial={{ pr: 7, run: '7-1' }} size={SIZES[0]} />)
+    const view = drive(again)
+    await settle()
+    expect(await view.press('1', 'F')).toContain('Finish run 7-3?')
+    expect(await view.press('y')).toContain('run 7-3: finished')
+    expect(ready.acted).toEqual([{ id: '7-3', command: 'finish' }])
+    again.unmount()
+  })
+
+  it('copies and shows how to hand the run back to an agent, which only the agent can resume', async () => {
+    const { source, acted } = twoRuns([going])
+    const copied: string[] = []
+    const app = render(<App source={source} initial={{ pr: 7, run: '7-1' }} size={{ columns: 160, rows: 30 }} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+    const { press } = drive(app)
+    await settle()
+    const shown = await press('1', 'R')
+    expect(shown).toContain('/reviewkit:review resume run 7-3 (Claude Code) · $review resume run 7-3 (Codex)')
+    expect(copied[0]).toContain('Claude Code: /reviewkit:review resume run 7-3')
+    expect(copied[0]).toContain('Codex: $review resume run 7-3')
+    expect(acted).toEqual([])
+    app.unmount()
+  })
+
+  it('offers the same from history, for the selected review\'s run still going', async () => {
+    const { source, acted } = twoRuns([going])
+    const app = render(<App source={source} size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    expect(await press('x')).toContain('Cancel run 7-3?')
+    expect(await press('y')).toContain('run 7-3: cancelled')
+    expect(acted).toEqual([{ id: '7-3', command: 'cancel' }])
     app.unmount()
   })
 })

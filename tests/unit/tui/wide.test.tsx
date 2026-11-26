@@ -21,7 +21,7 @@ describe.each([{ columns: 160, rows: 42 }, { columns: 190, rows: 50 }])('a wide 
   it('shows the report with the selected finding in a pane under the list, switches tabs with h/l, and moves focus with tab and esc', () => withColumns(size.columns, async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
     const copied: string[] = []
-    const app = render(<App source={source} initial={source.open('7-1')} repo="tasks · main" size={size} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+    const app = render(<App source={source} initial={{ pr: 7 }} repo="tasks · main" size={size} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
     const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
     await settle()
@@ -57,9 +57,11 @@ describe.each([{ columns: 160, rows: 42 }, { columns: 190, rows: 50 }])('a wide 
   }))
 
   it('follows a run, with the selected stage in a pane under the stages, and fits every screen Home opens', () => withColumns(size.columns, async () => {
-    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
-    const going = { id: '9-1', state: 'active', subject: 'PR #9', pr: 9, target: 'pr-9', level: 'deep', codeFindings: true, createdAt: '2026-11-26T10:00:00.000Z', finishedAt: null, findings: 0, head: 'abc' } as RunSummary
-    source.active = () => [going]
+    const { source } = fixtureSource([
+      { id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' },
+      { id: '9-1', review: codeReview(), state: 'active', level: 'deep', head: 'abc', createdAt: '2026-11-26T10:00:00.000Z' },
+    ])
+    const going = source.active()[0]
     source.progress = () => ({
       run: going, state: 'active', mode: 'interactive', activity: 'analyzing', createdAt: going.createdAt, finishedAt: null,
       stages: [

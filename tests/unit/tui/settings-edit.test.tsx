@@ -29,7 +29,7 @@ afterEach(() => {
 
 function open(setup: SetupSource) {
   const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
-  const app = render(<App source={source} setup={setup} initial={source.open('7-1')} size={size} />)
+  const app = render(<App source={source} setup={setup} initial={{ pr: 7 }} size={size} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
   return { app, frame, press }
@@ -82,7 +82,7 @@ describe('editing the settings', () => {
     await press(' ')
     // Leaving (r: history) asks once first; the second time leaves without them.
     expect(await press('r')).toContain('1 unsaved: ctrl-s saves them; leave again to drop them')
-    expect(await press('r')).toContain('newest first')
+    expect(await press('r')).toContain('last active first')
     expect(loadSettings().stages.nearby).toBe(true)
     app.unmount()
   })

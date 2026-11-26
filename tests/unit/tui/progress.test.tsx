@@ -63,7 +63,7 @@ function sourceWith(used: number | null = 850_000, measure?: Measure) {
 
 function watch(run: Run, size: Size, used?: number | null, measure?: Measure) {
   const { source, progress, measure: measuring } = sourceWith(used, measure)
-  const app = render(<App source={source} watch={run.id} size={size} />)
+  const app = render(<App source={source} initial={{ pr: 7, run: run.id }} size={size} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   /** Let the poll fire `seconds` times, a second apart, and Ink draw. */
   const tick = async (seconds = 1) => {
@@ -195,13 +195,13 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     expect(finished).toMatchSnapshot(`${name} finished`)
     expect(finished).toContain('Finished in 2m 05s')
     // The report's tabs join the strip in front of Stages, and Stages stays open.
-    expect(finished).toMatch(/Findings 5 {3}Reading guide 8 {3}Stages 5\/8/)
+    expect(finished).toMatch(/Findings 5 {3}Reading guide 8 {3}Runs 1 {3}Stages 5\/8/)
     expect(finished).toMatch(/✓ Finish\s+(?:done\s+)?5s/)
     // 1: the first tab, Findings.
     view.app.stdin.write('1')
     await settle()
     expect(view.frame()).toContain('Request changes')
-    expect(view.frame()).toMatch(/Findings 5 {3}Reading guide 8 {3}Stages/)
+    expect(view.frame()).toMatch(/Findings 5 {3}Reading guide 8 {3}Runs 1 {3}Stages/)
     view.close()
   })
 })
@@ -249,7 +249,7 @@ describe('copying the stages', () => {
     step(dbFile, run, 'begin', 'explain')
     const { source } = sourceWith(100_000)
     const copied: { text: string; name: string }[] = []
-    const app = render(<App source={source} watch={run.id} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
+    const app = render(<App source={source} initial={{ pr: 7, run: run.id }} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
     await settle()
     await settle()
@@ -436,6 +436,22 @@ describe('the budget, as checkpoint() checks it', () => {
   })
 })
 
+describe('a run nobody moves', () => {
+  it('says so after two hours with no stage running, and points at the keys that resume, finish or cancel it', async () => {
+    const run = seedActive(dbFile, root)
+    step(dbFile, run, 'begin', 'plan')
+    step(dbFile, run, 'done', 'plan')
+    const view = watch(run, SIZES[0])
+    await view.start()
+    expect(await view.tick()).not.toContain('Nothing has happened')
+    later(3 * 60 * 60)
+    const quiet = paneText(await view.tick())
+    expect(quiet).toContain('Nothing has happened for 3h')
+    expect(quiet).toContain('R copies how to resume it in your agent; F finishes it once its report is done and nothing needs you; x cancels it, keeping its work.')
+    view.close()
+  })
+})
+
 describe('run progress entry points', () => {
   it('opens an active run, and the newest run of a PR, in progress; the picker lists active runs first', async () => {
     const finished = seedRun(dbFile, root, codeReview(), { head: 'h1' })
@@ -455,10 +471,13 @@ describe('run progress entry points', () => {
     await settle()
     const picker = stripVTControlCharacters(app.lastFrame() ?? '')
     expect(picker).toMatchSnapshot('picker with an active run')
-    expect(picker).toMatch(/Still going 1[\s\S]*Finished 1/)
+    // One review of PR 7, its two runs merged, still going.
+    expect(picker).toMatch(/Still going 1[\s\S]*PR #7\s+2 runs/)
+    expect(picker).not.toContain('Finished')
     app.stdin.write('\r')
     await settle()
-    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain(`run ${active.id}`)
+    // Its review opens on the stages of its run still going, named on the tab.
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain(`Stages run ${active.seq} ·`)
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Next: plan, explain')
     // History, and enter on the run still going (first) follows it again.
     app.stdin.write('r')

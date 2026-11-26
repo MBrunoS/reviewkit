@@ -10,17 +10,18 @@ import { fileURLToPath } from 'node:url'
 import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
-import { runStatus } from '../review/lifecycle'
+import { runStatus, targetFindings, type TargetFinding } from '../review/lifecycle'
 import { profileOf, type RunProfile } from '../review/profiles'
 import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings } from '../review/settings'
-import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reviewRecordOf, runDetails, stagesOf, type Db, type Run } from '../review/state'
+import { finishRefusal } from '../review/finish-refusal'
+import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reviewRecordOf, runDetails, runsOf, stagesOf, type Db, type Run } from '../review/state'
 import { isTargetKey } from '../review/target'
 import { inputOf, type UsageSummary } from '../review/usage'
-import { safeText, sanitize, type Mark, type Review } from './model'
-import { runGroup } from './process-group'
+import { safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
+import { runGroup, withoutSession } from './process-group'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */
@@ -53,6 +54,48 @@ export interface OpenedRun {
 
 export type Decision = 'file' | 'dismiss'
 
+/**
+ * One target (a PR, commits, a commit, an uncommitted snapshot) as history
+ * lists it: its runs, newest first, and its findings now, across them.
+ */
+export interface TargetSummary {
+  /** The target's run number key: the PR, or minus the target's id. */
+  pr: number
+  /** The target key (`pr-7`, `range-…`). */
+  target: string
+  /** "PR #7", or the target key. */
+  subject: string
+  /** Every run of it, every state and purpose, newest first. */
+  runs: RunSummary[]
+  /** Its findings now, merged across its code reviews: those still open, and those a newer run resolved. Undefined without a finished code review. */
+  findings?: { open: number; resolved: number }
+  /** When it was last active: the newest start or finish of its runs. */
+  lastActive: string
+}
+
+/** A finding of a target, merged across its runs, with what the run that last raised it says about it, when its review.json can be read. */
+export interface MergedFinding extends TargetFinding {
+  detail?: ReviewFinding
+}
+
+/** One target's review: what the review screen shows. */
+export interface OpenedTarget {
+  pr: number
+  target: string
+  subject: string
+  /** Every run of it, oldest first: the Runs tab's timeline. */
+  runs: (RunSummary & { incremental: boolean })[]
+  /** Each finding once (targetFindings), resolved ones kept and marked. */
+  findings: MergedFinding[]
+  /** Whether any of its runs is a code review, so it has a Findings tab. */
+  codeReview: boolean
+  /** The newest finished run with its review: the verdict, the reading guide and the hand-off. */
+  latest?: OpenedRun
+}
+
+/** A run command the review screen runs as a person would type it (`audience: 'user'`). */
+export type RunCommand = 'cancel' | 'finish'
+
 export interface ReviewSource {
   /** The checkout that `path:line` locations resolve in. */
   root: string
@@ -75,6 +118,14 @@ export interface ReviewSource {
   measure(id: string, signal?: AbortSignal): Promise<Usage>
   /** Record a decision as `finding file|dismiss` does; returns the lines that command prints. Throws when refused. */
   decide(id: string, findingIds: string[], decision: Decision, reason?: string, kind?: string): Promise<string[]>
+  /** The targets of this repository with a run still going or finished, by when they were last active. */
+  targets(): TargetSummary[]
+  /** One target's review, by its run number key (`pr`). Throws when it has no run here. */
+  openTarget(pr: number): OpenedTarget
+  /** Why `reviewkit run finish <id>` would refuse now, or undefined when it would finish it. Read-only. */
+  finishRefusal(id: string): string | undefined
+  /** `reviewkit run cancel|finish <id>` in a child process; resolves to what it printed, rejects with its refusal. */
+  act(id: string, command: RunCommand): Promise<string[]>
   close(): void
 }
 
@@ -90,6 +141,14 @@ function summaryOf(run: Run & { findingCount?: number }): RunSummary {
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
     ...labelOf(run), createdAt: run.createdAt, finishedAt: run.finishedAt, findings: run.findingCount ?? 0,
   }
+}
+
+/** The newest moment a run was active: its finish, else its start. */
+const activeAt = (run: RunSummary): string => run.finishedAt && run.finishedAt > run.createdAt ? run.finishedAt : run.createdAt
+
+/** Why `reviewkit run cancel` would refuse a run, as cancelRun does, or undefined. */
+export function cancelRefusal(run: Pick<RunSummary, 'id' | 'state'>): string | undefined {
+  return ['active', 'preparing', 'interrupted'].includes(run.state) ? undefined : `run ${run.id} is ${run.state}: only an active, preparing or interrupted run can be cancelled`
 }
 
 /** What the run's profile says about a stage, so the screen doesn't decide from the purpose or level itself. */
@@ -203,6 +262,28 @@ export function cliBundle(from = dirname(fileURLToPath(import.meta.url))): strin
   return file
 }
 
+/** How long `run cancel` or `run finish` may take before it is stopped. */
+export const ACT_TIMEOUT_MS = 2 * 60_000
+
+/**
+ * `reviewkit run cancel|finish <id>` in a child process, as a person would type
+ * it: the CLI's own refusals apply, and the TUI never waits on it. It runs
+ * without a session's variables, as the person's own command, and is left to
+ * finish if the TUI exits first.
+ */
+export function actInChild(root: string, id: string, command: RunCommand, { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string[]> {
+  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'run', command, id],
+    { cwd: root, env: withoutSession(process.env), timeoutMs, killOnExit: false }).then(({ code, stdout, stderr, error, stopped }) => {
+    if (stopped) throw new Error(`reviewkit run ${command} ${stopped}`)
+    const said = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
+    if (code !== 0) {
+      const why = said(stderr)[0] ?? error?.message.split('\n')[0] ?? `reviewkit run ${command} exited with ${code ?? 'a signal'}`
+      throw new Error(why.replace(/^reviewkit run \w+ refused: /, '').replace(/^reviewkit: /, ''))
+    }
+    return said(stdout)
+  })
+}
+
 /** How long one token measurement may take before it is stopped. */
 export const MEASURE_TIMEOUT_MS = 5 * 60_000
 
@@ -259,6 +340,58 @@ export function openSource(root = repoRoot()): ReviewSource {
     }
     return run
   }
+  const open = (id: string): OpenedRun => {
+    const run = finished(id)
+    const review = reviewOfRun(db, run)
+    const marks = new Map<string, Mark>()
+    for (const f of runStatus(db, run).findings) {
+      if (f.decision === 'filed' || f.decision === 'dismissed') marks.set(f.findingId, { decision: f.decision, ...(f.dismissalKind ? { kind: f.dismissalKind } : {}), ...(f.reason ? { reason: f.reason } : {}) })
+    }
+    return { run: summaryOf(run), review, marks }
+  }
+  /**
+   * A target's findings, merged (targetFindings), each with its details from
+   * the review of the run that last raised it. A run whose findings were never
+   * recorded one by one (only its review.json) stands in with its review's
+   * findings, status unknown, as targetFindings stands in an untracked run.
+   */
+  const mergedOf = (pr: number): { view: ReturnType<typeof targetFindings>; findings: MergedFinding[] } => {
+    const view = targetFindings(db, repo, pr)
+    const reviews = new Map<string, Review | undefined>()
+    const reviewOf = (id: string) => {
+      if (!reviews.has(id)) {
+        try { reviews.set(id, reviewOfRun(db, getRun(db, repo, id)!)) } catch { reviews.set(id, undefined) }
+      }
+      return reviews.get(id)
+    }
+    if (!view.findings.length) {
+      const last = view.runs.filter((run) => run.state === 'finished').at(-1)
+      const review = last && reviewOf(last.id)
+      if (last && review?.findings.length) {
+        const ref = { id: last.id, head: last.head }
+        const { marks } = open(last.id)
+        return {
+          view,
+          findings: review.findings.map((detail): MergedFinding => {
+            const mark = marks.get(detail.findingId)
+            return {
+              findingId: detail.findingId, rule: detail.rule, models: [], track: detail.findingId, fingerprint: detail.findingId,
+              status: 'unknown', open: true, firstRaised: ref, lastRaised: ref,
+              ...(mark ? { decision: { status: mark.decision, run: last.id, ...(mark.reason ? { reason: mark.reason } : {}), ...(mark.kind ? { dismissalKind: mark.kind as never } : {}) } } : {}),
+              decideOn: { run: last.id, findingId: detail.findingId }, detail,
+            }
+          }),
+        }
+      }
+    }
+    return {
+      view,
+      findings: view.findings.map((f): MergedFinding => {
+        const detail = reviewOf(f.lastRaised.id)?.findings.find((one) => one.findingId === f.findingId)
+        return { ...f, ...(detail ? { detail } : {}) }
+      }),
+    }
+  }
   return {
     root,
     recent: () => finishedRuns(db, repo).map(summaryOf),
@@ -268,19 +401,47 @@ export function openSource(root = repoRoot()): ReviewSource {
       const run = known(id)
       return measureInChild(root, id, run.state === 'active', signal)
     },
-    open(id) {
-      const run = finished(id)
-      const review = reviewOfRun(db, run)
-      const marks = new Map<string, Mark>()
-      for (const f of runStatus(db, run).findings) {
-        if (f.decision === 'filed' || f.decision === 'dismissed') marks.set(f.findingId, { decision: f.decision, ...(f.dismissalKind ? { kind: f.dismissalKind } : {}), ...(f.reason ? { reason: f.reason } : {}) })
-      }
-      return { run: summaryOf(run), review, marks }
-    },
+    open,
     async decide(id, findingIds, decision, reason, kind) {
       const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind)
       return [recorded, ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
     },
+    targets() {
+      // The targets history lists: those with a run still going or finished, as it listed runs before.
+      const done = finishedRuns(db, repo)
+      const counts = new Map(done.map((run) => [run.id, run.findingCount]))
+      const prs = [...new Set([...activeRuns(db, repo), ...done].map((run) => run.pr))]
+      return prs.map((pr): TargetSummary => {
+        const runs = runsOf(db, repo, pr).map((run) => summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }))
+        const reviewed = targetFindings(db, repo, pr).runs.some((run) => run.state === 'finished')
+        const findings = reviewed ? mergedOf(pr).findings : []
+        return {
+          pr, target: runs[0].target, subject: runs[0].subject, runs,
+          ...(reviewed ? { findings: { open: findings.filter((f) => f.open).length, resolved: findings.filter((f) => f.status === 'resolved').length } } : {}),
+          lastActive: runs.map(activeAt).sort().at(-1)!,
+        }
+      }).sort((a, b) => b.lastActive.localeCompare(a.lastActive))
+    },
+    openTarget(pr) {
+      const all = runsOf(db, repo, pr).reverse()
+      if (!all.length) throw new Error(`reviewkit ui: no review of ${pr > 0 ? `PR #${pr}` : 'that target'} here; \`reviewkit status\` lists the reviews`)
+      const { view, findings } = mergedOf(pr)
+      // A finished run's count is its review's, as history lists it; one still going, what it recorded so far.
+      const counted = new Map([...view.runs.map((run) => [run.id, run.findings] as const), ...finishedRuns(db, repo).filter((run) => run.pr === pr).map((run) => [run.id, run.findingCount] as const)])
+      const runs = all.map((run) => ({ ...summaryOf({ ...run, findingCount: counted.get(run.id) ?? 0 }), incremental: run.incremental }))
+      const newest = all.filter((run) => run.state === 'finished').at(-1)
+      let latest: OpenedRun | undefined
+      if (newest) {
+        try { latest = open(newest.id) } catch { latest = { run: summaryOf(newest), marks: new Map() } }
+      }
+      return {
+        pr, target: runs[0].target, subject: runs[0].subject, runs, findings,
+        codeReview: all.some((run) => profileOf(run).codeFindings),
+        ...(latest ? { latest } : {}),
+      }
+    },
+    finishRefusal: (id) => finishRefusal(db, known(id)),
+    act: async (id, command) => actInChild(root, known(id).id, command),
     close: () => db.close(),
   }
 }
@@ -344,6 +505,21 @@ export function safeSource(source: ReviewSource): ReviewSource {
       (lines) => sanitize(lines),
       (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
     ),
+    targets: () => clean(() => source.targets()),
+    openTarget: (pr) => clean(() => source.openTarget(pr)),
+    finishRefusal: (id) => clean(() => source.finishRefusal(id)),
+    act: (id, command) => {
+      let acting: Promise<string[]>
+      try {
+        acting = source.act(id, command)
+      } catch (error) {
+        return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))))
+      }
+      return acting.then(
+        (lines) => sanitize(lines),
+        (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+      )
+    },
     close: () => source.close(),
   }
 }
