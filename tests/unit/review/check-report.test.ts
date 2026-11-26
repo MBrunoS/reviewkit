@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { resolveProfile } from '../../../scripts/review/profiles'
 import { gapLinks, isPublished, lengthWarning, removedBehaviourVerdicts, reportProblems, type GapLinks } from '../../../scripts/review/check-report'
 
 const where = `[apps/api/src/lib/storage/note-store.ts:998](https://github.com/acme/app/blob/${'a'.repeat(40)}/apps/api/src/lib/storage/note-store.ts#L998)`
@@ -259,10 +260,12 @@ describe('lengthWarning', () => {
   it('warns, without failing, when a Standard report passes its length target', () => {
     const long = good + Array.from({ length: 60 }, (_, i) => `- line ${i}`).join('\n')
     expect(reportProblems(long, () => true, {})).toEqual(reportProblems(good, () => true, {}))
-    expect(lengthWarning('standard', long)).toMatch(/past Standard's target of 50/)
-    expect(lengthWarning('standard', good)).toBeNull()
-    expect(lengthWarning('deep', long)).toBeNull()
-    expect(lengthWarning('standard', 'Trivial: copy only')).toBeNull()
+    const standard = resolveProfile('review', 'standard').report
+    expect(lengthWarning(standard, long)).toMatch(/past Standard's target of 50/)
+    expect(lengthWarning(standard, good)).toBeNull()
+    expect(lengthWarning(resolveProfile('review', 'deep').report, long)).toBeNull()
+    expect(lengthWarning(resolveProfile('testing', 'standard').report, long)).toBeNull()
+    expect(lengthWarning(standard, 'Trivial: copy only')).toBeNull()
   })
 })
 

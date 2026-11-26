@@ -1,3 +1,4 @@
+import { resolveProfile } from '../../../scripts/review/profiles'
 import { inVerificationScope, isVerificationClaim, knownModel, modelName, verificationCandidate } from '../../../scripts/review/verification'
 
 describe('modelName', () => {
@@ -46,12 +47,13 @@ describe('verificationCandidate', () => {
 
 describe('inVerificationScope', () => {
   it('verifies every claim at Deep and Ultra, and only demoted Blockers at Standard', () => {
+    const scope = (level: string) => resolveProfile('review', level).report.verificationScope
     for (const level of ['deep', 'ultra', 'quick']) {
-      expect(inVerificationScope(level, undefined)).toBe(true)
-      expect(inVerificationScope(level, { raisedAs: 'Blocker' })).toBe(true)
+      expect(inVerificationScope(scope(level), undefined)).toBe(true)
+      expect(inVerificationScope(scope(level), { raisedAs: 'Blocker' })).toBe(true)
     }
-    expect(inVerificationScope('standard', undefined)).toBe(false)
-    expect(inVerificationScope('standard', {})).toBe(false)
-    expect(inVerificationScope('standard', { raisedAs: 'Blocker' })).toBe(true)
+    expect(inVerificationScope(scope('standard'), undefined)).toBe(false)
+    expect(inVerificationScope(scope('standard'), {})).toBe(false)
+    expect(inVerificationScope(scope('standard'), { raisedAs: 'Blocker' })).toBe(true)
   })
 })

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
 import { checkRunReview, completeSpec, reviewProblems, subjectLabel, type Review } from './check-review'
-import { isTestingReview, testingCloseout } from './testing-report'
+import { reviewReportProfile } from './profiles'
 import { renderReview } from './report'
 import { openRun } from './run-context'
 import { parseRunId } from './runs'
@@ -56,8 +56,13 @@ export function verdictLine(review: Review): string {
   const counts = review.verdict.counts
   return `${countLine(counts)}: ${review.verdict.blocking ? 'recommend requesting changes' : counts['Should fix'] ? 'asks before approving' : 'nothing blocks; no asks'}`
 }
+/** What `closeout` prints: the review's own report profile decides (a QA run's lists its cases instead). */
 export function closeoutLines(review: Review, reportPath?: string, command = `reviewkit report ${review.reviewId} --show`): string {
-  if (isTestingReview(review)) return testingCloseout(review, reportPath, command)
+  return reviewReportProfile(review).view.closeout(review, reportPath, command)
+}
+
+/** A code review's closeout: the verdict and the findings that ask for something before approving. */
+export function codeCloseout(review: Review, reportPath: string | undefined, command: string): string {
   const asks = review.findings.filter((finding) => ['Blocker', 'Should fix'].includes(finding.category) && (!('verification' in finding) || finding.verification?.outcome !== 'disputed'))
   return [
     `${subjectLabel(review.subject)}: ${verdictLine(review)}`,
@@ -65,6 +70,11 @@ export function closeoutLines(review: Review, reportPath?: string, command = `re
     ...(reportPath ? [`Full report: ${reportPath}`] : []),
     `Full report command: ${command}`,
   ].join('\n') + '\n'
+}
+
+/** A code review's web page heading and verdict line. */
+export function codePageLabels(review: Review): { heading: string; verdict: string; notCodeReview: null } {
+  return { heading: `Review: ${subjectLabel(review.subject)}${review.title ? `, ${review.title}` : ''}`, verdict: verdictLine(review), notCodeReview: null }
 }
 
 export function renderMain({ positionals, values }: Args): void {

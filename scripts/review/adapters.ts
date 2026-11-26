@@ -9,8 +9,7 @@ import { guideLocation, guideMarkdown } from './reading-guide'
 import { sourceLocation } from './review-content'
 import { filesOf } from './lite-misses'
 import { normaliseRemote } from './repo'
-import { isTestingReview, testingCheckOf } from './testing-report'
-import { TESTING_NAME } from './testing'
+import { reviewReportProfile } from './profiles'
 
 const active = (review: Review) => review.findings.filter((finding) => !('verification' in finding) || finding.verification?.outcome !== 'disputed')
 const plain = (value: string) => value.replace(/\s+/g, ' ').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]]/g, '\\$&')
@@ -84,14 +83,14 @@ export function main({ positionals, values }: Args): void {
   const format = formats[0]
   if (values.publish && (format === 'sarif' || values.out)) usageError('--publish is for a GitHub check or pending inline review, without --out')
   const { review } = readReview(positionals[0])
-  const testing = isTestingReview(review)
-  if (testing && format !== 'github-check') {
-    // An empty SARIF run reads as clean, and uploading one can close earlier ReviewKit alerts.
-    console.error(`reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`)
+  const { view } = reviewReportProfile(review)
+  const refusal = view.exportRefusal(format)
+  if (refusal) {
+    console.error(refusal)
     process.exitCode = 1
     return
   }
-  const payload = format === 'sarif' ? sarifOf(review) : format === 'github-check' ? testing ? testingCheckOf(review) : checkOf(review) : inlineReviewOf(review)
+  const payload = format === 'sarif' ? sarifOf(review) : format === 'github-check' ? view.githubCheck(review) : inlineReviewOf(review)
   const json = JSON.stringify(payload, null, 2) + '\n'
   if (!values.publish) {
     if (typeof values.out === 'string') writeFileSync(values.out, json)
@@ -117,7 +116,7 @@ export function main({ positionals, values }: Args): void {
     const problems = inlineProblems(review, diff)
     if (problems.length) throw new Error(problems.join('\n'))
   }
-  if (format === 'github-check' && (payload as ReturnType<typeof checkOf> | ReturnType<typeof testingCheckOf>).output.summary.length > 65_535) throw new Error('check summary exceeds GitHub’s limit; use the full report or SARIF')
+  if (format === 'github-check' && (payload as ReturnType<typeof view.githubCheck>).output.summary.length > 65_535) throw new Error('check summary exceeds GitHub’s limit; use the full report or SARIF')
   const result = JSON.parse(api(['--method', 'POST', endpoint, '--input', '-'], json))
   console.log(JSON.stringify({ id: result.id, url: result.html_url, ...(format === 'inline-review' ? { state: result.state } : { conclusion: result.conclusion }) }))
 }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Finding } from './findings'
+import type { VerificationScope } from './profiles'
 import type { Run } from './state'
 
 export interface FindingVerification {
@@ -34,13 +35,13 @@ export const isVerificationClaim = (category: string, evidenceKind: string | und
   category === 'Should fix' && (evidenceKind ?? 'claim') === 'claim'
 
 /**
- * Whether a level sends this unproven claim to the verifier. Deep and Ultra
- * verify every one. Standard verifies only a Blocker demoted to Should fix for
- * want of proof (`raisedAs: "Blocker"` in its report details), the claims
- * that decide whether a PR is blocked (#61).
+ * Whether a level's verification scope (its report profile's) sends this unproven claim to the
+ * verifier. Deep and Ultra verify every one. Standard verifies only a Blocker demoted to Should fix
+ * for want of proof (`raisedAs: "Blocker"` in its report details), the claims that decide whether
+ * a PR is blocked (#61).
  */
-export const inVerificationScope = (level: string, details?: { raisedAs?: string }): boolean =>
-  level !== 'standard' || details?.raisedAs === 'Blocker'
+export const inVerificationScope = (scope: VerificationScope, details?: { raisedAs?: string }): boolean =>
+  scope === 'claims' || details?.raisedAs === 'Blocker'
 
 export function knownSourceModels(models: unknown): models is string[] {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel)

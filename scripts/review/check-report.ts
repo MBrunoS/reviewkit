@@ -12,23 +12,21 @@
  * The report is in the run's own folder, so it belongs to the run's head by
  * construction: no check of which head it was drafted for is needed.
  */
-import { isTestingRun } from './testing'
-import { testingReportProblems } from './testing-report'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
 import { openRun } from './run-context'
 import { kindOf } from './target'
-import { STANDARD_OUTPUT } from './depth'
 import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
 import { reviewRecordOf } from './state'
 import { guideLocation, guideProblems, type ReadingEntry, type ReadingFile } from './reading-guide'
 import { checklistProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { runReportProfile, type ReportCheck, type ReportProfile } from './profiles'
 import { renderReview } from './report'
 
-interface GuideCheck {
+export interface GuideCheck {
   guide?: { entries: ReadingEntry[]; location: (file: ReadingFile) => string; why?: Record<string, string> }
   manualChecks?: ManualCheck[]
 }
@@ -349,11 +347,6 @@ export function markdownProblems(ws: string, report: string, opts: { final?: boo
 }
 
 /**
- * A Standard report longer than its target (#86), as a warning: length
- * alone never fails a report, since caps and Also noted keep every finding.
- * Counts non-blank lines. Null when within the target or at another level.
- */
-/**
  * Whether GitHub can be expected to have a commit: a remote-tracking ref (or a
  * PR head fetched from GitHub) contains it. Pushing updates the
  * remote-tracking ref, so a pushed commit counts without a fetch.
@@ -384,12 +377,25 @@ export function citationsOf(run: { target: string; head: string; root: string })
   return { localHead: run.head, refuseLinks: kind === 'uncommitted' || !isPublished(run.root, run.head) }
 }
 
-export function lengthWarning(level: string, report: string): string | null {
-  if (level !== 'standard' || isTrivialReport(report)) return null
+/**
+ * A report longer than its profile's target (Standard's, #86), as a warning: length
+ * alone never fails a report, since caps and Also noted keep every finding.
+ * Counts non-blank lines. Null when within the target or the profile has none.
+ */
+export function lengthWarning({ lengthTarget }: Pick<ReportProfile, 'lengthTarget'>, report: string): string | null {
+  if (lengthTarget === undefined || isTrivialReport(report)) return null
   const lines = report.split(/\r?\n/).filter((line) => line.trim()).length
-  return lines > STANDARD_OUTPUT.reportLines
-    ? `report.md has ${lines} lines, past Standard's target of ${STANDARD_OUTPUT.reportLines}: shorten evidence and fix text, and move overflow to Also noted`
+  return lines > lengthTarget
+    ? `report.md has ${lines} lines, past Standard's target of ${lengthTarget}: shorten evidence and fix text, and move overflow to Also noted`
     : null
+}
+
+/** A code review's report.md problems for `check report`: the trivial line, or the full report checks, and drift from review.json. */
+export function codeReportProblems({ report, exported, ws, values, run, ...opts }: ReportCheck): string[] {
+  const problems = exported && exported.specVersion === '0.7' && report !== renderReview(exported) ? ['report.md differs from the rendered view of review.json'] : []
+  return problems.concat(values.trivial
+    ? report.trim() ? fastApprovalMarkdownProblems(report, opts.fastApproval) : ['report.md is empty']
+    : markdownProblems(ws, report, { final: values.final === true, ...opts, ...citationsOf(run) }))
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
@@ -431,25 +437,13 @@ export function main({ positionals, values }: Args): void {
     ? checklistProblems(readFileSync(join(ws, 'checklist.md'), 'utf8'), manualChecks) : ['missing checklist.md for the report’s manual checks'] : []
   db.close()
   const exported = existsSync(exportFile) ? JSON.parse(readFileSync(exportFile, 'utf8')) : undefined
-  if (isTestingRun(run)) {
-    // A testing run's report has no verdict, findings or reading guide: check its own sections instead.
-    const problems = manualProblems.concat(exported ? testingReportProblems(report, exported) : ['missing review.json for the testing report'])
-    if (problems.length) {
-      console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
-      process.exit(1)
-    }
-    console.log('report.md ok')
-    return
-  }
-  if (exported && exported.specVersion === '0.7' && report !== renderReview(exported)) manualProblems.push('report.md differs from the rendered view of review.json')
-  const problems = manualProblems.concat(values.trivial
-    ? report.trim() ? fastApprovalMarkdownProblems(report, fastApproval) : ['report.md is empty']
-    : markdownProblems(ws, report, { final: values.final === true, origin, fastApproval, guide, manualChecks, ...citationsOf(run) }))
+  const profile = runReportProfile(run)
+  const problems = manualProblems.concat(profile.view.reportProblems({ report, exported, ws, values, run, origin, fastApproval, guide, manualChecks }))
   if (problems.length) {
     console.error(`report.md is incomplete:\n${problems.map((p) => `- ${p}`).join('\n')}`)
     process.exit(1)
   }
-  const long = values.trivial ? null : lengthWarning(run.level, report)
+  const long = values.trivial ? null : lengthWarning(profile, report)
   if (long) console.error(`warning: ${long}`)
   console.log('report.md ok')
 }

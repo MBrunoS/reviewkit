@@ -18,8 +18,8 @@ import { independent, isVerificationClaim, knownModel, knownSourceModels, modelN
 import type { FindingText, ReviewContent } from './review-content'
 import { renderReview } from './report'
 import { manualCheckProblems } from './manual-checklist'
-import { isTestingRun } from './testing'
-import { testingReviewProblems, type TestingCase } from './testing-report'
+import { reviewReportProfile, runReportProfile } from './profiles'
+import type { TestingCase } from './testing-report'
 
 type Evidence =
   | { kind: 'claim' | 'proof'; text: string }
@@ -120,30 +120,8 @@ export function reviewProblems(input: unknown): string[] {
   if (!validate(input)) return (validate.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`)
   const { findings, subject, verdict } = input
   const expected = verdictOf(findings, !currentSpec(input.specVersion))
-  const problems: string[] = []
-  if (input.purpose === 'testing') problems.push(...testingReviewProblems(input))
-  else if (completeSpec(input.specVersion)) {
-    const guide = input.readingGuide!
-    if (new Set(guide.map((entry) => entry.path)).size !== guide.length) problems.push('readingGuide paths must be unique')
-    for (const entry of guide) {
-      if (entry.group === 'Safe to skip' && !entry.evidence.length) problems.push(`${entry.path}: Safe to skip requires evidence`)
-      if (findings.some((finding) => 'path' in finding && finding.path === entry.path) && entry.group !== 'Read closely') problems.push(`${entry.path}: findings require Read closely`)
-    }
-    for (const change of input.changes!) for (const point of change.locations) {
-      if (point.startLine > point.endLine) problems.push('change location line range is reversed')
-    }
-    problems.push(...manualCheckProblems(input.manualChecks))
-    if (new Set(input.manualChecks!.map((check) => check.id)).size !== input.manualChecks!.length) problems.push('manual check ids must be unique')
-    if (!input.presentation!.trivial && (!input.summary!.length || !input.changes!.length)) problems.push('regular v0.7 reviews need summary bullets and changes')
-    if (input.presentation!.localHead !== undefined && input.presentation!.localHead !== subject.head) problems.push('presentation.localHead must match subject.head')
-    if (input.presentation!.trivial && findings.length) problems.push('a trivial review cannot have findings')
-    if (input.presentation!.trivial && !isTrivialReport(input.presentation!.trivial!)) problems.push('presentation.trivial must be a single Trivial line')
-    if (input.phase === 'final' && /^\*\*Hand-off:\*\* pending/m.test(input.presentation!.header ?? '')) problems.push('a final review cannot have a pending hand-off')
-    if (!input.presentation!.trivial && !problems.length) problems.push(...reportProblems(renderReview(input), () => true, {
-      origin: subject.origin, fastApproval: verdict.fastApproval, manualChecks: input.manualChecks,
-      ...(input.presentation!.localHead || subject.kind === 'uncommitted' ? { localHead: subject.head, refuseLinks: true } : {}),
-    }))
-  }
+  const profile = reviewReportProfile(input)
+  const problems: string[] = profile.view.reviewProblems(input)
   if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk ||
       CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
     problems.push('verdict does not agree with findings')
@@ -151,7 +129,7 @@ export function reviewProblems(input: unknown): string[] {
   if (verdict.fastApproval) {
     const { outcome, reasons } = verdict.fastApproval
     const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason))
-    if (!['0.6', '0.7', '0.8'].includes(input.specVersion) || input.level !== 'lite' || subject.kind !== 'pullRequest') {
+    if (!['0.6', '0.7', '0.8'].includes(input.specVersion) || !profile.fastApproval || subject.kind !== 'pullRequest') {
       problems.push('verdict.fastApproval requires a Lite pull request review')
     }
     if (!isDeepStrictEqual(ordered, reasons) ||
@@ -172,7 +150,7 @@ export function reviewProblems(input: unknown): string[] {
   if (currentSpec(input.specVersion) && input.verification) {
     const { model, notRun, excluded } = input.verification
     const allFindings = input.verification.scope === 'all'
-    if (allFindings && input.level !== 'ultra') problems.push('verification scope all requires Ultra')
+    if (allFindings && !profile.verifiesEveryFinding) problems.push('verification scope all requires Ultra')
     const checked = findings.filter((f) => 'path' in f && f.verification)
     const refuted = checked.filter((f) => 'path' in f && f.verification?.outcome === 'disputed')
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
@@ -192,7 +170,7 @@ export function reviewProblems(input: unknown): string[] {
         : model === null ? known.length : known.filter((f) => !independent(model, f)).length
       // A Standard review verifies only Blockers demoted for want of proof, which review.json doesn't mark,
       // so its exclusions may count fewer claims than the findings hold, never more.
-      const scoped = input.level === 'standard'
+      const scoped = profile.verificationScope === 'demoted-blockers'
       const agrees = (count: number | undefined, all: number | undefined) =>
         scoped ? (count === undefined) === (all === undefined) && (count ?? 0) <= (all ?? 0) : count === all
       if (!agrees(excluded.unknownAttribution, claims.length - known.length) || !agrees(excluded.modelOverlap, overlap)) {
@@ -221,7 +199,7 @@ export function reviewProblems(input: unknown): string[] {
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     const verification = f.verification
     if (currentSpec(input.specVersion) && verification) {
-      if (input.level !== 'ultra' || input.verification?.scope !== 'all') {
+      if (!profile.verifiesEveryFinding || input.verification?.scope !== 'all') {
         if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
         if (f.evidence.kind !== 'claim') problems.push(`${f.findingId}: only claim evidence can have verification`)
       }
@@ -236,6 +214,34 @@ export function reviewProblems(input: unknown): string[] {
       problems.push(`${f.findingId}: red-green evidence must pin the review base and head`)
     }
   }
+  return problems
+}
+
+/** The cross-field rules a code review's review.json meets beyond its schema: those of a complete (v0.7 or later) one. */
+export function codeReviewProblems(input: Review): string[] {
+  if (!completeSpec(input.specVersion)) return []
+  const { findings, subject, verdict } = input
+  const problems: string[] = []
+  const guide = input.readingGuide!
+  if (new Set(guide.map((entry) => entry.path)).size !== guide.length) problems.push('readingGuide paths must be unique')
+  for (const entry of guide) {
+    if (entry.group === 'Safe to skip' && !entry.evidence.length) problems.push(`${entry.path}: Safe to skip requires evidence`)
+    if (findings.some((finding) => 'path' in finding && finding.path === entry.path) && entry.group !== 'Read closely') problems.push(`${entry.path}: findings require Read closely`)
+  }
+  for (const change of input.changes!) for (const point of change.locations) {
+    if (point.startLine > point.endLine) problems.push('change location line range is reversed')
+  }
+  problems.push(...manualCheckProblems(input.manualChecks))
+  if (new Set(input.manualChecks!.map((check) => check.id)).size !== input.manualChecks!.length) problems.push('manual check ids must be unique')
+  if (!input.presentation!.trivial && (!input.summary!.length || !input.changes!.length)) problems.push('regular v0.7 reviews need summary bullets and changes')
+  if (input.presentation!.localHead !== undefined && input.presentation!.localHead !== subject.head) problems.push('presentation.localHead must match subject.head')
+  if (input.presentation!.trivial && findings.length) problems.push('a trivial review cannot have findings')
+  if (input.presentation!.trivial && !isTrivialReport(input.presentation!.trivial!)) problems.push('presentation.trivial must be a single Trivial line')
+  if (input.phase === 'final' && /^\*\*Hand-off:\*\* pending/m.test(input.presentation!.header ?? '')) problems.push('a final review cannot have a pending hand-off')
+  if (!input.presentation!.trivial && !problems.length) problems.push(...reportProblems(renderReview(input), () => true, {
+    origin: subject.origin, fastApproval: verdict.fastApproval, manualChecks: input.manualChecks,
+    ...(input.presentation!.localHead || subject.kind === 'uncommitted' ? { localHead: subject.head, refuseLinks: true } : {}),
+  }))
   return problems
 }
 
@@ -270,12 +276,12 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false, { wi
     problems.push(`${file} differs from the rendered review`)
   }
   // A testing review measures no scope: it looks for no code findings, the scope one included.
-  const testing = review.purpose === 'testing'
-  if ((review.purpose === 'testing') !== isTestingRun(run)) problems.push('review.json purpose differs from the recorded run')
-  if (!testing && run.scope !== undefined && !isDeepStrictEqual(run.scope ?? undefined, review.scope)) {
+  const { view } = reviewReportProfile(review)
+  if (view !== runReportProfile(run).view) problems.push('review.json purpose differs from the recorded run')
+  if (view.measuresScope && run.scope !== undefined && !isDeepStrictEqual(run.scope ?? undefined, review.scope)) {
     problems.push('review.json scope differs from the recorded run')
   }
-  const drift = testing ? undefined : scopeFinding(run.scope, review.subject.repository, run.pr, review.subject.origin ?? GITHUB_ORIGIN)
+  const drift = !view.measuresScope ? undefined : scopeFinding(run.scope, review.subject.repository, run.pr, review.subject.origin ?? GITHUB_ORIGIN)
   if (!isDeepStrictEqual(review.findings.filter((f) => !('path' in f)).map(({ findingId, category, risk, rule, evidence }) => ({ findingId, category, risk, rule, evidence })), drift ? [drift] : [])) {
     problems.push('scope finding differs from the recorded run')
   }

@@ -5,11 +5,14 @@ import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
 import { copiedTextProblem, gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, citationsOf, subjectFromIntent, titleOf } from './check-report'
-import { completeSpec, hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
-import { isTestingRun } from './testing'
-import { isTestingReview, renderTestingReview, testingReportProblems, type TestingCase } from './testing-report'
+import { codeReviewProblems, completeSpec, hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
+import { codeReportProblems } from './check-report'
+import { checkOf } from './adapters'
+import { codeCloseout, codePageLabels } from './delivery'
+import { reviewReportProfile, runReportProfile, type ReportProfile, type ReportView, type RunRender } from './profiles'
+import type { TestingCase } from './testing-report'
 import { isPrTarget, kindOf, short } from './target'
-import { CATEGORIES, FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
+import { FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { mutationStage, runVerificationModels, runVerifyStage, ultraVerification, type Host } from './settings'
@@ -96,9 +99,6 @@ export function focusReasonsFor(value: unknown, guide: Pick<ReadingEntry, 'path'
 export const PROSE_FIELDS = ['summary', 'focusReasons', 'manualChecks', 'header', 'notes', 'details', 'settled', 'explainerDisagreements', 'usage', 'trivial'] as const
 export const FINDING_PROSE_FIELDS = ['title', 'what', 'reason', 'fix', 'draft', 'evidenceKind', 'sourceModels', 'sourceStages', 'removedBehaviour', 'raisedAs', 'overrides'] as const
 
-/** What a Standard review leaves to Deep beyond its skipped stages (#61). The `Skipped:` line still lists those. */
-export const STANDARD_NOTE = 'Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.'
-
 /**
  * A line that says there is nothing: `none`, `_none_`, `None.`, `(none — nothing
  * outside scope)`, `_(none: …)_`, `None — …`, `n/a`, `Nothing to add.`, `No risks
@@ -151,12 +151,10 @@ export function inlineNote(stages: { stage: string; inlineReason?: string | null
   const inline = stages.filter((row) => row.inlineReason)
   return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain(row.inlineReason!)})`).join(', ')}` : ''
 }
-const SECTIONS = ['Blockers', 'Should fix', 'Test improvements', 'Follow-ups']
-const CAPS = [Infinity, 5, 3, 3]
 const HEADLESS_NOTE = 'Headless Phase A · Advisory AI review'
 /** Summarize the pinned mutation result without copying runner output into the report. */
-function mutationNote(run: Run, ws: string): string {
-  if (run.level !== 'ultra') return ''
+function mutationNote(run: Run, ws: string, profile: ReportProfile): string {
+  if (!profile.ultraNotes) return ''
   const stage = mutationStage(run)
   if (!stage.run) return `Mutation check: skipped (${stage.reason ?? 'disabled'})`
   try {
@@ -176,9 +174,7 @@ function mutationNote(run: Run, ws: string): string {
   return 'Mutation check: results unavailable'
 }
 
-/** A Lite report's header says in one line what it left out, in place of the list of skipped stages. */
-export const LITE_NOTE = 'Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.'
-const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
+export const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
   .replace(/[\\[`*_\]]/g, '\\$&')
 const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
 
@@ -274,9 +270,10 @@ function rankedFindings(review: Review, category: Review['findings'][number]['ca
 
 function validateRenderInputs({ review, prose }: RenderableReview): void {
   if (prose.trivial && review.findings.length) throw new Error('a trivial report cannot have findings')
-  for (const [i, category] of CATEGORIES.slice(0, 2).entries()) {
+  // The sections that list findings in full: those need every field.
+  for (const { category, cap } of reviewReportProfile(review).sections.filter((section) => section.why)) {
     const visible = rankedFindings(review, category)
-      .filter((f) => !('path' in f) || f.verification?.outcome !== 'disputed').slice(0, CAPS[i])
+      .filter((f) => !('path' in f) || f.verification?.outcome !== 'disputed').slice(0, cap)
     for (const finding of visible) {
       if (!('path' in finding)) continue
       const { what, reason, fix } = prose.details?.[finding.findingId] ?? {}
@@ -328,7 +325,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const actionable: string[] = []
   const otherFindings: string[] = []
   const overflow: string[] = []
-  for (const [i, category] of CATEGORIES.entries()) {
+  for (const { category, heading: sectionHeading, cap, why } of reviewReportProfile(review).sections) {
     const entries: string[] = []
     for (const f of rankedFindings(review, category)) {
       const code = 'path' in f
@@ -341,16 +338,15 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
         : plain(f.evidence.text).replaceAll('.', '\\.').replace(/\bP(?=\d{1,2}\b)/g, '&#80;')
       if (code && f.verification?.outcome === 'disputed') {
         overflow.push(`- ${category} [${f.risk}]: **Disputed** · ${label} · ${evidence} · ${plain(f.verification.reason ?? '')}`)
-      } else if (entries.length >= CAPS[i]) {
+      } else if (entries.length >= cap) {
         overflow.push(`- ${category} [${f.risk}]: ${label} · ${evidence}`)
-      } else if (i < 2) {
-        const { what = '', reason: why = '', fix = '' } = details ?? {}
-        const reason = i === 0 ? 'Why this is a blocker' : 'Why ask before approving'
+      } else if (why) {
+        const { what = '', reason = '', fix = '' } = details ?? {}
         entries.push([
           `- **[${f.risk}] ${label}**`,
           `  **What happens:** ${plain(what)}`,
           `  **Evidence:** ${evidence}`,
-          `  **${reason}:** ${plain(why)}`,
+          `  **${why}:** ${plain(reason)}`,
           `  **Fix:** ${plain(fix)}`,
         ].join('\n'))
       } else {
@@ -358,8 +354,8 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
       }
     }
     if (entries.length) {
-      const target = i < 2 ? actionable : otherFindings
-      target.push(`## ${SECTIONS[i]}\n${entries.join('\n')}`)
+      const target = why ? actionable : otherFindings
+      target.push(`## ${sectionHeading}\n${entries.join('\n')}`)
     }
   }
   overflow.push(...(prose.settled ?? []).map(settledNote))
@@ -434,9 +430,13 @@ export function renderRecord(record: ReviewRecord): string | undefined {
     : record.markdown
 }
 
-/** v0.7 is a complete, database-free source for the Markdown view. */
+/** v0.7 is a complete, database-free source for the Markdown view. The review's report profile picks the view: a QA run's is testing-report.ts's. */
 export function renderReview(review: Review): string {
-  if (review.specVersion === '0.8' && isTestingReview(review)) return renderTestingReview(review)
+  return reviewReportProfile(review).view.render(review)
+}
+
+/** A code review's Markdown view of a complete review.json. */
+function renderCodeReview(review: Review): string {
   if (!completeSpec(review.specVersion) || !review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
     throw new Error('standalone rendering needs a complete v0.7 review; older exports need their saved report')
   }
@@ -452,7 +452,7 @@ export function renderReview(review: Review): string {
   })
 }
 
-function publish(ws: string, report: string, review: Review, checklist?: string): void {
+export function publish(ws: string, report: string, review: Review, checklist?: string): void {
   const files = [...(checklist === undefined ? [] : [['checklist.md', checklist]]), ['report.md', report], ['review.json', JSON.stringify(review, null, 2) + '\n']]
   const suffix = `.${randomUUID()}.tmp`
   try {
@@ -519,7 +519,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     if (!subject || (isPrTarget(run.target) ? subject.number !== run.pr : subject.number !== undefined)) {
       throw new Error(`intent.md must identify the run’s ${isPrTarget(run.target) ? 'GitHub pull request' : 'GitHub repository'}`)
     }
-    const { heading, origin, repository } = subject
+    const { heading } = subject
     const title = titleOf(heading)
     const prose = readProse(ws)
     if (prose.trivial && fastApprovalInput(run)) throw new Error('an opt-in Lite verdict requires the regular Lite report')
@@ -530,216 +530,220 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       }
       requireHumanConfirmation(ws, prose)
     }
-    if (isTestingRun(run)) {
-      if (values['verification-input']) return JSON.stringify({ model: null, candidates: [] })
-      return renderTestingReport(db, run, ws, { subject, title, prose, final: values.final === true })
-    }
-    const findings = findingsOf(db, run.key)
-    const explainFile = join(ws, 'explain.md')
-    const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
-    const removals = removedBehaviourVerdicts(explain ?? '')
-    const gaps = removals.filter((r) => isGap(r.verdict))
-    for (const finding of findings) {
-      const links = prose.details?.[finding.findingId]?.removedBehaviour
-      if (links === undefined) continue
-      // explain.md may already be trimmed on a later render; the links were checked against it then.
-      if (!Array.isArray(links) || !links.length || new Set(links).size !== links.length ||
-          links.some((row) => !Number.isInteger(row) || row < 1 || (explain !== undefined && !isGap(removals[row - 1]?.verdict ?? '')))) {
-        throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
-      }
-    }
-    for (const finding of findings) {
-      const stages = prose.details?.[finding.findingId]?.sourceStages
-      if (stages === undefined) continue
-      if (!Array.isArray(stages) || !stages.length || new Set(stages).size !== stages.length ||
-          stages.some((stage) => !(FINDING_STAGES as readonly unknown[]).includes(stage))) {
-        throw new Error(`report-prose.json: details.${finding.findingId}.sourceStages must list distinct stages from ${FINDING_STAGES.join(', ')}`)
-      }
-    }
-    for (const finding of findings) {
-      const raisedAs = prose.details?.[finding.findingId]?.raisedAs
-      if (raisedAs !== undefined && (raisedAs !== 'Blocker' || finding.category !== 'Should fix')) {
-        throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`)
-      }
-    }
-    const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run.target, subject))
-    if (settledIssues.length) throw new Error(settledIssues.join('\n'))
-    const selectedHost = run.config?.host ?? host
-    const hosts: Host[] = selectedHost ? [selectedHost] : ['claude', 'codex']
-    const strongModels = hosts.flatMap((selectedHost) => ultraVerification(run, selectedHost)?.model ?? [])
-    const allFindings = strongModels.length > 0
-    // Findings this level leaves out on purpose aren't counted as unverified.
-    const claims = allFindings ? findings : findings.filter((finding) =>
-      isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run.level, prose.details?.[finding.findingId]))
-    const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId], allFindings) ?? [])
-    const verifyStage = prose.trivial ? undefined
-      : run.level === 'lite' ? { run: false, reason: 'Lite' } : allFindings ? { run: true } : runVerifyStage(run)
-    if (values['verification-input']) {
-      if (!verifyStage?.run || (allFindings && selectedHost !== host)) return JSON.stringify({ model: null, candidates: [] })
-      const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run, host as Host), candidates)
-      const citations = checkCitations(run.root, run.head, batch.candidates)
-      const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join(ws, file)).filter((file) => existsSync(file))
-      return JSON.stringify({
-        model: batch.model,
-        ...(allFindings ? { scope: 'all' } : {}),
-        candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
-        excluded: verificationExclusions(claims.length, candidates, batch.model),
-        // What's already settled, for the verifier to weigh against each claim (#74, #71).
-        ...(context.length ? { context } : {}),
-      })
-    }
-    const recorded = prose.trivial ? undefined : readVerification(ws, candidates, allFindings ? strongModels : undefined)
-    const decisions = recorded?.decisions
-    const checked = decisions?.size ?? 0
-    const refuted = [...(decisions?.values() ?? [])].filter((decision) => decision.outcome === 'disputed').length
-    // An Ultra run can determine that no candidate has an independent stronger
-    // model even when work did not need to dispatch a verifier.
-    const noStrongBatch = allFindings && !prose.trivial && claims.length > 0 &&
-      selectVerificationBatch(strongModels, candidates).model === null
-    const verifierModel = recorded?.model === undefined && noStrongBatch ? null : recorded?.model
-    const hasModelResult = verifierModel !== undefined
-    const notRun = hasModelResult || !claims.length ? undefined
-      : verifyStage && !verifyStage.run ? verifyStage.reason ?? 'off' : 'no verifier result was recorded'
-    const excluded = hasModelResult || (notRun && verifyStage?.run) ? verificationExclusions(claims.length, candidates, verifierModel) : undefined
-    const hasExclusions = excluded !== undefined && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0)
-    const citations = citationsOf(run)
-    // Render findings as `path:line` while GitHub lacks the head, and keep doing so once a
-    // render has: pushing between the draft and --final mustn't change the report's citations.
-    const saved = reviewRecordOf(db, run.key)
-    const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
-    const drift = scopeFinding(run.scope, repository, run.pr, origin)
-    const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
-      const details = prose.details?.[f.findingId]
-      const kind = details?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
-      const verification = decisions?.get(f.findingId)
-      return {
-        ...f, ...(verification ? { verification } : {}),
-        ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
-        ...(details?.sourceStages !== undefined ? { sourceStages: details.sourceStages as FindingStage[] } : {}),
-        // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
-        ...(details?.removedBehaviour !== undefined ? { removedBehaviour: details.removedBehaviour } : {}),
-        evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence },
-      }
-    })
-    if (drift) exportedFindings.unshift(drift)
-    const unchecked = uncheckedOf(db, run.key)
-    const fastApproval = fastApprovalForRun(run, prose, exportedFindings, unchecked.length > 0)
-    const stages = stagesOf(db, run.key)
-    const secondExplain = stages.find((row) => row.stage === 'second-explain' && row.state === 'done')
-    if ((prose.explainerDisagreements !== undefined) !== Boolean(secondExplain)) {
-      throw new Error('report-prose.json: supply explainerDisagreements (an empty array if the explanations agree) only when the second explainer completed')
-    }
-    const skippedStages = stages.filter((row) => row.state === 'skipped')
-    const budgetRow = budgetRowOf(db, run.key)
-    const budgetTokens = tokensOf(db, run)
-    const review: Review = {
-      specVersion: '0.6',
-      reviewId: run.id,
-      ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
-      phase: values.final ? 'final' : 'draft',
-      mode: values.final ? 'interactive' : run.mode,
-      confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
-      subject: {
-        repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
-        ...(origin === GITHUB_ORIGIN ? {} : { origin }),
-      },
-      verdict: { ...verdictOf(exportedFindings), ...(fastApproval ? { fastApproval } : {}), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
-      findings: exportedFindings,
-      verification: {
-        checked, refuted, ...(hasModelResult ? { model: verifierModel } : {}), ...(notRun ? { notRun } : {}),
-        ...(allFindings && !prose.trivial ? { scope: 'all' } : {}),
-        ...(hasExclusions ? { excluded } : {}),
-      },
-      provenance: prose.provenance ?? {},
-      ...(run.scope ? { scope: run.scope } : {}),
-      ...(isStoredLevel(run.level) ? { level: run.level } : {}),
-      coverage: {
-        complete: !unchecked.some((item) => item.required),
-        unchecked,
-        skipped: skippedStages.map((row) => ({ stage: row.stage, reason: row.reason ?? '' })),
-        ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
-      },
-    }
-    checkCitations(run.root, run.head, findings)
-    const skipped = skippedStages
-    const stageNotes = [
-      local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run.target)], run.head) : '',
-      run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
-      mutationNote(run, ws),
-      run.level === 'ultra' && run.config?.stages.higherLimits && stages.some((row) => row.stage === 'plan' && row.state === 'done') ? 'Ultra: higher investigation limits enabled' : '',
-      run.level === 'ultra' && run.config?.stages.fullCallChains && stages.some((row) => row.stage === 'explain' && row.state === 'done') ? 'Ultra: full call-chain analysis' : '',
-      run.level === 'ultra' && run.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === 'audit' && row.state === 'done') ? 'Ultra: medium-risk condition variants considered' : '',
-      secondExplain ? `Second explainer: ran on ${plain(secondExplain.model ?? 'unknown model')}` : '',
-      stages.some(({ stage, state }) => stage === 'lenses' && state === 'done') ? `Ultra lenses: ${enabledLenses(run.level, run.config?.stages).join(', ')}` : '',
-      removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
-      run.level === 'lite' ? LITE_NOTE
-        : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
-      run.level === 'standard' && !prose.trivial ? STANDARD_NOTE : '',
-      run.level === 'standard' && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
-        plan: readIfThere(join(ws, 'plan.md')), explain, audit: readIfThere(join(ws, 'audit.md')),
-      })) ?? '' : '',
-      inlineNote(stages),
-      budgetNote(db, run),
-      unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
-      unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
-      allFindings && verifierModel === null ? 'Stronger verification: skipped (no finding had an independent stronger model)'
-        : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain(verifierModel)}, ${refuted} refuted`
-        : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted`
-        : notRun ? `${allFindings ? 'Stronger' : 'Independent'} verification: not run (${plain(notRun)})` : '',
-      hasExclusions ? `Excluded from verification: ${[
-        `${excluded.unknownAttribution} with unknown producer attribution`,
-        ...(excluded.modelOverlap === undefined ? [] : [`${excluded.modelOverlap} with model overlap`]),
-      ].join(', ')}` : '',
-    ]
-    const exclusions = exclusionNote(run.config?.exclude)
-    const meta = readMeta(ws)
-    const mechanical = mechanicalSection(meta?.mechanical)
-    const files = meta?.readingFiles ?? (saved && 'prose' in saved && !meta ? saved.readingGuide : undefined) ?? (() => {
-      try { return readingFiles(run.root, run.base, run.head, projectConfigOf(run), readIfThere(join(ws, 'project.md')) ?? '', run.config?.exclude?.files) }
-      catch { return undefined } // Legacy runs can predate pinned commits or have already pruned them.
-    })()
-    const readingGuide = prose.trivial || !files ? undefined : !meta && saved && 'prose' in saved && saved.readingGuide
-      ? saved.readingGuide : buildReadingGuide(files, {
-        mechanical: meta?.mechanical, findings: exportedFindings,
-        concerns: [
-          ...(run.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
-          ...guideConcerns(explain ?? '', ['Not explained by the intent', 'Open questions', 'Needs Deep']),
-          ...guideConcerns(readIfThere(join(ws, 'audit.md')) ?? '', ['Untested high-risk cases', 'Needs Deep']),
-        ],
-        unchecked: unchecked.map((item) => item.what),
-        removedBehaviour: removals,
-      })
-    if (prose.focusReasons !== undefined) {
-      const { reasons, dropped } = focusReasonsFor(prose.focusReasons, readingGuide ?? [])
-      if (dropped.length) console.warn(`warning: dropped focusReasons for ${dropped.map((path) => JSON.stringify(path)).join(', ')}: no longer under Read closely`)
-      prose.focusReasons = reasons
-    }
-    const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...(exclusions ? { exclusions } : {}), ...(mechanical ? { mechanical } : {}), ...local }
-    const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)
-    validateRenderInputs(record)
-    // Validate the authored view before normalizing it: normalization must not hide
-    // unreachable links, placeholders or other invalid prose from the authoring input.
-    const viewOptions = {
-      final: values.final === true, origin, ...citations,
-      gapLinks: gapLinks(exportedFindings), fastApproval: fastApproval ?? null,
-      guide: readingGuide ? { entries: readingGuide, location: guideLocation(review.subject, Boolean(local.localHead) || review.subject.kind === 'uncommitted'), why: prose.focusReasons } : undefined,
-      manualChecks: checks,
-    }
-    const authoredProblems = prose.trivial ? [] : markdownProblems(ws, render(record), viewOptions)
-    if (authoredProblems.length) throw new Error(authoredProblems.join('\n'))
-    Object.assign(review, completeReview(record))
-    const problems = reviewProblems(review)
-    if (problems.length) throw new Error(problems.join('\n'))
-    const report = renderReview(review)
-    const issues = prose.trivial ? [] : markdownProblems(ws, report, viewOptions)
-    if (issues.length) throw new Error(issues.join('\n'))
-    publish(ws, report, review, checklist)
-    recordArtifacts(db, run, ['report.md', 'review.json', ...(checklist !== undefined ? ['checklist.md'] : [])])
-    saveReviewRecord(db, run.key, record)
-    return recorded?.stale
-      ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)`
-      : 'rendered report.md and review.json'
+    return runReportProfile(run).view.renderRun(db, run, ws, { subject, title, prose, final: values.final === true, verificationInput: host })
   })
+}
+
+/** A code review's report.md and review.json, or its verifier's batch. Called inside renderReport's transaction. */
+function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, prose, final, verificationInput: host }: RunRender): string {
+  const values = { final, 'verification-input': host !== undefined }
+  const profile = runReportProfile(run)
+  const { origin, repository } = subject
+  const findings = findingsOf(db, run.key)
+  const explainFile = join(ws, 'explain.md')
+  const explain = existsSync(explainFile) ? readFileSync(explainFile, 'utf8') : undefined
+  const removals = removedBehaviourVerdicts(explain ?? '')
+  const gaps = removals.filter((r) => isGap(r.verdict))
+  for (const finding of findings) {
+    const links = prose.details?.[finding.findingId]?.removedBehaviour
+    if (links === undefined) continue
+    // explain.md may already be trimmed on a later render; the links were checked against it then.
+    if (!Array.isArray(links) || !links.length || new Set(links).size !== links.length ||
+        links.some((row) => !Number.isInteger(row) || row < 1 || (explain !== undefined && !isGap(removals[row - 1]?.verdict ?? '')))) {
+      throw new Error(`report-prose.json: details.${finding.findingId}.removedBehaviour must list explain.md "Removed behaviour" rows (1-based) whose verdict is Fewer situations or Dropped, not explained`)
+    }
+  }
+  for (const finding of findings) {
+    const stages = prose.details?.[finding.findingId]?.sourceStages
+    if (stages === undefined) continue
+    if (!Array.isArray(stages) || !stages.length || new Set(stages).size !== stages.length ||
+        stages.some((stage) => !(FINDING_STAGES as readonly unknown[]).includes(stage))) {
+      throw new Error(`report-prose.json: details.${finding.findingId}.sourceStages must list distinct stages from ${FINDING_STAGES.join(', ')}`)
+    }
+  }
+  for (const finding of findings) {
+    const raisedAs = prose.details?.[finding.findingId]?.raisedAs
+    if (raisedAs !== undefined && (raisedAs !== 'Blocker' || finding.category !== 'Should fix')) {
+      throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`)
+    }
+  }
+  const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run.target, subject))
+  if (settledIssues.length) throw new Error(settledIssues.join('\n'))
+  const selectedHost = run.config?.host ?? host
+  const hosts: Host[] = selectedHost ? [selectedHost] : ['claude', 'codex']
+  const strongModels = hosts.flatMap((selectedHost) => ultraVerification(run, selectedHost)?.model ?? [])
+  const allFindings = strongModels.length > 0
+  // Findings this level leaves out on purpose aren't counted as unverified.
+  const claims = allFindings ? findings : findings.filter((finding) =>
+    isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(profile.verificationScope, prose.details?.[finding.findingId]))
+  const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId], allFindings) ?? [])
+  const verifyStage = prose.trivial ? undefined
+    : profile.verifierOff !== undefined ? { run: false, reason: profile.verifierOff } : allFindings ? { run: true } : runVerifyStage(run)
+  if (values['verification-input']) {
+    if (!verifyStage?.run || (allFindings && selectedHost !== host)) return JSON.stringify({ model: null, candidates: [] })
+    const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run, host as Host), candidates)
+    const citations = checkCitations(run.root, run.head, batch.candidates)
+    const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join(ws, file)).filter((file) => existsSync(file))
+    return JSON.stringify({
+      model: batch.model,
+      ...(allFindings ? { scope: 'all' } : {}),
+      candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations.get(candidate.findingId) })),
+      excluded: verificationExclusions(claims.length, candidates, batch.model),
+      // What's already settled, for the verifier to weigh against each claim (#74, #71).
+      ...(context.length ? { context } : {}),
+    })
+  }
+  const recorded = prose.trivial ? undefined : readVerification(ws, candidates, allFindings ? strongModels : undefined)
+  const decisions = recorded?.decisions
+  const checked = decisions?.size ?? 0
+  const refuted = [...(decisions?.values() ?? [])].filter((decision) => decision.outcome === 'disputed').length
+  // An Ultra run can determine that no candidate has an independent stronger
+  // model even when work did not need to dispatch a verifier.
+  const noStrongBatch = allFindings && !prose.trivial && claims.length > 0 &&
+    selectVerificationBatch(strongModels, candidates).model === null
+  const verifierModel = recorded?.model === undefined && noStrongBatch ? null : recorded?.model
+  const hasModelResult = verifierModel !== undefined
+  const notRun = hasModelResult || !claims.length ? undefined
+    : verifyStage && !verifyStage.run ? verifyStage.reason ?? 'off' : 'no verifier result was recorded'
+  const excluded = hasModelResult || (notRun && verifyStage?.run) ? verificationExclusions(claims.length, candidates, verifierModel) : undefined
+  const hasExclusions = excluded !== undefined && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0)
+  const citations = citationsOf(run)
+  // Render findings as `path:line` while GitHub lacks the head, and keep doing so once a
+  // render has: pushing between the draft and --final mustn't change the report's citations.
+  const saved = reviewRecordOf(db, run.key)
+  const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
+  const drift = scopeFinding(run.scope, repository, run.pr, origin)
+  const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
+    const details = prose.details?.[f.findingId]
+    const kind = details?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
+    const verification = decisions?.get(f.findingId)
+    return {
+      ...f, ...(verification ? { verification } : {}),
+      ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
+      ...(details?.sourceStages !== undefined ? { sourceStages: details.sourceStages as FindingStage[] } : {}),
+      // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
+      ...(details?.removedBehaviour !== undefined ? { removedBehaviour: details.removedBehaviour } : {}),
+      evidence: kind === 'red-green' ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence },
+    }
+  })
+  if (drift) exportedFindings.unshift(drift)
+  const unchecked = uncheckedOf(db, run.key)
+  const fastApproval = fastApprovalForRun(run, prose, exportedFindings, unchecked.length > 0)
+  const stages = stagesOf(db, run.key)
+  const secondExplain = stages.find((row) => row.stage === 'second-explain' && row.state === 'done')
+  if ((prose.explainerDisagreements !== undefined) !== Boolean(secondExplain)) {
+    throw new Error('report-prose.json: supply explainerDisagreements (an empty array if the explanations agree) only when the second explainer completed')
+  }
+  const skippedStages = stages.filter((row) => row.state === 'skipped')
+  const budgetRow = budgetRowOf(db, run.key)
+  const budgetTokens = tokensOf(db, run)
+  const review: Review = {
+    specVersion: '0.6',
+    reviewId: run.id,
+    ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
+    phase: values.final ? 'final' : 'draft',
+    mode: values.final ? 'interactive' : run.mode,
+    confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
+    subject: {
+      repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
+      ...(origin === GITHUB_ORIGIN ? {} : { origin }),
+    },
+    verdict: { ...verdictOf(exportedFindings), ...(fastApproval ? { fastApproval } : {}), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
+    findings: exportedFindings,
+    verification: {
+      checked, refuted, ...(hasModelResult ? { model: verifierModel } : {}), ...(notRun ? { notRun } : {}),
+      ...(allFindings && !prose.trivial ? { scope: 'all' } : {}),
+      ...(hasExclusions ? { excluded } : {}),
+    },
+    provenance: prose.provenance ?? {},
+    ...(run.scope ? { scope: run.scope } : {}),
+    ...(isStoredLevel(run.level) ? { level: run.level } : {}),
+    coverage: {
+      complete: !unchecked.some((item) => item.required),
+      unchecked,
+      skipped: skippedStages.map((row) => ({ stage: row.stage, reason: row.reason ?? '' })),
+      ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
+    },
+  }
+  checkCitations(run.root, run.head, findings)
+  const skipped = skippedStages
+  const stageNotes = [
+    local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run.target)], run.head) : '',
+    run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? 'Scope: all changed paths are within the expected paths.' : '',
+    mutationNote(run, ws, profile),
+    profile.ultraNotes && run.config?.stages.higherLimits && stages.some((row) => row.stage === 'plan' && row.state === 'done') ? 'Ultra: higher investigation limits enabled' : '',
+    profile.ultraNotes && run.config?.stages.fullCallChains && stages.some((row) => row.stage === 'explain' && row.state === 'done') ? 'Ultra: full call-chain analysis' : '',
+    profile.ultraNotes && run.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === 'audit' && row.state === 'done') ? 'Ultra: medium-risk condition variants considered' : '',
+    secondExplain ? `Second explainer: ran on ${plain(secondExplain.model ?? 'unknown model')}` : '',
+    stages.some(({ stage, state }) => stage === 'lenses' && state === 'done') ? `Ultra lenses: ${enabledLenses(run.level, run.config?.stages).join(', ')}` : '',
+    removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
+    profile.leftOut ? profile.leftOut
+      : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',
+    profile.scopeNote && !prose.trivial ? profile.scopeNote : '',
+    profile.suggestsDeep && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
+      plan: readIfThere(join(ws, 'plan.md')), explain, audit: readIfThere(join(ws, 'audit.md')),
+    })) ?? '' : '',
+    inlineNote(stages),
+    budgetNote(db, run),
+    unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
+    unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
+    allFindings && verifierModel === null ? 'Stronger verification: skipped (no finding had an independent stronger model)'
+      : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain(verifierModel)}, ${refuted} refuted`
+      : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted`
+      : notRun ? `${allFindings ? 'Stronger' : 'Independent'} verification: not run (${plain(notRun)})` : '',
+    hasExclusions ? `Excluded from verification: ${[
+      `${excluded.unknownAttribution} with unknown producer attribution`,
+      ...(excluded.modelOverlap === undefined ? [] : [`${excluded.modelOverlap} with model overlap`]),
+    ].join(', ')}` : '',
+  ]
+  const exclusions = exclusionNote(run.config?.exclude)
+  const meta = readMeta(ws)
+  const mechanical = mechanicalSection(meta?.mechanical)
+  const files = meta?.readingFiles ?? (saved && 'prose' in saved && !meta ? saved.readingGuide : undefined) ?? (() => {
+    try { return readingFiles(run.root, run.base, run.head, projectConfigOf(run), readIfThere(join(ws, 'project.md')) ?? '', run.config?.exclude?.files) }
+    catch { return undefined } // Legacy runs can predate pinned commits or have already pruned them.
+  })()
+  const readingGuide = prose.trivial || !files ? undefined : !meta && saved && 'prose' in saved && saved.readingGuide
+    ? saved.readingGuide : buildReadingGuide(files, {
+      mechanical: meta?.mechanical, findings: exportedFindings,
+      concerns: [
+        ...(run.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
+        ...guideConcerns(explain ?? '', ['Not explained by the intent', 'Open questions', 'Needs Deep']),
+        ...guideConcerns(readIfThere(join(ws, 'audit.md')) ?? '', ['Untested high-risk cases', 'Needs Deep']),
+      ],
+      unchecked: unchecked.map((item) => item.what),
+      removedBehaviour: removals,
+    })
+  if (prose.focusReasons !== undefined) {
+    const { reasons, dropped } = focusReasonsFor(prose.focusReasons, readingGuide ?? [])
+    if (dropped.length) console.warn(`warning: dropped focusReasons for ${dropped.map((path) => JSON.stringify(path)).join(', ')}: no longer under Read closely`)
+    prose.focusReasons = reasons
+  }
+  const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...(exclusions ? { exclusions } : {}), ...(mechanical ? { mechanical } : {}), ...local }
+  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)
+  validateRenderInputs(record)
+  // Validate the authored view before normalizing it: normalization must not hide
+  // unreachable links, placeholders or other invalid prose from the authoring input.
+  const viewOptions = {
+    final: values.final === true, origin, ...citations,
+    gapLinks: gapLinks(exportedFindings), fastApproval: fastApproval ?? null,
+    guide: readingGuide ? { entries: readingGuide, location: guideLocation(review.subject, Boolean(local.localHead) || review.subject.kind === 'uncommitted'), why: prose.focusReasons } : undefined,
+    manualChecks: checks,
+  }
+  const authoredProblems = prose.trivial ? [] : markdownProblems(ws, render(record), viewOptions)
+  if (authoredProblems.length) throw new Error(authoredProblems.join('\n'))
+  Object.assign(review, completeReview(record))
+  const problems = reviewProblems(review)
+  if (problems.length) throw new Error(problems.join('\n'))
+  const report = renderReview(review)
+  const issues = prose.trivial ? [] : markdownProblems(ws, report, viewOptions)
+  if (issues.length) throw new Error(issues.join('\n'))
+  publish(ws, report, review, checklist)
+  recordArtifacts(db, run, ['report.md', 'review.json', ...(checklist !== undefined ? ['checklist.md'] : [])])
+  saveReviewRecord(db, run.key, record)
+  return recorded?.stale
+    ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)`
+    : 'rendered report.md and review.json'
 }
 
 /**
@@ -747,7 +751,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
  * the checklist.md to publish (undefined without checks). Updates
  * `prose.manualChecks` with those results.
  */
-function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | undefined, label: string): { checks: ManualCheck[]; checklist?: string } {
+export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | undefined, label: string): { checks: ManualCheck[]; checklist?: string } {
   const previousChecklist = readIfThere(join(ws, 'checklist.md'))
   if (previousChecklist !== undefined && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist)
   const checks = prose.manualChecks ?? []
@@ -769,91 +773,16 @@ function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | undefined,
   return { checks, checklist }
 }
 
-const TESTING_ONLY_FIELDS: (keyof Prose)[] = ['details', 'focusReasons', 'settled', 'explainerDisagreements', 'trivial', 'liteChecks']
-
-/**
- * A testing run's report (#59): a v0.8 review with its cases and manual
- * checks, and no findings. Called inside renderReport's transaction.
- */
-function renderTestingReport(db: Db, run: Run, ws: string, { subject, title, prose, final }: {
-  subject: NonNullable<ReturnType<typeof subjectFromIntent>>; title: string; prose: Prose; final: boolean
-}): string {
-  const extra = TESTING_ONLY_FIELDS.filter((field) => prose[field] !== undefined)
-  if (extra.length) throw new Error(`report-prose.json: a testing report has no ${extra.join(', ')}; write summary, cases and manualChecks`)
-  if (findingsOf(db, run.key).length) throw new Error('a testing run records no findings; remove them')
-  const summary = [...(prose.summary ?? '').matchAll(/^- (.+)$/gm)].map((match) => match[1].trim())
-  if (!summary.length || (prose.summary ?? '').split(/\r?\n/).some((line) => line.trim() && !/^- /.test(line))) {
-    throw new Error('report-prose.json: summary must be "- " bullets saying what the change should do, in plain words')
-  }
-  for (const [field, text] of [['summary', prose.summary], ['header', prose.header], ['notes', prose.notes]] as const) {
-    for (const line of (text ?? '').split(/\r?\n/)) {
-      const problem = line.trim() ? copiedTextProblem(line) : undefined
-      if (problem) throw new Error(`report-prose.json: ${field} ${problem}`)
-    }
-  }
-  if (!Array.isArray(prose.cases)) throw new Error('report-prose.json: cases must list the plan\'s cases with their probe results')
-  for (const [i, item] of prose.cases.entries()) {
-    for (const field of ['title', 'scenario', 'evidence'] as const) {
-      const text = item?.[field]
-      if (text === undefined && field === 'evidence') continue
-      if (typeof text !== 'string' || !text.trim() || /[\r\n]/.test(text) || copiedTextProblem(text)) throw new Error(`report-prose.json: cases[${i}].${field} must be standalone, one-line text`)
-    }
-  }
-  const { origin, repository } = subject
-  const saved = reviewRecordOf(db, run.key)
-  const citations = citationsOf(run)
-  const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
-  const unchecked = uncheckedOf(db, run.key)
-  const stages = stagesOf(db, run.key)
-  const budgetRow = budgetRowOf(db, run.key)
-  const budgetTokens = tokensOf(db, run)
-  const review: Review = {
-    specVersion: '0.8',
-    purpose: 'testing',
-    reviewId: run.id,
-    phase: final ? 'final' : 'draft',
-    mode: final ? 'interactive' : run.mode,
-    confirmedBy: run.mode === 'headless' && !final ? undefined : prose.confirmedBy,
-    subject: {
-      repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
-      ...(origin === GITHUB_ORIGIN ? {} : { origin }),
-    },
-    verdict: { ...verdictOf([]), producedBy: { tool: 'reviewkit', version: versionInfo.version, models: prose.models } },
-    findings: [],
-    verification: { checked: 0, refuted: 0 },
-    provenance: prose.provenance ?? {},
-    ...(isStoredLevel(run.level) ? { level: run.level } : {}),
-    coverage: {
-      complete: !unchecked.some((item) => item.required),
-      unchecked,
-      skipped: stages.filter((row) => row.state === 'skipped').map((row) => ({ stage: row.stage, reason: row.reason ?? '' })),
-      ...(budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}),
-    },
-  }
-  const stageNotes = [
-    local.localHead ? `Tested at ${short(run.head)}, which was not on GitHub when this report was first rendered.` : '',
-    inlineNote(stages),
-    budgetNote(db, run),
-    unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
-    unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
-  ].filter(Boolean)
-  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)
-  Object.assign(review, {
-    title, summary, changes: [], readingGuide: [], manualChecks: checks,
-    presentation: {
-      stageNotes, scopeUnknown: false,
-      ...(prose.header ? { header: prose.header } : {}), ...(prose.notes ? { notes: prose.notes } : {}), ...(prose.usage ? { usage: prose.usage } : {}),
-      ...local,
-    },
-    testing: { cases: prose.cases },
-  })
-  const problems = reviewProblems(review)
-  if (problems.length) throw new Error(problems.join('\n'))
-  const report = renderReview(review)
-  const issues = testingReportProblems(report, review)
-  if (issues.length) throw new Error(issues.join('\n'))
-  publish(ws, report, review, checklist)
-  recordArtifacts(db, run, ['report.md', 'review.json', ...(checklist !== undefined ? ['checklist.md'] : [])])
-  saveReviewRecord(db, run.key, { review, title, prose, stageNotes, scopeUnknown: false, ...local })
-  return 'rendered report.md and review.json'
+/** The report a code review's profile selects (profiles.ts). It renders here; check-review, check-report, delivery and adapters check and deliver it. */
+export const CODE_REVIEW_REPORT: ReportView = {
+  renderRun: renderCodeReviewRun,
+  render: renderCodeReview,
+  // Wrapped: those modules and this one load each other, so their functions may not exist yet while this one loads.
+  reviewProblems: (review) => codeReviewProblems(review),
+  reportProblems: (check) => codeReportProblems(check),
+  measuresScope: true,
+  closeout: (review, reportPath, command) => codeCloseout(review, reportPath, command),
+  githubCheck: (review) => checkOf(review),
+  exportRefusal: () => undefined,
+  pageLabels: (review) => codePageLabels(review),
 }

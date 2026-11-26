@@ -29,14 +29,14 @@ import versionInfo from '../../package.json'
 import { escapeHtml, reviewPagePath, selfContainedPage, writePage, type openFile } from './analytics'
 import { usageError, type Args } from './args'
 import { subjectLabel, type Review } from './check-review'
-import { reviewOfRun, verdictLine } from './delivery'
+import { reviewOfRun } from './delivery'
 import { runStatus } from './lifecycle'
 import type { RouteRecord } from './lite-misses'
 import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
 import { getRun, openRepoDb, reviewRecordOf, runsOf, stagesOf, usageCollectionOf, type Db, type Run } from './state'
-import { caseOutcome, isTestingReview, testingHeading, testingOutcome } from './testing-report'
-import { NOT_A_CODE_REVIEW } from './testing'
+import { caseOutcome } from './testing-report'
+import { reviewReportProfile } from './profiles'
 import type { Tokens } from './usage'
 
 export const REVIEW_PAGE_USAGE = 'usage: reviewkit report <run|pr> --html [--open] [--out <file>]'
@@ -93,17 +93,16 @@ export interface ReviewPageDoc {
 
 /** The document a review page embeds. */
 export function reviewPageDoc(review: Review, run: RunMeta | null, now = new Date()): ReviewPageDoc {
-  const testing = isTestingReview(review)
+  const { heading, verdict, notCodeReview } = reviewReportProfile(review).view.pageLabels(review)
   return {
     version: 1,
     generatedAt: now.toISOString(),
     generatedBy: { tool: 'reviewkit', version: versionInfo.version },
     labels: {
-      heading: testing ? testingHeading(review).replace(/^# /, '').replace(/, $/, '').replace(/\\([\\`*_[\]|])/g, '$1').replace(/&(amp|lt|gt);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>' })[e]!)
-        : `Review: ${subjectLabel(review.subject)}${review.title ? `, ${review.title}` : ''}`,
+      heading,
       subject: subjectLabel(review.subject),
-      verdict: testing ? testingOutcome(review) : verdictLine(review),
-      notCodeReview: testing ? NOT_A_CODE_REVIEW : null,
+      verdict,
+      notCodeReview,
       outcomes: Object.fromEntries((review.testing?.cases ?? []).map((item) => [item.id, caseOutcome(item, review.manualChecks ?? [])])),
     },
     review,
