@@ -355,7 +355,7 @@ export function openSource(root = repoRoot()): ReviewSource {
    * recorded one by one (only its review.json) stands in with its review's
    * findings, status unknown, as targetFindings stands in an untracked run.
    */
-  const mergedOf = (pr: number): { view: ReturnType<typeof targetFindings>; findings: MergedFinding[] } => {
+  const mergedOf = (pr: number, { details = true }: { details?: boolean } = {}): { view: ReturnType<typeof targetFindings>; findings: MergedFinding[] } => {
     const view = targetFindings(db, repo, pr)
     const reviews = new Map<string, Review | undefined>()
     const reviewOf = (id: string) => {
@@ -386,7 +386,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     }
     return {
       view,
-      findings: view.findings.map((f): MergedFinding => {
+      findings: !details ? view.findings : view.findings.map((f): MergedFinding => {
         const detail = reviewOf(f.lastRaised.id)?.findings.find((one) => one.findingId === f.findingId)
         return { ...f, ...(detail ? { detail } : {}) }
       }),
@@ -413,8 +413,9 @@ export function openSource(root = repoRoot()): ReviewSource {
       const prs = [...new Set([...activeRuns(db, repo), ...done].map((run) => run.pr))]
       return prs.map((pr): TargetSummary => {
         const runs = runsOf(db, repo, pr).map((run) => summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }))
-        const reviewed = targetFindings(db, repo, pr).runs.some((run) => run.state === 'finished')
-        const findings = reviewed ? mergedOf(pr).findings : []
+        // Counting needs no finding's details: they aren't joined here.
+        const { view, findings } = mergedOf(pr, { details: false })
+        const reviewed = view.runs.some((run) => run.state === 'finished')
         return {
           pr, target: runs[0].target, subject: runs[0].subject, runs,
           ...(reviewed ? { findings: { open: findings.filter((f) => f.open).length, resolved: findings.filter((f) => f.status === 'resolved').length } } : {}),

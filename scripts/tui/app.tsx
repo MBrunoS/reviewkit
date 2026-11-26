@@ -230,13 +230,8 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   /** A target's review: Findings, the report's tabs, Runs, then Stages of the selected run, all in one strip. */
   function reviewScreen(at: Extract<Screen, { name: 'run' }>) {
     const target = opened?.pr === at.pr ? opened : undefined
-    if (!target) {
-      return (
-        <Box flexDirection="column">
-          <Text color={TONE.bad} wrap="wrap">{error ?? `This review can't be read. r opens history.`}</Text>
-        </Box>
-      )
-    }
+    // A review that can't be read now: history, with why under it.
+    if (!target) return undefined
     const memory = memoryOf(at.pr)
     const reload = () => { list(); load(at.pr) }
     const strip = targetTabs(target).map((label) => ({ label, count: countOf(label, target) }))
@@ -340,7 +335,10 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
       return <Settings setup={setup} width={width} height={height} onBack={back(() => setStack([{ name: 'picker' }]))} onPick={pick} />
     }
 
-    if (screen.name === 'run') return reviewScreen(screen)
+    if (screen.name === 'run') {
+      const shown = reviewScreen(screen)
+      if (shown) return shown
+    }
 
     {
       const under = stack[stack.length - 2]
