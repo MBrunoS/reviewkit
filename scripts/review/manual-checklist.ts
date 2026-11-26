@@ -1,5 +1,6 @@
 /** The manual-testing deliverable exists independently of app preparation. */
 import { copiedTextProblem } from './check-report'
+import { escapeInline, sectionBody, sectionPattern } from './markdown'
 
 export interface ManualCheck {
   id: string
@@ -43,7 +44,7 @@ export function manualCheckProblems(value: unknown): string[] {
   })
 }
 
-const plain = (value: string) => value.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]]/g, '\\$&')
+const plain = (value: string) => escapeInline(value)
 
 export function checklistMarkdown(title: string, checks: ManualCheck[]): string {
   const problems = manualCheckProblems(checks)
@@ -71,7 +72,7 @@ export function checklistMarkdown(title: string, checks: ManualCheck[]): string 
 export function checklistResults(checks: ManualCheck[], markdown: string): ManualCheck[] {
   return checks.map((check) => {
     if (check.result && check.result.status !== 'pending') return check
-    const body = new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm').exec(markdown)?.[1] ?? ''
+    const body = sectionBody(markdown, String.raw`${check.id}: [^\n]*\n`) ?? ''
     const status = /^\*\*Result:\*\*\s*(pending|pass|fail|skip)\b/im.exec(body)?.[1]?.toLowerCase() as NonNullable<ManualCheck['result']>['status'] | undefined
     if (!status) return check
     const notes = /^\*\*Notes:\*\*[ \t]*([\s\S]*)/m.exec(body)?.[1]?.trim() ?? ''
@@ -84,7 +85,7 @@ export function updateChecklistResults(markdown: string, checks: ManualCheck[]):
   for (const check of checks) {
     const result = check.result
     if (!result) continue
-    markdown = markdown.replace(new RegExp(`(^## ${check.id}: [^\\n]*\\n)([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm'),
+    markdown = markdown.replace(sectionPattern(String.raw`${check.id}: [^\n]*\n`),
       (_section, heading: string, body: string) => heading + body
         .replace(/^\*\*Result:\*\*[^\n]*/m, () => `**Result:** ${result.status}`)
         .replace(/^\*\*Notes:\*\*[ \t]*([\s\S]*)$/m, (field, notes: string) =>
@@ -96,9 +97,9 @@ export function updateChecklistResults(markdown: string, checks: ManualCheck[]):
 /** Check definitions stay intact when the hand-off adds URLs and a human fills results. */
 export function checklistProblems(markdown: string, checks: ManualCheck[]): string[] {
   return checks.flatMap((check) => {
-    const sections = [...markdown.matchAll(new RegExp(`^## ${check.id}: [^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'gm'))]
+    const sections = [...markdown.matchAll(sectionPattern(String.raw`${check.id}: [^\n]*\n`, { flags: 'gm' }))]
     if (sections.length !== 1) return [`checklist.md must contain exactly one ${check.id} check`]
-    const body = sections[0][1]
+    const body = sections[0][2]
     const expected = checklistMarkdown('', [{ ...check, result: undefined }]).split(`## ${check.id}: `)[1].split('\n').slice(1)
       .filter((line) => line && !line.startsWith('**Result:**') && !line.startsWith('**Notes:**'))
     return expected.every((line) => body.includes(line)) && /\*\*Result:\*\*/.test(body) && /\*\*Notes:\*\*/.test(body)
@@ -106,7 +107,7 @@ export function checklistProblems(markdown: string, checks: ManualCheck[]): stri
   })
 }
 
-const sectionsOf = (markdown: string) => [...markdown.matchAll(/^## [^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/gm)].map(([text]) => text)
+const sectionsOf = (markdown: string) => [...markdown.matchAll(sectionPattern(String.raw`[^\n]*\n`, { flags: 'gm' }))].map(([text]) => text)
 const checkIdOf = (section: string) => /^## (M[1-9]\d*): /.exec(section)?.[1]
 
 /**

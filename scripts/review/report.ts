@@ -23,6 +23,7 @@ import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderEx
 import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
+import { escapeInline, sectionBody } from './markdown'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
 import { getRun, projectConfigOf, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type Run, type ReviewRecord, type RunExclusions } from './state'
@@ -113,8 +114,8 @@ export function isNoneNote(line: string): boolean {
 
 /** The lines under a stage output's `## Needs Deep`, without bullets, none-notes or closing punctuation. */
 export function needsDeep(text = ''): string[] {
-  return /^## Needs Deep\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1]
-    .split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
+  return sectionBody(text, String.raw`Needs Deep\s*$`)
+    ?.split(/\r?\n/).map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
     .filter((line) => line && !isNoneNote(line))
     // The renderer ends the joined reasons with its own period.
     .map((line) => line.replace(/[\s.;:,]+$/, '')) ?? []
@@ -174,8 +175,7 @@ function mutationNote(run: Run, ws: string, profile: ReportProfile): string {
   return 'Mutation check: results unavailable'
 }
 
-export const plain = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!)
-  .replace(/[\\[`*_\]]/g, '\\$&')
+export const plain = (text: string) => escapeInline(text, { collapse: true, trim: true })
 const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
 
 function readProse(ws: string): Prose {

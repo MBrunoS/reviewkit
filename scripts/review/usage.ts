@@ -46,7 +46,7 @@
  * Its usage counts as role `guardian`, under the stage of the review session
  * it served at the time (`guardianOwner`).
  */
-import { describeTarget, isTargetKey, prKey, prOf } from './target'
+import { describeTarget, isTargetKey, NON_PR_KEY, prKey, prOf } from './target'
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -54,7 +54,7 @@ import { join } from 'node:path'
 import { readJson } from './json'
 import { usageError, type Args } from './args'
 import { repoRoot } from './run-context'
-import { parseRunId } from './runs'
+import { parseRunId, STAGES as RUN_STAGES } from './runs'
 import { getRun, openRepoDb, recordUsage, runEstimateOf, runsOf, saveUsageCollection, targetNumber, stagesOf, transaction, usageCollectionOf, usageHistory, usageOf, type Db, type Run } from './state'
 import { compareToUsual, isStoredLevel, levelName, sizeNote, TOKEN_NOTE, type InputEstimate, type StoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate } from './estimate'
@@ -460,7 +460,7 @@ const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, 
 export type Stem = number | string
 export const stemOf = (run: Pick<Run, 'pr' | 'target'>): Stem => (run.pr > 0 ? run.pr : run.target)
 const folderOf = (pr: Stem) => (typeof pr === 'number' ? `pr-${pr}` : pr)
-const RUN_STEM = String.raw`(?:\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})`
+const RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`
 const RUN_ID = String.raw`${RUN_STEM}-\d+`
 
 // A command can quote its absolute path, including inside serialized tool arguments.
@@ -477,7 +477,7 @@ function explicitStage(text: string, pr: Stem, result?: string): Stage | undefin
   return begun ?? claimedStage(text, pr, result)?.stage
 }
 
-const STAGE_NAMES = 'plan|explain|second-explain|audit|execute|nearby|lenses|report|handoff|finish'
+const STAGE_NAMES = RUN_STAGES.join('|')
 
 /**
  * A line ReviewKit printed that the matchers read: `work` and `submit`'s JSON
@@ -504,11 +504,17 @@ export function claimedStages(text: string, pr: Stem | undefined, result?: strin
   return [...result.matchAll(began)].map((m) => ({ run: call[1], stage: m[1] as Stage }))
 }
 
+/**
+ * A stage's skill being read marks it begun. Report and finish have skills too,
+ * but their markers are their own commands below, not the skill.
+ */
+const SKILL_MARKER = new RegExp(String.raw`skills\/review-(${RUN_STAGES.filter((s) => s !== 'report' && s !== 'finish').join('|')})\/SKILL\.md`)
+
 /** Which stage a tool call moves the review to, if any. */
 export function stageMarker(text: string, pr: Stem): Stage | null {
   const explicit = explicitStage(text, pr)
   if (explicit) return explicit
-  const skill = text.match(/skills\/review-(plan|explain|second-explain|nearby|audit|execute|lenses|handoff)\/SKILL\.md/)
+  const skill = text.match(SKILL_MARKER)
   if (skill) return skill[1] as Stage
   const n = `${pr}(?!\\d)`
   if (new RegExp(`\\.review/${folderOf(pr)}(?!\\d)/runs/\\d+/verification-input\\.json`).test(text)) return 'report'

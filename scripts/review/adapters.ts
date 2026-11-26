@@ -8,11 +8,12 @@ import { readReview, verdictLine } from './delivery'
 import { guideLocation, guideMarkdown } from './reading-guide'
 import { sourceLocation } from './review-content'
 import { filesOf } from './lite-misses'
+import { escapeInline } from './markdown'
 import { normaliseRemote } from './repo'
 import { reviewReportProfile } from './profiles'
 
 const active = (review: Review) => review.findings.filter((finding) => !('verification' in finding) || finding.verification?.outcome !== 'disputed')
-const plain = (value: string) => value.replace(/\s+/g, ' ').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/[\\`*_\[\]]/g, '\\$&')
+const plain = (value: string) => escapeInline(value, { collapse: true })
 const uri = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 
 export function findingBody(review: Review, finding: Review['findings'][number]): string {

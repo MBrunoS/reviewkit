@@ -127,6 +127,13 @@ Every rule cites the file or doc it comes from.
 
 `reviewkit check config` lists the detected shared workspace packages, their dependents, and a sample of shared files. It reports an invalid Shared paths or Not shared regex with the line where it appears. Reviews skip the invalid regex and warn.
 
+How the path sections (Risk paths, Shared paths, Not shared) are read:
+
+- A section starts at a line that begins `# ` or `## ` followed by its exact name, such as `## Risk paths`. Trailing spaces are fine. An indented heading, a tab after the `#`s, a second space before the name, or closing `#`s (`## Risk paths ##`) don't start it.
+- It ends at the next line that begins `# ` or `## `, even a bare `## `. An indented `  ## note` or a `### ` subheading doesn't end it.
+- Lines inside a code fence (`` ``` `` or `~~~`) are skipped, headings and bullets alike, so a fenced example of these sections neither starts nor ends one. A line like `` ```pnpm dev``` starts it `` is inline code, not a fence.
+- If a fence never closes, the path sections ignore fences altogether, so a stray fence can't hide the rules after it. `check config` warns about the unclosed fence, and about any path-section heading or bullet that a fence hides.
+
 ## Project config (`config.json`)
 
 A run saves the effective config when it starts. Its stage specs, evidence ledger, trace check, revert check and report's reading guide use that config even if the checkout changes. Older runs without a saved config and standalone revert checks use the current checkout's config.

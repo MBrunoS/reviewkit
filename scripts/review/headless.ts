@@ -11,6 +11,7 @@ import { levelTraits } from './profiles'
 import { repoRoot } from './run-context'
 import { HeadChanged, startReview } from './run-start'
 import { dbPath } from './repo'
+import { sectionBody } from './markdown'
 import type { Host } from './settings'
 import { enqueueReviews, getRun, HEADLESS_HEARTBEAT_MS, openRepoDb, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, resumeHeadlessRun, reportDone, stagesOf, stageStep, transaction, type Db, type Run } from './state'
 import type { Stage, StageRow } from './runs'
@@ -77,7 +78,7 @@ export function headlessPromptLine(run: Pick<Run, 'id' | 'pr' | 'createdAt'>, st
  * spends no calls finding and reading it (#91).
  */
 export function stageSection(reference: string): string {
-  const section = /^## One stage per session\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readFileSync(reference, 'utf8'))?.[1].trim()
+  const section = sectionBody(readFileSync(reference, 'utf8'), String.raw`One stage per session\s*$`)?.trim()
   if (!section) throw new Error(`${reference} has no "## One stage per session" section`)
   return section
 }
