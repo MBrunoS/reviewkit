@@ -1,31 +1,27 @@
 /**
- * History (#124): the runs of this repository, the runs still going first,
- * which open in run progress, then the finished reviews `reviewkit status`
- * lists, newest first, with the same columns: target, head, level and its
- * profile's label, when it finished and how many findings. Enter jumps into a
+ * History (#124): the runs of this repository as a list, the runs still going
+ * first, then the finished reviews `reviewkit status` lists, newest first. A
+ * row is what was reviewed, which run of it, its level, where it stands and
+ * when; the selected run's id, head and times are in a pane under the list. Enter jumps into a
  * run; `n` starts a new review in the start wizard; `s` opens settings and doctor.
  */
 import { useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { runLevelText, shortRun } from '../history'
-import { matches } from '../model'
+import { matches, truncate } from '../model'
 import type { RunSummary } from '../source'
-import { ACCENT, C, GLYPH, MUTED, STAGE_GLYPH, TONE } from '../theme'
+import { ACCENT, C, GLYPH, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
 import { Pane, PANE_X, PANE_Y } from '../components/Pane'
 import { Shell, shellBody, useShell } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
+import { detailRows } from '../components/List'
 import { edited } from '../components/input'
 
 /** The history's keys that don't work now: esc with nowhere to go back to, n where no review can start, s without settings. */
 function hidden({ back, start, settings }: { back: boolean; start: boolean; settings: boolean }): string[] {
   return [...(back ? [] : ['esc']), ...(start ? [] : ['n']), ...(settings ? [] : ['s'])]
 }
-
-const when = (iso: string | null) => (iso ? iso.slice(0, 16).replace('T', ' ') : '-')
-
-/** The head column appears from this width; the date column from 70. */
-const HEAD_FROM = 90
 
 export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSettings }: {
   runs: RunSummary[]
@@ -74,34 +70,61 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
 
   const body = shellBody(width, height, hasNav)
   const inner = body.width - PANE_X
-  const idWidth = Math.max(4, ...runs.map((run) => shortRun(run.id).length)) + 2
-  const subjectWidth = Math.max(7, ...runs.map((run) => shortRun(run.subject).length)) + 2
-  const labelWidth = Math.max(12, ...runs.map((run) => runLevelText(run).length + 1))
-  const header: Row = {
-    key: 'header',
-    node: <Text color={MUTED} bold>{'  '}{'RUN'.padEnd(idWidth)}{'TARGET'.padEnd(subjectWidth)}{inner >= HEAD_FROM ? 'HEAD'.padEnd(13) : ''}{'LEVEL'.padEnd(labelWidth)}{inner >= 50 ? 'STATE' : ''}</Text>,
+  // Tall enough, the selected run in full under the list: its id, head and times, which the rows leave out.
+  const split = body.height >= DETAIL_FROM
+  const detailHeight = split ? Math.max(7, Math.min(10, Math.floor(body.height * 0.35))) : 0
+  const listHeight = Math.max(1, body.height - detailHeight - PANE_Y)
+
+  // One row per run, as a list reads: what was reviewed, which run of it, the level, where it stands, and when.
+  const subjectWidth = Math.min(28, Math.max(7, ...runs.map((run) => shortRun(run.subject).length))) + 2
+  const seqWidth = Math.max(...runs.map((run) => seqOf(run).length), 2) + 2
+  const levelWidth = Math.max(8, ...runs.map((run) => runLevelText(run).length)) + 2
+  const whenWidth = inner >= 64 ? 13 : 0
+  const rows: Row[] = []
+  let focusRow = 0
+  const sections: [string, RunSummary[]][] = [['Still going', shown.filter((run) => run.state !== 'finished')], ['Finished', shown.filter((run) => run.state === 'finished')]]
+  for (const [heading, list] of sections) {
+    if (!list.length) continue
+    if (rows.length) rows.push({ key: `gap:${heading}`, node: <Text> </Text> })
+    rows.push({ key: `h:${heading}`, node: <Text bold color={heading === 'Finished' ? undefined : C.info}>{GLYPH.finding} {heading} <Text color={MUTED}>{list.length}</Text></Text> })
+    for (const run of list) {
+      const i = shown.indexOf(run)
+      const here = i === at
+      const filled = here && active
+      if (here) focusRow = rows.length
+      const status = statusOf(run)
+      const room = Math.max(0, inner - 2 - subjectWidth - seqWidth - levelWidth - whenWidth)
+      rows.push({
+        key: run.id,
+        bg: filled ? C.selectedBg : undefined,
+        fg: filled ? C.selectedFg : undefined,
+        node: (
+          <Text>
+            <Text color={here && !filled ? ACCENT : undefined} bold={here}>{here ? `${GLYPH.cursor} ` : '  '}</Text>
+            <Text bold={here}>{truncate(shortRun(run.subject), subjectWidth - 2).padEnd(subjectWidth)}</Text>
+            <Text color={filled ? undefined : MUTED}>{seqOf(run).padEnd(seqWidth)}{runLevelText(run).padEnd(levelWidth)}</Text>
+            <Text color={filled ? undefined : status.color}>{truncate(`${status.text}${run.id === current ? ' · open' : ''}`, room).padEnd(room)}</Text>
+            {whenWidth ? <Text color={filled ? undefined : MUTED}>{dateOf(run.finishedAt ?? run.createdAt).padStart(whenWidth)}</Text> : null}
+          </Text>
+        ),
+      })
+    }
   }
-  const rows: Row[] = shown.length
-    ? shown.map((run, i) => ({
-      key: run.id,
-      bg: i === at && active ? C.selectedBg : undefined,
-      fg: i === at && active ? C.selectedFg : undefined,
-      node: (
-        <Text>
-          <Text color={i === at && !active ? ACCENT : undefined} bold={i === at}>{i === at ? `${GLYPH.cursor} ` : '  '}{shortRun(run.id).padEnd(idWidth)}</Text>
-          {shortRun(run.subject).padEnd(subjectWidth)}{inner >= HEAD_FROM ? <Text color={i === at && active ? undefined : MUTED}>{run.head.slice(0, 12).padEnd(13)}</Text> : null}{runLevelText(run).padEnd(labelWidth)}
-          {run.state === 'finished'
-            ? <Text color={i === at && active ? undefined : MUTED}>{inner >= 50 ? `${when(run.finishedAt)}  ` : ''}{!run.codeFindings ? '' : `${run.findings} finding${run.findings === 1 ? '' : 's'}`}</Text>
-            : <Text color={run.state === 'active' || run.state === 'preparing' ? C.info : TONE.warn}>{run.state === 'active' || run.state === 'preparing' ? STAGE_GLYPH.running : '!'} {run.state === 'active' ? 'running' : run.state}{inner >= 50 ? <Text color={MUTED}>{`  since ${when(run.createdAt)}`}</Text> : null}</Text>}
-          {run.id === current ? <Text color={MUTED}>  (open)</Text> : null}
-        </Text>
-      ),
-    }))
-    : [{ key: 'empty', node: <Text color={MUTED}>{runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? 'n starts one here, or ' : 'Start one with '}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.`}</Text> }]
+  if (!rows.length) rows.push({ key: 'empty', node: <Text color={MUTED}>{runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? 'n starts one here, or ' : 'Start one with '}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.`}</Text> })
 
   const selected = shown[at]
-  const summary = `${going ? `${going} still going · ` : ''}${runs.length - going} finished · newest first`
-  const listHeight = Math.max(1, body.height - PANE_Y - 2)
+  // The sections count the runs; the title row says the order.
+  const summary = 'newest first'
+  const details: Row[] = selected ? detailRows(selected.id, [
+    { label: 'Run', text: selected.id },
+    { label: 'Target', text: selected.target },
+    { label: 'Head', text: selected.head },
+    { label: 'Level', text: runLevelText(selected) },
+    { label: 'Started', text: dateOf(selected.createdAt) },
+    ...(selected.finishedAt ? [{ label: 'Finished', text: dateOf(selected.finishedAt) }] : [{ label: 'State', text: selected.state === 'active' ? 'running' : selected.state }]),
+    ...(selected.state === 'finished' && selected.codeFindings ? [{ label: 'Findings', text: String(selected.findings) }] : []),
+  ], inner, 0) : []
+
   return (
     <Shell
       width={width}
@@ -119,11 +142,41 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
       ]}
       typing={filtering}
     >
-      <Pane title={`Runs · ${runs.length}${filter ? `  /${filter}` : ''}`} width={body.width} height={body.height} focused={active}>
-        <Text color={MUTED} wrap="truncate-end">{summary}</Text>
-        <Viewport rows={[header]} focus={[0, 0]} height={1} width={inner} />
-        <Viewport rows={rows} focus={[at, at]} height={listHeight} width={inner} />
-      </Pane>
+      <Box flexDirection="column" width={body.width} height={body.height}>
+        <Pane title={`Runs · ${runs.length}`} right={filter ? `/${filter}` : summary} width={body.width} height={body.height - detailHeight} focused={active}>
+          <Viewport rows={rows} focus={[focusRow, focusRow]} height={listHeight} width={inner} />
+        </Pane>
+        {split && selected ? (
+          <Pane title={shortRun(selected.subject)} right={statusOf(selected).text} width={body.width} height={detailHeight}>
+            <Viewport rows={details} focus={[0, 0]} height={detailHeight - PANE_Y} width={inner} />
+          </Pane>
+        ) : null}
+      </Box>
     </Shell>
   )
+}
+
+/** The body's rows from which the selected run gets a pane under the list. */
+const DETAIL_FROM = 22
+
+/** `117-2` → `#2`: which run of its target, as the CLI numbers them. */
+const seqOf = (run: RunSummary): string => `#${run.id.split('-').pop()}`
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** `2026-11-25T13:22:26Z` → `Nov 25 13:22`, as the state database keeps it (UTC). */
+function dateOf(iso: string | null): string {
+  if (!iso) return '-'
+  const month = MONTHS[Number(iso.slice(5, 7)) - 1] ?? iso.slice(5, 7)
+  return `${month} ${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`
+}
+
+/** Where a run stands, in a word or two, and its colour: running, interrupted, its findings, or a QA run. */
+function statusOf(run: RunSummary): { text: string; color?: string } {
+  if (run.state === 'active' || run.state === 'preparing') return { text: `${STAGE_GLYPH.running} running`, color: C.info }
+  if (run.state !== 'finished') return { text: `! ${run.state}`, color: TONE.warn }
+  if (!run.codeFindings) return { text: `${TONE_GLYPH.good} done`, color: TONE.good }
+  return run.findings
+    ? { text: `${run.findings} finding${run.findings === 1 ? '' : 's'}`, color: undefined }
+    : { text: `${TONE_GLYPH.good} no findings`, color: TONE.good }
 }

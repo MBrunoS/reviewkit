@@ -32,7 +32,7 @@ Home has no sidebar: it is the reviewkit wordmark, "What do you want to do now?"
 
 ## History
 
-`r` lists the runs of this repository: the runs still going first, then the finished reviews `reviewkit status` lists, newest first. Each row has what `status` shows: the run, its target, its head commit (from 90 columns of table), its level with what the run's profile adds (`standard QA` for a QA run), when it finished, and its findings; a run still going shows how long it has been going instead. `enter` opens the selected run's review: a run still going on Stages, a finished one on its report's first tab. `/` filters by run, target, head, level or state. `n` starts a new review in the start wizard, `s` opens settings and doctor, and `esc` moves to the sidebar.
+`r` lists the runs of this repository in two sections, **Still going** and then **Finished** (the reviews `reviewkit status` lists), newest first. A row says what was reviewed (a PR, or a range of commits by their short hashes), which run of it (`#2`), its level with what the run's profile adds (`standard QA` for a QA run), where it stands (running, interrupted, its findings, or done for a QA run) and when it started or finished. From 22 rows of body a pane under the list has the selected run in full: its id, target, head commit, level, when it started and finished, and its findings. `enter` opens the selected run's review: a run still going on Stages, a finished one on its report's first tab. `/` filters by run, target, head, level or state. `n` starts a new review in the start wizard, `s` opens settings and doctor, and `esc` moves to the sidebar.
 
 ## Starting a review
 
@@ -74,7 +74,7 @@ Stages changes nothing. When the run finishes, the report's tabs appear in front
 
 ### The report's tabs
 
-The verdict comes first, in the header and as the first line of the list: request changes, ask before approving, or nothing blocks, with the counts and the risk. A QA run shows its outcome line instead, and says it is not a code review. The report's tabs, before Stages:
+The verdict is in the header, with the risk, on every tab: request changes, ask before approving, or nothing blocks; the sections under it count the findings. On a terminal too narrow for it in the header (under 70 columns) it is the first line of the list instead, with the counts. A QA run shows its outcome line instead, and says it is not a code review. The report's tabs, before Stages:
 
 - **Findings**: Blockers, Should fix, then Also noted (test improvements and follow-ups), each with its risk. A finding's details are its `path:line` and quote, its evidence, what to check, why, the fix, any verification, and your decision if you made one. From 22 rows of body they are in a pane under the list and follow the selection (`enter` or `tab` moves into it to scroll, and its title row says how much more there is; `esc` or `tab` goes back); shorter, `enter` expands the finding in place. `e` opens `path:line` in `$VISUAL` or `$EDITOR` (vi without either), and the browser comes back when the editor exits. The path is opened in this checkout, and only inside the repository: a path that leads out of it (`../`, absolute, or through a symlink) isn't opened.
 - **Reading guide**: Read closely, Skim and Safe to skip, each file with its changed lines and the evidence for its group ([How attention is assigned](the-report.md#how-attention-is-assigned)).

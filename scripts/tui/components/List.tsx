@@ -60,7 +60,7 @@ export function detailRows(key: string, details: Detail[], width: number, indent
  * The rows of a tab: each section's heading, then its items, filtered by
  * `filter`; the selected item shows a cursor, and its details when expanded.
  */
-export function layout(sections: Section[], { cursor, expanded, width, filter, selectedBg = C.selectedBg }: { cursor: number; expanded: boolean; width: number; filter: string; selectedBg?: string }): Layout {
+export function layout(sections: Section[], { cursor, expanded, width, filter, selectedBg = C.selectedBg, foldable = true }: { cursor: number; expanded: boolean; width: number; filter: string; selectedBg?: string; /** Rows expand in place: each carries its fold mark (▸/▾). Without, the details are elsewhere. */ foldable?: boolean }): Layout {
   const rows: Row[] = []
   const items: Item[] = []
   const ranges: [number, number][] = []
@@ -82,7 +82,7 @@ export function layout(sections: Section[], { cursor, expanded, width, filter, s
         node: (
           <Text>
             <Text color={selected && !filled ? ACCENT : undefined} bold={selected}>{selected ? `${GLYPH.cursor} ` : '  '}</Text>
-            <Text color={filled ? undefined : MUTED}>{selected && expanded ? GLYPH.open : GLYPH.closed} </Text>
+            {foldable ? <Text color={filled ? undefined : MUTED}>{selected && expanded ? GLYPH.open : GLYPH.closed} </Text> : null}
             {item.head(filled)}
           </Text>
         ),

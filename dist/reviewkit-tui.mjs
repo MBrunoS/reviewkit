@@ -34897,7 +34897,7 @@ function detailRows(key, details, width, indent = INDENT) {
     ] })
   })));
 }
-function layout(sections, { cursor, expanded, width, filter, selectedBg = C.selectedBg }) {
+function layout(sections, { cursor, expanded, width, filter, selectedBg = C.selectedBg, foldable = true }) {
   const rows = [];
   const items = [];
   const ranges = [];
@@ -34923,10 +34923,10 @@ function layout(sections, { cursor, expanded, width, filter, selectedBg = C.sele
         fg: filled ? C.selectedFg : void 0,
         node: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: selected && !filled ? ACCENT : void 0, bold: selected, children: selected ? `${GLYPH.cursor} ` : "  " }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: filled ? void 0 : MUTED, children: [
+          foldable ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: filled ? void 0 : MUTED, children: [
             selected && expanded ? GLYPH.open : GLYPH.closed,
             " "
-          ] }),
+          ] }) : null,
           item.head(filled)
         ] })
       });
@@ -35154,9 +35154,9 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
   const tabName = tabs[tab];
   const sections = opened.review ? sectionsOf2(tabName, opened, listInner) : [];
   const inline = expanded && !split;
-  let built = layout(sections, { cursor: cursors[tab], expanded: inline, width: listInner, filter, selectedBg: pane === "list" ? C.selectedBg : void 0 });
+  let built = layout(sections, { cursor: cursors[tab], expanded: inline, width: listInner, filter, selectedBg: pane === "list" ? C.selectedBg : void 0, foldable: !split });
   const cursor = Math.min(cursors[tab], Math.max(0, built.items.length - 1));
-  if (cursor !== cursors[tab]) built = layout(sections, { cursor, expanded: inline, width: listInner, filter, selectedBg: pane === "list" ? C.selectedBg : void 0 });
+  if (cursor !== cursors[tab]) built = layout(sections, { cursor, expanded: inline, width: listInner, filter, selectedBg: pane === "list" ? C.selectedBg : void 0, foldable: !split });
   const { rows, items, ranges } = built;
   const selected = items[cursor];
   const setCursor = (next) => {
@@ -35318,7 +35318,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
     { id: "filter", label: "Filter the rows", key: "/", run: () => setMode({ name: "filter" }) },
     { id: "editor", label: "Open path:line in the editor", key: "e", ...selected?.location ? {} : { reason: "no path:line here" }, run: () => void openEditor() }
   ];
-  const verdictRow = verdict ? [
+  const verdictRow = verdict && !headerRight ? [
     ...wrapParts(verdict.text.split(" \xB7 "), Math.max(10, listInner - 2)).map((text2, i) => ({
       key: `verdict:${i}`,
       node: i === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
@@ -35377,7 +35377,7 @@ var titleOfId = (review, id) => {
 function verdictBadges(review, width) {
   const verdict = review && verdictOf2(review);
   if (!verdict || !review || width < 70) return { width: 0 };
-  const word2 = verdict.text.split(" \xB7 ")[0].toLowerCase();
+  const word2 = verdict.text.split(" \xB7 ")[0];
   return {
     node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Badge, { tone: verdict.tone, bold: true, children: [
@@ -35402,8 +35402,6 @@ var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
 function hidden({ back, start, settings }) {
   return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"]];
 }
-var when2 = (iso) => iso ? iso.slice(0, 16).replace("T", " ") : "-";
-var HEAD_FROM = 90;
 function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSettings }) {
   const { exit } = useApp();
   const { active, focusNav, hasNav } = useShell();
@@ -35442,47 +35440,62 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(KeyHelp, { screen: "history", width, height, hide, onClose: () => setHelp(false) });
   const body = shellBody(width, height, hasNav);
   const inner = body.width - PANE_X;
-  const idWidth = Math.max(4, ...runs.map((run2) => shortRun(run2.id).length)) + 2;
-  const subjectWidth = Math.max(7, ...runs.map((run2) => shortRun(run2.subject).length)) + 2;
-  const labelWidth = Math.max(12, ...runs.map((run2) => runLevelText(run2).length + 1));
-  const header = {
-    key: "header",
-    node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: MUTED, bold: true, children: [
-      "  ",
-      "RUN".padEnd(idWidth),
-      "TARGET".padEnd(subjectWidth),
-      inner >= HEAD_FROM ? "HEAD".padEnd(13) : "",
-      "LEVEL".padEnd(labelWidth),
-      inner >= 50 ? "STATE" : ""
-    ] })
-  };
-  const rows = shown2.length ? shown2.map((run2, i) => ({
-    key: run2.id,
-    bg: i === at2 && active ? C.selectedBg : void 0,
-    fg: i === at2 && active ? C.selectedFg : void 0,
-    node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: i === at2 && !active ? ACCENT : void 0, bold: i === at2, children: [
-        i === at2 ? `${GLYPH.cursor} ` : "  ",
-        shortRun(run2.id).padEnd(idWidth)
-      ] }),
-      shortRun(run2.subject).padEnd(subjectWidth),
-      inner >= HEAD_FROM ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: i === at2 && active ? void 0 : MUTED, children: run2.head.slice(0, 12).padEnd(13) }) : null,
-      runLevelText(run2).padEnd(labelWidth),
-      run2.state === "finished" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: i === at2 && active ? void 0 : MUTED, children: [
-        inner >= 50 ? `${when2(run2.finishedAt)}  ` : "",
-        !run2.codeFindings ? "" : `${run2.findings} finding${run2.findings === 1 ? "" : "s"}`
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: run2.state === "active" || run2.state === "preparing" ? C.info : TONE.warn, children: [
-        run2.state === "active" || run2.state === "preparing" ? STAGE_GLYPH.running : "!",
-        " ",
-        run2.state === "active" ? "running" : run2.state,
-        inner >= 50 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: `  since ${when2(run2.createdAt)}` }) : null
-      ] }),
-      run2.id === current ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "  (open)" }) : null
-    ] })
-  })) : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or " : "Start one with "}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.` }) }];
+  const split = body.height >= DETAIL_FROM2;
+  const detailHeight = split ? Math.max(7, Math.min(10, Math.floor(body.height * 0.35))) : 0;
+  const listHeight = Math.max(1, body.height - detailHeight - PANE_Y);
+  const subjectWidth = Math.min(28, Math.max(7, ...runs.map((run2) => shortRun(run2.subject).length))) + 2;
+  const seqWidth = Math.max(...runs.map((run2) => seqOf(run2).length), 2) + 2;
+  const levelWidth = Math.max(8, ...runs.map((run2) => runLevelText(run2).length)) + 2;
+  const whenWidth = inner >= 64 ? 13 : 0;
+  const rows = [];
+  let focusRow = 0;
+  const sections = [["Still going", shown2.filter((run2) => run2.state !== "finished")], ["Finished", shown2.filter((run2) => run2.state === "finished")]];
+  for (const [heading2, list] of sections) {
+    if (!list.length) continue;
+    if (rows.length) rows.push({ key: `gap:${heading2}`, node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }) });
+    rows.push({ key: `h:${heading2}`, node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { bold: true, color: heading2 === "Finished" ? void 0 : C.info, children: [
+      GLYPH.finding,
+      " ",
+      heading2,
+      " ",
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: list.length })
+    ] }) });
+    for (const run2 of list) {
+      const i = shown2.indexOf(run2);
+      const here = i === at2;
+      const filled = here && active;
+      if (here) focusRow = rows.length;
+      const status = statusOf(run2);
+      const room = Math.max(0, inner - 2 - subjectWidth - seqWidth - levelWidth - whenWidth);
+      rows.push({
+        key: run2.id,
+        bg: filled ? C.selectedBg : void 0,
+        fg: filled ? C.selectedFg : void 0,
+        node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: here && !filled ? ACCENT : void 0, bold: here, children: here ? `${GLYPH.cursor} ` : "  " }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: here, children: truncate(shortRun(run2.subject), subjectWidth - 2).padEnd(subjectWidth) }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: filled ? void 0 : MUTED, children: [
+            seqOf(run2).padEnd(seqWidth),
+            runLevelText(run2).padEnd(levelWidth)
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: filled ? void 0 : status.color, children: truncate(`${status.text}${run2.id === current ? " \xB7 open" : ""}`, room).padEnd(room) }),
+          whenWidth ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: filled ? void 0 : MUTED, children: dateOf(run2.finishedAt ?? run2.createdAt).padStart(whenWidth) }) : null
+        ] })
+      });
+    }
+  }
+  if (!rows.length) rows.push({ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or " : "Start one with "}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.` }) });
   const selected = shown2[at2];
-  const summary = `${going ? `${going} still going \xB7 ` : ""}${runs.length - going} finished \xB7 newest first`;
-  const listHeight = Math.max(1, body.height - PANE_Y - 2);
+  const summary = "newest first";
+  const details = selected ? detailRows(selected.id, [
+    { label: "Run", text: selected.id },
+    { label: "Target", text: selected.target },
+    { label: "Head", text: selected.head },
+    { label: "Level", text: runLevelText(selected) },
+    { label: "Started", text: dateOf(selected.createdAt) },
+    ...selected.finishedAt ? [{ label: "Finished", text: dateOf(selected.finishedAt) }] : [{ label: "State", text: selected.state === "active" ? "running" : selected.state }],
+    ...selected.state === "finished" && selected.codeFindings ? [{ label: "Findings", text: String(selected.findings) }] : []
+  ], inner, 0) : [];
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
     Shell,
     {
@@ -35504,13 +35517,26 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
         { id: "filter", label: "Filter the runs", key: "/", run: () => setFiltering(true) }
       ],
       typing: filtering,
-      children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Pane, { title: `Runs \xB7 ${runs.length}${filter ? `  /${filter}` : ""}`, width: body.width, height: body.height, focused: active, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: summary }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: [header], focus: [0, 0], height: 1, width: inner }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows, focus: [at2, at2], height: listHeight, width: inner })
+      children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: `Runs \xB7 ${runs.length}`, right: filter ? `/${filter}` : summary, width: body.width, height: body.height - detailHeight, focused: active, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows, focus: [focusRow, focusRow], height: listHeight, width: inner }) }),
+        split && selected ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: shortRun(selected.subject), right: statusOf(selected).text, width: body.width, height: detailHeight, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: details, focus: [0, 0], height: detailHeight - PANE_Y, width: inner }) }) : null
       ] })
     }
   );
+}
+var DETAIL_FROM2 = 22;
+var seqOf = (run2) => `#${run2.id.split("-").pop()}`;
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function dateOf(iso) {
+  if (!iso) return "-";
+  const month = MONTHS[Number(iso.slice(5, 7)) - 1] ?? iso.slice(5, 7);
+  return `${month} ${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`;
+}
+function statusOf(run2) {
+  if (run2.state === "active" || run2.state === "preparing") return { text: `${STAGE_GLYPH.running} running`, color: C.info };
+  if (run2.state !== "finished") return { text: `! ${run2.state}`, color: TONE.warn };
+  if (!run2.codeFindings) return { text: `${TONE_GLYPH.good} done`, color: TONE.good };
+  return run2.findings ? { text: `${run2.findings} finding${run2.findings === 1 ? "" : "s"}`, color: void 0 } : { text: `${TONE_GLYPH.good} no findings`, color: TONE.good };
 }
 
 // scripts/tui/screens/RunProgress.tsx
@@ -35593,20 +35619,20 @@ function runLine(progress, now2) {
 }
 function tokensLine(budget, gaps, measuredAgo) {
   const tokens2 = budget.tokens === null ? "" : formatTokens(budget.tokens);
-  const when3 = measuredAgo === void 0 ? "" : ` \xB7 ${budget.measured ? "measured" : "checked"} ${duration(measuredAgo)} ago`;
+  const when2 = measuredAgo === void 0 ? "" : ` \xB7 ${budget.measured ? "measured" : "checked"} ${duration(measuredAgo)} ago`;
   const used = budget.used === null ? void 0 : `~${formatTokens(budget.used)}${budget.measured ? "" : " (last recorded)"}`;
   const unknown = measuredAgo === void 0 ? "not measured yet" : gaps[0]?.replace(/\.$/, "") ?? "no usage in the host logs yet";
   const recorded = budget.used === null && budget.recorded !== null ? ` \xB7 last recorded ~${formatTokens(budget.recorded)}` : "";
   switch (budget.state) {
     case "none":
-      return { text: `${used ? `${used} input tokens` : unknown} \xB7 no token budget${used ? "" : recorded}${when3}` };
+      return { text: `${used ? `${used} input tokens` : unknown} \xB7 no token budget${used ? "" : recorded}${when2}` };
     case "unmeasured":
-      return { text: `? of ${tokens2} input tokens \xB7 ${unknown}${recorded}${when3}` };
+      return { text: `? of ${tokens2} input tokens \xB7 ${unknown}${recorded}${when2}` };
     case "within":
-      return { text: `${used} of ${tokens2} input tokens \xB7 within the soft budget${when3}`, tone: "good" };
+      return { text: `${used} of ${tokens2} input tokens \xB7 within the soft budget${when2}`, tone: "good" };
     case "spent": {
       const next = budget.decision === "continue" ? "; continued past it" : budget.decision === "finish" ? "; optional work stopped" : budget.checkpoint ? "; the agent asks at its next `next` or `work` call" : "";
-      return { text: `${used} of ${tokens2} input tokens \xB7 budget spent${next}${when3}`, tone: budget.decision ? "warn" : "bad" };
+      return { text: `${used} of ${tokens2} input tokens \xB7 budget spent${next}${when2}`, tone: budget.decision ? "warn" : "bad" };
     }
   }
 }
@@ -37669,8 +37695,8 @@ var run = (command, args, signal) => new Promise((resolve3, reject) => {
     else resolve3(stdout);
   });
 });
-function age(when3, now2 = Date.now()) {
-  const at2 = typeof when3 === "number" ? when3 * 1e3 : Date.parse(when3);
+function age(when2, now2 = Date.now()) {
+  const at2 = typeof when2 === "number" ? when2 * 1e3 : Date.parse(when2);
   if (!Number.isFinite(at2)) return "";
   const s = Math.max(0, Math.round((now2 - at2) / 1e3));
   if (s < 60) return "now";

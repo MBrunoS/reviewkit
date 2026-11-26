@@ -116,7 +116,7 @@ exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who 
 `;
 
 exports[`run progress at 100×30 > adds the report's tabs once the run finishes, stays on Stages, and opens Findings with 1 > 100x30 finished 1`] = `
-"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ request changes   risk H
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
   … │  Findings 5   Reading guide 8   Stages 5/8
   … │  ───────────────────────────────━━━━━━━━━━──────────────────────────────────────────────────
 ▌ … │  ✓ Finished in 2m 05s
@@ -282,12 +282,13 @@ exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who
 
 exports[`run progress entry points > opens an active run, and the newest run of a PR, in progress; the picker lists active runs first > picker with an active run 1`] = `
 "◆ reviewkit  history
-  … │  Runs · 2
+  … │  Runs · 2                                                                       newest first
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  … │  1 still going · 1 finished · newest first
-▌ … │    RUN   TARGET   HEAD         LEVEL       STATE
-  … │  › 7-2   PR #7    h2           standard    ▶ running  since 2026-11-26 10:00
-    │    7-1   PR #7    h1           standard    2026-11-26 10:00  5 findings
+  … │  ● Still going 1
+▌ … │  › PR #7    #2  standard  ▶ running                                             Nov 26 10:00
+  … │
+    │  ● Finished 1
+    │    PR #7    #1  standard  5 findings                                            Nov 26 10:00
     │
     │
     │
@@ -300,15 +301,14 @@ exports[`run progress entry points > opens an active run, and the newest run of 
     │
     │
     │
-    │
-    │
-    │
-    │
-    │
-    │
-    │
-    │
-    │
+    │  PR #7                                                                             ▶ running
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  Run     7-2
+    │  Target  pr-7
+    │  Head    h2
+    │  Level   standard
+    │  Started Nov 26 10:00
+    │  State   running
     │
  BROWSE  j/k move · enter open · / filter · ? help · q quit                                      1/2"
 `;

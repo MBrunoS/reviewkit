@@ -103,13 +103,14 @@ describe.each(SIZES)('history at $columns×$rows', (size) => {
       expect(text).toMatchSnapshot(`${name} ${label}`)
     }
     expect(frames.list).toContain('reviewkit  history')
-    expect(frames.list).toContain('1 still going · 2 finished')
-    expect(frames.list.indexOf('7-3')).toBeLessThan(frames.list.indexOf('7-1'))
-    expect(frames.list).toMatch(/7-2\s+PR #7\s+(?:\S+\s+)?standard QA/)
-    // The head column, as status lists it, where there is room.
-    if (size.columns >= 90) expect(frames.list).toContain(codeReview().subject.head.slice(0, 12))
-    expect(frames.filtered).toContain('7-2')
-    expect(frames.filtered).not.toMatch(/7-1\s/)
+    expect(frames.list).toMatch(/Still going 1[\s\S]*Finished 2/)
+    // A row: what was reviewed, which run of it, the level and where it stands; the run still going first.
+    expect(frames.list.indexOf('#3')).toBeLessThan(frames.list.indexOf('#1'))
+    expect(frames.list).toMatch(/PR #7\s+#2\s+standard QA/)
+    // The selected run's id and head are in the pane under the list, where there is room.
+    if (size.rows >= 24) expect(frames.list).toMatch(/Run\s+7-3/)
+    expect(frames.filtered).toContain('#2')
+    expect(frames.filtered).not.toMatch(/#1\s/)
     expect(frames.help).toContain('Keys: History')
     expect(frames.help).toMatch(/s\s+settings and doctor, read-only/)
     // Closing the help keeps the filter.
@@ -170,7 +171,7 @@ describe('moving between the screens', () => {
     // r: history, which still marks the report it came from.
     const history = await press('r')
     expect(history).toContain('reviewkit  history')
-    expect(history).toContain('(open)')
+    expect(history).toContain('· open')
     // And from history back to the report.
     expect(await press(KEY.enter)).toContain('Request changes')
     // In the report esc leaves the details pane first, then goes to the sidebar.

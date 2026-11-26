@@ -141,10 +141,10 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   const tabName = tabs[tab]
   const sections = opened.review ? sectionsOf(tabName, opened, listInner) : []
   const inline = expanded && !split
-  let built = layout(sections, { cursor: cursors[tab], expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined })
+  let built = layout(sections, { cursor: cursors[tab], expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
   // The filter may have left fewer items than the cursor's index: select the last.
   const cursor = Math.min(cursors[tab], Math.max(0, built.items.length - 1))
-  if (cursor !== cursors[tab]) built = layout(sections, { cursor, expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined })
+  if (cursor !== cursors[tab]) built = layout(sections, { cursor, expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
   const { rows, items, ranges } = built
   const selected = items[cursor]
   const setCursor = (next: (current: number) => number) => {
@@ -302,7 +302,8 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
 
   // The verdict's own line, the first thing in the list pane, so it reads before the findings.
   // Wrapped, not cut: the verdict in its colour, then the counts and the risk under it in the muted tone.
-  const verdictRow: Row[] = verdict ? [
+  // Only where the header has no room for it: otherwise the verdict is said once, there, and the sections count the rest.
+  const verdictRow: Row[] = verdict && !headerRight ? [
     ...wrapParts(verdict.text.split(' · '), Math.max(10, listInner - 2)).map((text, i): Row => ({
       key: `verdict:${i}`,
       node: i === 0
@@ -366,7 +367,7 @@ const titleOfId = (review: Review | undefined, id: string): string | undefined =
 export function verdictBadges(review: Review | undefined, width: number): { node?: ReactNode; width: number } {
   const verdict = review && verdictOf(review)
   if (!verdict || !review || width < 70) return { width: 0 }
-  const word = verdict.text.split(' · ')[0].toLowerCase()
+  const word = verdict.text.split(' · ')[0]
   return {
     node: <Text><Badge tone={verdict.tone} bold>{verdict.tone === 'bad' ? '✗' : verdict.tone === 'warn' ? '!' : '✓'} {word}</Badge> <Badge tone={riskTone(review.verdict.risk)}>risk {review.verdict.risk}</Badge></Text>,
     width: badgeWidth(`x ${word}`) + 1 + badgeWidth(`risk ${review.verdict.risk}`),

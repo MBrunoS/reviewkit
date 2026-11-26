@@ -275,7 +275,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Review' }, { send: '\u001B' },
       { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Dismiss as' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
       // History: both runs, the one still going first.
-      { send: 'r' }, { wait: 'newest first' }, { wait: going }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
+      { send: 'r' }, { wait: 'newest first' }, { wait: 'Still going' }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
       // Run progress of the run still going.
       { wait: 'newest first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: `run ${going}` }, { wait: 'Next: report' },
       { send: '?' }, { wait: 'Keys: Review: stages' }, { send: '\u001B' },
