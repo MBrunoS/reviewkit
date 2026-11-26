@@ -44,12 +44,10 @@ export interface BudgetProgress {
   state: BudgetState
   decision: Decision | null
   /**
-   * A checkpoint is due now: `assess` says the reviewer must choose, and no stage is
-   * running, so the run is at a stage boundary, where `reviewkit next` asks.
+   * A checkpoint is due: `assess` says the interactive reviewer must choose. `reviewkit next`
+   * and `work` run `checkpoint()` on every call, running stages or not, and ask then.
    */
   checkpoint: boolean
-  /** The budget is spent with a choice to make, but a stage is running: the agent asks at the next stage boundary. */
-  askAtBoundary: boolean
   optionalPending: Stage[]
 }
 
@@ -190,7 +188,7 @@ export function tokensLine(budget: BudgetProgress, gaps: string[], measuredAgo?:
     case 'spent': {
       const next = budget.decision === 'continue' ? '; continued past it'
         : budget.decision === 'finish' ? '; optional work stopped'
-        : budget.askAtBoundary ? '; the agent will ask at the next stage boundary'
+        : budget.checkpoint ? '; the agent asks at its next `next` or `work` call'
         : ''
       return { text: `${used} of ${tokens} input tokens · budget spent${next}${when}`, tone: budget.decision ? 'warn' : 'bad' }
     }
@@ -211,7 +209,7 @@ export function checkpointLines(progress: RunProgress): string[] {
   const { budget, run } = progress
   if (!budget.checkpoint) return []
   return [
-    `Budget checkpoint: spent at a stage boundary with optional work left (${budget.optionalPending.join(', ')}).`,
+    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(', ')}); the agent asks at its next \`next\` or \`work\` call.`,
     'Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.',
     `It records the answer with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`.`,
   ]

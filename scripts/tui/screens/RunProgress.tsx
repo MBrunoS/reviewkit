@@ -61,6 +61,8 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
 }) {
   const { exit } = useApp()
   const measured = useRef<number | null | undefined>(undefined)
+  /** Set by the read that finds the run stopped, before React re-renders and clears the timers. */
+  const stopped = useRef(false)
   const [state, setState] = useState(() => read(source, id, undefined))
   const [now, setNow] = useState(() => Date.now())
   const [usage, setUsage] = useState<Usage & { at: number }>()
@@ -72,8 +74,10 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   useEffect(() => {
     if (done) return
     const timer = setInterval(() => {
+      if (stopped.current) return
       setNow(Date.now())
       const next = read(source, id, measured.current)
+      if (next.progress && settled(next.progress)) stopped.current = true
       // A failed read keeps the last good one on screen, under the error.
       setState((previous) => (next.progress ? next : { progress: previous.progress, error: next.error }))
     }, pollMs)
@@ -89,15 +93,16 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
     let busy = false
     let due = 0
     const measure = () => {
-      if (busy || Date.now() < due) return
+      if (busy || stopped.current || Date.now() < due) return
       busy = true
       const started = Date.now()
       source.measure(id, abort.signal).then(
         (result) => {
-          if (abort.signal.aborted) return
+          if (abort.signal.aborted || stopped.current) return
           measured.current = result.used
           setUsage({ ...result, at: Date.now() })
           const next = read(source, id, result.used)
+          if (next.progress && settled(next.progress)) stopped.current = true
           if (next.progress) setState(next)
         },
         (error: unknown) => {

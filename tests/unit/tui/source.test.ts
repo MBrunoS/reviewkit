@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { runStatus } from '../../../scripts/review/lifecycle'
-import { getRun, openDb, openRepoDb } from '../../../scripts/review/state'
+import { getRun, openDb, openRepoDb, saveUsageCollection } from '../../../scripts/review/state'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS } from '../../../scripts/tui/screens/ReportBrowser'
 import { initialRun, openSource } from '../../../scripts/tui/source'
@@ -110,6 +110,33 @@ describe('the TUI data source', () => {
       abort.abort()
       await expect(stopped).rejects.toThrow()
       await expect(source.measure('7-9')).rejects.toThrow(/no run 7-9/)
+    } finally {
+      process.env.HOME = home
+      source.close()
+    }
+  })
+
+  it("counts a saved usage record as no measurement while the run goes on, as checkpoint() reads only the live logs", async () => {
+    const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { tokens: 1000 })
+    // What `status <run> --verbose --record` saves; the logs it read are gone since.
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    try {
+      saveUsageCollection(db, run.key, {
+        schema: 1, collectedAt: new Date().toISOString(), phase: 'draft', gaps: [],
+        summary: { pr: 7, start: run.createdAt, sessions: { claude: 1, codex: 0 }, rows: [], total: { calls: 1, tokens: { input: 5000, cacheWrite: 0, cacheRead: 0, output: 10 } } },
+      })
+    } finally {
+      db.close()
+    }
+    const home = process.env.HOME
+    process.env.HOME = dir
+    const source = openSource(root)
+    try {
+      const usage = await source.measure(run.id)
+      expect(usage.used).toBeNull()
+      expect(usage.gaps[0]).toMatch(/Only a saved usage record was found/)
+      // With a 1k budget, that is "unmeasured", as `reviewkit budget` says, not spent.
+      expect(source.progress(run.id, usage.used).budget.state).toBe('unmeasured')
     } finally {
       process.env.HOME = home
       source.close()

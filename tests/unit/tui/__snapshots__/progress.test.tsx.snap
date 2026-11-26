@@ -95,10 +95,10 @@ enter open the report · r runs · q quit"
 exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who answers it and the command that records it > 60x20 checkpoint 1`] = `
 "ReviewKit · PR #7 · deep                             run 7-1
 ! Budget checkpoint: the agent asks you before optional wor…
-Tokens  ~640k of 500k input tokens · budget spent · measure…
+Tokens  ~640k of 500k input tokens · budget spent; the agen…
 Revert  not run · the audit is done
-! Budget checkpoint: spent at a stage boundary with optional
-  work left (execute, nearby).
+! Budget checkpoint: spent with optional work left (execute,
+  nearby); the agent asks at its next \`next\` or \`work\` call.
   Answer the Claude Code or Codex session running this
   review: continue with a higher budget, or finish now.
   It records the answer with \`reviewkit budget 7-1
@@ -250,9 +250,10 @@ enter open the report · r runs · q quit"
 exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who answers it and the command that records it > 100x30 checkpoint 1`] = `
 "ReviewKit · PR #7 · deep                                                                     run 7-1
 ! Budget checkpoint: the agent asks you before optional work · 1m 01s
-Tokens  ~640k of 500k input tokens · budget spent · measured 1s ago
+Tokens  ~640k of 500k input tokens · budget spent; the agent asks at its next \`next\` or \`work\` call…
 Revert  not run · the audit is done
-! Budget checkpoint: spent at a stage boundary with optional work left (execute, nearby).
+! Budget checkpoint: spent with optional work left (execute, nearby); the agent asks at its next
+  \`next\` or \`work\` call.
   Answer the Claude Code or Codex session running this review: continue with a higher budget, or
   finish now.
   It records the answer with \`reviewkit budget 7-1 --continue <tokens>\` or \`--finish\`.
@@ -265,7 +266,6 @@ Revert  not run · the audit is done
   · report  pending          after execute, nearby
   · handoff pending          after report
   · finish  pending          after report, handoff
-
 
 
 

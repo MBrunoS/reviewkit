@@ -31610,7 +31610,6 @@ function progressOf(db, run, measured, settingOn) {
     policy: run.config?.budget?.headless ?? "skip-optional",
     stages
   });
-  const running = stages.some((stage) => stage.state === "running");
   return {
     run: summaryOf(run),
     state: details.state,
@@ -31630,8 +31629,7 @@ function progressOf(db, run, measured, settingOn) {
       recorded: row?.used ?? null,
       state: status.state,
       decision: status.decision,
-      checkpoint: status.decisionRequired && !running,
-      askAtBoundary: status.decisionRequired && running,
+      checkpoint: status.decisionRequired,
       optionalPending: status.optionalPending
     },
     revert: revertOf(run, stages, settingOn)
@@ -31653,12 +31651,11 @@ function reviewOfRun(db, run) {
   return review;
 }
 function cliBundle(from = dirname3(fileURLToPath2(import.meta.url))) {
-  for (let dir = from; ; dir = dirname3(dir)) {
-    for (const file of [join7(dir, "reviewkit.mjs"), join7(dir, "dist", "reviewkit.mjs")]) if (existsSync5(file)) return file;
-    if (dirname3(dir) === dir) throw new Error("reviewkit ui: dist/reviewkit.mjs not found, so tokens can't be measured");
-  }
+  const file = [join7(from, "reviewkit.mjs"), join7(from, "..", "..", "dist", "reviewkit.mjs")].find((path) => existsSync5(path));
+  if (!file) throw new Error("reviewkit ui: dist/reviewkit.mjs not found, so tokens can't be measured");
+  return file;
 }
-function measureInChild(root, id, signal) {
+function measureInChild(root, id, active, signal) {
   return new Promise((resolve3, reject) => {
     execFile(
       process.execPath,
@@ -31671,7 +31668,9 @@ function measureInChild(root, id, signal) {
         } catch {
           return reject(new Error(`tokens not measured: ${error?.message.split("\n")[0] ?? "no output from reviewkit status"}`));
         }
-        resolve3({ used: out.total ? inputOf(out.total.tokens) : null, gaps: out.collection?.gaps ?? [] });
+        const gaps = out.collection?.gaps ?? [];
+        if (active && out.collection?.fromRecord) return resolve3({ used: null, gaps: ["Only a saved usage record was found; the live host logs are missing or incomplete.", ...gaps] });
+        resolve3({ used: out.total ? inputOf(out.total.tokens) : null, gaps });
       }
     );
   });
@@ -31698,8 +31697,8 @@ function openSource(root = repoRoot()) {
     active: () => activeRuns(db, repo).map(summaryOf),
     progress: (id, used) => progressOf(db, known(id), used, settingOn),
     measure: async (id, signal) => {
-      known(id);
-      return measureInChild(root, id, signal);
+      const run = known(id);
+      return measureInChild(root, id, run.state === "active", signal);
     },
     open(id) {
       const run = finished(id);
@@ -32455,7 +32454,7 @@ function tokensLine(budget, gaps, measuredAgo) {
     case "within":
       return { text: `${used} of ${tokens} input tokens \xB7 within the soft budget${when2}`, tone: "good" };
     case "spent": {
-      const next = budget.decision === "continue" ? "; continued past it" : budget.decision === "finish" ? "; optional work stopped" : budget.askAtBoundary ? "; the agent will ask at the next stage boundary" : "";
+      const next = budget.decision === "continue" ? "; continued past it" : budget.decision === "finish" ? "; optional work stopped" : budget.checkpoint ? "; the agent asks at its next `next` or `work` call" : "";
       return { text: `${used} of ${tokens} input tokens \xB7 budget spent${next}${when2}`, tone: budget.decision ? "warn" : "bad" };
     }
   }
@@ -32471,7 +32470,7 @@ function checkpointLines(progress) {
   const { budget, run } = progress;
   if (!budget.checkpoint) return [];
   return [
-    `Budget checkpoint: spent at a stage boundary with optional work left (${budget.optionalPending.join(", ")}).`,
+    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(", ")}); the agent asks at its next \`next\` or \`work\` call.`,
     "Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.",
     `It records the answer with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`.`
   ];
@@ -32494,6 +32493,7 @@ function read(source, id, measured) {
 function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onReport, onPick }) {
   const { exit } = useApp();
   const measured = (0, import_react39.useRef)(void 0);
+  const stopped = (0, import_react39.useRef)(false);
   const [state, setState] = (0, import_react39.useState)(() => read(source, id, void 0));
   const [now2, setNow] = (0, import_react39.useState)(() => Date.now());
   const [usage, setUsage] = (0, import_react39.useState)();
@@ -32503,8 +32503,10 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   (0, import_react39.useEffect)(() => {
     if (done) return;
     const timer = setInterval(() => {
+      if (stopped.current) return;
       setNow(Date.now());
       const next = read(source, id, measured.current);
+      if (next.progress && settled(next.progress)) stopped.current = true;
       setState((previous) => next.progress ? next : { progress: previous.progress, error: next.error });
     }, pollMs);
     return () => clearInterval(timer);
@@ -32515,15 +32517,16 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     let busy = false;
     let due = 0;
     const measure = () => {
-      if (busy || Date.now() < due) return;
+      if (busy || stopped.current || Date.now() < due) return;
       busy = true;
       const started = Date.now();
       source.measure(id, abort.signal).then(
         (result) => {
-          if (abort.signal.aborted) return;
+          if (abort.signal.aborted || stopped.current) return;
           measured.current = result.used;
           setUsage({ ...result, at: Date.now() });
           const next = read(source, id, result.used);
+          if (next.progress && settled(next.progress)) stopped.current = true;
           if (next.progress) setState(next);
         },
         (error) => {

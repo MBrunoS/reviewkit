@@ -156,7 +156,6 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
     tokens, used, decision: row?.decision ?? null, mode: run.mode,
     policy: run.config?.budget?.headless ?? 'skip-optional', stages,
   })
-  const running = stages.some((stage) => stage.state === 'running')
   return {
     run: summaryOf(run),
     state: details.state, mode: run.mode,
@@ -169,7 +168,7 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
     stages: views,
     budget: {
       tokens: status.tokens, used: status.used, measured: fresh !== null, recorded: row?.used ?? null, state: status.state, decision: status.decision,
-      checkpoint: status.decisionRequired && !running, askAtBoundary: status.decisionRequired && running, optionalPending: status.optionalPending,
+      checkpoint: status.decisionRequired, optionalPending: status.optionalPending,
     },
     revert: revertOf(run, stages, settingOn),
   }
@@ -193,12 +192,11 @@ export function reviewOfRun(db: Db, run: Run): Review | undefined {
   return review as Review
 }
 
-/** The CLI bundle: beside this file in dist/, or dist/reviewkit.mjs above it when run from the sources (tests). */
+/** The CLI bundle: beside this file in dist/, or the clone's dist/reviewkit.mjs when run from scripts/tui (tests). */
 export function cliBundle(from = dirname(fileURLToPath(import.meta.url))): string {
-  for (let dir = from; ; dir = dirname(dir)) {
-    for (const file of [join(dir, 'reviewkit.mjs'), join(dir, 'dist', 'reviewkit.mjs')]) if (existsSync(file)) return file
-    if (dirname(dir) === dir) throw new Error('reviewkit ui: dist/reviewkit.mjs not found, so tokens can\'t be measured')
-  }
+  const file = [join(from, 'reviewkit.mjs'), join(from, '..', '..', 'dist', 'reviewkit.mjs')].find((path) => existsSync(path))
+  if (!file) throw new Error('reviewkit ui: dist/reviewkit.mjs not found, so tokens can\'t be measured')
+  return file
 }
 
 /**
@@ -206,20 +204,24 @@ export function cliBundle(from = dirname(fileURLToPath(import.meta.url))): strin
  * `status --verbose` runs (usage.ts, read-only without --record), with the
  * log reading's time and memory kept off the TUI's process, so keys stay responsive.
  */
-function measureInChild(root: string, id: string, signal?: AbortSignal): Promise<Usage> {
+function measureInChild(root: string, id: string, active: boolean, signal?: AbortSignal): Promise<Usage> {
   return new Promise((resolve, reject) => {
     execFile(
       process.execPath, ['--disable-warning=ExperimentalWarning', cliBundle(), 'status', id, '--verbose', '--json'],
       { cwd: root, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60_000 },
       (error, stdout) => {
         // It exits 1 when nothing could be attributed, and still prints the collection's gaps.
-        let out: Partial<UsageSummary> & { collection?: { gaps?: string[] } }
+        let out: Partial<UsageSummary> & { collection?: { gaps?: string[]; fromRecord?: boolean } }
         try {
           out = JSON.parse(stdout)
         } catch {
           return reject(new Error(`tokens not measured: ${error?.message.split('\n')[0] ?? 'no output from reviewkit status'}`))
         }
-        resolve({ used: out.total ? inputOf(out.total.tokens) : null, gaps: out.collection?.gaps ?? [] })
+        const gaps = out.collection?.gaps ?? []
+        // status prefers a saved record when the live logs are missing or smaller; checkpoint() reads the live logs
+        // only, so for a run still going a saved record is no measurement.
+        if (active && out.collection?.fromRecord) return resolve({ used: null, gaps: ['Only a saved usage record was found; the live host logs are missing or incomplete.', ...gaps] })
+        resolve({ used: out.total ? inputOf(out.total.tokens) : null, gaps })
       },
     )
   })
@@ -247,8 +249,8 @@ export function openSource(root = repoRoot()): ReviewSource {
     active: () => activeRuns(db, repo).map(summaryOf),
     progress: (id, used) => progressOf(db, known(id), used, settingOn),
     measure: async (id, signal) => {
-      known(id)
-      return measureInChild(root, id, signal)
+      const run = known(id)
+      return measureInChild(root, id, run.state === 'active', signal)
     },
     open(id) {
       const run = finished(id)
