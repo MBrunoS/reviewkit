@@ -1232,6 +1232,29 @@ export function finishedRuns(db: Db, repo: number): (Run & { findingCount: numbe
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }))
 }
 
+/** A run as `status` and `next` report it: interrupted once a headless lease ran out, what an active run is doing, and how a stopped one stopped. */
+export function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>) {
+  const expired = run.state === 'active' && leaseExpired(run)
+  const state: RunState = expired ? 'interrupted' : run.state
+  const draft = run.mode === 'headless' && run.headlessLeaseUntil === undefined && !run.coordinatorSession
+    && reportDone(db, run.key)
+  const stopped = state === 'abandoned' || state === 'interrupted'
+  const activity = state !== 'active' ? undefined : draft ? 'draft' : run.waitingFor ? 'waiting'
+    : stages.some((row) => row.state === 'running') ? 'analyzing' : 'ready'
+  return {
+    state, activity, coordinatorSession: run.coordinatorSession, waitingFor: state === 'active' ? run.waitingFor : undefined,
+    disposition: expired ? 'interrupted' : stopped ? run.disposition : undefined,
+    dispositionDetail: expired ? 'Headless coordinator lease expired' : stopped ? run.dispositionDetail : undefined,
+    dispositionAt: expired ? new Date(run.headlessLeaseUntil!).toISOString() : stopped ? run.dispositionAt : undefined,
+    replacedBy: run.replacedBy, finishedAt: run.finishedAt,
+  }
+}
+
+/** The runs of this repository still going, or preparing their workspace, newest first: what the TUI's run picker lists above the finished ones (#124). */
+export function activeRuns(db: Db, repo: number): Run[] {
+  return allRows<RunRow>(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun)
+}
+
 /** Which finished runs a report covers: one repository (all when absent), one PR, finished at or after `since` (an ISO timestamp). */
 export interface RunFilter {
   repo?: number

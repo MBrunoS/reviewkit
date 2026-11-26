@@ -17003,6 +17003,24 @@ function finishedRuns(db, repo) {
   `), repo);
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
 }
+function runDetails(db, run2, stages) {
+  const expired = run2.state === "active" && leaseExpired(run2);
+  const state = expired ? "interrupted" : run2.state;
+  const draft = run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && !run2.coordinatorSession && reportDone(db, run2.key);
+  const stopped = state === "abandoned" || state === "interrupted";
+  const activity = state !== "active" ? void 0 : draft ? "draft" : run2.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  return {
+    state,
+    activity,
+    coordinatorSession: run2.coordinatorSession,
+    waitingFor: state === "active" ? run2.waitingFor : void 0,
+    disposition: expired ? "interrupted" : stopped ? run2.disposition : void 0,
+    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run2.dispositionDetail : void 0,
+    dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : stopped ? run2.dispositionAt : void 0,
+    replacedBy: run2.replacedBy,
+    finishedAt: run2.finishedAt
+  };
+}
 function runFilterSql({ repo, pr, since }, alias = "r") {
   const clauses = [`${alias}.state = 'finished'`];
   const params = [];
@@ -21756,24 +21774,6 @@ function next({ positionals, values: values2 }) {
   } finally {
     db.close();
   }
-}
-function runDetails(db, run2, stages) {
-  const expired = run2.state === "active" && leaseExpired(run2);
-  const state = expired ? "interrupted" : run2.state;
-  const draft = run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && !run2.coordinatorSession && reportDone(db, run2.key);
-  const stopped = state === "abandoned" || state === "interrupted";
-  const activity = state !== "active" ? void 0 : draft ? "draft" : run2.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
-  return {
-    state,
-    activity,
-    coordinatorSession: run2.coordinatorSession,
-    waitingFor: state === "active" ? run2.waitingFor : void 0,
-    disposition: expired ? "interrupted" : stopped ? run2.disposition : void 0,
-    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run2.dispositionDetail : void 0,
-    dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : stopped ? run2.dispositionAt : void 0,
-    replacedBy: run2.replacedBy,
-    finishedAt: run2.finishedAt
-  };
 }
 function dispositionText({ disposition, dispositionAt, dispositionDetail, replacedBy }) {
   return (disposition ? ` \xB7 ${disposition}${dispositionAt ? ` at ${dispositionAt}` : ""}` : "") + (dispositionDetail ? ` (${dispositionDetail})` : "") + (replacedBy ? ` \xB7 superseded by ${replacedBy}` : "");
@@ -39413,7 +39413,7 @@ var init_cli = __esm({
       }),
       ui: {
         usage: "ui [<run|pr>]",
-        summary: "browse a finished review in the terminal; plain reviewkit opens it too",
+        summary: "follow a run or browse a review in the terminal; plain reviewkit opens it too",
         audience: "user",
         load: async () => ({ main: openTui })
       },

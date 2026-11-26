@@ -1,0 +1,478 @@
+// Run progress rendered with ink-testing-library over seeded state databases: each stage
+// state, the budget, the revert check and a checkpoint, at 100×30 and 60×20. The clock and
+// the poll are fake timers (Date and setInterval); Ink's own frame timer stays real.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
+import { render } from 'ink-testing-library'
+import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
+import { LITE_SKIPS, STANDARD_NEARBY } from '../../../scripts/review/runs'
+import { TESTING_SKIP_REASON, TESTING_SKIPS } from '../../../scripts/review/testing'
+import { abandonRun, openDb, type Run } from '../../../scripts/review/state'
+import { App, type Size } from '../../../scripts/tui/app'
+import { duration } from '../../../scripts/tui/progress'
+import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
+import { initialRun, openSource, type ReviewSource } from '../../../scripts/tui/source'
+import { codeReview, INJECTED, PAYLOADS } from './fixtures'
+import { makeRepo, seedActive, seedRun, step } from './seed'
+
+const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
+const T0 = Date.parse('2026-11-26T10:00:00.000Z')
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+
+let dir: string
+let root: string
+let dbFile: string
+const saved = { db: process.env.REVIEWKIT_STATE_DB, config: process.env.REVIEWKIT_CONFIG_DIR }
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'reviewkit-progress-'))
+  root = makeRepo(join(dir, 'repo'))
+  dbFile = join(dir, 'state.db')
+  process.env.REVIEWKIT_STATE_DB = dbFile
+  process.env.REVIEWKIT_CONFIG_DIR = join(dir, 'config')
+  // Fake the clock and the poll; Ink's frame timer (setTimeout) and settle stay real.
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  vi.setSystemTime(T0)
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  for (const [name, value] of [['REVIEWKIT_STATE_DB', saved.db], ['REVIEWKIT_CONFIG_DIR', saved.config]] as const) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/** Move the clock on, as the run's stages take time. */
+const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000)
+
+type Measure = ReviewSource['measure']
+
+/** The real source over the seeded database, with the host-log measurement replaced: the test controls the tokens. */
+function sourceWith(used: number | null = 850_000, measure?: Measure) {
+  const real = openSource(root)
+  const source: ReviewSource = {
+    ...real,
+    measure: vi.fn<Measure>(measure ?? (async () => ({ used, gaps: used === null ? ['No attributable host token records were found.'] : [] }))),
+  }
+  const progress = vi.spyOn(source, 'progress')
+  return { source, progress, measure: source.measure as ReturnType<typeof vi.fn<Measure>> }
+}
+
+function watch(run: Run, size: Size, used?: number | null, measure?: Measure) {
+  const { source, progress, measure: measuring } = sourceWith(used, measure)
+  const app = render(<App source={source} watch={run.id} size={size} />)
+  const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+  /** Let the poll fire `seconds` times, a second apart, and Ink draw. */
+  const tick = async (seconds = 1) => {
+    for (let i = 0; i < seconds; i++) {
+      vi.advanceTimersByTime(1000)
+      await settle()
+    }
+    return frame()
+  }
+  /** The first frame, and the first measurement started and, when it resolves soon, drawn: under load a fixed wait isn't enough. */
+  const start = async () => {
+    for (let i = 0; i < 100 && !measuring.mock.calls.length; i++) await settle()
+    await Promise.allSettled(measuring.mock.results.map((result) => Promise.race([result.value, settle()])))
+    await settle()
+  }
+  return { app, frame, tick, start, source, progress, measure: measuring, close: () => { app.unmount(); source.close() } }
+}
+
+function fits(frame: string, { columns, rows }: Size) {
+  const lines = frame.split('\n')
+  expect(lines.length).toBeLessThanOrEqual(rows)
+  for (const line of lines) expect(line.length, line).toBeLessThanOrEqual(columns)
+}
+
+/** A live revert check: a lock in the workspace held by a live process (this one), as revert-job.ts takes it. */
+function revertRunning(run: Run) {
+  const lock = join(run.root, run.workspace, 'revert-check.lock')
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, '1'), JSON.stringify({ pid: process.pid, base: 'b', head: run.head }))
+}
+
+function revertDone(run: Run) {
+  mkdirSync(join(run.root, run.workspace), { recursive: true })
+  writeFileSync(join(run.root, run.workspace, 'revert-check.json'), JSON.stringify({
+    base: 'b', head: run.head, applicable: true,
+    summary: { 'detects-change': 3, crashed: 0, 'still-passes (new case)': 1, 'still-passes (edited case)': 0, 'broken-at-head': 0, 'not-run': 0 },
+  }))
+}
+
+describe.each(SIZES)('run progress at $columns×$rows', (size) => {
+  const name = `${size.columns}x${size.rows}`
+
+  it('draws each stage state: pending, running, done, skipped with its reason, and failed', async () => {
+    const run = seedActive(dbFile, root, { tokens: 2_000_000, skip: { nearby: STANDARD_NEARBY } })
+    later(5)
+    step(dbFile, run, 'begin', 'plan')
+    step(dbFile, run, 'begin', 'explain')
+    later(60)
+    const frames: Record<string, string> = {}
+    const view = watch(run, size)
+    await view.start()
+    frames.starting = await view.tick()
+
+    later(40)
+    step(dbFile, run, 'done', 'plan')
+    step(dbFile, run, 'done', 'explain')
+    later(10)
+    step(dbFile, run, 'begin', 'audit')
+    revertRunning(run)
+    frames.auditing = await view.tick(3)
+
+    later(30)
+    step(dbFile, run, 'fail', 'audit', 'audit.md was not written: the worker stopped')
+    rmSync(join(run.root, run.workspace, 'revert-check.lock'), { recursive: true })
+    revertDone(run)
+    frames.failed = await view.tick()
+
+    for (const [label, text] of Object.entries(frames)) {
+      fits(text, size)
+      expect(text).toMatchSnapshot(`${name} ${label}`)
+    }
+    expect(frames.starting).toMatch(/▶ plan\s+(?:running\s+)?1m 01s/)
+    expect(frames.starting).toMatch(/· audit\s+(?:pending\s+)?after plan/)
+    expect(frames.starting).toMatch(/- nearby\s+(?:skipped\s+)?Standard: runs at/)
+    expect(frames.starting).toContain('Revert  waiting · starts before the audit')
+    expect(frames.auditing).toMatch(/✓ plan\s+(?:done\s+)?1m 41s/)
+    expect(frames.auditing).toMatch(/▶ audit\s+(?:running\s+)?3s/)
+    expect(frames.auditing).toContain('Revert  running')
+    expect(frames.failed).toMatch(/✗ audit\s+(?:failed\s+)?33s  audit.md was not written/)
+    expect(frames.failed).toContain('Revert  done · 3 detects-change · 1 still-passes (new case)')
+    // A failed stage may begin again.
+    expect(frames.failed).toContain('Next: audit')
+    view.close()
+  })
+
+  it('shows a budget checkpoint read-only, with who answers it and the command that records it', async () => {
+    const run = seedActive(dbFile, root, { level: 'deep', tokens: 500_000 })
+    for (const stage of ['plan', 'explain', 'audit'] as const) {
+      step(dbFile, run, 'begin', stage)
+      later(20)
+      step(dbFile, run, 'done', stage)
+    }
+    const view = watch(run, size, 640_000)
+    await view.start()
+    const frame = await view.tick()
+    fits(frame, size)
+    expect(frame).toMatchSnapshot(`${name} checkpoint`)
+    expect(frame).toContain('Budget checkpoint: spent with optional work left')
+    expect(frame).toContain('~640k of 500k input tokens · budget spent')
+    expect(frame).toContain('reviewkit budget 7-1')
+    view.close()
+  })
+
+  it('offers the report once the run finishes, and opens it on enter', async () => {
+    const run = seedActive(dbFile, root, { skip: { nearby: STANDARD_NEARBY, handoff: 'off', execute: 'off' } })
+    for (const stage of ['plan', 'explain', 'audit', 'report'] as const) {
+      step(dbFile, run, 'begin', stage)
+      later(30)
+      step(dbFile, run, 'done', stage)
+    }
+    step(dbFile, run, 'begin', 'finish')
+    const view = watch(run, size)
+    await view.start()
+    expect(view.frame()).toMatch(/▶ finish\s+(?:running\s+)?/)
+    const db = openDb(dbFile)
+    try {
+      const { saveReviewRecord, stageStep } = await import('../../../scripts/review/state')
+      saveReviewRecord(db, run.key, { review: { ...codeReview(), reviewId: run.id } })
+      later(5)
+      stageStep(db, run.key, 'done', 'finish')
+    } finally {
+      db.close()
+    }
+    const finished = await view.tick()
+    fits(finished, size)
+    expect(finished).toMatchSnapshot(`${name} finished`)
+    expect(finished).toContain('Finished in 2m 05s · enter opens the report')
+    view.app.stdin.write('\r')
+    await settle()
+    expect(view.frame()).toContain('Request changes')
+    view.close()
+  })
+})
+
+describe('run progress follows the run profile', () => {
+  it("names a Lite run's single pass, and its revert check is off", async () => {
+    const run = seedActive(dbFile, root, { level: 'lite', skip: Object.fromEntries(LITE_SKIPS.map((s) => [s, 'Lite'])) })
+    step(dbFile, run, 'begin', 'report')
+    const view = watch(run, SIZES[0])
+    await view.start()
+    const frame = await view.tick()
+    expect(frame).toMatchSnapshot('lite')
+    expect(frame).toMatch(/▶ report\s+running\s+1s\s+the whole review, in one pass/)
+    expect(frame).toContain('Revert  off · Lite runs no revert check')
+    view.close()
+  })
+
+  it('shows a QA run skipping the code review stages, and execute on demand only at Standard code review', async () => {
+    const run = seedActive(dbFile, root, { testing: true, skip: Object.fromEntries(TESTING_SKIPS.map((s) => [s, TESTING_SKIP_REASON])) })
+    step(dbFile, run, 'begin', 'plan')
+    const view = watch(run, SIZES[0])
+    await view.start()
+    const frame = await view.tick()
+    expect(frame).toMatchSnapshot('qa')
+    expect(frame).toContain('PR #7 · standard QA')
+    expect(frame).toMatch(/- audit\s+skipped\s+QA run: no code review/)
+    expect(frame).not.toContain('only for an untested')
+    view.close()
+
+    const review = seedActive(dbFile, root, { head: 'h10' })
+    const standard = watch(review, SIZES[0])
+    await standard.start()
+    expect(await standard.tick()).toMatch(/· execute\s+pending\s+after plan, audit · only for an untested high-risk case/)
+    standard.close()
+  })
+})
+
+describe('polling', () => {
+  it('updates the elapsed time every second and picks up stage changes from the database', async () => {
+    const run = seedActive(dbFile, root)
+    step(dbFile, run, 'begin', 'plan')
+    const view = watch(run, SIZES[0])
+    await view.start()
+    expect(view.frame()).toMatch(/Running plan · 0s/)
+    expect(await view.tick()).toMatch(/Running plan · 1s/)
+    expect(await view.tick(2)).toMatch(/Running plan · 3s/)
+    step(dbFile, run, 'done', 'plan')
+    const after = await view.tick()
+    expect(after).toMatch(/✓ plan\s+done\s+3s/)
+    expect(after).toMatch(/Next: explain, audit · 4s/)
+    view.close()
+  })
+
+  it('measures tokens soon after opening, then every 15 seconds, not every poll', async () => {
+    const run = seedActive(dbFile, root, { tokens: 2_000_000 })
+    const view = watch(run, SIZES[0])
+    await view.start()
+    expect(view.measure).toHaveBeenCalledTimes(1)
+    expect(await view.tick()).toContain('~850k of 2.00M input tokens · within the soft budget · measured 1s ago')
+    await view.tick(13)
+    expect(view.measure).toHaveBeenCalledTimes(1)
+    await view.tick(1)
+    expect(view.measure).toHaveBeenCalledTimes(2)
+    expect(view.progress.mock.calls.length).toBeGreaterThanOrEqual(15)
+    view.close()
+  })
+
+  it('backs off to a minute after a slow measurement', async () => {
+    const run = seedActive(dbFile, root)
+    // Each measurement takes 2 s of the (fake) clock: large logs.
+    const view = watch(run, SIZES[0], undefined, async () => {
+      vi.setSystemTime(Date.now() + 2000)
+      return { used: 1000, gaps: [] }
+    })
+    await view.start()
+    expect(view.measure).toHaveBeenCalledTimes(1)
+    await view.tick(30)
+    expect(view.measure).toHaveBeenCalledTimes(1)
+    await view.tick(30)
+    expect(view.measure).toHaveBeenCalledTimes(2)
+    view.close()
+  })
+
+  it('answers keys while a measurement is still running, and stops it when the screen closes', async () => {
+    const run = seedActive(dbFile, root)
+    let signal: AbortSignal | undefined
+    // A measurement that takes far longer than the test: reading 400 MB of logs.
+    const view = watch(run, SIZES[0], undefined, (_id, given) => {
+      signal = given
+      return new Promise(() => {})
+    })
+    await view.start()
+    expect(view.measure).toHaveBeenCalledTimes(1)
+    expect(view.frame()).toContain('Tokens  not measured yet')
+    view.app.stdin.write('r')
+    await settle()
+    expect(view.frame()).toContain('reviews in this repository')
+    expect(signal?.aborted).toBe(true)
+    view.close()
+  })
+
+  it('stops polling the database and the logs when the screen closes', async () => {
+    const run = seedActive(dbFile, root)
+    const view = watch(run, SIZES[0])
+    await view.start()
+    await view.tick(2)
+    view.app.unmount()
+    const polls = view.progress.mock.calls.length
+    const measured = view.measure.mock.calls.length
+    vi.advanceTimersByTime(60_000)
+    await settle()
+    expect(view.progress.mock.calls.length).toBe(polls)
+    expect(view.measure.mock.calls.length).toBe(measured)
+    expect(vi.getTimerCount()).toBe(0)
+    view.source.close()
+  })
+
+  it('stops polling once the run has stopped, and says how it stopped', async () => {
+    const run = seedActive(dbFile, root)
+    step(dbFile, run, 'begin', 'plan')
+    const view = watch(run, SIZES[0])
+    await view.start()
+    later(30)
+    const db = openDb(dbFile)
+    try {
+      abandonRun(db, run.key, 'cancelled')
+    } finally {
+      db.close()
+    }
+    const stopped = await view.tick()
+    expect(stopped).toContain('Stopped after 30s: cancelled')
+    expect(stopped).toMatch(/✗ plan\s+failed\s+30s\s+Run cancelled/)
+    const polls = view.progress.mock.calls.length
+    await view.tick(5)
+    expect(view.progress.mock.calls.length).toBe(polls)
+    expect(vi.getTimerCount()).toBe(0)
+    view.close()
+  })
+
+  it('keeps the last good read on screen when a read fails, and shows why', async () => {
+    const run = seedActive(dbFile, root)
+    const view = watch(run, SIZES[0])
+    await view.start()
+    view.progress.mockImplementationOnce(() => { throw new Error(`database is locked ${PAYLOADS.clear}`) })
+    const frame = await view.tick()
+    expect(frame).toContain('database is locked')
+    expect(frame).toContain('plan')
+    expect(view.app.lastFrame()).not.toMatch(INJECTED)
+    view.close()
+  })
+})
+
+describe('the budget, as checkpoint() checks it', () => {
+  /** run_budgets as checkpoint() leaves it at a stage boundary. */
+  function recordBudget(run: Run, used: number) {
+    const db = openDb(dbFile)
+    try {
+      db.prepare('INSERT INTO run_budgets (run, tokens, decision, used, updated_at) VALUES (?, ?, NULL, ?, ?)').run(run.key, 1000, used, new Date().toISOString())
+    } finally {
+      db.close()
+    }
+  }
+
+  it("doesn't call a recorded count spent, or measured, when the logs show nothing: budget says unmeasured", async () => {
+    const run = seedActive(dbFile, root, { tokens: 1000 })
+    recordBudget(run, 5000)
+    step(dbFile, run, 'begin', 'plan')
+    const view = watch(run, SIZES[0], null)
+    await view.start()
+    const frame = await view.tick()
+    expect(frame).toContain('Running plan')
+    expect(frame).toContain('Tokens  ? of 1k input tokens · No attributable host token records were found · last recorded ~5k')
+    expect(frame).not.toContain('checkpoint')
+    expect(frame).not.toContain('measured')
+    view.close()
+  })
+
+  it('shows the checkpoint while a stage runs too, as next and work ask on their next call', async () => {
+    const run = seedActive(dbFile, root, { level: 'deep', tokens: 1000 })
+    step(dbFile, run, 'begin', 'plan')
+    const view = watch(run, SIZES[0], 5000)
+    await view.start()
+    const running = await view.tick()
+    // The headline keeps the running stage; the box says when the agent asks.
+    expect(running).toContain('▶ Running plan')
+    expect(running).toContain('~5k of 1k input tokens · budget spent; the agent asks at its next `next` or `work` call')
+    expect(running).toContain('Budget checkpoint: spent with optional work left (execute, nearby)')
+    step(dbFile, run, 'done', 'plan')
+    const between = await view.tick()
+    expect(between).toContain('! Budget checkpoint: the agent asks you before optional work')
+    view.close()
+  })
+})
+
+describe('run progress entry points', () => {
+  it('opens an active run, and the newest run of a PR, in progress; the picker lists active runs first', async () => {
+    const finished = seedRun(dbFile, root, codeReview(), { head: 'h1' })
+    const active = seedActive(dbFile, root, { head: 'h2' })
+    const { source } = sourceWith()
+    try {
+      expect(source.active().map((r) => [r.id, r.state])).toEqual([[active.id, 'active']])
+      expect(initialRun(source.recent(), active.id, source.active())).toBe(active.id)
+      expect(initialRun(source.recent(), '7', source.active())).toBe(active.id)
+      expect(initialRun(source.recent(), undefined, source.active())).toBe(finished.id)
+      expect(source.progress(finished.id).run.state).toBe('finished')
+    } finally {
+      source.close()
+    }
+    const { source: picking } = sourceWith()
+    const app = render(<App source={picking} size={SIZES[0]} />)
+    await settle()
+    const picker = stripVTControlCharacters(app.lastFrame() ?? '')
+    expect(picker).toMatchSnapshot('picker with an active run')
+    expect(picker).toContain('1 still going · 1 finished')
+    expect(picker.indexOf(active.id)).toBeLessThan(picker.indexOf(finished.id))
+    app.stdin.write('\r')
+    await settle()
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain(`run ${active.id}`)
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Next: plan, explain')
+    app.stdin.write('r')
+    await settle()
+    app.stdin.write('\u001B')
+    await settle()
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Next: plan, explain')
+    app.unmount()
+    picking.close()
+  })
+
+  it('offers only commands a person types: the budget checkpoint is answered in the agent session', () => {
+    const user = new Set(COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name))
+    for (const action of PROGRESS_ACTIONS) expect(user, action.command).toContain(action.command)
+    const budget = COMMAND_REGISTRY.filter((entry) => entry.name === 'budget')
+    expect(budget.map((entry) => entry.audience)).toEqual(['agent'])
+  })
+})
+
+describe('run data in the terminal', () => {
+  it('draws escape sequences in stage reasons, failures, dispositions and measurement gaps as nothing', async () => {
+    const evil = Object.values(PAYLOADS).join(' ')
+    const run = seedActive(dbFile, root, { skip: { nearby: `skipped ${evil}` } })
+    step(dbFile, run, 'begin', 'plan')
+    step(dbFile, run, 'fail', 'plan', `failed ${evil}`)
+    const view = watch(run, SIZES[0], null, async () => ({ used: null, gaps: [`gap ${evil}`] }))
+    await view.start()
+    const frames = [view.app.lastFrame() ?? '', await view.tick()]
+    const db = openDb(dbFile)
+    try {
+      abandonRun(db, run.key, 'cancelled', `stopped ${evil}`)
+    } finally {
+      db.close()
+    }
+    await view.tick()
+    frames.push(view.app.lastFrame() ?? '')
+    for (const frame of frames) expect(frame).not.toMatch(INJECTED)
+    const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
+    for (const text of ['skipped', 'failed', 'stopped', 'gap', 'click here']) expect(all).toContain(text)
+    view.close()
+  })
+
+  it("draws escape sequences in the revert check's saved reason and verdicts as nothing", async () => {
+    const evil = Object.values(PAYLOADS).join(' ')
+    const frames: string[] = []
+    for (const saved of [{ applicable: false, reason: `reason ${evil}` }, { applicable: true, summary: { [`verdict ${evil}`]: 2 } }]) {
+      const run = seedActive(dbFile, root, { head: `h${frames.length + 20}` })
+      mkdirSync(join(run.root, run.workspace), { recursive: true })
+      writeFileSync(join(run.root, run.workspace, 'revert-check.json'), JSON.stringify({ base: 'b', head: run.head, ...saved }))
+      const view = watch(run, SIZES[0])
+      await view.start()
+      frames.push(await view.tick() && (view.app.lastFrame() ?? ''))
+      view.close()
+    }
+    for (const frame of frames) expect(frame).not.toMatch(INJECTED)
+    const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
+    for (const text of ['not applicable: reason', '2 verdict', 'click here']) expect(all).toContain(text)
+  })
+})
+
+describe('durations', () => {
+  it('reads as seconds, minutes and hours', () => {
+    expect([0, 999, 12_000, 65_000, 3_600_000 + 120_000].map(duration)).toEqual(['0s', '0s', '12s', '1m 05s', '1h 02m'])
+  })
+})

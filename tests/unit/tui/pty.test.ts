@@ -7,14 +7,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codeReview, hostileReview, INJECTED } from './fixtures'
 import { helpText } from '../../../scripts/review/cli'
-import { makeRepo, seedRun } from './seed'
+import { makeRepo, seedActive, seedRun } from './seed'
 
 const clone = join(__dirname, '..', '..', '..')
 const bundle = join(clone, 'dist', 'reviewkit.mjs')
 const driver = join(__dirname, 'pty-driver.py')
 
-type Step = { wait: string; timeout?: number } | { send: string } | { sleep: number }
-interface Result { exit: number | 'hung'; output: string; termiosRestored: boolean; timedOut: string | null; skip?: string }
+type Step = { wait: string; timeout?: number } | { send: string } | { sleep: number } | { exec: string[] }
+interface Result { exit: number | 'hung'; output: string; termiosRestored: boolean; timedOut: string | null; execFailures: unknown[]; skip?: string }
 
 // The pty needs python3 (on every GitHub ubuntu runner) and a system with pseudo-terminals.
 const python = spawnSync('python3', ['-I', '-c', 'import os, pty; os.close(os.openpty()[0])'], { encoding: 'utf8' })
@@ -150,5 +150,30 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     expect(plain.output).toContain('›')
     const coloured = drive(['ui'], [{ wait: 'Blockers' }, { sleep: 0.3 }, { send: 'q' }])
     expect(colours(coloured.output)).toBeGreaterThan(0)
+  })
+
+  it('follows an active run as the CLI moves its stages, redrawing only what changed', () => {
+    const run = seedActive(env.REVIEWKIT_STATE_DB!, root, { head: 'h5', revertCheck: false })
+    const cli = (...args: string[]) => ({ exec: [process.execPath, '--disable-warning=ExperimentalWarning', bundle, ...args] })
+    const result = drive(['ui', run.id], [
+      { wait: 'Next: plan, explain' }, { sleep: 2.2 },
+      cli('stage', 'begin', run.id, 'plan'),
+      { wait: 'Running plan' }, { sleep: 1.2 },
+      cli('stage', 'skip', run.id, 'nearby', '--reason', 'not needed here'),
+      { wait: 'not needed here' }, { sleep: 0.3 }, { send: 'q' },
+    ])
+    leftCleanly(result)
+    expect(result.execFailures).toEqual([])
+    const first = result.output.indexOf('Next: plan, explain')
+    // Every update until q: the ticks of the clock, then the two stage changes.
+    const updates = result.output.slice(first, result.output.indexOf('not needed here') + 'not needed here'.length)
+    // Ink draws each update as one synchronized-output block; the clock ticked at least twice before plan began.
+    const ticks = updates.slice(0, updates.indexOf('Running plan')).split('\u001B[?2026h').length - 1
+    expect(ticks).toBeGreaterThanOrEqual(2)
+    // No update cleared the screen or the scrollback: incremental rendering rewrote the changed lines only.
+    expect(updates).not.toMatch(/\u001B\[[0-3]?J/)
+    // A tick rewrites a few cells of a line or two, not the 30-row frame.
+    const frame = result.output.slice(result.output.indexOf(ALT_ON), result.output.indexOf('\u001B[?2026l', first)).length
+    for (const tick of updates.split('\u001B[?2026h').slice(1, 3)) expect(tick.length).toBeLessThan(frame / 4)
   })
 })

@@ -2,7 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { repoKey } from '../../../scripts/review/repo'
-import { ensureRepo, openDb, saveReviewRecord, stageStep, startRun, type Run } from '../../../scripts/review/state'
+import type { Stage, StageAction } from '../../../scripts/review/runs'
+import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
+import { ensureRepo, openDb, saveReviewRecord, stageStep, startRun, type Run, type RunConfig } from '../../../scripts/review/state'
 import type { Review } from '../../../scripts/tui/model'
 
 /** A git repository with an origin, so repoKey finds the same key the CLI will. */
@@ -42,6 +44,48 @@ export function seedRun(dbFile: string, root: string, review: Review, { finish =
     saveReviewRecord(db, run.key, { review: { ...review, reviewId: run.id } })
     stageStep(db, run.key, 'done', 'finish')
     return run
+  } finally {
+    db.close()
+  }
+}
+
+export interface ActiveRunOptions {
+  head?: string
+  level?: string
+  /** A QA run (testing.ts). */
+  testing?: boolean
+  /** The soft input-token budget, or none. */
+  tokens?: number | null
+  revertCheck?: boolean
+  mode?: Run['mode']
+  skip?: Partial<Record<Stage, string>>
+}
+
+/** A run of PR 7 still going, with a pinned config as `run start` records one; `step` then moves its stages. */
+export function seedActive(dbFile: string, root: string, { head = 'h9', level = 'standard', testing = false, tokens = null, revertCheck = true, mode = 'interactive', skip = {} }: ActiveRunOptions = {}): Run {
+  const db = openDb(dbFile)
+  try {
+    const repo = ensureRepo(db, repoKey(root))
+    const config: RunConfig = {
+      schema: 1, version: 'test', host: 'claude', diffBytes: 1200, subagents: true,
+      stages: { nearby: true, execute: true, handoff: true, revertCheck, verifyFindings: true },
+      models: DEFAULT_SETTINGS.models,
+      budget: { tokens, limits: DEFAULT_SETTINGS.budget.limits, headless: 'skip-optional' },
+      ...(testing ? { purpose: 'testing' as const } : {}),
+    }
+    const started = startRun(db, { repo, pr: 7, root, base: 'b', mergeBase: 'b', head, level, incremental: false, previous: null, skip, config, mode })
+    if (!('started' in started)) throw new Error('expected a new run')
+    return started.started
+  } finally {
+    db.close()
+  }
+}
+
+/** One stage step on a seeded run, as `reviewkit stage begin|done|fail|skip` records it. */
+export function step(dbFile: string, run: Run, action: StageAction, stage: Stage, reason?: string): void {
+  const db = openDb(dbFile)
+  try {
+    stageStep(db, run.key, action, stage, reason)
   } finally {
     db.close()
   }

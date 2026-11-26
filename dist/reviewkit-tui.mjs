@@ -10563,7 +10563,7 @@ var init_routing_signals = __esm({
 });
 
 // scripts/review/depth.ts
-var LEVELS, STORED_LEVELS;
+var LEVELS, STORED_LEVELS, isStoredLevel, STANDARD_OUTPUT, STANDARD_PLAN_CASES;
 var init_depth = __esm({
   "scripts/review/depth.ts"() {
     "use strict";
@@ -10571,6 +10571,9 @@ var init_depth = __esm({
     init_routing_signals();
     LEVELS = ["lite", "standard", "deep", "ultra"];
     STORED_LEVELS = [...LEVELS, "quick"];
+    isStoredLevel = (level) => STORED_LEVELS.includes(level);
+    STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 };
+    STANDARD_PLAN_CASES = 10;
   }
 });
 
@@ -10713,13 +10716,16 @@ var init_fingerprint = __esm({
 });
 
 // scripts/review/target.ts
+function kindOf(key) {
+  return key.slice(0, key.indexOf("-"));
+}
 function parseRunIdOf(id) {
   const m = new RegExp(`^(?:([1-9]\\d*)|(${KEY}))-([1-9]\\d*)$`).exec(id);
   if (!m || m[2]?.startsWith("pr-")) return null;
   const seq = Number(m[3]);
   return m[1] !== void 0 ? { target: prKey(Number(m[1])), pr: Number(m[1]), seq } : { target: m[2], seq };
 }
-var SHA12, KEY, TARGET_KEY, prKey, isTargetKey, short;
+var SHA12, KEY, TARGET_KEY, prKey, isTargetKey, UNCOMMITTED_REVERT, short;
 var init_target = __esm({
   "scripts/review/target.ts"() {
     "use strict";
@@ -10728,16 +10734,67 @@ var init_target = __esm({
     TARGET_KEY = new RegExp(`^(?:${KEY})$`);
     prKey = (pr) => `pr-${pr}`;
     isTargetKey = (key) => TARGET_KEY.test(key);
+    UNCOMMITTED_REVERT = "uncommitted work has no commit of its own to revert";
     short = (sha) => sha.slice(0, 12);
   }
 });
 
 // scripts/review/runs.ts
-var parseRunId, workspaceOf;
+function refusal(run, stages, action, stage) {
+  if (run === "finished") return "this run is finished. Start a new run to review again";
+  if (run === "abandoned") return "this run was abandoned";
+  if (run === "preparing") return "this run is still preparing its workspace";
+  if (run === "interrupted") return "this run was interrupted; resume it before continuing";
+  const state = (s) => stages.find((row) => row.stage === s)?.state ?? defaultState(s);
+  const current = state(stage);
+  switch (action) {
+    case "begin": {
+      if (current === "running") return `${stage} is already running`;
+      if (current === "done") return `${stage} is already done. Start a new run to redo it`;
+      if (current === "skipped") return `${stage} was skipped in this run`;
+      const missing = PREREQUISITES[stage].filter((s) => !satisfied(state(s)));
+      return missing.length ? `${stage} needs ${missing.join(", ")} done or skipped first` : null;
+    }
+    case "done":
+    case "fail":
+      return current === "running" ? null : `${stage} is ${current}, not running. Run \`reviewkit stage begin\` first`;
+    case "skip":
+      if (REQUIRED.includes(stage)) return `${stage} can't be skipped`;
+      return current === "pending" || current === "failed" || current === "skipped" ? null : `${stage} is ${current}; only a pending or failed stage can be skipped`;
+  }
+}
+function nextStages(run, stages) {
+  const state = (s) => stages.find((row) => row.stage === s)?.state ?? defaultState(s);
+  const done = STAGES.every((s) => satisfied(state(s)));
+  if (run !== "active") return { ready: [], running: [], done };
+  return {
+    ready: STAGES.filter((s) => refusal(run, stages, "begin", s) === null),
+    running: STAGES.filter((s) => state(s) === "running"),
+    done
+  };
+}
+var STAGES, PREREQUISITES, REQUIRED, isOptInStage, defaultState, satisfied, parseRunId, workspaceOf;
 var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
     init_target();
+    STAGES = ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses", "report", "handoff", "finish"];
+    PREREQUISITES = {
+      plan: [],
+      explain: [],
+      "second-explain": ["explain"],
+      audit: ["plan"],
+      execute: ["plan", "audit"],
+      nearby: ["explain", "audit", "execute"],
+      lenses: ["explain", "audit"],
+      report: ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses"],
+      handoff: ["report"],
+      finish: ["report", "handoff"]
+    };
+    REQUIRED = ["plan", "report", "finish"];
+    isOptInStage = (stage) => stage === "second-explain" || stage === "lenses";
+    defaultState = (stage) => isOptInStage(stage) ? "skipped" : "pending";
+    satisfied = (s) => s === "done" || s === "skipped";
     parseRunId = parseRunIdOf;
     workspaceOf = (target, seq) => `.review/${target}/runs/${seq}`;
   }
@@ -19254,7 +19311,122 @@ var init_verification = __esm({
 });
 
 // scripts/review/settings.ts
-var DEFAULT_CONTEXT_LIMITS, DEFAULT_SETTINGS;
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync as readFileSync2, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute as isAbsolute2, join as join2 } from "node:path";
+function configDir(env3 = process.env) {
+  if (env3.REVIEWKIT_CONFIG_DIR) return env3.REVIEWKIT_CONFIG_DIR;
+  return join2(env3.XDG_CONFIG_HOME || join2(env3.HOME || homedir(), ".config"), "reviewkit");
+}
+function mergeSettings(partial, strict = true) {
+  if (!isObject(partial)) throw new Error("settings must be an object");
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  if (typeof partial.subagents === "boolean") settings.subagents = partial.subagents;
+  else if (strict && partial.subagents !== void 0) throw new Error("subagents must be a boolean");
+  if (typeof partial.liteFastApproval === "boolean") settings.liteFastApproval = partial.liteFastApproval;
+  else if (strict && partial.liteFastApproval !== void 0) throw new Error("liteFastApproval must be a boolean");
+  if (typeof partial.rates === "string" && isAbsolute2(partial.rates)) settings.rates = partial.rates;
+  else if (strict && partial.rates !== void 0 && partial.rates !== null) throw new Error("rates must be an absolute path to a rates file, or null");
+  if (isObject(partial.retention)) {
+    for (const [key, value] of Object.entries(partial.retention)) {
+      if (key === "perPr" || key === "days") {
+        if (value === null) continue;
+        if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+          settings.retention[key] = value;
+          continue;
+        }
+      }
+      if (strict) throw new Error(`invalid retention setting: ${key}`);
+    }
+  } else if (strict && partial.retention !== void 0) throw new Error("retention must be an object");
+  if (isObject(partial.budget)) mergeBudget(settings.budget, partial.budget, strict);
+  else if (strict && partial.budget !== void 0) throw new Error("budget must be an object");
+  if (isObject(partial.stages)) {
+    for (const [key, value] of Object.entries(partial.stages)) {
+      if (Object.hasOwn(settings.stages, key) && typeof value === "boolean") {
+        settings.stages[key] = value;
+      } else if (strict) throw new Error(`invalid stage setting: ${key}`);
+    }
+  } else if (strict && partial.stages !== void 0) throw new Error("stages must be an object");
+  if (isObject(partial.models)) {
+    for (const [host, roles] of Object.entries(partial.models)) {
+      if (host !== "claude" && host !== "codex" || !isObject(roles)) {
+        if (strict) throw new Error(`invalid model host: ${host}`);
+        continue;
+      }
+      for (const [role, model] of Object.entries(roles)) {
+        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" && role !== "verifyUltra" || knownModel(model))) {
+          settings.models[host][role] = model;
+        } else if (strict) throw new Error(`invalid model: ${host}.${role}`);
+      }
+    }
+  } else if (strict && partial.models !== void 0) throw new Error("models must be an object");
+  return settings;
+}
+function withQuickAsLite(value) {
+  const entries = Object.entries(value);
+  return Object.hasOwn(value, "lite") ? entries.filter(([key]) => key !== "quick") : entries.map(([key, v]) => [key === "quick" ? "lite" : key, v]);
+}
+function clear(target, key, defaults) {
+  if (defaults && Object.hasOwn(defaults, key)) target[key] = null;
+  else delete target[key];
+}
+function mergeBudget(budget, partial, strict) {
+  const defaults = DEFAULT_SETTINGS.budget;
+  for (const [key, value] of Object.entries(partial)) {
+    if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value)) {
+      budget.headless = value;
+    } else if (key === "tokens" && isObject(value)) {
+      for (const [level, tokens] of withQuickAsLite(value)) {
+        if (!isLevel(level)) {
+          if (strict) throw new Error(`invalid budget level: ${level}`);
+        } else if (tokens === null) clear(budget.tokens, level, defaults.tokens);
+        else if (positive(tokens)) budget.tokens[level] = tokens;
+        else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`);
+      }
+    } else if (key === "limits" && isObject(value)) {
+      for (const [limit, count] of withQuickAsLite(value)) {
+        if (LIMIT_KEYS.includes(limit) && limitCount(count)) {
+          budget.limits[limit] = count;
+          const standard = budget.limits.standard;
+          const builtIn = DEFAULT_SETTINGS.budget.limits.standard?.[limit];
+          if (standard && builtIn !== void 0 && standard[limit] === builtIn) {
+            const { [limit]: _, ...rest } = standard;
+            budget.limits.standard = rest;
+          }
+        } else if (isLevel(limit) && (count === null || isObject(count))) {
+          if (count === null) {
+            clear(budget.limits, limit, defaults.limits);
+            continue;
+          }
+          const own = { ...budget.limits[limit] };
+          for (const [name, n] of Object.entries(count)) {
+            if (!LIMIT_KEYS.includes(name)) {
+              if (strict) throw new Error(`invalid budget limit: ${limit}.${name}`);
+            } else if (n === null) clear(own, name, defaults.limits[limit]);
+            else if (limitCount(n)) own[name] = n;
+            else if (strict) throw new Error(`budget.limits.${limit}.${name} must be a non-negative integer or null`);
+          }
+          budget.limits[limit] = own;
+        } else if (strict) throw new Error(`invalid budget limit: ${limit}`);
+      }
+    } else if (strict) throw new Error(`invalid budget setting: ${key}`);
+  }
+}
+function loadSettings(env3 = process.env) {
+  const file = settingsPath(env3);
+  if (!existsSync(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync2(file, "utf8");
+  let parsed;
+  try {
+    parsed = JSON.parse(contents);
+  } catch (e) {
+    throw new Error(`${file} is not valid JSON: ${e.message}`);
+  }
+  if (!isObject(parsed)) throw new Error(`${file}: settings must be a JSON object`);
+  return mergeSettings(parsed, false);
+}
+var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -19271,6 +19443,8 @@ var init_settings = __esm({
       callerCandidates: 40,
       commentsChars: 12e3
     };
+    HEADLESS_BUDGET_POLICIES = ["skip-optional", "continue"];
+    LIMIT_KEYS = ["additionalFiles", "leads", "probes", "checks", "intentChars", "signalsChars", "callersChars", "callerCandidates", "commentsChars"];
     DEFAULT_SETTINGS = {
       retention: {},
       budget: {
@@ -19286,6 +19460,11 @@ var init_settings = __esm({
       },
       stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true }
     };
+    settingsPath = (env3 = process.env) => join2(configDir(env3), "settings.json");
+    isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    positive = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+    isLevel = (key) => LEVELS.includes(key);
+    limitCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   }
 });
 
@@ -19298,7 +19477,12 @@ var init_rates = __esm({
 });
 
 // scripts/review/usage.ts
-var STAGES, RANK, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
+function formatTokens(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+  return String(n);
+}
+var STAGES2, inputOf, RANK, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -19311,8 +19495,9 @@ var init_usage = __esm({
     init_depth();
     init_rates();
     init_verification();
-    STAGES = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
-    RANK = Object.fromEntries(STAGES.map((s, i) => [s, i]));
+    STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
+    inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
+    RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
     RUN_STEM = String.raw`(?:\d+|commit-[0-9a-f]{12}|range-[0-9a-f]{12}-[0-9a-f]{12}|uncommitted-[0-9a-f]{12})`;
     RUN_ID = String.raw`${RUN_STEM}-\d+`;
     CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
@@ -19326,6 +19511,30 @@ var init_usage = __esm({
 });
 
 // scripts/review/budget.ts
+function assess(input) {
+  const optionalPending = input.stages.filter(({ stage, state: state2 }) => OPTIONAL_WORK.includes(stage) && (state2 === "pending" || state2 === "failed")).map(({ stage }) => stage);
+  const state = input.tokens === null ? "none" : input.used === null ? "unmeasured" : input.used >= input.tokens ? "spent" : "within";
+  const undecided = state === "spent" && input.decision === null;
+  const action = !undecided || input.mode !== "headless" ? null : input.policy === "continue" ? "continue" : "skip-optional";
+  return {
+    status: {
+      tokens: input.tokens,
+      used: input.used,
+      state,
+      decision: input.decision,
+      // Nothing to choose once no optional work remains: the report notes the overrun.
+      decisionRequired: undecided && input.mode === "interactive" && optionalPending.length > 0,
+      optionalPending,
+      gaps: input.gaps ?? [],
+      enforcement: ENFORCEMENT
+    },
+    action
+  };
+}
+function budgetRowOf(db, run) {
+  return db.prepare("SELECT tokens, decision, used FROM run_budgets WHERE run = ?").get(run);
+}
+var OPTIONAL_WORK, ENFORCEMENT, tokensOf;
 var init_budget = __esm({
   "scripts/review/budget.ts"() {
     "use strict";
@@ -19334,6 +19543,12 @@ var init_budget = __esm({
     init_evidence();
     init_state();
     init_usage();
+    OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
+    ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
+    tokensOf = (db, run) => {
+      const row = budgetRowOf(db, run.key);
+      return row ? row.tokens : run.config?.budget?.tokens ?? null;
+    };
   }
 });
 
@@ -19452,8 +19667,8 @@ __export(settled_exports, {
   renderComments: () => renderComments,
   settledProblems: () => settledProblems
 });
-import { existsSync, readFileSync as readFileSync2 } from "node:fs";
-import { join as join2 } from "node:path";
+import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
+import { join as join3 } from "node:path";
 function nonFindingEntries(text2) {
   const lines = text2.split(/\r?\n/);
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2);
@@ -19470,8 +19685,8 @@ function nonFindingEntries(text2) {
   return { entries, errors };
 }
 function nonFindingHeadings(root) {
-  const file = join2(root, ORG_NON_FINDINGS_PATH);
-  return existsSync(file) ? nonFindingEntries(readFileSync2(file, "utf8")).entries.map(({ heading }) => heading) : [];
+  const file = join3(root, ORG_NON_FINDINGS_PATH);
+  return existsSync2(file) ? nonFindingEntries(readFileSync3(file, "utf8")).entries.map(({ heading }) => heading) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
@@ -20154,14 +20369,14 @@ var init_check_review = __esm({
 
 // scripts/review/repo.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { homedir } from "node:os";
-import { join as join3, resolve } from "node:path";
+import { homedir as homedir2 } from "node:os";
+import { join as join4, resolve } from "node:path";
 function dataDir(env3 = process.env) {
   if (env3.REVIEWKIT_DATA_DIR) return env3.REVIEWKIT_DATA_DIR;
-  return join3(env3.XDG_DATA_HOME || join3(env3.HOME || homedir(), ".local", "share"), "reviewkit");
+  return join4(env3.XDG_DATA_HOME || join4(env3.HOME || homedir2(), ".local", "share"), "reviewkit");
 }
 function dbPath(env3 = process.env) {
-  return env3.REVIEWKIT_STATE_DB || join3(dataDir(env3), "state.db");
+  return env3.REVIEWKIT_STATE_DB || join4(dataDir(env3), "state.db");
 }
 function normaliseRemote(url) {
   let rest = url.trim();
@@ -20204,8 +20419,8 @@ var init_repo = __esm({
 });
 
 // scripts/review/state.ts
-import { existsSync as existsSync2, mkdirSync, readFileSync as readFileSync3, readlinkSync } from "node:fs";
-import { dirname, join as join4 } from "node:path";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync4, readlinkSync } from "node:fs";
+import { dirname as dirname2, join as join5 } from "node:path";
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
   return row && JSON.parse(row.record);
@@ -20228,11 +20443,11 @@ function reviewRecords(db) {
   }
 }
 function readLegacyReview(run) {
-  const ws = join4(run.root, run.workspace);
+  const ws = join5(run.root, run.workspace);
   let review;
   let markdown;
   try {
-    const parsed = JSON.parse(readFileSync3(join4(ws, "review.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync4(join5(ws, "review.json"), "utf8"));
     if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run.pr && parsed.subject.head === run.head && parsed.subject.base === run.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
@@ -20240,7 +20455,7 @@ function readLegacyReview(run) {
     }
   }
   try {
-    markdown = readFileSync3(join4(ws, "report.md"), "utf8");
+    markdown = readFileSync4(join5(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
       console.warn(`reviewkit: could not import report.md for run ${run.id}: ${error.message}`);
@@ -20250,7 +20465,7 @@ function readLegacyReview(run) {
 }
 function openDb(path) {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync2(dirname2(path), { recursive: true });
   const db = new DatabaseSync(path);
   const schemaVersion = () => db.prepare("PRAGMA user_version").get().user_version;
   try {
@@ -20423,6 +20638,24 @@ function getRun(db, repo, id) {
   const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
   return row && toRun(row);
 }
+function stagesOf(db, run) {
+  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run);
+  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
+    const r = rows.find((row) => row.stage === stage);
+    return {
+      stage,
+      state: r?.state ?? "pending",
+      reason: r?.reason ?? null,
+      startedAt: r?.started_at ?? null,
+      endedAt: r?.ended_at ?? null,
+      model: r?.model ?? null,
+      attempt: r?.attempt ?? null,
+      claimedBy: r?.claimed_by ?? null,
+      attemptBound: r?.attempt_bound === 1,
+      inlineReason: r?.inline_reason ?? null
+    };
+  });
+}
 function reportDone(db, key) {
   return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
 }
@@ -20438,6 +20671,27 @@ function finishedRuns(db, repo) {
   `), repo);
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
 }
+function runDetails(db, run, stages) {
+  const expired = run.state === "active" && leaseExpired(run);
+  const state = expired ? "interrupted" : run.state;
+  const draft = run.mode === "headless" && run.headlessLeaseUntil === void 0 && !run.coordinatorSession && reportDone(db, run.key);
+  const stopped = state === "abandoned" || state === "interrupted";
+  const activity = state !== "active" ? void 0 : draft ? "draft" : run.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  return {
+    state,
+    activity,
+    coordinatorSession: run.coordinatorSession,
+    waitingFor: state === "active" ? run.waitingFor : void 0,
+    disposition: expired ? "interrupted" : stopped ? run.disposition : void 0,
+    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run.dispositionDetail : void 0,
+    dispositionAt: expired ? new Date(run.headlessLeaseUntil).toISOString() : stopped ? run.dispositionAt : void 0,
+    replacedBy: run.replacedBy,
+    finishedAt: run.finishedAt
+  };
+}
+function activeRuns(db, repo) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun);
+}
 function runFilterSql({ repo, pr, since }, alias = "r") {
   const clauses = [`${alias}.state = 'finished'`];
   const params = [];
@@ -20452,7 +20706,7 @@ function runFilterSql({ repo, pr, since }, alias = "r") {
   }
   return { where: clauses.join(" AND "), params };
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now, toRun, Refused;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now, toRun, Refused, leaseExpired;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -20592,6 +20846,7 @@ CREATE TABLE run_sequences (
     });
     Refused = class extends Error {
     };
+    leaseExpired = (run) => run.headlessLeaseUntil !== void 0 && run.headlessLeaseUntil <= Date.now();
   }
 });
 
@@ -21367,14 +21622,14 @@ var cursorPrevLine = ESC + "F";
 var cursorHide = ESC + "?25l";
 var cursorShow = ESC + "?25h";
 var eraseLines = (count) => {
-  let clear = "";
+  let clear2 = "";
   for (let i = 0; i < count; i++) {
-    clear += eraseLine + (i < count - 1 ? cursorUp() : "");
+    clear2 += eraseLine + (i < count - 1 ? cursorUp() : "");
   }
   if (count) {
-    clear += cursorLeft;
+    clear2 += cursorLeft;
   }
-  return clear;
+  return clear2;
 };
 var eraseEndLine = ESC + "K";
 var eraseStartLine = ESC + "1K";
@@ -21392,11 +21647,11 @@ var isOldWindows = () => {
   }
   const parts = os.release().split(".");
   const major = Number(parts[0]);
-  const build = Number(parts[2] ?? 0);
+  const build2 = Number(parts[2] ?? 0);
   if (major < 10) {
     return true;
   }
-  if (major === 10 && build < 10586) {
+  if (major === 10 && build2 < 10586) {
     return true;
   }
   return false;
@@ -30973,7 +31228,7 @@ var import_react35 = __toESM(require_react(), 1);
 init_args();
 
 // scripts/tui/app.tsx
-var import_react39 = __toESM(require_react(), 1);
+var import_react40 = __toESM(require_react(), 1);
 
 // scripts/tui/model.ts
 init_reading_guide();
@@ -30989,7 +31244,7 @@ var lineOf = (line) => typeof line === "number" && Number.isInteger(line) && lin
 function locationOf(finding) {
   return "path" in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
 }
-var locationText = (at) => at ? `${at.path}:${at.line ?? 1}` : "";
+var locationText = (at2) => at2 ? `${at2.path}:${at2.line ?? 1}` : "";
 var titleOf2 = (finding) => finding.title ?? finding.rule;
 var disputed = (finding) => "verification" in finding && finding.verification?.outcome === "disputed";
 function verdictOf2(review) {
@@ -31077,36 +31332,317 @@ function sanitize(value) {
 }
 
 // scripts/tui/source.ts
+init_budget();
 init_check_review();
 init_findings();
 init_lifecycle();
+import { execFile } from "node:child_process";
+import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
+import { dirname as dirname3, join as join7 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// scripts/review/profiles.ts
+init_depth();
+
+// scripts/review/mechanical.ts
+init_depth();
+init_lite_misses();
+var MECHANICAL_FILE = "mechanical.md";
+var KEYWORDS = new Set(`
+  true false null undefined nil None True False NaN Infinity this self super
+  return if else elif elsif unless then end begin when and or not in is new delete typeof instanceof void
+  let const var function func fn def class struct interface type enum trait impl mod use package import from export
+  extends implements public private protected internal static readonly abstract final override virtual pub mut
+  async await yield throw throws raise try catch except finally for foreach while do loop break continue
+  switch case default match goto with as lambda pass go chan map range select defer
+  int long short byte char float double decimal string str bool boolean number bigint symbol object any unknown never
+`.split(/\s+/).filter(Boolean));
+
+// scripts/review/profiles.ts
+init_runs();
+init_settled();
+init_testing();
+var PURPOSES = ["review", TESTING_PURPOSE];
+var SKILLS = {
+  plan: "review-plan",
+  explain: "review-explain",
+  "second-explain": "review-second-explain",
+  audit: "review-audit",
+  execute: "review-execute",
+  nearby: "review-nearby",
+  lenses: "review-lenses",
+  report: "review-report",
+  handoff: "review-handoff",
+  finish: "review-finish"
+};
+var INPUTS = {
+  plan: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
+  explain: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md", "org-misses.md"],
+  "second-explain": ["source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "intent.md", "files.md", "project.md"],
+  audit: ["meta.json", "intent.md", "plan.md", "tests.diff", "source.diff", "signals.md", MECHANICAL_FILE, "project.md"],
+  execute: ["meta.json", "plan.md", "audit.md", "project.md"],
+  nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
+  lenses: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md"],
+  report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
+  handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
+  // report.md stays an input for drafts made before v0.7, which have no complete review.json.
+  finish: ["meta.json", "review.json", "report.md", "report-prose.json", "checklist.md"]
+};
+var STAGE_LIMITS = {
+  plan: ["additionalFiles"],
+  explain: ["additionalFiles"],
+  "second-explain": ["additionalFiles"],
+  nearby: ["leads"],
+  lenses: ["additionalFiles"],
+  execute: ["probes"],
+  handoff: ["checks"]
+};
+var TESTING_INPUTS = {
+  execute: ["meta.json", "plan.md", "project.md"],
+  report: ["meta.json", "intent.md", "plan.md", "execute.md"],
+  handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"]
+};
+var TESTING_INSTRUCTION = 'purpose is "testing": this run tests the change and reviews no code. Explain, audit and nearby did not run, and nothing here records a code finding. Where the skill has a testing branch, take it; otherwise follow the skill as written.';
+var LITE_PASS = "report";
+var LITE_SKILL = "review-lite";
+var LITE_INPUTS = ["meta.json", "intent.md", "files.md", "source.diff", "tests.diff", "signals.md", MECHANICAL_FILE, "project.md", "org-misses.md", COMMENTS_FILE, NON_FINDINGS_FILE];
+var LITE_INSTRUCTION = "This is a Lite review: one pass in this session. Do not dispatch subagents, run a verifier, start the revert check or execute PR code. Write findings, report-prose.json and the rendered report as the skill says.";
+var STANDARD_LIMITS = {
+  plan: ["additionalFiles", "leads"],
+  explain: ["additionalFiles", "leads"],
+  audit: ["additionalFiles", "leads"],
+  report: ["additionalFiles"]
+};
+var OUTPUT_STAGES = ["plan", "explain", "audit", "execute", "report"];
+var NEEDS_DEEP_FILES = { plan: "plan.md", explain: "explain.md", audit: "audit.md" };
+var STANDARD_FREE_SEARCHES = 2;
+function standardSearchRule(file) {
+  return `Searches count at Standard: a search or listing past the diff and the context files (git grep, git ls-tree, Grep, Glob) is a lead, and counts toward budget.limits.leads. The first ${STANDARD_FREE_SEARCHES} in this stage are free, to locate code the diff names; check callers.md for callers before searching. Past the limit, record what you would search for as kind "unchecked", reason "limit", or write it under "## Needs Deep" in ${file}.`;
+}
+function standardScope(stage) {
+  const file = NEEDS_DEEP_FILES[stage];
+  if (file) return `Standard scope: look only at the intent's claims, removed behaviour, what signals.md flags, and untested high-risk cases. Open-ended reasoning past those (other callers, renames elsewhere, malformed inputs nobody claimed, configuration paths the diff doesn't touch) is Deep's. When you notice such a risk, or a lead past your limits, write one line naming it under "## Needs Deep" in ${file} and do not investigate it. The report copies that line as written: describe the risk, without plan case IDs or workspace file names. With nothing to add, leave the section out.`;
+  if (stage === "report") return 'Standard scope: consolidate what the stages found; do not investigate new risks. The renderer reads "## Needs Deep" from plan.md, explain.md and audit.md for its "Deep suggested" line.';
+  return null;
+}
+function standardInstructions(stage, testing) {
+  const scope = standardScope(stage);
+  const deepFile = NEEDS_DEEP_FILES[stage];
+  return [
+    ...scope && !(testing && stage === "report") ? [scope] : [],
+    ...stage === "plan" ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : [],
+    ...deepFile ? [standardSearchRule(deepFile)] : [],
+    ...OUTPUT_STAGES.includes(stage) && !testing ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : []
+  ];
+}
+function perStage(of) {
+  return Object.fromEntries(STAGES.flatMap((stage) => {
+    const list = of(stage);
+    return list.length ? [[stage, list]] : [];
+  }));
+}
+function build(purpose, level) {
+  const testing = purpose === TESTING_PURPOSE;
+  const standard = level === "standard";
+  const singlePass = level === "lite" ? LITE_PASS : void 0;
+  const fullStages = (of) => Object.fromEntries(STAGES.map((stage) => [stage, of(stage)]));
+  return {
+    purpose,
+    level,
+    ...testing ? { recordedPurpose: TESTING_PURPOSE } : {},
+    skills: fullStages((stage) => stage === singlePass ? LITE_SKILL : SKILLS[stage]),
+    inputs: fullStages((stage) => stage === singlePass ? LITE_INPUTS : testing && TESTING_INPUTS[stage] || INPUTS[stage]),
+    limits: fullStages((stage) => stage === singlePass ? ["additionalFiles"] : [.../* @__PURE__ */ new Set([...STAGE_LIMITS[stage] ?? [], ...standard ? STANDARD_LIMITS[stage] ?? [] : []])]),
+    instructions: perStage((stage) => [...testing ? [TESTING_INSTRUCTION] : [], ...standard ? standardInstructions(stage, testing) : []]),
+    closingInstructions: perStage((stage) => stage === singlePass ? [LITE_INSTRUCTION] : []),
+    ...standard ? { outputBudget: { budget: STANDARD_OUTPUT, stages: OUTPUT_STAGES } } : {},
+    ...singlePass ? { singlePass } : {},
+    explainScope: standard ? "targeted" : "full",
+    verifiesFindings: !testing && !singlePass,
+    readsSettled: !testing,
+    executeOnDemand: standard && !testing
+  };
+}
+var PROFILES = new Map(PURPOSES.flatMap((purpose) => STORED_LEVELS.map((level) => [`${purpose} ${level}`, build(purpose, level)])));
+function resolveProfile(purpose, level) {
+  if (!isStoredLevel(level)) throw new Error(`invalid review level: ${level}`);
+  return PROFILES.get(`${purpose} ${level}`);
+}
+var profileOf = (run) => resolveProfile(isTestingRun(run) ? TESTING_PURPOSE : "review", run.level);
+
+// scripts/review/revert-job.ts
+init_settings();
+init_target();
+import { existsSync as existsSync4, linkSync as linkSync2, mkdirSync as mkdirSync3, readdirSync, readFileSync as readFileSync5, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { join as join6 } from "node:path";
+var REVERT_LOCK = "revert-check.lock";
+function revertOff(run, settingOn) {
+  if (run.level === "lite") return "Lite runs no revert check";
+  if (run.mode === "headless") return "headless review does not run PR code";
+  if (kindOf(run.target) === "uncommitted") return UNCOMMITTED_REVERT;
+  if (!(run.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
+  return void 0;
+}
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+  try {
+    const stat = readFileSync5(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+  } catch {
+    return true;
+  }
+}
+function newestOwner(dir) {
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return void 0;
+  }
+  const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number));
+  if (generation === 0) return void 0;
+  let pid = 0;
+  try {
+    pid = JSON.parse(readFileSync5(join6(dir, String(generation)), "utf8")).pid;
+  } catch {
+  }
+  return { generation, pid, released: names.includes(`${generation}.released`) };
+}
+var live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
+function liveJob(ws) {
+  const owner = newestOwner(join6(ws, REVERT_LOCK));
+  return owner && live(owner) ? { pid: owner.pid } : void 0;
+}
+
+// scripts/tui/source.ts
 init_run_context();
 init_runs();
+init_settings();
 init_state();
 init_target();
 init_testing();
-import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
-import { join as join5 } from "node:path";
+init_usage();
 function summaryOf(run) {
   return {
     id: run.id,
+    state: run.state === "active" && leaseExpired(run) ? "interrupted" : run.state,
     pr: run.pr,
     target: run.target,
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target,
     level: run.level,
     qa: isTestingRun(run),
+    createdAt: run.createdAt,
     finishedAt: run.finishedAt,
     findings: run.findingCount ?? 0
+  };
+}
+function profileNote(profile, stage) {
+  if (!profile) return void 0;
+  if (profile.singlePass === stage) return "the whole review, in one pass";
+  if (profile.executeOnDemand && stage === "execute") return "only for an untested high-risk case";
+  return void 0;
+}
+function revertOf(run, stages, settingOn) {
+  const off = revertOff(run, settingOn);
+  if (off) return { state: "off", text: off };
+  const ws = join7(run.root, run.workspace);
+  try {
+    if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
+    const file = join7(ws, "revert-check.json");
+    if (existsSync5(file)) {
+      const saved = JSON.parse(readFileSync6(file, "utf8"));
+      if (saved.applicable === false) return { state: "done", text: `not applicable: ${saved.reason ?? "no reason given"}` };
+      const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === "number" && n > 0).map(([verdict, n]) => `${n} ${verdict}`);
+      return { state: "done", text: counts.length ? counts.join(" \xB7 ") : "no changed test case ran" };
+    }
+  } catch {
+  }
+  if (run.state !== "active" && run.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
+  const audit = stages.find((s) => s.stage === "audit")?.state;
+  if (audit === "pending" || audit === "failed") return { state: "waiting", text: "starts before the audit" };
+  return { state: "not run", text: audit === "skipped" ? "no audit in this run" : `the audit is ${audit ?? "absent"}` };
+}
+function revertSetting() {
+  try {
+    return loadSettings().stages.revertCheck;
+  } catch {
+    return DEFAULT_SETTINGS.stages.revertCheck;
+  }
+}
+function progressOf(db, run, measured, settingOn) {
+  const stages = stagesOf(db, run.key);
+  const details = runDetails(db, run, stages);
+  const next = nextStages(details.state, stages);
+  const going = details.state === "active" || details.state === "preparing";
+  const satisfied2 = (stage) => ["done", "skipped"].includes(stages.find((s) => s.stage === stage)?.state ?? (stage === "second-explain" || stage === "lenses" ? "skipped" : "pending"));
+  let profile;
+  try {
+    profile = profileOf(run);
+  } catch {
+    profile = void 0;
+  }
+  const views = stages.map((row2) => ({
+    stage: row2.stage,
+    state: row2.state,
+    ...row2.reason ? { reason: row2.reason } : {},
+    ...row2.startedAt ? { startedAt: row2.startedAt } : {},
+    ...row2.endedAt ? { endedAt: row2.endedAt } : {},
+    ...row2.model ? { model: row2.model } : {},
+    ...row2.inlineReason ? { inlineReason: row2.inlineReason } : {},
+    waitingOn: row2.state === "pending" && going ? PREREQUISITES[row2.stage].filter((s) => !satisfied2(s)) : [],
+    ready: (row2.state === "pending" || row2.state === "failed") && next.ready.includes(row2.stage),
+    ...profileNote(profile, row2.stage) ? { note: profileNote(profile, row2.stage) } : {}
+  }));
+  const row = budgetRowOf(db, run.key);
+  const tokens = tokensOf(db, run);
+  const fresh = measured ?? null;
+  const used = tokens !== null && run.state === "active" ? fresh : fresh ?? row?.used ?? null;
+  const { status } = assess({
+    tokens,
+    used,
+    decision: row?.decision ?? null,
+    mode: run.mode,
+    policy: run.config?.budget?.headless ?? "skip-optional",
+    stages
+  });
+  return {
+    run: summaryOf(run),
+    state: details.state,
+    mode: run.mode,
+    ...details.activity ? { activity: details.activity } : {},
+    ...details.waitingFor ? { waitingFor: details.waitingFor } : {},
+    ...details.disposition ? { disposition: details.disposition } : {},
+    ...details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {},
+    ...details.dispositionAt ? { dispositionAt: details.dispositionAt } : {},
+    createdAt: run.createdAt,
+    finishedAt: run.finishedAt,
+    stages: views,
+    budget: {
+      tokens: status.tokens,
+      used: status.used,
+      measured: fresh !== null,
+      recorded: row?.used ?? null,
+      state: status.state,
+      decision: status.decision,
+      checkpoint: status.decisionRequired,
+      optionalPending: status.optionalPending
+    },
+    revert: revertOf(run, stages, settingOn)
   };
 }
 function reviewOfRun(db, run) {
   const stored = reviewRecordOf(db, run.key)?.review;
   if (stored?.findings) return stored;
-  const file = join5(run.root, run.workspace, "review.json");
-  if (!existsSync3(file)) return void 0;
+  const file = join7(run.root, run.workspace, "review.json");
+  if (!existsSync5(file)) return void 0;
   let review;
   try {
-    review = JSON.parse(readFileSync4(file, "utf8"));
+    review = JSON.parse(readFileSync6(file, "utf8"));
   } catch (error) {
     throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run.id} --show\` prints its report`);
   }
@@ -31114,8 +31650,39 @@ function reviewOfRun(db, run) {
   if (problems.length) throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't a valid review: ${problems[0]}`);
   return review;
 }
+function cliBundle(from = dirname3(fileURLToPath2(import.meta.url))) {
+  const file = [join7(from, "reviewkit.mjs"), join7(from, "..", "..", "dist", "reviewkit.mjs")].find((path) => existsSync5(path));
+  if (!file) throw new Error("reviewkit ui: dist/reviewkit.mjs not found, so tokens can't be measured");
+  return file;
+}
+function measureInChild(root, id, active, signal) {
+  return new Promise((resolve3, reject) => {
+    execFile(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", cliBundle(), "status", id, "--verbose", "--json"],
+      { cwd: root, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 6e4 },
+      (error, stdout) => {
+        let out;
+        try {
+          out = JSON.parse(stdout);
+        } catch {
+          return reject(new Error(`tokens not measured: ${error?.message.split("\n")[0] ?? "no output from reviewkit status"}`));
+        }
+        const gaps = out.collection?.gaps ?? [];
+        if (active && out.collection?.fromRecord) return resolve3({ used: null, gaps: ["Only a saved usage record was found; the live host logs are missing or incomplete.", ...gaps] });
+        resolve3({ used: out.total ? inputOf(out.total.tokens) : null, gaps });
+      }
+    );
+  });
+}
 function openSource(root = repoRoot()) {
   const { db, repo } = openRepoDb(root);
+  const settingOn = revertSetting();
+  const known = (id) => {
+    const run = getRun(db, repo, id);
+    if (!run) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
+    return run;
+  };
   const finished = (id) => {
     const run = getRun(db, repo, id);
     if (!run) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
@@ -31127,6 +31694,12 @@ function openSource(root = repoRoot()) {
   return {
     root,
     recent: () => finishedRuns(db, repo).map(summaryOf),
+    active: () => activeRuns(db, repo).map(summaryOf),
+    progress: (id, used) => progressOf(db, known(id), used, settingOn),
+    measure: async (id, signal) => {
+      const run = known(id);
+      return measureInChild(root, id, run.state === "active", signal);
+    },
     open(id) {
       const run = finished(id);
       const review = reviewOfRun(db, run);
@@ -31143,25 +31716,26 @@ function openSource(root = repoRoot()) {
     close: () => db.close()
   };
 }
-function initialRun(recent, arg) {
+function initialRun(recent, arg, active = []) {
   if (arg === void 0) return recent[0]?.id;
   if (parseRunId(arg)) return arg;
+  const newest = (keep) => [...active, ...recent].filter(keep).sort((a, b) => (parseRunId(b.id)?.seq ?? 0) - (parseRunId(a.id)?.seq ?? 0))[0]?.id;
   if (/^[1-9]\d*$/.test(arg)) {
-    const found = recent.find((run) => run.pr === Number(arg));
-    if (!found) throw new Error(`reviewkit ui: PR #${arg} has no finished review here; \`reviewkit status ${arg}\` lists its runs`);
-    return found.id;
+    const found = newest((run) => run.pr === Number(arg));
+    if (!found) throw new Error(`reviewkit ui: PR #${arg} has no review here; \`reviewkit status ${arg}\` lists its runs`);
+    return found;
   }
   if (isTargetKey(arg)) {
-    const found = recent.find((run) => run.target === arg);
-    if (!found) throw new Error(`reviewkit ui: ${arg} has no finished review here; \`reviewkit status ${arg}\` lists its runs`);
-    return found.id;
+    const found = newest((run) => run.target === arg);
+    if (!found) throw new Error(`reviewkit ui: ${arg} has no review here; \`reviewkit status ${arg}\` lists its runs`);
+    return found;
   }
   throw new Error(`reviewkit ui: not a run, PR or target: ${arg}. usage: reviewkit ui [<run|pr>]`);
 }
 function safeSource(source) {
-  const clean2 = (read) => {
+  const clean2 = (read2) => {
     try {
-      return sanitize(read());
+      return sanitize(read2());
     } catch (error) {
       throw new Error(safeText(error instanceof Error ? error.message : String(error)));
     }
@@ -31169,7 +31743,23 @@ function safeSource(source) {
   return {
     root: safeText(source.root),
     recent: () => clean2(() => source.recent()),
+    active: () => clean2(() => source.active()),
     open: (id) => clean2(() => source.open(id)),
+    progress: (id, used) => clean2(() => source.progress(id, used)),
+    measure: (id, signal) => {
+      let measuring;
+      try {
+        measuring = source.measure(id, signal);
+      } catch (error) {
+        return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))));
+      }
+      return measuring.then(
+        (usage) => sanitize(usage),
+        (error) => {
+          throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+        }
+      );
+    },
     decide: (id, findingIds, decision, reason, kind) => source.decide(id, findingIds, decision, reason, kind).then(
       (lines) => sanitize(lines),
       (error) => {
@@ -31185,10 +31775,10 @@ var import_react37 = __toESM(require_react(), 1);
 
 // scripts/tui/editor.ts
 import { spawnSync } from "node:child_process";
-import { existsSync as existsSync4, realpathSync } from "node:fs";
-import { basename, isAbsolute as isAbsolute2, relative as relative2, resolve as resolve2 } from "node:path";
-function editorCommand(env3, file, at) {
-  const line = typeof at === "number" && Number.isInteger(at) && at > 0 ? at : 1;
+import { existsSync as existsSync6, realpathSync as realpathSync2 } from "node:fs";
+import { basename, isAbsolute as isAbsolute3, relative as relative2, resolve as resolve2 } from "node:path";
+function editorCommand(env3, file, at2) {
+  const line = typeof at2 === "number" && Number.isInteger(at2) && at2 > 0 ? at2 : 1;
   const [command, ...own] = (env3.VISUAL || env3.EDITOR || "vi").trim().split(/\s+/);
   const name = basename(command).replace(/\.exe$/i, "");
   if (/^(code|code-insiders|codium|cursor|windsurf)$/.test(name)) return { command, args: [...own, "--goto", `${file}:${line}`] };
@@ -31198,12 +31788,12 @@ function editorCommand(env3, file, at) {
 function checkoutFile(root, path) {
   const inside = (base, file2) => {
     const rel = relative2(base, file2);
-    return rel !== "" && !rel.startsWith("..") && !isAbsolute2(rel);
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute3(rel);
   };
   const file = resolve2(root, path);
   if (!inside(root, file)) return { problem: `${path} is outside this repository; not opening it.` };
-  if (!existsSync4(file)) return { problem: `${path} isn't in this checkout (${root}).` };
-  if (!inside(realpathSync(root), realpathSync(file))) return { problem: `${path} leads outside this repository; not opening it.` };
+  if (!existsSync6(file)) return { problem: `${path} isn't in this checkout (${root}).` };
+  if (!inside(realpathSync2(root), realpathSync2(file))) return { problem: `${path} leads outside this repository; not opening it.` };
   return { file };
 }
 function openInEditor(file, line, env3 = process.env) {
@@ -31232,6 +31822,7 @@ var GLYPH = {
 };
 var OUTCOME_GLYPH = { failed: "\u2717", worked: "\u2713", unclear: "?", person: "\u2026", untested: "\xB7" };
 var CHECK_GLYPH = { fail: "\u2717", pass: "\u2713", pending: " ", skip: "-" };
+var STAGE_GLYPH = { pending: "\xB7", running: "\u25B6", done: "\u2713", skipped: "-", failed: "\u2717" };
 
 // scripts/tui/components/Chrome.tsx
 var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
@@ -31323,11 +31914,11 @@ function layout(sections, { cursor, expanded, width, filter }) {
 var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
 var markText = (mark) => !mark ? "" : mark.decision === "filed" ? "filed" : `dismissed${mark.kind ? `: ${mark.kind}` : ""}`;
 function findingDetails(finding, mark) {
-  const at = locationOf(finding);
+  const at2 = locationOf(finding);
   const quote = "quote" in finding && finding.quote ? `  "${finding.quote}"` : "";
   const verification = "verification" in finding ? finding.verification : void 0;
   return [
-    ...at ? [{ label: "Where", text: `${locationText(at)}${quote}` }] : [],
+    ...at2 ? [{ label: "Where", text: `${locationText(at2)}${quote}` }] : [],
     { label: "Evidence", text: `(${finding.evidence.kind}) ${finding.evidence.text}` },
     ...finding.what ? [{ label: "Check", text: finding.what }] : [],
     ...finding.reason ? [{ label: "Why", text: finding.reason }] : [],
@@ -31342,12 +31933,12 @@ function findingSections(review, marks, width) {
     heading: section.name,
     items: review.findings.filter((f) => section.categories.includes(f.category)).map((finding) => {
       const mark = marks.get(finding.findingId);
-      const at = locationOf(finding);
+      const at2 = locationOf(finding);
       const label = section.name === "Also noted" ? `${finding.category}: ${titleOf2(finding)}` : titleOf2(finding);
       return {
         id: finding.findingId,
-        location: at,
-        search: [titleOf2(finding), finding.rule, finding.category, at?.path, finding.evidence.text, finding.fix],
+        location: at2,
+        search: [titleOf2(finding), finding.rule, finding.category, at2?.path, finding.evidence.text, finding.fix],
         head: (selected) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { color: riskColor(finding.risk), children: [
             mark ? mark.decision === "filed" ? GLYPH.filed : GLYPH.dismissed : GLYPH.finding,
@@ -31362,9 +31953,9 @@ function findingSections(review, marks, width) {
             markText(mark),
             "]"
           ] }) : null,
-          wide && at ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { color: MUTED, children: [
+          wide && at2 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { color: MUTED, children: [
             "  ",
-            locationText(at)
+            locationText(at2)
           ] }) : null
         ] }),
         details: () => findingDetails(finding, mark)
@@ -31494,7 +32085,9 @@ var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
 var HELP = {
   findings: "j/k move \xB7 enter expand \xB7 e editor \xB7 f file \xB7 d dismiss \xB7 / filter \xB7 ? help \xB7 q quit",
   other: "j/k move \xB7 enter expand \xB7 e editor \xB7 / filter \xB7 tab switch \xB7 ? help \xB7 q quit",
-  picker: "j/k move \xB7 enter open \xB7 / filter \xB7 esc back \xB7 q quit"
+  picker: "j/k move \xB7 enter open \xB7 / filter \xB7 esc back \xB7 q quit",
+  progress: "j/k scroll \xB7 r runs \xB7 q quit \xB7 updates every second",
+  progressDone: "enter open the report \xB7 r runs \xB7 q quit"
 };
 var KEYS = [
   ["j / k, \u2193 / \u2191", "move"],
@@ -31505,7 +32098,7 @@ var KEYS = [
   ["e", "open path:line in $VISUAL or $EDITOR"],
   ["f", "finding file: record that you filed it, and where"],
   ["d", "finding dismiss: contradicted, decided or not worth it"],
-  ["r", "pick another finished review"],
+  ["r", "pick another run, finished or still going"],
   ["?", "this help"],
   ["q, Ctrl-C", "quit"]
 ];
@@ -31579,15 +32172,15 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
     }).catch((error) => setMessage({ text: `refused: ${error.message}`, tone: "bad" })).finally(() => setBusy(false));
   };
   const openEditor = async () => {
-    const at = selected?.location;
-    if (!at) return setMessage({ text: "Nothing to open here: this row has no path:line." });
-    const found = checkoutFile(source.root, at.path);
+    const at2 = selected?.location;
+    if (!at2) return setMessage({ text: "Nothing to open here: this row has no path:line." });
+    const found = checkoutFile(source.root, at2.path);
     if ("problem" in found) return setMessage({ text: found.problem, tone: "warn" });
     let problem;
     await suspendTerminal(() => {
-      problem = openInEditor(found.file, at.line);
+      problem = openInEditor(found.file, at2.line);
     });
-    setMessage(problem ? { text: problem, tone: "bad" } : { text: `opened ${at.path}:${at.line}` });
+    setMessage(problem ? { text: problem, tone: "bad" } : { text: `opened ${at2.path}:${at2.line}` });
   };
   use_input_default((input, key) => {
     setMessage(void 0);
@@ -31702,9 +32295,10 @@ function RunPicker({ runs, current, width, height, onOpen, onBack }) {
   const { exit } = useApp();
   const [filter, setFilter] = (0, import_react38.useState)("");
   const [filtering, setFiltering] = (0, import_react38.useState)(false);
-  const shown = runs.filter((run) => matches(filter, run.id, run.subject, run.level, run.qa ? "qa" : "review"));
+  const shown = runs.filter((run) => matches(filter, run.id, run.subject, run.level, run.qa ? "qa" : "review", run.state));
+  const going = runs.filter((run) => run.state !== "finished").length;
   const [cursor, setCursor] = (0, import_react38.useState)(() => Math.max(0, shown.findIndex((run) => run.id === current)));
-  const at = Math.min(cursor, Math.max(0, shown.length - 1));
+  const at2 = Math.min(cursor, Math.max(0, shown.length - 1));
   use_input_default((input, key) => {
     if (filtering) {
       if (key.return || key.escape) {
@@ -31721,36 +32315,42 @@ function RunPicker({ runs, current, width, height, onOpen, onBack }) {
     if (input === "q") return exit();
     if (key.escape) return filter ? setFilter("") : onBack?.();
     if (input === "/") return setFiltering(true);
-    if (input === "j" || key.downArrow) return setCursor(Math.min(at + 1, shown.length - 1));
-    if (input === "k" || key.upArrow) return setCursor(Math.max(at - 1, 0));
-    if ((key.return || input === " ") && shown[at]) return onOpen(shown[at].id);
+    if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, shown.length - 1));
+    if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
+    if ((key.return || input === " ") && shown[at2]) return onOpen(shown[at2].id);
   });
   const idWidth = Math.max(4, ...runs.map((run) => run.id.length)) + 2;
   const rows = shown.length ? shown.map((run, i) => ({
     key: run.id,
     node: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: i === at ? ACCENT : void 0, bold: i === at, children: [
-        i === at ? `${GLYPH.cursor} ` : "  ",
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: i === at2 ? ACCENT : void 0, bold: i === at2, children: [
+        i === at2 ? `${GLYPH.cursor} ` : "  ",
         run.id.padEnd(idWidth)
       ] }),
       run.subject.padEnd(10),
       " ",
       `${run.level}${run.qa ? " QA" : ""}`.padEnd(12),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, children: [
+      run.state === "finished" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, children: [
         width >= 70 ? `${when(run.finishedAt)}  ` : "",
         run.qa ? "" : `${run.findings} finding${run.findings === 1 ? "" : "s"}`
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: run.state === "active" || run.state === "preparing" ? ACCENT : TONE.warn, children: [
+        run.state === "active" || run.state === "preparing" ? STAGE_GLYPH.running : "!",
+        " ",
+        run.state === "active" ? "running" : run.state,
+        width >= 70 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: `  since ${when(run.createdAt)}` }) : null
       ] }),
       run.id === current ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: "  (open)" }) : null
     ] })
-  })) : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: runs.length ? `Nothing matches /${filter}.` : "No finished reviews in this repository yet. Start one with /review <N> in Claude Code or $review <N> in Codex; `reviewkit doctor` checks the setup first." }) }];
+  })) : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: runs.length ? `Nothing matches /${filter}.` : "No reviews in this repository yet. Start one with /review <N> in Claude Code or $review <N> in Codex; `reviewkit doctor` checks the setup first." }) }];
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, wrap: "truncate-end", children: "ReviewKit \xB7 finished reviews in this repository" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, wrap: "truncate-end", children: "ReviewKit \xB7 reviews in this repository" }) }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, wrap: "truncate-end", children: [
-      runs.length,
+      going ? `${going} still going \xB7 ` : "",
+      runs.length - going,
       " finished \xB7 newest first"
     ] }) }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Rule, { width }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Viewport, { rows, focus: [at, at], height: Math.max(1, height - 4), width }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Viewport, { rows, focus: [at2, at2], height: Math.max(1, height - 4), width }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Footer, { width, left: filtering ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "/" }),
       filter,
@@ -31762,61 +32362,329 @@ function RunPicker({ runs, current, width, height, onOpen, onBack }) {
   ] });
 }
 
-// scripts/tui/app.tsx
+// scripts/tui/screens/RunProgress.tsx
+var import_react39 = __toESM(require_react(), 1);
+
+// scripts/tui/progress.ts
+init_usage();
+var settled = (progress) => progress.state === "finished" || progress.state === "abandoned";
+function duration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1e3));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+var at = (iso) => {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(t) ? void 0 : t;
+};
+function runElapsed(progress, now2) {
+  const start = at(progress.createdAt);
+  if (start === void 0) return "-";
+  const end = at(progress.finishedAt) ?? (progress.state === "active" || progress.state === "preparing" ? now2 : at(progress.dispositionAt) ?? now2);
+  return duration(end - start);
+}
+function stageElapsed(stage, now2) {
+  const start = at(stage.startedAt);
+  if (start === void 0) return "";
+  if (stage.state === "running") return duration(now2 - start);
+  const end = at(stage.endedAt);
+  return end === void 0 ? "" : duration(end - start);
+}
+var STAGE_TONE = {
+  pending: void 0,
+  running: "accent",
+  done: "good",
+  skipped: "muted",
+  failed: "bad"
+};
+function stageDetail(stage) {
+  const parts = [];
+  switch (stage.state) {
+    case "skipped":
+    case "failed":
+      parts.push(stage.reason ?? (stage.state === "failed" ? "Stage failed" : "no reason recorded"));
+      break;
+    case "pending":
+      parts.push(stage.ready ? "ready to begin" : stage.waitingOn.length ? `after ${stage.waitingOn.join(", ")}` : "not begun");
+      break;
+    case "done":
+      if (stage.model) parts.push(stage.model);
+      if (stage.inlineReason) parts.push(`ran inline: ${stage.inlineReason}`);
+      break;
+    case "running":
+      break;
+  }
+  if (stage.note && (stage.state === "pending" || stage.state === "running")) parts.push(stage.note);
+  return parts.join(" \xB7 ");
+}
+function runLine(progress, now2) {
+  const elapsed = runElapsed(progress, now2);
+  const running = progress.stages.filter((s) => s.state === "running").map((s) => s.stage);
+  const ready = progress.stages.filter((s) => s.ready).map((s) => s.stage);
+  switch (progress.state) {
+    case "finished":
+      return { text: `Finished in ${elapsed} \xB7 enter opens the report`, tone: "good" };
+    case "abandoned":
+      return { text: `Stopped after ${elapsed}: ${progress.disposition ?? "abandoned"}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ""}`, tone: "bad" };
+    case "interrupted":
+      return { text: `Interrupted after ${elapsed}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ""}`, tone: "warn" };
+    case "preparing":
+      return { text: `Preparing the workspace \xB7 ${elapsed}`, tone: "accent" };
+    case "active":
+      if (progress.activity === "waiting") return { text: `Waiting for the ${progress.waitingFor ?? "reviewer"}: answer in the agent session \xB7 ${elapsed}`, tone: "warn" };
+      if (progress.activity === "draft") return { text: `Headless draft ready; finish it from an agent session \xB7 ${elapsed}`, tone: "accent" };
+      if (running.length) return { text: `Running ${running.join(", ")} \xB7 ${elapsed}`, tone: "accent" };
+      if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work \xB7 ${elapsed}`, tone: "warn" };
+      return { text: `${ready.length ? `Next: ${ready.join(", ")}` : "Between stages"} \xB7 ${elapsed}`, tone: "accent" };
+  }
+}
+function tokensLine(budget, gaps, measuredAgo) {
+  const tokens = budget.tokens === null ? "" : formatTokens(budget.tokens);
+  const when2 = measuredAgo === void 0 ? "" : ` \xB7 ${budget.measured ? "measured" : "checked"} ${duration(measuredAgo)} ago`;
+  const used = budget.used === null ? void 0 : `~${formatTokens(budget.used)}${budget.measured ? "" : " (last recorded)"}`;
+  const unknown = measuredAgo === void 0 ? "not measured yet" : gaps[0]?.replace(/\.$/, "") ?? "no usage in the host logs yet";
+  const recorded = budget.used === null && budget.recorded !== null ? ` \xB7 last recorded ~${formatTokens(budget.recorded)}` : "";
+  switch (budget.state) {
+    case "none":
+      return { text: `${used ? `${used} input tokens` : unknown} \xB7 no token budget${used ? "" : recorded}${when2}` };
+    case "unmeasured":
+      return { text: `? of ${tokens} input tokens \xB7 ${unknown}${recorded}${when2}` };
+    case "within":
+      return { text: `${used} of ${tokens} input tokens \xB7 within the soft budget${when2}`, tone: "good" };
+    case "spent": {
+      const next = budget.decision === "continue" ? "; continued past it" : budget.decision === "finish" ? "; optional work stopped" : budget.checkpoint ? "; the agent asks at its next `next` or `work` call" : "";
+      return { text: `${used} of ${tokens} input tokens \xB7 budget spent${next}${when2}`, tone: budget.decision ? "warn" : "bad" };
+    }
+  }
+}
+var REVERT_TONE = {
+  off: "muted",
+  waiting: "muted",
+  "not run": "muted",
+  running: "accent",
+  done: "good"
+};
+function checkpointLines(progress) {
+  const { budget, run } = progress;
+  if (!budget.checkpoint) return [];
+  return [
+    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(", ")}); the agent asks at its next \`next\` or \`work\` call.`,
+    "Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.",
+    `It records the answer with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`.`
+  ];
+}
+
+// scripts/tui/screens/RunProgress.tsx
 var import_jsx_runtime8 = __toESM(require_jsx_runtime(), 1);
+var POLL_MS = 1e3;
+var MEASURE_MS = 15e3;
+var SLOW_MEASURE_MS = 300;
+var BACKOFF_MS = 6e4;
+var colour = (tone) => tone === "muted" ? MUTED : tone === "accent" ? ACCENT : tone ? TONE[tone] : void 0;
+function read(source, id, measured) {
+  try {
+    return { progress: source.progress(id, measured) };
+  } catch (error) {
+    return { error: safeText(error.message) };
+  }
+}
+function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onReport, onPick }) {
+  const { exit } = useApp();
+  const measured = (0, import_react39.useRef)(void 0);
+  const stopped = (0, import_react39.useRef)(false);
+  const [state, setState] = (0, import_react39.useState)(() => read(source, id, void 0));
+  const [now2, setNow] = (0, import_react39.useState)(() => Date.now());
+  const [usage, setUsage] = (0, import_react39.useState)();
+  const [scroll, setScroll] = (0, import_react39.useState)(0);
+  const progress = state.progress;
+  const done = progress ? settled(progress) : false;
+  (0, import_react39.useEffect)(() => {
+    if (done) return;
+    const timer = setInterval(() => {
+      if (stopped.current) return;
+      setNow(Date.now());
+      const next = read(source, id, measured.current);
+      if (next.progress && settled(next.progress)) stopped.current = true;
+      setState((previous) => next.progress ? next : { progress: previous.progress, error: next.error });
+    }, pollMs);
+    return () => clearInterval(timer);
+  }, [source, id, pollMs, done]);
+  (0, import_react39.useEffect)(() => {
+    if (done) return;
+    const abort = new AbortController();
+    let busy = false;
+    let due = 0;
+    const measure = () => {
+      if (busy || stopped.current || Date.now() < due) return;
+      busy = true;
+      const started = Date.now();
+      source.measure(id, abort.signal).then(
+        (result) => {
+          if (abort.signal.aborted || stopped.current) return;
+          measured.current = result.used;
+          setUsage({ ...result, at: Date.now() });
+          const next = read(source, id, result.used);
+          if (next.progress && settled(next.progress)) stopped.current = true;
+          if (next.progress) setState(next);
+        },
+        (error) => {
+          if (!abort.signal.aborted) setUsage({ used: null, gaps: [safeText(error.message)], at: Date.now() });
+        }
+      ).finally(() => {
+        busy = false;
+        due = Date.now() + (Date.now() - started > SLOW_MEASURE_MS ? BACKOFF_MS : measureMs);
+      });
+    };
+    const first = setTimeout(measure, 0);
+    const timer = setInterval(measure, Math.min(pollMs, measureMs));
+    return () => {
+      abort.abort();
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [source, id, pollMs, measureMs, done]);
+  const checkpoint = progress ? checkpointLines(progress).flatMap((text2) => wrap(text2, width - 2)) : [];
+  const bodyHeight = Math.max(1, height - 6 - checkpoint.length);
+  const maxScroll = Math.max(0, (progress?.stages.length ?? 0) - bodyHeight);
+  const offset = Math.min(scroll, maxScroll);
+  use_input_default((input, key) => {
+    if (input === "q") return exit();
+    if (input === "r") return onPick();
+    if (key.return && progress?.state === "finished") return onReport(id);
+    if (input === "j" || key.downArrow) return setScroll(Math.min(offset + 1, maxScroll));
+    if (input === "k" || key.upArrow) return setScroll(Math.max(0, offset - 1));
+  });
+  if (!progress) {
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: state.error ?? `run ${id} can't be read` }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Footer, { width, left: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: "r runs \xB7 q quit" }) })
+    ] });
+  }
+  const line = runLine(progress, now2);
+  const lineGlyph = line.tone === "accent" ? STAGE_GLYPH.running : TONE_GLYPH[line.tone];
+  const tokens = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now2 - usage.at : void 0);
+  const title = `ReviewKit \xB7 ${progress.run.subject} \xB7 ${progress.run.level}${progress.run.qa ? " QA" : ""}`;
+  const right = `run ${progress.run.id}`;
+  const stageWidth = Math.max(...progress.stages.map((s) => s.stage.length)) + 1;
+  const rows = progress.stages.map((stage) => {
+    const time = stageElapsed(stage, now2);
+    return {
+      key: stage.stage,
+      node: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: colour(STAGE_TONE[stage.state]), children: `  ${STAGE_GLYPH[stage.state]} ` }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: stage.state === "running", children: stage.stage.padEnd(stageWidth) }),
+        width >= 80 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: colour(STAGE_TONE[stage.state]), children: stage.state.padEnd(8) }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { color: MUTED, children: [
+          time.padStart(7),
+          "  "
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: stage.state === "failed" ? TONE.bad : MUTED, children: stageDetail(stage) })
+      ] })
+    };
+  });
+  const footer = state.error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, children: state.error }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: progress.state === "finished" ? HELP.progressDone : HELP.progress });
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate(title, Math.max(1, width - right.length - 2)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: width >= 50 ? right : "" })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { bold: true, color: colour(line.tone), wrap: "truncate-end", children: [
+      lineGlyph,
+      " ",
+      line.text
+    ] }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, children: "Tokens  " }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: colour(tokens.tone), children: tokens.text })
+    ] }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, children: "Revert  " }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: colour(REVERT_TONE[progress.revert.state]), children: progress.revert.state }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: ` \xB7 ${progress.revert.text}` })
+    ] }) }),
+    checkpoint.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.warn, bold: i === 0, wrap: "truncate-end", children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text2}` }) }, `checkpoint:${i}`)),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Rule, { width }),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Viewport, { rows, focus: [offset, Math.min(rows.length - 1, offset + bodyHeight - 1)], height: bodyHeight, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Footer, { width, left: footer })
+  ] });
+}
+
+// scripts/tui/app.tsx
+var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
 var MIN_SIZE = { columns: 40, rows: 10 };
 function TooSmall({ width }) {
   const { exit } = useApp();
   use_input_default((input) => {
     if (input === "q") exit();
   });
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
 }
-function App2({ source: given, initial, size }) {
-  const source = (0, import_react39.useMemo)(() => safeSource(given), [given]);
+function App2({ source: given, initial, watch, size, pollMs, measureMs }) {
+  const source = (0, import_react40.useMemo)(() => safeSource(given), [given]);
   const terminal = use_window_size_default();
   const width = size?.columns ?? terminal.columns ?? 80;
   const height = size?.rows ?? terminal.rows ?? 24;
-  const [opened, setOpened] = (0, import_react39.useState)(() => initial && sanitize(initial));
-  const [picking, setPicking] = (0, import_react39.useState)(!initial);
-  const [recent, setRecent] = (0, import_react39.useState)(() => initial ? [] : source.recent());
-  const [error, setError] = (0, import_react39.useState)();
-  if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(TooSmall, { width });
-  if (picking || !opened) {
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+  const [opened, setOpened] = (0, import_react40.useState)(() => initial && sanitize(initial));
+  const [screen, setScreen] = (0, import_react40.useState)(() => watch !== void 0 ? { name: "progress", id: watch } : initial ? { name: "browser" } : { name: "picker" });
+  const [runs, setRuns] = (0, import_react40.useState)(() => screen.name === "picker" ? [...source.active(), ...source.recent()] : []);
+  const [error, setError] = (0, import_react40.useState)();
+  const [back, setBack] = (0, import_react40.useState)();
+  const list = () => setRuns([...source.active(), ...source.recent()]);
+  const pick = () => {
+    list();
+    setBack(screen);
+    setScreen({ name: "picker" });
+  };
+  const report = (id) => {
+    try {
+      setOpened(source.open(id));
+      setBack(void 0);
+      setScreen({ name: "browser" });
+      setError(void 0);
+    } catch (e) {
+      setError(e.message);
+      list();
+      setScreen({ name: "picker" });
+    }
+  };
+  if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(TooSmall, { width });
+  if (screen.name === "progress") {
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(RunProgress, { source, id: screen.id, width, height, pollMs, measureMs, onReport: report, onPick: pick }, screen.id);
+  }
+  if (screen.name === "picker" || !opened) {
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         RunPicker,
         {
-          runs: recent,
-          current: opened?.run.id,
+          runs,
+          current: back?.name === "progress" ? back.id : back?.name === "browser" ? opened?.run.id : void 0,
           width,
           height: error ? height - 1 : height,
           onOpen: (id) => {
-            try {
-              setOpened(source.open(id));
-              setPicking(false);
+            const run = runs.find((r) => r.id === id);
+            if (run && run.state !== "finished") {
               setError(void 0);
-            } catch (e) {
-              setError(e.message);
+              setBack(void 0);
+              return setScreen({ name: "progress", id });
             }
+            report(id);
           },
-          onBack: opened ? () => setPicking(false) : void 0
+          onBack: back && back.name !== "picker" ? () => setScreen(back) : void 0
         }
       ),
-      error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: error }) : null
+      error ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: error }) : null
     ] });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
     ReportBrowser,
     {
       opened,
       source,
       width,
       height,
-      onPick: () => {
-        setRecent(source.recent());
-        setPicking(true);
-      },
+      onPick: pick,
       onReload: () => setOpened(source.open(opened.run.id))
     },
     opened.run.id
@@ -31824,14 +32692,20 @@ function App2({ source: given, initial, size }) {
 }
 
 // scripts/tui/index.tsx
-var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
 async function main({ positionals }) {
   if (positionals.length > 1) usageError("usage: reviewkit ui [<run|pr>]");
   const source = openSource();
   try {
-    const id = initialRun(source.recent(), positionals[0]);
-    const initial = id === void 0 ? void 0 : source.open(id);
-    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime9.jsx)(App2, { source, initial }), {
+    const id = initialRun(source.recent(), positionals[0], source.active());
+    let initial;
+    let watch;
+    if (id !== void 0) {
+      const { run } = safeSource(source).progress(id);
+      if (run.state === "finished") initial = source.open(id);
+      else watch = id;
+    }
+    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime10.jsx)(App2, { source, initial, watch }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

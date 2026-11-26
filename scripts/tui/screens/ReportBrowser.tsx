@@ -22,7 +22,7 @@ import { HELP, helpRows } from '../components/Help'
 export const ACTIONS = [
   { key: 'f', command: 'finding file', does: 'record that you filed the finding, and where' },
   { key: 'd', command: 'finding dismiss', does: 'dismiss it: contradicted, decided or not worth it' },
-  { key: 'r', command: 'status', does: 'pick another finished review' },
+  { key: 'r', command: 'status', does: 'pick another run, finished or still going' },
 ] as const
 
 const KINDS = [
