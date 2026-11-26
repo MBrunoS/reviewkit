@@ -47,7 +47,7 @@ import type { Db } from '../review/state'
 import { describeTarget, prKey, short } from '../review/target'
 import { TESTING_PURPOSE } from '../review/testing'
 import { safeText, sanitize } from './model'
-import { runGroup } from './process-group'
+import { runGroup, withoutSession } from './process-group'
 import { cliBundle } from './source'
 import type { Purpose, TargetChoice } from './start'
 
@@ -331,20 +331,8 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
   })
 }
 
-/**
- * Environment variables that tie a CLI command to a session or a headless
- * launcher. The wizard's run start must not inherit them: with
- * REVIEWKIT_SESSION set (run start tells Ultra users to set it), the run would
- * belong to that session, and the agent asked to resume it would be refused.
- */
-export const SESSION_ENV = ['REVIEWKIT_SESSION', 'REVIEWKIT_HEADLESS_RUN', 'REVIEWKIT_HEADLESS_STAGE'] as const
-
-/** `env` without SESSION_ENV. */
-export function withoutSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const clean = { ...env }
-  for (const name of SESSION_ENV) delete clean[name]
-  return clean
-}
+// SESSION_ENV and withoutSession live in process-group.ts, which the review screen's run commands share.
+export { SESSION_ENV, withoutSession } from './process-group'
 
 /** What `reviewkit run start` did: its exit code and what it printed. */
 export interface StartOutcome { code: number; stdout: string; stderr: string }

@@ -152,3 +152,18 @@ export function runGroup(command: string, args: readonly string[], { cwd, env, s
     child.on('close', (code) => done(code))
   })
 }
+
+/**
+ * Environment variables that tie a CLI command to a session or a headless
+ * launcher. The wizard's run start, and the review screen's run cancel and finish, must not inherit them: with
+ * REVIEWKIT_SESSION set (run start tells Ultra users to set it), the run would
+ * belong to that session, and the agent asked to resume it would be refused.
+ */
+export const SESSION_ENV = ['REVIEWKIT_SESSION', 'REVIEWKIT_HEADLESS_RUN', 'REVIEWKIT_HEADLESS_STAGE'] as const
+
+/** `env` without SESSION_ENV. */
+export function withoutSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean = { ...env }
+  for (const name of SESSION_ENV) delete clean[name]
+  return clean
+}
