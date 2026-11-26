@@ -81,7 +81,11 @@ export interface RunProgress {
 export interface Usage {
   used: number | null
   gaps: string[]
+  /** Input tokens per stage, as `status --verbose` attributes the host logs' calls ("setup" and "other" too), with their calls and models. */
+  stages?: Record<string, StageUsage>
 }
+
+export interface StageUsage { tokens: number; calls: number; models: string[] }
 
 /** The run has stopped changing: polling it again shows nothing new. */
 export const settled = (progress: Pick<RunProgress, 'state'>): boolean => progress.state === 'finished' || progress.state === 'abandoned'
@@ -150,7 +154,7 @@ export function runLine(progress: RunProgress, now: number): { text: string; ton
   const ready = progress.stages.filter((s) => s.ready).map((s) => s.stage)
   switch (progress.state) {
     case 'finished':
-      return { text: `Finished in ${elapsed} · enter opens the report`, tone: 'good' }
+      return { text: `Finished in ${elapsed}`, tone: 'good' }
     case 'abandoned':
       return { text: `Stopped after ${elapsed}: ${progress.disposition ?? 'abandoned'}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ''}`, tone: 'bad' }
     case 'interrupted':

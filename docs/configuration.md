@@ -77,7 +77,7 @@ printf '%s' '{"stages":{"secondExplain":true}}' | reviewkit settings set --json
 printf '%s' '{"rates":"/home/me/reviewkit-rates.json"}' | reviewkit settings set --json
 ```
 
-- **What's in force here:** `reviewkit settings` prints what a review in the current repository will run, each optional stage with a reason when it's off. The `review` entry point reads it first. In `reviewkit ui`, `s` shows the same, read-only ([tui.md](tui.md#settings-and-doctor)).
+- **What's in force here:** `reviewkit settings` prints what a review in the current repository will run, each optional stage with a reason when it's off. The `review` entry point reads it first. In `reviewkit ui`, `s` shows the same and edits your settings, saving through `settings set --json`'s own code ([tui.md](tui.md#settings-and-doctor)).
 
 ### Review retention
 

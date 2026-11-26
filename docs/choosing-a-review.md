@@ -10,7 +10,7 @@ A review has three choices. Each has a default, so `/reviewkit:review` (or `$rev
 | **Level**: how deep | Picked from the change's size and risk | You want a quick look, or more than the route gave you |
 | **Purpose**: code review or QA | A code review | You test changes rather than read code |
 
-In a terminal, `reviewkit run start --help` lists the same flags in these groups, and `reviewkit ui` (`n` in its list of runs) walks through them with the level routing picks and each level's estimate, ending on the `run start` command it runs. Once a review has finished, `reviewkit ui` browses it there ([tui.md](tui.md)).
+In a terminal, `reviewkit run start --help` lists the same flags in these groups, and `reviewkit ui` (Start a review on its Home, or `n`) walks through them with the level routing picks and each level's estimate, ending on the `run start` command it runs. Once a review has finished, `reviewkit ui` browses it there ([tui.md](tui.md)).
 
 ## Target
 

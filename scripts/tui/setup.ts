@@ -1,6 +1,6 @@
 /**
- * What the settings screen (#124) reads: `reviewkit settings` and
- * `reviewkit doctor`, read-only. The settings are the object `settings`
+ * What the settings screen (#124) reads and writes: `reviewkit settings`,
+ * `reviewkit settings set --json` (applySettingsPatch) and `reviewkit doctor`. The settings are the object `settings`
  * prints (settingsInForce), read in process: a file or two. The doctor runs
  * gh, git and the agent CLIs, and `gh auth status` reaches GitHub, so it runs
  * as `reviewkit doctor --json` in a child process, like the token measurement
@@ -8,12 +8,12 @@
  * stops it, with every program it started.
  */
 import type { Check } from '../review/doctor'
-import { settingsInForce, type SettingsInForce } from '../review/settings'
+import { applySettingsPatch, loadSettings, settingsInForce, type SettingsInForce, type SettingsPatch, type UserSettings } from '../review/settings'
 import { safeText, sanitize } from './model'
 import { spawnGroup, stopGroup } from './process-group'
 import { cliBundle } from './source'
 
-export type { Check, SettingsInForce }
+export type { Check, SettingsInForce, SettingsPatch, UserSettings }
 
 export interface DoctorResult {
   ready: boolean
@@ -23,6 +23,10 @@ export interface DoctorResult {
 export interface SetupSource {
   /** What `reviewkit settings` prints. Throws when the settings file can't be read. */
   settings(): SettingsInForce
+  /** The settings file itself, defaults filled in: what the settings screen edits. Without it, the screen is read-only. */
+  user?(): UserSettings
+  /** Save `patch` as `reviewkit settings set --json` does; throws, saving nothing, when it is refused. */
+  save?(patch: SettingsPatch): void
   /** What `reviewkit doctor --json` prints, from a child process; `signal` stops it. */
   doctor(signal?: AbortSignal): Promise<DoctorResult>
 }
@@ -78,6 +82,8 @@ export function doctorInChild(root: string, signal?: AbortSignal, { bundle = cli
 export function openSetup(root: string): SetupSource {
   return {
     settings: () => settingsInForce(process.env, root),
+    user: () => loadSettings(process.env),
+    save: (patch) => { applySettingsPatch(patch, process.env) },
     doctor: (signal) => doctorInChild(root, signal),
   }
 }
@@ -93,6 +99,8 @@ export function safeSetup(setup: SetupSource): SetupSource {
         throw message(error)
       }
     },
+    ...(setup.user ? { user: () => { try { return sanitize(setup.user!()) } catch (error) { throw message(error) } } } : {}),
+    ...(setup.save ? { save: (patch: SettingsPatch) => { try { setup.save!(patch) } catch (error) { throw message(error) } } } : {}),
     doctor: (signal) => {
       let running: Promise<DoctorResult>
       try {

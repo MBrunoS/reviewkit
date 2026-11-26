@@ -71,3 +71,68 @@ export function fixtureSource(runs: { id: string; review: Review; finishedAt?: s
   }
   return { source, decisions }
 }
+
+/**
+ * The columns of a frame's rightmost pane: where the rule under its title runs
+ * (`━━──────`), which is exactly the pane's inner width. Undefined when no pane
+ * has a rule (a frame drawn without panes).
+ */
+export function rightPane(frame: string): [number, number] | undefined {
+  for (const line of frame.split('\n')) {
+    const last = [...line.matchAll(/[━─]{4,}/g)].at(-1)
+    if (last) return [last.index!, last.index! + last[0].length]
+  }
+  return undefined
+}
+
+/** The title of the frame's bottom pane: the row over the last rule, without what its right end says. */
+export function bottomTitle(frame: string): string | undefined {
+  const lines = frame.split('\n')
+  let at = -1
+  let from = 0
+  lines.forEach((line, i) => { const m = /[━─]{4,}/.exec(line); if (m) { at = i; from = m.index } })
+  return at > 0 ? lines[at - 1].slice(from).trim().split(/\s{2,}/)[0] : undefined
+}
+
+/** The title of the frame's rightmost pane, its focus mark aside. */
+export function rightTitle(frame: string): string | undefined {
+  const at = rightPane(frame)
+  const lines = frame.split('\n')
+  const rule = lines.findIndex((line) => /[━─]{4,}/.test(line))
+  return at && rule > 0 ? lines[rule - 1].slice(at[0], at[1]).replace(/^[▍\s]+/, '').trimEnd() : undefined
+}
+
+/**
+ * The text of a frame's rightmost pane, lines joined and runs of whitespace
+ * made one space: what a pane says, whatever the width wrapped it at.
+ */
+export function paneText(frame: string): string {
+  return paneLines(frame).join(' ').replace(/\s+/g, ' ')
+}
+
+/** `text` with its runs of whitespace made one space, to look for in paneText. */
+export const flat = (text: string): string => text.replace(/\s+/g, ' ')
+
+/** The inside of each line's rightmost pane, exactly: the columns under its rule. */
+export function paneLines(frame: string): string[] {
+  const at = rightPane(frame)
+  return frame.split('\n').map((line) => (at ? line.slice(at[0], at[1]) : line.replace(/^\s{2}/, '')))
+}
+
+/**
+ * ink-testing-library's stdout says it is 100 columns, and Ink draws nothing
+ * right of that correctly: give it `columns` while `run` runs, then put it back.
+ */
+export async function withColumns<T>(columns: number, run: () => Promise<T>): Promise<T> {
+  const { render } = await import('ink-testing-library')
+  const probe = render(null as never)
+  const proto = Object.getPrototypeOf(probe.stdout) as object
+  probe.unmount()
+  const before = Object.getOwnPropertyDescriptor(proto, 'columns')!
+  Object.defineProperty(proto, 'columns', { get: () => columns, configurable: true })
+  try {
+    return await run()
+  } finally {
+    Object.defineProperty(proto, 'columns', before)
+  }
+}

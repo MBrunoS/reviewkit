@@ -102,7 +102,7 @@ describe('the TUI data source', () => {
       expect(measuring).toBeInstanceOf(Promise)
       const usage = await measuring
       clearInterval(timer)
-      expect(usage).toEqual({ used: null, gaps: ['No attributable host token records were found.'] })
+      expect(usage).toEqual({ used: null, gaps: ['No attributable host token records were found.'], stages: {} })
       // The event loop ran while the logs were read: the child process did the work.
       expect(ticks).toBeGreaterThan(0)
       const abort = new AbortController()

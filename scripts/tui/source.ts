@@ -21,7 +21,7 @@ import { isTargetKey } from '../review/target'
 import { inputOf, type UsageSummary } from '../review/usage'
 import { safeText, sanitize, type Mark, type Review } from './model'
 import { runGroup } from './process-group'
-import type { RevertProgress, RunProgress, StageProgress, Usage } from './progress'
+import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */
 export interface RunSummary {
@@ -231,7 +231,15 @@ export function measureInChild(root: string, id: string, active: boolean, signal
     // status prefers a saved record when the live logs are missing or smaller; checkpoint() reads the live logs
     // only, so for a run still going a saved record is no measurement.
     if (active && out.collection?.fromRecord) return { used: null, gaps: ['Only a saved usage record was found; the live host logs are missing or incomplete.', ...gaps] }
-    return { used: out.total ? inputOf(out.total.tokens) : null, gaps }
+    // Each stage's input tokens, its calls and the models that made them, added up over agents, models and roles.
+    const stages: Record<string, StageUsage> = {}
+    for (const row of out.rows ?? []) {
+      const entry = stages[row.stage] ??= { tokens: 0, calls: 0, models: [] }
+      entry.tokens += inputOf(row.tokens)
+      entry.calls += row.calls
+      if (row.model && !entry.models.includes(row.model)) entry.models.push(row.model)
+    }
+    return { used: out.total ? inputOf(out.total.tokens) : null, gaps, stages }
   })
 }
 

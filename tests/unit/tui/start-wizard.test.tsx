@@ -14,7 +14,7 @@ import { openSource } from '../../../scripts/tui/source'
 import { commandLine } from '../../../scripts/tui/start'
 import { openStarter, type Starter } from '../../../scripts/tui/start-preview'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
-import { codeReview, INJECTED, PAYLOADS } from './fixtures'
+import { codeReview, INJECTED, paneLines, paneText, PAYLOADS } from './fixtures'
 import { seedRun } from './seed'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -71,6 +71,12 @@ function open(size: Size, { start = true, starter }: { start?: boolean; starter?
   return { app, frame, press, type, until, close: () => { app.unmount(); source.close() } }
 }
 
+/** Move down to the row whose label starts with `label`. */
+async function pick(view: { frame: () => string; press: (...keys: string[]) => Promise<string> }, label: string) {
+  for (let i = 0; i < 40 && !view.frame().split('\n').some((line) => line.includes(`› ${label}`)); i++) await view.press('j')
+  expect(view.frame()).toContain(`› ${label}`)
+}
+
 function fits(frame: string, { columns, rows }: Size) {
   const lines = frame.split('\n')
   expect(lines.length).toBeLessThanOrEqual(rows)
@@ -88,26 +94,31 @@ describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
     const view = open(size)
     const frames: Record<string, string> = {}
     frames.looking = view.frame()
-    frames.target = await view.until('(found)')
+    frames.what = await view.until('(found)')
+    // The cursor starts on the first option, as on Home; the kind run start found is only marked.
+    await pick(view, 'Commits')
+    frames.target = await view.press(KEY.enter)
+    // Cut at 60 columns, so its details keep their column.
+    expect(frames.target).toContain(size.columns >= 100 ? 'The whole branch: origin/main..HEAD (found)' : 'The whole branch: origin/main')
     frames.purpose = await view.press(KEY.enter)
     frames.qaUnavailable = await view.press('j')
-    expect(frames.qaUnavailable).toContain('Unavailable: --qa needs a "## Running the app" section')
+    expect(paneText(frames.qaUnavailable)).toContain('Unavailable: --qa needs a "## Running the app" section')
     // QA can't be chosen: enter stays on the step.
-    expect(await view.press(KEY.enter)).toContain('step 2/4')
+    expect(await view.press(KEY.enter)).toContain(size.rows >= 18 ? 'step 3 of 5' : 'Code review, or QA?')
     await view.press('k', KEY.enter)
     frames.level = await view.until('Automatic → Lite')
     frames.deep = await view.press('j', 'j', 'j')
     frames.confirm = await view.press(KEY.enter)
-    expect(frames.confirm).toContain('$ reviewkit run start --range origin/main..HEAD --deep')
+    expect(paneLines(frames.confirm).join('')).toContain('$ reviewkit run start --range origin/main..HEAD --deep')
     frames.advanced = await view.press('j', KEY.enter)
     frames.excludePrompt = await view.press('j', KEY.enter)
     await view.type('src/list.ts')
     await view.press(KEY.enter)
     // A new exclude is a new preview: wait for it, so the frame doesn't depend on its timing.
     frames.excluded = await view.until((now) => !now.includes('Working out'))
-    const rows = frames.excluded.split('\n')
+    const rows = paneLines(frames.excluded)
     const at = rows.findIndex((line) => line.startsWith('$ '))
-    expect(rows[at].padEnd(size.columns) + rows[at + 1]).toContain('--exclude src/list.ts')
+    expect(rows[at] + rows[at + 1]).toContain('--exclude src/list.ts')
     frames.full = await view.press('j')
     expect(frames.full).toContain('Unavailable: commits, ranges')
     await view.press('k', 'x', 'k', 'k', KEY.enter)
@@ -118,7 +129,7 @@ describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
     for (const [step, frame] of Object.entries(frames)) expect(frame).toMatchSnapshot(`${name} ${step}`)
     // enter follows the run it started.
     const progress = await view.press(KEY.enter)
-    expect(progress).toContain('ReviewKit · range-')
+    expect(progress).toContain('review  ›  run range-')
     expect(progress).toContain('Next: plan')
     view.close()
   }, 60_000)
@@ -131,10 +142,16 @@ describe('the start wizard', () => {
     branchWork()
     const view = open(size)
     await view.until('(found)')
-    await view.press('j', KEY.enter)
+    // A PR, then the last row: one by number.
+    await view.press('k', 'k', KEY.enter)
+    await view.until((now) => !now.includes('Listing the open PRs'))
+    await pick(view, 'Another PR, by number')
+    await view.press(KEY.enter)
     await view.type('-1')
     expect(await view.press(KEY.enter)).toContain('a PR is a number, such as 42')
-    await view.press(KEY.escape, 'j', KEY.enter)
+    await view.press(KEY.escape, KEY.escape, 'j', KEY.enter)
+    await pick(view, 'A commit, by name')
+    await view.press(KEY.enter)
     await view.type('--replace')
     expect(await view.press(KEY.enter)).toContain('a commit can\'t start with "-": it would be read as a flag')
     await view.press(KEY.escape, 'j', KEY.enter)
@@ -143,8 +160,8 @@ describe('the start wizard', () => {
     const typed = await view.press(`HEAD~2..HEAD${PAYLOADS.red}`)
     expect(typed).not.toMatch(INJECTED)
     const purpose = await view.press(KEY.enter)
-    expect(purpose).toContain('step 2/4')
-    expect(purpose).toContain("$ reviewkit run start --range 'HEAD~2..HEADred'")
+    expect(purpose).toContain('step 3 of 5')
+    expect(await view.press('c')).toContain("$ reviewkit run start --range 'HEAD~2..HEADred'")
     view.close()
   }, 60_000)
 
@@ -154,8 +171,9 @@ describe('the start wizard', () => {
     repo.git('commit', '-qm', 'Notes')
     repo.put('src/task.ts', edit(TASK, [4]))
     const view = open(size)
-    const found = await view.until('(found)')
-    expect(found).toMatch(/uncommitted changes \(snapshot [0-9a-f]{12}\) \(found\)/)
+    await view.until('Uncommitted work (found)')
+    await pick(view, 'Uncommitted work')
+    expect(await view.press(KEY.enter)).toContain('All uncommitted work (found)')
     const intent = await view.press(KEY.enter)
     expect(intent).toContain('What it is for, one line (enter alone: Lite only)')
     await view.type('Retry saves once')
@@ -176,8 +194,8 @@ describe('the start wizard', () => {
     branchWork()
     const view = open(size, { start: false })
     expect(view.frame()).toContain('n new review')
-    expect(await view.press('n')).toContain('ReviewKit · start a review')
-    expect(await view.press(KEY.escape)).toContain('ReviewKit · history')
+    expect(await view.press('n')).toContain('What do you want to review?')
+    expect(await view.press(KEY.escape)).toContain('reviewkit  history')
     view.close()
   }, 60_000)
 
@@ -190,10 +208,10 @@ describe('the start wizard', () => {
       start: async () => ({ code: 1, stdout: `PR #7 ${PAYLOADS.title}`, stderr: `reviewkit run refused: ${PAYLOADS.clear}${PAYLOADS.format}` }),
     }
     const view = open(size, { starter: hostile })
-    const found = await view.until('(found)')
-    expect(found).toContain('click here')
-    expect(found).not.toMatch(INJECTED)
+    await view.until('A pull request (found)')
+    const found = await view.press(KEY.enter)
     expect(view.app.lastFrame()).not.toMatch(INJECTED)
+    expect(found).toContain('(found)')
     await view.press(KEY.enter, KEY.enter)
     await view.until('Automatic →')
     await view.press(KEY.enter)
@@ -214,8 +232,9 @@ describe('the command the wizard shows', () => {
   const intent = `Retry  the save  once; don't  lose $(it) ${'x'.repeat(120)}`
 
   async function toConfirm(view: ReturnType<typeof open>) {
-    await view.until('(snapshot')
-    await view.press(KEY.enter)
+    await view.until('Uncommitted work (found)')
+    await pick(view, 'Uncommitted work')
+    await view.press(KEY.enter, KEY.enter)
     await view.press(intent)
     await view.press(KEY.enter, KEY.enter)
     await view.until('Automatic → Lite')
@@ -232,10 +251,11 @@ describe('the command the wizard shows', () => {
     expect(confirm).toMatch(/… \d+ more rows?: c shows the whole command/)
     const whole = await view.press('c')
     fits(whole, size)
-    const lines = whole.split('\n')
+    const lines = paneLines(whole)
     const count = Number(/the whole command, above: (\d+) rows/.exec(whole)![1])
-    // Every row but the last is the full width, so a row ending in a space is padded back to it.
-    const drawn = lines.slice(3, 3 + count).map((line, i) => (i < count - 1 ? line.padEnd(size.columns) : line)).join('')
+    // Every row but the last is the pane's full width, so a row ending in a space keeps it.
+    const first = lines.findIndex((line) => line.startsWith('$ '))
+    const drawn = lines.slice(first, first + count).map((line, i) => (i < count - 1 ? line : line.trimEnd())).join('')
     await view.press('c')
     await view.press(KEY.enter)
     expect(ran).toHaveLength(1)
@@ -254,10 +274,10 @@ describe('the command the wizard shows', () => {
     const confirm = await toConfirm(view)
     fits(confirm, size)
     expect(confirm).toMatch(/… \d+ more rows?: c shows/)
-    expect(confirm).not.toContain('--standard')
+    expect(paneLines(confirm).join('')).not.toContain('--standard')
     let seen = await view.press('c')
-    for (let i = 0; i < 10 && !seen.includes('--standard'); i++) seen = await view.press('j')
-    expect(seen).toContain('--standard')
+    for (let i = 0; i < 10 && !paneLines(seen).join('').includes('--standard'); i++) seen = await view.press('j')
+    expect(paneLines(seen).join('')).toContain('--standard')
     view.close()
   }, 60_000)
 })

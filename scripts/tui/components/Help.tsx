@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { Box, Text, useInput } from 'ink'
-import { truncate } from '../model'
-import { MUTED } from '../theme'
-import { Footer, Rule } from './Chrome'
+import { C, MUTED } from '../theme'
+import { Pane, PANE_X, PANE_Y } from './Pane'
+import { Shell, shellBody, useShell } from './Shell'
 import { Viewport, type Row } from './Viewport'
 
 /** The screens, as `?` names them. */
-export type HelpScreen = 'history' | 'report' | 'progress' | 'start' | 'settings'
+export type HelpScreen = 'home' | 'history' | 'report' | 'progress' | 'start' | 'settings'
 
 export const SCREEN_NAMES: Record<HelpScreen, string> = {
+  home: 'Home',
   history: 'History',
-  report: 'Report',
-  progress: 'Run progress',
+  report: 'Review',
+  progress: 'Review: stages',
   start: 'Start a review',
   settings: 'Settings and doctor',
 }
@@ -22,14 +23,17 @@ export const SCREEN_NAMES: Record<HelpScreen, string> = {
  * the end what doesn't fit the width.
  */
 export const HELP = {
-  findings: ['j/k move', 'enter expand', 'f file', 'd dismiss', 'r history', 'e editor', '/ filter', 's settings', 'esc back'],
-  other: ['j/k move', 'enter expand', 'tab switch', 'r history', 'e editor', '/ filter', 's settings', 'esc back'],
+  home: ['j/k move', 'enter open', '1-5 jump', 'ctrl-p commands', 'n new review', 's settings'],
+  findings: ['j/k move', 'h/l tabs', 'enter details', 'y copy', 'Y copy all', 'f file', 'd dismiss', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
+  other: ['j/k move', 'enter details', 'h/l tabs', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
   picker: ['j/k move', 'enter open', 'n new review', 's settings', '/ filter', 'esc back'],
-  progress: ['r history', 'j/k scroll', 's settings', 'esc back', 'updates every second'],
-  progressDone: ['enter open the report', 'r history', 's settings', 'esc back'],
-  settings: ['j/k scroll', 'tab switch', 'c check again', 'r history', 'esc back'],
+  progress: ['j/k move', 'r history', 's settings', 'esc back', 'updates every second'],
+  progressDone: ['j/k move', 'h/l tabs', 'r history', 's settings', 'esc back'],
+  settings: ['j/k scroll', 'h/l switch', 'c check again', 'r history', 'esc back'],
+  settingsEdit: ['j/k move', 'space change', 'enter edit', 'ctrl-s save', 'u undo', 'h/l switch', 'esc back'],
   // esc back before the step's own keys, so a narrow footer keeps it with `? help · q quit`.
   start: ['j/k move', 'enter choose', 'esc back', 'x remove', 'c command'],
+  startWhich: ['j/k move', 'enter choose', 'esc back', 'space mark a range end', '/ filter'],
   startCommand: ['c or esc back', 'j/k scroll'],
   startDone: ['enter follow its progress', 'j/k scroll'],
   startFailed: ['enter or esc back to the options', 'j/k scroll'],
@@ -42,10 +46,15 @@ const ALWAYS = ['? help', 'q quit']
  * `esc`, …), then `? help · q quit`; what doesn't fit goes, from the end of `keys`.
  */
 export function keysLine(keys: readonly string[], width: number, hide: readonly string[] = []): string {
+  return keysFit(keys, width, hide).join(' · ')
+}
+
+/** keysLine's entries, before they are joined: the status bar draws each key in the accent. */
+export function keysFit(keys: readonly string[], width: number, hide: readonly string[] = []): string[] {
   const shown = keys.filter((entry) => !hide.includes(entry.split(' ')[0]))
   const line = () => [...shown, ...ALWAYS].join(' · ')
   while (shown.length && line().length > width) shown.pop()
-  return line()
+  return [...shown, ...ALWAYS]
 }
 
 interface Key {
@@ -54,34 +63,46 @@ interface Key {
   on: readonly HelpScreen[]
 }
 
-const ALL: readonly HelpScreen[] = ['history', 'report', 'progress', 'start', 'settings']
+const ALL: readonly HelpScreen[] = ['home', 'history', 'report', 'progress', 'start', 'settings']
 
 /** Every key, and the screens it works on. The keys that work everywhere come last. */
 export const KEYS: readonly Key[] = [
-  { keys: 'j / k, ↓ / ↑', does: 'move', on: ['history', 'report', 'start'] },
-  { keys: 'j / k, ↓ / ↑', does: 'scroll', on: ['progress', 'settings'] },
+  { keys: 'j / k, ↓ / ↑', does: 'move', on: ['home', 'history', 'report', 'start'] },
+  { keys: 'enter, space', does: 'open the selected entry; 1-5 open the first five', on: ['home'] },
+  { keys: 'j / k, ↓ / ↑', does: 'scroll', on: ['settings'] },
+  { keys: 'j / k, ↓ / ↑', does: 'select a stage: its state, times, model and why, in the pane under the stages', on: ['progress'] },
   { keys: 'g / G, PgUp / PgDn', does: 'first, last, half a page', on: ['report', 'settings'] },
   { keys: 'enter, space', does: 'open the run: its report once finished, else its progress', on: ['history'] },
-  { keys: 'enter, space', does: 'expand or fold the selected row', on: ['report'] },
-  { keys: 'enter', does: 'open the report once the run finishes', on: ['progress'] },
+  { keys: 'enter, space', does: 'the selected row\'s details: into the pane under the list to scroll it, or in place when short', on: ['report'] },
+  { keys: 'h / l, ← / →', does: 'switch tabs: the report\'s, once the run is finished, and Stages; 1-9 and [ / ] too', on: ['progress'] },
   { keys: 'enter, space', does: 'choose', on: ['start'] },
-  { keys: 'tab, h / l, 1-3', does: 'switch tabs', on: ['report'] },
-  { keys: 'tab, h / l, 1-2', does: 'switch between Settings and Doctor', on: ['settings'] },
+  { keys: 'h / l, ← / →', does: 'switch tabs; 1-3 and [ / ] too', on: ['report'] },
+  { keys: 'y', does: 'copy the selected finding as Markdown', on: ['report'] },
+  { keys: 'Y', does: 'copy every finding as Markdown', on: ['report'] },
+  { keys: 'h / l, 1-6', does: 'switch tabs: stages, budget, models, general, in force, doctor (tab too when there is no sidebar)', on: ['settings'] },
+  { keys: 'space, enter', does: 'switch a setting on or off, pick the next choice, or type a number or a name', on: ['settings'] },
+  { keys: 'ctrl-s, w', does: 'save every change, as reviewkit settings set --json does', on: ['settings'] },
+  { keys: 'u', does: 'undo the change to the selected setting', on: ['settings'] },
   { keys: '/', does: 'filter the rows; enter keeps it, esc clears it', on: ['history', 'report'] },
   { keys: 'e', does: 'open path:line in $VISUAL or $EDITOR', on: ['report'] },
   { keys: 'f', does: 'finding file: record that you filed it, and where', on: ['report'] },
   { keys: 'd', does: 'finding dismiss: contradicted, decided or not worth it', on: ['report'] },
-  { keys: 'n', does: 'start a new review', on: ['history'] },
+  { keys: 'n', does: 'start a new review', on: ['home', 'history'] },
   { keys: 'c', does: 'show the whole command', on: ['start'] },
   { keys: 'x', does: 'remove the last exclude', on: ['start'] },
+  { keys: 'space', does: 'in the commits: mark one end of a range; enter on the other takes the range', on: ['start'] },
+  { keys: '/', does: 'in the PRs and commits: filter the list', on: ['start'] },
   { keys: 'c', does: 'run the doctor again', on: ['settings'] },
-  { keys: 'r', does: 'history: every run here, finished or still going', on: ['report', 'progress', 'settings'] },
-  { keys: 's', does: 'settings and doctor, read-only', on: ['history', 'report', 'progress'] },
-  { keys: 'esc', does: 'clear the filter, else back to the report or run progress you came from', on: ['history'] },
-  { keys: 'esc', does: 'clear the filter, else fold the row, else history', on: ['report'] },
-  { keys: 'esc', does: 'back to history', on: ['progress'] },
+  { keys: 'r', does: 'history: every run here, finished or still going', on: ['home', 'report', 'progress', 'settings'] },
+  { keys: 's', does: 'settings and doctor, read-only', on: ['home', 'history', 'report', 'progress'] },
+  { keys: 'esc', does: 'clear the filter, else the sidebar (without one, back to the screen you came from)', on: ['history'] },
+  { keys: 'esc', does: 'clear the filter, else back to the list, else fold the row, else the sidebar (without one, back)', on: ['report'] },
+  { keys: 'esc', does: 'the sidebar (without one, back to the screen you came from)', on: ['progress'] },
   { keys: 'esc', does: 'back a step; from the first, history', on: ['start'] },
-  { keys: 'esc', does: 'back to the screen you opened it from', on: ['settings'] },
+  { keys: 'esc', does: 'the sidebar (without one, back to the screen you opened it from); with changes unsaved, asks once first', on: ['settings'] },
+  { keys: 'ctrl-p, :', does: 'the command palette: type to filter, enter runs, esc closes', on: ALL },
+  { keys: 'tab', does: 'move between the list and the details pane under it', on: ['report'] },
+  { keys: 'esc (sidebar)', does: 'in the sidebar: back to the screen; enter opens the selected one', on: ['history', 'report', 'progress', 'settings'] },
   { keys: '?', does: 'this help; esc or ? closes it', on: ALL },
   { keys: 'q, Ctrl-C', does: 'quit; a review goes on without it', on: ALL },
 ]
@@ -99,7 +120,7 @@ export function helpRows(width: number, screen: HelpScreen, hide: readonly strin
   const shell = cli[screen]
   return [
     { key: 'title', node: <Text bold>{`Keys: ${SCREEN_NAMES[screen]}`}</Text> },
-    ...keys.map(({ keys: k, does }) => ({ key: `k:${k}:${does}`, node: <Text><Text bold>{`  ${k}`.padEnd(keyWidth + 2)}</Text>{does}</Text> })),
+    ...keys.map(({ keys: k, does }) => ({ key: `k:${k}:${does}`, node: <Text><Text bold color={C.accent}>{`  ${k}`.padEnd(keyWidth + 2)}</Text>{does}</Text> })),
     ...(shell ? [{ key: 'blank', node: <Text> </Text> }, { key: 'cli', node: <Text color={MUTED}>{width >= 70 ? shell[0] : shell[1]}</Text> }] : []),
   ]
 }
@@ -116,22 +137,27 @@ export function KeyHelp({ screen, width, height, onClose, hide }: {
   /** Keys that don't work here now (`s` without settings, `n` where no review can start). */
   hide?: readonly string[]
 }) {
+  const { active, hasNav } = useShell()
   const [top, setTop] = useState(0)
-  const rows = helpRows(width, screen, hide)
-  const bodyHeight = Math.max(1, height - 3)
+  const body = shellBody(width, height, hasNav)
+  const paneWidth = Math.min(body.width, 96)
+  // Without a sidebar (a narrow terminal) tab has nothing to move to.
+  const rows = helpRows(paneWidth - PANE_X, screen, hasNav ? hide : [...(hide ?? []), 'esc (sidebar)']).slice(1)
+  const bodyHeight = Math.max(1, body.height - PANE_Y)
   const last = Math.max(0, rows.length - bodyHeight)
   const at = Math.min(top, last)
   useInput((input, key) => {
     if (key.escape || input === '?' || input === 'q' || key.return) return onClose()
     if (input === 'j' || key.downArrow) return setTop(Math.min(at + 1, last))
     if (input === 'k' || key.upArrow) return setTop(Math.max(0, at - 1))
-  })
+  }, { isActive: active })
   return (
-    <Box flexDirection="column" width={width} height={height}>
-      <Box height={1} width={width} flexShrink={0}><Text bold wrap="truncate-end">{truncate(`ReviewKit · ${SCREEN_NAMES[screen]} · keys`, width)}</Text></Box>
-      <Rule width={width} />
-      <Viewport rows={rows} focus={[at, Math.min(rows.length - 1, at + bodyHeight - 1)]} height={bodyHeight} width={width} />
-      <Footer width={width} left={<Text color={MUTED}>{last ? 'j/k scroll · ' : ''}esc or ? closes the help</Text>} />
-    </Box>
+    <Shell width={width} height={height} crumb={`${SCREEN_NAMES[screen].toLowerCase()}  ›  keys`} mode="HELP" keys={[...(last ? ['j/k scroll'] : []), 'esc close']}>
+      <Box width={body.width} height={body.height} justifyContent="center">
+        <Pane title={`Keys: ${SCREEN_NAMES[screen]}`} width={paneWidth} height={body.height} focused>
+          <Viewport rows={rows} focus={[at, Math.min(rows.length - 1, at + bodyHeight - 1)]} height={bodyHeight} width={paneWidth - PANE_X} />
+        </Pane>
+      </Box>
+    </Shell>
   )
 }
