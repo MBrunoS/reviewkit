@@ -10,7 +10,7 @@ import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS } from '../../../scripts/tui/screens/ReportBrowser'
 import { initialRun, openSource } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
-import { makeRepo, seedRun } from './seed'
+import { makeRepo, seedActive, seedRun } from './seed'
 
 let dir: string
 let root: string
@@ -87,6 +87,33 @@ describe('the TUI data source', () => {
     const user = COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name)
     for (const action of ACTIONS) expect(user, action.command).toContain(action.command)
     expect(user).toContain('ui')
+  })
+
+  it("measures a run's tokens in a child process, as status --verbose --json reports them, without blocking", async () => {
+    const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root)
+    const home = process.env.HOME
+    // No host logs for this repository: the measurement says so instead of a number.
+    process.env.HOME = dir
+    const source = openSource(root)
+    try {
+      let ticks = 0
+      const timer = setInterval(() => { ticks++ }, 5)
+      const measuring = source.measure(run.id)
+      expect(measuring).toBeInstanceOf(Promise)
+      const usage = await measuring
+      clearInterval(timer)
+      expect(usage).toEqual({ used: null, gaps: ['No attributable host token records were found.'] })
+      // The event loop ran while the logs were read: the child process did the work.
+      expect(ticks).toBeGreaterThan(0)
+      const abort = new AbortController()
+      const stopped = source.measure(run.id, abort.signal)
+      abort.abort()
+      await expect(stopped).rejects.toThrow()
+      await expect(source.measure('7-9')).rejects.toThrow(/no run 7-9/)
+    } finally {
+      process.env.HOME = home
+      source.close()
+    }
   })
 })
 

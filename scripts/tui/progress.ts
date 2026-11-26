@@ -31,12 +31,25 @@ export interface StageProgress {
 export interface BudgetProgress {
   /** The soft input-token budget, or null for none. */
   tokens: number | null
-  /** Input tokens measured from the host logs, or the last count the run recorded; null when neither exists. */
+  /**
+   * The input tokens the budget is checked against, as `checkpoint()` in budget.ts does:
+   * while the run is active with a budget, only a fresh measurement of the host logs;
+   * otherwise the measurement, else the count the run recorded at its last stage boundary.
+   */
   used: number | null
+  /** Whether `used` comes from a measurement this screen made, rather than the recorded count. */
+  measured: boolean
+  /** The count `checkpoint()` recorded at the run's last stage boundary (run_budgets.used), or null. */
+  recorded: number | null
   state: BudgetState
   decision: Decision | null
-  /** The interactive reviewer has to choose before optional work goes on (budget.ts `assess`). */
-  decisionRequired: boolean
+  /**
+   * A checkpoint is due now: `assess` says the reviewer must choose, and no stage is
+   * running, so the run is at a stage boundary, where `reviewkit next` asks.
+   */
+  checkpoint: boolean
+  /** The budget is spent with a choice to make, but a stage is running: the agent asks at the next stage boundary. */
+  askAtBoundary: boolean
   optionalPending: Stage[]
 }
 
@@ -149,28 +162,37 @@ export function runLine(progress: RunProgress, now: number): { text: string; ton
     case 'active':
       if (progress.activity === 'waiting') return { text: `Waiting for the ${progress.waitingFor ?? 'reviewer'}: answer in the agent session · ${elapsed}`, tone: 'warn' }
       if (progress.activity === 'draft') return { text: `Headless draft ready; finish it from an agent session · ${elapsed}`, tone: 'accent' }
-      if (progress.budget.decisionRequired) return { text: `Budget checkpoint: waiting for your choice · ${elapsed}`, tone: 'warn' }
       if (running.length) return { text: `Running ${running.join(', ')} · ${elapsed}`, tone: 'accent' }
+      if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work · ${elapsed}`, tone: 'warn' }
       return { text: `${ready.length ? `Next: ${ready.join(', ')}` : 'Between stages'} · ${elapsed}`, tone: 'accent' }
   }
 }
 
-/** The tokens line: what the run used against its soft budget. `measuredAgo` is how long ago the logs were read, when they were. */
+/**
+ * The tokens line: what the run used against its soft budget. `measuredAgo` is
+ * how long ago this screen last read the host logs, when it has. A count the
+ * run recorded is labelled so, never as measured.
+ */
 export function tokensLine(budget: BudgetProgress, gaps: string[], measuredAgo?: number): { text: string; tone?: Tone } {
-  const used = budget.used === null ? undefined : `~${formatTokens(budget.used)}`
-  const when = measuredAgo === undefined ? '' : ` · measured ${duration(measuredAgo)} ago`
+  const tokens = budget.tokens === null ? '' : formatTokens(budget.tokens)
+  const when = measuredAgo === undefined ? '' : ` · ${budget.measured ? 'measured' : 'checked'} ${duration(measuredAgo)} ago`
+  const used = budget.used === null ? undefined : `~${formatTokens(budget.used)}${budget.measured ? '' : ' (last recorded)'}`
   // Nothing measured: before the first read of the logs, or what that read found missing (collectUsage's gaps).
   const unknown = measuredAgo === undefined ? 'not measured yet' : (gaps[0]?.replace(/\.$/, '') ?? 'no usage in the host logs yet')
+  const recorded = budget.used === null && budget.recorded !== null ? ` · last recorded ~${formatTokens(budget.recorded)}` : ''
   switch (budget.state) {
     case 'none':
-      return { text: `${used ? `${used} input tokens` : unknown} · no token budget${when}` }
+      return { text: `${used ? `${used} input tokens` : unknown} · no token budget${used ? '' : recorded}${when}` }
     case 'unmeasured':
-      return { text: `? of ${formatTokens(budget.tokens!)} input tokens · ${unknown}${when}` }
+      return { text: `? of ${tokens} input tokens · ${unknown}${recorded}${when}` }
     case 'within':
-      return { text: `${used} of ${formatTokens(budget.tokens!)} input tokens · within the soft budget${when}`, tone: 'good' }
+      return { text: `${used} of ${tokens} input tokens · within the soft budget${when}`, tone: 'good' }
     case 'spent': {
-      const decided = budget.decision === 'continue' ? '; continued past it' : budget.decision === 'finish' ? '; optional work stopped' : ''
-      return { text: `${used} of ${formatTokens(budget.tokens!)} input tokens · budget spent${decided}${when}`, tone: budget.decision ? 'warn' : 'bad' }
+      const next = budget.decision === 'continue' ? '; continued past it'
+        : budget.decision === 'finish' ? '; optional work stopped'
+        : budget.askAtBoundary ? '; the agent will ask at the next stage boundary'
+        : ''
+      return { text: `${used} of ${tokens} input tokens · budget spent${next}${when}`, tone: budget.decision ? 'warn' : 'bad' }
     }
   }
 }
@@ -187,9 +209,9 @@ export const REVERT_TONE: Record<RevertState, Tone | 'muted' | 'accent'> = {
  */
 export function checkpointLines(progress: RunProgress): string[] {
   const { budget, run } = progress
-  if (!budget.decisionRequired) return []
+  if (!budget.checkpoint) return []
   return [
-    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(', ')}).`,
+    `Budget checkpoint: spent at a stage boundary with optional work left (${budget.optionalPending.join(', ')}).`,
     'Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.',
     `It records the answer with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`.`,
   ]

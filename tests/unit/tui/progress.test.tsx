@@ -48,16 +48,21 @@ afterEach(() => {
 /** Move the clock on, as the run's stages take time. */
 const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000)
 
+type Measure = ReviewSource['measure']
+
 /** The real source over the seeded database, with the host-log measurement replaced: the test controls the tokens. */
-function sourceWith(used: number | null = 850_000) {
+function sourceWith(used: number | null = 850_000, measure?: Measure) {
   const real = openSource(root)
-  const source: ReviewSource = { ...real, measure: vi.fn(() => ({ used, gaps: used === null ? ['No attributable host token records were found.'] : [] })) }
+  const source: ReviewSource = {
+    ...real,
+    measure: vi.fn<Measure>(measure ?? (async () => ({ used, gaps: used === null ? ['No attributable host token records were found.'] : [] }))),
+  }
   const progress = vi.spyOn(source, 'progress')
-  return { source, progress, measure: source.measure as ReturnType<typeof vi.fn> }
+  return { source, progress, measure: source.measure as ReturnType<typeof vi.fn<Measure>> }
 }
 
-function watch(run: Run, size: Size, used?: number | null) {
-  const { source, progress, measure } = sourceWith(used)
+function watch(run: Run, size: Size, used?: number | null, measure?: Measure) {
+  const { source, progress, measure: measuring } = sourceWith(used, measure)
   const app = render(<App source={source} watch={run.id} size={size} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   /** Let the poll fire `seconds` times, a second apart, and Ink draw. */
@@ -68,7 +73,13 @@ function watch(run: Run, size: Size, used?: number | null) {
     }
     return frame()
   }
-  return { app, frame, tick, source, progress, measure, close: () => { app.unmount(); source.close() } }
+  /** The first frame, and the first measurement started and, when it resolves soon, drawn: under load a fixed wait isn't enough. */
+  const start = async () => {
+    for (let i = 0; i < 100 && !measuring.mock.calls.length; i++) await settle()
+    await Promise.allSettled(measuring.mock.results.map((result) => Promise.race([result.value, settle()])))
+    await settle()
+  }
+  return { app, frame, tick, start, source, progress, measure: measuring, close: () => { app.unmount(); source.close() } }
 }
 
 function fits(frame: string, { columns, rows }: Size) {
@@ -103,7 +114,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     later(60)
     const frames: Record<string, string> = {}
     const view = watch(run, size)
-    await settle()
+    await view.start()
     frames.starting = await view.tick()
 
     later(40)
@@ -146,12 +157,13 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
       step(dbFile, run, 'done', stage)
     }
     const view = watch(run, size, 640_000)
-    await settle()
+    await view.start()
     const frame = await view.tick()
     fits(frame, size)
     expect(frame).toMatchSnapshot(`${name} checkpoint`)
-    expect(frame).toContain('Budget checkpoint')
-    expect(frame).toContain('budget spent')
+    expect(frame).toContain('Budget checkpoint: spent at a stage boundary')
+    expect(frame).toContain('~640k of 500k input tokens · budget spent')
+    expect(frame).toContain('reviewkit budget 7-1')
     view.close()
   })
 
@@ -164,7 +176,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     }
     step(dbFile, run, 'begin', 'finish')
     const view = watch(run, size)
-    await settle()
+    await view.start()
     expect(view.frame()).toMatch(/▶ finish\s+(?:running\s+)?/)
     const db = openDb(dbFile)
     try {
@@ -191,7 +203,7 @@ describe('run progress follows the run profile', () => {
     const run = seedActive(dbFile, root, { level: 'lite', skip: Object.fromEntries(LITE_SKIPS.map((s) => [s, 'Lite'])) })
     step(dbFile, run, 'begin', 'report')
     const view = watch(run, SIZES[0])
-    await settle()
+    await view.start()
     const frame = await view.tick()
     expect(frame).toMatchSnapshot('lite')
     expect(frame).toMatch(/▶ report\s+running\s+1s\s+the whole review, in one pass/)
@@ -203,7 +215,7 @@ describe('run progress follows the run profile', () => {
     const run = seedActive(dbFile, root, { testing: true, skip: Object.fromEntries(TESTING_SKIPS.map((s) => [s, TESTING_SKIP_REASON])) })
     step(dbFile, run, 'begin', 'plan')
     const view = watch(run, SIZES[0])
-    await settle()
+    await view.start()
     const frame = await view.tick()
     expect(frame).toMatchSnapshot('qa')
     expect(frame).toContain('PR #7 · standard QA')
@@ -213,7 +225,7 @@ describe('run progress follows the run profile', () => {
 
     const review = seedActive(dbFile, root, { head: 'h10' })
     const standard = watch(review, SIZES[0])
-    await settle()
+    await standard.start()
     expect(await standard.tick()).toMatch(/· execute\s+pending\s+after plan, audit · only for an untested high-risk case/)
     standard.close()
   })
@@ -224,7 +236,7 @@ describe('polling', () => {
     const run = seedActive(dbFile, root)
     step(dbFile, run, 'begin', 'plan')
     const view = watch(run, SIZES[0])
-    await settle()
+    await view.start()
     expect(view.frame()).toMatch(/Running plan · 0s/)
     expect(await view.tick()).toMatch(/Running plan · 1s/)
     expect(await view.tick(2)).toMatch(/Running plan · 3s/)
@@ -238,7 +250,7 @@ describe('polling', () => {
   it('measures tokens soon after opening, then every 15 seconds, not every poll', async () => {
     const run = seedActive(dbFile, root, { tokens: 2_000_000 })
     const view = watch(run, SIZES[0])
-    await settle()
+    await view.start()
     expect(view.measure).toHaveBeenCalledTimes(1)
     expect(await view.tick()).toContain('~850k of 2.00M input tokens · within the soft budget · measured 1s ago')
     await view.tick(13)
@@ -249,10 +261,44 @@ describe('polling', () => {
     view.close()
   })
 
+  it('backs off to a minute after a slow measurement', async () => {
+    const run = seedActive(dbFile, root)
+    // Each measurement takes 2 s of the (fake) clock: large logs.
+    const view = watch(run, SIZES[0], undefined, async () => {
+      vi.setSystemTime(Date.now() + 2000)
+      return { used: 1000, gaps: [] }
+    })
+    await view.start()
+    expect(view.measure).toHaveBeenCalledTimes(1)
+    await view.tick(30)
+    expect(view.measure).toHaveBeenCalledTimes(1)
+    await view.tick(30)
+    expect(view.measure).toHaveBeenCalledTimes(2)
+    view.close()
+  })
+
+  it('answers keys while a measurement is still running, and stops it when the screen closes', async () => {
+    const run = seedActive(dbFile, root)
+    let signal: AbortSignal | undefined
+    // A measurement that takes far longer than the test: reading 400 MB of logs.
+    const view = watch(run, SIZES[0], undefined, (_id, given) => {
+      signal = given
+      return new Promise(() => {})
+    })
+    await view.start()
+    expect(view.measure).toHaveBeenCalledTimes(1)
+    expect(view.frame()).toContain('Tokens  not measured yet')
+    view.app.stdin.write('r')
+    await settle()
+    expect(view.frame()).toContain('reviews in this repository')
+    expect(signal?.aborted).toBe(true)
+    view.close()
+  })
+
   it('stops polling the database and the logs when the screen closes', async () => {
     const run = seedActive(dbFile, root)
     const view = watch(run, SIZES[0])
-    await settle()
+    await view.start()
     await view.tick(2)
     view.app.unmount()
     const polls = view.progress.mock.calls.length
@@ -269,7 +315,7 @@ describe('polling', () => {
     const run = seedActive(dbFile, root)
     step(dbFile, run, 'begin', 'plan')
     const view = watch(run, SIZES[0])
-    await settle()
+    await view.start()
     later(30)
     const db = openDb(dbFile)
     try {
@@ -290,12 +336,54 @@ describe('polling', () => {
   it('keeps the last good read on screen when a read fails, and shows why', async () => {
     const run = seedActive(dbFile, root)
     const view = watch(run, SIZES[0])
-    await settle()
+    await view.start()
     view.progress.mockImplementationOnce(() => { throw new Error(`database is locked ${PAYLOADS.clear}`) })
     const frame = await view.tick()
     expect(frame).toContain('database is locked')
     expect(frame).toContain('plan')
     expect(view.app.lastFrame()).not.toMatch(INJECTED)
+    view.close()
+  })
+})
+
+describe('the budget, as checkpoint() checks it', () => {
+  /** run_budgets as checkpoint() leaves it at a stage boundary. */
+  function recordBudget(run: Run, used: number) {
+    const db = openDb(dbFile)
+    try {
+      db.prepare('INSERT INTO run_budgets (run, tokens, decision, used, updated_at) VALUES (?, ?, NULL, ?, ?)').run(run.key, 1000, used, new Date().toISOString())
+    } finally {
+      db.close()
+    }
+  }
+
+  it("doesn't call a recorded count spent, or measured, when the logs show nothing: budget says unmeasured", async () => {
+    const run = seedActive(dbFile, root, { tokens: 1000 })
+    recordBudget(run, 5000)
+    step(dbFile, run, 'begin', 'plan')
+    const view = watch(run, SIZES[0], null)
+    await view.start()
+    const frame = await view.tick()
+    expect(frame).toContain('Running plan')
+    expect(frame).toContain('Tokens  ? of 1k input tokens · No attributable host token records were found · last recorded ~5k')
+    expect(frame).not.toContain('checkpoint')
+    expect(frame).not.toContain('measured')
+    view.close()
+  })
+
+  it('says the agent asks at the next stage boundary while a stage runs, and shows the checkpoint at the boundary', async () => {
+    const run = seedActive(dbFile, root, { level: 'deep', tokens: 1000 })
+    step(dbFile, run, 'begin', 'plan')
+    const view = watch(run, SIZES[0], 5000)
+    await view.start()
+    const running = await view.tick()
+    expect(running).toContain('Running plan')
+    expect(running).toContain('~5k of 1k input tokens · budget spent; the agent will ask at the next stage boundary')
+    expect(running).not.toContain('Budget checkpoint')
+    step(dbFile, run, 'done', 'plan')
+    const boundary = await view.tick()
+    expect(boundary).toContain('Budget checkpoint: the agent asks you before optional work')
+    expect(boundary).not.toContain('next stage boundary')
     view.close()
   })
 })
@@ -343,13 +431,13 @@ describe('run progress entry points', () => {
 })
 
 describe('run data in the terminal', () => {
-  it('draws escape sequences in stage reasons, failures and dispositions as nothing', async () => {
+  it('draws escape sequences in stage reasons, failures, dispositions and measurement gaps as nothing', async () => {
     const evil = Object.values(PAYLOADS).join(' ')
     const run = seedActive(dbFile, root, { skip: { nearby: `skipped ${evil}` } })
     step(dbFile, run, 'begin', 'plan')
     step(dbFile, run, 'fail', 'plan', `failed ${evil}`)
-    const view = watch(run, SIZES[0])
-    await settle()
+    const view = watch(run, SIZES[0], null, async () => ({ used: null, gaps: [`gap ${evil}`] }))
+    await view.start()
     const frames = [view.app.lastFrame() ?? '', await view.tick()]
     const db = openDb(dbFile)
     try {
@@ -361,8 +449,25 @@ describe('run data in the terminal', () => {
     frames.push(view.app.lastFrame() ?? '')
     for (const frame of frames) expect(frame).not.toMatch(INJECTED)
     const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
-    for (const text of ['skipped', 'failed', 'stopped', 'click here']) expect(all).toContain(text)
+    for (const text of ['skipped', 'failed', 'stopped', 'gap', 'click here']) expect(all).toContain(text)
     view.close()
+  })
+
+  it("draws escape sequences in the revert check's saved reason and verdicts as nothing", async () => {
+    const evil = Object.values(PAYLOADS).join(' ')
+    const frames: string[] = []
+    for (const saved of [{ applicable: false, reason: `reason ${evil}` }, { applicable: true, summary: { [`verdict ${evil}`]: 2 } }]) {
+      const run = seedActive(dbFile, root, { head: `h${frames.length + 20}` })
+      mkdirSync(join(run.root, run.workspace), { recursive: true })
+      writeFileSync(join(run.root, run.workspace, 'revert-check.json'), JSON.stringify({ base: 'b', head: run.head, ...saved }))
+      const view = watch(run, SIZES[0])
+      await view.start()
+      frames.push(await view.tick() && (view.app.lastFrame() ?? ''))
+      view.close()
+    }
+    for (const frame of frames) expect(frame).not.toMatch(INJECTED)
+    const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
+    for (const text of ['not applicable: reason', '2 verdict', 'click here']) expect(all).toContain(text)
   })
 })
 

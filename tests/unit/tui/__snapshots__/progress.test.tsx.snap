@@ -94,11 +94,11 @@ enter open the report · r runs · q quit"
 
 exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who answers it and the command that records it > 60x20 checkpoint 1`] = `
 "ReviewKit · PR #7 · deep                             run 7-1
-! Budget checkpoint: waiting for your choice · 1m 01s
+! Budget checkpoint: the agent asks you before optional wor…
 Tokens  ~640k of 500k input tokens · budget spent · measure…
 Revert  not run · the audit is done
-! Budget checkpoint: spent with optional work left (execute,
-  nearby).
+! Budget checkpoint: spent at a stage boundary with optional
+  work left (execute, nearby).
   Answer the Claude Code or Codex session running this
   review: continue with a higher budget, or finish now.
   It records the answer with \`reviewkit budget 7-1
@@ -118,7 +118,7 @@ j/k scroll · r runs · q quit · updates every second"
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 auditing 1`] = `
 "ReviewKit · PR #7 · standard                                                                 run 7-1
 ▶ Running audit · 1m 59s
-Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 54s ago
+Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 2s ago
 Revert  running · the PR's tests, with its source reverted
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   ✓ plan    done     1m 41s
@@ -151,7 +151,7 @@ j/k scroll · r runs · q quit · updates every second"
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 failed 1`] = `
 "ReviewKit · PR #7 · standard                                                                 run 7-1
 ▶ Next: audit · 2m 30s
-Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 1m 25s ago
+Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 0s ago
 Revert  done · 3 detects-change · 1 still-passes (new case)
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   ✓ plan    done     1m 41s
@@ -249,10 +249,10 @@ enter open the report · r runs · q quit"
 
 exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who answers it and the command that records it > 100x30 checkpoint 1`] = `
 "ReviewKit · PR #7 · deep                                                                     run 7-1
-! Budget checkpoint: waiting for your choice · 1m 01s
+! Budget checkpoint: the agent asks you before optional work · 1m 01s
 Tokens  ~640k of 500k input tokens · budget spent · measured 1s ago
 Revert  not run · the audit is done
-! Budget checkpoint: spent with optional work left (execute, nearby).
+! Budget checkpoint: spent at a stage boundary with optional work left (execute, nearby).
   Answer the Claude Code or Codex session running this review: continue with a higher budget, or
   finish now.
   It records the answer with \`reviewkit budget 7-1 --continue <tokens>\` or \`--finish\`.

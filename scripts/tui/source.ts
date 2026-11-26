@@ -4,9 +4,11 @@
  * `status` and `finding status` read; filing and dismissing is
  * `finding file|dismiss` (decideFindings). Never report.md.
  */
+import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { assess, budgetRowOf, measureFromLogs, tokensOf } from '../review/budget'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
 import { runStatus } from '../review/lifecycle'
@@ -18,6 +20,7 @@ import { DEFAULT_SETTINGS, loadSettings } from '../review/settings'
 import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reviewRecordOf, runDetails, stagesOf, type Db, type Run } from '../review/state'
 import { isTargetKey } from '../review/target'
 import { isTestingRun } from '../review/testing'
+import { inputOf, type UsageSummary } from '../review/usage'
 import { safeText, sanitize, type Mark, type Review } from './model'
 import type { RevertProgress, RunProgress, StageProgress, Usage } from './progress'
 
@@ -55,12 +58,17 @@ export interface ReviewSource {
   open(id: string): OpenedRun
   /**
    * Where a run is: its stages, budget and revert check, read from the
-   * database and its workspace. Cheap enough to poll. `used` is the latest
-   * `measure`, which the budget is checked against.
+   * database and its workspace. Cheap enough to poll. `measured` is the
+   * latest `measure` (null when it found nothing; undefined before the first),
+   * which the budget is checked against.
    */
-  progress(id: string, used?: number | null): RunProgress
-  /** The input tokens the run used, from the host logs as `status --verbose` reads them. Slow: seconds apart, not every poll. */
-  measure(id: string): Usage
+  progress(id: string, measured?: number | null): RunProgress
+  /**
+   * The input tokens the run used, from the host logs as `status <run> --verbose --json`
+   * reports them. Reading the logs is slow and memory-hungry, so it runs in a
+   * child process and resolves later; `signal` stops it.
+   */
+  measure(id: string, signal?: AbortSignal): Promise<Usage>
   /** Record a decision as `finding file|dismiss` does; returns the lines that command prints. Throws when refused. */
   decide(id: string, findingIds: string[], decision: Decision, reason?: string, kind?: string): Promise<string[]>
   close(): void
@@ -115,7 +123,7 @@ function revertSetting(): boolean {
 }
 
 /** A run's progress, read from the database: what `status <run>` shows, `assess` for the budget (never `checkpoint`, which writes), and the revert check. */
-export function progressOf(db: Db, run: Run, used: number | null | undefined, settingOn: boolean): RunProgress {
+export function progressOf(db: Db, run: Run, measured: number | null | undefined, settingOn: boolean): RunProgress {
   const stages = stagesOf(db, run.key)
   const details = runDetails(db, run, stages)
   const next = nextStages(details.state, stages)
@@ -139,10 +147,16 @@ export function progressOf(db: Db, run: Run, used: number | null | undefined, se
     ...(profileNote(profile, row.stage) ? { note: profileNote(profile, row.stage) } : {}),
   }))
   const row = budgetRowOf(db, run.key)
+  const tokens = tokensOf(db, run)
+  // checkpoint()'s rule: while the run is active with a budget, only a fresh measurement can spend it;
+  // otherwise the recorded count stands. A recorded count is never shown as measured.
+  const fresh = measured ?? null
+  const used = tokens !== null && run.state === 'active' ? fresh : fresh ?? row?.used ?? null
   const { status } = assess({
-    tokens: tokensOf(db, run), used: used ?? row?.used ?? null, decision: row?.decision ?? null, mode: run.mode,
+    tokens, used, decision: row?.decision ?? null, mode: run.mode,
     policy: run.config?.budget?.headless ?? 'skip-optional', stages,
   })
+  const running = stages.some((stage) => stage.state === 'running')
   return {
     run: summaryOf(run),
     state: details.state, mode: run.mode,
@@ -154,8 +168,8 @@ export function progressOf(db: Db, run: Run, used: number | null | undefined, se
     createdAt: run.createdAt, finishedAt: run.finishedAt,
     stages: views,
     budget: {
-      tokens: status.tokens, used: status.used, state: status.state, decision: status.decision,
-      decisionRequired: status.decisionRequired, optionalPending: status.optionalPending,
+      tokens: status.tokens, used: status.used, measured: fresh !== null, recorded: row?.used ?? null, state: status.state, decision: status.decision,
+      checkpoint: status.decisionRequired && !running, askAtBoundary: status.decisionRequired && running, optionalPending: status.optionalPending,
     },
     revert: revertOf(run, stages, settingOn),
   }
@@ -179,6 +193,38 @@ export function reviewOfRun(db: Db, run: Run): Review | undefined {
   return review as Review
 }
 
+/** The CLI bundle: beside this file in dist/, or dist/reviewkit.mjs above it when run from the sources (tests). */
+export function cliBundle(from = dirname(fileURLToPath(import.meta.url))): string {
+  for (let dir = from; ; dir = dirname(dir)) {
+    for (const file of [join(dir, 'reviewkit.mjs'), join(dir, 'dist', 'reviewkit.mjs')]) if (existsSync(file)) return file
+    if (dirname(dir) === dir) throw new Error('reviewkit ui: dist/reviewkit.mjs not found, so tokens can\'t be measured')
+  }
+}
+
+/**
+ * `reviewkit status <run> --verbose --json` in a child process: the usage code
+ * `status --verbose` runs (usage.ts, read-only without --record), with the
+ * log reading's time and memory kept off the TUI's process, so keys stay responsive.
+ */
+function measureInChild(root: string, id: string, signal?: AbortSignal): Promise<Usage> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.execPath, ['--disable-warning=ExperimentalWarning', cliBundle(), 'status', id, '--verbose', '--json'],
+      { cwd: root, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60_000 },
+      (error, stdout) => {
+        // It exits 1 when nothing could be attributed, and still prints the collection's gaps.
+        let out: Partial<UsageSummary> & { collection?: { gaps?: string[] } }
+        try {
+          out = JSON.parse(stdout)
+        } catch {
+          return reject(new Error(`tokens not measured: ${error?.message.split('\n')[0] ?? 'no output from reviewkit status'}`))
+        }
+        resolve({ used: out.total ? inputOf(out.total.tokens) : null, gaps: out.collection?.gaps ?? [] })
+      },
+    )
+  })
+}
+
 export function openSource(root = repoRoot()): ReviewSource {
   const { db, repo } = openRepoDb(root)
   const settingOn = revertSetting()
@@ -200,7 +246,10 @@ export function openSource(root = repoRoot()): ReviewSource {
     recent: () => finishedRuns(db, repo).map(summaryOf),
     active: () => activeRuns(db, repo).map(summaryOf),
     progress: (id, used) => progressOf(db, known(id), used, settingOn),
-    measure: (id) => measureFromLogs(db, known(id)),
+    measure: async (id, signal) => {
+      known(id)
+      return measureInChild(root, id, signal)
+    },
     open(id) {
       const run = finished(id)
       const review = reviewOfRun(db, run)
@@ -242,9 +291,6 @@ export function initialRun(recent: RunSummary[], arg?: string, active: RunSummar
   throw new Error(`reviewkit ui: not a run, PR or target: ${arg}. usage: reviewkit ui [<run|pr>]`)
 }
 
-/** Whether the TUI shows a run's progress rather than its report: anything not finished. */
-export const inProgress = (run: Pick<RunSummary, 'state'>): boolean => run.state !== 'finished'
-
 /**
  * `source` with everything it returns, and every error it throws, passed
  * through sanitize: the one place review text, run data, paths and messages
@@ -264,7 +310,18 @@ export function safeSource(source: ReviewSource): ReviewSource {
     active: () => clean(() => source.active()),
     open: (id) => clean(() => source.open(id)),
     progress: (id, used) => clean(() => source.progress(id, used)),
-    measure: (id) => clean(() => source.measure(id)),
+    measure: (id, signal) => {
+      let measuring: Promise<Usage>
+      try {
+        measuring = source.measure(id, signal)
+      } catch (error) {
+        return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))))
+      }
+      return measuring.then(
+        (usage) => sanitize(usage),
+        (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+      )
+    },
     decide: (id, findingIds, decision, reason, kind) => source.decide(id, findingIds, decision, reason, kind).then(
       (lines) => sanitize(lines),
       (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },

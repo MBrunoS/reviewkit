@@ -22,6 +22,9 @@ import { Viewport, type Row } from '../components/Viewport'
 export const POLL_MS = 1000
 /** How often the host logs are measured for tokens: reading them takes a while, so much less often. */
 export const MEASURE_MS = 15_000
+/** A measurement slower than this means large logs: the next one waits BACKOFF_MS instead. */
+export const SLOW_MEASURE_MS = 300
+export const BACKOFF_MS = 60_000
 
 /**
  * What the reviewer can do from here, by the command it stands for. Only
@@ -38,9 +41,9 @@ type Colour = keyof typeof TONE | 'muted' | 'accent' | undefined
 const colour = (tone: Colour): string | undefined => (tone === 'muted' ? MUTED : tone === 'accent' ? ACCENT : tone ? TONE[tone] : undefined)
 
 /** Reads the run, or the reason it can't be read, without throwing into the render. */
-function read(source: ReviewSource, id: string, used: number | null | undefined): { progress?: Progress; error?: string } {
+function read(source: ReviewSource, id: string, measured: number | null | undefined): { progress?: Progress; error?: string } {
   try {
-    return { progress: source.progress(id, used) }
+    return { progress: source.progress(id, measured) }
   } catch (error) {
     return { error: safeText((error as Error).message) }
   }
@@ -57,7 +60,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   onPick: () => void
 }) {
   const { exit } = useApp()
-  const used = useRef<number | null | undefined>(undefined)
+  const measured = useRef<number | null | undefined>(undefined)
   const [state, setState] = useState(() => read(source, id, undefined))
   const [now, setNow] = useState(() => Date.now())
   const [usage, setUsage] = useState<Usage & { at: number }>()
@@ -70,34 +73,50 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
     if (done) return
     const timer = setInterval(() => {
       setNow(Date.now())
-      const next = read(source, id, used.current)
+      const next = read(source, id, measured.current)
       // A failed read keeps the last good one on screen, under the error.
       setState((previous) => (next.progress ? next : { progress: previous.progress, error: next.error }))
     }, pollMs)
     return () => clearInterval(timer)
   }, [source, id, pollMs, done])
 
-  // Measure the tokens from the host logs: once soon after the first frame, then every measureMs.
+  // Measure the tokens from the host logs: soon after the first frame, then measureMs after each
+  // measurement ends (BACKOFF_MS after a slow one). The measurement runs in a child process and
+  // resolves later, so the screen and its keys never wait for it; closing the screen stops it.
   useEffect(() => {
     if (done) return
+    const abort = new AbortController()
+    let busy = false
+    let due = 0
     const measure = () => {
-      try {
-        const result = source.measure(id)
-        used.current = result.used
-        setUsage({ ...result, at: Date.now() })
-        const next = read(source, id, result.used)
-        if (next.progress) setState(next)
-      } catch (error) {
-        setUsage({ used: null, gaps: [safeText((error as Error).message)], at: Date.now() })
-      }
+      if (busy || Date.now() < due) return
+      busy = true
+      const started = Date.now()
+      source.measure(id, abort.signal).then(
+        (result) => {
+          if (abort.signal.aborted) return
+          measured.current = result.used
+          setUsage({ ...result, at: Date.now() })
+          const next = read(source, id, result.used)
+          if (next.progress) setState(next)
+        },
+        (error: unknown) => {
+          if (!abort.signal.aborted) setUsage({ used: null, gaps: [safeText((error as Error).message)], at: Date.now() })
+        },
+      ).finally(() => {
+        busy = false
+        due = Date.now() + (Date.now() - started > SLOW_MEASURE_MS ? BACKOFF_MS : measureMs)
+      })
     }
     const first = setTimeout(measure, 0)
-    const timer = setInterval(measure, measureMs)
+    // Checks once a second whether a measurement is due.
+    const timer = setInterval(measure, Math.min(pollMs, measureMs))
     return () => {
+      abort.abort()
       clearTimeout(first)
       clearInterval(timer)
     }
-  }, [source, id, measureMs, done])
+  }, [source, id, pollMs, measureMs, done])
 
   const checkpoint = progress ? checkpointLines(progress).flatMap((text) => wrap(text, width - 2)) : []
   // Title, status, tokens and revert lines, the checkpoint, the rule and the footer: the stages get the rest.

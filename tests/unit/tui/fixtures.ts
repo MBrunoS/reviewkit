@@ -52,7 +52,7 @@ export function fixtureSource(runs: { id: string; review: Review; finishedAt?: s
       if (!run) throw new Error(`no run ${id}`)
       throw new Error('fixture runs have no progress')
     },
-    measure: () => ({ used: null, gaps: [] }),
+    measure: async () => ({ used: null, gaps: [] }),
     open(id): OpenedRun {
       const run = runs.find((r) => r.id === id)
       if (!run) throw new Error(`no run ${id}`)
