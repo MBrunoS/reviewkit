@@ -28,6 +28,11 @@ export const HELP = {
   progress: ['r history', 'j/k scroll', 's settings', 'esc back', 'updates every second'],
   progressDone: ['enter open the report', 'r history', 's settings', 'esc back'],
   settings: ['j/k scroll', 'tab switch', 'c check again', 'r history', 'esc back'],
+  // esc back before the step's own keys, so a narrow footer keeps it with `? help · q quit`.
+  start: ['j/k move', 'enter choose', 'esc back', 'x remove', 'c command'],
+  startCommand: ['c or esc back', 'j/k scroll'],
+  startDone: ['enter follow its progress', 'j/k scroll'],
+  startFailed: ['enter or esc back to the options', 'j/k scroll'],
 } as const satisfies Record<string, readonly string[]>
 
 const ALWAYS = ['? help', 'q quit']

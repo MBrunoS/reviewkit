@@ -30,51 +30,44 @@
  *   start-target.ts     the target: inferred, resolved, fetched, and what the PR says
  *   start-diff.ts       the diffs, and which finished review an incremental run builds on
  *   start-routing.ts    the level (depth.ts), the skipped stages and the Lite runs it escalates
+ *   start-plan.ts       the four above in order, up to the estimate: what the TUI's preview shows too
  *   start-workspace.ts  the files the run's stages read
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
-import { ensureReviewDirExcluded, loadConfig, PROJECT_NOTES_PATH, projectRunsApp } from './config'
-import { excludePatterns, excludeProblem, type PathKind } from './paths'
+import { ensureReviewDirExcluded, projectRunsApp } from './config'
+import { excludeProblem, type PathKind } from './paths'
 import { housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs } from './cleanup'
 import { markWorkspaceOwner, workspaceOwner } from './repo'
-import { describeTarget, prKey, short } from './target'
+import { describeTarget, short } from './target'
 import { fastApprovalInput } from './fast-approval'
-import { levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
-import { describeEstimate, estimateReview, type ReviewEstimate } from './estimate'
+import { levelName, levelOverride, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
+import { describeEstimate, type ReviewEstimate } from './estimate'
 import { coverageOf } from './lite-misses'
-import { ratesFrom, type Rates } from './rates'
-import { renderRecord } from './report'
 import { overriddenSettings, parseRunId, plannedSkips } from './runs'
 import { countsAsReview, purposeDefinition, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
 import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
 import { assessScope, scopeFromIntent } from './scope'
-import { mechanicalChanges } from './mechanical'
-import { changeSignals } from './routing-signals'
 import { recordUnchecked } from './evidence'
-import { DEFAULT_CONTEXT_LIMITS, effectiveStages, limitsFor, loadSettings, mutationStage, secondExplainStage, type Host } from './settings'
-import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stageHistory, stagesOf, startRun, usageHistory, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
+import { DEFAULT_CONTEXT_LIMITS, limitsFor, mutationStage, type Host } from './settings'
+import { targetNumber, cancelRun, getRun, hashArtifacts, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stagesOf, startRun, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
-import { enabledLenses } from './ultra-lenses'
-import { sharedPathRules } from './shared-paths'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
 import {
-  authorsWords, fetchPr, fetchPrContext, HeadChanged, HeadUnreachable, inferTarget, resolveLocal, TargetUnresolved, viewPr,
-  type LocalRequest, type LocalTarget, type PrView, type Sh,
+  authorsWords, fetchPr, fetchPrContext, HeadChanged, HeadUnreachable, inferTarget, TargetUnresolved, viewPr,
+  type LocalRequest, type LocalTarget, type Sh,
 } from './start-target'
-import { captureDiff, changedLines, chooseBaseline, gitDiff, ofKind, plainDiffOf, shownDiff, type DiffCapture } from './start-diff'
-import { coverageAt, findEscalation, routeRun, startSkips, UNSTATED_LEVEL, unitsTouched, workspacesTouched, type Depth } from './start-routing'
+import { changedLines, ofKind, plainDiffOf, shownDiff, type DiffCapture } from './start-diff'
+import { coverageAt, findEscalation, UNSTATED_LEVEL, type Depth } from './start-routing'
+import { isAncestor, planReview } from './start-plan'
 import { writeWorkspace, type WorkspaceInput } from './start-workspace'
 
 export { HeadChanged, HeadUnreachable, TargetUnresolved, type LocalRequest } from './start-target'
-
-const isAncestor = (ancestor: string, head: string) =>
-  spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main(args: Args): void {
@@ -254,9 +247,10 @@ interface StartOptions {
 }
 
 /**
- * Start a run: resolve the target, capture its diff, route it to a level,
- * then record the run and write its workspace. Returns the started run, the
- * active run that blocks it, or the finished run it would only repeat.
+ * Start a run: plan it (start-plan.ts: the target, what it builds on, its
+ * diff, its level and estimate), then record the run and write its workspace.
+ * Returns the started run, the active run that blocks it, or the finished run
+ * it would only repeat.
  */
 export function startReview(db: Db, repo: number, root: string, subject: string | LocalRequest, options: StartOptions): StartResult | { unchanged: Run } {
   const { replace, headless, expectedHead } = options
@@ -269,142 +263,72 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     const output = execFileSync(cmd, args, { cwd: root, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
     return trim ? output.trim() : output
   }
-  const cfg = loadConfig(root)
-  for (const glob of cfg.exclude) {
-    const problem = excludeProblem(glob)
-    if (problem) throw new Error(`.reviewkit/config.json: exclude ${JSON.stringify(glob)} ${problem}. Fix it, then check with \`reviewkit check config\``)
-  }
-  const excluded = excludePatterns(cfg, options.exclude)
-  const settings = loadSettings()
   if (headless && typeof subject !== 'string') throw new Error('headless reviews are for PRs')
+  const testing = options.testing === true
+  const purpose: Purpose = testing ? TESTING_PURPOSE : 'review'
 
-  // ── target ─────────────────────────────────────────────────────────────────
+  // ── plan: target, baseline, diff, routing, estimate ────────────────────────
   // A level change replaces the selected snapshot, even if the developer has
   // edited or committed more work while deciding. Do not snapshot it again.
   const selected = options.replaceRun ? getRun(db, repo, options.replaceRun) : undefined
   const pinned = selected?.target.startsWith('uncommitted-') ? selected : undefined
-  const local = typeof subject === 'string' ? undefined : resolveLocal(subject, sh, pinned)
-  const pr = typeof subject === 'string' ? subject : ''
-  const key = local ? local.key : prKey(Number(pr))
-  const label = describeTarget(key)
-  const sinceLast = !local && options.sinceLast
-  // Without a stated intent, uncommitted work gets Lite only (main refuses an explicit higher level).
-  const unstated = local?.uncommitted !== undefined && local.uncommitted.intent === undefined
-  const testing = options.testing === true
-  if (testing && (headless || unstated)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`)
-  ensureReviewDirExcluded(root)
-  // A target folder that another state database made holds that database's runs:
-  // starting here would mix runs from two databases in one folder.
-  const prDir = join(root, '.review', key)
-  const owner = workspaceOwner(prDir)
-  if (owner.owner === 'foreign') {
-    throw new Error(`${prDir} holds runs recorded in another state database (${owner.path}). Set REVIEWKIT_STATE_DB to that database, or review from another checkout`)
-  }
-  const number = local ? targetNumber(db, repo, key, true)! : Number(pr)
-  // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
-  // for PRs that have closed since they were reviewed.
-  // The closed-PR look lists open PRs on GitHub, so it runs at most every few hours (`reviewkit cleanup` any time).
-  pruneRevertWorktrees(log)
-  if (housekeepingDue(root) && removeClosedPrs(root, number, log, settings.retention, env, sinceLast)) markHousekeeping(root)
-
-  const headRef = `refs/review/${key}`
-  let head: string
-  let mergeBase: string
-  let baseBranch: string | undefined
-  let view: PrView | undefined
-  if (local) {
-    head = local.head
-    mergeBase = local.base
-  } else {
-    view = viewPr(pr, sh)
-    if (expectedHead && view.headRefOid !== expectedHead) {
-      throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`)
-    }
-    if (headless) {
-      const existing = reviewOfHead(db, repo, Number(pr), view.headRefOid)
-      if (existing) return existing
-      options.beforeNewRun?.()
-    }
-    ({ head, mergeBase, baseBranch } = fetchPr(view, pr, sh, headless))
-  }
-
-  // ── what this run builds on ────────────────────────────────────────────────
-  // --since-last builds on the PR's newest finished run (start-diff.ts, chooseBaseline).
-  const last = sinceLast ? lastFinished(db, repo, Number(pr)) : undefined
-  const previousDir = last && join(last.root, last.workspace)
-  const record = last && reviewRecordOf(db, last.key)
-  const readPrevious = (file: string) => {
-    if (!previousDir) return undefined
-    try {
-      return readFileSync(join(previousDir, file), 'utf8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-  }
-  const storedReport = record && renderRecord(record)
-  const baselineReport = storedReport ?? readPrevious('report.md')
-  const { filesGone, compatible, relevel, previous } = chooseBaseline({
-    last, hasReport: baselineReport !== undefined, mergeBase, head, isAncestor, level: options.level, headless,
+  let prDir = ''
+  let owner: ReturnType<typeof workspaceOwner> | undefined
+  let number = 0
+  const planned = planReview<StartResult>({
+    subject, level: options.level, sinceLast: options.sinceLast, explicitSinceLast: options.explicitSinceLast, headless, host: options.host,
+    exclude: options.exclude, pinned, stopWhenUnchanged: true,
+    defaultLevel: testing ? purposeDefinition(TESTING_PURPOSE).defaultLevel : undefined,
+  }, {
+    root, sh, db: { db, repo }, log, warn: console.warn,
+    onTarget({ key, local, unstated, settings }) {
+      if (testing && (headless || unstated)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`)
+      ensureReviewDirExcluded(root)
+      // A target folder that another state database made holds that database's runs:
+      // starting here would mix runs from two databases in one folder.
+      prDir = join(root, '.review', key)
+      const found = workspaceOwner(prDir)
+      if (found.owner === 'foreign') {
+        throw new Error(`${prDir} holds runs recorded in another state database (${found.path}). Set REVIEWKIT_STATE_DB to that database, or review from another checkout`)
+      }
+      owner = found
+      number = local ? targetNumber(db, repo, key, true)! : Number(subject)
+      // Housekeeping, so nobody has to: leftover revert worktrees, and workspaces
+      // for PRs that have closed since they were reviewed.
+      // The closed-PR look lists open PRs on GitHub, so it runs at most every few hours (`reviewkit cleanup` any time).
+      pruneRevertWorktrees(log)
+      if (housekeepingDue(root) && removeClosedPrs(root, number, log, settings.retention, env, !local && options.sinceLast)) markHousekeeping(root)
+    },
+    pullRequest(pr) {
+      const view = viewPr(pr, sh)
+      if (expectedHead && view.headRefOid !== expectedHead) {
+        throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`)
+      }
+      if (headless) {
+        const existing = reviewOfHead(db, repo, Number(pr), view.headRefOid)
+        if (existing) return { end: existing }
+        options.beforeNewRun?.()
+      }
+      return { view, ...fetchPr(view, pr, sh, headless) }
+    },
   })
-  const incremental = previous !== undefined
-  if (relevel) log(`${label} was already reviewed at this head (run ${compatible!.id}): --${options.level} reviews it again in full.`)
-  if (sinceLast && !incremental && !relevel && (last !== undefined || options.explicitSinceLast)) {
-    console.warn(filesGone
-      ? `The last completed review (run ${last!.id}) has no saved report. Reviewing from the PR merge base.`
-      : 'No compatible completed review was found. Reviewing from the PR merge base.')
-  }
-  if (previous && previous.head === head) {
-    const report = storedReport !== undefined
-      ? `reviewkit report ${previous.id} --show` : join(previous.root, previous.workspace, 'report.md')
-    log(`${label} has no commits since the last completed review (run ${previous.id}, ${head}). Its report: ${report}` +
-      (headless ? '' : `\n  Next: ${nothingNew(head, sh)} To review the whole PR again, pass --full or a level.`))
-    return { unchanged: previous }
-  }
+  if ('end' in planned) return planned.end
+  if ('unchanged' in planned) return planned
+  const {
+    cfg, settings, excluded, key, label, local, view, baseBranch, unstated, head, mergeBase, previous, incremental, base,
+    record, storedReport, readPrevious, diff, capture, mechanical, localFile, notes, risk, sharedRules, units, shared, depth, routing,
+    diffBytes, effective,
+  } = planned
+  const { files, excludedFiles } = capture
+  const headRef = `refs/review/${key}`
   const baseline = previous ? {
-    'report.md': baselineReport,
+    'report.md': storedReport ?? readPrevious('report.md'),
     'review.json': record?.review ? JSON.stringify(record.review, null, 2) + '\n' : readPrevious('review.json'),
     'plan.md': readPrevious('plan.md'),
     'explain.md': readPrevious('explain.md'),
   } : undefined
   const missingBaselineInputs = baseline && (['plan.md', 'explain.md'] as const).filter((file) => baseline[file] === undefined)
-  const base = previous ? previous.head : mergeBase
 
-  // ── diff ───────────────────────────────────────────────────────────────────
-  const diff = gitDiff(sh, headless)
-  const capture = captureDiff(diff, base, head, cfg, excluded)
-  const { files, excludedFiles, visible, sourceDiff, testsDiff, routedPaths, routingDiff } = capture
-
-  // ── routing ────────────────────────────────────────────────────────────────
-  // A mechanical rename counts once, and risk paths skip the files only it touches (#76).
-  // A rename's new name must be absent at the base: `git grep` exits 1 on no match.
-  const newName = (name: string) => {
-    try {
-      sh('git', ['grep', '-q', '-w', '-F', '-e', name, base, '--'])
-      return false
-    } catch (error) {
-      return (error as { status?: number }).status === 1 // any other failure keeps the rename out
-    }
-  }
-  const mechanical = mechanicalChanges(routingDiff, routedPaths, newName)
-  const changes = changeSignals(mechanical)
-  const localFile = (file: string) => {
-    const path = join(root, file)
-    return existsSync(path) ? readFileSync(path, 'utf8') : ''
-  }
-  const notes = localFile(PROJECT_NOTES_PATH)
-  const risk = riskPathRules(notes)
-  for (const e of risk.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
-  const patterns = risk.patterns
-  const nonMechanical = new Set(mechanical.riskPaths)
-  const unitCandidates = visible.filter(({ path, kind }) => kind !== 'docs' && nonMechanical.has(path)).map(({ path }) => path)
-  const workspaces = workspacesTouched(root, unitCandidates, cfg.paths.units, head, base)
-  const sharedRules = sharedPathRules(notes)
-  for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
-  const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules)
-  const { depth, routing } = routeRun({
-    changes, riskPaths: mechanical.riskPaths, patterns, override: options.level, unstated, renames: mechanical.groups, units, shared,
-    defaultLevel: testing ? purposeDefinition(TESTING_PURPOSE).defaultLevel : undefined,
-  })
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const coverage = depth.level === 'lite' ? coverageOf(shownDiff(diff, base, head, capture)) : undefined
   // A testing run builds on no review.
@@ -412,7 +336,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     finished: runsOf(db, repo, number).filter((r) => countsAsReview(r) && r.state === 'finished')
       .map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage })),
     run: { level: depth.level, incremental, head, override: routing.source === 'override' },
-    isAncestor,
+    isAncestor: isAncestor(root),
     moved: (lite) => coverageAt(lite, head, (from) => diff(['--find-renames', '--unified=0', from, head])),
     ready: (id) => {
       const saved = getRun(db, repo, id)
@@ -421,11 +345,6 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   })
   const limits = limitsFor(settings.budget, depth.level, settings.stages.higherLimits)
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits }
-  const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
-  const history = usageHistory(db, repo)
-  const layoutFor = (level: ReviewLevel) => resolveProfile('review', level).layout({ subagents: settings.subagents, host: options.host, headless })
-  const layout = layoutFor(depth.level)
-  const explainInline = layout.inline
 
   // ── what the PR says ───────────────────────────────────────────────────────
   const { reviewComments, issues, linkedBodies, missingIssueContext } = fetchPrContext(view, sh, env)
@@ -438,22 +357,9 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const scope = assessScope(changedPaths, expectedPaths)
 
   // ── stages, config and estimate ────────────────────────────────────────────
-  const effective = effectiveStages(settings, projectRunsApp(root))
-  // The stages the run has are its profile's (profiles.ts); a QA run's execute and hand-off run whatever the settings say.
-  const profile = resolveProfile(testing ? TESTING_PURPOSE : 'review', depth.level)
+  const { profile, layout, skip, second, lenses, estimate } = planned.atLevel(depth.level, purpose)
+  const explainInline = layout.inline
   const testingPlan = testing ? { overridden: overriddenSettings(profile, effective) } : undefined
-  const skip = startSkips({ plan: profile, effective, headless })
-  // The money estimate needs explicit rates. A broken rates file costs the
-  // estimate, not the review.
-  let rates: Rates | undefined
-  if (settings.rates) {
-    try {
-      rates = ratesFrom(settings.rates)
-    } catch (error) {
-      console.warn(`warning: rates file ${settings.rates} not used: ${(error as Error).message}`)
-    }
-  }
-  const stageSamples = stageHistory(db, repo)
   const runConfig: NonNullable<StartRun['config']> = {
     schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes, project: cfg,
     subagents: settings.subagents, explainInline, stages: settings.stages, models: settings.models,
@@ -464,16 +370,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     ...(escalates ? { escalates } : {}),
     ...(testing ? { purpose: TESTING_PURPOSE } : {}),
   }
-  const second = secondExplainStage({ level: depth.level, mode: headless ? 'headless' : 'interactive', config: runConfig })
-  const lenses = enabledLenses({ level: depth.level, config: runConfig })
-  if (second.reason) skip['second-explain'] = second.reason
-  const estimateFor = (level: ReviewLevel, skips: Partial<Record<string, string>>) => estimateReview({
-    level, incremental, diffBytes, skip: skips, history, stageHistory: stageSamples, rates,
-    explainInline: layoutFor(level).inline, secondExplain: level === 'ultra' && second.run, lenses: level === 'ultra' && lenses.length > 0,
-  })
-  const estimate = estimateFor(depth.level, skip)
   const liteEstimate = depth.level === 'lite' ? estimate
-    : estimateFor('lite', { ...plannedSkips(resolveProfile('review', 'lite'), effectiveStages(settings, projectRunsApp(root))), ...skip })
+    : planned.estimateFor('lite', { ...plannedSkips(resolveProfile('review', 'lite'), effective), ...skip })
 
   const start: StartRun = {
     repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,
@@ -489,8 +387,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     root, label, view, local, cfg, testing, level: depth.level, routing, incremental, base, head, body,
     issues, missingIssueContext, reviewComments, capture, excluded, flagExcludes: options.exclude ?? [], units, shared, scope,
     boundary: intentBoundary, limits: contextLimits, notes, ruleErrors: risk.errors.length + sharedRules.errors.length,
-    patterns, mechanical, liteFastApproval: settings.liteFastApproval, baseline,
-    meta: { baseline: baseline ? 'baseline' : undefined, target: key, ...(local ? {} : { pr: Number(pr) }), base, head, headRef, mergeBase, incremental,
+    patterns: risk.patterns, mechanical, liteFastApproval: settings.liteFastApproval, baseline,
+    meta: { baseline: baseline ? 'baseline' : undefined, target: key, ...(local ? {} : { pr: Number(subject) }), base, head, headRef, mergeBase, incremental,
       previous: previous?.id ?? null, depth, diffBytes, explainInline, estimate, baseRefName: baseBranch, intentBoundary },
   }
   const startWorkspace = () => {
@@ -518,7 +416,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
           mkdirSync(dirname(outDir), { recursive: true })
           renameSync(staging, outDir)
           installedDir = outDir
-          if (owner.owner === 'unknown') markWorkspaceOwner(prDir)
+          if (owner?.owner === 'unknown') markWorkspaceOwner(prDir)
           for (const cut of cuts) recordUnchecked(db, run.key, 'plan', cut, 'limit')
           for (const cut of reportCuts) recordUnchecked(db, run.key, 'report', cut, 'limit')
           writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
@@ -546,22 +444,6 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     capture, excluded,
   }))
   return started
-}
-
-/** Where the fixes someone means by "re-review" are, when the PR has none: committed here, uncommitted, or neither. */
-function nothingNew(prHead: string, sh: Sh): string {
-  let ahead = 0
-  try {
-    if (isAncestor(prHead, 'HEAD')) ahead = Number(sh('git', ['rev-list', '--count', `${prHead}..HEAD`]))
-  } catch { /* no HEAD to compare */ }
-  let dirty = false
-  try {
-    dirty = sh('git', ['status', '--porcelain', '--untracked-files=normal']) !== ''
-  } catch { /* not a work tree */ }
-  const parts = []
-  if (ahead) parts.push(`this branch has ${ahead} commit${ahead === 1 ? '' : 's'} the PR doesn't: push and run this again, or review ${ahead === 1 ? 'it' : 'them'} now with --range ${short(prHead)}..HEAD.`)
-  if (dirty) parts.push(`${ahead ? 'There are also' : 'there are'} uncommitted changes: --uncommitted reviews them.`)
-  return parts.length ? parts.join(' ') : 'if you fixed something, push it and run this again.'
 }
 
 /**

@@ -66,7 +66,8 @@ export const UNSTATED_LEVEL: ReviewLevel = 'lite'
  * The run's level and how it was chosen. Uncommitted work without a stated
  * intent runs at Lite only; a purpose with a level of its own (QA's Standard)
  * starts there; otherwise the reviewer's override, else routing. `automatic`
- * is what routing would pick.
+ * is what routing would pick (the start wizard's preview shows it), and
+ * `routing` records it with the run.
  */
 export function routeRun(input: {
   changes: ChangeSignals
@@ -81,12 +82,12 @@ export function routeRun(input: {
   renames: RenameGroup[]
   units: string[]
   shared: SharedPath[]
-}): { depth: Depth; routing: RouteRecord } {
+}): { depth: Depth; automatic: Depth; routing: RouteRecord } {
   const { changes, riskPaths, patterns, renames, units, shared, unstated, defaultLevel, override } = input
   const depth = chooseDepth(changes, riskPaths, patterns, unstated ? UNSTATED_LEVEL : override ?? defaultLevel, renames, units, shared)
   const automatic = chooseDepth(changes, riskPaths, patterns, undefined, renames, units, shared)
   const routing: RouteRecord = { source: unstated || override || defaultLevel ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
-  return { depth, routing }
+  return { depth, automatic, routing }
 }
 
 /**

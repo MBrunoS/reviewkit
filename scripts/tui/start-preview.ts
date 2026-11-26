@@ -1,9 +1,8 @@
 /**
  * What the start wizard shows before anything starts (#124): the target `run
  * start` would pick, the level routing gives it and why, and the estimate at
- * each level. It runs run start's own parts (start-target.ts, start-diff.ts,
- * start-routing.ts, depth.ts, routing-signals.ts, estimate.ts) in the order
- * startReview runs them, and writes nothing: no ref, no state database row,
+ * each level. It runs run start's own plan (start-plan.ts's planReview, which
+ * startReview calls before it writes anything), and writes nothing: no ref, no state database row,
  * no workspace, no index refresh, and no new object in the repository's
  * object store. (Git may still touch the modification time of an object it
  * finds already there, as it does whenever it would write an object again.)
@@ -25,35 +24,29 @@
  *   writes its git objects to a temporary object directory (the repository's
  *   own objects stay readable as an alternate), removed when it exits.
  *   GIT_OPTIONAL_LOCKS=0 keeps `git status` from refreshing the index.
+ * - The child process leads its own process group: leaving the wizard stops
+ *   it and the gh or git it waits on, which would otherwise run to the end.
  */
-import { execFile, execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
+import { execFile, execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import versionInfo from '../../package.json'
-import { loadConfig, PROJECT_NOTES_PATH, projectRunsApp } from '../review/config'
-import { LEVELS, riskPathRules, type ReviewLevel } from '../review/depth'
-import { estimateReview, type ReviewEstimate } from '../review/estimate'
-import { mechanicalChanges } from '../review/mechanical'
-import { excludePatterns, excludeProblem } from '../review/paths'
-import { ratesFrom, type Rates } from '../review/rates'
-import { renderRecord } from '../review/report'
+import { loadConfig, projectRunsApp } from '../review/config'
+import { LEVELS, type ReviewLevel } from '../review/depth'
+import type { ReviewEstimate } from '../review/estimate'
+import { excludeProblem } from '../review/paths'
 import { dbPath, repoKey } from '../review/repo'
-import { changeSignals } from '../review/routing-signals'
 import { repoRoot } from '../review/run-context'
-import { effectiveStages, loadSettings, secondExplainStage } from '../review/settings'
-import { sharedPathRules } from '../review/shared-paths'
 import { noInput } from '../review/spawn'
-import { captureDiff, changedLines, chooseBaseline, gitDiff } from '../review/start-diff'
-import { routeRun, startSkips, unitsTouched, workspacesTouched } from '../review/start-routing'
-import { inferTarget, resolveLocal, TargetUnresolved, viewPr, type LocalRequest, type Sh } from '../review/start-target'
-import { lastFinished, reviewRecordOf, stageHistory, usageHistory, type Db, type Run } from '../review/state'
+import { changedLines } from '../review/start-diff'
+import { planReview, type PrHead } from '../review/start-plan'
+import { inferTarget, TargetUnresolved, viewPr, type LocalRequest, type Sh } from '../review/start-target'
+import type { Db } from '../review/state'
 import { describeTarget, prKey, short } from '../review/target'
 import { TESTING_PURPOSE } from '../review/testing'
-import { resolveProfile } from '../review/profiles'
-import { enabledLenses } from '../review/ultra-lenses'
 import { safeText, sanitize } from './model'
+import { spawnGroup, stopGroup } from './process-group'
 import { cliBundle } from './source'
 import type { Purpose, TargetChoice } from './start'
 
@@ -158,16 +151,17 @@ export function detectTarget(): TargetChoice {
   return { kind: 'uncommitted', staged: false }
 }
 
-const isAncestor = (ancestor: string, head: string) =>
-  spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { stdio: 'ignore' }).status === 0
+/** Why the preview stops short of a route and estimates, under the label it shows. */
+class Unavailable extends Error {
+  constructor(message: string, readonly label?: string) { super(message) }
+}
 
 /**
- * The preview, in this process. Mirrors startReview in run-start.ts up to the
- * estimate, minus every write. This duplicates startReview's order of steps:
- * the parity test in tests/unit/tui/start-preview.test.ts ("agrees with …
- * run start") runs both on the same targets and fails when they drift. A
- * shared planReview() that both call is the follow-up, once #122's run start
- * changes have landed.
+ * The preview, in this process: run start's own plan (start-plan.ts's
+ * planReview, which startReview calls too), with run start's writes left out.
+ * The PR is read from this clone instead of fetched, uncommitted work is
+ * snapshotted into a private index, the state database is read-only, and
+ * there is no housekeeping, workspace or run row.
  */
 export function previewStart(input: PreviewInput): StartPreview {
   const notes: string[] = []
@@ -181,9 +175,9 @@ export function previewStart(input: PreviewInput): StartPreview {
   }
   // A QA run builds on no review and always covers the whole change, as run start's.
   const qa = input.purpose === TESTING_PURPOSE
-  const local: LocalRequest | undefined = target.kind === 'commit' ? { commit: target.rev }
+  const subject: string | LocalRequest = target.kind === 'commit' ? { commit: target.rev }
     : target.kind === 'range' ? { range: target.range }
-      : target.kind === 'uncommitted' ? { uncommitted: true, staged: target.staged } : undefined
+      : target.kind === 'uncommitted' ? { uncommitted: true, staged: target.staged } : String(target.pr)
   const fallbackLabel = target.kind === 'pr' ? `PR #${target.pr}` : target.kind === 'commit' ? `commit ${target.rev}`
     : target.kind === 'range' ? `range ${target.range}` : `${target.staged ? 'staged' : 'uncommitted'} changes`
   const stop = (problem: string, label = fallbackLabel): StartPreview => ({ target, label, notes, problem, estimates: [] })
@@ -193,120 +187,51 @@ export function previewStart(input: PreviewInput): StartPreview {
     const problem = excludeProblem(glob)
     if (problem) return stop(`exclude ${JSON.stringify(glob)} ${problem}`)
   }
-  const excluded = excludePatterns(cfg, input.exclude)
-  const settings = loadSettings()
 
-  // ── target: resolved as run start resolves it, but nothing fetched or pinned ──
-  let key: string
-  let head: string
-  let mergeBase: string
   let asOf: string | undefined
-  if (local) {
-    let resolved
-    try {
-      resolved = resolveLocal(local, sh, undefined, previewSnapshot)
-    } catch (error) {
-      if (error instanceof TargetUnresolved) return stop(error.message)
-      throw error
-    }
-    ;({ key, head, base: mergeBase } = resolved)
-  } else {
-    const pr = String((target as { pr: number }).pr)
-    key = prKey(Number(pr))
+  /** A PR's head and base as this clone has them: run start fetches them, the preview doesn't. */
+  const fromClone = (pr: string): PrHead => {
+    const label = describeTarget(prKey(Number(pr)))
     let view
     try {
       view = viewPr(pr, sh)
     } catch (error) {
-      return stop(`gh couldn't read PR #${pr}: ${((error as { stderr?: string }).stderr || (error as Error).message).trim().split('\n')[0]}`)
+      throw new Unavailable(`gh couldn't read PR #${pr}: ${((error as { stderr?: string }).stderr || (error as Error).message).trim().split('\n')[0]}`)
     }
-    head = view.headRefOid
+    const head = view.headRefOid
     try {
       sh('git', ['cat-file', '-e', `${head}^{commit}`])
     } catch {
-      return stop(`PR #${pr}'s head ${short(head)} isn't in this clone yet. run start fetches it; the level and estimates show once it is here (git fetch origin pull/${pr}/head)`, describeTarget(key))
+      throw new Unavailable(`PR #${pr}'s head ${short(head)} isn't in this clone yet. run start fetches it; the level and estimates show once it is here (git fetch origin pull/${pr}/head)`, label)
     }
+    let mergeBase: string
     try {
       mergeBase = sh('git', ['merge-base', `origin/${view.baseRefName}`, head])
     } catch {
-      return stop(`origin/${view.baseRefName}, PR #${pr}'s base, isn't in this clone or shares no history with its head. run start fetches it`, describeTarget(key))
+      throw new Unavailable(`origin/${view.baseRefName}, PR #${pr}'s base, isn't in this clone or shares no history with its head. run start fetches it`, label)
     }
     asOf = `As of your last fetch: the PR's head and origin/${view.baseRefName} as this clone has them. run start fetches both first, so its diff and estimates can differ.`
+    return { view, head, mergeBase }
   }
-  const label = describeTarget(key)
 
-  // ── what this run builds on: run start's choice, read from the database ──
   const opened = readOnlyDb(root)
   try {
-    const sinceLast = !local && !input.full && !qa
-    const last: Run | undefined = sinceLast && opened ? lastFinished(opened.db, opened.repo, Number(key.slice(3))) : undefined
-    const hasReport = last !== undefined && ((() => {
-      const record = opened && reviewRecordOf(opened.db, last.key)
-      return (record !== undefined && renderRecord(record) !== undefined) || existsSync(join(last.root, last.workspace, 'report.md'))
-    })())
-    const { previous } = chooseBaseline({ last, hasReport, mergeBase, head, isAncestor, level: undefined, headless: false })
-    // With no commits since that review, run start only points at it, unless a level or --full asks for a new look:
-    // that reviews it in full, so the estimates are for a full review.
-    const unchanged = previous && previous.head === head ? previous.id : undefined
-    const builtOn = unchanged ? undefined : previous
-    const incremental = builtOn !== undefined
-    const base = builtOn ? builtOn.head : mergeBase
-
-    // ── diff and routing ──
-    const diff = gitDiff(sh, false)
-    const capture = captureDiff(diff, base, head, cfg, excluded)
-    const newName = (name: string) => {
-      try {
-        sh('git', ['grep', '-q', '-w', '-F', '-e', name, base, '--'])
-        return false
-      } catch (error) {
-        return (error as { status?: number }).status === 1
-      }
+    let plan
+    try {
+      plan = planReview<never>({
+        subject, sinceLast: !input.full && !qa, exclude: input.exclude, stopWhenUnchanged: false,
+      }, { root, sh, snapshot: previewSnapshot, db: opened, pullRequest: fromClone, log: note, warn: note })
+    } catch (error) {
+      if (error instanceof Unavailable) return stop(error.message, error.label)
+      if (error instanceof TargetUnresolved) return stop(error.message)
+      throw error
     }
-    const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName)
-    const changes = changeSignals(mechanical)
-    const notesFile = join(root, PROJECT_NOTES_PATH)
-    const projectNotes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : ''
-    const risk = riskPathRules(projectNotes)
-    for (const e of risk.errors) note(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
-    const nonMechanical = new Set(mechanical.riskPaths)
-    const unitCandidates = capture.visible.filter(({ path, kind }) => kind !== 'docs' && nonMechanical.has(path)).map(({ path }) => path)
-    const workspaces = workspacesTouched(root, unitCandidates, cfg.paths.units, head, base)
-    const sharedRules = sharedPathRules(projectNotes)
-    for (const e of sharedRules.errors) note(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
-    const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules)
-    const { depth } = routeRun({
-      changes, riskPaths: mechanical.riskPaths, patterns: risk.patterns, override: undefined, unstated: false, defaultLevel: undefined,
-      renames: mechanical.groups, units, shared,
-    })
-
-    // ── each level's estimate, as run start makes the one it prints ──
-    const diffBytes = Buffer.byteLength(capture.sourceDiff) + Buffer.byteLength(capture.testsDiff)
-    const history = opened ? usageHistory(opened.db, opened.repo) : []
-    const samples = opened ? stageHistory(opened.db, opened.repo) : []
-    let rates: Rates | undefined
-    if (settings.rates) {
-      try {
-        rates = ratesFrom(settings.rates)
-      } catch (error) {
-        note(`warning: rates file ${settings.rates} not used: ${(error as Error).message}`)
-      }
-    }
-    const effective = effectiveStages(settings, projectRunsApp(root))
+    if (!('automatic' in plan)) throw new Error('the preview stopped before its plan')
+    // The route shown is routing's own: the wizard says itself what a level, QA or unstated work changes.
+    const { label, capture, previous, unchangedSince, automatic } = plan
+    // Each level's estimate, as run start makes the one it prints.
     const estimates = LEVELS.map((level): LevelEstimate => {
-      // The run's profile, as run start resolves it: its layout and the stages it has.
-      const profile = resolveProfile(input.purpose, level)
-      const layout = profile.layout({ subagents: settings.subagents, headless: false })
-      const skip = startSkips({ plan: profile, effective, headless: false })
-      const config = {
-        schema: 1, version: versionInfo.version, host: null, diffBytes, project: cfg, subagents: settings.subagents,
-        explainInline: layout.inline, stages: settings.stages, models: settings.models,
-      } satisfies NonNullable<Run['config']>
-      const second = secondExplainStage({ level, mode: 'interactive', config })
-      if (second.reason) skip['second-explain'] = second.reason
-      const estimate = estimateReview({
-        level, incremental, diffBytes, skip, history, stageHistory: samples, rates, explainInline: layout.inline,
-        secondExplain: profile.additions && second.run, lenses: profile.additions && enabledLenses({ level, config }).length > 0,
-      })
+      const { estimate } = plan.atLevel(level, input.purpose)
       return {
         level, inputTokens: estimate.inputTokens, basis: estimate.basis, samples: estimate.samples, usual: estimate.usual,
         confirm: estimate.confirm, why: estimate.why,
@@ -317,10 +242,12 @@ export function previewStart(input: PreviewInput): StartPreview {
     return {
       target, label, notes,
       change: { files: routed.length, lines: changedLines(routed), excluded: capture.excludedFiles.length },
-      ...(builtOn ? { incremental: { run: builtOn.id, since: short(builtOn.head) } } : {}),
-      ...(unchanged ? { unchanged } : {}),
+      ...(previous ? { incremental: { run: previous.id, since: short(previous.head) } } : {}),
+      // With no commits since that review, run start only points at it, unless a level or --full asks for a new look:
+      // that reviews it in full, so the estimates are for a full review.
+      ...(unchangedSince ? { unchanged: unchangedSince.id } : {}),
       ...(asOf ? { asOf } : {}),
-      route: { level: depth.level, reason: depth.reason, risk: depth.risk },
+      route: { level: automatic.level, reason: automatic.reason, risk: automatic.risk },
       estimates,
     }
   } finally {
@@ -368,9 +295,20 @@ export function previewEnv(root: string, objects: string): NodeJS.ProcessEnv {
   return { ...withoutSession(process.env), GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' }
 }
 
-/** previewStart in a child process: gh and git can take seconds, and the screen keeps answering keys meanwhile. */
-export function previewInChild(root: string, input: PreviewInput, signal?: AbortSignal, bundle = tuiBundle()): Promise<StartPreview> {
+/** How long the preview may take: a slow gh, a big diff. */
+export const PREVIEW_TIMEOUT_MS = 5 * 60_000
+/** The most the preview's result, or its stderr, may hold. */
+const MAX_OUTPUT = 64 * 1024 * 1024
+
+/**
+ * previewStart in a child process: gh and git can take seconds, and the screen
+ * keeps answering keys meanwhile. The child leads its own process group
+ * (process-group.ts), so an abort (the wizard closing) or the timeout stops
+ * the gh or git it waits on too.
+ */
+export function previewInChild(root: string, input: PreviewInput, signal?: AbortSignal, bundle = tuiBundle(), timeoutMs = PREVIEW_TIMEOUT_MS): Promise<StartPreview> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('the preview was stopped'))
     let objects: string
     let env: NodeJS.ProcessEnv
     try {
@@ -380,19 +318,43 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
       return reject(error)
     }
     const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`
-    execFile(
-      process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script, JSON.stringify(input)],
-      { cwd: root, env, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60_000 },
-      (error, stdout, stderr) => {
-        rmSync(objects, { recursive: true, force: true })
-        if (error) return reject(new Error(firstLine(stderr, error.message.split('\n')[0])))
-        try {
-          resolve(JSON.parse(stdout) as StartPreview)
-        } catch {
-          reject(new Error('the preview printed no result'))
-        }
-      },
-    )
+    const child = spawnGroup(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script, JSON.stringify(input)],
+      { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    let stopped: string | undefined
+    const stop = (why: string) => {
+      if (stopped) return
+      stopped = why
+      stopGroup(child)
+    }
+    child.stdout!.setEncoding('utf8')
+    child.stderr!.setEncoding('utf8')
+    child.stdout!.on('data', (chunk: string) => {
+      stdout += chunk
+      if (stdout.length > MAX_OUTPUT) stop('printed too much')
+    })
+    child.stderr!.on('data', (chunk: string) => { if (stderr.length < MAX_OUTPUT) stderr += chunk })
+    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1000)} s`), timeoutMs)
+    const onAbort = () => stop('was stopped')
+    signal?.addEventListener('abort', onAbort, { once: true })
+    let settled = false
+    const done = (code: number | null, error?: Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      rmSync(objects, { recursive: true, force: true })
+      if (stopped) return reject(new Error(`the preview ${stopped}`))
+      if (error || code !== 0) return reject(new Error(firstLine(stderr, error?.message ?? `the preview exited with ${code}`)))
+      try {
+        resolve(JSON.parse(stdout) as StartPreview)
+      } catch {
+        reject(new Error('the preview printed no result'))
+      }
+    }
+    child.on('error', (error) => done(null, error))
+    child.on('close', (code) => done(code))
   })
 }
 

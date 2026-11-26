@@ -88,7 +88,7 @@ range-2a09f57964d9-321d0c841384-1
 
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep
-enter follow its progress · j/k scroll · q quit
+enter follow its progress · j/k scroll · ? help · q quit
 "
 `;
 
@@ -134,7 +134,7 @@ Deep: ~1.5M tokens · a rough guess
 ────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep --exc
 lude src/list.ts
-j/k move · enter choose · x remove · esc back · ? help · q …
+j/k move · enter choose · x remove · ? help · q quit
 "
 `;
 
@@ -404,7 +404,7 @@ generated (hidden): 0 files, 0 lines
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 $ reviewkit run start --range origin/main..HEAD --deep
-enter follow its progress · j/k scroll · q quit
+enter follow its progress · j/k scroll · ? help · q quit
 "
 `;
 
