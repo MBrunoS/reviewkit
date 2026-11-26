@@ -1,0 +1,90 @@
+import type { ReactNode } from 'react'
+import { Text } from 'ink'
+import { matches, wrap } from '../model'
+import { ACCENT, GLYPH, MUTED } from '../theme'
+import type { Row } from './Viewport'
+
+/** A labelled paragraph of an expanded item: "Evidence (proof) Reproduced: …". */
+export interface Detail {
+  label: string
+  text: string
+  color?: string
+}
+
+/** A row the cursor can rest on, and what it expands to. */
+export interface Item {
+  id: string
+  /** What `/` matches against. */
+  search: (string | undefined)[]
+  /** The row, after the cursor column. */
+  head: (selected: boolean) => ReactNode
+  details: () => Detail[]
+  /** Where `e` opens the editor. */
+  location?: { path: string; line: number }
+}
+
+export interface Section {
+  heading: string
+  items: Item[]
+}
+
+export interface Layout {
+  rows: Row[]
+  /** The items the cursor moves over, in order. */
+  items: Item[]
+  /** Each item's first and last row, so the viewport can keep the selection on screen. */
+  ranges: [number, number][]
+}
+
+const INDENT = 4
+
+/** Wrap a detail under its label: the label on the first line, the text continuing under itself. */
+export function detailRows(key: string, details: Detail[], width: number): Row[] {
+  const labelWidth = Math.min(Math.max(0, ...details.map((d) => d.label.length)) + 1, 14)
+  const textWidth = Math.max(10, width - INDENT - labelWidth)
+  return details.flatMap((detail, d) => wrap(detail.text, textWidth).map((line, i) => ({
+    key: `${key}:${d}:${i}`,
+    node: (
+      <Text>
+        {' '.repeat(INDENT)}
+        <Text bold color={detail.color}>{(i === 0 ? detail.label : '').padEnd(labelWidth)}</Text>
+        {line}
+      </Text>
+    ),
+  })))
+}
+
+/**
+ * The rows of a tab: each section's heading, then its items, filtered by
+ * `filter`; the selected item shows a cursor, and its details when expanded.
+ */
+export function layout(sections: Section[], { cursor, expanded, width, filter }: { cursor: number; expanded: boolean; width: number; filter: string }): Layout {
+  const rows: Row[] = []
+  const items: Item[] = []
+  const ranges: [number, number][] = []
+  for (const section of sections) {
+    const shown = section.items.filter((item) => matches(filter, ...item.search))
+    if (!shown.length) continue
+    rows.push({ key: `h:${section.heading}`, node: <Text bold underline>{section.heading}</Text> })
+    for (const [n, item] of shown.entries()) {
+      const index = items.length
+      const selected = index === cursor
+      // The first item of a section brings its heading on screen with it.
+      const start = n === 0 ? rows.length - 1 : rows.length
+      rows.push({
+        key: `i:${item.id}`,
+        node: (
+          <Text>
+            <Text color={selected ? ACCENT : undefined} bold={selected}>{selected ? `${GLYPH.cursor} ` : '  '}</Text>
+            <Text color={MUTED}>{selected && expanded ? GLYPH.open : GLYPH.closed} </Text>
+            {item.head(selected)}
+          </Text>
+        ),
+      })
+      if (selected && expanded) rows.push(...detailRows(item.id, item.details(), width))
+      items.push(item)
+      ranges.push([start, rows.length - 1])
+    }
+  }
+  return { rows, items, ranges }
+}

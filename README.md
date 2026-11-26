@@ -64,6 +64,7 @@ Reviews work on any PR description. ReviewKit also ships an optional [PR templat
 | [Choosing a review](docs/choosing-a-review.md) | Which target, which level (and what routing picks), and when to use QA |
 | [How it works](docs/how-it-works.md) | The idea, the two phases, each stage, and the rules behind the findings |
 | [Reading the report](docs/the-report.md) | The verdict line, the finding categories, every section |
+| [Browsing a review in the terminal](docs/tui.md) | `reviewkit ui`: a finished review full screen, with keys to file or dismiss findings |
 | [QA mode](docs/testing-a-change.md) | Testing a change without a code review: planned cases, probes on the running app, a checklist |
 | [The revert check](docs/revert-check.md) | How a test is proven to depend on the change |
 | [Budgets and evidence reuse](docs/budgets.md) | Investigation limits, the soft token budget, and how stages reuse what they found |

@@ -8,14 +8,16 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build": "esbuild scripts/review/cli.ts --bundle --platform=node --format=esm --target=node22 --legal-comments=none --banner:js=\"// Generated from scripts/review by pnpm build. Do not edit.\" --outfile=dist/reviewkit.mjs --log-level=warning",
+    "build": "node scripts/build.mjs",
     "test": "vitest run tests",
     "typecheck": "tsc --noEmit",
     "review:purge": "tsx scripts/review/cli.ts cleanup --purge"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
+    "@types/react": "^19.3.3",
     "esbuild": "0.28.2",
+    "ink-testing-library": "^4.0.0",
     "tsx": "^4.20.5",
     "typescript": "5.9.3",
     "vitest": "^2.1.8"
@@ -23,6 +25,8 @@
   "dependencies": {
     "@babel/parser": "7.29.15",
     "@clack/prompts": "^1.8.1",
-    "ajv": "^8.20.0"
+    "ajv": "^8.20.0",
+    "ink": "8.0.0",
+    "react": "19.3.1"
   }
 }

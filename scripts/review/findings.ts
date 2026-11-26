@@ -7,7 +7,7 @@ import { ORG_NON_FINDINGS_PATH } from './config'
 import { matchFindings } from './fingerprint'
 import { openRun } from './run-context'
 import { SCOPE_RULE } from './scope'
-import { addAll, allRows, getRun, Refused, transaction, type Db } from './state'
+import { addAll, allRows, getRun, Refused, transaction, type Db, type Run } from './state'
 import { parseBatch } from './json'
 
 export const CATEGORIES = ['Blocker', 'Should fix', 'Test improvement', 'Follow-up'] as const
@@ -119,6 +119,29 @@ function reviseFinding(db: Db, repo: number, run: string, id: string, input?: Fi
 const DECIDE = { file: 'filed', dismiss: 'dismissed' } as const
 const DECISION_USAGE = 'reviewkit finding file <run> <finding-id>… [--reason <text>] | finding dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>]'
 
+/**
+ * What `finding file|dismiss` does once its arguments are checked: record the
+ * reviewer's decision (lifecycle.ts) and, for a dismissal, find the
+ * non-findings entries it now suggests. Throws Refused when the run or a
+ * finding can't take the decision. The report browser (scripts/tui) calls it too.
+ */
+export async function decideFindings(
+  db: Db, { run, repo, root }: { run: Run; repo: number; root: string },
+  ids: string[], action: keyof typeof DECIDE, reason?: string, kind?: string,
+): Promise<{ recorded: string; suggestions: string[] }> {
+  const { nonFindingSuggestions, recordDecision } = await import('./lifecycle')
+  const decision = DECIDE[action]
+  recordDecision(db, run, ids, decision, reason, kind)
+  const recorded = `run ${run.id}: ${ids.length} finding${ids.length === 1 ? '' : 's'} ${decision}${kind ? ` (${kind})` : ''}`
+  if (decision !== 'dismissed') return { recorded, suggestions: [] }
+  // The same point dismissed on other PRs too: suggest a non-findings entry. The reviewer adds it; ReviewKit never writes the file.
+  const { nonFindingHeadings } = await import('./settled')
+  const suggestions = nonFindingSuggestions(db, repo, { headings: nonFindingHeadings(root), pending: run })
+    .filter(({ dismissals }) => dismissals.some((d) => d.run === run.id && ids.includes(d.findingId)))
+    .map(({ entry }) => entry)
+  return { recorded, suggestions }
+}
+
 /** `finding file|dismiss <run> <id>…` and `finding status <run>`: the reviewer's decisions and the lifecycle (lifecycle.ts). */
 async function lifecycleCommand({ positionals, values }: Args): Promise<void> {
   const [action, run, ...ids] = positionals
@@ -127,7 +150,7 @@ async function lifecycleCommand({ positionals, values }: Args): Promise<void> {
   if (action !== 'dismiss' && values.kind !== undefined) usageError('--kind is only for finding dismiss')
   const reason = typeof values.reason === 'string' ? values.reason.trim() || undefined : undefined
   const kind = typeof values.kind === 'string' ? values.kind.trim() : undefined
-  const { dismissalProblem, nonFindingSuggestions, recordDecision, runStatus } = await import('./lifecycle')
+  const { dismissalProblem, runStatus } = await import('./lifecycle')
   if (action === 'dismiss') {
     const problem = dismissalProblem(kind, reason)
     if (problem) usageError(`reviewkit finding dismiss: ${problem}`)
@@ -135,15 +158,9 @@ async function lifecycleCommand({ positionals, values }: Args): Promise<void> {
   const { db, run: current, repo, root } = openRun(run)
   try {
     if (action !== 'status') {
-      const decision = DECIDE[action as keyof typeof DECIDE]
-      recordDecision(db, current, ids, decision, reason, kind)
-      console.log(`run ${current.id}: ${ids.length} finding${ids.length === 1 ? '' : 's'} ${decision}${kind ? ` (${kind})` : ''}`)
-      if (decision !== 'dismissed') return
-      // The same point dismissed on other PRs too: suggest a non-findings entry. The reviewer adds it; ReviewKit never writes the file.
-      const { nonFindingHeadings } = await import('./settled')
-      const suggested = nonFindingSuggestions(db, repo, { headings: nonFindingHeadings(root), pending: current })
-        .filter(({ dismissals }) => dismissals.some((d) => d.run === current.id && ids.includes(d.findingId)))
-      for (const { entry } of suggested) {
+      const { recorded, suggestions } = await decideFindings(db, { run: current, repo, root }, ids, action as keyof typeof DECIDE, reason, kind)
+      console.log(recorded)
+      for (const entry of suggestions) {
         console.log(`\nDismissed on two or more PRs now. Suggested entry for ${ORG_NON_FINDINGS_PATH}; if it holds, add it (reviewkit status --verbose lists every suggestion):\n\n${entry}`)
       }
       return
