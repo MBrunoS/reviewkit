@@ -21104,8 +21104,9 @@ function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandida
     ...profile.singlePass === stage && fastApprovalInput(run2) ? { liteFastApproval: true } : {},
     ...stage === "report" && profile.verifiesFindings ? {
       verification: {
-        ...strong ? { run: true } : effectiveStages(settings, false).verifyFindings,
-        models: strong ? [strong.model] : verificationModels(settings, host),
+        // Settled at run start, as `report --verification-input` reads it; older runs fall back to the current settings.
+        ...strong ? { run: true } : runVerifyStage(run2, () => settings),
+        models: strong ? [strong.model] : runVerificationModels(run2, host, () => settings),
         ...strong ? { allFindings: true } : {},
         ...host === "codex" ? { reasoningEffort: strong ? "high" : "low" } : {},
         independence: "Give the verifier only the verification input, the settled files it lists in context, and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier."

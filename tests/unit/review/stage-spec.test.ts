@@ -408,3 +408,13 @@ it('points only at skill files that exist', () => {
   }
   expect(missing).toEqual([])
 })
+
+it('tells the report the verification the run saved at start, and an older run the current settings', () => {
+  const saved = mergeSettings({})
+  const config = { schema: 1 as const, version: '0', host: null, diffBytes: 1000, subagents: true, stages: saved.stages, models: saved.models }
+  // Settings changed after run start: verification off, subagents off, another verifier.
+  const current = mergeSettings({ subagents: false, stages: { verifyFindings: false }, models: { codex: { verify: 'gpt-6.2-sol' } } })
+  const verification = (r: Run) => stageSpec(r, 'report', 'codex', current, root, 1000).verification
+  expect(verification({ ...run, config })).toMatchObject({ run: true, models: ['gpt-6-luna', 'gpt-6.1-sol'] })
+  expect(verification(run)).toMatchObject({ run: false, models: ['gpt-6.2-sol', 'gpt-6-luna', 'gpt-6.1-sol'] })
+})
