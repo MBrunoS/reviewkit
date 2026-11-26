@@ -145,18 +145,18 @@ describe('report browser actions', () => {
 })
 
 describe('copying findings', () => {
-  it('copies the selected finding with y and every finding with Y, as Markdown, and says how', async () => {
+  it('copies the selected finding with c and every finding with C, as Markdown, and says how', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
     const copied: { text: string; name: string }[] = []
     const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return copied.length === 1 ? { program: 'wl-copy' } : { file: `/tmp/${name}` } }} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
     await settle()
-    app.stdin.write('y')
+    app.stdin.write('c')
     await settle()
     expect(frame()).toContain('copied Tenant check is skipped on the retry path as Markdown')
     expect(copied[0].text).toMatch(/^- \*\*Tenant check is skipped on the retry path\*\* \(Blocker, risk H\) `src\/api\/tasks.ts:41`/)
     expect(copied[0].text).toContain('  - Fix: Call assertTenant()')
-    app.stdin.write('Y')
+    app.stdin.write('C')
     await settle()
     expect(frame()).toContain('copied 5 findings via OSC 52 · also in /tmp/reviewkit-7-1-findings.md')
     const all = copied[1].text
@@ -165,6 +165,43 @@ describe('copying findings', () => {
     expect(all.indexOf('### Should fix')).toBeLessThan(all.indexOf('### Also noted'))
     expect(all.match(/^- \*\*/gm)).toHaveLength(5)
     app.unmount()
+  })
+})
+
+describe('copying the other tabs', () => {
+  it('copies the selected row with c and the whole tab with C on the reading guide and the hand-off, and the palette runs the same', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
+    const copied: { text: string; name: string }[] = []
+    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
+    await settle()
+    // The status bar shows the arrows, and c to copy; j/k and h/l still work.
+    expect(frame()).toContain('↑/↓ move · ←/→ tabs')
+    expect(frame()).not.toContain('j/k')
+    expect(frame()).toContain('c copy')
+    await press('l')
+    expect(await press('c')).toMatch(/copied \S+:\d+ as Markdown/)
+    expect(copied[0].text).toMatch(/^- \*\*\S+:\d+\*\*\n  - Evidence: /)
+    expect(copied[0].name).toBe('reviewkit-7-1-reading-guide-row.md')
+    expect(await press('C')).toContain('copied the reading guide as Markdown')
+    expect(copied[1].text).toMatch(/^## Reading guide: PR #7/)
+    expect(copied[1].text).toContain('### Read closely')
+    // The palette's copy runs the same code as C.
+    await press('\u0010', ...'copy the reading'.split(''), KEY.enter)
+    expect(copied[2].text).toBe(copied[1].text)
+    app.unmount()
+
+    const qa = render(<App source={source} initial={source.open('7-2')} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
+    await settle()
+    qa.stdin.write('c')
+    await settle()
+    expect(copied[3].text).toMatch(/^- \*\*.+\*\*\n  - Scenario: /)
+    qa.stdin.write('C')
+    await settle()
+    expect(copied[4].text).toMatch(/^## Hand-off: PR #7/)
+    expect(copied[4].text).toContain('### Check by hand')
+    qa.unmount()
   })
 })
 
@@ -180,7 +217,8 @@ describe('the command palette', () => {
     expect(open).toContain('Commands')
     expect(open).toContain('Copy all findings as Markdown')
     // A command that can't run here says why.
-    expect(open).toMatch(/Go to new review\s+\(no review can start here\)/)
+    expect(open).toMatch(/Start a new review\s+\(no review can start here\)/)
+    expect(open).not.toContain('Go to new review')
     const filtered = await press('c', 'o', 'p', 'y', ' ', 'a', 'l', 'l')
     expect(filtered).toContain('Copy all findings as Markdown')
     expect(filtered).not.toContain('File this finding')

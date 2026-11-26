@@ -4,12 +4,15 @@
  * (or w) saves them all through `reviewkit settings set --json`'s own code,
  * which refuses what the CLI refuses. "In force" is what `reviewkit settings`
  * prints, each optional stage with why it's off here. Doctor runs in a child
- * process (setup.ts) the first time its tab opens, and again on `c`.
+ * process (setup.ts) the first time its tab opens, and again on `R`. `c`
+ * copies the selected setting (`C` the tab); on In force and Doctor, both copy
+ * what `reviewkit settings` and `reviewkit doctor` print.
  */
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { render as doctorText, type CheckStatus } from '../../review/doctor'
-import { labelOf, truncate, wrap } from '../model'
+import { copiedMessage } from '../clipboard'
+import { labelOf, safeText, truncate, wrap } from '../model'
 import type { DoctorResult, SettingsInForce, SetupSource, UserSettings } from '../setup'
 import { cycle, fields, parse, patchOf, SECTIONS, shown, valueAt, type Field, type Value } from '../settings-form'
 import { edited } from '../components/input'
@@ -30,7 +33,7 @@ export const READ_ONLY_TABS = ['In force', 'Doctor'] as const
  */
 export const SETTINGS_ACTIONS = [
   { key: 'ctrl-s', command: 'settings', does: 'save your changes, as settings set --json does' },
-  { key: 'c', command: 'doctor', does: 'run the doctor again' },
+  { key: 'R', command: 'doctor', does: 'run the doctor again' },
   { key: 'r', command: 'status', does: 'history: pick a run' },
 ] as const
 
@@ -153,7 +156,7 @@ export function Settings({ setup, width, height, onBack, onPick }: {
   onPick: () => void
 }) {
   const { exit } = useApp()
-  const { active, focusNav, hasNav } = useShell()
+  const { active, focusNav, hasNav, copy } = useShell()
   const editable = Boolean(setup.user && setup.save)
   const tabs: readonly string[] = editable ? SETTINGS_TABS : READ_ONLY_TABS
   const [tab, setTab] = useState(0)
@@ -285,6 +288,29 @@ export function Settings({ setup, width, height, onBack, onPick }: {
     }
   }
 
+  const copied = (what: string, text: string, name: string) => setToast({ text: safeText(copiedMessage(what, copy(text, name))), tone: 'good' })
+  /** A setting as `settings set` takes it: `stages.verifyFindings = true`, an unsaved change marked. */
+  const settingLine = (field: Field) => `${field.path} = ${JSON.stringify(valueOf(field) ?? null)}${changed(field) ? '  (not saved)' : ''}`
+  /** The tab's text: what `reviewkit settings` or `reviewkit doctor` prints, or each setting of a form tab. */
+  const tabText = (): string | undefined => {
+    if (isForm) return user.value ? `${formFields.map(settingLine).join('\n')}\n` : undefined
+    if (tabName === 'Doctor') return doctor.state === 'done' ? `${doctorText(doctor.result.checks)}\n` : undefined
+    return settings.value ? `${JSON.stringify(settings.value, null, 2)}\n` : undefined
+  }
+  /** `c`: the selected setting; on In force and Doctor, which have no rows to select, the whole tab. */
+  const copyOne = () => {
+    if (isForm && selected && user.value) return copied(selected.path, `${settingLine(selected)}\n`, `reviewkit-${selected.path}.txt`)
+    if (isForm) return setToast({ text: 'Nothing to copy here: the settings can\'t be read.' })
+    copyAll()
+  }
+  /** `C`: the whole tab. */
+  const copyAll = () => {
+    const text = tabText()
+    if (!text) return setToast({ text: tabName === 'Doctor' ? 'Nothing to copy yet: the doctor hasn\'t finished.' : 'Nothing to copy here: the settings can\'t be read.' })
+    const slug = tabName.toLowerCase().replace(/[^a-z]+/g, '-')
+    copied(isForm ? `the ${tabName.toLowerCase()} settings` : tabName === 'Doctor' ? 'the doctor\'s report' : 'the settings in force', text, `reviewkit-${slug}.txt`)
+  }
+
   /** Before leaving the screen: with changes unsaved, the first time only warns. */
   const leave = (): boolean => {
     if (!edits.size || leaving) return true
@@ -331,7 +357,9 @@ export function Settings({ setup, width, height, onBack, onPick }: {
       return onBack()
     }
     setLeaving(false)
-    if (input === 'c' && tabName === 'Doctor' && doctor.state !== 'running') return check()
+    if (input === 'R' && tabName === 'Doctor' && doctor.state !== 'running') return check()
+    if (input === 'c') return copyOne()
+    if (input === 'C') return copyAll()
     if (key.tab && key.shift) return switchTo(tab - 1)
     if (key.tab || input === 'l' || key.rightArrow) return switchTo(tab + 1)
     if (input === 'h' || key.leftArrow) return switchTo(tab - 1)
@@ -353,7 +381,7 @@ export function Settings({ setup, width, height, onBack, onPick }: {
     if (input === 'G' || key.end) return scrollTo(last)
   }, { isActive: active })
 
-  if (help) return <KeyHelp screen="settings" width={width} height={height} hide={tabName === 'Doctor' ? [] : ['c']} onClose={() => setHelp(false)} />
+  if (help) return <KeyHelp screen="settings" width={width} height={height} hide={tabName === 'Doctor' ? [] : ['R']} onClose={() => setHelp(false)} />
 
   const right = tabName === 'Doctor'
     ? doctor.state === 'running' ? 'checking…' : doctor.state === 'done' ? (doctor.result.ready ? 'ready' : 'not ready') : ''
@@ -392,14 +420,16 @@ export function Settings({ setup, width, height, onBack, onPick }: {
       headerRightWidth={right.length + (badge === undefined ? 0 : 4)}
       mode={typing ? 'TYPE' : doctor.state === 'running' && tabName === 'Doctor' ? 'CHECKING' : isForm ? 'EDIT' : 'READ-ONLY'}
       keys={isForm ? HELP.settingsEdit : HELP.settings}
-      hide={tabName === 'Doctor' ? [] : ['c']}
+      hide={tabName === 'Doctor' ? [] : ['R']}
       statusLeft={statusLeft}
       toast={toast}
       typing={Boolean(typing)}
       onLeave={leave}
       commands={[
         { id: 'save', label: 'Save the settings', key: 'ctrl-s', ...(edits.size ? {} : { reason: 'nothing changed' }), run: save },
-        { id: 'doctor', label: 'Run the doctor again', key: 'c', ...(doctor.state === 'running' ? { reason: 'already running' } : {}), run: () => { switchTo(tabs.length - 1); check() } },
+        { id: 'doctor', label: 'Run the doctor again', key: 'R', ...(doctor.state === 'running' ? { reason: 'already running' } : {}), run: () => { switchTo(tabs.length - 1); check() } },
+        ...(isForm ? [{ id: 'copy-setting', label: 'Copy this setting', key: 'c', ...(selected && user.value ? {} : { reason: 'nothing selected' }), run: copyOne }] : []),
+        { id: 'copy-tab', label: isForm ? `Copy the ${tabName.toLowerCase()} settings` : tabName === 'Doctor' ? 'Copy the doctor\'s report' : 'Copy the settings in force', key: 'C', ...(tabText() ? {} : { reason: tabName === 'Doctor' ? 'the doctor hasn\'t finished' : 'the settings can\'t be read' }), run: copyAll },
       ]}
     >
       <Box flexDirection="column" width={body.width} height={body.height}>

@@ -159,7 +159,7 @@ export function sanitize<T>(value: T): T {
   return value
 }
 
-/** One finding as Markdown: its title, risk and place, then its evidence, why and fix. What `y` copies. */
+/** One finding as Markdown: its title, risk and place, then its evidence, why and fix. What `c` copies on Findings. */
 export function findingMarkdown(finding: ReviewFinding, mark?: Mark): string {
   const at = locationOf(finding)
   const lines = [`- **${titleOf(finding)}** (${finding.category}, risk ${finding.risk})${at ? ` \`${locationText(at)}\`` : ''}`]
@@ -171,7 +171,7 @@ export function findingMarkdown(finding: ReviewFinding, mark?: Mark): string {
   return lines.join('\n')
 }
 
-/** Every finding as Markdown: the verdict, then Blockers, Should fix and Also noted. What `Y` copies. */
+/** Every finding as Markdown: the verdict, then Blockers, Should fix and Also noted. What `C` copies on Findings. */
 export function findingsMarkdown(review: Review, marks: ReadonlyMap<string, Mark> = new Map()): string {
   const out = [`## Review: ${subjectText(review)}${review.title ? ` · ${review.title}` : ''}`, '', `**${verdictOf(review).text}**`]
   for (const section of SECTIONS) {

@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
-import { diagnose, type Probe } from '../../../scripts/review/doctor'
+import { diagnose, render as doctorText, type Probe } from '../../../scripts/review/doctor'
 import { settingsInForce } from '../../../scripts/review/settings'
 import { App, type Size } from '../../../scripts/tui/app'
 import { KEYS, type HelpScreen } from '../../../scripts/tui/components/Help'
@@ -64,10 +64,10 @@ const ACTIVE: RunSummary = {
   createdAt: '2026-11-22T08:15:00.000Z', finishedAt: null, findings: 0, head: 'cccccccccccccccccccc',
 }
 
-function open(size: Size, { setup = fixtureSetup(), initial = true, starter }: { setup?: SetupSource; initial?: boolean; starter?: Starter } = {}) {
+function open(size: Size, { setup = fixtureSetup(), initial = true, starter, copied = [] }: { setup?: SetupSource; initial?: boolean; starter?: Starter; copied?: string[] } = {}) {
   const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
   vi.spyOn(source, 'active').mockReturnValue([ACTIVE])
-  const app = render(<App source={source} setup={setup} starter={starter} initial={initial ? source.open('7-1') : undefined} size={size} />)
+  const app = render(<App source={source} setup={setup} starter={starter} initial={initial ? source.open('7-1') : undefined} size={size} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
     for (const key of keys) {
@@ -229,8 +229,106 @@ describe('moving between the screens', () => {
   })
 })
 
+describe('copying with c and C', () => {
+  it('copies the selected run and the list in history', async () => {
+    const copied: string[] = []
+    const { app, press } = open(SIZES[0], { initial: false, copied })
+    await settle()
+    expect(await press('c')).toContain('copied run 7-3')
+    expect(copied[0]).toBe(['PR #7 · ▶ running', 'Run: 7-3', 'Target: pr-7', 'Head: cccccccccccccccccccc', 'Level: deep', 'Started: Nov 22 08:15', 'State: running', ''].join('\n'))
+    expect(await press('C')).toContain('copied 3 runs')
+    expect(copied[1].trimEnd().split('\n')).toHaveLength(3)
+    expect(copied[1]).toMatch(/^7-3 · PR #7 · deep · ▶ running · Nov 22 08:15\n7-1 · PR #7 · standard · 5 findings/)
+    // As filtered.
+    await press('/', 'q', 'a', KEY.enter, 'C')
+    expect(copied[2]).toMatch(/^7-2 · PR #7 · standard QA · ✓ done · Nov 21 09:00\n$/)
+    app.unmount()
+  })
+
+  it('copies a setting as path = value, the settings in force as reviewkit settings prints them, and the doctor\'s report', async () => {
+    const copied: string[] = []
+    const user = settingsInForce({ REVIEWKIT_CONFIG_DIR: '/home/reviewer/.config/reviewkit' }, null)
+    const setup = fixtureSetup()
+    const { loadSettings } = await import('../../../scripts/review/settings')
+    setup.user = () => loadSettings({ REVIEWKIT_CONFIG_DIR: '/nonexistent/reviewkit' })
+    setup.save = vi.fn()
+    const { app, press } = open(SIZES[0], { setup, copied })
+    await settle()
+    // Stages: the first setting, changed and not saved yet.
+    await press('s', ' ')
+    expect(await press('c')).toMatch(/copied stages\.\w+/)
+    expect(copied[0]).toMatch(/^stages\.\w+ = (true|false)  \(not saved\)\n$/)
+    expect(await press('C')).toContain('copied the stages settings')
+    expect(copied[1].split('\n')[0]).toBe(copied[0].trimEnd())
+    expect(copied[1].trimEnd().split('\n').length).toBeGreaterThan(5)
+    // In force: c and C both copy what reviewkit settings prints.
+    await press('5', 'c')
+    expect(JSON.parse(copied[2])).toEqual(JSON.parse(JSON.stringify(user)))
+    // Doctor: what reviewkit doctor prints, once it has run; c doesn't run it again.
+    await press('6')
+    expect(await press('C')).toContain('copied the doctor\'s report')
+    expect(copied[3]).toBe(`${doctorText(DOCTOR.checks)}\n`)
+    expect(setup.doctor).toHaveBeenCalledTimes(1)
+    app.unmount()
+  })
+})
+
+describe('ctrl-n', () => {
+  const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}), start: () => new Promise(() => {}) }
+
+  it('starts a new review from history, a review and settings, and esc comes back', async () => {
+    const { app, frame, press } = open(SIZES[0], { starter })
+    await settle()
+    // From the review.
+    expect(await press('\u000e')).toContain('What do you want to review?')
+    // ctrl-n in the wizard does nothing more.
+    expect(await press('\u000e')).toContain('What do you want to review?')
+    expect(await press(KEY.escape)).toContain('Request changes')
+    // From history.
+    await press('r')
+    expect(await press('\u000e')).toContain('What do you want to review?')
+    expect(await press(KEY.escape)).toContain('reviewkit  history')
+    // From settings.
+    await press('s')
+    expect(await press('\u000e')).toContain('What do you want to review?')
+    // ? lists it, and the palette has it.
+    await press(KEY.escape, 'r', '?')
+    expect(frame()).toMatch(/ctrl-n\s+start a new review, from any screen/)
+    await press(KEY.escape, '\u0010')
+    expect(frame()).toMatch(/Start a new review\s+n/)
+    await press(KEY.escape)
+    app.unmount()
+  })
+
+  it('is text in a filter, and offers nothing without a starter', async () => {
+    const { app, frame, press } = open(SIZES[0], { starter, initial: false })
+    await settle()
+    await press('/', '\u000e')
+    expect(frame()).toContain('reviewkit  history')
+    app.unmount()
+
+    const none = open(SIZES[0])
+    await settle()
+    expect(await none.press('\u000e')).toContain('Request changes')
+    await none.press('\u0010')
+    expect(none.frame()).toMatch(/Start a new review\s+\(no review can start here\)/)
+    await none.press(KEY.escape, '?')
+    expect(none.frame()).not.toContain('ctrl-n')
+    none.app.unmount()
+  })
+
+  it('goes back to where it came from below 80 columns, where there is no sidebar', async () => {
+    const { app, press } = open({ columns: 60, rows: 20 }, { starter })
+    await settle()
+    await press('r')
+    expect(await press('\u000e')).toContain('What do you want to review?')
+    expect(await press(KEY.escape)).toContain('reviewkit  history')
+    app.unmount()
+  })
+})
+
 describe('the doctor', () => {
-  it('runs again on c, says when it failed, and is stopped when the screen closes', async () => {
+  it('runs again on R, says when it failed, and is stopped when the screen closes', async () => {
     const signals: AbortSignal[] = []
     let calls = 0
     const setup = fixtureSetup((signal) => {
@@ -241,10 +339,12 @@ describe('the doctor', () => {
     const { app, press } = open(SIZES[0], { setup })
     await settle()
     expect(await press('s', '2')).toContain('reviewkit doctor didn\'t finish: timed out')
-    // c only on the doctor's tab.
-    await press('1', 'c')
+    // R only on the doctor's tab; c there copies, and runs nothing.
+    await press('1', 'R')
     expect(setup.doctor).toHaveBeenCalledTimes(1)
-    expect(await press('2', 'c')).toContain('Running reviewkit doctor')
+    await press('2', 'c')
+    expect(setup.doctor).toHaveBeenCalledTimes(1)
+    expect(await press('R')).toContain('Running reviewkit doctor')
     expect(setup.doctor).toHaveBeenCalledTimes(2)
     expect(signals[1].aborted).toBe(false)
     // Leaving the screen (r: history) stops it.

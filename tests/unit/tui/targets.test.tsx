@@ -55,11 +55,11 @@ describe('picking what to review', () => {
       { sha: 'ccc3333', subject: 'Initial', age: '3d', ahead: false },
     ],
   }
-  function open() {
+  function open(copied: string[] = []) {
     // A preview that never answers: these steps don't wait for it.
     const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}), start: () => new Promise(() => {}), targets: async () => TARGETS }
     const { source } = fixtureSource([])
-    const app = render(<App source={source} starter={starter} start size={{ columns: 100, rows: 30 }} />)
+    const app = render(<App source={source} starter={starter} start size={{ columns: 100, rows: 30 }} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
     const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
     return { app, frame, press }
@@ -79,8 +79,36 @@ describe('picking what to review', () => {
     // / filters the list.
     expect(await press('/', 'd', 'o', 'c', 's', KEY.enter)).not.toContain('#42')
     await press(KEY.escape)
-    // The command shows on c before the confirm step.
-    expect(command(await press(KEY.enter, 'c'))).toMatch(/\$ reviewkit run start 42(?!\d)/)
+    // The command shows on v before the confirm step.
+    expect(command(await press(KEY.enter, 'v'))).toMatch(/\$ reviewkit run start 42(?!\d)/)
+    app.unmount()
+  })
+
+  it('copies the command with c once there is a target, shows it whole with v, and c is text in a filter', async () => {
+    const copied: string[] = []
+    const { app, frame, press } = open(copied)
+    await settle()
+    // No target yet: nothing to copy, and the status bar doesn't offer it.
+    expect(frame()).not.toContain('c copy')
+    expect(await press('c')).toContain('Nothing to copy yet')
+    expect(copied).toEqual([])
+    // In the PR filter, c is a letter.
+    await press(KEY.enter, '/', 'c')
+    expect(copied).toEqual([])
+    expect(frame()).toContain('/ c')
+    await press(KEY.escape, 'k', KEY.enter)
+    // A target: c copies the command exactly as it runs, without the prompt.
+    expect(frame()).toContain('c copy command')
+    expect(await press('c')).toContain('copied the command')
+    expect(copied).toEqual(['reviewkit run start 42\n'])
+    // v shows it whole; c still copies there, and v goes back.
+    expect(command(await press('v'))).toMatch(/\$ reviewkit run start 42(?!\d)/)
+    await press('c')
+    expect(copied).toHaveLength(2)
+    expect(await press('v')).toContain('Code review, or QA?')
+    // The palette's entries run the same code.
+    await press('\u0010', ...'copy the command'.split(''), KEY.enter)
+    expect(copied).toHaveLength(3)
     app.unmount()
   })
 
@@ -91,12 +119,12 @@ describe('picking what to review', () => {
     expect(commits).toContain('The whole branch: origin/main..HEAD')
     expect(commits).toMatch(/ccc3333  Initial\s+on origin\/main · 3d/)
     // One commit.
-    expect(command(await press('j', 'j', KEY.enter, 'c'))).toContain('$ reviewkit run start --commit bbb2222')
+    expect(command(await press('j', 'j', KEY.enter, 'v'))).toContain('$ reviewkit run start --commit bbb2222')
     // Back, then a range: mark the newer end, enter on the older one.
-    await press('c', KEY.escape)
+    await press('v', KEY.escape)
     await press('j', ' ')
     // The older end's parent to the newer end; quoted, as a shell reads ~.
-    expect(command(await press('j', KEY.enter, 'c'))).toContain("$ reviewkit run start --range 'bbb2222~1..aaa1111'")
+    expect(command(await press('j', KEY.enter, 'v'))).toContain("$ reviewkit run start --range 'bbb2222~1..aaa1111'")
     app.unmount()
   })
 })

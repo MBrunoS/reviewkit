@@ -40,6 +40,7 @@ export function findingSections(review: Review, marks: ReadonlyMap<string, Mark>
         const label = section.name === 'Also noted' ? `${finding.category}: ${titleOf(finding)}` : titleOf(finding)
         return {
           id: finding.findingId,
+          title: titleOf(finding),
           location: at,
           search: [titleOf(finding), finding.rule, finding.category, at?.path, finding.evidence.text, finding.fix],
           head: (selected: boolean) => (
@@ -67,6 +68,7 @@ export function guideSections(review: Review): Section[] {
       color: group === GROUPS[0] ? TONE.warn : group === GROUPS[1] ? C.accent : MUTED,
       items: inGroup.map((entry) => ({
         id: `${group}:${entry.path}`,
+        title: `${entry.path}:${lineOf(entry.line)}`,
         location: { path: entry.path, line: lineOf(entry.line) },
         search: [entry.path, ...entry.evidence, entry.why],
         head: (selected: boolean) => (
@@ -94,6 +96,7 @@ export function handoffSections(review: Review): Section[] {
       heading: 'Cases',
       items: cases.map(({ item, outcome, word }) => ({
         id: `case:${item.id}`,
+        title: `${item.title} (${item.risk}, ${word})`,
         search: [item.id, item.title, item.scenario, item.evidence, word],
         head: (selected: boolean) => (
           <Text>
@@ -114,6 +117,7 @@ export function handoffSections(review: Review): Section[] {
       heading: 'Check by hand',
       items: checks.map((check) => ({
         id: `check:${check.id}`,
+        title: `${check.id} ${check.title} (${check.risk}, ${check.result?.status ?? 'pending'})`,
         search: [check.id, check.title, check.expected, ...check.steps, check.result?.notes],
         head: (selected: boolean) => (
           <Text>

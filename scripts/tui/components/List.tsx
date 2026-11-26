@@ -19,6 +19,8 @@ export interface Item {
   /** The row, after the cursor column. `filled`: it is drawn on the selected row's fill, so it takes the row's colour, not its own. */
   head: (filled: boolean) => ReactNode
   details: () => Detail[]
+  /** The row as plain text, for `c`: what its head draws. */
+  title: string
   /** Where `e` opens the editor. */
   location?: { path: string; line: number }
 }
@@ -39,6 +41,22 @@ export interface Layout {
 }
 
 const INDENT = 4
+
+/** One row as Markdown, what `c` copies: its title, then each detail under its label (a detail without one continues the last). */
+export function itemMarkdown(item: Pick<Item, 'title' | 'details'>): string {
+  return [`- **${item.title}**`, ...item.details().map((d) => (d.label ? `  - ${d.label}: ${d.text}` : `    ${d.text}`))].join('\n')
+}
+
+/** A whole tab as Markdown, what `C` copies: a heading, then each section's rows. */
+export function sectionsMarkdown(heading: string, sections: Section[]): string {
+  const out = [`## ${heading}`]
+  for (const section of sections) {
+    if (!section.items.length) continue
+    out.push('', `### ${section.heading}`, '', ...section.items.map(itemMarkdown))
+  }
+  if (out.length === 1) out.push('', 'Nothing here.')
+  return `${out.join('\n')}\n`
+}
 
 /** Wrap a detail under its label: the label on the first line, the text continuing under itself. */
 export function detailRows(key: string, details: Detail[], width: number, indent = INDENT): Row[] {

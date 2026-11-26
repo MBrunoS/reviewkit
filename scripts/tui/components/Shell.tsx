@@ -10,6 +10,7 @@
  */
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
+import { copyText, type Copied } from '../clipboard'
 import { truncate, type Tone } from '../model'
 import { C, GLYPH, MUTED, NAV_ICON, PLAIN, TONE } from '../theme'
 import { keysFit } from './Help'
@@ -45,6 +46,14 @@ export interface ShellState {
   setPaletteOpen: (open: boolean) => void
   /** "poolproof · main": where the TUI runs. */
   repo?: string
+  /** The clipboard every screen's `c` and `C` copy to (clipboard.ts); tests give their own. */
+  copy: (text: string, name: string) => Copied
+  /**
+   * ctrl-n: start a new review from any screen. `run` is undefined, with
+   * `reason`, where no review can start; the whole thing is undefined where
+   * ctrl-n isn't a key (the start wizard itself).
+   */
+  newReview?: { run?: () => void; reason?: string }
 }
 
 const NONE: ShellState = {
@@ -54,6 +63,7 @@ const NONE: ShellState = {
   setNavFocused: () => {},
   paletteOpen: false,
   setPaletteOpen: () => {},
+  copy: copyText,
 }
 
 export const ShellContext = createContext<ShellState>(NONE)
@@ -65,6 +75,9 @@ export function useShell() {
     active: !shell.navFocused && !shell.paletteOpen,
     focusNav: () => { if (shell.nav.length) shell.setNavFocused(true) },
     hasNav: shell.nav.length > 0,
+    copy: shell.copy,
+    /** ctrl-n can start a review here: `?` lists it only then. */
+    canNewReview: Boolean(shell.newReview?.run),
   }
 }
 
@@ -82,6 +95,9 @@ export function navWidth(width: number, hasNav = true): number {
 export function shellBody(width: number, height: number, hasNav = true): { width: number; height: number } {
   return { width: width - navWidth(width, hasNav), height: Math.max(1, height - 2) }
 }
+
+/** The palette's entry for ctrl-n, and the label Home's and history's own entries share, so it is listed once. */
+export const NEW_REVIEW = 'Start a new review'
 
 /** How many of a screen's keys the status bar shows, before `? help` and `q quit`. */
 const STATUS_KEYS = 4
@@ -132,10 +148,17 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
     run: () => { if (!onLeave || onLeave()) shell.go(entry.id) },
   }))
   const subCommands: Command[] = sub ? sub.entries.map((entry, i) => ({ id: `sub:${i}`, label: `${sub.heading.toLowerCase()}: ${entry.label}`, key: String(i + 1), run: () => sub.pick(i) })) : []
+  // ctrl-n, through the same leave check as the sidebar: settings with changes unsaved asks first.
+  const newReview = () => { if (shell.newReview?.run && (!onLeave || onLeave())) shell.newReview.run() }
+  // Where the screen offers a new review itself (Home, history), its own entry says it.
+  const newCommand: Command[] = shell.newReview && !commands.some((command) => command.label === NEW_REVIEW)
+    ? [{ id: 'new-review', label: NEW_REVIEW, key: 'ctrl-n', reason: shell.newReview.run ? undefined : shell.newReview.reason, run: newReview }]
+    : []
 
   useInput((input, key) => {
     if (shell.paletteOpen) return
     if ((key.ctrl && input === 'p') || (input === ':' && !key.ctrl)) return shell.setPaletteOpen(true)
+    if (key.ctrl && input === 'n') return newReview()
     if (!shell.navFocused) return
     if (input === 'q') return exit()
     if (input === 'j' || key.downArrow) return setCursor(Math.min(at + 1, rows.length - 1))
@@ -164,7 +187,7 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
   const status = (() => {
     if (shell.paletteOpen) return <Text><Text color={C.accent}>↑/↓</Text><Text color={MUTED}> move</Text><Text color={C.border}> · </Text><Text color={C.accent}>enter</Text><Text color={MUTED}> run</Text><Text color={C.border}> · </Text><Text color={C.accent}>esc</Text><Text color={MUTED}> close</Text></Text>
     if (shell.navFocused && toast) return <Text color={toast.tone ? TONE[toast.tone] : undefined} bold>{toast.tone === 'bad' ? '✗ ' : ''}{toast.text}</Text>
-    if (shell.navFocused) return <Text><Text color={C.accent}>j/k</Text><Text color={MUTED}> move</Text><Text color={C.border}> · </Text><Text color={C.accent}>enter</Text><Text color={MUTED}> open</Text><Text color={C.border}> · </Text><Text color={C.accent}>esc</Text><Text color={MUTED}> back to the screen</Text><Text color={C.border}> · </Text><Text color={C.accent}>q</Text><Text color={MUTED}> quit</Text></Text>
+    if (shell.navFocused) return <Text><Text color={C.accent}>↑/↓</Text><Text color={MUTED}> move</Text><Text color={C.border}> · </Text><Text color={C.accent}>enter</Text><Text color={MUTED}> open</Text><Text color={C.border}> · </Text><Text color={C.accent}>esc</Text><Text color={MUTED}> back to the screen</Text><Text color={C.border}> · </Text><Text color={C.accent}>q</Text><Text color={MUTED}> quit</Text></Text>
     if (statusLeft) return statusLeft
     if (toast) return <Text color={toast.tone ? TONE[toast.tone] : undefined} bold>{toast.tone === 'good' ? '✓ ' : toast.tone === 'bad' ? '✗ ' : ''}{toast.text}</Text>
     // Without a sidebar (a narrow terminal) tab has nothing to move to.
@@ -208,7 +231,7 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
         {side ? <Sidebar rows={rows} width={side} height={body.height} cursor={shell.navFocused ? at : -1} current={shell.current} sub={sub} repo={shell.repo} /> : null}
         <Box width={body.width} height={body.height} flexDirection="column" overflow="hidden">
           {shell.paletteOpen
-            ? <Palette commands={[...commands, ...subCommands, ...destinations]} width={body.width} height={body.height} onClose={() => shell.setPaletteOpen(false)} />
+            ? <Palette commands={[...commands, ...newCommand, ...subCommands, ...destinations]} width={body.width} height={body.height} onClose={() => shell.setPaletteOpen(false)} />
             : children}
         </Box>
       </Box>

@@ -3,16 +3,16 @@
  * reading guide and, for a QA run, the hand-off, as tabs over the list. Tall
  * enough, the selected row's details sit in a pane under the list; shorter,
  * enter expands it in place. `f` and `d` record the reviewer's decision through the same function
- * as `finding file|dismiss`; `y` and `Y` copy findings as Markdown.
+ * as `finding file|dismiss`; `c` copies the selected row as Markdown, and `C` the whole tab.
  */
 import { useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { checkoutFile, openInEditor } from '../editor'
-import { copyText, type Copied } from '../clipboard'
+import { copiedMessage } from '../clipboard'
 import { findingMarkdown, findingsMarkdown, layoutOf, orderedFindings, safeText, subjectText, titleOf, verdictOf, wrap, type Review } from '../model'
 import type { OpenedRun, ReviewSource } from '../source'
 import { ACCENT, C, MUTED, riskTone, TONE } from '../theme'
-import { detailRows, layout, type Section } from '../components/List'
+import { detailRows, itemMarkdown, layout, sectionsMarkdown, type Section } from '../components/List'
 import { findingSections, guideSections, handoffSections } from '../components/tabs'
 import { Viewport, type Row } from '../components/Viewport'
 import { HELP, KeyHelp } from '../components/Help'
@@ -26,7 +26,7 @@ import { edited } from '../components/input'
 /**
  * What the reviewer can do from here, by the command it runs. Only commands a
  * person types (`audience: 'user'` in cli.ts) may appear; a test checks it.
- * `y` and `Y` run no command: they copy, and are listed in LOCAL_ACTIONS.
+ * `c` and `C` run no command: they copy, and are listed in LOCAL_ACTIONS.
  */
 export const ACTIONS = [
   { key: 'f', command: 'finding file', does: 'record that you filed the finding, and where' },
@@ -37,8 +37,8 @@ export const ACTIONS = [
 
 /** What the report browser does without a command: copying to the clipboard. */
 export const LOCAL_ACTIONS = [
-  { key: 'y', does: 'copy the selected finding as Markdown' },
-  { key: 'Y', does: 'copy every finding as Markdown' },
+  { key: 'c', does: 'copy the selected row as Markdown' },
+  { key: 'C', does: 'copy the whole tab as Markdown' },
 ] as const
 
 const KINDS = [
@@ -89,7 +89,7 @@ function emptyText(tab: string, opened: OpenedRun, filter: string): string {
 /** What the review screen keeps of the report while another tab is open: each tab's cursor, by its name. */
 export interface ReportMemory { cursors: Record<string, number> }
 
-export function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload, onSettings, copy = copyText, strip, tab: shownTab, onTab, memory }: {
+export function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload, onSettings, strip, tab: shownTab, onTab, memory }: {
   opened: OpenedRun
   /** The review screen's whole tab strip (the report's tabs, then Stages); the report's own tabs without it. */
   strip?: Tab[]
@@ -107,11 +107,9 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   onReload: () => void
   /** Opens settings and doctor; undefined when they can't open. */
   onSettings?: () => void
-  /** The clipboard (clipboard.ts); tests give their own. */
-  copy?: (text: string, name: string) => Copied
 }) {
   const { exit, suspendTerminal } = useApp()
-  const { active, focusNav, hasNav } = useShell()
+  const { active, focusNav, hasNav, copy } = useShell()
   const tabs = tabsOf(opened.review)
   const [ownTab, setTab] = useState(0)
   const tab = shownTab ?? ownTab
@@ -175,18 +173,27 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
     setMessage(problem ? { text: problem, tone: 'bad' } : { text: `opened ${at.path}:${at.line}` })
   }
 
-  const copied = (what: string, result: Copied): Toast => (result.program
-    ? { text: `copied ${what} as Markdown`, tone: 'good' }
-    : { text: `copied ${what} via OSC 52 · also in ${result.file}`, tone: 'good' })
+  const copied = (what: string, text: string, name: string) => setMessage({ text: copiedMessage(what, copy(text, name), ' as Markdown'), tone: 'good' })
+  /** The file a tab's rows are saved as when no clipboard program took them: `reading-guide`. */
+  const slug = tabName.toLowerCase().replace(/[^a-z]+/g, '-')
+  /** `c`: the selected row, a finding on Findings, a file, a case or a check on the others. */
   const copyOne = () => {
-    const finding = opened.review?.findings.find((f) => f.findingId === selected?.id)
-    if (!finding) return setMessage({ text: 'Nothing to copy here: select a finding first.' })
-    setMessage(copied(finding.title ?? finding.rule, copy(findingMarkdown(finding, opened.marks.get(finding.findingId)), `reviewkit-${opened.run.id}-${finding.findingId}.md`)))
+    if (tabName === 'Findings') {
+      const finding = opened.review?.findings.find((f) => f.findingId === selected?.id)
+      if (!finding) return setMessage({ text: 'Nothing to copy here: select a finding first.' })
+      return copied(finding.title ?? finding.rule, findingMarkdown(finding, opened.marks.get(finding.findingId)), `reviewkit-${opened.run.id}-${finding.findingId}.md`)
+    }
+    if (!selected) return setMessage({ text: 'Nothing to copy here: select a row first.' })
+    copied(selected.title, itemMarkdown(selected), `reviewkit-${opened.run.id}-${slug}-row.md`)
   }
+  /** `C`: everything on the tab, every finding on Findings. */
   const copyAll = () => {
     if (!opened.review) return setMessage({ text: 'This run kept only its Markdown report: nothing to copy here.' })
-    const n = orderedFindings(opened.review).length
-    setMessage(copied(`${n} finding${n === 1 ? '' : 's'}`, copy(findingsMarkdown(opened.review, opened.marks), `reviewkit-${opened.run.id}-findings.md`)))
+    if (tabName === 'Findings') {
+      const n = orderedFindings(opened.review).length
+      return copied(`${n} finding${n === 1 ? '' : 's'}`, findingsMarkdown(opened.review, opened.marks), `reviewkit-${opened.run.id}-findings.md`)
+    }
+    copied(`the ${tabName.toLowerCase()}`, sectionsMarkdown(`${tabName}: ${subjectText(opened.review)}`, sectionsOf(tabName, opened, listInner)), `reviewkit-${opened.run.id}-${slug}.md`)
   }
   const startFile = () => setMode({ name: 'reason', findingId: selected!.id, action: 'file', ask: 'Where you filed it: a link or a short note (optional)', text: '' })
   const onFinding = tabName === 'Findings' && Boolean(selected)
@@ -224,8 +231,8 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
     if (input === '/') return setMode({ name: 'filter' })
     if (input === 'r') return onPick()
     if (input === 's' && onSettings) return onSettings()
-    if (input === 'y') return copyOne()
-    if (input === 'Y') return copyAll()
+    if (input === 'c') return copyOne()
+    if (input === 'C') return copyAll()
     // tab moves between the list and the details pane. Left and right are the tabs.
     if (key.tab) return split ? setPane(pane === 'list' ? 'detail' : 'list') : undefined
     if (input === 'l' || key.rightArrow) return switchTo(tab + 1)
@@ -292,8 +299,13 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   const crumb = reviewCrumb(opened)
 
   const commands: Command[] = [
-    { id: 'copy-one', label: 'Copy this finding as Markdown', key: 'y', ...(onFinding ? {} : { reason: 'select a finding' }), run: copyOne },
-    { id: 'copy-all', label: 'Copy all findings as Markdown', key: 'Y', ...(review ? {} : { reason: 'no review.json' }), run: copyAll },
+    ...(tabName === 'Findings' ? [
+      { id: 'copy-one', label: 'Copy this finding as Markdown', key: 'c', ...(onFinding ? {} : { reason: 'select a finding' }), run: copyOne },
+      { id: 'copy-all', label: 'Copy all findings as Markdown', key: 'C', ...(review ? {} : { reason: 'no review.json' }), run: copyAll },
+    ] : [
+      { id: 'copy-one', label: 'Copy this row as Markdown', key: 'c', ...(selected ? {} : { reason: 'select a row' }), run: copyOne },
+      { id: 'copy-all', label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: 'C', ...(review ? {} : { reason: 'no review.json' }), run: copyAll },
+    ]),
     { id: 'file', label: 'File this finding', key: 'f', ...(onFinding ? {} : { reason: 'select a finding' }), run: startFile },
     { id: 'dismiss', label: 'Dismiss this finding', key: 'd', ...(onFinding ? {} : { reason: 'select a finding' }), run: () => setMode({ name: 'kind', findingId: selected!.id }) },
     { id: 'filter', label: 'Filter the rows', key: '/', run: () => setMode({ name: 'filter' }) },

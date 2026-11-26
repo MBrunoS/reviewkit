@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
-import type { Copied } from './clipboard'
+import { copyText, type Copied } from './clipboard'
 import { sanitize } from './model'
 import { safeSource, type OpenedRun, type ReviewSource, type RunSummary } from './source'
 import { Home } from './screens/Home'
@@ -66,7 +66,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   size?: Size
   pollMs?: number
   measureMs?: number
-  /** The clipboard the report browser copies to (clipboard.ts); tests give their own. */
+  /** The clipboard every screen's `c` and `C` copy to (clipboard.ts); tests give their own. */
   copy?: (text: string, name: string) => Copied
 }) {
   // Everything the screens draw from the source and the starter passes through sanitize, here, once.
@@ -160,9 +160,9 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     try { return source.open(finished[0].id) } catch { return undefined }
   }, [finished[0]?.id, opened, source])
 
+  // No New review entry: ctrl-n starts one from any screen, and Home's first entry does too.
   const nav: NavEntry[] = [
     { id: 'home', label: 'Home' },
-    { id: 'start', label: 'New review', ...(starter ? {} : { reason: 'no review can start here' }) },
     { id: 'run', label: 'Review', live: going.length > 0, ...(runs.length || screen.name === 'run' ? {} : { reason: 'no review yet' }) },
     { id: 'history', label: 'History' },
     { id: 'settings', label: 'Settings', ...(setup ? {} : { reason: 'settings can’t be read here' }) },
@@ -192,6 +192,9 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     paletteOpen,
     setPaletteOpen,
     repo,
+    copy: copy ?? copyText,
+    // ctrl-n everywhere but the start wizard itself.
+    newReview: screen.name === 'start' ? undefined : { run: newReview, reason: starter ? undefined : 'no review can start here' },
   }
 
   /** A run's review: the report's tabs while it has one, then Stages, all in one strip. */
@@ -217,7 +220,6 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
           onBack={onBack}
           onReload={() => setOpened(source.open(report.run.id))}
           onSettings={settings}
-          copy={copy}
           strip={strip}
           tab={index}
           onTab={onTab}

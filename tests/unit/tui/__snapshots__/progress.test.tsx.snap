@@ -20,7 +20,7 @@ exports[`run progress at 60×20 > adds the report's tabs once the run finishes, 
     ✓ Finish       5s
 
 
- DONE  j/k move · h/l tabs · r history · ? help · q quit"
+ DONE  ↑/↓ move · ←/→ tabs · r history · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 auditing 1`] = `
@@ -43,7 +43,7 @@ exports[`run progress at 60×20 > draws each stage state: pending, running, done
     · Finish           after report, handoff
 
 
- LIVE  j/k move · r history · esc back · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 failed 1`] = `
@@ -66,7 +66,7 @@ exports[`run progress at 60×20 > draws each stage state: pending, running, done
     · Finish           after report, handoff
 
 
- LIVE  j/k move · r history · esc back · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 starting 1`] = `
@@ -89,7 +89,7 @@ exports[`run progress at 60×20 > draws each stage state: pending, running, done
     · Finish           after report, handoff
 
 
- LIVE  j/k move · r history · esc back · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who answers it and the command that records it > 60x20 checkpoint 1`] = `
@@ -112,16 +112,16 @@ exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who 
   › ✓ Plan        20s
     ✓ Explain     20s
     ✓ Audit       20s
- LIVE  j/k move · r history · esc back · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > adds the report's tabs once the run finishes, stays on Stages, and opens Findings with 1 > 100x30 finished 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
   … │  Findings 5   Reading guide 8   Stages 5/8
-  … │  ───────────────────────────────━━━━━━━━━━──────────────────────────────────────────────────
-▌ … │  ✓ Finished in 2m 05s
+▌ … │  ───────────────────────────────━━━━━━━━━━──────────────────────────────────────────────────
+  … │  ✓ Finished in 2m 05s
   … │  Tokens  ~850k input tokens · no token budget
-  … │
+    │
     │  Revert  not run · no result in the workspace
     │
     │
@@ -145,16 +145,16 @@ exports[`run progress at 100×30 > adds the report's tabs once the run finishes,
     │  Tokens    none attributed to this stage in the host logs
     │
     │
- DONE  j/k move · h/l tabs · r history · esc sidebar · ? help · q quit"
+ DONE  ↑/↓ move · ←/→ tabs · r history · esc sidebar · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 auditing 1`] = `
 "◆ reviewkit  review  ›  run 7-1 · PR #7 · standard                                        ▶ running
   … │  Stages · 2/8
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ▶ Running audit · 1m 59s
+▌ … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Running audit · 1m 59s
   … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 2s ago
-  … │
+    │
     │  Revert  running · the PR's tests, with its source reverted
     │
     │
@@ -178,16 +178,16 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
     │  Tokens    none attributed to this stage in the host logs
     │
     │
- LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc sidebar · c copy · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 failed 1`] = `
 "◆ reviewkit  review  ›  run 7-1 · PR #7 · standard                                        ▶ running
   … │  Stages · 2/8
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ▶ Next: audit · 2m 30s
+▌ … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Next: audit · 2m 30s
   … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 0s ago
-  … │
+    │
     │  Revert  done · 3 detects-change · 1 still-passes (new case)
     │
     │
@@ -211,16 +211,16 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
     │  Tokens    none attributed to this stage in the host logs
     │
     │
- LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc sidebar · c copy · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 starting 1`] = `
 "◆ reviewkit  review  ›  run 7-1 · PR #7 · standard                                        ▶ running
   … │  Stages · 0/8
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ▶ Running plan, explain · 1m 06s
+▌ … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Running plan, explain · 1m 06s
   … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 1s ago
-  … │
+    │
     │  Revert  waiting · starts before the audit
     │
     │
@@ -244,16 +244,16 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
     │  Tokens    none attributed to this stage in the host logs
     │
     │
- LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc sidebar · c copy · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who answers it and the command that records it > 100x30 checkpoint 1`] = `
 "◆ reviewkit  review  ›  run 7-1 · PR #7 · deep                                            ! running
   … │  Stages · 3/8
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ! Budget checkpoint: the agent asks you before optional work · 1m 01s
+▌ … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ! Budget checkpoint: the agent asks you before optional work · 1m 01s
   … │  Tokens  ~640k of 500k input tokens · budget spent; the agent asks at its next \`next\` or
-  … │          \`work\` call · measured 1s ago
+    │          \`work\` call · measured 1s ago
     │  Revert  not run · the audit is done
     │
     │  ! Budget checkpoint: spent with optional work left (execute, nearby); the agent asks at its
@@ -277,16 +277,16 @@ exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who
     │  Tokens    none attributed to this stage in the host logs
     │
     │
- LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc sidebar · c copy · ? help · q quit"
 `;
 
 exports[`run progress entry points > opens an active run, and the newest run of a PR, in progress; the picker lists active runs first > picker with an active run 1`] = `
 "◆ reviewkit  history
   … │  Runs · 2                                                                       newest first
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  … │  ● Still going 1
-▌ … │  › PR #7    #2  standard  ▶ running                                             Nov 26 10:00
-  … │
+▌ … │  ● Still going 1
+  … │  › PR #7    #2  standard  ▶ running                                             Nov 26 10:00
+    │
     │  ● Finished 1
     │    PR #7    #1  standard  5 findings                                            Nov 26 10:00
     │
@@ -310,16 +310,16 @@ exports[`run progress entry points > opens an active run, and the newest run of 
     │  Started Nov 26 10:00
     │  State   running
     │
- BROWSE  j/k move · enter open · / filter · ? help · q quit                                      1/2"
+ BROWSE  ↑/↓ move · enter open · / filter · c copy · ? help · q quit                             1/2"
 `;
 
 exports[`run progress follows the run profile > names a Lite run's single pass, and its revert check is off > lite 1`] = `
 "◆ reviewkit  review  ›  run 7-1 · PR #7 · lite                                            ▶ running
   … │  Stages · 0/8
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ▶ Running report · 1s
+▌ … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Running report · 1s
   … │  Tokens  ~850k input tokens · no token budget · measured 1s ago
-  … │
+    │
     │  Revert  off · Lite runs no revert check
     │
     │
@@ -343,16 +343,16 @@ exports[`run progress follows the run profile > names a Lite run's single pass, 
     │
     │
     │
- LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc sidebar · c copy · ? help · q quit"
 `;
 
 exports[`run progress follows the run profile > shows a QA run skipping the code review stages, and execute on demand only at Standard code review > qa 1`] = `
 "◆ reviewkit  review  ›  run 7-1 · PR #7 · standard QA                                     ▶ running
   … │  Stages · 0/8
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ▶ Running plan · 1s
+▌ … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Running plan · 1s
   … │  Tokens  ~850k input tokens · no token budget · measured 1s ago
-  … │
+    │
     │  Revert  not run · no audit in this run
     │
     │
@@ -376,5 +376,5 @@ exports[`run progress follows the run profile > shows a QA run skipping the code
     │  Tokens    none attributed to this stage in the host logs
     │
     │
- LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
+ LIVE  ↑/↓ move · r history · esc sidebar · c copy · ? help · q quit"
 `;
