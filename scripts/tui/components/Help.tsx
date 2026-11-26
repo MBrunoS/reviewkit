@@ -137,13 +137,15 @@ export function helpRows(width: number, screen: HelpScreen, hide: readonly strin
  * `?` on any screen: its keys, full screen, scrolled with j/k. esc, ?, q or
  * enter closes it; the screen underneath keeps its state.
  */
-export function KeyHelp({ screen, width, height, onClose, hide }: {
+export function KeyHelp({ screen, width, height, onClose, hide, onLeave }: {
   screen: HelpScreen
   width: number
   height: number
   onClose: () => void
   /** Keys that don't work here now (`s` without settings, `n` where no review can start). */
   hide?: readonly string[]
+  /** The screen's own check before another screen opens from here (ctrl-n, the palette): settings with changes unsaved. */
+  onLeave?: () => boolean
 }) {
   const { active, hasNav, canNewReview } = useShell()
   const [top, setTop] = useState(0)
@@ -161,7 +163,7 @@ export function KeyHelp({ screen, width, height, onClose, hide }: {
     if (input === 'k' || key.upArrow) return setTop(Math.max(0, at - 1))
   }, { isActive: active })
   return (
-    <Shell width={width} height={height} crumb={`${SCREEN_NAMES[screen].toLowerCase()}  ›  keys`} mode="HELP" keys={[...(last ? ['↑/↓ scroll'] : []), 'esc close']}>
+    <Shell width={width} height={height} crumb={`${SCREEN_NAMES[screen].toLowerCase()}  ›  keys`} mode="HELP" keys={[...(last ? ['↑/↓ scroll'] : []), 'esc close']} onLeave={onLeave}>
       <Box width={body.width} height={body.height} justifyContent="center">
         <Pane title={`Keys: ${SCREEN_NAMES[screen]}`} width={paneWidth} height={body.height} focused>
           <Viewport rows={rows} focus={[at, Math.min(rows.length - 1, at + bodyHeight - 1)]} height={bodyHeight} width={paneWidth - PANE_X} />

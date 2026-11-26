@@ -329,6 +329,8 @@ export function Settings({ setup, width, height, onBack, onPick }: {
 
   useInput((input, key) => {
     if (help) return
+    // ctrl-n is the shell's: it asks `leave` first, and this screen mustn't clear what that set.
+    if (key.ctrl && input === 'n' && !typing) return
     setToast(undefined)
     if (typing) {
       if (key.escape) return setTyping(undefined)
@@ -381,7 +383,7 @@ export function Settings({ setup, width, height, onBack, onPick }: {
     if (input === 'G' || key.end) return scrollTo(last)
   }, { isActive: active })
 
-  if (help) return <KeyHelp screen="settings" width={width} height={height} hide={tabName === 'Doctor' ? [] : ['R']} onClose={() => setHelp(false)} />
+  if (help) return <KeyHelp screen="settings" width={width} height={height} hide={tabName === 'Doctor' ? [] : ['R']} onLeave={leave} onClose={() => setHelp(false)} />
 
   const right = tabName === 'Doctor'
     ? doctor.state === 'running' ? 'checking…' : doctor.state === 'done' ? (doctor.result.ready ? 'ready' : 'not ready') : ''

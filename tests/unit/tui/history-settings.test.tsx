@@ -300,6 +300,27 @@ describe('ctrl-n', () => {
     app.unmount()
   })
 
+  it('asks once first when settings have changes unsaved, from the screen and from its ?', async () => {
+    const setup = fixtureSetup()
+    const { loadSettings } = await import('../../../scripts/review/settings')
+    setup.user = () => loadSettings({ REVIEWKIT_CONFIG_DIR: '/nonexistent/reviewkit' })
+    setup.save = vi.fn()
+    const { app, press } = open(SIZES[0], { setup, starter })
+    await settle()
+    await press('s', ' ')
+    const asked = await press('\u000e')
+    expect(asked).toContain('unsaved')
+    expect(asked).not.toContain('What do you want to review?')
+    expect(await press('\u000e')).toContain('What do you want to review?')
+    app.unmount()
+
+    const again = open(SIZES[0], { setup, starter })
+    await settle()
+    await again.press('s', ' ', '?')
+    expect(await again.press('\u000e')).not.toContain('What do you want to review?')
+    again.app.unmount()
+  })
+
   it('is text in a filter, and offers nothing without a starter', async () => {
     const { app, frame, press } = open(SIZES[0], { starter, initial: false })
     await settle()
