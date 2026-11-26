@@ -1,10 +1,6 @@
 # Browsing a review in the terminal
 
-<<<<<<< HEAD
-> **Audience:** anyone starting, following or reading a review in a terminal, instead of composing `run start` flags, polling `reviewkit status` or scrolling `report.md`. It covers how to open the TUI, its screens (Home, history, the start wizard, a review with its findings, report, runs and stages, settings and doctor), the keys, the command palette, copying, the run commands, and what it changes.
-=======
-> **Audience:** anyone starting, following or reading a review in a terminal, instead of composing `run start` flags, polling `reviewkit status` or scrolling `report.md`. It covers how to open the TUI, its screens (Home, history, usage, the start wizard, a review with its report and stages, settings and doctor), the keys, the command palette, copying, and what it changes.
->>>>>>> worktree-agent-a1f02c17c1e5ddaa3
+> **Audience:** anyone starting, following or reading a review in a terminal, instead of composing `run start` flags, polling `reviewkit status` or scrolling `report.md`. It covers how to open the TUI, its screens (Home, history, usage, the start wizard, a review with its findings, report, runs and stages, settings and doctor), the keys, the command palette, copying, the run commands, and what it changes.
 
 `reviewkit ui` opens on Home, full screen: what you can do in this repository, with a summary of its latest review beside it. Name a PR (or a target) and it opens that review instead: every run of it as one review, on the stages of its run still going, else on its findings. Name a run and it opens its target's review with that run selected. Plain `reviewkit`, typed in a terminal inside a repository, opens it too. Anywhere else plain `reviewkit` prints the help as before: without a terminal, outside a repository, with `TERM=dumb`, or with `CI` set (some agents' shell tools run in a terminal, and the browser would wait for keys). Hooks and headless runs never see the browser.
 
@@ -19,12 +15,8 @@ reviewkit ui 42-3     # PR 42's review with run 42-3 selected: its stages while 
 | Screen | What it is | Opens with |
 |---|---|---|
 | [Home](#home) | What you can do here, and the latest review | `reviewkit ui`, or Home in the sidebar |
-<<<<<<< HEAD
 | [History](#history) | Every review in this repository, one per target, the ones with a run still going first | `r` from any screen but the start wizard |
-=======
-| [History](#history) | Every run in this repository, the ones still going first | `r` from any screen but the start wizard |
 | [Usage](#usage) | Counts over every review in this repository: tokens per level and stage, runs by outcome, what became of the findings | `u` from Home, history or a review, or Usage in the sidebar |
->>>>>>> worktree-agent-a1f02c17c1e5ddaa3
 | [Start a review](#starting-a-review) | The start wizard: target, purpose, level, then `run start` | `ctrl-n` from any screen, `1` or `n` in Home, `n` in history |
 | [Review](#a-review) | One target (a PR, commits, a commit, uncommitted work): the findings of all its runs, merged, the newest run's report, its runs, and a run's stages, live while it runs | `enter` on a review in history, Home's entries, or Review in the sidebar |
 | [Settings and doctor](#settings-and-doctor) | `reviewkit settings` and `reviewkit doctor`, read-only | `s` from Home, history or a review |
@@ -118,12 +110,8 @@ The verdict of the newest finished run is in the header, with the risk, on every
 | Runs | The selected run: its id, level, state, head, times and findings | Every run of the review |
 | Reading guide, Hand-off, Manual checks | The selected row as Markdown: its title, then its details | The whole tab as Markdown, by section |
 | Stages | The selected stage, as the pane under the stages has it | Every stage, under where the run is, its tokens and the revert check |
-<<<<<<< HEAD
 | History | The selected review: what it reviewed, its findings now, then its runs | The reviews listed (as filtered), a review a line |
-=======
-| History | The selected run: what it reviewed, where it stands, its id, target, head, level and times | The runs listed (as filtered), a run a line |
 | Usage | The selected row: a level or a stage's input tokens with its share and calls, a count of runs or findings out of the total | The whole tab, a row a line, with what it counts |
->>>>>>> worktree-agent-a1f02c17c1e5ddaa3
 | Start a review | The `run start` command, once there is a target; once the run is made, how to hand it to your agent | |
 | Settings | The selected setting as `path = value` (`stages.verifyFindings = true`), marked when not saved yet | Every setting on the tab |
 | In force | What `reviewkit settings` prints | The same |
