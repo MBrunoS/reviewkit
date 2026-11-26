@@ -15,7 +15,7 @@ export function readReview(target: string): { review: Review; reportPath?: strin
     const review = JSON.parse(readFileSync(file, 'utf8'))
     const problems = reviewProblems(review)
     if (problems.length) throw new Error(problems.join('\n'))
-    if (!completeSpec(review.specVersion)) throw new Error('delivery needs v0.7; older exports need their saved report')
+    if (!completeSpec(review.specVersion)) throw new Error('delivery needs a v0.7 or later review; older exports need their saved report')
     return { review, reportPath: join(dirname(file), 'report.md') }
   }
   const { db, run } = openRun(target)
@@ -43,9 +43,18 @@ export function reviewOfRun(db: Db, run: Run, { withReport = true, needs = 'deli
 }
 
 const singleLine = (text: string) => text.replace(/[\r\n\t]+/g, ' ').trim()
+/**
+ * The verdict's counts in the singular where it's one ("1 blocker"). Only for
+ * output that is never compared with a re-render (closeout, adapters, the web
+ * page): report.md's heading keeps the v0.7 wording.
+ */
+function countLine(counts: Review['verdict']['counts']): string {
+  const n = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+  return `${n(counts.Blocker, 'blocker')} · ${counts['Should fix']} should fix · ${n(counts['Test improvement'], 'test improvement')} · ${n(counts['Follow-up'], 'follow-up')}`
+}
 export function verdictLine(review: Review): string {
   const counts = review.verdict.counts
-  return `${counts.Blocker} blockers · ${counts['Should fix']} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups: ${review.verdict.blocking ? 'recommend requesting changes' : counts['Should fix'] ? 'asks before approving' : 'nothing blocks; no asks'}`
+  return `${countLine(counts)}: ${review.verdict.blocking ? 'recommend requesting changes' : counts['Should fix'] ? 'asks before approving' : 'nothing blocks; no asks'}`
 }
 export function closeoutLines(review: Review, reportPath?: string, command = `reviewkit report ${review.reviewId} --show`): string {
   if (isTestingReview(review)) return testingCloseout(review, reportPath, command)

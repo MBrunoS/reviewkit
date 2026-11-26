@@ -10,6 +10,8 @@
 
 All three are optional.
 
+`run start` reads all three. It reads `project.md`, `config.json` and the organization files in `.reviewkit/org/` from the checkout it runs in, not from the PR's base or head, so a PR that edits `.reviewkit/config.json` is reviewed with your checkout's config. The run then saves what it read: from your settings, its stages, subagent use, models per host, budget and the Lite fast-approval choice; the project config; and copies of the project notes and organization files in its workspace. What a run settled at start doesn't change when you edit your settings or the checkout mid-review: its budget and limits, its project config, and whether its findings are verified and by which models. Runs started before a value was saved use the current settings or checkout instead. The model for a stage that runs as a subagent is read from your settings when its spec is written, so a model change takes effect on the next stage.
+
 ## Your settings
 
 ```json
@@ -36,7 +38,7 @@ Plan, explain, audit and the report always run: the report needs the explanation
 - **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
 - **Review records are elsewhere:** runs, findings and usage live in a database in the data folder, `$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`, so syncing your config folder doesn't carry them. See `architecture.md`, "The database".
 - **Changing it:** use `review settings` conversationally, edit the file, or pipe a patch into `reviewkit settings set --json`. Unspecified values are preserved and malformed values are refused before writing. A manual installer re-run keeps your hand edits.
-- **Models:** Each host has `explain`, `explainDeep`, `nearby`, `verify` and `verifyUltra` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. The stronger Ultra verifier defaults to Sonnet on Claude and GPT-6.2 Sol on Codex. `inherit` uses the current session model for explain and nearby. Lite has no explanation stage and no verifier.
+- **Models:** Each host has `explain`, `explainDeep`, `nearby`, `verify` and `verifyUltra` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. Whether a run verifies its findings, and the models that may verify them, are settled when it starts. The stronger Ultra verifier defaults to Sonnet on Claude and GPT-6.2 Sol on Codex. `inherit` uses the current session model for explain and nearby. Lite has no explanation stage and no verifier.
 
 For example:
 
@@ -127,7 +129,7 @@ Every rule cites the file or doc it comes from.
 
 ## Project config (`config.json`)
 
-A run saves the effective config when it starts. Its stage specs, evidence ledger, trace check, and revert check use those settings even if the checkout changes. Older runs without a saved config and standalone revert checks use the current checkout's config.
+A run saves the effective config when it starts. Its stage specs, evidence ledger, trace check, revert check and report's reading guide use that config even if the checkout changes. Older runs without a saved config and standalone revert checks use the current checkout's config.
 
 Every field is optional, and regexes are JSON strings: a backslash is written twice (`"\\.gen\\.ts$"`). `exclude` alone takes globs, not regexes. The type is `ReviewConfig` in `scripts/review/config.ts`.
 

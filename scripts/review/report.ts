@@ -12,18 +12,17 @@ import { isPrTarget, kindOf, short } from './target'
 import { CATEGORIES, FINDING_STAGES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
 import { openRun } from './run-context'
 import { scopeFinding, SCOPE_UNKNOWN } from './scope'
-import { effectiveStages, loadSettings, mutationStage, ultraVerification, verificationModels, type Host } from './settings'
+import { mutationStage, runVerificationModels, runVerifyStage, ultraVerification, type Host } from './settings'
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { enabledLenses } from './ultra-lenses'
-import { loadConfig } from './config'
 import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingEntry, type ReadingFile } from './reading-guide'
 import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
-import { getRun, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type Run, type ReviewRecord, type RunExclusions } from './state'
+import { getRun, projectConfigOf, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, transaction, type Db, type RenderableReview, type Run, type ReviewRecord, type RunExclusions } from './state'
 import { COMMENTS_FILE, NON_FINDINGS_FILE, settledProblems, type SettledNote, type SettledRef, type SettledSources } from './settled'
 import { inVerificationScope, isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
 
@@ -314,6 +313,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const { counts, blocking } = review.verdict
   const asks = counts['Should fix']
   const verdict = blocking ? 'recommend requesting changes' : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
+  // Part of the v0.7/v0.8 render contract: saved report.md files are compared to this text, so its plurals stay as they are.
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
@@ -564,7 +564,6 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     }
     const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run.target, subject))
     if (settledIssues.length) throw new Error(settledIssues.join('\n'))
-    const settings = loadSettings()
     const selectedHost = run.config?.host ?? host
     const hosts: Host[] = selectedHost ? [selectedHost] : ['claude', 'codex']
     const strongModels = hosts.flatMap((selectedHost) => ultraVerification(run, selectedHost)?.model ?? [])
@@ -574,10 +573,10 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
       isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(run.level, prose.details?.[finding.findingId]))
     const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId], allFindings) ?? [])
     const verifyStage = prose.trivial ? undefined
-      : run.level === 'lite' ? { run: false, reason: 'Lite' } : allFindings ? { run: true } : effectiveStages(settings, false).verifyFindings
+      : run.level === 'lite' ? { run: false, reason: 'Lite' } : allFindings ? { run: true } : runVerifyStage(run)
     if (values['verification-input']) {
       if (!verifyStage?.run || (allFindings && selectedHost !== host)) return JSON.stringify({ model: null, candidates: [] })
-      const batch = selectVerificationBatch(allFindings ? strongModels : verificationModels(settings, host as Host), candidates)
+      const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run, host as Host), candidates)
       const citations = checkCitations(run.root, run.head, batch.candidates)
       const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join(ws, file)).filter((file) => existsSync(file))
       return JSON.stringify({
@@ -696,7 +695,7 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const meta = readMeta(ws)
     const mechanical = mechanicalSection(meta?.mechanical)
     const files = meta?.readingFiles ?? (saved && 'prose' in saved && !meta ? saved.readingGuide : undefined) ?? (() => {
-      try { return readingFiles(run.root, run.base, run.head, loadConfig(run.root), readIfThere(join(ws, 'project.md')) ?? '', run.config?.exclude?.files) }
+      try { return readingFiles(run.root, run.base, run.head, projectConfigOf(run), readIfThere(join(ws, 'project.md')) ?? '', run.config?.exclude?.files) }
       catch { return undefined } // Legacy runs can predate pinned commits or have already pruned them.
     })()
     const readingGuide = prose.trivial || !files ? undefined : !meta && saved && 'prose' in saved && saved.readingGuide

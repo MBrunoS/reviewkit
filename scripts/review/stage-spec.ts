@@ -9,7 +9,7 @@ import { openRun } from './run-context'
 import { isOptInStage, isStage, OUTPUT, pinnedStages, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
 import { BLIND_STAGES, type listEvidence } from './evidence'
-import { effectiveStages, limitsFor, loadSettings, mutationStage, secondExplainStage, ultraVerification, verificationModels, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
+import { limitsFor, loadSettings, mutationStage, runVerificationModels, runVerifyStage, secondExplainStage, ultraVerification, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
 import { testPatterns } from './paths'
 import { projectConfigOf, getRun, Refused, stagesOf, type Db, type Run } from './state'
@@ -156,8 +156,9 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
     ...(profile.singlePass === stage && fastApprovalInput(run) ? { liteFastApproval: true } : {}),
     ...(stage === 'report' && profile.verifiesFindings ? {
       verification: {
-        ...(strong ? { run: true } : effectiveStages(settings, false).verifyFindings),
-        models: strong ? [strong.model] : verificationModels(settings, host),
+        // Settled at run start, as `report --verification-input` reads it; older runs fall back to the current settings.
+        ...(strong ? { run: true } : runVerifyStage(run, () => settings)),
+        models: strong ? [strong.model] : runVerificationModels(run, host, () => settings),
         ...(strong ? { allFindings: true } : {}),
         ...(host === 'codex' ? { reasoningEffort: strong ? 'high' : 'low' } : {}),
         independence: 'Give the verifier only the verification input, the settled files it lists in context, and the repository at the pinned commits. Never pass ledger evidence, stage outputs or earlier conclusions: it confirms a claim only by inspecting the cited code itself. Pass the shared input-handling rule to the verifier.',

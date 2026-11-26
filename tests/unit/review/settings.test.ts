@@ -2,7 +2,8 @@ import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, mkdirSync } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { configDir, DEFAULT_SETTINGS, effectiveStages, limitsFor, loadSettings, mergeSettings, setupSettings } from '../../../scripts/review/settings'
+import { configDir, DEFAULT_SETTINGS, effectiveStages, limitsFor, loadSettings, mergeSettings, runVerificationModels, runVerifyStage, setupSettings } from '../../../scripts/review/settings'
+import type { RunConfig } from '../../../scripts/review/state'
 
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })))
@@ -150,5 +151,21 @@ describe('budget settings', () => {
       expect(() => mergeSettings({ budget }), JSON.stringify(budget)).toThrow()
     }
     expect(mergeSettings({ budget: { tokens: { deep: 'lots' }, headless: 'wait' } }, false).budget).toEqual(DEFAULT_SETTINGS.budget)
+  })
+})
+
+describe('a run\'s verification settings', () => {
+  const saved = { schema: 1, version: '0.0.0', host: null, diffBytes: 1, subagents: true, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models } as RunConfig
+  const current = () => mergeSettings({ subagents: false, models: { codex: { verify: 'gpt-6.2-sol' } } })
+
+  it('follows the settings saved at run start, never the current ones', () => {
+    expect(runVerifyStage({ config: saved }, current)).toEqual({ run: true })
+    expect(runVerificationModels({ config: saved }, 'codex', current)).toEqual(['gpt-6-luna', 'gpt-6.1-sol'])
+    expect(runVerifyStage({ config: { ...saved, stages: { ...saved.stages, verifyFindings: false } } }, current)).toMatchObject({ run: false })
+  })
+
+  it('falls back to the current settings for a run started before they were saved', () => {
+    expect(runVerifyStage({}, current)).toEqual({ run: false, reason: 'subagents are off' })
+    expect(runVerificationModels({}, 'codex', current)).toEqual(['gpt-6.2-sol', 'gpt-6-luna', 'gpt-6.1-sol'])
   })
 })

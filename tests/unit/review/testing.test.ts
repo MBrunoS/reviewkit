@@ -296,7 +296,7 @@ describe('the testing review contract (v0.8)', () => {
       const closeout = closeoutLines(review, '/tmp/report.md')
       for (const text of [markdown, closeout]) {
         expect(text).toContain(NOT_A_CODE_REVIEW)
-        expect(text).not.toMatch(/nothing blocks|no asks|blockers ·/)
+        expect(text).not.toMatch(/nothing blocks|no asks|blockers? ·/)
       }
     }
     const closeout = closeoutLines(draft(), '/tmp/report.md')
