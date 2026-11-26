@@ -12,14 +12,14 @@ Use `reviewkit status` to find a finished review and `reviewkit report <run> --s
 
 ```
 # Review: PR #42, Archive old projects from the dashboard
-**0 blockers · 2 should fix · 1 test improvement · 0 follow-ups**: nothing blocks; **2 asks** before approving
+**0 blockers · 2 should fix · 1 test improvements · 0 follow-ups**: nothing blocks; **2 asks** before approving
 Intent: clear · Plan: 11 cases (H: 4) · Tests: 3 verified by revert, 1 weak, 2 missing · Executed: 2 confirmed, 0 defect · Not run here: e2e 1
 Removed behaviour: 1 not fully replaced
 Skipped: nearby (turned off in your reviewkit settings)
 Independent verification: 2 checked, 1 refuted
 ```
 
-- **The verdict line** answers "can this merge?" at a glance. With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
+- **The verdict line** answers "can this merge?" at a glance. Its counts keep the plural even for one ("1 test improvements"), so a saved `report.md` re-renders byte for byte; closeout and the web page say "1 test improvement". With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
 - **Looks ready for a quick approval** or **Needs a closer look** can appear immediately after the verdict on automatically routed Lite PR reviews. Enable the experiment with `"liteFastApproval": true` in your [user settings](configuration.md). The setting defaults to off and is captured at run start. Ready requires checked claims, no Blocker or Should fix, no removed behaviour or risk signal, and changed source lines linked to changed test assertions. Lite inspects the tests without running them. When a check fails or evidence is incomplete, the line gives the first reason and suggests `--standard` when deeper review can help. The line replaces Lite's optional escalation header while enabled. It remains advisory.
 - **Intent** is how clear the PR's description and linked issue were. A vague intent gives a vague plan, and the report says so.
 - **Plan, Tests, Executed and Not run here** count what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
