@@ -13,7 +13,7 @@ import { parseRunId } from '../review/runs'
 import { finishedRuns, getRun, openRepoDb, reviewRecordOf, type Db, type Run } from '../review/state'
 import { isTargetKey } from '../review/target'
 import { isTestingRun } from '../review/testing'
-import type { Mark, Review } from './model'
+import { safeText, sanitize, type Mark, type Review } from './model'
 
 /** One finished review, as the run picker lists it (the rows of `reviewkit status`). */
 export interface RunSummary {
@@ -111,4 +111,29 @@ export function initialRun(recent: RunSummary[], arg?: string): string | undefin
     return found.id
   }
   throw new Error(`reviewkit ui: not a run, PR or target: ${arg}. usage: reviewkit ui [<run|pr>]`)
+}
+
+/**
+ * `source` with everything it returns, and every error it throws, passed
+ * through sanitize: the one place review text, run data, paths and messages
+ * enter the screen (#124). The App wraps whatever source it is given.
+ */
+export function safeSource(source: ReviewSource): ReviewSource {
+  const clean = <T>(read: () => T): T => {
+    try {
+      return sanitize(read())
+    } catch (error) {
+      throw new Error(safeText(error instanceof Error ? error.message : String(error)))
+    }
+  }
+  return {
+    root: safeText(source.root),
+    recent: () => clean(() => source.recent()),
+    open: (id) => clean(() => source.open(id)),
+    decide: (id, findingIds, decision, reason, kind) => source.decide(id, findingIds, decision, reason, kind).then(
+      (lines) => sanitize(lines),
+      (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+    ),
+    close: () => source.close(),
+  }
 }

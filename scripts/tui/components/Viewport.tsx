@@ -28,7 +28,7 @@ export function Viewport({ rows, focus, height, width }: { rows: Row[]; focus: r
   return (
     <Box flexDirection="column" height={height} flexShrink={0} overflow="hidden">
       {visible.map((row) => (
-        <Box key={row.key} height={1} width={width} flexShrink={0}>
+        <Box key={row.key} height={1} width={width} flexShrink={0} overflow="hidden">
           <Text wrap="truncate-end">{row.node}</Text>
         </Box>
       ))}

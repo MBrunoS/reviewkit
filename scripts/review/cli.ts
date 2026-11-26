@@ -373,9 +373,14 @@ async function openTui(args: Args): Promise<void> {
   await main(args)
 }
 
-/** Whether plain `reviewkit` opens the TUI: in a terminal (stdin and stdout), inside a git repository. Otherwise it prints the help, as always. */
+/**
+ * Whether plain `reviewkit` opens the TUI: in a terminal (stdin and stdout)
+ * that isn't `TERM=dumb`, outside CI, inside a git repository. An agent's
+ * shell tool may give it a terminal; it would wait on keys no one presses, so
+ * those cases print the help, as always. `reviewkit ui` opens it regardless.
+ */
 function opensTui(): boolean {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) return false
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.TERM === 'dumb' || process.env.CI) return false
   return spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' }).status === 0
 }
 

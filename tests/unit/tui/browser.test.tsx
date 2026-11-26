@@ -3,7 +3,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { App, type Size } from '../../../scripts/tui/app'
-import { codeReview, fixtureSource, qaReview } from './fixtures'
+import { codeReview, fixtureSource, hostileReview, INJECTED, qaReview } from './fixtures'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
 const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: '\u001B' }
@@ -139,5 +139,39 @@ describe('report browser actions', () => {
     await settle()
     expect(stripVTControlCharacters(none.lastFrame() ?? '')).toContain('No finished reviews in this repository yet')
     none.unmount()
+  })
+})
+
+describe('a terminal too small', () => {
+  it('says so below 40×10, and draws the browser once there is room', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const initial = source.open('7-1')
+    const app = render(<App source={source} initial={initial} size={{ columns: 30, rows: 8 }} />)
+    await settle()
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Terminal too small for the review browser: 40×10 at least')
+    app.rerender(<App source={source} initial={initial} size={{ columns: 40, rows: 10 }} />)
+    await settle()
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Blockers')
+    app.unmount()
+  })
+})
+
+describe('review text in the terminal', () => {
+  it('draws escape sequences in review text as nothing: no links, clipboard, colour, hidden text or clears', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: hostileReview() }])
+    vi.spyOn(source, 'decide').mockRejectedValue(new Error('refused \u001B]52;c;ZXZpbA==\u0007 here'))
+    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} />)
+    await settle()
+    const frames: string[] = [app.lastFrame() ?? '']
+    for (const key of [KEY.enter, 'd', 'n', KEY.enter, '2', KEY.enter]) {
+      app.stdin.write(key)
+      await settle()
+      frames.push(app.lastFrame() ?? '')
+    }
+    for (const frame of frames) expect(frame).not.toMatch(INJECTED)
+    const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
+    // The text around the escapes still shows.
+    for (const text of ['Tenant', 'click here', 'red', 'hidden', 'Fix', 'Guide', 'refused  here']) expect(all).toContain(text)
+    app.unmount()
   })
 })

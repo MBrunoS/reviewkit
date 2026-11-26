@@ -1,24 +1,38 @@
-import { useState } from 'react'
-import { Box, Text, useWindowSize } from 'ink'
-import type { OpenedRun, ReviewSource } from './source'
+import { useMemo, useState } from 'react'
+import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
+import { sanitize } from './model'
+import { safeSource, type OpenedRun, type ReviewSource } from './source'
 import { ReportBrowser } from './screens/ReportBrowser'
 import { RunPicker } from './screens/RunPicker'
 import { TONE } from './theme'
 
 export interface Size { columns: number; rows: number }
 
+/** Below this the header and footer don't fit, so the screens say so instead of drawing a garbled frame. */
+export const MIN_SIZE: Size = { columns: 40, rows: 10 }
+
+function TooSmall({ width }: { width: number }) {
+  const { exit } = useApp()
+  useInput((input) => { if (input === 'q') exit() })
+  return <Text wrap="wrap">{`Terminal too small for the review browser: ${MIN_SIZE.columns}×${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4)}</Text>
+}
+
 /**
  * The TUI: the report browser on `initial`, or the run picker when there is
  * none. `size` fixes the screen size (tests); otherwise it follows the terminal.
  */
-export function App({ source, initial, size }: { source: ReviewSource; initial?: OpenedRun; size?: Size }) {
+export function App({ source: given, initial, size }: { source: ReviewSource; initial?: OpenedRun; size?: Size }) {
+  // Everything the screens draw from the source passes through sanitize, here, once.
+  const source = useMemo(() => safeSource(given), [given])
   const terminal = useWindowSize()
-  const width = Math.max(20, size?.columns ?? terminal.columns ?? 80)
-  const height = Math.max(8, size?.rows ?? terminal.rows ?? 24)
-  const [opened, setOpened] = useState(initial)
+  const width = size?.columns ?? terminal.columns ?? 80
+  const height = size?.rows ?? terminal.rows ?? 24
+  const [opened, setOpened] = useState(() => initial && sanitize(initial))
   const [picking, setPicking] = useState(!initial)
   const [recent, setRecent] = useState(() => (initial ? [] : source.recent()))
   const [error, setError] = useState<string>()
+
+  if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return <TooSmall width={width} />
 
   if (picking || !opened) {
     return (

@@ -35,7 +35,7 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs, and scripts/
 | `tests/unit/tui/browser.test.tsx` | The report browser rendered by `ink-testing-library` at 100×30 and 60×20, keys sent through stdin: a code review and a QA run, expanding, tabs, the filter, the help, filing and dismissing. Frames are snapshots |
 | `tests/unit/tui/source.test.ts` | The browser's data on a real state database: the runs it offers, decisions recorded as `finding file|dismiss` record them, and only user commands as actions |
 | `tests/unit/tui/bundle.test.ts` | No Ink, React or Yoga in `dist/reviewkit.mjs`, plain commands without `dist/reviewkit-tui.mjs`, and a generous startup budget for `status` and `--help` |
-| `tests/unit/tui/pty.test.ts` | The built TUI in a pseudo-terminal (`pty-driver.py`, python3): the alternate screen left on `q` and Ctrl-C with the terminal modes restored, `$EDITOR` at `path:line`, `NO_COLOR`. Skipped, with a warning, where there is no python3 or pseudo-terminal |
+| `tests/unit/tui/pty.test.ts` | The built TUI in a pseudo-terminal (`pty-driver.py`, python3): the alternate screen left on `q` and Ctrl-C with the terminal modes restored, `$EDITOR` at `path:line`, `NO_COLOR`, plain `reviewkit` with `TERM=dumb` or `CI`, and escape sequences in review text never reaching the terminal. Skipped, with a warning, where there is no python3 or pseudo-terminal |
 | `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
 
 The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and revert check runner overrides.

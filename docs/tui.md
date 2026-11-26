@@ -2,7 +2,7 @@
 
 > **Audience:** anyone reading a finished review in a terminal, instead of scrolling `report.md`. It covers how to open the browser, what each tab shows, the keys, and what it changes.
 
-`reviewkit ui` opens a finished review full screen. Plain `reviewkit`, typed in a terminal inside a repository, opens it too. Anywhere else, without a terminal or outside a repository, plain `reviewkit` prints the help as before, and agents, hooks and headless runs never see the browser.
+`reviewkit ui` opens a finished review full screen. Plain `reviewkit`, typed in a terminal inside a repository, opens it too. Anywhere else plain `reviewkit` prints the help as before: without a terminal, outside a repository, with `TERM=dumb`, or with `CI` set (some agents' shell tools run in a terminal, and the browser would wait for keys). Hooks and headless runs never see the browser.
 
 ```sh
 reviewkit ui          # the newest finished review in this repository
@@ -28,6 +28,6 @@ On the Findings tab, `f` records that you filed the selected finding, with an op
 
 ## Terminals
 
-It draws on the terminal's alternate screen, so your scrollback is untouched, in the terminal's own 16 colours, so a light or dark theme applies its palette. With `NO_COLOR` set it draws no colour, and `›` marks the selected row. It needs at least about 60 columns; narrower, long lines are cut.
+It draws on the terminal's alternate screen, so your scrollback is untouched, in the terminal's own 16 colours, so a light or dark theme applies its palette. With `NO_COLOR` set it draws no colour, and `›` marks the selected row. Below 40×10 it says the terminal is too small; long lines are cut to the width. Text from a review is drawn as text only: escape sequences and control characters in it (colours, links, clears, clipboard writes) are removed before they reach the terminal.
 
 The browser is the first screen of [#124](https://github.com/MBrunoS/reviewkit/issues/124). Run progress, the start wizard, and history and settings come later.

@@ -7,6 +7,32 @@ const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews-v0.8')
 export const codeReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'code-review.json'), 'utf8'))
 export const qaReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'testing-final.json'), 'utf8'))
 
+/** Terminal escapes a hostile review could carry: clipboard write, a disguised hyperlink, colour, hidden text, clear screen, an 8-bit CSI, a title change. */
+export const PAYLOADS = {
+  clipboard: '\u001B]52;c;ZXZpbA==\u0007',
+  link: '\u001B]8;;https://evil.example\u0007click here\u001B]8;;\u0007',
+  red: '\u001B[31mred\u001B[0m',
+  hidden: '\u001B[8mhidden\u001B[28m',
+  clear: '\u001B[2J\u001B[H',
+  csi8: '\u009B31m',
+  title: '\u001B]0;pwned\u001B\\',
+} as const
+const evil = Object.values(PAYLOADS).join(' ')
+
+/** The code review with escapes in every kind of text the browser draws. */
+export function hostileReview(): Review {
+  const review = codeReview()
+  review.title = `Save tasks ${evil}`
+  const [first] = review.findings
+  Object.assign(first, { title: `Tenant ${evil}`, what: evil, reason: evil, fix: `Fix ${evil}`, quote: evil, evidence: { kind: 'proof', text: evil } })
+  if ('path' in first) first.path = `src/api/tasks.ts${PAYLOADS.red}`
+  review.readingGuide![0].evidence = [`Guide ${evil}`]
+  return review
+}
+
+/** What must never reach the terminal from review text: OSC strings, a clear, hidden text, an 8-bit CSI, the payload's own colour. */
+export const INJECTED = /\u001B\]|\u001B\[2J|\u001B\[8m|\u009B|\u001B\[31mred/
+
 /** A ReviewSource over fixture reviews instead of the state database; it records the decisions asked of it. */
 export function fixtureSource(runs: { id: string; review: Review; finishedAt?: string }[]) {
   const decisions: { id: string; findingIds: string[]; decision: Decision; reason?: string; kind?: string }[] = []

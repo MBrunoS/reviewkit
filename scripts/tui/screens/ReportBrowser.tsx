@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { useState } from 'react'
 import { Box, Text, useApp, useInput, type Key } from 'ink'
 import { openInEditor } from '../editor'
-import { isQa, type Review } from '../model'
+import { isQa, safeText, type Review } from '../model'
 import type { OpenedRun, ReviewSource } from '../source'
 import { ACCENT, MUTED, TONE } from '../theme'
 import { Footer, Header, Rule, TabBar } from '../components/Chrome'
@@ -67,7 +67,7 @@ function emptyText(tab: string, opened: OpenedRun, filter: string): string {
 export function edited(value: string, input: string, key: Key): string | undefined {
   if (key.backspace || key.delete) return value.slice(0, -1)
   if (key.ctrl || key.meta || key.tab || key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return undefined
-  return input ? value + input.replace(/[\r\n]+/g, ' ') : undefined
+  return input ? value + safeText(input.replace(/[\r\n]+/g, ' ')) : undefined
 }
 
 export function ReportBrowser({ opened, source, width, height, onPick, onReload }: {
@@ -85,7 +85,9 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload 
   const [expanded, setExpanded] = useState(false)
   const [filter, setFilter] = useState('')
   const [mode, setMode] = useState<Mode>({ name: 'browse' })
-  const [message, setMessage] = useState<Message | undefined>()
+  const [message, setShown] = useState<Message | undefined>()
+  // Messages carry paths, editor errors and refusals: drawn only as safe text.
+  const setMessage = (next: Message | undefined) => setShown(next && { ...next, text: safeText(next.text) })
   const [busy, setBusy] = useState(false)
 
   const bodyHeight = Math.max(1, height - 5)

@@ -30976,29 +30976,6 @@ init_args();
 // scripts/tui/app.tsx
 var import_react39 = __toESM(require_react(), 1);
 
-// scripts/tui/screens/ReportBrowser.tsx
-var import_react37 = __toESM(require_react(), 1);
-import { existsSync as existsSync3 } from "node:fs";
-import { join as join5 } from "node:path";
-
-// scripts/tui/editor.ts
-import { spawnSync } from "node:child_process";
-import { basename } from "node:path";
-function editorCommand(env3, file, line) {
-  const [command, ...own] = (env3.VISUAL || env3.EDITOR || "vi").trim().split(/\s+/);
-  const name = basename(command).replace(/\.exe$/i, "");
-  if (/^(code|code-insiders|codium|cursor|windsurf)$/.test(name)) return { command, args: [...own, "--goto", `${file}:${line}`] };
-  if (/^(subl|zed|hx|helix)$/.test(name)) return { command, args: [...own, `${file}:${line}`] };
-  return { command, args: [...own, `+${line}`, file] };
-}
-function openInEditor(file, line, env3 = process.env) {
-  const { command, args } = editorCommand(env3, file, line);
-  const result = spawnSync(command, args, { stdio: "inherit", env: env3 });
-  if (result.error) return `could not run ${command}: ${result.error.message}`;
-  if (result.status) return `${command} exited with ${result.status}`;
-  return void 0;
-}
-
 // scripts/tui/model.ts
 init_reading_guide();
 init_testing_report();
@@ -31086,6 +31063,133 @@ function wrap(text2, width) {
 function matches(query, ...texts) {
   const q = query.trim().toLowerCase();
   return !q || texts.some((text2) => text2?.toLowerCase().includes(q));
+}
+var ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g;
+var CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
+var safeText = (text2) => text2.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "");
+function sanitize(value) {
+  if (typeof value === "string") return safeText(value);
+  if (Array.isArray(value)) return value.map(sanitize);
+  if (value instanceof Map) return new Map([...value].map(([k, v]) => [sanitize(k), sanitize(v)]));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [sanitize(k), sanitize(v)]));
+  return value;
+}
+
+// scripts/tui/source.ts
+init_findings();
+init_lifecycle();
+init_run_context();
+init_runs();
+init_state();
+init_target();
+init_testing();
+import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
+import { join as join5 } from "node:path";
+function summaryOf(run) {
+  return {
+    id: run.id,
+    pr: run.pr,
+    target: run.target,
+    subject: run.pr > 0 ? `PR #${run.pr}` : run.target,
+    level: run.level,
+    qa: isTestingRun(run),
+    finishedAt: run.finishedAt,
+    findings: run.findingCount ?? 0
+  };
+}
+function reviewOfRun(db, run) {
+  const stored = reviewRecordOf(db, run.key)?.review;
+  if (stored?.findings) return stored;
+  const file = join5(run.root, run.workspace, "review.json");
+  return existsSync3(file) ? JSON.parse(readFileSync4(file, "utf8")) : void 0;
+}
+function openSource(root = repoRoot()) {
+  const { db, repo } = openRepoDb(root);
+  const finished = (id) => {
+    const run = getRun(db, repo, id);
+    if (!run) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
+    if (run.state !== "finished") {
+      throw new Error(`reviewkit ui: run ${id} is ${run.state}; the report browser opens finished reviews (\`reviewkit status ${id}\` shows where it is)`);
+    }
+    return run;
+  };
+  return {
+    root,
+    recent: () => finishedRuns(db, repo).map(summaryOf),
+    open(id) {
+      const run = finished(id);
+      const review = reviewOfRun(db, run);
+      const marks = /* @__PURE__ */ new Map();
+      for (const f of runStatus(db, run).findings) {
+        if (f.decision === "filed" || f.decision === "dismissed") marks.set(f.findingId, { decision: f.decision, ...f.dismissalKind ? { kind: f.dismissalKind } : {}, ...f.reason ? { reason: f.reason } : {} });
+      }
+      return { run: summaryOf(run), review, marks };
+    },
+    async decide(id, findingIds, decision, reason, kind) {
+      const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind);
+      return [recorded, ...suggestions.length ? ["Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry"] : []];
+    },
+    close: () => db.close()
+  };
+}
+function initialRun(recent, arg) {
+  if (arg === void 0) return recent[0]?.id;
+  if (parseRunId(arg)) return arg;
+  if (/^[1-9]\d*$/.test(arg)) {
+    const found = recent.find((run) => run.pr === Number(arg));
+    if (!found) throw new Error(`reviewkit ui: PR #${arg} has no finished review here; \`reviewkit status ${arg}\` lists its runs`);
+    return found.id;
+  }
+  if (isTargetKey(arg)) {
+    const found = recent.find((run) => run.target === arg);
+    if (!found) throw new Error(`reviewkit ui: ${arg} has no finished review here; \`reviewkit status ${arg}\` lists its runs`);
+    return found.id;
+  }
+  throw new Error(`reviewkit ui: not a run, PR or target: ${arg}. usage: reviewkit ui [<run|pr>]`);
+}
+function safeSource(source) {
+  const clean2 = (read) => {
+    try {
+      return sanitize(read());
+    } catch (error) {
+      throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+    }
+  };
+  return {
+    root: safeText(source.root),
+    recent: () => clean2(() => source.recent()),
+    open: (id) => clean2(() => source.open(id)),
+    decide: (id, findingIds, decision, reason, kind) => source.decide(id, findingIds, decision, reason, kind).then(
+      (lines) => sanitize(lines),
+      (error) => {
+        throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+      }
+    ),
+    close: () => source.close()
+  };
+}
+
+// scripts/tui/screens/ReportBrowser.tsx
+var import_react37 = __toESM(require_react(), 1);
+import { existsSync as existsSync4 } from "node:fs";
+import { join as join6 } from "node:path";
+
+// scripts/tui/editor.ts
+import { spawnSync } from "node:child_process";
+import { basename } from "node:path";
+function editorCommand(env3, file, line) {
+  const [command, ...own] = (env3.VISUAL || env3.EDITOR || "vi").trim().split(/\s+/);
+  const name = basename(command).replace(/\.exe$/i, "");
+  if (/^(code|code-insiders|codium|cursor|windsurf)$/.test(name)) return { command, args: [...own, "--goto", `${file}:${line}`] };
+  if (/^(subl|zed|hx|helix)$/.test(name)) return { command, args: [...own, `${file}:${line}`] };
+  return { command, args: [...own, `+${line}`, file] };
+}
+function openInEditor(file, line, env3 = process.env) {
+  const { command, args } = editorCommand(env3, file, line);
+  const result = spawnSync(command, args, { stdio: "inherit", env: env3 });
+  if (result.error) return `could not run ${command}: ${result.error.message}`;
+  if (result.status) return `${command} exited with ${result.status}`;
+  return void 0;
 }
 
 // scripts/tui/theme.ts
@@ -31360,7 +31464,7 @@ function Viewport({ rows, focus, height, width }) {
   const offset = (0, import_react36.useRef)(0);
   offset.current = scrollOffset(offset.current, focus, height, rows.length);
   const visible = rows.slice(offset.current, offset.current + height);
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { flexDirection: "column", height, flexShrink: 0, overflow: "hidden", children: visible.map((row) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { wrap: "truncate-end", children: row.node }) }, row.key)) });
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { flexDirection: "column", height, flexShrink: 0, overflow: "hidden", children: visible.map((row) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { height: 1, width, flexShrink: 0, overflow: "hidden", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { wrap: "truncate-end", children: row.node }) }, row.key)) });
 }
 
 // scripts/tui/components/Help.tsx
@@ -31423,7 +31527,7 @@ function emptyText(tab, opened, filter) {
 function edited(value, input, key) {
   if (key.backspace || key.delete) return value.slice(0, -1);
   if (key.ctrl || key.meta || key.tab || key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return void 0;
-  return input ? value + input.replace(/[\r\n]+/g, " ") : void 0;
+  return input ? value + safeText(input.replace(/[\r\n]+/g, " ")) : void 0;
 }
 function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
   const { exit, suspendTerminal } = useApp();
@@ -31433,7 +31537,8 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
   const [expanded, setExpanded] = (0, import_react37.useState)(false);
   const [filter, setFilter] = (0, import_react37.useState)("");
   const [mode, setMode] = (0, import_react37.useState)({ name: "browse" });
-  const [message, setMessage] = (0, import_react37.useState)();
+  const [message, setShown] = (0, import_react37.useState)();
+  const setMessage = (next) => setShown(next && { ...next, text: safeText(next.text) });
   const [busy, setBusy] = (0, import_react37.useState)(false);
   const bodyHeight = Math.max(1, height - 5);
   const tabName = tabs[tab];
@@ -31454,8 +31559,8 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
   const openEditor = async () => {
     const at = selected?.location;
     if (!at) return setMessage({ text: "Nothing to open here: this row has no path:line." });
-    const file = join5(source.root, at.path);
-    if (!existsSync3(file)) return setMessage({ text: `${at.path} isn't in this checkout (${source.root}).`, tone: "warn" });
+    const file = join6(source.root, at.path);
+    if (!existsSync4(file)) return setMessage({ text: `${at.path} isn't in this checkout (${source.root}).`, tone: "warn" });
     let problem;
     await suspendTerminal(() => {
       problem = openInEditor(file, at.line);
@@ -31637,14 +31742,24 @@ function RunPicker({ runs, current, width, height, onOpen, onBack }) {
 
 // scripts/tui/app.tsx
 var import_jsx_runtime8 = __toESM(require_jsx_runtime(), 1);
-function App2({ source, initial, size }) {
+var MIN_SIZE = { columns: 40, rows: 10 };
+function TooSmall({ width }) {
+  const { exit } = useApp();
+  use_input_default((input) => {
+    if (input === "q") exit();
+  });
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
+}
+function App2({ source: given, initial, size }) {
+  const source = (0, import_react39.useMemo)(() => safeSource(given), [given]);
   const terminal = use_window_size_default();
-  const width = Math.max(20, size?.columns ?? terminal.columns ?? 80);
-  const height = Math.max(8, size?.rows ?? terminal.rows ?? 24);
-  const [opened, setOpened] = (0, import_react39.useState)(initial);
+  const width = size?.columns ?? terminal.columns ?? 80;
+  const height = size?.rows ?? terminal.rows ?? 24;
+  const [opened, setOpened] = (0, import_react39.useState)(() => initial && sanitize(initial));
   const [picking, setPicking] = (0, import_react39.useState)(!initial);
   const [recent, setRecent] = (0, import_react39.useState)(() => initial ? [] : source.recent());
   const [error, setError] = (0, import_react39.useState)();
+  if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(TooSmall, { width });
   if (picking || !opened) {
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
@@ -31686,79 +31801,6 @@ function App2({ source, initial, size }) {
   );
 }
 
-// scripts/tui/source.ts
-init_findings();
-init_lifecycle();
-init_run_context();
-init_runs();
-init_state();
-init_target();
-init_testing();
-import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
-import { join as join6 } from "node:path";
-function summaryOf(run) {
-  return {
-    id: run.id,
-    pr: run.pr,
-    target: run.target,
-    subject: run.pr > 0 ? `PR #${run.pr}` : run.target,
-    level: run.level,
-    qa: isTestingRun(run),
-    finishedAt: run.finishedAt,
-    findings: run.findingCount ?? 0
-  };
-}
-function reviewOfRun(db, run) {
-  const stored = reviewRecordOf(db, run.key)?.review;
-  if (stored?.findings) return stored;
-  const file = join6(run.root, run.workspace, "review.json");
-  return existsSync4(file) ? JSON.parse(readFileSync4(file, "utf8")) : void 0;
-}
-function openSource(root = repoRoot()) {
-  const { db, repo } = openRepoDb(root);
-  const finished = (id) => {
-    const run = getRun(db, repo, id);
-    if (!run) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
-    if (run.state !== "finished") {
-      throw new Error(`reviewkit ui: run ${id} is ${run.state}; the report browser opens finished reviews (\`reviewkit status ${id}\` shows where it is)`);
-    }
-    return run;
-  };
-  return {
-    root,
-    recent: () => finishedRuns(db, repo).map(summaryOf),
-    open(id) {
-      const run = finished(id);
-      const review = reviewOfRun(db, run);
-      const marks = /* @__PURE__ */ new Map();
-      for (const f of runStatus(db, run).findings) {
-        if (f.decision === "filed" || f.decision === "dismissed") marks.set(f.findingId, { decision: f.decision, ...f.dismissalKind ? { kind: f.dismissalKind } : {}, ...f.reason ? { reason: f.reason } : {} });
-      }
-      return { run: summaryOf(run), review, marks };
-    },
-    async decide(id, findingIds, decision, reason, kind) {
-      const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind);
-      return [recorded, ...suggestions.length ? ["Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry"] : []];
-    },
-    close: () => db.close()
-  };
-}
-function initialRun(recent, arg) {
-  if (arg === void 0) return recent[0]?.id;
-  if (parseRunId(arg)) return arg;
-  if (/^[1-9]\d*$/.test(arg)) {
-    const found = recent.find((run) => run.pr === Number(arg));
-    if (!found) throw new Error(`reviewkit ui: PR #${arg} has no finished review here; \`reviewkit status ${arg}\` lists its runs`);
-    return found.id;
-  }
-  if (isTargetKey(arg)) {
-    const found = recent.find((run) => run.target === arg);
-    if (!found) throw new Error(`reviewkit ui: ${arg} has no finished review here; \`reviewkit status ${arg}\` lists its runs`);
-    return found.id;
-  }
-  throw new Error(`reviewkit ui: not a run, PR or target: ${arg}. usage: reviewkit ui [<run|pr>]`);
-}
-
 // scripts/tui/index.tsx
 var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
 async function main({ positionals }) {
@@ -31773,7 +31815,9 @@ async function main({ positionals }) {
       alternateScreen: true,
       incrementalRendering: true,
       maxFps: 30,
-      exitOnCtrlC: true
+      exitOnCtrlC: true,
+      // cli.ts has checked for a terminal. Ink would otherwise draw nothing until exit when CI is set.
+      interactive: true
     });
     await app.waitUntilExit();
   } finally {

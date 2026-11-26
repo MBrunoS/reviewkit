@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { codeReview } from './fixtures'
+import { codeReview, hostileReview, INJECTED } from './fixtures'
+import { helpText } from '../../../scripts/review/cli'
 import { makeRepo, seedRun } from './seed'
 
 const clone = join(__dirname, '..', '..', '..')
@@ -74,6 +75,32 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
 
   it('opens with plain reviewkit in a terminal', () => {
     leftCleanly(drive([], [{ wait: 'Blockers' }, { sleep: 0.2 }, { send: 'q' }]))
+  })
+
+  it('prints the help for plain reviewkit with TERM=dumb or CI set, where ui still opens', () => {
+    const lastLine = helpText().split('\n').at(-1)!
+    for (const extra of [{ TERM: 'dumb' }, { CI: 'true' }]) {
+      const help = drive([], [{ wait: lastLine }], extra)
+      expect(help.timedOut, JSON.stringify(extra)).toBeNull()
+      expect(help.exit).toBe(0)
+      expect(help.output).not.toContain(ALT_ON)
+      expect(help.output).toContain('usage: reviewkit <command> [args]')
+    }
+    leftCleanly(drive(['ui'], [{ wait: 'Blockers' }, { sleep: 0.2 }, { send: 'q' }], { CI: 'true' }))
+  })
+
+  it('sends no escape sequence from review text to the terminal', () => {
+    seedRun(env.REVIEWKIT_STATE_DB!, root, hostileReview(), { head: 'h2' })
+    for (const extra of [{}, { NO_COLOR: '1' }]) {
+      const result = drive(['ui'], [
+        { wait: 'Tenant' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Fix' }, { send: '2' }, { wait: 'Guide' }, { sleep: 0.1 }, { send: 'q' },
+      ], extra)
+      leftCleanly(result)
+      // Only the alternate screen's own sequences: nothing the review wrote.
+      expect(result.output, JSON.stringify(extra)).not.toMatch(INJECTED)
+      expect(result.output).toContain('click here')
+      if ('NO_COLOR' in extra) expect(colours(result.output)).toBe(0)
+    }
   })
 
   it('hands the terminal to $EDITOR at path:line and takes it back', () => {

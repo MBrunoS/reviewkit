@@ -12,6 +12,9 @@ const tui = readFileSync(join(dist, 'reviewkit-tui.mjs'), 'utf8')
 /** esbuild marks each bundled module with a `// node_modules/.pnpm/<package>@<version>/…` comment. */
 const bundled = (code: string, name: string) => new RegExp(`^// node_modules/\\.pnpm/${name.replace('/', '\\+')}@`, 'm').test(code)
 const TUI_PACKAGES = ['ink', 'react', 'react-reconciler', 'yoga-layout', 'scheduler', 'chalk']
+/** Tokens from the libraries' code itself, comments aside, so the check can't pass just because esbuild stopped writing module comments. */
+const TUI_TOKENS = [/react\.transitional\.element/, /ReactSharedInternals/, /ink-root/, /alternateScreen/, /yoga/i, /react-reconciler/]
+const withoutComments = (code: string) => code.split('\n').filter((line) => !line.trimStart().startsWith('//')).join('\n')
 
 let dir: string
 beforeEach(() => {
@@ -29,6 +32,10 @@ describe('the two bundles', () => {
     for (const name of TUI_PACKAGES) {
       expect(bundled(cli, name), name).toBe(false)
       expect(bundled(tui, name), name).toBe(true)
+    }
+    for (const token of TUI_TOKENS) {
+      expect(withoutComments(cli), String(token)).not.toMatch(token)
+      expect(withoutComments(tui), String(token)).toMatch(token)
     }
     // The only way in: a dynamic import, never a static one esbuild would hoist.
     expect(cli.match(/["']\.\/reviewkit-tui\.mjs["']/g)).toHaveLength(1)

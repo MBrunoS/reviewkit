@@ -132,3 +132,24 @@ export function matches(query: string, ...texts: (string | undefined)[]): boolea
   const q = query.trim().toLowerCase()
   return !q || texts.some((text) => text?.toLowerCase().includes(q))
 }
+
+/** Whole escape sequences: CSI (colours, cursor moves, clears), OSC (hyperlinks, clipboard, titles), DCS/SOS/PM/APC strings, and two-byte escapes. */
+const ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g
+/** Every C0 and C1 control character but newline and tab, and DEL: what's left of a sequence, or a lone control. */
+const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g
+
+/**
+ * Text from a review, the state database, a path or an error, made safe to
+ * draw: escape sequences and control characters removed, so review text can't
+ * colour, hide, link, clear or write to the clipboard of the reader's terminal.
+ */
+export const safeText = (text: string): string => text.replace(ESCAPE_SEQUENCE, '').replace(CONTROL, '')
+
+/** safeText on every string in `value`: objects, arrays and maps, keys included. */
+export function sanitize<T>(value: T): T {
+  if (typeof value === 'string') return safeText(value) as T
+  if (Array.isArray(value)) return value.map(sanitize) as T
+  if (value instanceof Map) return new Map([...value].map(([k, v]) => [sanitize(k), sanitize(v)])) as T
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [sanitize(k), sanitize(v)])) as T
+  return value
+}

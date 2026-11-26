@@ -23,6 +23,8 @@ export async function main({ positionals }: Args): Promise<void> {
       incrementalRendering: true,
       maxFps: 30,
       exitOnCtrlC: true,
+      // cli.ts has checked for a terminal. Ink would otherwise draw nothing until exit when CI is set.
+      interactive: true,
     })
     await app.waitUntilExit()
   } finally {

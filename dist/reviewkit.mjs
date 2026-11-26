@@ -38900,7 +38900,7 @@ async function openTui(args) {
   await main24(args);
 }
 function opensTui() {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.TERM === "dumb" || process.env.CI) return false;
   return spawnSync8("git", ["rev-parse", "--is-inside-work-tree"], { stdio: "ignore" }).status === 0;
 }
 function entriesOf(name, command) {
