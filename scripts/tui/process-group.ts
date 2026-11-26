@@ -7,7 +7,10 @@
  * process group, and a stop signals the whole group: SIGTERM, then SIGKILL
  * after a grace period. The TUI's exit kills every group still running,
  * except one spawned with `killOnExit: false` (run start, which writes the
- * run: it is stopped only on an explicit abort or its timeout).
+ * run): a normal exit waits for it to finish. A group in its own process
+ * group no longer gets the terminal's ctrl-c, so while one is kept the TUI
+ * handles SIGINT, SIGTERM and SIGHUP itself: it stops every group, waits for
+ * the kept ones to close, then dies of the same signal.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 
@@ -16,6 +19,8 @@ export const KILL_GRACE_MS = 2_000
 
 /** The groups still running, so the TUI's exit takes them with it. */
 const running = new Set<ChildProcess>()
+/** The groups spawned with `killOnExit: false`, still running: a normal exit waits for them, a signal stops them. */
+const kept = new Set<ChildProcess>()
 let exitHook = false
 
 /** Signal `child`'s process group (on Windows, `child` alone). */
@@ -29,10 +34,46 @@ export function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
+/** How many groups spawned with `killOnExit: false` are still running. */
+export const keptGroups = (): number => kept.size
+
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+/** The signal that stopped the kept groups, re-raised once they have closed. */
+let dying: NodeJS.Signals | undefined
+
+function onSignal(signal: NodeJS.Signals): void {
+  if (dying) return
+  dying = signal
+  for (const child of [...kept, ...running]) stopGroup(child)
+  if (!kept.size) die()
+}
+
+/** Stop handling the signals, and die of the one that came (the default action). */
+function die(): void {
+  for (const name of SIGNALS) process.removeListener(name, onSignal)
+  for (const live of running) signalGroup(live, 'SIGKILL')
+  if (dying) process.kill(process.pid, dying)
+}
+
+function keep(child: ChildProcess): void {
+  if (!kept.size && !dying) for (const name of SIGNALS) process.on(name, onSignal)
+  kept.add(child)
+  const gone = () => {
+    if (!kept.delete(child) || kept.size) return
+    if (dying) die()
+    else for (const name of SIGNALS) process.removeListener(name, onSignal)
+  }
+  child.on('close', gone)
+  child.on('error', gone)
+}
+
 /** `command args` as the leader of its own process group, killed with the TUI unless `killOnExit` is false. */
 export function spawnGroup(command: string, args: readonly string[], options: Omit<SpawnOptions, 'detached'>, { killOnExit = true }: { killOnExit?: boolean } = {}): ChildProcess {
   const child = spawn(command, args, { ...options, detached: process.platform !== 'win32' })
-  if (!killOnExit) return child
+  if (!killOnExit) {
+    keep(child)
+    return child
+  }
   running.add(child)
   child.on('close', () => running.delete(child))
   child.on('error', () => running.delete(child))

@@ -348,6 +348,9 @@ export function withoutSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 /** What `reviewkit run start` did: its exit code and what it printed. */
 export interface StartOutcome { code: number; stdout: string; stderr: string }
 
+/** Said when the TUI closes while the wizard's run start is still writing the run. */
+export const RUN_START_WAITING = 'reviewkit ui: run start is still running; waiting for it to finish (ctrl-c stops it)'
+
 /** How long the wizard's run start may take before it is stopped. */
 export const START_TIMEOUT_MS = 30 * 60_000
 
@@ -358,7 +361,8 @@ export const START_TIMEOUT_MS = 30 * 60_000
  * too. Unlike the preview, it is not killed when the TUI exits: run start
  * writes the run, and stopping it halfway would leave a half-started one. The
  * wizard passes no signal and ignores q while it runs, and after Ink exits
- * (ctrl-c) the TUI's process waits for it to finish.
+ * (ctrl-c) the TUI's process waits for it to finish. A signal to the TUI
+ * (a second ctrl-c, SIGTERM, SIGHUP) stops it, and what it waits on, first.
  */
 export function runCli(root: string, argv: string[], signal?: AbortSignal, bundle = cliBundle(), timeoutMs = START_TIMEOUT_MS): Promise<StartOutcome> {
   return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...argv],

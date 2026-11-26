@@ -11,7 +11,8 @@ import { render } from 'ink'
 import { usageError, type Args } from '../review/args'
 import { App } from './app'
 import { initialRun, openSource, safeSource, type OpenedRun } from './source'
-import { openStarter } from './start-preview'
+import { keptGroups } from './process-group'
+import { openStarter, RUN_START_WAITING } from './start-preview'
 import { openSetup } from './setup'
 
 export { previewChild } from './start-preview'
@@ -43,6 +44,8 @@ export async function main({ positionals }: Args): Promise<void> {
       interactive: true,
     })
     await app.waitUntilExit()
+    // ctrl-c closed the wizard while run start writes the run: this process waits for it (process-group.ts).
+    if (keptGroups()) console.error(RUN_START_WAITING)
   } finally {
     source.close()
   }

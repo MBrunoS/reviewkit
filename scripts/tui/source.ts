@@ -216,14 +216,16 @@ export const MEASURE_TIMEOUT_MS = 5 * 60_000
  */
 export function measureInChild(root: string, id: string, active: boolean, signal?: AbortSignal, { bundle = cliBundle(), timeoutMs = MEASURE_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<Usage> {
   return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', id, '--verbose', '--json'],
-    { cwd: root, signal, timeoutMs }).then(({ stdout, error, stopped }) => {
+    { cwd: root, signal, timeoutMs }).then(({ code, stdout, stderr, error, stopped }) => {
     if (stopped) throw new Error(`tokens not measured: reviewkit status ${stopped}`)
     // It exits 1 when nothing could be attributed, and still prints the collection's gaps.
     let out: Partial<UsageSummary> & { collection?: { gaps?: string[]; fromRecord?: boolean } }
     try {
       out = JSON.parse(stdout)
     } catch {
-      throw new Error(`tokens not measured: ${error?.message.split('\n')[0] ?? 'no output from reviewkit status'}`)
+      const said = stderr.split('\n').find((line) => line.trim())?.trim()
+      const why = error?.message.split('\n')[0] ?? `reviewkit status exited with ${code ?? 'a signal'} and printed no JSON${said ? `: ${said}` : ''}`
+      throw new Error(`tokens not measured: ${why}`)
     }
     const gaps = out.collection?.gaps ?? []
     // status prefers a saved record when the live logs are missing or smaller; checkpoint() reads the live logs

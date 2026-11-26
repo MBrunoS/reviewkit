@@ -7,7 +7,7 @@
 // snapshot and the read-only database must not change the plan. Leaving the wizard stops the
 // preview and what it waits on; so does aborting run start, and leaving run progress its token
 // measurement. Runs dist/, like the pty test: `pnpm build` first.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -349,6 +349,83 @@ describe('stopping the wizard\'s run start', () => {
   }, 60_000)
 })
 
+/**
+ * The TUI's side of run start, in a stand-in TUI process (run-start-driver.ts) in its own
+ * process group, as a terminal's foreground job is. Every process it starts carries
+ * RK_MARK in its environment, so `survivors()` finds any left behind, whatever its group.
+ */
+describe('the TUI closing while run start runs', () => {
+  const driver = join(__dirname, 'run-start-driver.ts')
+  const tsx = join(clone, 'node_modules', '.bin', 'tsx')
+  let unmark: () => void
+  beforeEach(() => { unmark = useEnv({ RK_MARK: dir }) })
+  afterEach(() => unmark())
+  const survivors = () => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid) && pid !== String(process.pid)).filter((pid) => {
+    try {
+      return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`RK_MARK=${dir}`)
+    } catch {
+      return false
+    }
+  })
+  const tui = (argv: string[], ...rest: string[]) => {
+    const child = spawn(tsx, [driver, repo.root, cli, JSON.stringify(argv), ...rest], { cwd: repo.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    child.stdout!.on('data', (chunk) => { stdout += chunk })
+    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string }>((resolve) => child.on('close', (code, signal) => resolve({ code, signal, stdout })))
+    return { child, closed }
+  }
+  const runs = () => {
+    const db = openDb(join(dir, 'state.db'))
+    try {
+      return db.prepare('SELECT state FROM runs').all()
+    } finally {
+      db.close()
+    }
+  }
+  const commitArgv = () => {
+    repo.git('checkout', '-q', '-b', 'task')
+    repo.commit('Save tasks', { 'src/task.ts': edit(TASK, [1]) })
+    return startArgv({ target: { kind: 'commit', rev: 'HEAD' }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] })
+  }
+
+  it.skipIf(process.platform !== 'linux')('waits for run start to finish, and leaves nothing running', async () => {
+    const { closed } = tui(commitArgv())
+    const done = await closed
+    expect(done.code).toBe(0)
+    expect(startedRun((JSON.parse(done.stdout) as { stdout: string }).stdout)).toBeDefined()
+    expect(runs()).toEqual([{ state: 'active' }])
+    expect(await until(() => survivors().length === 0)).toBe(true)
+  }, 60_000)
+
+  it.skipIf(process.platform !== 'linux')('lets run start finish writing the run when the TUI exits first', async () => {
+    // A slow git keeps run start going well past the TUI's exit.
+    const argv = commitArgv()
+    const slow = join(dir, 'slow')
+    mkdirSync(slow)
+    const git = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    writeFileSync(join(slow, 'git'), `#!/bin/sh\nsleep 0.25\nexec '${git}' "$@"\n`, { mode: 0o755 })
+    process.env.PATH = `${slow}:${process.env.PATH}`
+    const { closed } = tui(argv, 'exit', '800')
+    expect((await closed).code).toBe(0)
+    expect(survivors().length).toBeGreaterThan(0)
+    expect(await until(() => survivors().length === 0, 45_000)).toBe(true)
+    expect(runs()).toEqual([{ state: 'active' }])
+  }, 90_000)
+
+  it.skipIf(process.platform !== 'linux')('stops run start and the gh it waits on when the TUI gets ctrl-c, then dies of it', async () => {
+    const hanging = hangingTool('gh', 4000)
+    const { child, closed } = tui(startArgv({ target: { kind: 'pr', pr: 7 }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] }))
+    expect(await until(() => hanging().length === 1)).toBe(true)
+    // The terminal's ctrl-c goes to its foreground group: the TUI's, which run start is not in.
+    process.kill(-child.pid!, 'SIGINT')
+    // tsx runs the driver in a child node and exits 128 + 2 when that child dies of SIGINT.
+    const died = await closed
+    expect(died.signal === 'SIGINT' || died.code === 130, JSON.stringify(died)).toBe(true)
+    expect(await until(() => survivors().length === 0)).toBe(true)
+    expect(hanging()).toEqual([])
+  }, 60_000)
+})
+
 describe('leaving run progress while it measures tokens', () => {
   it.skipIf(process.platform === 'win32')('stops reviewkit status and the git it waits on, on abort and on timeout', async () => {
     // status finds the repository with git first, and git never answers.
@@ -365,4 +442,11 @@ describe('leaving run progress while it measures tokens', () => {
     await expect(timedOut).rejects.toThrow('tokens not measured: reviewkit status timed out after 2 s')
     expect(await until(() => hanging().length === 0)).toBe(true)
   }, 60_000)
+})
+
+describe('a token measurement reviewkit status refuses', () => {
+  it('says the exit code and what status said', async () => {
+    await expect(measureInChild(repo.root, '7-1', true, undefined, { bundle: cli }))
+      .rejects.toThrow('tokens not measured: reviewkit status exited with 1 and printed no JSON: reviewkit status: no run 7-1 in this repository')
+  }, 30_000)
 })
