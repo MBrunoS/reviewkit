@@ -1,0 +1,87 @@
+$ reviewkit run start 7 --full --since-last
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --full and --since-last ask for opposite things; pass one
+
+$ reviewkit run start 7 --lite --deep
+exit 2
+--- stdout
+
+--- stderr
+choose one of --lite, --standard, --deep, --ultra
+
+$ reviewkit run start 7 --host gpt
+exit 2
+--- stdout
+
+--- stderr
+--host must be claude or codex
+
+$ reviewkit run start 0
+exit 2
+--- stdout
+
+--- stderr
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…
+
+$ reviewkit run start 7 8
+exit 2
+--- stdout
+
+--- stderr
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…
+
+$ reviewkit run start 7 --join --replace
+exit 2
+--- stdout
+
+--- stderr
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…
+
+$ reviewkit run start 7 --replace-run nope
+exit 2
+--- stdout
+
+--- stderr
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…
+
+$ reviewkit run start 7 --session nope
+exit 2
+--- stdout
+
+--- stderr
+--session must be a UUID
+
+$ reviewkit run start 7 --qa
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run start: --qa needs a "## Running the app" section in .reviewkit/project.md: QA tries the change in a running copy of the app, and that section says how to start one. Add it (docs/running-the-app.md shows what goes in it), or review the code instead without --qa.
+
+$ reviewkit run start 7 --qa --ultra
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --qa runs at Standard, or Deep with --deep; --ultra doesn't apply
+
+$ reviewkit run start 7 --qa --since-last
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --qa always tests the whole change; drop --since-last
+
+$ reviewkit run start --uncommitted --qa
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --qa on uncommitted work needs --intent "<one line>": QA tests against a stated intent
+
+=== refs/review
+
+

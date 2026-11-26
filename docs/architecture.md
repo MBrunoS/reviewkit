@@ -84,6 +84,7 @@ Library modules, without a command:
 - `config.ts` reads `.reviewkit/config.json`.
 - `runs.ts` is the run model: the stages, what each needs first, and which steps are allowed. Pure.
 - `state.ts` keeps the records, in SQLite (below).
+- `run start` (`run-start.ts`) is split by what it does (#122): `start-target.ts` resolves the target and reads what the PR says, `start-diff.ts` captures the diffs and picks the review an incremental run builds on, `start-routing.ts` turns them into a level (`depth.ts`) and the stages skipped from the start, and `start-workspace.ts` renders the files the stages read. `run-start.ts` orchestrates them and keeps git, the database and the filesystem at the edges.
 
 The modules that decide things are pure (data in, data out), so they're unit-tested directly.
 

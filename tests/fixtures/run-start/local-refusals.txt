@@ -1,0 +1,88 @@
+$ reviewkit run start --commit f7897821af76a87d4b55dd972e46eafd7b5c7619 --full
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it
+
+$ reviewkit run start --commit f7897821af76a87d4b55dd972e46eafd7b5c7619 --since-last
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base
+
+$ reviewkit run start --commit f7897821af76a87d4b55dd972e46eafd7b5c7619 --range 79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115..f7897821af76a87d4b55dd972e46eafd7b5c7619
+exit 2
+--- stdout
+
+--- stderr
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…
+
+$ reviewkit run start --commit 79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run start: 79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115 is a root commit, with no parent to compare it with
+
+$ reviewkit run start --commit nope
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run start: nope is not a commit in this repository
+
+$ reviewkit run start --range 79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115...f7897821af76a87d4b55dd972e46eafd7b5c7619
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run start: --range takes <base>..<head>, not "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115...f7897821af76a87d4b55dd972e46eafd7b5c7619"
+
+$ reviewkit run start --range f7897821af76a87d4b55dd972e46eafd7b5c7619..79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run start: f7897821af76a87d4b55dd972e46eafd7b5c7619..79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115 has no commits: 79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115 is already in f7897821af76a87d4b55dd972e46eafd7b5c7619
+
+$ reviewkit run start --commit f7897821af76a87d4b55dd972e46eafd7b5c7619 --staged
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --staged and --intent go with --uncommitted
+
+$ reviewkit run start 7 --uncommitted
+exit 2
+--- stdout
+
+--- stderr
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…
+
+$ reviewkit run start --uncommitted --intent two
+lines
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --intent takes one line saying what the change is for
+
+$ reviewkit run start --uncommitted --standard
+exit 2
+--- stdout
+
+--- stderr
+reviewkit run start: --standard on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs
+
+$ reviewkit run start --uncommitted
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run start: there are no uncommitted changes
+
+=== refs/review
+
+

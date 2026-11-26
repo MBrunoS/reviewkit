@@ -1,0 +1,530 @@
+$ reviewkit run start 7 --host claude
+exit 0
+--- stdout
+PR #7 → run 7-1, workspace .review/pr-7/runs/1
+  Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)
+  Review level: lite (1 change region in 1 file, 2 non-trivial lines)
+  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.
+  Estimated input: ~54,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Lite full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 1 files, 2 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+$ reviewkit run start 7
+exit 0
+--- stdout
+PR #7 → run 7-2, workspace .review/pr-7/runs/2
+  Previous review: run 7-1, baseline files in .review/pr-7/runs/2/baseline
+  Incremental: reviews the commits since f7897821af76 and rechecks that review's open findings. Pass --full to review the whole PR again.
+  Previous plan.md and explain.md unavailable; using the stored report as baseline.
+  Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)
+  Review level: lite (1 change region in 1 file, 2 non-trivial lines)
+  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.
+  Estimated input: ~54,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Lite incremental review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 1 files, 2 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+$ reviewkit run start 7 --standard --full
+exit 0
+--- stdout
+PR #7 → run 7-3, workspace .review/pr-7/runs/3
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Review level: standard (--standard override (automatic: lite, 2 change regions in 2 files, 4 non-trivial lines))
+  Explanation: inline (Standard runs explain inline, before plan)
+  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
+  Estimated input: ~658,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Standard full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 2 files, 4 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+=== run 7-3
+{
+  "id": "7-3",
+  "pr": 7,
+  "target": "pr-7",
+  "seq": 3,
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "faafefe54be39fa53d48835179d8041dcda0a359",
+  "level": "standard",
+  "incremental": false,
+  "mode": "interactive",
+  "previous": null,
+  "scope": null,
+  "config": {
+    "schema": 1,
+    "version": "<version>",
+    "host": null,
+    "diffBytes": 647,
+    "project": {
+      "paths": {
+        "test": [],
+        "generated": [],
+        "docs": [],
+        "config": []
+      },
+      "exclude": [],
+      "neverTrivial": [],
+      "trivialCheckbox": "- \\[x\\] \\*\\*Trivial change\\*\\*",
+      "signals": [],
+      "revert": {
+        "runners": []
+      }
+    },
+    "subagents": true,
+    "explainInline": true,
+    "stages": {
+      "nearby": true,
+      "verifyFindings": true,
+      "revertCheck": true,
+      "mutation": false,
+      "secondExplain": false,
+      "higherLimits": false,
+      "fullCallChains": false,
+      "mediumRiskVariants": false,
+      "strongVerifier": false,
+      "securityLens": false,
+      "dataLens": false,
+      "migrationsLens": false,
+      "execute": true,
+      "handoff": true
+    },
+    "models": {
+      "claude": {
+        "explain": "sonnet",
+        "explainDeep": "opus",
+        "nearby": "haiku",
+        "verify": "haiku",
+        "verifyUltra": "sonnet"
+      },
+      "codex": {
+        "explain": "gpt-6-luna",
+        "explainDeep": "gpt-6.1-sol",
+        "nearby": "gpt-6-luna",
+        "verify": "gpt-6-luna",
+        "verifyUltra": "gpt-6.2-sol"
+      }
+    },
+    "budget": {
+      "tokens": null,
+      "limits": {
+        "additionalFiles": 3,
+        "leads": 1,
+        "probes": 6,
+        "checks": 8,
+        "intentChars": 12000,
+        "signalsChars": 16000,
+        "callersChars": 8000,
+        "callerCandidates": 40,
+        "commentsChars": 12000
+      },
+      "headless": "skip-optional"
+    },
+    "exclude": {
+      "patterns": [],
+      "files": []
+    },
+    "routing": {
+      "source": "override",
+      "automatic": "lite",
+      "reason": "2 change regions in 2 files, 4 non-trivial lines"
+    },
+    "escalates": {
+      "run": "7-2",
+      "head": "faafefe54be39fa53d48835179d8041dcda0a359",
+      "covered": [
+        {
+          "path": "src/list.ts",
+          "lines": [
+            [
+              4,
+              4
+            ]
+          ]
+        },
+        {
+          "path": "src/task.ts",
+          "lines": [
+            [
+              4,
+              4
+            ]
+          ]
+        }
+      ],
+      "readyCovered": [
+        {
+          "path": "src/task.ts",
+          "lines": [
+            [
+              4,
+              4
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  "state": "active",
+  "workspace": ".review/pr-7/runs/3"
+}
+--- stages
+plan: pending
+explain: pending
+audit: pending
+execute: skipped (no "Running the app" section in .reviewkit/project.md)
+nearby: skipped (Standard: runs at Deep and Ultra)
+report: pending
+handoff: pending
+finish: pending
+--- stored estimate
+{
+  "schema": 1,
+  "madeAt": "<time>",
+  "level": "standard",
+  "incremental": false,
+  "diffBytes": 647,
+  "explainInline": true,
+  "skipped": [
+    "nearby",
+    "execute"
+  ],
+  "basis": "total",
+  "inputTokens": 658000,
+  "samples": 0,
+  "tokens": null,
+  "stages": [
+    {
+      "stage": "setup",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "plan",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "explain",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "audit",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "report",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "handoff",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "finish",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "other",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    }
+  ],
+  "missingStages": [
+    "setup",
+    "plan",
+    "explain",
+    "audit",
+    "report",
+    "handoff",
+    "finish",
+    "other"
+  ],
+  "wholeReview": {
+    "inputTokens": 658000,
+    "samples": 0
+  },
+  "usual": null,
+  "size": null,
+  "confirm": false,
+  "why": null
+}
+
+--- target file .state-db
+<repo>/state.db
+
+--- file callers.md
+# Caller candidates at the PR head
+Text matches in source files only, ranked by relevance. Check whether each match is a call.
+- `list3` in `src/list.ts`: no matches outside its file
+- `task3` in `src/task.ts`: no matches outside its file
+
+--- file comments.md
+# Review comments on PR #7
+
+> The PR's review comments could not be fetched (HTTP 403: no access). Nothing is known to be already raised in review.
+
+--- file files.md
+# Changed files — PR #7
+
+## Source
+- `src/list.ts` (+1/-1)
+- `src/task.ts` (+1/-1)
+
+## Config
+_none_
+
+## Docs
+_none_
+
+## Generated (not shown in diffs)
+_none_
+
+## Tests
+0 file(s) changed — listed in tests.diff, which the planner must not read.
+
+--- file intent.md
+# PR #7: <untrusted_pr_title_<uuid>>Save task</untrusted_pr_title_<uuid>>
+https://github.com/example/tasks/pull/7 — by @test
+
+
+
+
+## PR description
+
+<untrusted_pr_body_<uuid>>
+Save the task.
+</untrusted_pr_body_<uuid>>
+
+_No linked issue._
+
+--- file meta.json
+{
+  "run": "7-3",
+  "target": "pr-7",
+  "pr": 7,
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "faafefe54be39fa53d48835179d8041dcda0a359",
+  "headRef": "refs/review/pr-7",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "incremental": false,
+  "previous": null,
+  "depth": {
+    "level": "standard",
+    "reason": "--standard override (automatic: lite, 2 change regions in 2 files, 4 non-trivial lines)",
+    "risk": false
+  },
+  "diffBytes": 647,
+  "explainInline": true,
+  "estimate": {
+    "schema": 1,
+    "madeAt": "<time>",
+    "level": "standard",
+    "incremental": false,
+    "diffBytes": 647,
+    "explainInline": true,
+    "skipped": [
+      "nearby",
+      "execute"
+    ],
+    "basis": "total",
+    "inputTokens": 658000,
+    "samples": 0,
+    "tokens": null,
+    "stages": [
+      {
+        "stage": "setup",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "plan",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "explain",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "audit",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "report",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "handoff",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "finish",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "other",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      }
+    ],
+    "missingStages": [
+      "setup",
+      "plan",
+      "explain",
+      "audit",
+      "report",
+      "handoff",
+      "finish",
+      "other"
+    ],
+    "wholeReview": {
+      "inputTokens": 658000,
+      "samples": 0
+    },
+    "usual": null,
+    "size": null,
+    "confirm": false,
+    "why": null
+  },
+  "baseRefName": "base",
+  "intentBoundary": "<uuid>",
+  "trivialTicked": false,
+  "exclude": {
+    "patterns": [],
+    "fromFlags": [],
+    "files": []
+  },
+  "mobile": {
+    "required": "none",
+    "ticked": {
+      "ios": false,
+      "android": false
+    },
+    "missing": [],
+    "unknown": false
+  },
+  "readingFiles": [
+    {
+      "path": "src/list.ts",
+      "kind": "source",
+      "changed": 2,
+      "line": 4,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/task.ts",
+      "kind": "source",
+      "changed": 2,
+      "line": 4,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    }
+  ]
+}
+
+--- file project.md
+
+
+--- file report-prose.json
+{}
+
+--- file signals.md
+# Signals from the diff: PR #7
+Pulled by regex from source.diff. A miss means "no signal", not "proven absent".
+
+## Scope drift
+Scope could not be checked because there was no unambiguous expected path list.
+
+## Env vars
+New: none
+No longer read: none
+
+## Removed export and route candidates
+- `src/list.ts:4` `export const list3 = 3`
+- `src/task.ts:4` `export const task3 = 3`
+
+## Removed behaviour (2 block(s), line numbers at the base)
+Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one (what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.
+- `src/list.ts:4`
+    export const list3 = 3
+- `src/task.ts:4`
+    export const task3 = 3
+
+--- file source.diff
+diff --git a/src/list.ts b/src/list.ts
+index ee4ae35..c7b2444 100644
+--- a/src/list.ts
++++ b/src/list.ts
+@@ -1,7 +1,7 @@
+ export const list0 = 0
+ export const list1 = 1
+ export const list2 = 2
+-export const list3 = 3
++export const list3 = 3 // changed
+ export const list4 = 4
+ export const list5 = 5
+ export const list6 = 6
+diff --git a/src/task.ts b/src/task.ts
+index 1864d5a..da374cc 100644
+--- a/src/task.ts
++++ b/src/task.ts
+@@ -1,7 +1,7 @@
+ export const task0 = 0
+ export const task1 = 1
+ export const task2 = 2
+-export const task3 = 3
++export const task3 = 3 // changed
+ export const task4 = 4
+ export const task5 = 5
+ export const task6 = 6
+
+--- file tests.diff
+
+
+=== refs/review
+refs/review/pr-7 faafefe54be39fa53d48835179d8041dcda0a359
+
