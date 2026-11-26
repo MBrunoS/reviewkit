@@ -55,13 +55,13 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
     c             copy the selected review: what it revie…
     C             copy the list of reviews, as filtered
     /             filter the rows; enter keeps it, esc cl…
+    u             usage: tokens, runs and findings over e…
     s             settings and doctor, read-only
     ctrl-p, :     the command palette: type to filter, en…
     ?             this help; esc or ? closes it
     q, Ctrl-C     quit; a review goes on without it
 
     Shell: reviewkit status
-
 
 
 
@@ -117,11 +117,11 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 closed 1`] = `
 "◆ reviewkit  history
-  … │  Reviews · 3                                                                             /qa
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ● Finished 1
-  … │  › PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
-    │
+  ⌂ │  Reviews · 3                                                                             /qa
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌ ↺ │  ● Finished 1
+  ∑ │  › PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
+  ⚙ │
     │
     │
     │
@@ -150,11 +150,11 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 filtered 1`] = `
 "◆ reviewkit  history
-  … │  Reviews · 3                                                                             /qa
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ● Finished 1
-  … │  › PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
-    │
+  ⌂ │  Reviews · 3                                                                             /qa
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌ ↺ │  ● Finished 1
+  ∑ │  › PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
+  ⚙ │
     │
     │
     │
@@ -183,13 +183,14 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 help 1`] = `
 "◆ reviewkit  history  ›  keys
-  … │  Keys: History
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │    ↑ / ↓, j / k   move
-  … │    enter, space   open the review: its findings, else the stages of the run still going
-    │    c              copy the selected review: what it reviewed, where it stands, and its runs
+  ⌂ │  Keys: History
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌ ↺ │    ↑ / ↓, j / k   move
+  ∑ │    enter, space   open the review: its findings, else the stages of the run still going
+  ⚙ │    c              copy the selected review: what it reviewed, where it stands, and its runs
     │    C              copy the list of reviews, as filtered
     │    /              filter the rows; enter keeps it, esc clears it
+    │    u              usage: tokens, runs and findings over every review here
     │    s              settings and doctor, read-only
     │    ctrl-p, :      the command palette: type to filter, enter runs, esc closes
     │    esc (sidebar)  in the sidebar: back to the screen; enter opens the selected one
@@ -210,17 +211,16 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
     │
     │
     │
-    │
  HELP  esc close · ? help · q quit"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 list 1`] = `
 "◆ reviewkit  history
-  … │  Reviews · 3                                                               last active first
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ● Still going 1
-  … │  › PR #9    1 run   deep         ▶ running  no report yet                       Nov 22 08:15
-    │
+  ⌂ │  Reviews · 3                                                               last active first
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌ ↺ │  ● Still going 1
+  ∑ │  › PR #9    1 run   deep         ▶ running  no report yet                       Nov 22 08:15
+  ⚙ │
     │  ● Finished 2
     │    PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
     │    PR #7    1 run   standard     finished   5 open                              Nov 20 10:00
@@ -249,11 +249,11 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 moved 1`] = `
 "◆ reviewkit  history
-  … │  Reviews · 3                                                               last active first
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ● Still going 1
-  … │    PR #9    1 run   deep         ▶ running  no report yet                       Nov 22 08:15
-    │
+  ⌂ │  Reviews · 3                                                               last active first
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌ ↺ │  ● Still going 1
+  ∑ │    PR #9    1 run   deep         ▶ running  no report yet                       Nov 22 08:15
+  ⚙ │
     │  ● Finished 2
     │  › PR #8    1 run   standard QA  finished   ✓ done                              Nov 21 09:00
     │    PR #7    1 run   standard     finished   5 open                              Nov 20 10:00
@@ -397,11 +397,11 @@ exports[`settings and doctor at 60×20 > shows the settings in force, then runs 
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 doctor 1`] = `
 "◆ reviewkit  settings                                                                   ✗ not ready
-  … │  In force   Doctor
-  … │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
-  … │  Is this machine and repository ready for a review
-▌ … │
-    │    ✓ node      Node v22.13.0
+  ⌂ │  In force   Doctor
+  ▤ │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
+  ↺ │  Is this machine and repository ready for a review
+  ∑ │
+▌ ⚙ │    ✓ node      Node v22.13.0
     │    ✓ git       git 2.47.0, in /home/reviewer/tasks
     │    ✓ Origin    github.com/example/tasks
     │    · Project   no .reviewkit/ files; reviews use the defaults
@@ -430,11 +430,11 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 doctorRunning 1`] = `
 "◆ reviewkit  settings                                                                      checking…
-  … │  In force   Doctor
-  … │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
-  … │  Is this machine and repository ready for a review
-▌ … │
-    │  Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs,
+  ⌂ │  In force   Doctor
+  ▤ │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
+  ↺ │  Is this machine and repository ready for a review
+  ∑ │
+▌ ⚙ │  Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs,
     │  your settings and this repository's setup. \`gh auth status\` asks GitHub, so it can take a
     │  few seconds.
     │
@@ -463,11 +463,11 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 help 1`] = `
 "◆ reviewkit  settings and doctor  ›  keys
-  … │  Keys: Settings and doctor
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  … │    ↑ / ↓, j / k        scroll
-▌ … │    g / G, PgUp / PgDn  first, last, half a page
-    │    ← / →, 1-6          switch tabs: stages, budget, models, general, in force, doctor (h / …
+  ⌂ │  Keys: Settings and doctor
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ↺ │    ↑ / ↓, j / k        scroll
+  ∑ │    g / G, PgUp / PgDn  first, last, half a page
+▌ ⚙ │    ← / →, 1-6          switch tabs: stages, budget, models, general, in force, doctor (h / …
     │    space, enter        switch a setting on or off, pick the next choice, or type a number o…
     │    ctrl-s, w           save every change, as reviewkit settings set --json does
     │    u                   undo the change to the selected setting
@@ -496,11 +496,11 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 settings 1`] = `
 "◆ reviewkit  settings                                                                      read-only
-  … │  In force   Doctor
-  … │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
-  … │  Your settings, and what they mean in this repository
-▌ … │
-    │    File      /home/reviewer/.config/reviewkit/settings.json
+  ⌂ │  In force   Doctor
+  ▤ │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
+  ↺ │  Your settings, and what they mean in this repository
+  ∑ │
+▌ ⚙ │    File      /home/reviewer/.config/reviewkit/settings.json
     │
     │  Optional stages: what a review here runs
     │    ✓ Nearby                runs
@@ -529,11 +529,11 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 settingsEnd 1`] = `
 "◆ reviewkit  settings                                                                      read-only
-  … │  In force   Doctor
-  … │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
-  … │  Your settings, and what they mean in this repository
-▌ … │
-    │    ✓ Handoff               runs
+  ⌂ │  In force   Doctor
+  ▤ │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
+  ↺ │  Your settings, and what they mean in this repository
+  ∑ │
+▌ ⚙ │    ✓ Handoff               runs
     │    ✓ Subagents             on: model-specific subagents may run
     │
     │  Models

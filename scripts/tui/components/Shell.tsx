@@ -54,6 +54,12 @@ export interface ShellState {
    * ctrl-n isn't a key (the start wizard itself).
    */
   newReview?: { run?: () => void; reason?: string }
+  /**
+   * `u`: the Usage screen, from any screen where `u` isn't already a key.
+   * Undefined on Usage itself, the start wizard and settings (where `u` undoes
+   * a change).
+   */
+  usage?: () => void
 }
 
 const NONE: ShellState = {
@@ -95,6 +101,9 @@ export function navWidth(width: number, hasNav = true): number {
 export function shellBody(width: number, height: number, hasNav = true): { width: number; height: number } {
   return { width: width - navWidth(width, hasNav), height: Math.max(1, height - 2) }
 }
+
+/** The palette's entry for `u`, where the sidebar doesn't already list Usage (below 80 columns). */
+export const OPEN_USAGE = 'Go to usage'
 
 /** The palette's entry for ctrl-n, and the label Home's and history's own entries share, so it is listed once. */
 export const NEW_REVIEW = 'Start a new review'
@@ -154,11 +163,17 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
   const newCommand: Command[] = shell.newReview && !commands.some((command) => command.label === NEW_REVIEW)
     ? [{ id: 'new-review', label: NEW_REVIEW, key: 'ctrl-n', reason: shell.newReview.run ? undefined : shell.newReview.reason, run: newReview }]
     : []
+  // `u`, through the same leave check; the sidebar's own entry says it where there is a sidebar.
+  const usage = () => { if (shell.usage && (!onLeave || onLeave())) shell.usage() }
+  const usageCommand: Command[] = shell.usage && !shell.nav.some((entry) => entry.id === 'usage')
+    ? [{ id: 'usage', label: OPEN_USAGE, key: 'u', run: usage }]
+    : []
 
   useInput((input, key) => {
     if (shell.paletteOpen) return
     if ((key.ctrl && input === 'p') || (input === ':' && !key.ctrl)) return shell.setPaletteOpen(true)
     if (key.ctrl && input === 'n') return newReview()
+    if (input === 'u' && !key.ctrl && !key.meta && shell.usage) return usage()
     if (!shell.navFocused) return
     if (input === 'q') return exit()
     if (input === 'j' || key.downArrow) return setCursor(Math.min(at + 1, rows.length - 1))
@@ -231,7 +246,7 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
         {side ? <Sidebar rows={rows} width={side} height={body.height} cursor={shell.navFocused ? at : -1} current={shell.current} sub={sub} repo={shell.repo} /> : null}
         <Box width={body.width} height={body.height} flexDirection="column" overflow="hidden">
           {shell.paletteOpen
-            ? <Palette commands={[...commands, ...newCommand, ...subCommands, ...destinations]} width={body.width} height={body.height} onClose={() => shell.setPaletteOpen(false)} />
+            ? <Palette commands={[...commands, ...newCommand, ...subCommands, ...destinations, ...usageCommand]} width={body.width} height={body.height} onClose={() => shell.setPaletteOpen(false)} />
             : children}
         </Box>
       </Box>
@@ -293,8 +308,8 @@ function Sidebar({ rows, width, height, cursor, current, sub, repo }: { rows: Na
     const here = row.kind === 'nav' ? row.entry.id === current : row.index === sub?.active
     const disabled = row.kind === 'nav' && Boolean(row.entry.reason)
     const text = row.kind === 'nav'
-      ? (icons ? ` ${NAV_ICON[row.entry.id]}` : `${NAV_ICON[row.entry.id]}  ${row.entry.label}`)
-      : (icons ? ` ${row.index + 1}` : `   ${row.label}`)
+      ? (icons ? NAV_ICON[row.entry.id] : `${NAV_ICON[row.entry.id]}  ${row.entry.label}`)
+      : (icons ? String(row.index + 1) : `   ${row.label}`)
     const count = !icons && row.kind === 'sub' && row.count !== undefined ? String(row.count) : ''
     const live = row.kind === 'nav' && row.entry.live && !icons ? '●' : ''
     const fill = selected ? C.selectedBg : here && !icons ? C.pillBg : undefined

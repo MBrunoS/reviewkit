@@ -11,6 +11,7 @@ import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
 import { runStatus, targetFindings, type TargetFinding } from '../review/lifecycle'
+import { repoOverview, type RepoOverview } from '../review/overview'
 import { profileOf, type RunProfile } from '../review/profiles'
 import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
@@ -126,6 +127,12 @@ export interface ReviewSource {
   finishRefusal(id: string): string | undefined
   /** `reviewkit run cancel|finish <id>` in a child process; resolves to what it printed, rejects with its refusal. */
   act(id: string, command: RunCommand): Promise<string[]>
+  /**
+   * This repository's tokens, run outcomes and finding fates over all its
+   * reviews (overview.ts), for the Usage screen. Absent where the source has
+   * none (a fixture): the screen then says it can't be read.
+   */
+  overview?(): RepoOverview
   close(): void
 }
 
@@ -443,6 +450,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
+    overview: () => repoOverview(db, repo),
     close: () => db.close(),
   }
 }
@@ -521,6 +529,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
         (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
       )
     },
+    ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
     close: () => source.close(),
   }
 }

@@ -117,11 +117,11 @@ exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who 
 
 exports[`run progress at 100×30 > adds the report's tabs once the run finishes, stays on Stages, and opens Findings with 1 > 100x30 finished 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  … │  Findings 5   Reading guide 8   Runs 1   Stages 5/8
-▌ … │  ────────────────────────────────────────━━━━━━━━━━─────────────────────────────────────────
-  … │  ✓ Finished in 2m 05s
-  … │  Tokens  ~850k input tokens · no token budget
-    │
+  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages 5/8
+▌ ▤ │  ────────────────────────────────────────━━━━━━━━━━─────────────────────────────────────────
+  ↺ │  ✓ Finished in 2m 05s
+  ∑ │  Tokens  ~850k input tokens · no token budget
+  ⚙ │
     │  Revert  not run · no result in the workspace
     │
     │
@@ -150,11 +150,11 @@ exports[`run progress at 100×30 > adds the report's tabs once the run finishes,
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 auditing 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard                                                  ▶ running
-  … │  Runs 1   Stages 2/8
-▌ … │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
-  … │  ▶ Running audit · 1m 59s
-  … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 2s ago
-    │
+  ⌂ │  Runs 1   Stages 2/8
+▌ ▤ │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
+  ↺ │  ▶ Running audit · 1m 59s
+  ∑ │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 2s ago
+  ⚙ │
     │  Revert  running · the PR's tests, with its source reverted
     │
     │
@@ -183,11 +183,11 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 failed 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard                                                  ▶ running
-  … │  Runs 1   Stages 2/8
-▌ … │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
-  … │  ▶ Next: audit · 2m 30s
-  … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 0s ago
-    │
+  ⌂ │  Runs 1   Stages 2/8
+▌ ▤ │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
+  ↺ │  ▶ Next: audit · 2m 30s
+  ∑ │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 0s ago
+  ⚙ │
     │  Revert  done · 3 detects-change · 1 still-passes (new case)
     │
     │
@@ -216,11 +216,11 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 starting 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard                                                  ▶ running
-  … │  Runs 1   Stages 0/8
-▌ … │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
-  … │  ▶ Running plan, explain · 1m 06s
-  … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 1s ago
-    │
+  ⌂ │  Runs 1   Stages 0/8
+▌ ▤ │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
+  ↺ │  ▶ Running plan, explain · 1m 06s
+  ∑ │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 1s ago
+  ⚙ │
     │  Revert  waiting · starts before the audit
     │
     │
@@ -249,11 +249,11 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
 
 exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who answers it and the command that records it > 100x30 checkpoint 1`] = `
 "◆ reviewkit  review  ›  PR #7 · deep                                                      ! running
-  … │  Runs 1   Stages 3/8
-▌ … │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
-  … │  ! Budget checkpoint: the agent asks you before optional work · 1m 01s
-  … │  Tokens  ~640k of 500k input tokens · budget spent; the agent asks at its next \`next\` or
-    │          \`work\` call · measured 1s ago
+  ⌂ │  Runs 1   Stages 3/8
+▌ ▤ │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
+  ↺ │  ! Budget checkpoint: the agent asks you before optional work · 1m 01s
+  ∑ │  Tokens  ~640k of 500k input tokens · budget spent; the agent asks at its next \`next\` or
+  ⚙ │          \`work\` call · measured 1s ago
     │  Revert  not run · the audit is done
     │
     │  ! Budget checkpoint: spent with optional work left (execute, nearby); the agent asks at its
@@ -282,11 +282,11 @@ exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who
 
 exports[`run progress entry points > opens an active run, and the newest run of a PR, in progress; the picker lists active runs first > picker with an active run 1`] = `
 "◆ reviewkit  history
-  … │  Reviews · 1                                                               last active first
-  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▌ … │  ● Still going 1
-  … │  › PR #7    2 runs  standard  ▶ running  5 open                                 Nov 26 10:00
-    │
+  ⌂ │  Reviews · 1                                                               last active first
+  ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+▌ ↺ │  ● Still going 1
+  ∑ │  › PR #7    2 runs  standard  ▶ running  5 open                                 Nov 26 10:00
+  ⚙ │
     │
     │
     │
@@ -315,11 +315,11 @@ exports[`run progress entry points > opens an active run, and the newest run of 
 
 exports[`run progress follows the run profile > names a Lite run's single pass, and its revert check is off > lite 1`] = `
 "◆ reviewkit  review  ›  PR #7 · lite                                                      ▶ running
-  … │  Runs 1   Stages 0/8
-▌ … │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
-  … │  ▶ Running report · 1s
-  … │  Tokens  ~850k input tokens · no token budget · measured 1s ago
-    │
+  ⌂ │  Runs 1   Stages 0/8
+▌ ▤ │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
+  ↺ │  ▶ Running report · 1s
+  ∑ │  Tokens  ~850k input tokens · no token budget · measured 1s ago
+  ⚙ │
     │  Revert  off · Lite runs no revert check
     │
     │
@@ -348,11 +348,11 @@ exports[`run progress follows the run profile > names a Lite run's single pass, 
 
 exports[`run progress follows the run profile > shows a QA run skipping the code review stages, and execute on demand only at Standard code review > qa 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard QA                                               ▶ running
-  … │  Runs 1   Stages 0/8
-▌ … │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
-  … │  ▶ Running plan · 1s
-  … │  Tokens  ~850k input tokens · no token budget · measured 1s ago
-    │
+  ⌂ │  Runs 1   Stages 0/8
+▌ ▤ │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
+  ↺ │  ▶ Running plan · 1s
+  ∑ │  Tokens  ~850k input tokens · no token budget · measured 1s ago
+  ⚙ │
     │  Revert  not run · no audit in this run
     │
     │
