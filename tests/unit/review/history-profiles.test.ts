@@ -315,18 +315,16 @@ function writes(db: Db): Record<string, unknown> {
 }
 
 describe('code-review history (characterization)', () => {
-  it.skipIf(!process.env.REVIEWKIT_SEED_HISTORY)('seeds the fixture database', () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const dir = mkdtempSync(join(tmpdir(), 'reviewkit-history-seed-'))
-    dirs.push(dir)
-    const db = openDb(join(dir, 'state.db'))
-    seed(db)
-    writeFileSync(SQL, dump(db))
-    db.close()
-  })
-
   it('every history query returns what it returned on main', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
+    if (process.env.REVIEWKIT_SEED_HISTORY) {
+      const dir = mkdtempSync(join(tmpdir(), 'reviewkit-history-seed-'))
+      dirs.push(dir)
+      const seeded = openDb(join(dir, 'state.db'))
+      seed(seeded)
+      writeFileSync(SQL, dump(seeded))
+      seeded.close()
+    }
     vi.setSystemTime(NOW)
     const { db } = fixtureDb()
     const read = queries(db)

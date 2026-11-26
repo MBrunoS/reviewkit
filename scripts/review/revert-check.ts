@@ -62,6 +62,7 @@ import { parseRunId } from './runs'
 import { openRun, repoRoot } from './run-context'
 import { classifyPath, isExcluded } from './paths'
 import { mutationStage } from './settings'
+import { profileOf } from './profiles'
 import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
 import { noInput } from './spawn'
 import { projectConfigOf } from './state'
@@ -121,7 +122,7 @@ export function main({ positionals, values }: Args): void {
     db.close()
     cfg = projectConfigOf(run)
     mutation = mutationStage(run).run
-    if (run.level === 'ultra' && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
+    if (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
     excludedFiles = new Set(run.config?.exclude?.files)
     if (run.mode === 'headless') {
       console.error('reviewkit revert-check: headless Phase A does not execute PR code')

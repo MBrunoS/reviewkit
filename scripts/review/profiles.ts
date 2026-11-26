@@ -1,25 +1,31 @@
 /**
  * Run profiles (#122): what a run's purpose and level decide, as data. Each purpose × level
  * has one profile, built from the shared parts below, and consumers read the profile
- * instead of checking the purpose or comparing the level to a literal.
+ * instead of checking the purpose or comparing the level to a literal. Only this module and
+ * `run start` (run-start.ts, start-*.ts) may do either: profile-lint.test.ts checks.
  *
- * Step 1 covers the stage specs: skills, inputs, limits and instructions. Step 2 adds the
- * report profile: which report a run writes, and what its level says and checks there. Later
- * steps add the stages a run has (replacing TESTING_SKIPS) and history filtering.
+ * A profile holds the stages the run has (the stage engine in runs.ts skips the rest from
+ * the start), each stage's skill, inputs, limits and instructions (stage-spec.ts), what its
+ * level does (`LevelTraits`: layout, Ultra's additions, Lite's coverage, headless sessions,
+ * the estimate's baseline), whether it counts as code-review history, and its report
+ * profile: which report the run writes, and what its level says and checks there.
+ *
+ * A run's profile is resolved from its stored purpose and level on every read, so old runs
+ * need nothing: their stage rows keep the skips they started with.
  */
 import type { Args } from './args'
 import type { Review } from './check-review'
 import type { GuideCheck } from './check-report'
-import { isStoredLevel, STANDARD_OUTPUT, STANDARD_PLAN_CASES, STORED_LEVELS, type StoredLevel } from './depth'
+import { HEADLESS_CODEX_INLINE, isStoredLevel, levelName, STANDARD_OUTPUT, STANDARD_PLAN_CASES, STORED_LEVELS, type LayoutContext, type StoredLevel } from './depth'
 import type { FastApproval } from './fast-approval'
 import type { Finding } from './findings'
 import { MECHANICAL_FILE } from './mechanical'
 import { CODE_REVIEW_REPORT, type Prose } from './report'
-import { STAGES, type Stage } from './runs'
+import { isOptInStage, STAGES, type Stage, type StagePlan } from './runs'
 import type { Host, InvestigationLimits } from './settings'
 import { COMMENTS_FILE, NON_FINDINGS_FILE } from './settled'
 import type { Db, Run } from './state'
-import { isTestingRun, TESTING_PURPOSE } from './testing'
+import { TESTING_NAME, TESTING_PURPOSE, TESTING_SKIP_REASON } from './testing'
 import { TESTING_REPORT } from './testing-report'
 
 export const PURPOSES = ['review', TESTING_PURPOSE] as const
@@ -27,11 +33,61 @@ export type Purpose = (typeof PURPOSES)[number]
 type LimitKey = keyof InvestigationLimits
 type PerStage<T> = Record<Stage, T>
 
-export interface RunProfile {
+/** Where explain and nearby run: inline in the coordinator's session, with why, or in subagents. */
+export interface Layout { inline: boolean; reason?: string }
+
+/**
+ * What a level decides whatever the run's purpose. `levelTraits` gives them for a level alone
+ * (history rows, usage samples), a profile for a run. A level no run can have gets none of a
+ * level's behaviour: every flag off, as the old `level === …` checks gave it.
+ */
+export interface LevelTraits {
+  /** Where explain and nearby run at this level (#86), given the settings and host. */
+  layout(ctx: LayoutContext): Layout
+  /** The layout runs recorded before #86 used, for estimates that compare with them. */
+  inlineExplainBefore86(diffBytes: number): boolean
+  /** The settings model a background explainer uses, and a Codex explainer's reasoning effort. */
+  explainer: { role: 'explain' | 'explainDeep'; codexEffort: 'medium' | 'high' }
+  /** Whether the level offers Ultra's opt-in additions: mutation check, second explainer, lenses, stronger verifier, higher limits, full call chains and medium-risk variants. */
+  additions: boolean
+  /** Whether a run at this level always waits for the reviewer to confirm its estimate. */
+  alwaysConfirms: boolean
+  /** Typical input for a review at this level: the estimate's fixed part, and its guess with nothing to compare. */
+  typicalInput: number
+  /** Why the level never runs the revert check, whatever the settings say. */
+  noRevertCheck?: string
+  /** Whether the headless launcher starts one agent session per stage, not one for the whole review (#91). */
+  perStageSessions: boolean
+  /** The stages that share one headless session when one of them comes up first. */
+  sharedSession: readonly Stage[]
+  /** The `--effort` a headless Claude session runs at, or the user's own setting. */
+  headlessEffort?: 'low' | 'medium' | 'high'
+  /** Whether the run records the head lines its one pass covered (#97): a deeper run on that head escalates from it, and stats count what it missed. */
+  recordsCoverage: boolean
+  /** Whether a full run at this level escalates from a covered run before it (#97). */
+  escalates: boolean
+}
+
+export interface RunProfile extends LevelTraits {
   purpose: Purpose
-  level: StoredLevel
+  /** The run's level, or undefined for a level no run can have. */
+  level: StoredLevel | undefined
   /** What the run records as `RunConfig.purpose` and a stage spec's `purpose`: a code review records none. */
   recordedPurpose?: typeof TESTING_PURPOSE
+  /** What a run list shows after the level (`standard QA`); a code review shows the level alone. */
+  label?: string
+  /** Whether the run records code findings. A QA run records case results and manual checks instead. */
+  codeFindings: boolean
+  /** Whether the run is code-review history: incremental bases, reviewed heads, finding lifecycle, escalation, estimates, retention and stage yield. */
+  history: { countsAsReview: boolean }
+  /**
+   * The stages this run has. The stage engine (`plannedSkips` in runs.ts) skips every other stage
+   * from the start with `absentReason`, and when `followsStageSettings`, the stages the reviewer's
+   * settings turn off, with the settings' reason first.
+   */
+  stages: readonly Stage[]
+  absentReason: string
+  followsStageSettings: boolean
   /** The skill each stage follows, by name under skills/. */
   skills: PerStage<string>
   /** The workspace files each stage may read, in order. */
@@ -66,6 +122,8 @@ export interface RunProfile {
 export interface ReportProfile {
   /** The report this purpose writes: how it renders, what its review.json holds, and how both are checked and delivered. */
   readonly view: ReportView
+  /** Whether the report holds code findings. A QA report holds case results and manual checks instead. */
+  codeFindings: boolean
   /** The findings sections, in category order, each with its cap: past it, a finding goes to Also noted. Empty for a report with no findings. */
   sections: readonly FindingSection[]
   /** One header line that says what the level left out, in place of the list of skipped stages. */
@@ -150,7 +208,9 @@ const SKILLS: PerStage<string> = {
   plan: 'review-plan', explain: 'review-explain', 'second-explain': 'review-second-explain', audit: 'review-audit', execute: 'review-execute',
   nearby: 'review-nearby', lenses: 'review-lenses', report: 'review-report', handoff: 'review-handoff', finish: 'review-finish',
 }
-const INPUTS: PerStage<readonly string[]> = {
+// A function, not a constant: mechanical.ts and this module import each other through report.ts,
+// so MECHANICAL_FILE may not exist yet while this module loads. Profiles are built on first use.
+const inputs = (): PerStage<readonly string[]> => ({
   plan: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', 'callers.md', 'project.md', 'org-misses.md'],
   explain: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', MECHANICAL_FILE, 'callers.md', 'project.md', 'org-misses.md'],
   'second-explain': ['source.diff', 'signals.md', MECHANICAL_FILE, 'callers.md', 'intent.md', 'files.md', 'project.md'],
@@ -162,7 +222,7 @@ const INPUTS: PerStage<readonly string[]> = {
   handoff: ['meta.json', 'intent.md', 'review.json', 'report.md', 'report-prose.json', 'checklist.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'project.md', 'app-preparation.json', 'preparation-choice.json'],
   // report.md stays an input for drafts made before v0.7, which have no complete review.json.
   finish: ['meta.json', 'review.json', 'report.md', 'report-prose.json', 'checklist.md'],
-}
+})
 const STAGE_LIMITS: Partial<PerStage<readonly LimitKey[]>> = {
   plan: ['additionalFiles'], explain: ['additionalFiles'], 'second-explain': ['additionalFiles'], nearby: ['leads'], lenses: ['additionalFiles'], execute: ['probes'], handoff: ['checks'],
 }
@@ -181,7 +241,7 @@ const TESTING_INSTRUCTION = 'purpose is "testing": this run tests the change and
  */
 const LITE_PASS: Stage = 'report'
 const LITE_SKILL = 'review-lite'
-const LITE_INPUTS = ['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', MECHANICAL_FILE, 'project.md', 'org-misses.md', COMMENTS_FILE, NON_FINDINGS_FILE]
+const liteInputs = () => ['meta.json', 'intent.md', 'files.md', 'source.diff', 'tests.diff', 'signals.md', MECHANICAL_FILE, 'project.md', 'org-misses.md', COMMENTS_FILE, NON_FINDINGS_FILE]
 const LITE_INSTRUCTION = 'This is a Lite review: one pass in this session. Do not dispatch subagents, run a verifier, start the revert check or execute PR code. Write findings, report-prose.json and the rendered report as the skill says.'
 
 /**
@@ -242,6 +302,108 @@ export const LITE_NOTE = 'Lite review: one pass, with no revert check, verificat
 /** What a Standard review leaves to Deep beyond its skipped stages (#61). The `Skipped:` line still lists those. */
 export const STANDARD_NOTE = 'Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.'
 
+// What a level does, whatever the purpose.
+
+/** Why a Standard run skips nearby: the search for older bugs is Deep's and Ultra's. */
+export const STANDARD_NEARBY = 'Standard: runs at Deep and Ultra'
+
+/** Deep's layout (#86): explain and nearby in subagents, unless the settings or the host can't. */
+function subagentLayout({ subagents, host, headless }: LayoutContext): Layout {
+  if (!subagents) return { inline: true, reason: 'subagents are off in settings' }
+  if (headless && host === 'codex') return { inline: true, reason: HEADLESS_CODEX_INLINE }
+  return { inline: false }
+}
+
+const NO_LEVEL: LevelTraits = {
+  layout: subagentLayout,
+  inlineExplainBefore86: () => false,
+  explainer: { role: 'explain', codexEffort: 'high' },
+  additions: false,
+  alwaysConfirms: false,
+  typicalInput: 0,
+  perStageSessions: false,
+  sharedSession: [],
+  recordsCoverage: false,
+  escalates: false,
+}
+
+/** A one-pass level: Lite, and Quick from before Lite. Explain and nearby, if they run, stay inline. */
+const onePass = (level: StoredLevel): Partial<LevelTraits> => ({
+  layout: () => ({ inline: true, reason: `${levelName(level)} is one pass` }),
+  inlineExplainBefore86: () => true,
+  perStageSessions: true,
+})
+
+/** Deep's workflow, which Ultra shares and adds to: the deep explainer, and before #86 explain inline up to 64 KB of diff. */
+const DEEP: Partial<LevelTraits> = {
+  explainer: { role: 'explainDeep', codexEffort: 'medium' },
+  inlineExplainBefore86: (diffBytes) => diffBytes <= 64 * 1024,
+  escalates: true,
+}
+
+/**
+ * What each level does. Lite is one pass with its covered lines recorded and no revert check.
+ * Standard runs explain inline before plan, a headless session per stage with explain and plan
+ * sharing one (#91). Headless Claude runs it at medium effort, like Codex's Standard subagents:
+ * at the user's high, 16.5k of a measured Standard run's 39k output tokens were thinking (#86).
+ * Deep and Ultra give explain and nearby subagents and stay one headless session: a `--print`
+ * session per stage would serialize their background subagents. Ultra adds its opt-in additions
+ * and always confirms.
+ */
+const LEVEL_TRAITS: Readonly<Record<StoredLevel, LevelTraits>> = {
+  lite: { ...NO_LEVEL, ...onePass('lite'), typicalInput: 50_000, noRevertCheck: 'Lite runs no revert check', recordsCoverage: true },
+  quick: { ...NO_LEVEL, ...onePass('quick'), typicalInput: 150_000 },
+  standard: {
+    ...NO_LEVEL, typicalInput: 650_000, escalates: true,
+    layout: () => ({ inline: true, reason: 'Standard runs explain inline, before plan' }),
+    perStageSessions: true, sharedSession: ['explain', 'plan'], headlessEffort: 'medium',
+  },
+  deep: { ...NO_LEVEL, ...DEEP, typicalInput: 1_500_000 },
+  ultra: { ...NO_LEVEL, ...DEEP, typicalInput: 1_800_000, additions: true, alwaysConfirms: true },
+}
+
+/** What a level does, for a level alone (a history row, a usage sample). A level no run can have does nothing a level does. */
+export const levelTraits = (level: string): LevelTraits => isStoredLevel(level) ? LEVEL_TRAITS[level] : NO_LEVEL
+
+// The stages a run has.
+
+/** Every stage but the opt-in ones, which only Ultra's settings add. */
+const coreStages = () => STAGES.filter((stage) => !isOptInStage(stage))
+const without = (stages: readonly Stage[], left: readonly Stage[]) => stages.filter((stage) => !left.includes(stage))
+
+/** The stages a code review has at a level. Lite's one pass runs as its report stage. */
+function reviewStages(level: StoredLevel): { stages: readonly Stage[]; absentReason: string } {
+  switch (level) {
+    case 'lite': return { stages: ['report', 'finish'], absentReason: 'Lite' }
+    // Quick runs started before Lite existed keep their old skips.
+    case 'quick': return { stages: without(coreStages(), ['nearby', 'execute']), absentReason: 'Quick' }
+    case 'standard': return { stages: without(coreStages(), ['nearby']), absentReason: STANDARD_NEARBY }
+    case 'deep': return { stages: coreStages(), absentReason: 'none' }
+    case 'ultra': return { stages: STAGES, absentReason: 'none' }
+  }
+}
+
+/** A QA run (testing.ts) has no explanation, audit or nearby at any level: execute works from the plan. */
+const TESTING_STAGES: readonly Stage[] = ['plan', 'execute', 'report', 'handoff', 'finish']
+
+/** What a purpose decides whatever the level. */
+const PURPOSE_TRAITS: Readonly<Record<Purpose, Pick<RunProfile, 'recordedPurpose' | 'label' | 'codeFindings' | 'history'>>> = {
+  review: { codeFindings: true, history: { countsAsReview: true } },
+  // A QA run looks for no findings, leaves no reviewed head, and is nobody's baseline or estimate sample.
+  testing: { recordedPurpose: TESTING_PURPOSE, label: TESTING_NAME, codeFindings: false, history: { countsAsReview: false } },
+}
+
+/**
+ * The stages a purpose at a level has. A code review follows the reviewer's settings for nearby,
+ * execute and hand-off, except at Lite, whose pass replaces them. A QA run always has execute and
+ * hand-off: the flag asks for them, whatever the settings say.
+ */
+function stagePlan(purpose: Purpose, level: StoredLevel | undefined): StagePlan {
+  if (purpose === TESTING_PURPOSE) return { stages: TESTING_STAGES, absentReason: TESTING_SKIP_REASON, followsStageSettings: false }
+  if (!level) return { stages: STAGES, absentReason: 'none', followsStageSettings: true }
+  return { ...reviewStages(level), followsStageSettings: level !== 'lite' }
+}
+
 /**
  * The report profile of a purpose at a level, or at no known level (a review saved before levels, or a
  * level no run can have), which gets none of a level's notes or allowances. A QA report has no length
@@ -253,6 +415,7 @@ function buildReport(purpose: Purpose, level: StoredLevel | undefined): ReportPr
   return {
     // A getter: report.ts and testing-report.ts load this module, so their views may not exist yet while it loads.
     get view() { return testing ? TESTING_REPORT : CODE_REVIEW_REPORT },
+    codeFindings: PURPOSE_TRAITS[purpose].codeFindings,
     sections: testing ? [] : CODE_REVIEW_SECTIONS,
     ...(level === 'lite' ? { leftOut: LITE_NOTE, verifierOff: 'Lite' } : {}),
     ...(standard ? { scopeNote: STANDARD_NOTE } : {}),
@@ -277,17 +440,21 @@ function perStage<T>(of: (stage: Stage) => readonly T[]): Partial<PerStage<reado
  * One purpose at one level. A testing run starts only at Standard or Deep (`testingOptionProblem`),
  * but every pair has a profile, so a stored run at any level still gets the specs it got before.
  */
-function build(purpose: Purpose, level: StoredLevel): RunProfile {
+function build(purpose: Purpose, level: StoredLevel | undefined): RunProfile {
   const testing = purpose === TESTING_PURPOSE
   const standard = level === 'standard'
   const singlePass = level === 'lite' ? LITE_PASS : undefined
   const fullStages = <T>(of: (stage: Stage) => T): PerStage<T> => Object.fromEntries(STAGES.map((stage) => [stage, of(stage)])) as PerStage<T>
+  const all = inputs()
+  const lite = liteInputs()
   return {
     purpose,
     level,
-    ...(testing ? { recordedPurpose: TESTING_PURPOSE } : {}),
+    ...(level ? LEVEL_TRAITS[level] : NO_LEVEL),
+    ...PURPOSE_TRAITS[purpose],
+    ...stagePlan(purpose, level),
     skills: fullStages((stage) => (stage === singlePass ? LITE_SKILL : SKILLS[stage])),
-    inputs: fullStages((stage) => (stage === singlePass ? LITE_INPUTS : (testing && TESTING_INPUTS[stage]) || INPUTS[stage])),
+    inputs: fullStages((stage) => (stage === singlePass ? lite : (testing && TESTING_INPUTS[stage]) || all[stage])),
     limits: fullStages((stage) => (stage === singlePass ? ['additionalFiles']
       : [...new Set([...STAGE_LIMITS[stage] ?? [], ...(standard ? STANDARD_LIMITS[stage] ?? [] : [])])])),
     instructions: perStage((stage) => [...(testing ? [TESTING_INSTRUCTION] : []), ...(standard ? standardInstructions(stage, testing) : [])]),
@@ -302,23 +469,51 @@ function build(purpose: Purpose, level: StoredLevel): RunProfile {
   }
 }
 
-const PROFILES: ReadonlyMap<string, RunProfile> = new Map(PURPOSES.flatMap((purpose) => STORED_LEVELS.map((level) => [`${purpose} ${level}`, build(purpose, level)] as const)))
-const UNLEVELLED_REPORTS: Readonly<Record<Purpose, ReportProfile>> = { review: buildReport('review', undefined), testing: buildReport(TESTING_PURPOSE, undefined) }
+interface Table { levelled: ReadonlyMap<string, RunProfile>; unlevelled: Readonly<Record<Purpose, RunProfile>> }
+let table: Table | undefined
+/** Every profile, built on first use: modules this one imports may still be loading while it loads. */
+function profiles(): Table {
+  table ??= {
+    levelled: new Map(PURPOSES.flatMap((purpose) => STORED_LEVELS.map((level) => [`${purpose} ${level}`, build(purpose, level)] as const))),
+    unlevelled: { review: build('review', undefined), testing: build(TESTING_PURPOSE, undefined) },
+  }
+  return table
+}
 
 /** The profile for a purpose and level. Throws on a level no run can have. */
 export function resolveProfile(purpose: Purpose, level: string): RunProfile {
   if (!isStoredLevel(level)) throw new Error(`invalid review level: ${level}`)
-  return PROFILES.get(`${purpose} ${level}`)!
+  return profiles().levelled.get(`${purpose} ${level}`)!
 }
 
-const purposeOf = (run: { config?: { purpose?: string } | null }): Purpose => isTestingRun(run) ? TESTING_PURPOSE : 'review'
+/** A run's purpose, from the purpose it recorded: none is a code review, as is one this version doesn't know. */
+export const purposeOf = (run: { config?: { purpose?: string } | null }): Purpose => run.config?.purpose === TESTING_PURPOSE ? TESTING_PURPOSE : 'review'
 
-/** A run's profile, from its recorded purpose and level. */
-export const profileOf = (run: { level: string; config?: { purpose?: string } | null }): RunProfile => resolveProfile(purposeOf(run), run.level)
+/**
+ * A run's profile, from its recorded purpose and level. Never throws: a run at a level no run can
+ * have gets its purpose's unlevelled profile, which does nothing a level does.
+ */
+export const profileOf = (run: { level: string; config?: { purpose?: string } | null }): RunProfile =>
+  isStoredLevel(run.level) ? resolveProfile(purposeOf(run), run.level) : profiles().unlevelled[purposeOf(run)]
+
+/** Whether a run is code-review history (`history.countsAsReview`). Its purpose decides, at every level. */
+export const countsAsReview = (run: { config?: { purpose?: string } | null }): boolean => PURPOSE_TRAITS[purposeOf(run)].history.countsAsReview
+
+/**
+ * The SQL predicate for `history.countsAsReview` on the runs table aliased `alias`: the one place a
+ * query learns which recorded purposes are code-review history. A run that recorded no purpose is a
+ * code review. A purpose counts the same at every level, so the recorded purpose decides.
+ */
+export function reviewHistorySql(alias = ''): string {
+  const column = `json_extract(${alias ? `${alias}.` : ''}config_json, '$.purpose')`
+  const excluded = PURPOSES.filter((purpose) => !PURPOSE_TRAITS[purpose].history.countsAsReview).map((purpose) => PURPOSE_TRAITS[purpose].recordedPurpose ?? '')
+  if (!excluded.length) return '1'
+  return excluded.length === 1 ? `COALESCE(${column}, '') <> '${excluded[0]}'` : `COALESCE(${column}, '') NOT IN (${excluded.map((p) => `'${p}'`).join(', ')})`
+}
 
 /** The report profile of a purpose at a level, or at no known level. Never throws, so old runs and reviews still render and check. */
 const reportProfile = (purpose: Purpose, level: string | undefined): ReportProfile =>
-  level !== undefined && isStoredLevel(level) ? resolveProfile(purpose, level).report : UNLEVELLED_REPORTS[purpose]
+  level !== undefined && isStoredLevel(level) ? resolveProfile(purpose, level).report : profiles().unlevelled[purpose].report
 
 /** A run's report profile, from its recorded purpose and level. */
 export const runReportProfile = (run: { level: string; config?: { purpose?: string } | null }): ReportProfile => reportProfile(purposeOf(run), run.level)

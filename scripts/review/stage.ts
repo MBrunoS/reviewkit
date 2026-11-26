@@ -15,7 +15,7 @@
  * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
  * session logs to split a review's tokens by stage.
  */
-import { isTestingRun, TESTING_NAME, TESTING_PURPOSE } from './testing'
+import { profileOf } from './profiles'
 import { describeTarget, isPrTarget, isTargetKey, prKey } from './target'
 import { main as statsMain } from './stats'
 import { main as usageMain } from './usage'
@@ -143,7 +143,7 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
   }
   if (stage === 'lenses') {
-    const problem = lensOutputProblem(readFileSync(join(ws, OUTPUT.lenses!), 'utf8'), enabledLenses(run.level, run.config?.stages))
+    const problem = lensOutputProblem(readFileSync(join(ws, OUTPUT.lenses!), 'utf8'), enabledLenses(run))
     if (problem) throw new Refused(problem)
   }
   if ((stage === 'explain' || stage === 'second-explain') && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
@@ -298,9 +298,9 @@ function runsOfPr({ positionals, values }: Args): void {
       head: run.head,
       base: run.base,
       level: run.level,
-      ...(isTestingRun(run) ? { purpose: TESTING_PURPOSE } : {}),
+      ...(profileOf(run).recordedPurpose ? { purpose: profileOf(run).recordedPurpose } : {}),
       mode: run.mode,
-      ...(run.level === 'ultra' ? { mutationCheck: mutationStage(run) } : {}),
+      ...(profileOf(run).additions ? { mutationCheck: mutationStage(run) } : {}),
       incremental: run.incremental,
       previous: run.previous,
       workspace: workspaceFrom(run, root),
@@ -320,11 +320,12 @@ function runsOfPr({ positionals, values }: Args): void {
     console.log(`no review runs of ${describeTarget(key)} here`)
     return
   }
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
+    const label = profileOf(runs[i]).label
     const next = r.activity === 'draft' ? ' · headless draft'
       : r.waitingFor ? ` · waiting for ${r.waitingFor}`
       : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
-    console.log(`run ${r.run}  ${r.state}  ${r.level}${'purpose' in r ? ` ${TESTING_NAME}` : ''}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
+    console.log(`run ${r.run}  ${r.state}  ${r.level}${label ? ` ${label}` : ''}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)
   }
 }
@@ -342,7 +343,7 @@ export function listRuns({ positionals }: Args): void {
     }
     console.log('RUN\tPR\tHEAD\tLEVEL\tFINISHED\tFINDINGS')
     for (const run of runs) {
-      console.log([run.id, isPrTarget(run.target) ? run.pr : run.target, run.head, isTestingRun(run) ? `${run.level} ${TESTING_NAME}` : run.level, run.finishedAt ?? '-', run.findingCount].join('\t'))
+      console.log([run.id, isPrTarget(run.target) ? run.pr : run.target, run.head, [run.level, profileOf(run).label].filter(Boolean).join(' '), run.finishedAt ?? '-', run.findingCount].join('\t'))
     }
   } finally {
     db.close()

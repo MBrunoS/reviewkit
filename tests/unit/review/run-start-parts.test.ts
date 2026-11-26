@@ -7,6 +7,8 @@ import { DEFAULT_CONFIG, mergeConfig } from '../../../scripts/review/config'
 import type { Signals } from '../../../scripts/review/signals'
 import { captureDiff, changedLines, chooseBaseline, ofKind, parseNumstat, routedFiles, visibleFiles, type ChangedFile } from '../../../scripts/review/start-diff'
 import { coverageAt, findEscalation, routeRun, startSkips, unitsTouched } from '../../../scripts/review/start-routing'
+import { resolveProfile } from '../../../scripts/review/profiles'
+import { TESTING_SKIP_REASON } from '../../../scripts/review/testing'
 import { authorsWords, parseCommitLog, parseRange, repositoryUrlOf, resolveLocal, TargetUnresolved, type LocalTarget } from '../../../scripts/review/start-target'
 import {
   callersMarkdown, fastApprovalOf, filesMarkdown, intentBlocks, intentMarkdown, leftoverFrom, mobileCheck, mobileLine, trivialBoxTicked,
@@ -163,12 +165,12 @@ describe('routing', () => {
     expect(route({ testing: true, override: 'deep' }).depth.level).toBe('deep')
   })
 
-  it("skips a level's stages, a QA run's own, and what a headless run never does", () => {
+  it("skips the stages a run's profile doesn't have, and what a headless run never does", () => {
     const effective = { nearby: { run: true }, execute: { run: false, reason: 'off' }, handoff: { run: true } }
-    expect(startSkips({ level: 'standard', effective, testingSkip: undefined, headless: false })).toEqual({ nearby: expect.any(String), execute: 'off' })
-    expect(startSkips({ level: 'standard', effective, testingSkip: { explain: 'QA' }, headless: false })).toEqual({ explain: 'QA' })
-    expect(Object.keys(startSkips({ level: 'lite', effective, testingSkip: undefined, headless: false }))).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'])
-    expect(startSkips({ level: 'deep', effective, testingSkip: undefined, headless: true })).toEqual({
+    expect(startSkips({ plan: resolveProfile('review', 'standard'), effective, headless: false })).toEqual({ nearby: expect.any(String), execute: 'off' })
+    expect(startSkips({ plan: resolveProfile('testing', 'standard'), effective, headless: false })).toEqual({ explain: TESTING_SKIP_REASON, audit: TESTING_SKIP_REASON, nearby: TESTING_SKIP_REASON })
+    expect(Object.keys(startSkips({ plan: resolveProfile('review', 'lite'), effective, headless: false }))).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'])
+    expect(startSkips({ plan: resolveProfile('review', 'deep'), effective, headless: true })).toEqual({
       execute: 'headless review does not run PR code', handoff: 'headless Phase A',
     })
   })

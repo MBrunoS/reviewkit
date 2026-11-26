@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { mutationStage } from './settings'
 import { kindOf, UNCOMMITTED_REVERT } from './target'
 import type { Run } from './state'
+import { profileOf } from './profiles'
 import type { StageRow, StageState } from './runs'
 
 export const REVERT_LOCK = 'revert-check.lock'
@@ -26,7 +27,8 @@ export const REVERT_LOG = 'revert-check.log'
 
 /** Why a check doesn't run at all for this run, or undefined when it may. */
 export function revertOff(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>, settingOn: boolean): string | undefined {
-  if (run.level === 'lite') return 'Lite runs no revert check'
+  const off = profileOf(run).noRevertCheck
+  if (off) return off
   if (run.mode === 'headless') return 'headless review does not run PR code'
   if (kindOf(run.target) === 'uncommitted') return UNCOMMITTED_REVERT
   if (!(run.config?.stages.revertCheck ?? settingOn)) return 'turned off in your reviewkit settings'

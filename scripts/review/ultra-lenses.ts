@@ -1,3 +1,5 @@
+import { profileOf } from './profiles'
+
 /** Optional, source-only passes that Ultra can run before report consolidation. */
 export const ULTRA_LENSES = [
   { key: 'securityLens', name: 'Security' },
@@ -8,8 +10,10 @@ export const ULTRA_LENSES = [
 type LensSettings = Partial<Record<(typeof ULTRA_LENSES)[number]['key'], boolean>>
 type LensName = (typeof ULTRA_LENSES)[number]['name']
 
-export function enabledLenses(level: string, settings?: LensSettings): LensName[] {
-  return level === 'ultra' ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : []
+/** The lenses a run has: those its saved settings turn on, at a level with Ultra's additions. */
+export function enabledLenses(run: { level: string; config?: { purpose?: string; stages?: LensSettings } | null }): LensName[] {
+  const settings = run.config?.stages
+  return profileOf(run).additions ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : []
 }
 
 /** A completed stage must contain a result for every enabled lens. */

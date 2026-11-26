@@ -14,7 +14,7 @@ import { chooseDepth, type ReviewLevel } from './depth'
 import { liteRunsToEscalate, moveCoverage, unionCoverage, type Coverage, type Escalation, type EscalationCandidate, type RouteRecord } from './lite-misses'
 import type { RenameGroup } from './mechanical'
 import type { ChangeSignals } from './routing-signals'
-import { plannedSkips, type Stage } from './runs'
+import { plannedSkips, type Stage, type StagePlan } from './runs'
 import type { EffectiveStage } from './settings'
 import { sharedPaths, type SharedPath, type SharedPathRules } from './shared-paths'
 import { discoverWorkspaces, workspaceFiles, workspaceUnit, type WorkspaceMap } from './workspaces'
@@ -86,17 +86,17 @@ export function routeRun(input: {
 
 /**
  * The stages skipped from the start, before Ultra's second explainer is
- * settled: a QA run's own skips, else the level's. A headless run never
- * executes PR code and stops before hand-off.
+ * settled: the stages the run's profile doesn't have, and those the settings
+ * turn off when the profile follows them. A headless run never executes PR
+ * code and stops before hand-off.
  */
 export function startSkips(input: {
-  level: ReviewLevel
+  /** The run's profile: the stages it has (profiles.ts). */
+  plan: StagePlan
   effective: Record<'nearby' | 'execute' | 'handoff', EffectiveStage>
-  /** A QA run's skips (testing.ts), which replace the level's. */
-  testingSkip: Partial<Record<Stage, string>> | undefined
   headless: boolean | undefined
 }): Partial<Record<Stage, string>> {
-  const skip = input.testingSkip ?? plannedSkips(input.level, input.effective)
+  const skip = plannedSkips(input.plan, input.effective)
   if (input.headless) {
     skip.execute = 'headless review does not run PR code'
     skip.handoff = 'headless Phase A'

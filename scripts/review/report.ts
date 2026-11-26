@@ -675,7 +675,7 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     profile.ultraNotes && run.config?.stages.fullCallChains && stages.some((row) => row.stage === 'explain' && row.state === 'done') ? 'Ultra: full call-chain analysis' : '',
     profile.ultraNotes && run.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === 'audit' && row.state === 'done') ? 'Ultra: medium-risk condition variants considered' : '',
     secondExplain ? `Second explainer: ran on ${plain(secondExplain.model ?? 'unknown model')}` : '',
-    stages.some(({ stage, state }) => stage === 'lenses' && state === 'done') ? `Ultra lenses: ${enabledLenses(run.level, run.config?.stages).join(', ')}` : '',
+    stages.some(({ stage, state }) => stage === 'lenses' && state === 'done') ? `Ultra lenses: ${enabledLenses(run).join(', ')}` : '',
     removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : '',
     profile.leftOut ? profile.leftOut
       : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain(s.reason ?? '')})`).join(', ')}` : '',

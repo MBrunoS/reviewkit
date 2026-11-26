@@ -5,6 +5,7 @@
  */
 import type { Review } from '../review/check-review'
 import type { ManualCheck } from '../review/manual-checklist'
+import { reviewReportProfile } from '../review/profiles'
 import { READING_GROUPS } from '../review/reading-guide'
 import { outcomeOf, OUTCOME_WORDS, testingOutcome, type Outcome, type TestingCase } from '../review/testing-report'
 
@@ -28,7 +29,8 @@ export type SectionName = (typeof SECTIONS)[number]['name']
 
 export const GROUPS = READING_GROUPS
 
-export const isQa = (review: Pick<Review, 'purpose'>): boolean => review.purpose === 'testing'
+/** A review that holds no code findings: a QA run's, by the report profile its review.json records. */
+export const isQa = (review: Pick<Review, 'purpose' | 'level'>): boolean => !reviewReportProfile(review).codeFindings
 
 /** Findings in display order (Blockers, Should fix, Also noted), so a cursor index maps to one finding. */
 export function orderedFindings(review: Review): ReviewFinding[] {

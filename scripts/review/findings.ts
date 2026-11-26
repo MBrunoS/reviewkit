@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { isTestingRun, TESTING_NAME } from './testing'
+import { profileOf } from './profiles'
 import { readFileSync } from 'node:fs'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
@@ -80,7 +80,8 @@ export function addFinding(db: Db, repo: number, id: string, input: FindingInput
   return transaction(db, () => {
     const run = getRun(db, repo, id)
     if (!run || run.state !== 'active') throw new Refused(`run ${id} is ${run?.state ?? 'missing'}; findings require an active run`)
-    if (isTestingRun(run)) throw new Refused(`run ${id} is a ${TESTING_NAME} run: it records case results and manual checks, never code findings`)
+    const profile = profileOf(run)
+    if (!profile.codeFindings) throw new Refused(`run ${id} is a ${profile.label} run: it records case results and manual checks, never code findings`)
     const current = findingsOf(db, run.key)
     const retry = current.find((f) =>
       sameCode(f, input) && sameRange(f, input) && f.category === input.category && f.risk === input.risk && f.evidence === input.evidence,

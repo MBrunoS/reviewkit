@@ -19,7 +19,6 @@ import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from
 import { DEFAULT_SETTINGS, loadSettings } from '../review/settings'
 import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reviewRecordOf, runDetails, stagesOf, type Db, type Run } from '../review/state'
 import { isTargetKey } from '../review/target'
-import { isTestingRun } from '../review/testing'
 import { inputOf, type UsageSummary } from '../review/usage'
 import { safeText, sanitize, type Mark, type Review } from './model'
 import type { RevertProgress, RunProgress, StageProgress, Usage } from './progress'
@@ -78,7 +77,7 @@ function summaryOf(run: Run & { findingCount?: number }): RunSummary {
   return {
     id: run.id, state: run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state, pr: run.pr, target: run.target,
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
-    qa: isTestingRun(run), createdAt: run.createdAt, finishedAt: run.finishedAt, findings: run.findingCount ?? 0,
+    qa: !profileOf(run).codeFindings, createdAt: run.createdAt, finishedAt: run.finishedAt, findings: run.findingCount ?? 0,
   }
 }
 

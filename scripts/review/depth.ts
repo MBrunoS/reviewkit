@@ -145,9 +145,6 @@ export function renameReason(renames: RenameGroup[]): string {
   return `mechanical rename${collapsed.length > 1 ? 's' : ''} ${shown}${more}`
 }
 
-/** Deep and Ultra share their workflow until #62 adds Ultra's own stages. */
-export const deepWorkflow = (level: string) => level === 'deep' || level === 'ultra'
-
 /**
  * Standard's output budget (#86): short evidence and fix text, and a length
  * target for the report that check-report warns past. Deep has none.
@@ -162,7 +159,7 @@ export const STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLi
  */
 export const STANDARD_PLAN_CASES = 10
 
-/** What the subagent layout depends on besides the level. */
+/** What the subagent layout (a level's `layout` in profiles.ts) depends on besides the level. */
 export interface LayoutContext {
   /** The reviewer's `subagents` setting. Off forces every stage inline. */
   subagents: boolean
@@ -172,28 +169,6 @@ export interface LayoutContext {
 
 /** Why headless Codex runs explain and nearby inline (#86). */
 export const HEADLESS_CODEX_INLINE = 'headless codex exec cannot spawn agents: multi_agent is deprecated and multi_agent_v2 is off'
-
-/**
- * Where explain and nearby run, one layout per level (#86): Lite is one pass,
- * Standard runs both inline in the coordinator's session, with explain before
- * plan, and Deep and Ultra give them subagents whatever the diff's size. The
- * `subagents` setting and headless Codex force them inline, with a reason.
- */
-export function explanationLayout(level: StoredLevel, { subagents, host, headless }: LayoutContext): { inline: boolean; reason?: string } {
-  if (level === 'lite' || level === 'quick') return { inline: true, reason: `${levelName(level)} is one pass` }
-  if (level === 'standard') return { inline: true, reason: 'Standard runs explain inline, before plan' }
-  if (!subagents) return { inline: true, reason: 'subagents are off in settings' }
-  if (headless && host === 'codex') return { inline: true, reason: HEADLESS_CODEX_INLINE }
-  return { inline: false }
-}
-
-/**
- * The layout runs recorded before #86 used, for estimates that compare with
- * them: Deep and Ultra inline up to 64 KB of diff, Standard in a subagent.
- */
-export function inlineExplanationBefore86(level: StoredLevel, diffBytes: number): boolean {
-  return level === 'quick' || level === 'lite' || (deepWorkflow(level) && diffBytes <= 64 * 1024)
-}
 
 export interface InputEstimate {
   inputTokens: number
@@ -236,42 +211,4 @@ export function compareToUsual(inputTokens: number, level: StoredLevel, history:
   const times = inputTokens / median(same)
   const what = `your usual ${levelName(level)} review here`
   return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}× ${what}` }
-}
-
-/** Typical input for a review at each level, used for its fixed part and when nothing here compares. */
-const BASELINE: Record<StoredLevel, number> = { lite: 50_000, quick: 150_000, standard: 650_000, deep: 1_500_000, ultra: 1_800_000 }
-
-/**
- * How much a past review's input scales to a diff of `diffBytes`: its fixed
- * part stays, the rest grows with the diff. A ratio, so stage and token
- * category breakdowns scale the same way as the total.
- */
-export function scaleFactor(level: StoredLevel, sampleInput: number, sampleDiffBytes: number, diffBytes: number): number {
-  if (sampleInput <= 0) return 1
-  // Planning, setup and validation have a cost even when the patch is small.
-  const fixed = Math.min(BASELINE[level], sampleInput)
-  return (fixed + (sampleInput - fixed) * (diffBytes + 16_384) / (sampleDiffBytes + 16_384)) / sampleInput
-}
-
-/**
- * Ultra always asks. Other levels ask for a review twice the usual cost or,
- * with nothing to compare, a big diff.
- */
-export function confirmation(inputTokens: number, level: StoredLevel, diffBytes: number, history: UsageSample[]) {
-  const usual = compareToUsual(inputTokens, level, history)
-  const size = sizeNote(diffBytes, history)
-  if (level === 'ultra') return { usual: usual?.text ?? null, size, confirm: true, why: 'Ultra always requires confirmation' }
-  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES
-  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ''}` : `${size}, with no past ${levelName(level)} review here to compare`
-  return { usual: usual?.text ?? null, size, confirm, why }
-}
-
-/** The whole-review model: past total input at this level, scaled by diff size. */
-export function estimateInput(level: StoredLevel, diffBytes: number, history: UsageSample[]) {
-  const comparable = history.filter((sample) => sample.level === level)
-    .map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes))
-    .sort((a, b) => a - b)
-  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : BASELINE[level] + 12 * diffBytes
-  const inputTokens = Math.ceil(predicted / 1_000) * 1_000
-  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) }
 }
