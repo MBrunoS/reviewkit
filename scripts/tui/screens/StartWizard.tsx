@@ -20,11 +20,12 @@ import {
   type Existing, type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
 import type { PreviewInput, StartOutcome, StartPreview, Starter } from '../start-preview'
-import { ACCENT, GLYPH, MUTED, TONE, TONE_GLYPH } from '../theme'
-import { Footer, Rule } from '../components/Chrome'
-import { HELP, KeyHelp, keysLine } from '../components/Help'
+import { ACCENT, C, GLYPH, MUTED, TONE, TONE_GLYPH } from '../theme'
+import { HELP, KeyHelp } from '../components/Help'
+import { Pane, PANE_X, PANE_Y } from '../components/Pane'
+import { Shell, shellBody, useShell } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
-import { edited } from './ReportBrowser'
+import { edited } from '../components/input'
 
 export const STEPS = ['target', 'purpose', 'level', 'confirm'] as const
 type Step = (typeof STEPS)[number] | 'starting' | 'done'
@@ -74,6 +75,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   onStarted: (id: string) => void
 }) {
   const { exit } = useApp()
+  const { active, hasNav } = useShell()
   const [step, setStep] = useState<Step>('target')
   const [cursor, setCursor] = useState(0)
   const [detected, setDetected] = useState<Detected>({ state: 'looking' })
@@ -301,12 +303,16 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     if (input === 'k' || key.upArrow) return setCursor(Math.max(at - 1, 0))
     if (input === 'x' && step === 'confirm' && selected?.id === 'exclude') return setExclude(exclude.slice(0, -1))
     if (key.return || input === ' ') return choose()
-  })
+  }, { isActive: active })
 
   // ── drawing ──
   if (help) return <KeyHelp screen="start" width={width} height={height} hide={step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']} onClose={() => setHelp(false)} />
 
-  const inner = Math.max(10, width - 4)
+  const body = shellBody(width, height, hasNav)
+  const W = Math.max(10, body.width - PANE_X)
+
+
+  const inner = Math.max(10, W - 4)
   const summary = [
     target ? targetText(target) : undefined,
     STEPS.indexOf(step as (typeof STEPS)[number]) > 0 || step === 'starting' || step === 'done' ? purposeText(purpose) : undefined,
@@ -317,32 +323,32 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const text = (key: string, line: string, color?: string, bold = false) => rows.push({ key, node: <Text color={color} bold={bold}>{line}</Text> })
   let focus: [number, number] = [0, 0]
 
-  // The command exactly as it runs: cut at the width, every character kept, so the rows joined are the command.
+  // The command exactly as it runs: cut at the W, every character kept, so the rows joined are the command.
   const commandText = argv ? `$ ${commandLine(argv)}` : target ? '' : '$ reviewkit run start'
-  const allCommandRows = commandText ? commandRows(commandText, width) : []
-  const commandRoom = Math.max(1, Math.min(3, height - 9))
+  const allCommandRows = commandText ? commandRows(commandText, W) : []
+  const commandRoom = Math.max(1, Math.min(3, body.height - (body.height < 16 ? 6 : 12)))
 
   if (showCommand && argv) {
     for (const [i, line] of allCommandRows.entries()) text(`cmd:${i}`, line, ACCENT)
     lastRow.current = Math.max(0, rows.length - 1)
     const top = Math.min(commandTop, lastRow.current)
-    focus = [top, Math.min(rows.length - 1, top + Math.max(1, height - 8) - 1)]
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (body.height < 16 ? 6 : 10)) - 1)]
   } else if (step === 'level' || step === 'confirm') {
     const data = current?.data
     if (!current || (!current.data && !current.error)) text('pending', 'Working out the level and estimates: git and gh run in the background…', MUTED)
-    else if (current.error) for (const [i, line] of wrap(`Couldn't preview: ${current.error}`, width - 2).entries()) text(`err:${i}`, `${i ? '  ' : `${TONE_GLYPH.warn} `}${line}`, TONE.warn)
+    else if (current.error) for (const [i, line] of wrap(`Couldn't preview: ${current.error}`, W - 2).entries()) text(`err:${i}`, `${i ? '  ' : `${TONE_GLYPH.warn} `}${line}`, TONE.warn)
     else if (data) {
-      if (data.problem) for (const [i, line] of wrap(data.problem, width - 2).entries()) text(`problem:${i}`, `${i ? '  ' : `${TONE_GLYPH.warn} `}${line}`, TONE.warn)
-      if (data.asOf) for (const [i, line] of wrap(data.asOf, width - 2).entries()) text(`asof:${i}`, line, MUTED)
+      if (data.problem) for (const [i, line] of wrap(data.problem, W - 2).entries()) text(`problem:${i}`, `${i ? '  ' : `${TONE_GLYPH.warn} `}${line}`, TONE.warn)
+      if (data.asOf) for (const [i, line] of wrap(data.asOf, W - 2).entries()) text(`asof:${i}`, line, MUTED)
       if (data.change) {
         const since = data.incremental ? ` · incremental: the commits since run ${data.incremental.run} (${data.incremental.since})` : ''
-        text('change', truncate(`${data.label}: ${data.change.files} file${data.change.files === 1 ? '' : 's'}, ${data.change.lines} lines changed${data.change.excluded ? `, ${data.change.excluded} excluded` : ''}${since}`, width), MUTED)
+        text('change', truncate(`${data.label}: ${data.change.files} file${data.change.files === 1 ? '' : 's'}, ${data.change.lines} lines changed${data.change.excluded ? `, ${data.change.excluded} excluded` : ''}${since}`, W), MUTED)
       }
     }
     if (step === 'confirm' && data?.estimates.length) {
       const effective = level === 'auto' ? (target && fixedLevel(target, purpose)?.level) ?? data.route?.level : level
       const e = effective && data.estimates.find((x) => x.level === effective)
-      if (e) text('estimate', truncate(`${levelText(level)}${level === 'auto' && effective ? ` → ${levelName(effective)}` : ''}: ${estimateText(e)}`, width), MUTED)
+      if (e) text('estimate', truncate(`${levelText(level)}${level === 'auto' && effective ? ` → ${levelName(effective)}` : ''}: ${estimateText(e)}`, W), MUTED)
     }
     text('gap', ' ')
   }
@@ -351,7 +357,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     // Drawn above.
   } else if (step === 'starting') {
     text('running', 'Running the command below.', ACCENT, true)
-    for (const [i, line] of wrap('run start fetches a PR first, captures the diff, routes it and writes the run\'s workspace. It takes a few seconds; nothing reviews it yet.', width - 2).entries()) text(`about:${i}`, line, MUTED)
+    for (const [i, line] of wrap('run start fetches a PR first, captures the diff, routes it and writes the run\'s workspace. It takes a few seconds; nothing reviews it yet.', W - 2).entries()) text(`about:${i}`, line, MUTED)
   } else if (step === 'done' && outcome) {
     const ok = outcome.code === 0
     const head = started ? `${TONE_GLYPH.good} ${started.joined ? 'Joined' : 'Started'} run ${started.id}` : ok ? `${TONE_GLYPH.warn} run start made no run` : `${TONE_GLYPH.bad} run start refused (exit ${outcome.code})`
@@ -360,16 +366,16 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     if (started) {
       for (const [n, entry] of nextSteps(started.id, { waiting: /Confirmation required/.test(outcome.stdout) }).entries()) {
         const command = entry.startsWith('  ')
-        for (const [w, line] of wrap(entry.trim(), width - (command ? 6 : 2)).entries()) text(`next:${n}:${w}`, `${command ? '    ' : ''}${line}`, command ? ACCENT : undefined)
+        for (const [w, line] of wrap(entry.trim(), W - (command ? 6 : 2)).entries()) text(`next:${n}:${w}`, `${command ? '    ' : ''}${line}`, command ? ACCENT : undefined)
       }
       text('gap2', ' ')
     }
     const printed = [outcome.error, outcome.stderr, outcome.stdout].filter(Boolean).join('\n').trim()
-    for (const [i, line] of printed.split('\n').flatMap((l) => wrap(l, width - 2)).entries()) text(`out:${i}`, line, started ? MUTED : undefined)
+    for (const [i, line] of printed.split('\n').flatMap((l) => wrap(l, W - 2)).entries()) text(`out:${i}`, line, started ? MUTED : undefined)
     // j/k scroll what run start printed.
     lastRow.current = Math.max(0, rows.length - 1)
     const top = Math.min(cursor, lastRow.current)
-    focus = [top, Math.min(rows.length - 1, top + Math.max(1, height - 8) - 1)]
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (body.height < 16 ? 6 : 10)) - 1)]
   } else {
     for (const [i, option] of options.entries()) {
       const isAt = i === at
@@ -398,37 +404,64 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   // Under the body: the whole command when it fits, else its first rows and a marker that says how to see the rest.
   const room = allCommandRows.length > commandRoom ? Math.max(2, commandRoom) : commandRoom
   const elided = allCommandRows.length > room
-  const commandLines = !commandText ? [truncate(argvProblem ?? '', width)]
-    : showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, width)]
-      : elided ? [...allCommandRows.slice(0, room - 1), truncate(`… ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? '' : 's'}: c shows the whole command`, width)]
+  const commandLines = !commandText ? [truncate(argvProblem ?? '', W)]
+    : showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, W)]
+      : elided ? [...allCommandRows.slice(0, room - 1), truncate(`… ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? '' : 's'}: c shows the whole command`, W)]
         : allCommandRows
   const stepIndex = STEPS.indexOf(step as (typeof STEPS)[number])
   const right = stepIndex >= 0 ? `step ${stepIndex + 1}/${STEPS.length} · ${step}` : step === 'starting' ? 'starting' : 'started'
   // A refused value gets a line of its own above the prompt, so it is never cut off.
-  const promptError = prompt?.error ? truncate(`${TONE_GLYPH.bad} ${prompt.error}`, width) : undefined
-  const bodyHeight = Math.max(1, height - 6 - commandLines.length - (promptError ? 1 : 0))
+  const promptError = prompt?.error ? truncate(`${TONE_GLYPH.bad} ${prompt.error}`, W) : undefined
+  // A short terminal drops the stepper and the command's frame, so the options keep their rows.
+  const compact = body.height < 16
+  const commandHeight = commandLines.length + (compact ? 0 : PANE_Y)
+  const bodyHeight = Math.max(1, body.height - commandHeight - PANE_Y - (compact ? 1 : 2) - (promptError ? 1 : 0))
 
-  const footer = prompt
+  const statusLeft = prompt
     ? <Text><Text bold>{prompt.ask}:</Text> {prompt.text}<Text inverse>{' '}</Text><Text color={MUTED}>  enter ok · esc cancel</Text></Text>
-    : <Text color={MUTED}>{showCommand ? keysLine(HELP.startCommand, width) : step === 'starting' ? 'run start is working…'
-      : step === 'done' ? keysLine(started ? HELP.startDone : HELP.startFailed, width)
-        : keysLine(HELP.start, width, [...(step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']), ...(elided ? [] : ['c'])])}</Text>
+    : step === 'starting' ? <Text color={MUTED}>run start is working…</Text> : undefined
+  const statusKeys = showCommand ? HELP.startCommand : step === 'done' ? (started ? HELP.startDone : HELP.startFailed) : HELP.start
+  const statusHide = showCommand || step === 'done' ? [] : [...(step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']), ...(elided ? [] : ['c'])]
+  const stepper = STEPS.map((name, i) => ({ name, i, here: name === step, past: stepIndex > i || step === 'starting' || step === 'done' }))
 
   return (
-    <Box flexDirection="column" width={width} height={height}>
-      <Box height={1} width={width} flexShrink={0} justifyContent="space-between">
-        <Text bold wrap="truncate-end">{truncate('ReviewKit · start a review', Math.max(1, width - right.length - 2))}</Text>
-        <Text color={MUTED}>{width >= 50 ? right : ''}</Text>
-      </Box>
-      <Box height={1} width={width} flexShrink={0}><Text color={MUTED} wrap="truncate-end">{summary || 'What to review, code review or QA, and how deep.'}</Text></Box>
-      <Rule width={width} />
-      <Viewport rows={rows} focus={focus} height={bodyHeight} width={width} />
-      <Rule width={width} />
-      {commandLines.map((line, i) => (
-        <Box key={`cmd:${i}`} height={1} width={width} flexShrink={0}><Text color={argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED} wrap="truncate-end">{line}</Text></Box>
-      ))}
-      {promptError ? <Box height={1} width={width} flexShrink={0}><Text color={TONE.bad} wrap="truncate-end">{promptError}</Text></Box> : null}
-      <Footer width={width} left={footer} />
-    </Box>
+    <Shell
+      width={width}
+      height={height}
+      crumb={`new review  ›  ${right}`}
+      mode={prompt ? 'TYPE' : step === 'starting' ? 'STARTING' : step === 'done' ? 'DONE' : 'START'}
+      keys={statusKeys}
+      hide={statusHide}
+      statusLeft={statusLeft}
+      typing={Boolean(prompt)}
+      commands={argv ? [{ id: 'command', label: 'Show the whole command', key: 'c', run: () => { setCommandTop(0); setShowCommand(true) } }] : []}
+    >
+      <Pane title={`Start a review · ${right}`} width={body.width} height={body.height - commandHeight} focused={active}>
+        {compact ? null : <Text wrap="truncate-end">
+          {stepper.map(({ name, i, here, past }) => (
+            <Text key={name}>
+              {i ? <Text color={past ? TONE.good : C.border}>{' ── '}</Text> : null}
+              <Text color={here ? ACCENT : past ? TONE.good : MUTED} bold={here}>{past && !here ? TONE_GLYPH.good : here ? '●' : '○'} {name}</Text>
+            </Text>
+          ))}
+        </Text>}
+        <Text color={MUTED} wrap="truncate-end">{summary || 'What to review, code review or QA, and how deep.'}</Text>
+        <Viewport rows={rows} focus={focus} height={bodyHeight} width={W} />
+        {promptError ? <Box height={1} width={W} flexShrink={0}><Text color={TONE.bad} wrap="truncate-end">{promptError}</Text></Box> : null}
+      </Pane>
+      {compact ? (
+        <Box flexDirection="column" width={body.width} paddingX={2}>
+          {commandLines.map((line, i) => (
+            <Box key={`cmd:${i}`} height={1} width={W} flexShrink={0}><Text color={argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED} wrap="truncate-end">{line}</Text></Box>
+          ))}
+        </Box>
+      ) : (
+        <Pane title="The command it runs" width={body.width} height={commandHeight}>
+          {commandLines.map((line, i) => (
+            <Box key={`cmd:${i}`} height={1} width={W} flexShrink={0}><Text color={argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED} wrap="truncate-end">{line}</Text></Box>
+          ))}
+        </Pane>
+      )}
+    </Shell>
   )
 }

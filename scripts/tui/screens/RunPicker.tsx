@@ -10,11 +10,12 @@ import { Box, Text, useApp, useInput } from 'ink'
 import { runLevelText } from '../history'
 import { matches } from '../model'
 import type { RunSummary } from '../source'
-import { ACCENT, GLYPH, MUTED, STAGE_GLYPH, TONE } from '../theme'
-import { Footer, Rule } from '../components/Chrome'
-import { HELP, KeyHelp, keysLine } from '../components/Help'
+import { ACCENT, C, GLYPH, MUTED, STAGE_GLYPH, TONE } from '../theme'
+import { HELP, KeyHelp } from '../components/Help'
+import { Pane, PANE_X, PANE_Y } from '../components/Pane'
+import { Shell, shellBody, useShell } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
-import { edited } from './ReportBrowser'
+import { edited } from '../components/input'
 
 /** The history's keys that don't work now: esc with nowhere to go back to, n where no review can start, s without settings. */
 function hidden({ back, start, settings }: { back: boolean; start: boolean; settings: boolean }): string[] {
@@ -40,6 +41,7 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
   onSettings?: () => void
 }) {
   const { exit } = useApp()
+  const { active, focusNav, hasNav } = useShell()
   const [filter, setFilter] = useState('')
   const [filtering, setFiltering] = useState(false)
   const [help, setHelp] = useState(false)
@@ -50,6 +52,7 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
 
   useInput((input, key) => {
     if (help) return
+    if (key.tab && !filtering && hasNav) return focusNav()
     if (filtering) {
       if (key.return || key.escape) { if (key.escape) setFilter(''); return setFiltering(false) }
       const next = edited(filter, input, key)
@@ -65,23 +68,31 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
     if (input === 'j' || key.downArrow) return setCursor(Math.min(at + 1, shown.length - 1))
     if (input === 'k' || key.upArrow) return setCursor(Math.max(at - 1, 0))
     if ((key.return || input === ' ') && shown[at]) return onOpen(shown[at].id)
-  })
+  }, { isActive: active })
 
   const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings) })
   if (help) return <KeyHelp screen="history" width={width} height={height} hide={hide} onClose={() => setHelp(false)} />
 
+  const body = shellBody(width, height, hasNav)
+  const inner = body.width - PANE_X
   const idWidth = Math.max(4, ...runs.map((run) => run.id.length)) + 2
   const labelWidth = Math.max(12, ...runs.map((run) => runLevelText(run).length + 1))
+  const header: Row = {
+    key: 'header',
+    node: <Text color={MUTED} bold>{'  '}{'RUN'.padEnd(idWidth)}{'TARGET'.padEnd(11)}{inner >= HEAD_FROM ? 'HEAD'.padEnd(13) : ''}{'LEVEL'.padEnd(labelWidth)}{inner >= 50 ? 'STATE' : ''}</Text>,
+  }
   const rows: Row[] = shown.length
     ? shown.map((run, i) => ({
       key: run.id,
+      bg: i === at && active ? C.selectedBg : undefined,
+      fg: i === at && active ? C.selectedFg : undefined,
       node: (
         <Text>
-          <Text color={i === at ? ACCENT : undefined} bold={i === at}>{i === at ? `${GLYPH.cursor} ` : '  '}{run.id.padEnd(idWidth)}</Text>
-          {run.subject.padEnd(10)} {width >= HEAD_FROM ? <Text color={MUTED}>{run.head.slice(0, 12).padEnd(13)}</Text> : null}{runLevelText(run).padEnd(labelWidth)}
+          <Text color={i === at && !active ? ACCENT : undefined} bold={i === at}>{i === at ? `${GLYPH.cursor} ` : '  '}{run.id.padEnd(idWidth)}</Text>
+          {run.subject.padEnd(10)} {inner >= HEAD_FROM ? <Text color={i === at && active ? undefined : MUTED}>{run.head.slice(0, 12).padEnd(13)}</Text> : null}{runLevelText(run).padEnd(labelWidth)}
           {run.state === 'finished'
-            ? <Text color={MUTED}>{width >= 70 ? `${when(run.finishedAt)}  ` : ''}{!run.codeFindings ? '' : `${run.findings} finding${run.findings === 1 ? '' : 's'}`}</Text>
-            : <Text color={run.state === 'active' || run.state === 'preparing' ? ACCENT : TONE.warn}>{run.state === 'active' || run.state === 'preparing' ? STAGE_GLYPH.running : '!'} {run.state === 'active' ? 'running' : run.state}{width >= 70 ? <Text color={MUTED}>{`  since ${when(run.createdAt)}`}</Text> : null}</Text>}
+            ? <Text color={i === at && active ? undefined : MUTED}>{inner >= 50 ? `${when(run.finishedAt)}  ` : ''}{!run.codeFindings ? '' : `${run.findings} finding${run.findings === 1 ? '' : 's'}`}</Text>
+            : <Text color={run.state === 'active' || run.state === 'preparing' ? C.info : TONE.warn}>{run.state === 'active' || run.state === 'preparing' ? STAGE_GLYPH.running : '!'} {run.state === 'active' ? 'running' : run.state}{inner >= 50 ? <Text color={MUTED}>{`  since ${when(run.createdAt)}`}</Text> : null}</Text>}
           {run.id === current ? <Text color={MUTED}>  (open)</Text> : null}
         </Text>
       ),
@@ -90,16 +101,32 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
 
   const selected = shown[at]
   const opens = selected ? (selected.state === 'finished' ? 'enter opens its report' : 'enter follows its progress') : ''
+  const summary = `${going ? `${going} still going · ` : ''}${runs.length - going} finished · newest first · as \`reviewkit status\` lists them`
+  const listHeight = Math.max(1, body.height - PANE_Y - 2)
   return (
-    <Box flexDirection="column" width={width} height={height}>
-      <Box height={1} width={width} flexShrink={0} justifyContent="space-between">
-        <Text bold wrap="truncate-end">ReviewKit · history</Text>
-        <Text color={MUTED}>{width >= 60 ? opens : ''}</Text>
-      </Box>
-      <Box height={1} width={width} flexShrink={0}><Text color={MUTED} wrap="truncate-end">{going ? `${going} still going · ` : ''}{`${runs.length - going} finished · newest first · as \`reviewkit status\` lists them`}</Text></Box>
-      <Rule width={width} />
-      <Viewport rows={rows} focus={[at, at]} height={Math.max(1, height - 4)} width={width} />
-      <Footer width={width} left={filtering ? <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse> </Text></Text> : <Text color={MUTED}>{filter ? `/${filter} · ` : ''}{keysLine(HELP.picker, width - (filter ? filter.length + 4 : 0), hide)}</Text>} />
-    </Box>
+    <Shell
+      width={width}
+      height={height}
+      crumb="history"
+      headerRight={width >= 60 && opens ? <Text color={MUTED}>{opens}</Text> : undefined}
+      headerRightWidth={width >= 60 ? opens.length : 0}
+      mode={filtering ? 'FILTER' : 'BROWSE'}
+      keys={HELP.picker}
+      hide={hide}
+      statusLeft={filtering ? <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse> </Text></Text> : undefined}
+      statusRight={shown.length ? `${at + 1}/${shown.length}` : undefined}
+      commands={[
+        { id: 'new', label: 'Start a new review', key: 'n', ...(onNew ? {} : { reason: 'no review can start here' }), run: () => onNew?.() },
+        { id: 'open', label: selected ? `Open ${selected.id}` : 'Open the selected run', key: 'enter', ...(selected ? {} : { reason: 'nothing selected' }), run: () => selected && onOpen(selected.id) },
+        { id: 'filter', label: 'Filter the runs', key: '/', run: () => setFiltering(true) },
+      ]}
+      typing={filtering}
+    >
+      <Pane title={`Runs · ${runs.length}${filter ? `  /${filter}` : ''}`} width={body.width} height={body.height} focused={active}>
+        <Text color={MUTED} wrap="truncate-end">{summary}</Text>
+        <Viewport rows={[header]} focus={[0, 0]} height={1} width={inner} />
+        <Viewport rows={rows} focus={[at, at]} height={listHeight} width={inner} />
+      </Pane>
+    </Shell>
   )
 }

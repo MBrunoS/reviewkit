@@ -19,7 +19,7 @@ import { SETTINGS_ACTIONS } from '../../../scripts/tui/screens/Settings'
 import { doctorInChild, DOCTOR_TIMEOUT_MS, openSetup, type DoctorResult, type SetupSource } from '../../../scripts/tui/setup'
 import type { RunSummary } from '../../../scripts/tui/source'
 import type { Starter } from '../../../scripts/tui/start-preview'
-import { codeReview, fixtureSource, INJECTED, PAYLOADS, qaReview } from './fixtures'
+import { codeReview, fixtureSource, INJECTED, paneText, PAYLOADS, qaReview } from './fixtures'
 import { GIT_ENV, seedGit, useEnv } from './git-seed'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -102,7 +102,7 @@ describe.each(SIZES)('history at $columns×$rows', (size) => {
       fits(text, size)
       expect(text).toMatchSnapshot(`${name} ${label}`)
     }
-    expect(frames.list).toContain('ReviewKit · history')
+    expect(frames.list).toContain('reviewkit  history')
     expect(frames.list).toContain('1 still going · 2 finished')
     expect(frames.list.indexOf('7-3')).toBeLessThan(frames.list.indexOf('7-1'))
     expect(frames.list).toMatch(/7-2\s+PR #7\s+(?:\S+\s+)?standard QA/)
@@ -140,14 +140,15 @@ describe.each(SIZES)('settings and doctor at $columns×$rows', (size) => {
       fits(text, size)
       expect(text).toMatchSnapshot(`${name} ${label}`)
     }
-    expect(frames.settings).toContain('/home/reviewer/.config/reviewkit/settings.json')
+    // A path has no spaces to wrap at: it is cut across rows.
+    expect(paneText(frames.settings).replace(/ /g, '')).toContain('/home/reviewer/.config/reviewkit/settings.json')
     expect(frames.settings).toMatch(/✓ nearby\s+runs/)
     expect(frames.settings).toMatch(/· mutation\s+off: turned off/)
-    expect(frames.settingsEnd).toMatch(/reviewkit settings set\s+--json|reviewkit settings set --json/)
+    expect(paneText(frames.settingsEnd)).toContain('reviewkit settings set --json')
     expect(frames.doctorRunning).toContain('Running reviewkit doctor')
     expect(frames.doctor).toMatch(/✗ gh\s+gh 2\.60\.0, not logged in/)
     expect(frames.doctor).toContain('run `gh auth login`')
-    expect(frames.doctor).toContain('1 problem to fix before a review')
+    expect(paneText(frames.doctor)).toContain('1 problem to fix before a review')
     expect(frames.help).toContain('Keys: Settings and doctor')
     // esc goes back to the report it was opened from.
     expect(await press(KEY.escape)).toContain('Request changes')
@@ -161,18 +162,18 @@ describe('moving between the screens', () => {
   it('reaches history and settings from each other and from the report, and esc goes back', async () => {
     const { app, press } = open(size)
     await settle()
-    expect(await press('r')).toContain('ReviewKit · history')
+    expect(await press('r')).toContain('reviewkit  history')
     expect(await press('s')).toContain('Optional stages')
     // esc from settings: back to history, which still marks the report it came from.
     const history = await press(KEY.escape)
-    expect(history).toContain('ReviewKit · history')
+    expect(history).toContain('reviewkit  history')
     expect(history).toContain('(open)')
-    expect(await press('s', 'r')).toContain('ReviewKit · history')
+    expect(await press('s', 'r')).toContain('reviewkit  history')
     // And from history back to the report.
     expect(await press(KEY.escape)).toContain('Request changes')
     // In the report esc folds an open row first, then goes to history.
     expect(await press(KEY.enter, KEY.escape)).toContain('Request changes')
-    expect(await press(KEY.escape)).toContain('ReviewKit · history')
+    expect(await press(KEY.escape)).toContain('reviewkit  history')
     app.unmount()
   })
 
@@ -183,7 +184,7 @@ describe('moving between the screens', () => {
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).not.toContain('s settings')
     app.stdin.write('s')
     await settle()
-    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('ReviewKit · history')
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('reviewkit  history')
     // Help lists only the keys that work here: no settings, and no new review without a starter.
     app.stdin.write('?')
     await settle()
@@ -208,7 +209,7 @@ describe('moving between the screens', () => {
     const start = await press('?')
     expect(start).toContain('Keys: Start a review')
     expect(start).not.toMatch(/f\s+finding file/)
-    expect(await press('?')).toContain('ReviewKit · start a review')
+    expect(await press('?')).toContain('new review  ›  step')
     await press(KEY.escape, 's')
     expect(await press('?')).toContain('Keys: Settings and doctor')
     expect(await press('q')).toContain('Optional stages')

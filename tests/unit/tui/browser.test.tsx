@@ -3,7 +3,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { App, type Size } from '../../../scripts/tui/app'
-import { codeReview, fixtureSource, hostileReview, INJECTED, qaReview } from './fixtures'
+import { codeReview, fixtureSource, hostileReview, INJECTED, paneText, qaReview } from './fixtures'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
 const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: '\u001B' }
@@ -51,7 +51,7 @@ describe.each(SIZES)('report browser at $columns×$rows', (size) => {
       fits(text, size)
       expect(text).toMatchSnapshot(`${name} ${label}`)
     }
-    expect(frames.list.split('\n')[1]).toContain('Request changes')
+    expect(frames.list.indexOf('Request changes')).toBeLessThan(frames.list.indexOf('Blockers'))
     expect(frames.list.indexOf('Blockers')).toBeLessThan(frames.list.indexOf('Should fix'))
     expect(frames.list.indexOf('Should fix')).toBeLessThan(frames.list.indexOf('Also noted'))
     expect(frames.expanded).toContain('Fix')
@@ -66,14 +66,14 @@ describe.each(SIZES)('report browser at $columns×$rows', (size) => {
     const frames: Record<string, string> = { handoff: frame() }
     frames.caseExpanded = await press(KEY.enter)
     frames.checkExpanded = await press('G', 'k')
-    frames.guide = await press(KEY.tab)
+    frames.guide = await press(']')
     for (const [label, text] of Object.entries(frames)) {
       fits(text, size)
       expect(text).toMatchSnapshot(`${name} qa ${label}`)
     }
     expect(frames.handoff).toContain('QA, not a code review')
     expect(frames.handoff).toContain('Two timeouts report failure')
-    expect(frames.checkExpanded).toContain('Two tasks appeared after reconnecting')
+    expect(paneText(frames.checkExpanded)).toContain('Two tasks appeared after reconnecting')
     app.unmount()
   })
 })
@@ -128,7 +128,7 @@ describe('report browser actions', () => {
     const { app, press } = open(codeReview(), size)
     await settle()
     const picker = await press('r')
-    expect(picker).toContain('ReviewKit · history')
+    expect(picker).toContain('reviewkit  history')
     expect(picker).toMatchSnapshot('picker')
     const qa = await press('j', KEY.enter)
     expect(qa).toContain('Hand-off')
@@ -139,6 +139,56 @@ describe('report browser actions', () => {
     await settle()
     expect(stripVTControlCharacters(none.lastFrame() ?? '')).toContain('No reviews in this repository yet')
     none.unmount()
+  })
+})
+
+describe('copying findings', () => {
+  it('copies the selected finding with y and every finding with Y, as Markdown, and says how', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const copied: { text: string; name: string }[] = []
+    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return copied.length === 1 ? { program: 'wl-copy' } : { file: `/tmp/${name}` } }} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    await settle()
+    app.stdin.write('y')
+    await settle()
+    expect(frame()).toContain('copied Tenant check is skipped on the retry path as Markdown')
+    expect(copied[0].text).toMatch(/^- \*\*Tenant check is skipped on the retry path\*\* \(Blocker, risk H\) `src\/api\/tasks.ts:41`/)
+    expect(copied[0].text).toContain('  - Fix: Call assertTenant()')
+    app.stdin.write('Y')
+    await settle()
+    expect(frame()).toContain('copied 5 findings via OSC 52 · also in /tmp/reviewkit-7-1-findings.md')
+    const all = copied[1].text
+    expect(all).toMatch(/^## Review: PR #7/)
+    expect(all.indexOf('### Blockers')).toBeLessThan(all.indexOf('### Should fix'))
+    expect(all.indexOf('### Should fix')).toBeLessThan(all.indexOf('### Also noted'))
+    expect(all.match(/^- \*\*/gm)).toHaveLength(5)
+    app.unmount()
+  })
+})
+
+describe('the command palette', () => {
+  it('opens with ctrl-p or :, filters as you type, runs the command and closes with esc', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const copied: string[] = []
+    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
+    await settle()
+    const open = await press('\u0010')
+    expect(open).toContain('Commands')
+    expect(open).toContain('Copy all findings as Markdown')
+    // A command that can't run here says why.
+    expect(open).toMatch(/Go to new review\s+\(no review can start here\)/)
+    const filtered = await press('c', 'o', 'p', 'y', ' ', 'a', 'l', 'l')
+    expect(filtered).toContain('Copy all findings as Markdown')
+    expect(filtered).not.toContain('File this finding')
+    const ran = await press(KEY.enter)
+    expect(copied).toHaveLength(1)
+    expect(ran).not.toContain('type to filter')
+    expect(ran).toContain('copied 5 findings as Markdown')
+    expect(await press(':')).toContain('type to filter')
+    expect(await press(KEY.escape)).not.toContain('type to filter')
+    app.unmount()
   })
 })
 

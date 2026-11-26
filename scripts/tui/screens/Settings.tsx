@@ -7,11 +7,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { render as doctorText, type CheckStatus } from '../../review/doctor'
-import { truncate, wrap } from '../model'
+import { wrap } from '../model'
 import type { DoctorResult, SettingsInForce, SetupSource } from '../setup'
 import { ACCENT, MUTED, TONE, TONE_GLYPH } from '../theme'
-import { Footer, Rule, TabBar } from '../components/Chrome'
-import { HELP, KeyHelp, keysLine } from '../components/Help'
+import { HELP, KeyHelp } from '../components/Help'
+import { Badge, Pane, PANE_X, PANE_Y } from '../components/Pane'
+import { Shell, shellBody, useShell } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
 
 export const SETTINGS_TABS = ['Settings', 'Doctor'] as const
@@ -45,7 +46,7 @@ function labelled(rows: Row[], key: string, label: string, text: string, width: 
   }
 }
 
-const heading = (rows: Row[], key: string, text: string) => rows.push({ key: `h:${key}`, node: <Text bold underline>{text}</Text> })
+const heading = (rows: Row[], key: string, text: string) => rows.push({ key: `h:${key}`, node: <Text bold color={ACCENT}>{text}</Text> })
 const gap = (rows: Row[], key: string) => rows.push({ key: `gap:${key}`, node: <Text> </Text> })
 
 export function settingsRows(settings: SettingsInForce, width: number): Row[] {
@@ -140,6 +141,7 @@ export function Settings({ setup, width, height, onBack, onPick }: {
   onPick: () => void
 }) {
   const { exit } = useApp()
+  const { active, focusNav, hasNav } = useShell()
   const [tab, setTab] = useState(0)
   const [help, setHelp] = useState(false)
   const [tops, setTops] = useState([0, 0])
@@ -169,12 +171,16 @@ export function Settings({ setup, width, height, onBack, onPick }: {
     if (SETTINGS_TABS[tab] === 'Doctor' && doctor.state === 'idle') check()
   }, [tab])
 
-  const bodyHeight = Math.max(1, height - 5)
+  const body = shellBody(width, height, hasNav)
+  const inner = body.width - PANE_X
+  // A short terminal gives the description's two rows to the list.
+  const compact = body.height < 20
+  const bodyHeight = Math.max(1, body.height - PANE_Y - (compact ? 0 : 2))
   const rows: Row[] = SETTINGS_TABS[tab] === 'Settings'
-    ? settings.value ? settingsRows(settings.value, width) : wrap(`Can't read the settings: ${settings.error}`, width - 2).map((line, i) => ({ key: `err:${i}`, node: <Text color={TONE.bad}>{line}</Text> }))
-    : doctor.state === 'done' ? doctorRows(doctor.result, width)
-      : doctor.state === 'failed' ? wrap(doctor.error, width - 2).map((line, i) => ({ key: `err:${i}`, node: <Text color={TONE.bad}>{line}</Text> }))
-        : wrap('Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your settings and this repository\'s setup. `gh auth status` asks GitHub, so it can take a few seconds.', width - 2)
+    ? settings.value ? settingsRows(settings.value, inner) : wrap(`Can't read the settings: ${settings.error}`, inner - 2).map((line, i) => ({ key: `err:${i}`, node: <Text color={TONE.bad}>{line}</Text> }))
+    : doctor.state === 'done' ? doctorRows(doctor.result, inner)
+      : doctor.state === 'failed' ? wrap(doctor.error, inner - 2).map((line, i) => ({ key: `err:${i}`, node: <Text color={TONE.bad}>{line}</Text> }))
+        : wrap('Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your settings and this repository\'s setup. `gh auth status` asks GitHub, so it can take a few seconds.', inner - 2)
           .map((line, i) => ({ key: `run:${i}`, node: <Text color={ACCENT}>{line}</Text> }))
   const last = Math.max(0, rows.length - bodyHeight)
   const top = Math.min(tops[tab], last)
@@ -188,6 +194,7 @@ export function Settings({ setup, width, height, onBack, onPick }: {
     if (input === 'r') return onPick()
     if (input === 'c' && SETTINGS_TABS[tab] === 'Doctor' && doctor.state !== 'running') return check()
     const switchTo = (next: number) => setTab((next + SETTINGS_TABS.length) % SETTINGS_TABS.length)
+    if (key.tab && hasNav) return focusNav()
     if (key.tab && key.shift) return switchTo(tab - 1)
     if (key.tab || input === 'l' || key.rightArrow) return switchTo(tab + 1)
     if (input === 'h' || key.leftArrow) return switchTo(tab - 1)
@@ -198,24 +205,36 @@ export function Settings({ setup, width, height, onBack, onPick }: {
     if (key.pageUp || (key.ctrl && input === 'u')) return scrollTo(top - Math.max(1, Math.floor(bodyHeight / 2)))
     if (input === 'g' || key.home) return scrollTo(0)
     if (input === 'G' || key.end) return scrollTo(last)
-  })
+  }, { isActive: active })
 
   if (help) return <KeyHelp screen="settings" width={width} height={height} hide={SETTINGS_TABS[tab] === 'Doctor' ? [] : ['c']} onClose={() => setHelp(false)} />
 
   const right = SETTINGS_TABS[tab] === 'Doctor'
     ? doctor.state === 'running' ? 'checking…' : doctor.state === 'done' ? (doctor.result.ready ? 'ready' : 'not ready') : ''
     : 'read-only'
+  const switchTo = (next: number) => setTab((next + SETTINGS_TABS.length) % SETTINGS_TABS.length)
+  const ready = doctor.state === 'done' ? doctor.result.ready : undefined
   return (
-    <Box flexDirection="column" width={width} height={height}>
-      <Box height={1} width={width} flexShrink={0} justifyContent="space-between">
-        <Text bold wrap="truncate-end">{truncate('ReviewKit · settings and doctor', Math.max(1, width - right.length - 2))}</Text>
-        <Text color={MUTED}>{right}</Text>
-      </Box>
-      <Box height={1} width={width} flexShrink={0}><Text color={MUTED} wrap="truncate-end">{SETTINGS_TABS[tab] === 'Settings' ? 'reviewkit settings: your settings, and what they mean in this repository' : 'reviewkit doctor: is this machine and repository ready for a review'}</Text></Box>
-      <TabBar tabs={SETTINGS_TABS} active={tab} width={width} />
-      <Rule width={width} />
-      <Viewport rows={rows} focus={[top, Math.min(rows.length - 1, top + bodyHeight - 1)]} height={bodyHeight} width={width} />
-      <Footer width={width} left={<Text color={MUTED}>{keysLine(HELP.settings, width, SETTINGS_TABS[tab] === 'Doctor' ? [] : ['c'])}</Text>} />
-    </Box>
+    <Shell
+      width={width}
+      height={height}
+      crumb={`settings  ›  ${SETTINGS_TABS[tab].toLowerCase()}`}
+      headerRight={right ? (ready === undefined ? <Text color={MUTED}>{right}</Text> : <Badge tone={ready ? 'good' : 'bad'}>{ready ? '✓' : '✗'} {right}</Badge>) : undefined}
+      headerRightWidth={right.length + (ready === undefined ? 0 : 4)}
+      sub={{ heading: 'Settings', entries: SETTINGS_TABS.map((label) => ({ label })), active: tab, pick: switchTo }}
+      mode={doctor.state === 'running' && SETTINGS_TABS[tab] === 'Doctor' ? 'CHECKING' : 'READ-ONLY'}
+      keys={HELP.settings}
+      hide={SETTINGS_TABS[tab] === 'Doctor' ? [] : ['c']}
+      commands={[
+        { id: 'settings', label: 'Show the settings', key: '1', run: () => switchTo(0) },
+        { id: 'doctor', label: 'Run the doctor again', key: 'c', ...(doctor.state === 'running' ? { reason: 'already running' } : {}), run: () => { switchTo(1); check() } },
+      ]}
+    >
+      <Pane title={SETTINGS_TABS[tab] === 'Settings' ? 'reviewkit settings' : 'reviewkit doctor'} width={body.width} height={body.height} focused={active}>
+        {compact ? null : <Text color={MUTED} wrap="truncate-end">{SETTINGS_TABS[tab] === 'Settings' ? 'Your settings, and what they mean in this repository' : 'Is this machine and repository ready for a review'}</Text>}
+        {compact ? null : <Text> </Text>}
+        <Viewport rows={rows} focus={[top, Math.min(rows.length - 1, top + bodyHeight - 1)]} height={bodyHeight} width={inner} />
+      </Pane>
+    </Shell>
   )
 }

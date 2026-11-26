@@ -158,3 +158,27 @@ export function sanitize<T>(value: T): T {
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [sanitize(k), sanitize(v)])) as T
   return value
 }
+
+/** One finding as Markdown: its title, risk and place, then its evidence, why and fix. What `y` copies. */
+export function findingMarkdown(finding: ReviewFinding, mark?: Mark): string {
+  const at = locationOf(finding)
+  const lines = [`- **${titleOf(finding)}** (${finding.category}, risk ${finding.risk})${at ? ` \`${locationText(at)}\`` : ''}`]
+  lines.push(`  - Evidence (${finding.evidence.kind}): ${finding.evidence.text}`)
+  if (finding.what) lines.push(`  - Check: ${finding.what}`)
+  if (finding.reason) lines.push(`  - Why: ${finding.reason}`)
+  if (finding.fix) lines.push(`  - Fix: ${finding.fix}`)
+  if (mark) lines.push(`  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ''}${mark.reason ? `: ${mark.reason}` : ''}`)
+  return lines.join('\n')
+}
+
+/** Every finding as Markdown: the verdict, then Blockers, Should fix and Also noted. What `Y` copies. */
+export function findingsMarkdown(review: Review, marks: ReadonlyMap<string, Mark> = new Map()): string {
+  const out = [`## Review: ${subjectText(review)}${review.title ? ` · ${review.title}` : ''}`, '', `**${verdictOf(review).text}**`]
+  for (const section of SECTIONS) {
+    const found = review.findings.filter((f) => (section.categories as readonly string[]).includes(f.category))
+    if (!found.length) continue
+    out.push('', `### ${section.name}`, '', ...found.map((f) => findingMarkdown(f, marks.get(f.findingId))))
+  }
+  if (!review.findings.length) out.push('', 'No findings.')
+  return `${out.join('\n')}\n`
+}

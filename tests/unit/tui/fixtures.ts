@@ -71,3 +71,44 @@ export function fixtureSource(runs: { id: string; review: Review; finishedAt?: s
   }
   return { source, decisions }
 }
+
+/**
+ * The text of a frame's rightmost pane, lines joined and runs of whitespace
+ * made one space: what a pane says, whatever the width wrapped it at.
+ */
+export function paneText(frame: string): string {
+  return frame.split('\n').map((line) => {
+    const body = line.replace(/\s*[│╮╯]\s*$/, '')
+    return body.slice(body.lastIndexOf('│') + 1)
+  }).join(' ').replace(/\s+/g, ' ')
+}
+
+/** `text` with its runs of whitespace made one space, to look for in paneText. */
+export const flat = (text: string): string => text.replace(/\s+/g, ' ')
+
+/** The inside of each line's rightmost pane, exactly: its border and the one column of padding on each side taken off. */
+export function paneLines(frame: string): string[] {
+  return frame.split('\n').map((line) => {
+    const end = line.lastIndexOf('│')
+    const start = line.lastIndexOf('│', end - 1)
+    return end > 0 && start >= 0 ? line.slice(start + 2, end - 1) : line.replace(/^\s{2}/, '')
+  })
+}
+
+/**
+ * ink-testing-library's stdout says it is 100 columns, and Ink draws nothing
+ * right of that correctly: give it `columns` while `run` runs, then put it back.
+ */
+export async function withColumns<T>(columns: number, run: () => Promise<T>): Promise<T> {
+  const { render } = await import('ink-testing-library')
+  const probe = render(null as never)
+  const proto = Object.getPrototypeOf(probe.stdout) as object
+  probe.unmount()
+  const before = Object.getOwnPropertyDescriptor(proto, 'columns')!
+  Object.defineProperty(proto, 'columns', { get: () => columns, configurable: true })
+  try {
+    return await run()
+  } finally {
+    Object.defineProperty(proto, 'columns', before)
+  }
+}

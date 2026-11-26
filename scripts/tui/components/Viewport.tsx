@@ -5,6 +5,10 @@ import { Box, Text } from 'ink'
 export interface Row {
   key: string
   node: ReactNode
+  /** A fill across the whole row: the selected row's bar. */
+  bg?: string
+  /** The row's own foreground, which its text without a colour of its own takes: the one that reads on `bg`. */
+  fg?: string
 }
 
 /**
@@ -28,8 +32,8 @@ export function Viewport({ rows, focus, height, width }: { rows: Row[]; focus: r
   return (
     <Box flexDirection="column" height={height} flexShrink={0} overflow="hidden">
       {visible.map((row) => (
-        <Box key={row.key} height={1} width={width} flexShrink={0} overflow="hidden">
-          <Text wrap="truncate-end">{row.node}</Text>
+        <Box key={row.key} height={1} width={width} flexShrink={0} overflow="hidden" backgroundColor={row.bg}>
+          <Text wrap="truncate-end" color={row.fg}>{row.node}</Text>
         </Box>
       ))}
     </Box>

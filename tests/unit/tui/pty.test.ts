@@ -65,8 +65,8 @@ function leftCleanly(result: Result) {
 }
 
 describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
-  it('opens the latest review on the alternate screen and leaves it on q', () => {
-    const result = drive(['ui'], [{ wait: 'Request changes' }, { sleep: 0.2 }, { send: 'q' }])
+  it('opens on Home on the alternate screen, enter opens the latest review, and q leaves', () => {
+    const result = drive(['ui'], [{ wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Request changes' }, { sleep: 0.2 }, { send: 'q' }])
     leftCleanly(result)
   })
 
@@ -76,7 +76,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
   })
 
   it('opens with plain reviewkit in a terminal', () => {
-    leftCleanly(drive([], [{ wait: 'Blockers' }, { sleep: 0.2 }, { send: 'q' }]))
+    leftCleanly(drive([], [{ wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'q' }]))
   })
 
   it('prints the help for plain reviewkit with TERM=dumb or CI set, where ui still opens', () => {
@@ -88,14 +88,14 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       expect(help.output).not.toContain(ALT_ON)
       expect(help.output).toContain('usage: reviewkit <command> [args]')
     }
-    leftCleanly(drive(['ui'], [{ wait: 'Blockers' }, { sleep: 0.2 }, { send: 'q' }], { CI: 'true' }))
+    leftCleanly(drive(['ui'], [{ wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'q' }], { CI: 'true' }))
   })
 
   it('sends no escape sequence from review text to the terminal', () => {
     seedRun(env.REVIEWKIT_STATE_DB!, root, hostileReview(), { head: 'h2' })
     for (const extra of [{}, { NO_COLOR: '1' }]) {
       const result = drive(['ui'], [
-        { wait: 'Tenant' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Fix' }, { send: '2' }, { wait: 'Guide' }, { sleep: 0.1 }, { send: 'q' },
+        { wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Tenant' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Fix' }, { send: '2' }, { wait: 'Guide' }, { sleep: 0.1 }, { send: 'q' },
       ], extra)
       leftCleanly(result)
       // Only the alternate screen's own sequences: nothing the review wrote.
@@ -112,7 +112,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     writeFileSync(editor, `#!/bin/sh\nprintf '%s\\n' "$@" > '${args}'\nstty -a >> '${args}'\necho EDITOR-RAN\n`)
     chmodSync(editor, 0o755)
     const result = drive(['ui'], [
-      { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: 'e' },
+      { wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: 'e' },
       { wait: 'EDITOR-RAN' }, { wait: 'opened src/task.ts:12' }, { send: 'q' },
     ], { EDITOR: editor })
     leftCleanly(result)
@@ -139,18 +139,18 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     const editor = join(dir, 'editor.sh')
     writeFileSync(editor, `#!/bin/sh\nprintf '%s\\n' "$@" > '${args}'\necho EDITOR-RAN\n`)
     chmodSync(editor, 0o755)
-    const result = drive(['ui'], [{ wait: 'Blockers' }, { sleep: 0.2 }, { send: 'e' }, { wait: 'EDITOR-RAN' }, { wait: 'opened src/task.ts:1' }, { send: 'q' }], { EDITOR: editor })
+    const result = drive(['ui'], [{ wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'e' }, { wait: 'EDITOR-RAN' }, { wait: 'opened src/task.ts:1' }, { send: 'q' }], { EDITOR: editor })
     leftCleanly(result)
     expect(readFileSync(args, 'utf8').split('\n').slice(0, 2)).toEqual(['+1', join(root, 'src', 'task.ts')])
   })
 
   it('draws no colour with NO_COLOR, and colour without it', () => {
-    const plain = drive(['ui'], [{ wait: 'Blockers' }, { sleep: 0.3 }, { send: 'q' }], { NO_COLOR: '1' })
+    const plain = drive(['ui'], [{ wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Blockers' }, { sleep: 0.3 }, { send: 'q' }], { NO_COLOR: '1' })
     leftCleanly(plain)
     expect(colours(plain.output)).toBe(0)
     // The selection still shows, as a glyph.
     expect(plain.output).toContain('›')
-    const coloured = drive(['ui'], [{ wait: 'Blockers' }, { sleep: 0.3 }, { send: 'q' }])
+    const coloured = drive(['ui'], [{ wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'Blockers' }, { sleep: 0.3 }, { send: 'q' }])
     expect(colours(coloured.output)).toBeGreaterThan(0)
   })
 
@@ -179,14 +179,15 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     for (const tick of updates.split('\u001B[?2026h').slice(1, 3)) expect(tick.length).toBeLessThan(frame / 4)
   })
 
-  it('opens the start wizard where there is no review yet, starts the run it shows, and leaves cleanly', () => {
+  it('selects starting a review on Home where there is none yet, starts the run it shows, and leaves cleanly', () => {
     const fresh = seedGit(join(dir, 'fresh'))
     fresh.put('src/task.ts', edit(TASK, [2]))
     const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db') }
     const result = drive([], [
+      { wait: 'No reviews here yet' }, { sleep: 0.2 }, { send: '\r' },
       { wait: '(found)' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'What it is for' }, { send: 'Retry saves' }, { sleep: 0.1 }, { send: '\r' },
-      { wait: 'step 2/4' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
-      { wait: 'step 4/4' }, { sleep: 0.2 }, { send: '\r' },
+      { wait: '2/4 · purpose' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
+      { wait: '4/4 · confirm' }, { sleep: 0.2 }, { send: '\r' },
       { wait: 'Started run uncommitted-' }, { sleep: 0.2 }, { send: 'q' },
     ], extra, fresh.root)
     leftCleanly(result)
@@ -197,7 +198,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     const fresh = seedGit(join(dir, 'fresh'))
     fresh.put('src/task.ts', edit(TASK, [2]))
     const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db'), NO_COLOR: '1' }
-    const result = drive(['ui'], [{ wait: '(found)' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: '\u0003' }], extra, fresh.root)
+    const result = drive(['ui'], [{ wait: 'No reviews here yet' }, { sleep: 0.2 }, { send: '\r' }, { wait: '(found)' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: '\u0003' }], extra, fresh.root)
     leftCleanly(result)
     expect(colours(result.output)).toBe(0)
     expect(result.output).toContain('›')
@@ -214,9 +215,10 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     writeFileSync(join(wrap, 'git'), `#!/bin/sh\nif [ -f '${flag}' ]; then trap '' TERM; exec sleep 3600; fi\nexec '${git}' "$@"\n`, { mode: 0o755 })
     const extra = { ...GIT_ENV, PATH: `${wrap}:${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db'), RK_MARK: dir }
     const result = drive([], [
+      { wait: 'No reviews here yet' }, { sleep: 0.2 }, { send: '\r' },
       { wait: '(found)' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'What it is for' }, { send: 'Retry saves' }, { sleep: 0.1 }, { send: '\r' },
-      { wait: 'step 2/4' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
-      { wait: 'step 4/4' }, { sleep: 0.2 }, { exec: ['touch', flag] }, { send: '\r' }, { sleep: 1 },
+      { wait: '2/4 · purpose' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
+      { wait: '4/4 · confirm' }, { sleep: 0.2 }, { exec: ['touch', flag] }, { send: '\r' }, { sleep: 1 },
       // Ink takes the first Ctrl-C as a key and closes; run start goes on, and the TUI says it waits.
       { send: '\u0003' }, { wait: RUN_START_WAITING }, { sleep: 0.3 },
       // With Ink gone the terminal sends SIGINT to the TUI's process group, which run start is not in.
@@ -266,7 +268,10 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     expect(cli(['status'])).toContain(finished)
 
     const result = drive(['ui'], [
-      // The report: the newest finished review. Dismiss its finding, as `finding dismiss` does.
+      // Home selects the run still going; 3 opens the newest finished review instead.
+      { wait: 'Follow the running review' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Home' }, { send: '\u001B' },
+      { wait: 'Follow the running review' }, { sleep: 0.1 }, { send: '3' },
+      // The report. Dismiss its finding, as `finding dismiss` does.
       { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Report' }, { send: '\u001B' },
       { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Dismiss as' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
       // History: both runs, the one still going first.
@@ -278,8 +283,10 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       { wait: 'Next: report' }, { send: 's' }, { wait: 'Optional stages' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
       { wait: 'Optional stages' }, { send: '2' }, { wait: 'to fix before a review', timeout: 60 }, { send: '\u001B' }, { wait: 'Next: report' },
       // esc from run progress: history. Then the start wizard from history, and back.
-      { send: '\u001B' }, { wait: 'newest first' }, { send: 'n' }, { wait: 'start a review' }, { send: '?' }, { wait: 'Keys: Start a review' },
-      { send: '\u001B' }, { wait: 'start a review' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'newest first' }, { sleep: 0.2 }, { send: 'q' },
+      { send: '\u001B' }, { wait: 'newest first' }, { send: 'n' }, { wait: 'Start a review ·' }, { send: '?' }, { wait: 'Keys: Start a review' },
+      { send: '\u001B' }, { wait: 'Start a review ·' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'newest first' },
+      // esc down the stack: the report, then Home.
+      { sleep: 0.2 }, { send: '\u001B' }, { wait: 'Ask before approving' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'What do you want to do?' }, { sleep: 0.2 }, { send: 'q' },
     ], extra, fresh.root)
     if (result.timedOut) console.log(result.output.slice(-3000).replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, ''))
     leftCleanly(result)

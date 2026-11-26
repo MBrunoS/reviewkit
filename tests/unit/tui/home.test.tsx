@@ -1,0 +1,223 @@
+// Home, the sidebar, the colour mode, the clipboard and the frame's fit: the shell every screen draws in.
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
+import { render } from 'ink-testing-library'
+import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
+import { App, type Size } from '../../../scripts/tui/app'
+import { copyText, osc52, saveCopy, type ClipboardDeps } from '../../../scripts/tui/clipboard'
+import { filterCommands } from '../../../scripts/tui/components/Palette'
+import { navWidth } from '../../../scripts/tui/components/Shell'
+import { HOME_ACTIONS } from '../../../scripts/tui/screens/Home'
+import type { RunSummary } from '../../../scripts/tui/source'
+import type { Starter } from '../../../scripts/tui/start-preview'
+import { colorMode } from '../../../scripts/tui/theme'
+import { codeReview, fixtureSource, qaReview } from './fixtures'
+
+const KEY = { enter: '\r', escape: '\u001B', tab: '\t', down: '\u001B[B' }
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+
+/** A starter that never previews or starts anything: the wizard opens, and that is all these tests need. */
+const starter: Starter = {
+  runsApp: () => false,
+  preview: () => new Promise(() => {}),
+  start: () => new Promise(() => {}),
+}
+
+function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }, { id: '7-2', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], active = [] as RunSummary[], withStarter = true } = {}) {
+  const { source } = fixtureSource(runs)
+  source.active = () => active
+  const app = render(<App source={source} home starter={withStarter ? starter : undefined} repo="poolproof · main" size={size} />)
+  const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+  const press = async (...keys: string[]) => {
+    for (const key of keys) {
+      app.stdin.write(key)
+      await settle()
+    }
+    return frame()
+  }
+  return { app, frame, press }
+}
+
+/** Every line of a frame fits the width, and the frame the height. */
+function fits(frame: string, { columns, rows }: Size) {
+  const lines = frame.split('\n')
+  expect(lines.length).toBeLessThanOrEqual(rows)
+  for (const line of lines) expect(line.length, line).toBeLessThanOrEqual(columns)
+}
+
+const selected = (frame: string) => frame.split('\n').find((line) => /›\s+\d /.test(line)) ?? ''
+
+describe('Home', () => {
+  it('opens on the latest report when there is one, with the repository and its verdict beside it', async () => {
+    const { app, frame } = open({ columns: 100, rows: 30 })
+    await settle()
+    expect(frame()).toContain('◆ reviewkit  poolproof · main  ›  home')
+    expect(frame()).toContain('What do you want to do?')
+    expect(selected(frame())).toContain('Open the latest report')
+    expect(frame()).toContain('This repository')
+    expect(frame()).toContain('✗ Request changes')
+    app.unmount()
+  })
+
+  it('selects the run still going first, and starting a review where there is none yet', async () => {
+    const going: RunSummary = { id: '9-1', state: 'active', subject: 'PR #9', pr: 9, target: 'pr-9', level: 'deep', codeFindings: true, createdAt: '2026-11-26T10:00:00.000Z', finishedAt: null, findings: 0, head: 'abc' }
+    const busy = open({ columns: 100, rows: 30 }, { active: [going] })
+    await settle()
+    expect(selected(busy.frame())).toContain('Follow the running review')
+    expect(busy.frame()).toContain('running since')
+    busy.app.unmount()
+
+    const empty = open({ columns: 100, rows: 30 }, { runs: [] })
+    await settle()
+    expect(empty.frame()).toContain('No reviews here yet')
+    expect(selected(empty.frame())).toContain('Start a review')
+    expect(empty.frame()).not.toContain('Open the latest report')
+    empty.app.unmount()
+  })
+
+  it('opens each entry, and esc comes back to Home', async () => {
+    const { app, press } = open({ columns: 100, rows: 30 })
+    await settle()
+    expect(await press(KEY.enter)).toContain('Blockers')
+    expect(await press(KEY.escape)).toContain('What do you want to do?')
+    expect(await press('1')).toContain('Start a review ·')
+    expect(await press(KEY.escape)).toContain('What do you want to do?')
+    expect(await press('r')).toContain('newest first')
+    expect(await press(KEY.escape)).toContain('What do you want to do?')
+    // A recent run opens too: the QA run, second in the list.
+    const qa = await press('j', 'j', 'j', 'j', KEY.enter)
+    expect(qa).toContain('Hand-off')
+    app.unmount()
+  })
+
+  it('offers no new review without a starter', async () => {
+    const { app, frame, press } = open({ columns: 100, rows: 30 }, { withStarter: false })
+    await settle()
+    expect(frame()).not.toContain('Start a review')
+    expect(frame()).not.toContain('n new review')
+    expect(await press('n')).toContain('What do you want to do?')
+    app.unmount()
+  })
+
+  it('offers only commands a person types', () => {
+    const user = new Set(COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name))
+    for (const action of HOME_ACTIONS) expect(user, action.command).toContain(action.command)
+  })
+})
+
+describe('the sidebar', () => {
+  it('takes the keys with tab, opens a screen with enter, and gives them back with tab', async () => {
+    const { app, press } = open({ columns: 100, rows: 30 })
+    await settle()
+    const nav = await press(KEY.tab)
+    expect(nav).toContain(' NAV ')
+    // Down to History, then open it.
+    const history = await press('j', 'j', 'j', 'j', KEY.enter)
+    expect(history).toContain('newest first')
+    expect(history).not.toContain(' NAV ')
+    // The report's tabs are in the sidebar too.
+    await press(KEY.escape, KEY.enter)
+    const guide = await press(KEY.tab, 'G', KEY.enter)
+    expect(guide).toContain('Read closely')
+    app.unmount()
+  })
+
+  it('folds to icons below 120 columns, and goes below 80', () => {
+    expect(navWidth(160)).toBe(20)
+    expect(navWidth(120)).toBe(20)
+    expect(navWidth(119)).toBe(5)
+    expect(navWidth(80)).toBe(5)
+    expect(navWidth(79)).toBe(0)
+  })
+})
+
+describe('the command palette', () => {
+  it('matches every word, in any order, the label\'s start first', () => {
+    const commands = [{ id: 'a', label: 'Go to history' }, { id: 'b', label: 'History of runs' }, { id: 'c', label: 'Copy all findings' }]
+    expect(filterCommands(commands, 'history').map((c) => c.id)).toEqual(['b', 'a'])
+    expect(filterCommands(commands, 'all copy').map((c) => c.id)).toEqual(['c'])
+    expect(filterCommands(commands, '').map((c) => c.id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('the colour mode', () => {
+  it('is truecolor where the terminal says so, 16 colours otherwise, and REVIEWKIT_TUI_COLOR overrides it', () => {
+    expect(colorMode({ COLORTERM: 'truecolor' })).toBe('truecolor')
+    expect(colorMode({ COLORTERM: '24bit' })).toBe('truecolor')
+    expect(colorMode({})).toBe('16')
+    expect(colorMode({ COLORTERM: 'truecolor', REVIEWKIT_TUI_COLOR: '16' })).toBe('16')
+    expect(colorMode({ REVIEWKIT_TUI_COLOR: 'truecolor' })).toBe('truecolor')
+  })
+})
+
+describe('the clipboard', () => {
+  const deps = (overrides: Partial<ClipboardDeps> = {}) => {
+    const calls = { written: [] as string[], ran: [] as string[], saved: [] as string[] }
+    const value: ClipboardDeps = {
+      write: (sequence) => { calls.written.push(sequence) },
+      run: (command) => { calls.ran.push(command); return false },
+      save: (name) => { calls.saved.push(name); return `/tmp/${name}` },
+      env: { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' },
+      ...overrides,
+    }
+    return { value, calls }
+  }
+
+  it('writes OSC 52, then gives the text to the first clipboard program that takes it', () => {
+    const { value, calls } = deps({ run: (command) => command === 'xclip' })
+    expect(copyText('hello', 'x.md', value)).toEqual({ program: 'xclip' })
+    expect(calls.written).toEqual([osc52('hello', {})])
+    expect(calls.saved).toEqual([])
+  })
+
+  it('saves the text to a file when no program takes it', () => {
+    const { value, calls } = deps()
+    expect(copyText('hello', 'x.md', value)).toEqual({ file: '/tmp/x.md' })
+    expect(calls.ran).toEqual(['wl-copy', 'xclip', 'xsel', 'clip.exe'].filter((c) => c !== 'pbcopy' || process.platform === 'darwin'))
+  })
+
+  it('wraps OSC 52 for tmux, and sends none to a dumb terminal', () => {
+    expect(osc52('hi', {})).toBe('\u001B]52;c;aGk=\u0007')
+    expect(osc52('hi', { TMUX: '/tmp/tmux' })).toBe('\u001BPtmux;\u001B\u001B]52;c;aGk=\u0007\u001B\\')
+    const { value, calls } = deps({ env: { TERM: 'dumb' } })
+    copyText('hi', 'x.md', value)
+    expect(calls.written).toEqual([])
+  })
+})
+
+describe('the frame', () => {
+  it.each([{ columns: 60, rows: 20 }, { columns: 100, rows: 30 }])('fits $columns×$rows on every screen Home opens', async (size) => {
+    const { app, frame, press } = open(size)
+    await settle()
+    fits(frame(), size)
+    fits(await press(KEY.enter), size)
+    fits(await press(']'), size)
+    fits(await press('\u0010'), size)
+    fits(await press(KEY.escape, KEY.escape, 'r'), size)
+    fits(await press('?'), size)
+    app.unmount()
+  })
+})
+
+describe('the clipboard file', () => {
+  it('is saved in a new private directory, never through a file someone else put in the temporary directory', () => {
+    const victim = join(mkdtempSync(join(tmpdir(), 'victim-')), 'precious')
+    writeFileSync(victim, 'keep me')
+    // What someone else could plant at a predictable name.
+    const planted = join(tmpdir(), `reviewkit-${process.pid}-findings.md`)
+    rmSync(planted, { force: true })
+    symlinkSync(victim, planted)
+    try {
+      const file = saveCopy(`reviewkit-${process.pid}-findings.md`, 'copied')
+      expect(readFileSync(victim, 'utf8')).toBe('keep me')
+      expect(readFileSync(file, 'utf8')).toBe('copied')
+      expect(dirname(file)).not.toBe(tmpdir())
+      expect(statSync(dirname(file)).mode & 0o077).toBe(0)
+      expect(statSync(file).mode & 0o077).toBe(0)
+    } finally {
+      rmSync(planted, { force: true })
+    }
+  })
+})

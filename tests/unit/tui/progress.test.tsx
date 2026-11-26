@@ -14,7 +14,7 @@ import { App, type Size } from '../../../scripts/tui/app'
 import { duration } from '../../../scripts/tui/progress'
 import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
 import { initialRun, openSource, type ReviewSource } from '../../../scripts/tui/source'
-import { codeReview, INJECTED, PAYLOADS } from './fixtures'
+import { codeReview, flat, INJECTED, paneText, PAYLOADS } from './fixtures'
 import { makeRepo, seedActive, seedRun, step } from './seed'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -143,7 +143,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     expect(frames.auditing).toMatch(/▶ audit\s+(?:running\s+)?3s/)
     expect(frames.auditing).toContain('Revert  running')
     expect(frames.failed).toMatch(/✗ audit\s+(?:failed\s+)?33s  audit.md was not written/)
-    expect(frames.failed).toContain('Revert  done · 3 detects-change · 1 still-passes (new case)')
+    expect(paneText(frames.failed)).toContain(flat('Revert  done · 3 detects-change · 1 still-passes (new case)'))
     // A failed stage may begin again.
     expect(frames.failed).toContain('Next: audit')
     view.close()
@@ -224,7 +224,8 @@ describe('run progress follows the run profile', () => {
     view.close()
 
     const review = seedActive(dbFile, root, { head: 'h10' })
-    const standard = watch(review, SIZES[0])
+    // Wide enough for the whole of the execute stage's reason on its row.
+    const standard = watch(review, { columns: 140, rows: 30 })
     await standard.start()
     expect(await standard.tick()).toMatch(/· execute\s+pending\s+after plan, audit · only for an untested high-risk case/)
     standard.close()
@@ -252,7 +253,7 @@ describe('polling', () => {
     const view = watch(run, SIZES[0])
     await view.start()
     expect(view.measure).toHaveBeenCalledTimes(1)
-    expect(await view.tick()).toContain('~850k of 2.00M input tokens · within the soft budget · measured 1s ago')
+    expect(paneText(await view.tick())).toContain('~850k of 2.00M input tokens · within the soft budget · measured 1s ago')
     await view.tick(13)
     expect(view.measure).toHaveBeenCalledTimes(1)
     await view.tick(1)
@@ -290,7 +291,7 @@ describe('polling', () => {
     expect(view.frame()).toContain('Tokens  not measured yet')
     view.app.stdin.write('r')
     await settle()
-    expect(view.frame()).toContain('ReviewKit · history')
+    expect(view.frame()).toContain('reviewkit  history')
     expect(signal?.aborted).toBe(true)
     view.close()
   })
@@ -365,7 +366,7 @@ describe('the budget, as checkpoint() checks it', () => {
     await view.start()
     const frame = await view.tick()
     expect(frame).toContain('Running plan')
-    expect(frame).toContain('Tokens  ? of 1k input tokens · No attributable host token records were found · last recorded ~5k')
+    expect(paneText(frame)).toContain(flat('Tokens  ? of 1k input tokens · No attributable host token records were found · last recorded ~5k'))
     expect(frame).not.toContain('checkpoint')
     expect(frame).not.toContain('measured')
     view.close()
@@ -379,7 +380,7 @@ describe('the budget, as checkpoint() checks it', () => {
     const running = await view.tick()
     // The headline keeps the running stage; the box says when the agent asks.
     expect(running).toContain('▶ Running plan')
-    expect(running).toContain('~5k of 1k input tokens · budget spent; the agent asks at its next `next` or `work` call')
+    expect(paneText(running)).toContain('~5k of 1k input tokens · budget spent; the agent asks at its next `next` or `work` call')
     expect(running).toContain('Budget checkpoint: spent with optional work left (execute, nearby)')
     step(dbFile, run, 'done', 'plan')
     const between = await view.tick()
