@@ -75,11 +75,11 @@ Which target, level and purpose fits a change, and what routing picks on its own
 
 You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch", "I fixed it, check again" or "here's what I found in the manual checks", and it runs the matching command. With no PR number, it reviews the branch's open PR, or else your uncommitted changes, or else the branch's commits since the default branch, and says which it picked.
 
-**Reviewing again.** Once a PR has a finished review, reviewing it again covers only the commits pushed since then, and rechecks the earlier review's open findings. Add `--full` (or ask for a full review) to review the whole PR again. If you haven't pushed your fixes yet, nothing starts, and it says how to review them: push them, or review local commits with `--range` or uncommitted changes with `--uncommitted`.
+**Reviewing again** covers only the commits since the last finished review, unless you ask for `--full` ([Choosing a review](choosing-a-review.md#reviewing-again)).
 
 A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent relays the CLI’s verdict, asks and report location at the end. `reviewkit report <run> --show` prints the full report, `reviewkit report <run> --open` opens it as a web page, and `reviewkit ui` (or plain `reviewkit` in a terminal) browses it full screen ([tui.md](tui.md)). The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
 
-What happens during a review: `how-it-works.md`. How to read the result: `the-report.md`.
+What happens during a review: [How it works](how-it-works.md). How to read the result: [Reading the report](the-report.md).
 
 ### Review a commit or a range
 

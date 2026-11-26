@@ -15,8 +15,18 @@ All three are optional.
 ## Your settings
 
 ```json
-{ "subagents": true, "stages": { "nearby": true, "verifyFindings": true, "revertCheck": true, "mutation": false, "secondExplain": false, "execute": true, "handoff": true } }
+{
+  "subagents": true,
+  "liteFastApproval": false,
+  "stages": {
+    "nearby": true, "verifyFindings": true, "revertCheck": true, "mutation": false, "secondExplain": false,
+    "higherLimits": false, "fullCallChains": false, "mediumRiskVariants": false, "strongVerifier": false,
+    "securityLens": false, "dataLens": false, "migrationsLens": false, "execute": true, "handoff": true
+  }
+}
 ```
+
+These are the defaults (`DEFAULT_SETTINGS` in `scripts/review/settings.ts`). `models`, `budget`, `retention` and `rates` are below.
 
 | Field | Off means |
 | --- | --- |
@@ -32,13 +42,22 @@ All three are optional.
 | `stages.strongVerifier` | Use the normal verifier scope and model selection. When enabled, Ultra sends every eligible code finding to `models.<host>.verifyUltra`, subject to model independence and worker availability |
 | `stages.securityLens`, `stages.dataLens`, `stages.migrationsLens` | Skip the named focused pass at Ultra. Each lens is off by default |
 | `stages.execute`, `stages.handoff` | Disable running-app probes or optional hand-off preparation. Execute requires Running the app notes; hand-off can prepare a worktree without them. The report still writes manual checks when hand-off is off |
+| `liteFastApproval` | No quick-approval line on automatically routed Lite PR reviews (the default). When enabled, the report says **Looks ready for a quick approval** or **Needs a closer look** after the verdict ([Reading the report](the-report.md#the-header)) |
 
 Plan, explain, audit and the report always run: the report needs the explanation, and the audit needs the plan.
 
 - **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
 - **Review records are elsewhere:** runs, findings and usage live in a database in the data folder, `$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`, so syncing your config folder doesn't carry them. See `architecture.md`, "The database".
 - **Changing it:** use `review settings` conversationally, edit the file, or pipe a patch into `reviewkit settings set --json`. Unspecified values are preserved and malformed values are refused before writing. A manual installer re-run keeps your hand edits.
-- **Models:** Each host has `explain`, `explainDeep`, `nearby`, `verify` and `verifyUltra` settings. The default verifier is Haiku on Claude and GPT-6 Luna on Codex. Whether a run verifies its findings, and the models that may verify them, are settled when it starts. The stronger Ultra verifier defaults to Sonnet on Claude and GPT-6.2 Sol on Codex. `inherit` uses the current session model for explain and nearby. Lite has no explanation stage and no verifier.
+- **Models:** Each host has `explain`, `explainDeep`, `nearby`, `verify` and `verifyUltra` settings. Whether a run verifies its findings, and the models that may verify them, are settled when it starts. `inherit` uses the current session model for explain and nearby. Lite has no explanation stage and no verifier. Where each stage runs: [How it works](how-it-works.md#models-and-parallelism).
+
+  | Setting | Used for | Claude | Codex |
+  | --- | --- | --- | --- |
+  | `explain` | Ultra's second explainer. Standard explains inline, before the plan, on your session's model | `sonnet` | `gpt-6-luna` |
+  | `explainDeep` | The explainer at Deep and Ultra | `opus` | `gpt-6.1-sol` |
+  | `nearby` | The nearby search | `haiku` | `gpt-6-luna` |
+  | `verify` | The finding verifier | `haiku` | `gpt-6-luna` |
+  | `verifyUltra` | Ultra's stronger verifier (`stages.strongVerifier`) | `sonnet` | `gpt-6.2-sol` |
 
 For example:
 
@@ -112,9 +131,11 @@ Prose that every stage reads on every review, so it's kept short: about 80 lines
 | Section | Read by | Holds |
 | --- | --- | --- |
 | Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema, first-party code that's imported like a library |
-| Risk paths | context | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. These add to the [built-in risk paths](how-it-works.md#review-depth-and-budget), which match database schemas but not every file named `schema`. A bullet that doesn't compile is skipped with a warning, and `reviewkit check config` reports it with its line. |
-| Shared paths | context | One backticked regular expression per bullet, such as `^src/platform/`. A matching changed path needs at least Standard when routing automatically. |
-| Not shared | context | The same format. Each pattern removes the built-in directory match for those paths. Packages with declared workspace dependents and explicit Shared paths still count. |
+| Risk paths | `run start` (routing) | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. These add to the [built-in risk paths](how-it-works.md#review-depth-and-budget), which match database schemas but not every file named `schema`. A bullet that doesn't compile is skipped with a warning, and `reviewkit check config` reports it with its line. |
+| Shared paths | `run start` (routing) | One backticked regular expression per bullet, such as `^src/platform/`. A matching changed path needs at least Standard when routing automatically. |
+| Not shared | `run start` (routing) | The same format. Each pattern removes the built-in directory match for those paths. Packages with declared workspace dependents and explicit Shared paths still count. |
+| Review rules | `run start`, which puts the rules that apply in `signals.md` | Project-wide review rules, by ID ([Review rules](#review-rules-and-organization-history)) |
+| Rules by change type | `run start`, which puts the rules that apply in `signals.md` | Rules that apply when a matching path or signal changes ([Review rules](#review-rules-and-organization-history)) |
 | Risk checklist | plan | Rows for the planner's table, in this project's terms, naming the helper or rule: "a query" becomes "a query not scoped with `organizationId`" |
 | Test levels | plan, audit | The names the project uses for its kinds of test, and which ones CI runs |
 | Claim checks | explain | Claims to verify that are specific to this project |

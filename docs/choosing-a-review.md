@@ -46,7 +46,7 @@ QA mode doesn't read the code for problems. It plans test cases, tries the riski
 
 ## Reviewing again
 
-Asking for a review of a PR that already has a finished review covers only the commits since then, and rechecks the earlier review's open findings. Ask for a full review, or pass `--full`, to review the whole PR again. In a session, a level flag at a head that was already reviewed also reviews it in full. Headless reviews don't do this. Commits, ranges and uncommitted work are always reviewed whole.
+Asking for a review of a PR that already has a finished review covers only the commits since then, and rechecks the earlier review's open findings. Ask for a full review, or pass `--full`, to review the whole PR again. If you haven't pushed your fixes yet, nothing starts, and it says how to review them: push them, or review local commits with `--range` or uncommitted changes with `--uncommitted`. In a session, a level flag at a head that was already reviewed also reviews it in full. Headless reviews don't do this. Commits, ranges and uncommitted work are always reviewed whole.
 
 ## Without a session
 

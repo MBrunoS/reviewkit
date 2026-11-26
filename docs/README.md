@@ -1,27 +1,27 @@
 # Documentation Index
 
-Every `.md` under `docs/` (other than this index) is listed here exactly once. New to ReviewKit? Read them in the order below.
+Every `.md` under `docs/` (other than this index) is linked here exactly once (`tests/unit/review/docs.test.ts` checks it). New to ReviewKit? Read them in the order below.
 
 ## Using ReviewKit
-- `getting-started.md` — Prerequisites, installing, your first review, tailoring a repository, updating and uninstalling
+- [Getting started](getting-started.md) — Prerequisites, installing, your first review, tailoring a repository, updating and uninstalling
 - [Choosing a review](choosing-a-review.md) — Which target, which level (and what routing picks on its own), and when to use QA instead of a code review
-- `how-it-works.md` — The idea behind the review, the two phases, what each stage does, and the rules that shape the findings
-- [`review-spec.md`](review-spec.md) — the versioned JSON contract for review consumers.
-- `the-report.md` — How to read `report.md`: the verdict line, the four finding categories, and every section
+- [How it works](how-it-works.md) — The idea behind the review, the two phases, what each stage does, and the rules that shape the findings
+- [Reading the report](the-report.md) — How to read `report.md`: the verdict line, the four finding categories, and every section
 - [Browsing a review in the terminal](tui.md) — `reviewkit ui`: a start wizard with the route and the estimate per level; a run's stages, tokens and revert check while it runs; then the verdict, findings, reading guide and QA hand-off full screen, with keys to file or dismiss a finding; the repository's run history, and your settings and `doctor`
 - [Compare review runs](review-comparison.md) — Usage, timing, finding differences and cost estimates
 - [Export review stats](stats-export.md) — `reviewkit status --verbose`: the summary, and the versioned JSON and CSV export contract
 - [The review as a web page](the-report.md#the-review-as-a-web-page) — `reviewkit report <run|pr> --open`: one review as a self-contained HTML page
 - [The analytics page](analytics-page.md) — `reviewkit status --open`: one self-contained HTML page of trends across reviews, and what each view counts
 - [Finding lifecycle](finding-lifecycle.md) — What happened to each finding across runs, and filed, dismissed (by kind) and resolved counts per rule and model
-- `budgets.md` — Investigation limits, the soft token budget, and how stages reuse evidence without unblinding the planner
-- `revert-check.md` — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports
+- [Budgets and evidence reuse](budgets.md) — Investigation limits, the soft token budget, and how stages reuse evidence without unblinding the planner
+- [The revert check](revert-check.md) — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports
 - [The PR template](pr-template.md) — The optional template ReviewKit ships, what each section gives the review, and how to add it to a repository
-- `configuration.md` — Your settings (which stages run), a project's `.reviewkit/` files, `review init` and `reviewkit check config`
+- [Configuration](configuration.md) — Your settings (which stages run), a project's `.reviewkit/` files, `review init` and `reviewkit check config`
 - [QA mode](testing-a-change.md) — Testing a change without a code review: the plan, probes on the running app and a checklist, for people who don't read code
-- `running-the-app.md` — Manual checklists without app notes; optional worktree, seeded and running preparation; execute and verified startup instructions
+- [Running the app](running-the-app.md) — Manual checklists without app notes; optional worktree, seeded and running preparation; execute and verified startup instructions
+- [The review contract](review-spec.md) — The versioned `review.json` contract for review consumers: rendering, closeout and export without the database
 
 ## Working on ReviewKit
-- `architecture.md` — The pieces (skills, agents, scripts, installer), the review workspace, isolation and cleanup
-- `development.md` — Tests, changing a skill, reporting a miss, house style for these docs, and what isn't covered yet
+- [Architecture](architecture.md) — The pieces (skills, agents, scripts, installer), the review workspace, isolation and cleanup
+- [Development](development.md) — Tests, changing a skill, reporting a miss, house style for these docs, and what isn't covered yet
 
