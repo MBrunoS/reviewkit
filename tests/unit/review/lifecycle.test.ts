@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
-import { baselineFindings, citesLocation, findingStats, nonFindingSuggestions, recordDecision, recordLifecycle, runStatus, withdrawnFindings } from '../../../scripts/review/lifecycle'
+import { baselineFindings, citesLocation, findingStats, nonFindingSuggestions, recordDecision, recordLifecycle, resolvedFindings, resolvedSection, runStatus, targetFindings, withdrawnFindings } from '../../../scripts/review/lifecycle'
 import { nonFindingEntries } from '../../../scripts/review/settled'
-import { ensureRepo, getRun, openDb, Refused, stageStep, startRun, type Db, type Run, type StartRun } from '../../../scripts/review/state'
+import { ensureRepo, getRun, openDb, Refused, saveReviewRecord, stageStep, startRun, targetNumber, type Db, type Run, type RunConfig, type StartRun } from '../../../scripts/review/state'
 
 let dir: string
 let path: string
@@ -365,6 +365,125 @@ describe('upgrading to finding statuses', () => {
     expect(findingStats(db, repo)).toMatchObject({
       runs: { tracked: 1, untracked: 1 },
       byRule: [{ rule: 'retry', findings: 1, unknown: 0 }],
+    })
+  })
+})
+
+describe('one review per target', () => {
+  it('merges the runs of a PR: each finding once, with the runs that raised it, resolved ones kept', () => {
+    const first = start()
+    const kept = addFinding(db, repo, first.id, input())
+    const fixed = addFinding(db, repo, first.id, input({ rule: 'tests', quote: 'it.skip(' }))
+    const rejected = addFinding(db, repo, first.id, input({ rule: 'naming', quote: 'let x' }))
+    reportDone(first)
+    recordDecision(db, first, [kept.findingId], 'filed', 'https://example.com/issues/1')
+    recordDecision(db, first, [rejected.findingId], 'dismissed', 'Intentional short name.', 'not-worth-it')
+    finish(first)
+    const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
+    addFinding(db, repo, second.id, input({ startLine: 30, endLine: 31 }))
+    const added = addFinding(db, repo, second.id, input({ rule: 'logging', quote: 'console.log(' }))
+    reportDone(second)
+
+    // Before finish, the posted review already knows what this run resolves.
+    const preview = resolvedFindings(db, second)
+    expect(preview).toEqual({
+      since: { id: first.id, head: 'h1' },
+      findings: [expect.objectContaining({ findingId: fixed.findingId, track: fixed.findingId, rule: 'tests', raisedBy: { id: first.id, head: 'h1' } })],
+    })
+    const section = resolvedSection(db, second)
+    expect(section).toBe([
+      '', `## Resolved since run ${first.id}`, '', 'An earlier finding this run no longer raises:', '',
+      `- tests at src/task.ts:3, raised in run ${first.id}`, '',
+    ].join('\n'))
+    finish(second)
+    const done = getRun(db, repo, second.id)!
+    expect(runStatus(db, done).resolved.map(({ findingId }) => findingId)).toEqual([fixed.findingId])
+    expect(resolvedFindings(db, done)).toEqual(preview)
+    expect(resolvedSection(db, done)).toBe(section)
+    expect(resolvedSection(db, getRun(db, repo, first.id)!)).toBe('')
+
+    const view = targetFindings(db, repo, 42)
+    expect(view.target).toBe('pr-42')
+    expect(view.runs).toEqual([
+      expect.objectContaining({ id: first.id, head: 'h1', seq: 1, state: 'finished', findings: 3, tracked: true, incremental: false }),
+      expect.objectContaining({ id: second.id, head: 'h2', seq: 2, state: 'finished', findings: 2, tracked: true, incremental: true }),
+    ])
+    const one = { id: first.id, head: 'h1' }
+    const two = { id: second.id, head: 'h2' }
+    expect(view.findings).toEqual([
+      expect.objectContaining({
+        findingId: kept.findingId, startLine: 30, status: 'still there', open: true, firstRaised: one, lastRaised: two,
+        decision: { status: 'filed', run: first.id, reason: 'https://example.com/issues/1' }, decideOn: { run: second.id, findingId: kept.findingId },
+      }),
+      expect.objectContaining({ findingId: fixed.findingId, status: 'resolved', open: false, firstRaised: one, lastRaised: one, resolvedBy: two, decideOn: { run: first.id, findingId: fixed.findingId } }),
+      expect.objectContaining({
+        findingId: rejected.findingId, status: 'dismissed', open: false, lastRaised: one,
+        decision: { status: 'dismissed', run: first.id, reason: 'Intentional short name.', dismissalKind: 'not-worth-it' },
+      }),
+      expect.objectContaining({ findingId: added.findingId, status: 'new', open: true, firstRaised: two, lastRaised: two }),
+    ])
+    expect(view.findings[0]).not.toHaveProperty('resolvedBy')
+
+    // A decision recorded where decideOn says sets the status the next run reads.
+    recordDecision(db, done, [kept.findingId], 'dismissed', undefined, 'not-worth-it')
+    expect(targetFindings(db, repo, 42).findings[0]).toMatchObject({ status: 'dismissed', open: false, decision: { status: 'dismissed', run: second.id } })
+
+    // With the earlier run's review stored, the line leads with the finding's title.
+    saveReviewRecord(db, first.key, { markdown: '', review: { findings: [{ ...input({ rule: 'tests', quote: 'it.skip(' }), findingId: fixed.findingId, title: 'A *skipped* test' }] } } as never)
+    expect(resolvedSection(db, done)).toContain(`- A \\*skipped\\* test (tests) at src/task.ts:3, raised in run ${first.id}\n`)
+  })
+
+  it('stands in the newest untracked run, and names it as raising what the first tracked run took over', () => {
+    const first = start()
+    const kept = addFinding(db, repo, first.id, input())
+    const fixed = addFinding(db, repo, first.id, input({ rule: 'tests', quote: 'it.skip(' }))
+    reportDone(first)
+    finish(first, false)
+    expect(targetFindings(db, repo, 42)).toMatchObject({
+      runs: [{ id: first.id, tracked: false }],
+      findings: [
+        { findingId: kept.findingId, status: 'unknown', open: true, firstRaised: { id: first.id }, lastRaised: { id: first.id }, decideOn: { run: first.id, findingId: kept.findingId } },
+        { findingId: fixed.findingId, status: 'unknown' },
+      ],
+    })
+    const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
+    addFinding(db, repo, second.id, input({ startLine: 8, endLine: 9 }))
+    reportDone(second)
+    finish(second)
+    expect(targetFindings(db, repo, 42).findings).toEqual([
+      expect.objectContaining({ findingId: kept.findingId, status: 'still there', firstRaised: { id: first.id, head: 'h1' }, lastRaised: { id: second.id, head: 'h2' } }),
+      expect.objectContaining({ findingId: fixed.findingId, status: 'resolved', firstRaised: { id: first.id, head: 'h1' }, lastRaised: { id: first.id, head: 'h1' }, resolvedBy: { id: second.id, head: 'h2' } }),
+    ])
+  })
+
+  it('has no decision target for a finding decided on and removed from its only report', () => {
+    const first = start()
+    const noise = addFinding(db, repo, first.id, input({ rule: 'noise', quote: 'let x' }))
+    reportDone(first)
+    recordDecision(db, first, [noise.findingId], 'dismissed', 'Intended.', 'decided')
+    db.prepare('DELETE FROM findings WHERE run = ? AND finding_id = ?').run(first.key, noise.findingId)
+    finish(first)
+    expect(targetFindings(db, repo, 42).findings).toEqual([
+      expect.objectContaining({ findingId: noise.findingId, rule: 'noise', status: 'dismissed', decideOn: null }),
+    ])
+  })
+
+  it('keeps QA runs out, and follows a commit target by its key', () => {
+    const qa = start({ head: 'h0', config: { purpose: 'testing' } as RunConfig })
+    reportDone(qa)
+    finish(qa)
+    expect(targetFindings(db, repo, 42)).toEqual({ target: 'pr-42', pr: 42, runs: [], findings: [] })
+    expect(resolvedFindings(db, getRun(db, repo, qa.id)!).findings).toEqual([])
+
+    const key = 'commit-0123456789ab'
+    const pr = targetNumber(db, repo, key, true)!
+    expect(pr).toBeLessThan(0)
+    const run = start({ pr, target: key })
+    const saved = addFinding(db, repo, run.id, input())
+    reportDone(run)
+    finish(run)
+    expect(targetFindings(db, repo, pr)).toMatchObject({
+      target: key, pr, runs: [{ id: `${key}-1` }], findings: [{ findingId: saved.findingId, status: 'new', decideOn: { run: `${key}-1` } }],
     })
   })
 })

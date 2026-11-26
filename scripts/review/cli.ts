@@ -217,7 +217,8 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     'finding remove': { usage: 'finding remove <run> <finding-id>', summary: 'remove a finding', audience: 'agent' },
     'finding file': { usage: 'finding file <run> <finding-id>… [--reason <text>]', summary: 'record that you filed a finding, and where', audience: 'user' },
     'finding dismiss': { usage: 'finding dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>]', summary: 'record that you dismissed a finding, and why', audience: 'user' },
-    'finding status': { usage: 'finding status <run> [--json]', summary: "what happened to a run's findings", audience: 'user' },
+    'finding status': { usage: 'finding status <run|pr|target> [--json]', summary: "what happened to a run's findings, or to all of a PR's or target's", audience: 'user' },
+    'finding resolved': { usage: 'finding resolved <run> [--json]', summary: 'the earlier findings a run no longer raises, as the section its PR comment ends with', audience: 'agent' },
   }, {
     options: { json: flag, reason: value, kind: value },
     load: () => import('./findings'),

@@ -17,13 +17,18 @@
  *
  * Runs finished before this existed have no rows and a null
  * `runs.findings_tracked_at`: their findings' status is unknown, never new.
+ *
+ * A PR here is any target (target.ts): its runs share `runs.pr`.
+ * `targetFindings` merges them into one review of the target, and
+ * `resolvedSection` is what the posted review says it resolved.
  */
 import type { Review } from './check-review'
 import { fingerprint, matchFindings, normalizeText } from './fingerprint'
 import { findingsOf, type Finding } from './findings'
 import { SCOPE_RULE } from './scope'
 import { countsAsReview, reviewHistorySql } from './profiles'
-import { allRows, Refused, reviewRecordOf, runFilterSql, reportDone, transaction, type Db, type Run, type RunFilter } from './state'
+import { escapeInline } from './markdown'
+import { allRows, Refused, reviewRecordOf, runFilterSql, runsOf, reportDone, targetKeyOf, transaction, type Db, type Run, type RunFilter } from './state'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
 export const DECISIONS = ['filed', 'dismissed'] as const
@@ -155,6 +160,31 @@ function earlierRuns(db: Db, run: Run) {
   ), run.repo, run.pr, run.seq)
 }
 
+/** One track as its status rows tell it. */
+interface TrackRows {
+  /** The latest row: it sets the status, as `ledger` reads it. */
+  latest: StatusRow
+  /** The first row, whatever its kind. */
+  first: StatusRow
+  /** Its new and still there rows, oldest first: the runs that raised it. */
+  raised: StatusRow[]
+  /** The latest decision. */
+  decision?: StatusRow
+}
+
+/** Status rows grouped by track, in the order `statusRows` gives them. */
+function tracksOf(rows: StatusRow[]): Map<string, TrackRows> {
+  const tracks = new Map<string, TrackRows>()
+  for (const row of rows) {
+    const track = tracks.get(row.track!) ?? { latest: row, first: row, raised: [] }
+    track.latest = row
+    if (row.kind === 'decision') track.decision = row
+    else if (row.status !== 'resolved') track.raised.push(row)
+    tracks.set(row.track!, track)
+  }
+  return tracks
+}
+
 /**
  * Where each finding of this PR stood before `run`: the latest status of every
  * track in the PR's earlier finished runs. When none of them recorded statuses,
@@ -170,15 +200,12 @@ export function ledger(db: Db, run: Run): (TrackedFinding & { head: string })[] 
     }))
   }
   const heads = new Map(earlier.map(({ id, head }) => [id, head]))
-  const tracks = new Map<string, TrackedFinding & { head: string }>()
-  for (const row of statusRows(db, 'r.repo = ? AND r.pr = ? AND r.seq < ?', run.repo, run.pr, run.seq)) {
-    tracks.set(row.track!, {
-      ...fromRow(row), track: row.track!, fingerprint: row.fingerprint, status: row.status,
-      ...(row.reason ? { reason: row.reason } : {}), ...(kindOf(row) ? { dismissalKind: kindOf(row) } : {}),
-      run: row.run_id, head: heads.get(row.run_id)!,
-    })
-  }
-  return [...tracks.values()]
+  const tracks = tracksOf(statusRows(db, 'r.repo = ? AND r.pr = ? AND r.seq < ?', run.repo, run.pr, run.seq))
+  return [...tracks].map(([track, { latest: row }]) => ({
+    ...fromRow(row), track, fingerprint: row.fingerprint, status: row.status,
+    ...(row.reason ? { reason: row.reason } : {}), ...(kindOf(row) ? { dismissalKind: kindOf(row) } : {}),
+    run: row.run_id, head: heads.get(row.run_id)!,
+  }))
 }
 
 const OPEN: readonly Status[] = ['new', 'still there', 'filed', 'unknown']
@@ -217,21 +244,34 @@ function decisionsOf(db: Db, run: Run): StatusRow[] {
 }
 
 /**
- * Record new, still there and resolved for a finishing run, and attach its
- * decisions to their tracks. Safe to repeat: a finish retry replaces the
- * run's lifecycle rows. A finding the reviewer dismissed and then removed
- * from the report still counts as raised by this run.
+ * What a finishing run records against the PR's earlier runs, without writing
+ * it: the earlier findings it raises again (`matched`), its findings no earlier
+ * run raised (`added`), and the earlier open findings it resolves. A finding
+ * the reviewer dismissed and then removed from the report still counts as
+ * raised by this run. One not raised again is resolved, unless the reviewer
+ * dismissed it or the code it was raised on is unchanged.
+ */
+function lifecycleOutcome(db: Db, run: Run) {
+  const final = runFindings(db, run.key)
+  const decided = decisionsOf(db, run)
+  const ids = new Set(final.map(({ findingId }) => findingId))
+  const raised = [...final, ...decided.filter((row) => !ids.has(row.finding_id)).map(fromRow)]
+  const candidates = ledger(db, run).filter(({ status }) => status !== 'resolved')
+  const { matched, added, removed } = matchFindings(candidates, raised)
+  const resolved = removed.filter((entry) => entry.status !== 'dismissed' && entry.head !== run.head)
+  return { final, decided, matched, added, resolved }
+}
+
+/**
+ * Record new, still there and resolved for a finishing run (lifecycleOutcome),
+ * and attach its decisions to their tracks. Safe to repeat: a finish retry
+ * replaces the run's lifecycle rows.
  */
 export function recordLifecycle(db: Db, run: Run): void {
   // A run that isn't code-review history (a QA run) looks for no findings, so it can't resolve or carry any.
   if (!countsAsReview(run)) return
   transaction(db, () => {
-    const final = runFindings(db, run.key)
-    const decided = decisionsOf(db, run)
-    const ids = new Set(final.map(({ findingId }) => findingId))
-    const raised = [...final, ...decided.filter((row) => !ids.has(row.finding_id)).map(fromRow)]
-    const candidates = ledger(db, run).filter(({ status }) => status !== 'resolved')
-    const { matched, added, removed } = matchFindings(candidates, raised)
+    const { final, decided, matched, added, resolved } = lifecycleOutcome(db, run)
     db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'lifecycle'").run(run.key)
     const tracks = new Map<string, string>()
     for (const { before, after } of matched) {
@@ -242,11 +282,7 @@ export function recordLifecycle(db: Db, run: Run): void {
       save(db, run, 'lifecycle', 'new', finding, finding.findingId)
       tracks.set(finding.findingId, finding.findingId)
     }
-    // Not raised again: resolved, unless the reviewer dismissed it or the code it was raised on is unchanged.
-    for (const entry of removed) {
-      if (entry.status === 'dismissed' || entry.head === run.head) continue
-      save(db, run, 'lifecycle', 'resolved', entry, entry.track)
-    }
+    for (const entry of resolved) save(db, run, 'lifecycle', 'resolved', entry, entry.track)
     const current = new Map(final.map((f) => [f.findingId, f]))
     for (const row of decided) {
       db.prepare('DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?').run(run.key, 'decision', row.finding_id)
@@ -347,6 +383,196 @@ export function runTracks(db: Db, run: Run): { tracks: Map<string, string>; reso
     else tracks.set(row.finding_id, row.track!)
   }
   return { tracks, resolved }
+}
+
+/** A run as the target view names it: what people type, and the head it reviewed. */
+export interface RunRef {
+  id: string
+  head: string
+}
+
+/** An earlier finding a run no longer raises, with the run that last raised it. */
+export interface ResolvedFinding extends Snapshot {
+  track: string
+  /** The finding's title in that run's review, when its review has one. */
+  title?: string
+  raisedBy: RunRef
+}
+
+/**
+ * The earlier findings of its PR that `run` resolves, and the newest earlier
+ * finished run they are resolved since. Before finish, what finishing it would
+ * record (lifecycleOutcome), so the posted review can say so; once finished,
+ * what it recorded. Empty for a run that isn't code-review history.
+ */
+export function resolvedFindings(db: Db, run: Run): { since: RunRef | null; findings: ResolvedFinding[] } {
+  const earlier = earlierRuns(db, run)
+  const since = earlier.length ? { id: earlier[0].id, head: earlier[0].head } : null
+  if (!countsAsReview(run) || !since) return { since, findings: [] }
+  const tracked = (db.prepare('SELECT findings_tracked_at FROM runs WHERE key = ?').get(run.key) as { findings_tracked_at: string | null }).findings_tracked_at !== null
+  let entries: (TrackedFinding & { head: string })[]
+  if (tracked) {
+    const recorded = new Set(runTracks(db, run).resolved.map(({ track }) => track))
+    entries = ledger(db, run).filter(({ track }) => recorded.has(track))
+  } else entries = lifecycleOutcome(db, run).resolved
+  const titles = new Map<string, Map<string, string>>()
+  const titleOf = (runId: string, findingId: string) => {
+    if (!titles.has(runId)) {
+      const key = earlier.find(({ id }) => id === runId)?.key
+      const review = key === undefined ? undefined : reviewRecordOf(db, key)?.review
+      titles.set(runId, new Map((review?.findings ?? []).flatMap((f) => f.title ? [[f.findingId, f.title] as const] : [])))
+    }
+    return titles.get(runId)!.get(findingId)
+  }
+  return {
+    since,
+    findings: entries.map(({ track, run: raisedIn, head, status: _status, fingerprint: _print, reason: _reason, dismissalKind: _kind, ...finding }) => {
+      const title = titleOf(raisedIn, finding.findingId)
+      return { ...finding, track, ...(title ? { title } : {}), raisedBy: { id: raisedIn, head } }
+    }),
+  }
+}
+
+/**
+ * The section a posted review ends with when its run resolves earlier
+ * findings (resolvedFindings): `## Resolved since run <id>`, one line per
+ * finding with the run that last raised it. Empty when there are none.
+ * review.json and report.md never carry it: only the PR comment does.
+ */
+export function resolvedSection(db: Db, run: Run): string {
+  const { since, findings } = resolvedFindings(db, run)
+  if (!since || !findings.length) return ''
+  const line = (f: ResolvedFinding) => {
+    const what = f.title ? `${escapeInline(f.title, { collapse: true, trim: true })} (${escapeInline(f.rule)})` : escapeInline(f.rule)
+    const where = f.path ? ` at ${escapeInline(`${f.path}:${f.startLine}`)}` : ''
+    return `- ${what}${where}, raised in run ${f.raisedBy.id}`
+  }
+  return [
+    '',
+    `## Resolved since run ${since.id}`,
+    '',
+    `${findings.length === 1 ? 'An earlier finding this run no longer raises' : 'Earlier findings this run no longer raises'}:`,
+    '',
+    ...findings.map(line),
+    '',
+  ].join('\n')
+}
+
+/** One run in a target's timeline. */
+export interface TargetRun extends RunRef {
+  seq: number
+  level: string
+  state: Run['state']
+  incremental: boolean
+  finishedAt: string | null
+  /** Findings in its review, or recorded so far while it runs. */
+  findings: number
+  /** Whether it recorded finding statuses: false while it runs, and for a run that predates them. */
+  tracked: boolean
+}
+
+/** One finding of a target, followed across its runs. */
+export interface TargetFinding extends Snapshot {
+  track: string
+  fingerprint: string
+  /**
+   * Its latest status, as the next incremental run reads it (`ledger`): a
+   * newer run raising it again reads as still there, whatever an earlier
+   * decision was. `decision` keeps that decision.
+   */
+  status: Status
+  /** New, still there, filed or unknown: what an incremental run revalidates. */
+  open: boolean
+  firstRaised: RunRef
+  /** The newest run that raised it: the snapshot and `findingId` are that run's. */
+  lastRaised: RunRef
+  /** The run that resolved it, when its status is resolved. */
+  resolvedBy?: RunRef
+  /** The reviewer's latest decision on it, and the run it was recorded on. */
+  decision?: { status: Decision; run: string; reason?: string; dismissalKind?: ReadDismissalKind }
+  /**
+   * Where a new decision goes (recordDecision): the newest finished run that
+   * raised it and still has it, with its ID there. Null when none does, such as
+   * a finding the reviewer decided on and then removed from every report.
+   */
+  decideOn: { run: string; findingId: string } | null
+}
+
+/** One target's review: its runs and its findings, merged. */
+export interface TargetView {
+  /** The target key (target.ts). */
+  target: string
+  pr: number
+  /** Its code-review runs, oldest first. QA runs look for no findings and aren't listed. */
+  runs: TargetRun[]
+  /** Each finding once, in the order they were first raised. Resolved ones stay, marked resolved. */
+  findings: TargetFinding[]
+}
+
+/**
+ * The merged view of one target (a PR, commit, range or uncommitted
+ * snapshot, by its run number `pr`): its code-review runs as a timeline, and
+ * each finding its finished runs raised, once, with its status and the runs
+ * that first and last raised it. Built on the same status rows as `ledger`.
+ * When no finished run recorded statuses, the newest one's findings stand in,
+ * with status unknown. Runs that predate statuses before a tracked run show in
+ * the timeline only: a track the first tracked run took over from one names
+ * that earlier run as raising it.
+ */
+export function targetFindings(db: Db, repo: number, pr: number): TargetView {
+  const all = runsOf(db, repo, pr).reverse()
+  const reviews = all.filter(countsAsReview)
+  const trackedKeys = new Set(allRows<{ key: number }>(db.prepare('SELECT key FROM runs WHERE repo = ? AND pr = ? AND findings_tracked_at IS NOT NULL'), repo, pr).map(({ key }) => key))
+  const ref = (run: Run): RunRef => ({ id: run.id, head: run.head })
+  const runs = reviews.map((run): TargetRun => ({
+    ...ref(run), seq: run.seq, level: run.level, state: run.state, incremental: run.incremental, finishedAt: run.finishedAt,
+    findings: runFindings(db, run.key).length, tracked: trackedKeys.has(run.key),
+  }))
+  const view = { target: targetKeyOf(db, repo, pr) ?? all[0]?.target ?? '', pr, runs }
+  const finished = reviews.filter(({ state }) => state === 'finished')
+  const byId = new Map(finished.map((run) => [run.id, run]))
+  const recordable = new Map<string, Set<string>>()
+  const canDecide = (run: Run, findingId: string) => {
+    if (!recordable.has(run.id)) recordable.set(run.id, new Set([...findingsOf(db, run.key), ...runFindings(db, run.key)].map((f) => f.findingId)))
+    return recordable.get(run.id)!.has(findingId)
+  }
+  if (!finished.some(({ key }) => trackedKeys.has(key))) {
+    const last = finished.at(-1)
+    return {
+      ...view,
+      findings: last ? runFindings(db, last.key).map((f) => ({
+        ...f, track: f.findingId, fingerprint: fingerprint(f), status: 'unknown' as const, open: true,
+        firstRaised: ref(last), lastRaised: ref(last), decideOn: { run: last.id, findingId: f.findingId },
+      })) : [],
+    }
+  }
+  // The newest finished run before `seq` that predates statuses: the baseline a first tracked run matched against.
+  const untrackedBefore = (seq: number) => finished.filter((run) => run.seq < seq && !trackedKeys.has(run.key)).at(-1)
+  const findings: TargetFinding[] = []
+  for (const [track, rows] of tracksOf(statusRows(db, 'r.repo = ? AND r.pr = ?', repo, pr))) {
+    const firstRun = byId.get(rows.first.run_id)
+    if (!firstRun) continue
+    // A track whose first row isn't new came from a run that predates statuses.
+    const baseline = rows.first.kind === 'lifecycle' && rows.first.status !== 'new' ? untrackedBefore(firstRun.seq) : undefined
+    const raising = [...(baseline ? [{ run: baseline, findingId: track }] : []), ...rows.raised.map((row) => ({ run: byId.get(row.run_id)!, findingId: row.finding_id }))]
+    if (!raising.length) continue
+    const last = rows.raised.at(-1) ?? rows.first
+    const { latest, decision } = rows
+    const target = [...raising].reverse().find(({ run, findingId }) => canDecide(run, findingId))
+    findings.push({
+      ...fromRow(last), track, fingerprint: last.fingerprint, status: latest.status, open: OPEN.includes(latest.status),
+      firstRaised: ref(raising[0].run), lastRaised: ref(raising.at(-1)!.run),
+      ...(latest.status === 'resolved' ? { resolvedBy: ref(byId.get(latest.run_id)!) } : {}),
+      ...(decision ? {
+        decision: {
+          status: decision.status as Decision, run: decision.run_id,
+          ...(decision.reason ? { reason: decision.reason } : {}), ...(kindOf(decision) ? { dismissalKind: kindOf(decision)! } : {}),
+        },
+      } : {}),
+      decideOn: target ? { run: target.run.id, findingId: target.findingId } : null,
+    })
+  }
+  return { ...view, findings }
 }
 
 type Counts = {
