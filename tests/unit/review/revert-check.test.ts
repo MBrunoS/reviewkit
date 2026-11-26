@@ -10,6 +10,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 // registry, so they run only with REVIEWKIT_E2E_INSTALL=1.
 const bundle = join(__dirname, '..', '..', '..', 'dist', 'reviewkit.mjs')
 const repos: string[] = []
+// Git runs without the machine's global or system config, so commit signing or
+// hooks there can't break these repositories, with a fixed identity.
+const isolated = {
+  GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
+}
 afterEach(() => {
   for (const r of repos.splice(0)) rmSync(r, { recursive: true, force: true })
 })
@@ -19,7 +25,7 @@ type Files = Record<string, string | null>
 function repoWith(base: Files, head: Files) {
   const repo = mkdtempSync(join(tmpdir(), 'reviewkit-revert-e2e-'))
   repos.push(repo)
-  const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { encoding: 'utf8' }).trim()
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...process.env, ...isolated } }).trim()
   git('init', '--quiet')
   const commit = (files: Files, message: string) => {
     for (const [path, text] of Object.entries(files)) {
@@ -42,7 +48,7 @@ function revertCheck({ repo, base, head, from = '.' }: ReturnType<typeof repoWit
   const tmp = join(repo, '.tmp')
   mkdirSync(tmp, { recursive: true })
   const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'revert-check', '--base', base, '--head', head, ...flags], {
-    cwd: join(repo, from), encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(tmp, 'state.db') },
+    cwd: join(repo, from), encoding: 'utf8', env: { ...process.env, ...isolated, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(tmp, 'state.db') },
   })
   expect(r.status, r.stderr + r.stdout).toBe(0)
   return { stdout: r.stdout, json: JSON.parse(readFileSync(join(repo, '.review', `local-${head.slice(0, 10)}`, 'revert-check.json'), 'utf8')) }
