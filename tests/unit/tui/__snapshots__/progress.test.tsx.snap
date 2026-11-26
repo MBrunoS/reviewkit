@@ -20,7 +20,7 @@ Revert  running · the PR's tests, with its source reverted
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 failed 1`] = `
@@ -43,7 +43,7 @@ Revert  done · 3 detects-change · 1 still-passes (new case)
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 starting 1`] = `
@@ -66,7 +66,7 @@ Revert  waiting · starts before the audit
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > offers the report once the run finishes, and opens it on enter > 60x20 finished 1`] = `
@@ -89,7 +89,7 @@ Revert  not run · no result in the workspace
 
 
 
-enter open the report · r runs · q quit"
+enter open the report · r history · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who answers it and the command that records it > 60x20 checkpoint 1`] = `
@@ -112,7 +112,7 @@ Revert  not run · the audit is done
   · report           after execute, nearby
   · handoff          after report
   · finish           after report, handoff
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 auditing 1`] = `
@@ -145,7 +145,7 @@ Revert  running · the PR's tests, with its source reverted
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · updates every second · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 failed 1`] = `
@@ -178,7 +178,7 @@ Revert  done · 3 detects-change · 1 still-passes (new case)
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · updates every second · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 starting 1`] = `
@@ -211,7 +211,7 @@ Revert  waiting · starts before the audit
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · updates every second · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > offers the report once the run finishes, and opens it on enter > 100x30 finished 1`] = `
@@ -244,7 +244,7 @@ Revert  not run · no result in the workspace
 
 
 
-enter open the report · r runs · q quit"
+enter open the report · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who answers it and the command that records it > 100x30 checkpoint 1`] = `
@@ -277,15 +277,15 @@ Revert  not run · the audit is done
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · updates every second · ? help · q quit"
 `;
 
 exports[`run progress entry points > opens an active run, and the newest run of a PR, in progress; the picker lists active runs first > picker with an active run 1`] = `
-"ReviewKit · reviews in this repository
-1 still going · 1 finished · newest first
+"ReviewKit · history                                                       enter follows its progress
+1 still going · 1 finished · newest first · as \`reviewkit status\` lists them
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-› 7-2   PR #7      standard    ▶ running  since 2026-11-26 10:00
-  7-1   PR #7      standard    2026-11-26 10:00  5 findings
+› 7-2   PR #7      h2           standard    ▶ running  since 2026-11-26 10:00
+  7-1   PR #7      h1           standard    2026-11-26 10:00  5 findings
 
 
 
@@ -310,7 +310,7 @@ exports[`run progress entry points > opens an active run, and the newest run of 
 
 
 
-j/k move · enter open · / filter · q quit"
+j/k move · enter open · / filter · ? help · q quit"
 `;
 
 exports[`run progress follows the run profile > names a Lite run's single pass, and its revert check is off > lite 1`] = `
@@ -343,7 +343,7 @@ Revert  off · Lite runs no revert check
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · updates every second · ? help · q quit"
 `;
 
 exports[`run progress follows the run profile > shows a QA run skipping the code review stages, and execute on demand only at Standard code review > qa 1`] = `
@@ -376,5 +376,5 @@ Revert  not run · no audit in this run
 
 
 
-j/k scroll · r runs · q quit · updates every second"
+r history · j/k scroll · esc back · updates every second · ? help · q quit"
 `;

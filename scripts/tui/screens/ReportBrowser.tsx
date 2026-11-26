@@ -13,7 +13,7 @@ import { Footer, Header, Rule, TabBar } from '../components/Chrome'
 import { layout, type Section } from '../components/List'
 import { findingSections, guideSections, handoffSections } from '../components/tabs'
 import { Viewport, type Row } from '../components/Viewport'
-import { HELP, helpRows } from '../components/Help'
+import { HELP, KeyHelp, keysLine } from '../components/Help'
 
 /**
  * What the reviewer can do from here, by the command it runs. Only commands a
@@ -22,7 +22,8 @@ import { HELP, helpRows } from '../components/Help'
 export const ACTIONS = [
   { key: 'f', command: 'finding file', does: 'record that you filed the finding, and where' },
   { key: 'd', command: 'finding dismiss', does: 'dismiss it: contradicted, decided or not worth it' },
-  { key: 'r', command: 'status', does: 'pick another run, finished or still going' },
+  { key: 'r', command: 'status', does: 'history: pick another run, finished or still going' },
+  { key: 's', command: 'settings', does: 'settings and doctor, read-only' },
 ] as const
 
 const KINDS = [
@@ -68,13 +69,15 @@ export function edited(value: string, input: string, key: Key): string | undefin
   return input ? value + safeText(input.replace(/[\r\n]+/g, ' ')) : undefined
 }
 
-export function ReportBrowser({ opened, source, width, height, onPick, onReload }: {
+export function ReportBrowser({ opened, source, width, height, onPick, onReload, onSettings }: {
   opened: OpenedRun
   source: ReviewSource
   width: number
   height: number
   onPick: () => void
   onReload: () => void
+  /** Opens settings and doctor; undefined when they can't open. */
+  onSettings?: () => void
 }) {
   const { exit, suspendTerminal } = useApp()
   const tabs = tabsOf(opened.review)
@@ -120,10 +123,8 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload 
 
   useInput((input, key) => {
     setMessage(undefined)
-    if (mode.name === 'help') {
-      if (key.escape || input === '?' || input === 'q' || key.return) setMode({ name: 'browse' })
-      return
-    }
+    // KeyHelp takes the keys while it is open.
+    if (mode.name === 'help') return
     if (mode.name === 'filter') {
       if (key.return) return setMode({ name: 'browse' })
       if (key.escape) { setFilter(''); return setMode({ name: 'browse' }) }
@@ -152,6 +153,7 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload 
     if (input === '?') return setMode({ name: 'help' })
     if (input === '/') return setMode({ name: 'filter' })
     if (input === 'r') return onPick()
+    if (input === 's' && onSettings) return onSettings()
     if (input === 'j' || key.downArrow) return setCursor((c) => c + 1)
     if (input === 'k' || key.upArrow) return setCursor((c) => c - 1)
     if (key.pageDown || (key.ctrl && input === 'd')) return setCursor((c) => c + Math.max(1, Math.floor(bodyHeight / 2)))
@@ -159,9 +161,11 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload 
     if (input === 'g' || key.home) return setCursor(() => 0)
     if (input === 'G' || key.end) return setCursor(() => items.length - 1)
     if (key.return || input === ' ') return setExpanded((e) => !e)
+    // esc undoes the nearest thing first: the filter, then an expanded row, then the report itself, for history.
     if (key.escape) {
       if (filter) return setFilter('')
-      return setExpanded(false)
+      if (expanded) return setExpanded(false)
+      return onPick()
     }
     const switchTo = (next: number) => { setTab((next + tabs.length) % tabs.length) }
     if (key.tab && key.shift) return switchTo(tab - 1)
@@ -176,25 +180,26 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload 
     }
   })
 
-  const body: Row[] = mode.name === 'help'
-    ? helpRows(width)
-    : rows.length ? rows : [{ key: 'empty', node: <Text color={MUTED}>{emptyText(tabName, opened, filter)}</Text> }]
-  const focus = mode.name === 'help' || !ranges.length ? ([0, 0] as const) : ranges[cursor]
+  if (mode.name === 'help') return <KeyHelp screen="report" width={width} height={height} hide={onSettings ? [] : ['s']} onClose={() => setMode({ name: 'browse' })} />
+
+  const body: Row[] = rows.length ? rows : [{ key: 'empty', node: <Text color={MUTED}>{emptyText(tabName, opened, filter)}</Text> }]
+  const focus = !ranges.length ? ([0, 0] as const) : ranges[cursor]
 
   const footer = (() => {
     if (mode.name === 'filter') return <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse>{' '}</Text><Text color={MUTED}>  enter keep · esc clear</Text></Text>
     if (mode.name === 'kind') return <Text><Text bold>Dismiss as:</Text> {KINDS.map((k) => `${k.key} ${k.kind}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
     if (mode.name === 'reason') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
     if (message) return <Text color={message.tone ? TONE[message.tone] : undefined}>{message.text}</Text>
-    if (mode.name === 'help') return <Text color={MUTED}>esc or ? closes the help</Text>
-    const keys = tabName === 'Findings' ? HELP.findings : HELP.other
-    return <Text color={MUTED}>{filter ? `/${filter} · ` : ''}{keys}</Text>
+    const prefix = filter ? `/${filter} · ` : ''
+    const counter = items.length ? `${cursor + 1}/${items.length}`.length + 1 : 0
+    const keys = keysLine(tabName === 'Findings' ? HELP.findings : HELP.other, width - prefix.length - counter, onSettings ? [] : ['s'])
+    return <Text color={MUTED}>{prefix}{keys}</Text>
   })()
 
   return (
     <Box flexDirection="column" width={width} height={height}>
       <Header review={opened.review} runId={opened.run.id} level={opened.run.level} width={width} />
-      <TabBar tabs={mode.name === 'help' ? ['Keys'] : tabs} active={mode.name === 'help' ? 0 : tab} width={width} />
+      <TabBar tabs={tabs} active={tab} width={width} />
       <Rule width={width} />
       <Viewport rows={body} focus={focus} height={bodyHeight} width={width} />
       <Footer width={width} left={footer} right={items.length && mode.name === 'browse' && !message ? `${cursor + 1}/${items.length}` : undefined} />

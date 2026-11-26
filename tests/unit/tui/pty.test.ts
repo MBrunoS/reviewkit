@@ -2,13 +2,13 @@
 // gives it back on q and on Ctrl-C with the terminal modes restored, hands the terminal to
 // $EDITOR and takes it back, and draws no colour with NO_COLOR. Runs dist/, like bin/reviewkit.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codeReview, hostileReview, INJECTED } from './fixtures'
 import { helpText } from '../../../scripts/review/cli'
 import { makeRepo, seedActive, seedRun } from './seed'
-import { edit, GIT_ENV, seedGit, TASK } from './git-seed'
+import { edit, GIT_ENV, LIST, seedGit, TASK } from './git-seed'
 
 const clone = join(__dirname, '..', '..', '..')
 const bundle = join(clone, 'dist', 'reviewkit.mjs')
@@ -201,4 +201,56 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     expect(colours(result.output)).toBe(0)
     expect(result.output).toContain('›')
   })
+
+  it('opens every screen on runs the CLI made, one finished and one still going, and leaves cleanly', () => {
+    // Both runs come from the CLI alone, as an agent's would: run start, a finding, the report and the stages.
+    const fresh = seedGit(join(dir, 'fresh'))
+    const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db') }
+    const cli = (args: string[], input?: string) => {
+      const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { cwd: fresh.root, env: { ...env, ...extra }, encoding: 'utf8', input })
+      expect(result.status, `reviewkit ${args.join(' ')}: ${result.stderr}`).toBe(0)
+      return result.stdout
+    }
+    fresh.put('src/task.ts', edit(TASK, [2]))
+    const [, finished, workspace] = /→ run ([^\s,]+), workspace (\S+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'Retry saves once', '--lite']))!
+    cli(['stage', 'begin', finished, 'report'])
+    const finding = JSON.parse(cli(['finding', 'add', finished, '--json'], JSON.stringify({
+      category: 'Should fix', risk: 'M', path: 'src/task.ts', startLine: 3, endLine: 3, quote: 'export const task2 = 2', rule: 'Retry safety', evidence: 'A retry can create a second task.',
+    }))) as { findingId: string }
+    writeFileSync(join(fresh.root, workspace, 'report-prose.json'), JSON.stringify({
+      summary: "- Retries a failed save once.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Retry | `src/task.ts:3` | Intent |",
+      details: { [finding.findingId]: { title: 'A retry can save the task twice', what: 'A retried save creates a second task.', reason: 'Users see duplicate tasks.', fix: 'Send an idempotency key with the save.' } },
+    }))
+    cli(['report', finished])
+    cli(['stage', 'done', finished, 'report'])
+    cli(['stage', 'begin', finished, 'finish'])
+    cli(['report', finished, '--final'])
+    cli(['stage', 'done', finished, 'finish'])
+    fresh.put('src/list.ts', edit(LIST, [4]))
+    const going = /→ run ([^\s,]+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'List tasks', '--lite']))![1]
+    expect(cli(['status'])).toContain(finished)
+
+    const result = drive(['ui'], [
+      // The report: the newest finished review. Dismiss its finding, as `finding dismiss` does.
+      { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Report' }, { send: '\u001B' },
+      { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Dismiss as' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
+      // History: both runs, the one still going first.
+      { send: 'r' }, { wait: 'newest first' }, { wait: going }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
+      // Run progress of the run still going.
+      { wait: 'newest first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: `run ${going}` }, { wait: 'Next: report' },
+      { send: '?' }, { wait: 'Keys: Run progress' }, { send: '\u001B' },
+      // Settings, then the doctor in its child process, then back to run progress.
+      { wait: 'Next: report' }, { send: 's' }, { wait: 'Optional stages' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
+      { wait: 'Optional stages' }, { send: '2' }, { wait: 'to fix before a review', timeout: 60 }, { send: '\u001B' }, { wait: 'Next: report' },
+      // esc from run progress: history. Then the start wizard from history, and back.
+      { send: '\u001B' }, { wait: 'newest first' }, { send: 'n' }, { wait: 'start a review' }, { send: '?' }, { wait: 'Keys: Start a review' },
+      { send: '\u001B' }, { wait: 'start a review' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'newest first' }, { sleep: 0.2 }, { send: 'q' },
+    ], extra, fresh.root)
+    if (result.timedOut) console.log(result.output.slice(-3000).replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, ''))
+    leftCleanly(result)
+    // The dismissal went through the CLI's own code; settings and the doctor wrote no settings file.
+    expect(JSON.parse(cli(['finding', 'status', finished, '--json'])).findings[0]).toMatchObject({ decision: 'dismissed' })
+    expect(existsSync(env.REVIEWKIT_CONFIG_DIR!)).toBe(false)
+    expect(cli(['status', going])).toContain('active')
+  }, 120_000)
 })

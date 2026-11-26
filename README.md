@@ -48,7 +48,7 @@ The same entry point does the rest:
 | `/reviewkit:review cost 123` | Tokens the review used, per stage and model |
 | `/reviewkit:review clean` | Remove review workspaces |
 
-In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`. Manual installation also puts `reviewkit` in your terminal. `reviewkit help` lists the commands a person types: `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more. `reviewkit help agent` lists the plumbing the review skills run for you.
+In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`. Manual installation also puts `reviewkit` in your terminal. `reviewkit help` lists the commands a person types: `ui` (the terminal UI: start, follow and read reviews, with this repository's history, your settings and `doctor` a key away; plain `reviewkit` in a terminal opens it), `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more. `reviewkit help agent` lists the plumbing the review skills run for you.
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 
@@ -64,7 +64,7 @@ Reviews work on any PR description. ReviewKit also ships an optional [PR templat
 | [Choosing a review](docs/choosing-a-review.md) | Which target, which level (and what routing picks), and when to use QA |
 | [How it works](docs/how-it-works.md) | The idea, the two phases, each stage, and the rules behind the findings |
 | [Reading the report](docs/the-report.md) | The verdict line, the finding categories, every section |
-| [Browsing a review in the terminal](docs/tui.md) | `reviewkit ui`: start a review with its routing and estimates in view, follow its progress, then read the finished review full screen, with keys to file or dismiss findings |
+| [Browsing a review in the terminal](docs/tui.md) | `reviewkit ui`: start a review with its routing and estimates in view, follow its progress, then read the finished review full screen, with keys to file or dismiss findings; history of this repository's runs, and your settings and `doctor` at a key |
 | [QA mode](docs/testing-a-change.md) | Testing a change without a code review: planned cases, probes on the running app, a checklist |
 | [The revert check](docs/revert-check.md) | How a test is proven to depend on the change |
 | [Budgets and evidence reuse](docs/budgets.md) | Investigation limits, the soft token budget, and how stages reuse what they found |
