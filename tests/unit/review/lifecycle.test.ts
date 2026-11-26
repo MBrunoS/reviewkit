@@ -446,6 +446,11 @@ describe('one review per target', () => {
         { findingId: fixed.findingId, status: 'unknown' },
       ],
     })
+    // A decision on the stand-in run shows, though its status stays unknown, as the next run reads it.
+    recordDecision(db, getRun(db, repo, first.id)!, [fixed.findingId], 'dismissed', undefined, 'not-worth-it')
+    expect(targetFindings(db, repo, 42).findings[1]).toMatchObject({
+      status: 'unknown', open: true, decision: { status: 'dismissed', run: first.id, dismissalKind: 'not-worth-it' },
+    })
     const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
     addFinding(db, repo, second.id, input({ startLine: 8, endLine: 9 }))
     reportDone(second)

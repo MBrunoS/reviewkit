@@ -70,8 +70,8 @@ F3  new  logging  src/log.ts:8  raised in run 42-2 (bbbbbbbbbbbb)
 - **Runs:** the target's code-review runs, oldest first, whatever their state. QA runs look for no findings and aren't listed.
 - **Findings:** each finding of a finished run once, in the order they were first raised. It names the newest run that raised it, and its ID and details are that run's.
 - **Status:** the latest one, as the next incremental run reads it. A finding filed in one run and raised again in the next reads as still there, and the line keeps the filing (`filed in run 42-1`).
-- **Resolved findings stay,** marked with the run that resolved them.
-- **No statuses yet:** when no finished run of the target recorded statuses, the newest one's findings stand in, with status unknown.
+- **Resolved findings stay,** marked with the run that resolved them. A finding raised again after it was resolved starts a new track, as it does for the next incremental run, so it's listed twice: once resolved, once new.
+- **No statuses yet:** when no finished run of the target recorded statuses, the newest one's findings stand in, with status unknown. A decision on that run shows under `decision`, and the status stays unknown, since the next incremental run doesn't read it either.
 
 `<run>` works as before: one run's findings, and the ones it resolved.
 

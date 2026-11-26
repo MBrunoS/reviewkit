@@ -493,7 +493,10 @@ export interface TargetFinding extends Snapshot {
   /**
    * Where a new decision goes (recordDecision): the newest finished run that
    * raised it and still has it, with its ID there. Null when none does, such as
-   * a finding the reviewer decided on and then removed from every report.
+   * a finding the reviewer decided on and then removed from every report. When
+   * that run predates statuses, the decision shows in `decision` while it is
+   * the stand-in run (status unknown), but a later run's status isn't changed
+   * by it: the next incremental run doesn't read it either.
    */
   decideOn: { run: string; findingId: string } | null
 }
@@ -538,11 +541,14 @@ export function targetFindings(db: Db, repo: number, pr: number): TargetView {
   }
   if (!finished.some(({ key }) => trackedKeys.has(key))) {
     const last = finished.at(-1)
+    // Decisions on a run that predates statuses have no track, so `ledger` never reads them; the stand-in run's own still show.
     return {
       ...view,
-      findings: last ? runFindings(db, last.key).map((f) => ({
+      findings: last ? runStatus(db, last).findings.map(({ status: _status, decision, reason, dismissalKind, ...f }) => ({
         ...f, track: f.findingId, fingerprint: fingerprint(f), status: 'unknown' as const, open: true,
-        firstRaised: ref(last), lastRaised: ref(last), decideOn: { run: last.id, findingId: f.findingId },
+        firstRaised: ref(last), lastRaised: ref(last),
+        ...(decision ? { decision: { status: decision as Decision, run: last.id, ...(reason ? { reason } : {}), ...(dismissalKind ? { dismissalKind } : {}) } } : {}),
+        decideOn: { run: last.id, findingId: f.findingId },
       })) : [],
     }
   }
