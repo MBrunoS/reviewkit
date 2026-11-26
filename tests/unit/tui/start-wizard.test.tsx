@@ -3,6 +3,7 @@
 // offered only when the project can run the app, and the whole way through to a run
 // that run progress then follows. The preview and run start run as the TUI runs them,
 // in child processes from dist/ (`pnpm build` first).
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { App, type Size } from '../../../scripts/tui/app'
 import { openSource } from '../../../scripts/tui/source'
+import { commandLine } from '../../../scripts/tui/start'
 import { openStarter, type Starter } from '../../../scripts/tui/start-preview'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
 import { codeReview, INJECTED, PAYLOADS } from './fixtures'
@@ -103,7 +105,9 @@ describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
     await view.press(KEY.enter)
     // A new exclude is a new preview: wait for it, so the frame doesn't depend on its timing.
     frames.excluded = await view.until((now) => !now.includes('Working out'))
-    expect(frames.excluded).toContain('--exclude src/list.ts')
+    const rows = frames.excluded.split('\n')
+    const at = rows.findIndex((line) => line.startsWith('$ '))
+    expect(rows[at].padEnd(size.columns) + rows[at + 1]).toContain('--exclude src/list.ts')
     frames.full = await view.press('j')
     expect(frames.full).toContain('Unavailable: commits, ranges')
     await view.press('k', 'x', 'k', 'k', KEY.enter)
@@ -140,7 +144,7 @@ describe('the start wizard', () => {
     expect(typed).not.toMatch(INJECTED)
     const purpose = await view.press(KEY.enter)
     expect(purpose).toContain('step 2/4')
-    expect(purpose).toContain('$ reviewkit run start --range HEAD~2..HEADred')
+    expect(purpose).toContain("$ reviewkit run start --range 'HEAD~2..HEADred'")
     view.close()
   }, 60_000)
 
@@ -196,6 +200,64 @@ describe('the start wizard', () => {
     const refused = await view.press(KEY.enter)
     expect(refused).toContain('run start refused (exit 1)')
     expect(view.app.lastFrame()).not.toMatch(INJECTED)
+    view.close()
+  }, 60_000)
+})
+
+describe('the command the wizard shows', () => {
+  /** The real preview, and a run start that records the arguments it was given instead of running. */
+  function recording() {
+    const ran: string[][] = []
+    const starter: Starter = { ...openStarter(repo.root), start: async (argv) => { ran.push(argv); return { code: 1, stdout: '', stderr: 'recorded' } } }
+    return { starter, ran }
+  }
+  const intent = `Retry  the save  once; don't  lose $(it) ${'x'.repeat(120)}`
+
+  async function toConfirm(view: ReturnType<typeof open>) {
+    await view.until('(snapshot')
+    await view.press(KEY.enter)
+    await view.press(intent)
+    await view.press(KEY.enter, KEY.enter)
+    await view.until('Automatic → Lite')
+    return view.press('j', 'j', KEY.enter)
+  }
+
+  it('is drawn whole and exact, and a shell reads what is drawn back to the arguments run start gets', async () => {
+    repo.put('src/task.ts', edit(TASK, [4]))
+    const size = { columns: 60, rows: 20 }
+    const { starter, ran } = recording()
+    const view = open(size, { starter })
+    const confirm = await toConfirm(view)
+    // Too long for the rows under the body: the start of it, and a marker.
+    expect(confirm).toMatch(/… \d+ more rows?: c shows the whole command/)
+    const whole = await view.press('c')
+    fits(whole, size)
+    const lines = whole.split('\n')
+    const count = Number(/the whole command, above: (\d+) rows/.exec(whole)![1])
+    // Every row but the last is the full width, so a row ending in a space is padded back to it.
+    const drawn = lines.slice(3, 3 + count).map((line, i) => (i < count - 1 ? line.padEnd(size.columns) : line)).join('')
+    await view.press('c')
+    await view.press(KEY.enter)
+    expect(ran).toHaveLength(1)
+    expect(drawn).toBe(`$ ${commandLine(ran[0])}`)
+    expect(drawn).toContain(`'Retry  the save  once; don'\\''t  lose $(it) x`)
+    const shell = spawnSync('sh', ['-c', `set -- ${drawn.replace(/^\$ reviewkit /, '')}; printf '%s\\0' "$@"`], { encoding: 'utf8' })
+    expect(shell.stdout.split('\0').slice(0, -1)).toEqual(ran[0])
+    expect(ran[0]).toContain(intent)
+    view.close()
+  }, 60_000)
+
+  it('marks what it leaves out at 40×10, and the rest scrolls into view', async () => {
+    repo.put('src/task.ts', edit(TASK, [4]))
+    const size = { columns: 40, rows: 10 }
+    const view = open(size, recording())
+    const confirm = await toConfirm(view)
+    fits(confirm, size)
+    expect(confirm).toMatch(/… \d+ more rows?: c shows/)
+    expect(confirm).not.toContain('--standard')
+    let seen = await view.press('c')
+    for (let i = 0; i < 10 && !seen.includes('--standard'); i++) seen = await view.press('j')
+    expect(seen).toContain('--standard')
     view.close()
   }, 60_000)
 })

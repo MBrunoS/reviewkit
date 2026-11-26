@@ -10,7 +10,9 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { repoKey } from '../../../scripts/review/repo'
 import { ensureRepo, getRun, openDb, runEstimateOf } from '../../../scripts/review/state'
-import { previewInChild, type PreviewInput, type StartPreview } from '../../../scripts/tui/start-preview'
+import { describeTarget } from '../../../scripts/review/target'
+import { startArgv, startedRun, type TargetChoice } from '../../../scripts/tui/start'
+import { previewEnv, previewInChild, runCli, type PreviewInput, type StartPreview } from '../../../scripts/tui/start-preview'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
 import { codeReview } from './fixtures'
 import { seedRun } from './seed'
@@ -25,11 +27,13 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reviewkit-start-preview-'))
   repo = seedGit(join(dir, 'repo'))
   restore = useEnv({
+    REVIEWKIT_SESSION: '', REVIEWKIT_HEADLESS_RUN: '',
     ...GIT_ENV, PATH: `${repo.tools}:${process.env.PATH}`, TMPDIR: dir,
     REVIEWKIT_STATE_DB: join(dir, 'state.db'), REVIEWKIT_CONFIG_DIR: join(dir, 'config'),
     CLAUDE_CONFIG_DIR: join(dir, 'claude'), CODEX_HOME: join(dir, 'codex'),
   })
   delete process.env.REVIEWKIT_SESSION
+  delete process.env.REVIEWKIT_HEADLESS_RUN
 })
 afterEach(() => {
   restore()
@@ -190,4 +194,93 @@ describe('previewing a start', () => {
       execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, 'run', 'cancel', id], { cwd: repo.root, env: process.env, stdio: 'ignore' })
     }
   })
+})
+
+/**
+ * Preview `target`, then run `run start …args` for it, and check the two agree: the target,
+ * what it builds on, the route, the excluded files and the estimate at the level run start used.
+ */
+async function agrees(target: TargetChoice, args: string[], input: Partial<PreviewInput> = {}): Promise<StartPreview> {
+  const shown = await preview({ target, ...input })
+  expect(shown.problem).toBeUndefined()
+  const started = runStart(...args)
+  expect(started.status, started.stderr).toBe(0)
+  const id = /→ run (\S+),/.exec(started.stdout)![1]
+  const db = openDb(join(dir, 'state.db'))
+  try {
+    const run = getRun(db, ensureRepo(db, repoKey(repo.root)), id)!
+    expect(shown.label).toBe(describeTarget(run.target))
+    expect(shown.route).toMatchObject({ level: run.config!.routing!.automatic, reason: run.config!.routing!.reason })
+    expect(run.incremental).toBe(shown.incremental !== undefined)
+    expect(run.previous ?? undefined).toBe(shown.incremental?.run)
+    expect(shown.change!.excluded).toBe(run.config!.exclude!.files.length)
+    expect(shown.estimates.find((e) => e.level === run.level)!.inputTokens).toBe(runEstimateOf(db, run.key)!.inputTokens)
+  } finally {
+    db.close()
+  }
+  execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, 'run', 'cancel', id], { cwd: repo.root, env: process.env, stdio: 'ignore' })
+  return shown
+}
+
+describe('the preview and run start, side by side', () => {
+  it('agree on uncommitted work, with and without an intent, and on only what is staged', async () => {
+    repo.put('src/task.ts', edit(TASK, [3, 4]))
+    repo.put('src/new.ts', 'export const fresh = 1\n')
+    await agrees({ kind: 'uncommitted', staged: false }, ['--uncommitted'])
+    await agrees({ kind: 'uncommitted', staged: false, intent: 'Retry saves' }, ['--uncommitted', '--intent', 'Retry saves', '--standard'])
+    repo.git('add', 'src/new.ts')
+    const staged = await agrees({ kind: 'uncommitted', staged: true }, ['--uncommitted', '--staged'])
+    expect(staged.change).toMatchObject({ files: 1, lines: 1 })
+  }, 60_000)
+
+  it('agree on a PR in this clone, and on an incremental review of it', async () => {
+    // origin is this repository, so run start's fetches stay on this machine.
+    repo.git('remote', 'set-url', 'origin', '.')
+    repo.git('checkout', '-q', '-b', 'task')
+    const first = repo.commit('Save tasks', { 'src/task.ts': edit(TASK, [1, 2]) })
+    repo.git('update-ref', 'refs/pull/7/head', first)
+    repo.openPr(first)
+    await agrees({ kind: 'pr', pr: 7 }, ['7'])
+
+    seedRun(join(dir, 'state.db'), repo.root, codeReview(), { head: first, mergeBase: repo.git('rev-parse', 'main') })
+    const next = repo.commit('List tasks', { 'src/list.ts': edit(LIST, [5]) })
+    repo.git('update-ref', 'refs/pull/7/head', next)
+    repo.openPr(next)
+    const incremental = await agrees({ kind: 'pr', pr: 7 }, ['7'])
+    expect(incremental.incremental).toBeDefined()
+    expect(incremental.asOf).toMatch(/^As of your last fetch/)
+  }, 60_000)
+
+  it('agree with the project\'s own excludes, and on a risk path', async () => {
+    repo.git('checkout', '-q', '-b', 'task')
+    repo.commit('Save tasks', { 'src/task.ts': edit(TASK, [1, 2]), 'src/list.ts': edit(LIST, [1]), 'src/payments/charge.ts': 'export const charge = 1\n' })
+    repo.put('.reviewkit/config.json', JSON.stringify({ exclude: ['src/list.ts'] }))
+    const shown = await agrees({ kind: 'commit', rev: 'HEAD' }, ['--commit', 'HEAD'])
+    expect(shown.change!.excluded).toBe(1)
+    expect(shown.route).toMatchObject({ level: 'deep', risk: true })
+  }, 60_000)
+})
+
+describe('the run the wizard starts', () => {
+  it('belongs to no session, even with REVIEWKIT_SESSION set in the shell, so an agent can resume it', async () => {
+    repo.git('checkout', '-q', '-b', 'task')
+    repo.commit('Save tasks', { 'src/task.ts': edit(TASK, [1]) })
+    process.env.REVIEWKIT_SESSION = '11111111-1111-4111-8111-111111111111'
+    process.env.REVIEWKIT_HEADLESS_RUN = 'x-1'
+    expect(previewEnv(repo.root, dir).REVIEWKIT_SESSION).toBeUndefined()
+    const outcome = await runCli(repo.root, startArgv({ target: { kind: 'commit', rev: 'HEAD' }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] }))
+    expect(outcome.code, outcome.stderr).toBe(0)
+    const id = startedRun(outcome.stdout)!.id
+    const db = openDb(join(dir, 'state.db'))
+    try {
+      expect(getRun(db, ensureRepo(db, repoKey(repo.root)), id)!.coordinatorSession).toBeUndefined()
+    } finally {
+      db.close()
+    }
+    // What the review skill runs when asked to resume it, from its own session.
+    const resumed = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, 'run', 'resume', id, '--session', '22222222-2222-4222-8222-222222222222'],
+      { cwd: repo.root, encoding: 'utf8', env: { ...process.env, REVIEWKIT_SESSION: '22222222-2222-4222-8222-222222222222' } })
+    expect(resumed.status, resumed.stderr).toBe(0)
+    expect(resumed.stdout).toContain(`run ${id}: resumed`)
+  }, 60_000)
 })

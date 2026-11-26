@@ -132,8 +132,8 @@ Deep: ~1.5M tokens · a rough guess
 
 
 ────────────────────────────────────────────────────────────
-$ reviewkit run start --range origin/main..HEAD --deep
---exclude src/list.ts
+$ reviewkit run start --range origin/main..HEAD --deep --exc
+lude src/list.ts
 j/k move · enter choose · x remove · esc back · q quit
 "
 `;
@@ -155,8 +155,8 @@ Deep: ~1.5M tokens · a rough guess
     finished review; --full reviews all of it again.
     A run already going  stop and say so (default)
 ────────────────────────────────────────────────────────────
-$ reviewkit run start --range origin/main..HEAD --deep
---exclude src/list.ts
+$ reviewkit run start --range origin/main..HEAD --deep --exc
+lude src/list.ts
 j/k move · enter choose · esc back · q quit
 "
 `;

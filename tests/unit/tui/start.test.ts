@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process'
 import { COMMAND_REGISTRY, parseCommand, RUN_COMMANDS } from '../../../scripts/review/cli'
 import {
-  commandLine, estimateText, excludeGlobProblem, intentProblem, levelProblem, prProblem, qaProblem, rangeProblem, revProblem,
+  commandLine, estimateText, excludeGlobProblem, shellQuote, intentProblem, levelProblem, prProblem, qaProblem, rangeProblem, revProblem,
   startArgv, startedRun, WIZARD_ACTIONS, type StartChoice,
 } from '../../../scripts/tui/start'
 
@@ -84,6 +84,16 @@ describe('the run start command', () => {
     expect(line).toBe(`reviewkit run start --uncommitted --intent 'Don'\\''t save twice; $(id) "q" \\ ~ *' --standard --exclude 'vendor/**' --exclude 'a,b/*.ts'`)
     const shell = spawnSync('sh', ['-c', `set -- ${line.replace(/^reviewkit /, '')}; printf '%s\\0' "$@"`], { encoding: 'utf8' })
     expect(shell.stdout.split('\0').slice(0, -1)).toEqual(argv)
+  })
+
+  it('quotes what zsh would expand: ~ and ^ (EXTENDED_GLOB) and a leading =', () => {
+    expect(shellQuote('HEAD~1')).toBe("'HEAD~1'")
+    expect(shellQuote('HEAD^')).toBe("'HEAD^'")
+    expect(shellQuote('origin/main..HEAD')).toBe('origin/main..HEAD')
+    expect(shellQuote('=ls')).toBe("'=ls'")
+    expect(shellQuote('--standard')).toBe('--standard')
+    const argv = startArgv(choice({ target: { kind: 'range', range: 'HEAD~2..HEAD^' } }))
+    expect(commandLine(argv)).toBe("reviewkit run start --range 'HEAD~2..HEAD^'")
   })
 
   it('runs only commands a person types', () => {

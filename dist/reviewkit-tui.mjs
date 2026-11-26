@@ -34831,7 +34831,13 @@ function startArgv(choice) {
   return argv;
 }
 function shellQuote(arg) {
-  return /^[A-Za-z0-9_@%+=:,./~^-]+$/.test(arg) && !arg.startsWith("~") ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) && !arg.startsWith("=") ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+function commandRows(command, width) {
+  const size = Math.max(1, width);
+  const rows = [];
+  for (let at2 = 0; at2 < command.length; at2 += size) rows.push(command.slice(at2, at2 + size));
+  return rows.length ? rows : [""];
 }
 var commandLine = (argv) => ["reviewkit", ...argv].map(shellQuote).join(" ");
 function startedRun(stdout) {
@@ -34899,6 +34905,8 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const [existing, setExisting] = (0, import_react40.useState)("refuse");
   const [exclude, setExclude] = (0, import_react40.useState)([]);
   const [advanced, setAdvanced] = (0, import_react40.useState)(false);
+  const [showCommand, setShowCommand] = (0, import_react40.useState)(false);
+  const [commandTop, setCommandTop] = (0, import_react40.useState)(0);
   const [prompt, setShownPrompt] = (0, import_react40.useState)();
   const live2 = (0, import_react40.useRef)(void 0);
   const setPrompt = (next) => {
@@ -35090,6 +35098,17 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       return;
     }
     if (step === "starting") return;
+    if (showCommand) {
+      if (input === "q") return exit();
+      if (input === "c" || key.escape || key.return) return setShowCommand(false);
+      if (input === "j" || key.downArrow) return setCommandTop((top) => Math.min(top + 1, lastRow.current));
+      if (input === "k" || key.upArrow) return setCommandTop((top) => Math.max(0, top - 1));
+      return;
+    }
+    if (input === "c" && argv && step !== "done") {
+      setCommandTop(0);
+      return setShowCommand(true);
+    }
     if (step === "done") {
       if (input === "q") return exit();
       if (key.return && started) return onStarted(started.id);
@@ -35117,12 +35136,21 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const rows = [];
   const text2 = (key, line, color, bold = false) => rows.push({ key, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color, bold, children: line }) });
   let focus = [0, 0];
-  if (step === "level" || step === "confirm") {
+  const commandText = argv ? `$ ${commandLine(argv)}` : target ? "" : "$ reviewkit run start";
+  const allCommandRows = commandText ? commandRows(commandText, width) : [];
+  const commandRoom = Math.max(1, Math.min(3, height - 9));
+  if (showCommand && argv) {
+    for (const [i, line] of allCommandRows.entries()) text2(`cmd:${i}`, line, ACCENT);
+    lastRow.current = Math.max(0, rows.length - 1);
+    const top = Math.min(commandTop, lastRow.current);
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, height - 8) - 1)];
+  } else if (step === "level" || step === "confirm") {
     const data = current?.data;
     if (!current || !current.data && !current.error) text2("pending", "Working out the level and estimates: git and gh run in the background\u2026", MUTED);
     else if (current.error) for (const [i, line] of wrap(`Couldn't preview: ${current.error}`, width - 2).entries()) text2(`err:${i}`, `${i ? "  " : `${TONE_GLYPH.warn} `}${line}`, TONE.warn);
     else if (data) {
       if (data.problem) for (const [i, line] of wrap(data.problem, width - 2).entries()) text2(`problem:${i}`, `${i ? "  " : `${TONE_GLYPH.warn} `}${line}`, TONE.warn);
+      if (data.asOf) for (const [i, line] of wrap(data.asOf, width - 2).entries()) text2(`asof:${i}`, line, MUTED);
       if (data.change) {
         const since = data.incremental ? ` \xB7 incremental: the commits since run ${data.incremental.run} (${data.incremental.since})` : "";
         text2("change", truncate(`${data.label}: ${data.change.files} file${data.change.files === 1 ? "" : "s"}, ${data.change.lines} lines changed${data.change.excluded ? `, ${data.change.excluded} excluded` : ""}${since}`, width), MUTED);
@@ -35135,8 +35163,9 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     }
     text2("gap", " ");
   }
-  if (step === "starting") {
-    text2("running", `Running ${argv ? commandLine(argv) : "run start"}`, ACCENT, true);
+  if (showCommand && argv) {
+  } else if (step === "starting") {
+    text2("running", "Running the command below.", ACCENT, true);
     for (const [i, line] of wrap("run start fetches a PR first, captures the diff, routes it and writes the run's workspace. It takes a few seconds; nothing reviews it yet.", width - 2).entries()) text2(`about:${i}`, line, MUTED);
   } else if (step === "done" && outcome) {
     const ok = outcome.code === 0;
@@ -35144,8 +35173,8 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     text2("head", head, started ? TONE.good : ok ? TONE.warn : TONE.bad, true);
     if (started) {
       for (const [n, entry] of nextSteps(started.id, { waiting: /Confirmation required/.test(outcome.stdout) }).entries()) {
-        const command2 = entry.startsWith("  ");
-        for (const [w, line] of wrap(entry.trim(), width - (command2 ? 6 : 2)).entries()) text2(`next:${n}:${w}`, `${command2 ? "    " : ""}${line}`, command2 ? ACCENT : void 0);
+        const command = entry.startsWith("  ");
+        for (const [w, line] of wrap(entry.trim(), width - (command ? 6 : 2)).entries()) text2(`next:${n}:${w}`, `${command ? "    " : ""}${line}`, command ? ACCENT : void 0);
       }
       text2("gap2", " ");
     }
@@ -35176,8 +35205,9 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       }
     }
   }
-  const command = argv ? commandLine(argv) : target ? "" : "reviewkit run start";
-  const commandLines = command ? wrap(`$ ${command}`, width).slice(0, 3) : [truncate(argvProblem ?? "", width)];
+  const room = allCommandRows.length > commandRoom ? Math.max(2, commandRoom) : commandRoom;
+  const elided = allCommandRows.length > room;
+  const commandLines = !commandText ? [truncate(argvProblem ?? "", width)] : showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, width)] : elided ? [...allCommandRows.slice(0, room - 1), truncate(`\u2026 ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? "" : "s"}: c shows the whole command`, width)] : allCommandRows;
   const stepIndex = STEPS.indexOf(step);
   const right = stepIndex >= 0 ? `step ${stepIndex + 1}/${STEPS.length} \xB7 ${step}` : step === "starting" ? "starting" : "started";
   const promptError = prompt?.error ? truncate(`${TONE_GLYPH.bad} ${prompt.error}`, width) : void 0;
@@ -35191,7 +35221,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     prompt.text,
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { inverse: true, children: " " }),
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
-  ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: step === "starting" ? "run start is working\u2026" : step === "done" ? started ? "enter follow its progress \xB7 j/k scroll \xB7 q quit" : "enter or esc back to the options \xB7 j/k scroll \xB7 q quit" : `j/k move \xB7 enter choose${step === "confirm" && selected?.id === "exclude" ? " \xB7 x remove" : ""} \xB7 esc back \xB7 q quit` });
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: showCommand ? "j/k scroll \xB7 c or esc back" : step === "starting" ? "run start is working\u2026" : step === "done" ? started ? "enter follow its progress \xB7 j/k scroll \xB7 q quit" : "enter or esc back to the options \xB7 j/k scroll \xB7 q quit" : `j/k move \xB7 enter choose${step === "confirm" && selected?.id === "exclude" ? " \xB7 x remove" : ""}${elided ? " \xB7 c command" : ""} \xB7 esc back \xB7 q quit` });
   return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
       /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate("ReviewKit \xB7 start a review", Math.max(1, width - right.length - 2)) }),
@@ -35201,7 +35231,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Rule, { width }),
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows, focus, height: bodyHeight, width }),
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Rule, { width }),
-    commandLines.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: argv ? ACCENT : MUTED, wrap: "truncate-end", children: line }) }, `cmd:${i}`)),
+    commandLines.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED, wrap: "truncate-end", children: line }) }, `cmd:${i}`)),
     promptError ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: promptError }) }) : null,
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Footer, { width, left: footer })
   ] });
@@ -35610,11 +35640,11 @@ function previewStart(input) {
     notes.push(line);
   };
   const target = input.target ?? detectTarget();
+  const root = repoRoot();
   const sh = (cmd, args, trim = true) => {
-    const output = execFileSync9(cmd, args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+    const output = execFileSync9(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
     return trim ? output.trim() : output;
   };
-  const root = repoRoot();
   const testing = input.purpose === "qa";
   const local = target.kind === "commit" ? { commit: target.rev } : target.kind === "range" ? { range: target.range } : target.kind === "uncommitted" ? { uncommitted: true, staged: target.staged } : void 0;
   const fallbackLabel = target.kind === "pr" ? `PR #${target.pr}` : target.kind === "commit" ? `commit ${target.rev}` : target.kind === "range" ? `range ${target.range}` : `${target.staged ? "staged" : "uncommitted"} changes`;
@@ -35629,6 +35659,7 @@ function previewStart(input) {
   let key;
   let head;
   let mergeBase;
+  let asOf;
   if (local) {
     let resolved;
     try {
@@ -35659,6 +35690,7 @@ function previewStart(input) {
     } catch {
       return stop(`origin/${view.baseRefName}, PR #${pr}'s base, isn't in this clone or shares no history with its head. run start fetches it`, describeTarget(key));
     }
+    asOf = `As of your last fetch: the PR's head and origin/${view.baseRefName} as this clone has them. run start fetches both first, so its diff and estimates can differ.`;
   }
   const label = describeTarget(key);
   const opened = readOnlyDb(root);
@@ -35766,6 +35798,7 @@ function previewStart(input) {
       change: { files: routed2.length, lines: changedLines(routed2), excluded: capture.excludedFiles.length },
       ...builtOn ? { incremental: { run: builtOn.id, since: short(builtOn.head) } } : {},
       ...unchanged ? { unchanged } : {},
+      ...asOf ? { asOf } : {},
       route: { level: depth.level, reason: depth.reason, risk: depth.risk },
       estimates
     };
@@ -35799,7 +35832,7 @@ var firstLine = (text2, fallback) => text2.split("\n").map((line) => line.trim()
 function previewEnv(root, objects) {
   const own = execFileSync9("git", ["rev-parse", "--path-format=absolute", "--git-path", "objects"], { cwd: root, encoding: "utf8", stdio: noInput("pipe") }).trim();
   const alternates = [own, process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(":");
-  return { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" };
+  return { ...withoutSession(process.env), GIT_OPTIONAL_LOCKS: "0", GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" };
 }
 function previewInChild(root, input, signal, bundle = tuiBundle()) {
   return new Promise((resolve3, reject) => {
@@ -35828,12 +35861,18 @@ function previewInChild(root, input, signal, bundle = tuiBundle()) {
     );
   });
 }
+var SESSION_ENV = ["REVIEWKIT_SESSION", "REVIEWKIT_HEADLESS_RUN", "REVIEWKIT_HEADLESS_STAGE"];
+function withoutSession(env3) {
+  const clean2 = { ...env3 };
+  for (const name of SESSION_ENV) delete clean2[name];
+  return clean2;
+}
 function runCli(root, argv, signal, bundle = cliBundle()) {
   return new Promise((resolve3) => {
     execFile2(
       process.execPath,
       ["--disable-warning=ExperimentalWarning", bundle, ...argv],
-      { cwd: root, signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 6e4 },
+      { cwd: root, env: withoutSession(process.env), signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 6e4 },
       (error, stdout, stderr) => {
         const code = error ? typeof error.code === "number" ? error.code : 1 : 0;
         resolve3({ code, stdout, stderr: stderr || (error && !stdout ? error.message : "") });

@@ -14,7 +14,7 @@ import { Box, Text, useApp, useInput } from 'ink'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
 import { safeText, truncate, wrap } from '../model'
 import {
-  commandLine, estimateText, excludeGlobProblem, fixedLevel, fullProblem, intentProblem, levelProblem, levelText, nextSteps, prProblem,
+  commandLine, commandRows, estimateText, excludeGlobProblem, fixedLevel, fullProblem, intentProblem, levelProblem, levelText, nextSteps, prProblem,
   purposeText, qaProblem, rangeProblem, revProblem, startArgv, startedRun, targetText,
   type Existing, type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
@@ -82,6 +82,9 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const [existing, setExisting] = useState<Existing>('refuse')
   const [exclude, setExclude] = useState<string[]>([])
   const [advanced, setAdvanced] = useState(false)
+  /** The whole command in the body, when the rows under it can't hold it all. */
+  const [showCommand, setShowCommand] = useState(false)
+  const [commandTop, setCommandTop] = useState(0)
   const [prompt, setShownPrompt] = useState<Prompt>()
   // The prompt as the keys left it: keys that arrive together (a paste, a fast typist) each see the one before.
   const live = useRef<Prompt>(undefined)
@@ -272,6 +275,14 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       return
     }
     if (step === 'starting') return
+    if (showCommand) {
+      if (input === 'q') return exit()
+      if (input === 'c' || key.escape || key.return) return setShowCommand(false)
+      if (input === 'j' || key.downArrow) return setCommandTop((top) => Math.min(top + 1, lastRow.current))
+      if (input === 'k' || key.upArrow) return setCommandTop((top) => Math.max(0, top - 1))
+      return
+    }
+    if (input === 'c' && argv && step !== 'done') { setCommandTop(0); return setShowCommand(true) }
     if (step === 'done') {
       if (input === 'q') return exit()
       if (key.return && started) return onStarted(started.id)
@@ -303,12 +314,23 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const text = (key: string, line: string, color?: string, bold = false) => rows.push({ key, node: <Text color={color} bold={bold}>{line}</Text> })
   let focus: [number, number] = [0, 0]
 
-  if (step === 'level' || step === 'confirm') {
+  // The command exactly as it runs: cut at the width, every character kept, so the rows joined are the command.
+  const commandText = argv ? `$ ${commandLine(argv)}` : target ? '' : '$ reviewkit run start'
+  const allCommandRows = commandText ? commandRows(commandText, width) : []
+  const commandRoom = Math.max(1, Math.min(3, height - 9))
+
+  if (showCommand && argv) {
+    for (const [i, line] of allCommandRows.entries()) text(`cmd:${i}`, line, ACCENT)
+    lastRow.current = Math.max(0, rows.length - 1)
+    const top = Math.min(commandTop, lastRow.current)
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, height - 8) - 1)]
+  } else if (step === 'level' || step === 'confirm') {
     const data = current?.data
     if (!current || (!current.data && !current.error)) text('pending', 'Working out the level and estimates: git and gh run in the background…', MUTED)
     else if (current.error) for (const [i, line] of wrap(`Couldn't preview: ${current.error}`, width - 2).entries()) text(`err:${i}`, `${i ? '  ' : `${TONE_GLYPH.warn} `}${line}`, TONE.warn)
     else if (data) {
       if (data.problem) for (const [i, line] of wrap(data.problem, width - 2).entries()) text(`problem:${i}`, `${i ? '  ' : `${TONE_GLYPH.warn} `}${line}`, TONE.warn)
+      if (data.asOf) for (const [i, line] of wrap(data.asOf, width - 2).entries()) text(`asof:${i}`, line, MUTED)
       if (data.change) {
         const since = data.incremental ? ` · incremental: the commits since run ${data.incremental.run} (${data.incremental.since})` : ''
         text('change', truncate(`${data.label}: ${data.change.files} file${data.change.files === 1 ? '' : 's'}, ${data.change.lines} lines changed${data.change.excluded ? `, ${data.change.excluded} excluded` : ''}${since}`, width), MUTED)
@@ -322,8 +344,10 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     text('gap', ' ')
   }
 
-  if (step === 'starting') {
-    text('running', `Running ${argv ? commandLine(argv) : 'run start'}`, ACCENT, true)
+  if (showCommand && argv) {
+    // Drawn above.
+  } else if (step === 'starting') {
+    text('running', 'Running the command below.', ACCENT, true)
     for (const [i, line] of wrap('run start fetches a PR first, captures the diff, routes it and writes the run\'s workspace. It takes a few seconds; nothing reviews it yet.', width - 2).entries()) text(`about:${i}`, line, MUTED)
   } else if (step === 'done' && outcome) {
     const ok = outcome.code === 0
@@ -368,8 +392,13 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     }
   }
 
-  const command = argv ? commandLine(argv) : target ? '' : 'reviewkit run start'
-  const commandLines = command ? wrap(`$ ${command}`, width).slice(0, 3) : [truncate(argvProblem ?? '', width)]
+  // Under the body: the whole command when it fits, else its first rows and a marker that says how to see the rest.
+  const room = allCommandRows.length > commandRoom ? Math.max(2, commandRoom) : commandRoom
+  const elided = allCommandRows.length > room
+  const commandLines = !commandText ? [truncate(argvProblem ?? '', width)]
+    : showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, width)]
+      : elided ? [...allCommandRows.slice(0, room - 1), truncate(`… ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? '' : 's'}: c shows the whole command`, width)]
+        : allCommandRows
   const stepIndex = STEPS.indexOf(step as (typeof STEPS)[number])
   const right = stepIndex >= 0 ? `step ${stepIndex + 1}/${STEPS.length} · ${step}` : step === 'starting' ? 'starting' : 'started'
   // A refused value gets a line of its own above the prompt, so it is never cut off.
@@ -378,7 +407,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
 
   const footer = prompt
     ? <Text><Text bold>{prompt.ask}:</Text> {prompt.text}<Text inverse>{' '}</Text><Text color={MUTED}>  enter ok · esc cancel</Text></Text>
-    : <Text color={MUTED}>{step === 'starting' ? 'run start is working…' : step === 'done' ? (started ? 'enter follow its progress · j/k scroll · q quit' : 'enter or esc back to the options · j/k scroll · q quit') : `j/k move · enter choose${step === 'confirm' && selected?.id === 'exclude' ? ' · x remove' : ''} · esc back · q quit`}</Text>
+    : <Text color={MUTED}>{showCommand ? 'j/k scroll · c or esc back' : step === 'starting' ? 'run start is working…' : step === 'done' ? (started ? 'enter follow its progress · j/k scroll · q quit' : 'enter or esc back to the options · j/k scroll · q quit') : `j/k move · enter choose${step === 'confirm' && selected?.id === 'exclude' ? ' · x remove' : ''}${elided ? ' · c command' : ''} · esc back · q quit`}</Text>
 
   return (
     <Box flexDirection="column" width={width} height={height}>
@@ -391,7 +420,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       <Viewport rows={rows} focus={focus} height={bodyHeight} width={width} />
       <Rule width={width} />
       {commandLines.map((line, i) => (
-        <Box key={`cmd:${i}`} height={1} width={width} flexShrink={0}><Text color={argv ? ACCENT : MUTED} wrap="truncate-end">{line}</Text></Box>
+        <Box key={`cmd:${i}`} height={1} width={width} flexShrink={0}><Text color={argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED} wrap="truncate-end">{line}</Text></Box>
       ))}
       {promptError ? <Box height={1} width={width} flexShrink={0}><Text color={TONE.bad} wrap="truncate-end">{promptError}</Text></Box> : null}
       <Footer width={width} left={footer} />

@@ -4,7 +4,9 @@
  * each level. It runs run start's own parts (start-target.ts, start-diff.ts,
  * start-routing.ts, depth.ts, routing-signals.ts, estimate.ts) in the order
  * startReview runs them, and writes nothing: no ref, no state database row,
- * no workspace, no index refresh, no git object in the repository.
+ * no workspace, no index refresh, and no new object in the repository's
+ * object store. (Git may still touch the modification time of an object it
+ * finds already there, as it does whenever it would write an object again.)
  *
  *   previewStart    the preview itself, in the calling process
  *   previewChild    the same, as the child process's entry point
@@ -87,6 +89,8 @@ export interface StartPreview {
   change?: { files: number; lines: number; excluded: number }
   /** The finished review an incremental run builds on. */
   incremental?: { run: string; since: string }
+  /** For a PR: the preview used this clone's copy of its head and base, as of the last fetch. */
+  asOf?: string
   /** The PR has no commits since this finished review: automatic routing would only point at it. */
   unchanged?: string
   /** What automatic routing picks, and why. */
@@ -158,17 +162,22 @@ const isAncestor = (ancestor: string, head: string) =>
 
 /**
  * The preview, in this process. Mirrors startReview in run-start.ts up to the
- * estimate, minus every write; a test checks the two agree on a real run.
+ * estimate, minus every write. This duplicates startReview's order of steps:
+ * the parity test in tests/unit/tui/start-preview.test.ts ("agrees with …
+ * run start") runs both on the same targets and fails when they drift. A
+ * shared planReview() that both call is the follow-up, once #122's run start
+ * changes have landed.
  */
 export function previewStart(input: PreviewInput): StartPreview {
   const notes: string[] = []
   const note = (line: string) => { notes.push(line) }
   const target = input.target ?? detectTarget()
+  const root = repoRoot()
+  // From the top of the repository, as run start's runner: pathspecs and `git grep` are relative to the current directory.
   const sh: Sh = (cmd, args, trim = true) => {
-    const output = execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
+    const output = execFileSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
     return trim ? output.trim() : output
   }
-  const root = repoRoot()
   const testing = input.purpose === 'qa'
   const local: LocalRequest | undefined = target.kind === 'commit' ? { commit: target.rev }
     : target.kind === 'range' ? { range: target.range }
@@ -189,6 +198,7 @@ export function previewStart(input: PreviewInput): StartPreview {
   let key: string
   let head: string
   let mergeBase: string
+  let asOf: string | undefined
   if (local) {
     let resolved
     try {
@@ -218,6 +228,7 @@ export function previewStart(input: PreviewInput): StartPreview {
     } catch {
       return stop(`origin/${view.baseRefName}, PR #${pr}'s base, isn't in this clone or shares no history with its head. run start fetches it`, describeTarget(key))
     }
+    asOf = `As of your last fetch: the PR's head and origin/${view.baseRefName} as this clone has them. run start fetches both first, so its diff and estimates can differ.`
   }
   const label = describeTarget(key)
 
@@ -304,6 +315,7 @@ export function previewStart(input: PreviewInput): StartPreview {
       change: { files: routed.length, lines: changedLines(routed), excluded: capture.excludedFiles.length },
       ...(builtOn ? { incremental: { run: builtOn.id, since: short(builtOn.head) } } : {}),
       ...(unchanged ? { unchanged } : {}),
+      ...(asOf ? { asOf } : {}),
       route: { level: depth.level, reason: depth.reason, risk: depth.risk },
       estimates,
     }
@@ -349,7 +361,7 @@ const firstLine = (text: string, fallback: string) =>
 export function previewEnv(root: string, objects: string): NodeJS.ProcessEnv {
   const own = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, encoding: 'utf8', stdio: noInput('pipe') }).trim()
   const alternates = [own, process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(':')
-  return { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' }
+  return { ...withoutSession(process.env), GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' }
 }
 
 /** previewStart in a child process: gh and git can take seconds, and the screen keeps answering keys meanwhile. */
@@ -380,6 +392,21 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
   })
 }
 
+/**
+ * Environment variables that tie a CLI command to a session or a headless
+ * launcher. The wizard's run start must not inherit them: with
+ * REVIEWKIT_SESSION set (run start tells Ultra users to set it), the run would
+ * belong to that session, and the agent asked to resume it would be refused.
+ */
+export const SESSION_ENV = ['REVIEWKIT_SESSION', 'REVIEWKIT_HEADLESS_RUN', 'REVIEWKIT_HEADLESS_STAGE'] as const
+
+/** `env` without SESSION_ENV. */
+export function withoutSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean = { ...env }
+  for (const name of SESSION_ENV) delete clean[name]
+  return clean
+}
+
 /** What `reviewkit run start` did: its exit code and what it printed. */
 export interface StartOutcome { code: number; stdout: string; stderr: string }
 
@@ -388,7 +415,7 @@ export function runCli(root: string, argv: string[], signal?: AbortSignal, bundl
   return new Promise((resolve) => {
     execFile(
       process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...argv],
-      { cwd: root, signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60_000 },
+      { cwd: root, env: withoutSession(process.env), signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60_000 },
       (error, stdout, stderr) => {
         const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0
         resolve({ code, stdout, stderr: stderr || (error && !stdout ? error.message : '') })

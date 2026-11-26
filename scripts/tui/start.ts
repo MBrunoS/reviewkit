@@ -178,7 +178,19 @@ export function startArgv(choice: StartChoice): string[] {
 
 /** An argument as a POSIX shell reads it: bare when it is plain, else in single quotes. */
 export function shellQuote(arg: string): string {
-  return /^[A-Za-z0-9_@%+=:,./~^-]+$/.test(arg) && !arg.startsWith('~') ? arg : `'${arg.replace(/'/g, `'\\''`)}'`
+  // `~` and `^` are quoted too (zsh's EXTENDED_GLOB reads them), and a leading `=` (zsh's `=cmd` expansion).
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) && !arg.startsWith('=') ? arg : `'${arg.replace(/'/g, `'\\''`)}'`
+}
+
+/**
+ * A command cut into rows of `width` characters, every character kept: no
+ * space collapsed, nothing added, so the rows joined are the command.
+ */
+export function commandRows(command: string, width: number): string[] {
+  const size = Math.max(1, width)
+  const rows: string[] = []
+  for (let at = 0; at < command.length; at += size) rows.push(command.slice(at, at + size))
+  return rows.length ? rows : ['']
 }
 
 /** The exact command the wizard runs, as a person would type it. */
