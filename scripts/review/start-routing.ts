@@ -59,10 +59,14 @@ export function unitsTouched(candidates: string[], workspaces: TouchedWorkspaces
 
 export type Depth = ReturnType<typeof chooseDepth>
 
+/** The only level uncommitted work without a stated intent runs at. */
+export const UNSTATED_LEVEL: ReviewLevel = 'lite'
+
 /**
  * The run's level and how it was chosen. Uncommitted work without a stated
- * intent runs at Lite only; a QA run defaults to Standard; otherwise the
- * reviewer's override, else routing. `automatic` is what routing would pick.
+ * intent runs at Lite only; a purpose with a level of its own (QA's Standard)
+ * starts there; otherwise the reviewer's override, else routing. `automatic`
+ * is what routing would pick.
  */
 export function routeRun(input: {
   changes: ChangeSignals
@@ -72,15 +76,16 @@ export function routeRun(input: {
   override: ReviewLevel | undefined
   /** Uncommitted work without `--intent`. */
   unstated: boolean
-  testing: boolean
+  /** The purpose's own level without a flag (`PurposeDefinition.defaultLevel`), which replaces routing's. */
+  defaultLevel: ReviewLevel | undefined
   renames: RenameGroup[]
   units: string[]
   shared: SharedPath[]
 }): { depth: Depth; routing: RouteRecord } {
-  const { changes, riskPaths, patterns, renames, units, shared, unstated, testing, override } = input
-  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? 'lite' : override ?? (testing ? 'standard' : undefined), renames, units, shared)
+  const { changes, riskPaths, patterns, renames, units, shared, unstated, defaultLevel, override } = input
+  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? UNSTATED_LEVEL : override ?? defaultLevel, renames, units, shared)
   const automatic = chooseDepth(changes, riskPaths, patterns, undefined, renames, units, shared)
-  const routing: RouteRecord = { source: unstated || override || testing ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
+  const routing: RouteRecord = { source: unstated || override || defaultLevel ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
   return { depth, routing }
 }
 

@@ -23332,7 +23332,7 @@ function reviewHistorySql(alias = "") {
   if (!excluded.length) return "1";
   return excluded.length === 1 ? `COALESCE(${column}, '') <> '${excluded[0]}'` : `COALESCE(${column}, '') NOT IN (${excluded.map((p) => `'${p}'`).join(", ")})`;
 }
-var SKILLS, inputs, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, liteInputs, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, CODE_REVIEW_SECTIONS, LITE_NOTE, STANDARD_NOTE, STANDARD_NEARBY, NO_LEVEL, onePass, DEEP, LEVEL_TRAITS, levelTraits, coreStages, without, DEFAULT_PURPOSE, BUILT_IN_PURPOSES, PURPOSES, purposes, definition, startLevels, levelPlan, profileCache, cached, purposeNamed, purposeOf, profileOf, countsAsReview, reportProfile, runReportProfile, reviewReportProfile;
+var SKILLS, inputs, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, liteInputs, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, CODE_REVIEW_SECTIONS, LITE_NOTE, STANDARD_NOTE, STANDARD_NEARBY, NO_LEVEL, onePass, DEEP, LEVEL_TRAITS, levelTraits, coreStages, without, DEFAULT_PURPOSE, BUILT_IN_PURPOSES, PURPOSES, purposes, definition, startLevels, purposeDefinition, levelPlan, profileCache, cached, purposeNamed, purposeOf, profileOf, countsAsReview, reportProfile, runReportProfile, reviewReportProfile;
 var init_profiles = __esm({
   "scripts/review/profiles.ts"() {
     "use strict";
@@ -23463,6 +23463,8 @@ var init_profiles = __esm({
         codeFindings: false,
         history: { countsAsReview: false },
         startsAt: ["standard", "deep"],
+        defaultLevel: "standard",
+        flag: TESTING_FLAG,
         plan: { stages: ["plan", "execute", "report", "handoff", "finish"], absentReason: TESTING_SKIP_REASON, followsStageSettings: false },
         inputs: TESTING_INPUTS,
         instruction: TESTING_INSTRUCTION,
@@ -23477,6 +23479,7 @@ var init_profiles = __esm({
       return found;
     };
     startLevels = (purpose) => definition(purpose).startsAt;
+    purposeDefinition = (purpose) => definition(purpose);
     levelPlan = (level) => level ? { ...reviewStages(level), followsStageSettings: level !== "lite" } : { stages: STAGES, absentReason: "none", followsStageSettings: true };
     profileCache = /* @__PURE__ */ new Map();
     cached = (purpose, level) => {
@@ -34816,6 +34819,219 @@ function viewPr(pr, sh) {
 // scripts/tui/start.ts
 init_testing();
 init_profiles();
+
+// scripts/review/start-routing.ts
+init_depth();
+init_lite_misses();
+init_runs();
+
+// scripts/review/shared-paths.ts
+init_path_rules();
+
+// scripts/review/workspaces.ts
+init_scope();
+init_spawn();
+import { execFileSync as execFileSync8 } from "node:child_process";
+import { lstatSync, readFileSync as readFileSync12 } from "node:fs";
+import { join as join12, posix as posix2 } from "node:path";
+var ROOT_UNIT = ".";
+var MANIFEST = "package.json";
+var PNPM_WORKSPACE = "pnpm-workspace.yaml";
+function workspaceFiles(root, revision) {
+  const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
+  return execFileSync8("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: noInput()
+  }).split("\0").filter(Boolean);
+}
+function readManifest(root, file, revision) {
+  try {
+    if (revision) return execFileSync8("git", ["show", `${revision}:${file}`], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+      stdio: noInput()
+    });
+    const path = join12(root, file);
+    if (lstatSync(path).isFile()) return readFileSync12(path, "utf8");
+  } catch {
+  }
+}
+function record2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function readPackage(root, file, revision) {
+  const text2 = readManifest(root, file, revision);
+  if (text2 === void 0) return void 0;
+  try {
+    const value = JSON.parse(text2);
+    if (record2(value)) return value;
+  } catch {
+  }
+}
+function packageUnit(root, manifest) {
+  const names = (value) => record2(value) ? Object.keys(value) : [];
+  return {
+    root,
+    name: typeof manifest?.name === "string" ? manifest.name : void 0,
+    dependencies: [.../* @__PURE__ */ new Set([...names(manifest?.dependencies), ...names(manifest?.devDependencies)])].sort()
+  };
+}
+function npmPatterns(workspaces) {
+  const value = record2(workspaces) ? workspaces.packages : workspaces;
+  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+}
+function pnpmPatterns(text2) {
+  const lines = text2.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const key = /^ *(?:packages|"packages"|'packages')\s*:\s*/;
+  const start = lines.findIndex((line) => key.test(line));
+  if (start < 0) return [];
+  const scalar = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,[\]\r\n]+/y;
+  const string = (text3) => {
+    if (text3.startsWith("'")) return text3.slice(1, -1).replace(/''/g, "'");
+    if (text3.startsWith('"')) {
+      try {
+        return JSON.parse(text3);
+      } catch {
+        return "";
+      }
+    }
+    return text3.replace(/\s+#.*$/, "").trim();
+  };
+  const tail = lines[start].replace(key, "");
+  if (tail.startsWith("[")) {
+    const body = [tail.slice(1), ...lines.slice(start + 1)].join("\n");
+    const patterns2 = [];
+    let offset = 0;
+    while (offset < body.length) {
+      const trivia = /^(?:\s|,|#[^\n]*)*/.exec(body.slice(offset))?.[0] ?? "";
+      offset += trivia.length;
+      if (body[offset] === "]") return patterns2;
+      scalar.lastIndex = offset;
+      const item = scalar.exec(body);
+      if (!item) break;
+      const pattern2 = string(item[0]);
+      if (pattern2) patterns2.push(pattern2);
+      offset = scalar.lastIndex;
+    }
+    return [];
+  }
+  if (tail && !tail.startsWith("#")) return [];
+  const patterns = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*(?:#|$)/.test(line)) continue;
+    const entry = /^\s*-\s+(.+)/.exec(line);
+    if (!entry) break;
+    scalar.lastIndex = 0;
+    const value = entry[1].trim();
+    const item = value.startsWith('"') || value.startsWith("'") ? scalar.exec(value)?.[0] ?? "" : value;
+    const pattern2 = string(item);
+    if (pattern2) patterns.push(pattern2);
+  }
+  return patterns;
+}
+function discoverWorkspaces(root, paths, unitPatterns = [], revision) {
+  const rootManifest = paths.includes(MANIFEST) ? readPackage(root, MANIFEST, revision) : void 0;
+  const pnpm = paths.includes(PNPM_WORKSPACE) ? readManifest(root, PNPM_WORKSPACE, revision) : void 0;
+  const patterns = pnpm === void 0 ? npmPatterns(rootManifest?.workspaces) : pnpmPatterns(pnpm);
+  const includes = patterns.filter((pattern2) => !pattern2.startsWith("!"));
+  const excludes = patterns.filter((pattern2) => pattern2.startsWith("!")).map((pattern2) => pattern2.slice(1));
+  const matches2 = (path, globs) => globs.some((glob) => matchesPath(path, glob.replace(/^\.\//, "").replace(/\/$/, "")));
+  const units = [];
+  if (includes.length) for (const file of new Set(paths)) {
+    const path = posix2.dirname(file);
+    if (posix2.basename(file) !== MANIFEST || path === ROOT_UNIT) continue;
+    if (path.split("/").includes("node_modules") || !matches2(path, includes) || matches2(path, excludes)) continue;
+    units.push(packageUnit(path, readPackage(root, file, revision)));
+  }
+  units.sort((a, b) => b.root.length - a.root.length || a.root.localeCompare(b.root));
+  const overrides = unitPatterns.map((pattern2) => new RegExp(pattern2));
+  return {
+    units,
+    rootPackage: rootManifest ? packageUnit(ROOT_UNIT, rootManifest) : void 0,
+    overrides,
+    unmatchedPatterns: unitPatterns.filter((_, i) => !paths.some((file) => overrides[i].test(file)))
+  };
+}
+function workspacePackage(path, map) {
+  return map.units.find(({ root }) => path.startsWith(`${root}/`));
+}
+function workspaceUnit(path, map) {
+  const override = map.overrides.find((pattern2) => pattern2.test(path));
+  return override ? `/${override.source}/` : workspacePackage(path, map)?.root ?? ROOT_UNIT;
+}
+
+// scripts/review/shared-paths.ts
+var sharedDirectory = /^(?:shared|common|lib|utils|util)\//;
+function sharedPathRules(notes) {
+  const include = pathRules(notes, "Shared paths");
+  const exclude = pathRules(notes, "Not shared");
+  return { include: include.patterns, exclude: exclude.patterns, errors: [...include.errors, ...exclude.errors] };
+}
+function sharedWorkspacePackages(workspaces) {
+  const packages = workspaces.rootPackage ? [...workspaces.units, workspaces.rootPackage] : workspaces.units;
+  const rootsByName = new Map(workspaces.units.filter(({ name }) => name).map(({ name, root }) => [name, root]));
+  const dependents = /* @__PURE__ */ new Map();
+  for (const { dependencies, root } of packages) {
+    for (const name of dependencies) {
+      const dependencyRoot = rootsByName.get(name);
+      if (!dependencyRoot || dependencyRoot === root) continue;
+      const roots = dependents.get(dependencyRoot) ?? /* @__PURE__ */ new Set();
+      roots.add(root);
+      dependents.set(dependencyRoot, roots);
+    }
+  }
+  return new Map([...dependents].sort(([a], [b]) => a.localeCompare(b)).map(([root, roots]) => [root, [...roots].sort()]));
+}
+function sharedPaths(paths, workspaces, rules) {
+  const sharedPackages = sharedWorkspacePackages(workspaces);
+  const matches2 = [];
+  for (const path of new Set(paths)) {
+    const unit = workspacePackage(path, workspaces);
+    const dependents = unit ? sharedPackages.get(unit.root) ?? [] : [];
+    const builtIn = sharedDirectory.test(path) || unit && sharedDirectory.test(path.slice(unit.root.length + 1));
+    if (dependents.length || rules.include.some((pattern2) => pattern2.test(path)) || builtIn && !rules.exclude.some((pattern2) => pattern2.test(path))) matches2.push({ path, dependents });
+  }
+  return matches2;
+}
+
+// scripts/review/start-routing.ts
+function workspacesTouched(root, candidates, units, head, base) {
+  const headInventory = candidates.length ? workspaceFiles(root, head) : [];
+  const headMap = discoverWorkspaces(root, headInventory, units, head);
+  const headPaths = new Set(headInventory);
+  const baseMap = candidates.some((path) => !headPaths.has(path)) ? discoverWorkspaces(root, workspaceFiles(root, base), units, base) : headMap;
+  return { headPaths, head: headMap, base: baseMap };
+}
+function unitsTouched(candidates, workspaces, rules) {
+  const { headPaths, head, base } = workspaces;
+  const units = [...new Set(candidates.map((path) => workspaceUnit(path, headPaths.has(path) ? head : base)))].sort();
+  const shared = [
+    ...sharedPaths(candidates.filter((path) => headPaths.has(path)), head, rules),
+    ...base === head ? [] : sharedPaths(candidates.filter((path) => !headPaths.has(path)), base, rules)
+  ].sort((a, b) => a.path.localeCompare(b.path));
+  return { units, shared };
+}
+var UNSTATED_LEVEL = "lite";
+function routeRun(input) {
+  const { changes, riskPaths, patterns, renames, units, shared, unstated, defaultLevel, override } = input;
+  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? UNSTATED_LEVEL : override ?? defaultLevel, renames, units, shared);
+  const automatic = chooseDepth(changes, riskPaths, patterns, void 0, renames, units, shared);
+  const routing = { source: unstated || override || defaultLevel ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
+  return { depth, routing };
+}
+function startSkips(input) {
+  const skip = plannedSkips(input.plan, input.effective);
+  if (input.headless) {
+    skip.execute = "headless review does not run PR code";
+    skip.handoff = "headless Phase A";
+  }
+  return skip;
+}
+
+// scripts/tui/start.ts
 var MAX_VALUE = 200;
 var REV = /^[A-Za-z0-9._/~^@{}+:-]+$/;
 var hasControl = (value) => safeText(value) !== value || /[\u0000-\u001F\u007F-\u009F]/.test(value);
@@ -34849,8 +35065,9 @@ function excludeGlobProblem(value) {
 var isUnstated = (target) => target.kind === "uncommitted" && !target.intent;
 function levelProblem(level, target, purpose) {
   if (level === "auto") return void 0;
-  if (purpose === "qa" && !startLevels(TESTING_PURPOSE).includes(level)) return `${TESTING_NAME} runs at Standard, or Deep`;
-  if (isUnstated(target) && level !== "lite") return "uncommitted work without an intent runs at Lite only: give a one-line intent with the target";
+  const levels = startLevels(purpose);
+  if (!levels.includes(level)) return `${purposeText(purpose)} runs at ${levels.map(levelName).join(", or ")}`;
+  if (isUnstated(target) && level !== UNSTATED_LEVEL) return `uncommitted work without an intent runs at ${levelName(UNSTATED_LEVEL)} only: give a one-line intent with the target`;
   return void 0;
 }
 function qaProblem(runsApp, target) {
@@ -34858,10 +35075,26 @@ function qaProblem(runsApp, target) {
   if (target && isUnstated(target)) return `${TESTING_NAME} on uncommitted work needs a one-line intent: it tests against a stated intent`;
   return void 0;
 }
+function purposeProblem(purpose, runsApp, target) {
+  return purpose === TESTING_PURPOSE ? qaProblem(runsApp, target) : void 0;
+}
+var PURPOSE_DETAILS = {
+  [DEFAULT_PURPOSE]: { label: "Code review", details: "Problems in the code: findings ready to paste as PR comments." },
+  [TESTING_PURPOSE]: { label: TESTING_NAME, details: "Plans test cases, tries the riskiest on a private copy of the app, and leaves a checklist for what only a person can check. No code review." }
+};
+function purposeOptions(runsApp, target) {
+  return PURPOSES.map((purpose) => {
+    const problem = purposeProblem(purpose, runsApp, target);
+    return { id: purpose, label: PURPOSE_DETAILS[purpose].label, details: [PURPOSE_DETAILS[purpose].details], ...problem ? { disabled: problem } : {} };
+  });
+}
+var purposeFor = (purpose, runsApp, target) => purposeProblem(purpose, runsApp, target) ? DEFAULT_PURPOSE : purpose;
 var fullProblem = (target) => target.kind === "pr" ? void 0 : "commits, ranges and uncommitted work are always reviewed whole";
 function fixedLevel(target, purpose) {
-  if (isUnstated(target)) return { level: "lite", why: "uncommitted work without an intent" };
-  if (purpose === "qa") return { level: "standard", why: `${TESTING_NAME} runs at Standard unless you pick Deep` };
+  if (isUnstated(target)) return { level: UNSTATED_LEVEL, why: "uncommitted work without an intent" };
+  const level = purposeDefinition(purpose).defaultLevel;
+  const others = startLevels(purpose).filter((other) => other !== level);
+  if (level) return { level, why: `${purposeText(purpose)} runs at ${levelName(level)}${others.length ? ` unless you pick ${others.map(levelName).join(" or ")}` : ""}` };
   return void 0;
 }
 function startArgv(choice) {
@@ -34902,11 +35135,12 @@ function startArgv(choice) {
     check2(levelProblem(level, target, purpose));
     argv.push(`--${level}`);
   }
-  if (purpose === "qa") {
+  const { flag } = purposeDefinition(purpose);
+  if (purpose === TESTING_PURPOSE) {
     const intent = target.kind === "uncommitted" ? target.intent?.trim() || void 0 : void 0;
     check2(testingOptionProblem({ level: level === "auto" ? void 0 : level, startsAt: startLevels(TESTING_PURPOSE), uncommitted: target.kind === "uncommitted", intent }));
-    argv.push(`--${TESTING_FLAG}`);
   }
+  if (flag) argv.push(`--${flag}`);
   if (full) {
     check2(fullProblem(target));
     argv.push("--full");
@@ -34950,7 +35184,7 @@ function targetText(target) {
   }
 }
 var levelText = (level) => level === "auto" ? "Automatic" : levelName(level);
-var purposeText = (purpose) => purpose === "qa" ? TESTING_NAME : "code review";
+var purposeText = (purpose) => purposeDefinition(purpose).label ?? "code review";
 function nextSteps(id, { waiting } = {}) {
   return [
     `Run ${id} is set up, and nothing reviews it yet: an agent session does the review. In the repository, ask your agent to resume it:`,
@@ -34992,7 +35226,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const [cursor, setCursor] = (0, import_react40.useState)(0);
   const [detected, setDetected] = (0, import_react40.useState)({ state: "looking" });
   const [target, setTarget] = (0, import_react40.useState)();
-  const [purpose, setPurpose] = (0, import_react40.useState)("review");
+  const [purpose, setPurpose] = (0, import_react40.useState)(DEFAULT_PURPOSE);
   const [level, setLevel] = (0, import_react40.useState)("auto");
   const [full, setFull] = (0, import_react40.useState)(false);
   const [existing, setExisting] = (0, import_react40.useState)("refuse");
@@ -35014,11 +35248,11 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   (0, import_react40.useEffect)(() => () => abort.current.abort(), []);
   const remember = (input, entry) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }));
   (0, import_react40.useEffect)(() => {
-    starter.preview({ purpose: "review", full: false, exclude: [] }, abort.current.signal).then(
+    starter.preview({ purpose: DEFAULT_PURPOSE, full: false, exclude: [] }, abort.current.signal).then(
       (preview) => {
         if (abort.current.signal.aborted) return;
         setDetected({ state: "found", preview });
-        remember(previewInput({ target: preview.target, purpose: "review", full: false, exclude: [] }), { data: preview });
+        remember(previewInput({ target: preview.target, purpose: DEFAULT_PURPOSE, full: false, exclude: [] }), { data: preview });
       },
       (error) => {
         if (!abort.current.signal.aborted) setDetected({ state: "none", why: safeText(error.message) });
@@ -35056,7 +35290,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     setTarget(picked);
     if (fullProblem(picked)) setFull(false);
     if (levelProblem(level, picked, purpose)) setLevel("auto");
-    if (purpose === "qa" && qaProblem(runsApp, picked)) setPurpose("review");
+    setPurpose(purposeFor(purpose, runsApp, picked));
     go("purpose");
   };
   const options = (() => {
@@ -35072,11 +35306,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       ];
     }
     if (step === "purpose") {
-      const qa = qaProblem(runsApp, target);
-      return [
-        { id: "review", label: "Code review", details: ["Problems in the code: findings ready to paste as PR comments."] },
-        { id: "qa", label: "QA", details: ["Plans test cases, tries the riskiest on a private copy of the app, and leaves a checklist for what only a person can check. No code review."], ...qa ? { disabled: qa } : {} }
-      ];
+      return purposeOptions(runsApp, target);
     }
     if (step === "level") {
       const data = current?.data;
@@ -35440,180 +35670,6 @@ init_repo();
 init_routing_signals();
 init_run_context();
 init_settings();
-
-// scripts/review/shared-paths.ts
-init_path_rules();
-
-// scripts/review/workspaces.ts
-init_scope();
-init_spawn();
-import { execFileSync as execFileSync8 } from "node:child_process";
-import { lstatSync, readFileSync as readFileSync12 } from "node:fs";
-import { join as join12, posix as posix2 } from "node:path";
-var ROOT_UNIT = ".";
-var MANIFEST = "package.json";
-var PNPM_WORKSPACE = "pnpm-workspace.yaml";
-function workspaceFiles(root, revision) {
-  const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
-  return execFileSync8("git", args, {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: noInput()
-  }).split("\0").filter(Boolean);
-}
-function readManifest(root, file, revision) {
-  try {
-    if (revision) return execFileSync8("git", ["show", `${revision}:${file}`], {
-      cwd: root,
-      encoding: "utf8",
-      maxBuffer: 1024 * 1024,
-      stdio: noInput()
-    });
-    const path = join12(root, file);
-    if (lstatSync(path).isFile()) return readFileSync12(path, "utf8");
-  } catch {
-  }
-}
-function record2(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function readPackage(root, file, revision) {
-  const text2 = readManifest(root, file, revision);
-  if (text2 === void 0) return void 0;
-  try {
-    const value = JSON.parse(text2);
-    if (record2(value)) return value;
-  } catch {
-  }
-}
-function packageUnit(root, manifest) {
-  const names = (value) => record2(value) ? Object.keys(value) : [];
-  return {
-    root,
-    name: typeof manifest?.name === "string" ? manifest.name : void 0,
-    dependencies: [.../* @__PURE__ */ new Set([...names(manifest?.dependencies), ...names(manifest?.devDependencies)])].sort()
-  };
-}
-function npmPatterns(workspaces) {
-  const value = record2(workspaces) ? workspaces.packages : workspaces;
-  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
-}
-function pnpmPatterns(text2) {
-  const lines = text2.replace(/^\uFEFF/, "").split(/\r?\n/);
-  const key = /^ *(?:packages|"packages"|'packages')\s*:\s*/;
-  const start = lines.findIndex((line) => key.test(line));
-  if (start < 0) return [];
-  const scalar = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,[\]\r\n]+/y;
-  const string = (text3) => {
-    if (text3.startsWith("'")) return text3.slice(1, -1).replace(/''/g, "'");
-    if (text3.startsWith('"')) {
-      try {
-        return JSON.parse(text3);
-      } catch {
-        return "";
-      }
-    }
-    return text3.replace(/\s+#.*$/, "").trim();
-  };
-  const tail = lines[start].replace(key, "");
-  if (tail.startsWith("[")) {
-    const body = [tail.slice(1), ...lines.slice(start + 1)].join("\n");
-    const patterns2 = [];
-    let offset = 0;
-    while (offset < body.length) {
-      const trivia = /^(?:\s|,|#[^\n]*)*/.exec(body.slice(offset))?.[0] ?? "";
-      offset += trivia.length;
-      if (body[offset] === "]") return patterns2;
-      scalar.lastIndex = offset;
-      const item = scalar.exec(body);
-      if (!item) break;
-      const pattern2 = string(item[0]);
-      if (pattern2) patterns2.push(pattern2);
-      offset = scalar.lastIndex;
-    }
-    return [];
-  }
-  if (tail && !tail.startsWith("#")) return [];
-  const patterns = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^\s*(?:#|$)/.test(line)) continue;
-    const entry = /^\s*-\s+(.+)/.exec(line);
-    if (!entry) break;
-    scalar.lastIndex = 0;
-    const value = entry[1].trim();
-    const item = value.startsWith('"') || value.startsWith("'") ? scalar.exec(value)?.[0] ?? "" : value;
-    const pattern2 = string(item);
-    if (pattern2) patterns.push(pattern2);
-  }
-  return patterns;
-}
-function discoverWorkspaces(root, paths, unitPatterns = [], revision) {
-  const rootManifest = paths.includes(MANIFEST) ? readPackage(root, MANIFEST, revision) : void 0;
-  const pnpm = paths.includes(PNPM_WORKSPACE) ? readManifest(root, PNPM_WORKSPACE, revision) : void 0;
-  const patterns = pnpm === void 0 ? npmPatterns(rootManifest?.workspaces) : pnpmPatterns(pnpm);
-  const includes = patterns.filter((pattern2) => !pattern2.startsWith("!"));
-  const excludes = patterns.filter((pattern2) => pattern2.startsWith("!")).map((pattern2) => pattern2.slice(1));
-  const matches2 = (path, globs) => globs.some((glob) => matchesPath(path, glob.replace(/^\.\//, "").replace(/\/$/, "")));
-  const units = [];
-  if (includes.length) for (const file of new Set(paths)) {
-    const path = posix2.dirname(file);
-    if (posix2.basename(file) !== MANIFEST || path === ROOT_UNIT) continue;
-    if (path.split("/").includes("node_modules") || !matches2(path, includes) || matches2(path, excludes)) continue;
-    units.push(packageUnit(path, readPackage(root, file, revision)));
-  }
-  units.sort((a, b) => b.root.length - a.root.length || a.root.localeCompare(b.root));
-  const overrides = unitPatterns.map((pattern2) => new RegExp(pattern2));
-  return {
-    units,
-    rootPackage: rootManifest ? packageUnit(ROOT_UNIT, rootManifest) : void 0,
-    overrides,
-    unmatchedPatterns: unitPatterns.filter((_, i) => !paths.some((file) => overrides[i].test(file)))
-  };
-}
-function workspacePackage(path, map) {
-  return map.units.find(({ root }) => path.startsWith(`${root}/`));
-}
-function workspaceUnit(path, map) {
-  const override = map.overrides.find((pattern2) => pattern2.test(path));
-  return override ? `/${override.source}/` : workspacePackage(path, map)?.root ?? ROOT_UNIT;
-}
-
-// scripts/review/shared-paths.ts
-var sharedDirectory = /^(?:shared|common|lib|utils|util)\//;
-function sharedPathRules(notes) {
-  const include = pathRules(notes, "Shared paths");
-  const exclude = pathRules(notes, "Not shared");
-  return { include: include.patterns, exclude: exclude.patterns, errors: [...include.errors, ...exclude.errors] };
-}
-function sharedWorkspacePackages(workspaces) {
-  const packages = workspaces.rootPackage ? [...workspaces.units, workspaces.rootPackage] : workspaces.units;
-  const rootsByName = new Map(workspaces.units.filter(({ name }) => name).map(({ name, root }) => [name, root]));
-  const dependents = /* @__PURE__ */ new Map();
-  for (const { dependencies, root } of packages) {
-    for (const name of dependencies) {
-      const dependencyRoot = rootsByName.get(name);
-      if (!dependencyRoot || dependencyRoot === root) continue;
-      const roots = dependents.get(dependencyRoot) ?? /* @__PURE__ */ new Set();
-      roots.add(root);
-      dependents.set(dependencyRoot, roots);
-    }
-  }
-  return new Map([...dependents].sort(([a], [b]) => a.localeCompare(b)).map(([root, roots]) => [root, [...roots].sort()]));
-}
-function sharedPaths(paths, workspaces, rules) {
-  const sharedPackages = sharedWorkspacePackages(workspaces);
-  const matches2 = [];
-  for (const path of new Set(paths)) {
-    const unit = workspacePackage(path, workspaces);
-    const dependents = unit ? sharedPackages.get(unit.root) ?? [] : [];
-    const builtIn = sharedDirectory.test(path) || unit && sharedDirectory.test(path.slice(unit.root.length + 1));
-    if (dependents.length || rules.include.some((pattern2) => pattern2.test(path)) || builtIn && !rules.exclude.some((pattern2) => pattern2.test(path))) matches2.push({ path, dependents });
-  }
-  return matches2;
-}
-
-// scripts/tui/start-preview.ts
 init_spawn();
 
 // scripts/review/start-diff.ts
@@ -35652,42 +35708,6 @@ function chooseBaseline(input) {
   const compatible = last && !filesGone && last.mergeBase === mergeBase && input.isAncestor(last.head, head) ? last : void 0;
   const relevel = compatible !== void 0 && compatible.head === head && input.level !== void 0 && !input.headless;
   return { filesGone, compatible, relevel, previous: relevel ? void 0 : compatible };
-}
-
-// scripts/review/start-routing.ts
-init_depth();
-init_lite_misses();
-init_runs();
-function workspacesTouched(root, candidates, units, head, base) {
-  const headInventory = candidates.length ? workspaceFiles(root, head) : [];
-  const headMap = discoverWorkspaces(root, headInventory, units, head);
-  const headPaths = new Set(headInventory);
-  const baseMap = candidates.some((path) => !headPaths.has(path)) ? discoverWorkspaces(root, workspaceFiles(root, base), units, base) : headMap;
-  return { headPaths, head: headMap, base: baseMap };
-}
-function unitsTouched(candidates, workspaces, rules) {
-  const { headPaths, head, base } = workspaces;
-  const units = [...new Set(candidates.map((path) => workspaceUnit(path, headPaths.has(path) ? head : base)))].sort();
-  const shared = [
-    ...sharedPaths(candidates.filter((path) => headPaths.has(path)), head, rules),
-    ...base === head ? [] : sharedPaths(candidates.filter((path) => !headPaths.has(path)), base, rules)
-  ].sort((a, b) => a.path.localeCompare(b.path));
-  return { units, shared };
-}
-function routeRun(input) {
-  const { changes, riskPaths, patterns, renames, units, shared, unstated, testing, override } = input;
-  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? "lite" : override ?? (testing ? "standard" : void 0), renames, units, shared);
-  const automatic = chooseDepth(changes, riskPaths, patterns, void 0, renames, units, shared);
-  const routing = { source: unstated || override || testing ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
-  return { depth, routing };
-}
-function startSkips(input) {
-  const skip = plannedSkips(input.plan, input.effective);
-  if (input.headless) {
-    skip.execute = "headless review does not run PR code";
-    skip.handoff = "headless Phase A";
-  }
-  return skip;
 }
 
 // scripts/tui/start-preview.ts
@@ -35759,7 +35779,7 @@ function previewStart(input) {
     const output = execFileSync9(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
     return trim ? output.trim() : output;
   };
-  const testing = input.purpose === "qa";
+  const qa = input.purpose === TESTING_PURPOSE;
   const local = target.kind === "commit" ? { commit: target.rev } : target.kind === "range" ? { range: target.range } : target.kind === "uncommitted" ? { uncommitted: true, staged: target.staged } : void 0;
   const fallbackLabel = target.kind === "pr" ? `PR #${target.pr}` : target.kind === "commit" ? `commit ${target.rev}` : target.kind === "range" ? `range ${target.range}` : `${target.staged ? "staged" : "uncommitted"} changes`;
   const stop = (problem, label2 = fallbackLabel) => ({ target, label: label2, notes, problem, estimates: [] });
@@ -35809,7 +35829,7 @@ function previewStart(input) {
   const label = describeTarget(key);
   const opened = readOnlyDb(root);
   try {
-    const sinceLast = !local && !input.full && !testing;
+    const sinceLast = !local && !input.full && !qa;
     const last = sinceLast && opened ? lastFinished(opened.db, opened.repo, Number(key.slice(3))) : void 0;
     const hasReport = last !== void 0 && (() => {
       const record3 = opened && reviewRecordOf(opened.db, last.key);
@@ -35848,7 +35868,7 @@ function previewStart(input) {
       patterns: risk.patterns,
       override: void 0,
       unstated: false,
-      testing: false,
+      defaultLevel: void 0,
       renames: mechanical.groups,
       units,
       shared
@@ -35866,7 +35886,7 @@ function previewStart(input) {
     }
     const effective = effectiveStages(settings, projectRunsApp(root));
     const estimates = LEVELS.map((level) => {
-      const profile = resolveProfile(testing ? TESTING_PURPOSE : "review", level);
+      const profile = resolveProfile(input.purpose, level);
       const layout2 = profile.layout({ subagents: settings.subagents, headless: false });
       const skip = startSkips({ plan: profile, effective, headless: false });
       const config = {

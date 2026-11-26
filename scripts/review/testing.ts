@@ -18,7 +18,7 @@ export const TESTING_NAME = 'QA'
 /** The `run start` flag that starts one, without dashes. */
 export const TESTING_FLAG = 'qa'
 /** The value a testing run records as `RunConfig.purpose` and review.json's `purpose`. */
-export const TESTING_PURPOSE = 'testing'
+export const TESTING_PURPOSE = 'testing' as const
 
 /** Why a testing run has no explain, audit or nearby: the reason its report's `Skipped:` line gives. */
 export const TESTING_SKIP_REASON = `${TESTING_NAME} run: no code review`

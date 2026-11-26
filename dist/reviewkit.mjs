@@ -16794,7 +16794,7 @@ function reviewHistorySql(alias = "") {
   if (!excluded.length) return "1";
   return excluded.length === 1 ? `COALESCE(${column}, '') <> '${excluded[0]}'` : `COALESCE(${column}, '') NOT IN (${excluded.map((p) => `'${p}'`).join(", ")})`;
 }
-var SKILLS, inputs, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, liteInputs, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, CODE_REVIEW_SECTIONS, LITE_NOTE, STANDARD_NOTE, STANDARD_NEARBY, NO_LEVEL, onePass, DEEP, LEVEL_TRAITS, levelTraits, coreStages, without, DEFAULT_PURPOSE, BUILT_IN_PURPOSES, PURPOSES, purposes, definition, startLevels, levelPlan, profileCache, cached, purposeNamed, purposeOf, profileOf, countsAsReview, reportProfile, runReportProfile, reviewReportProfile;
+var SKILLS, inputs, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, liteInputs, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, CODE_REVIEW_SECTIONS, LITE_NOTE, STANDARD_NOTE, STANDARD_NEARBY, NO_LEVEL, onePass, DEEP, LEVEL_TRAITS, levelTraits, coreStages, without, DEFAULT_PURPOSE, BUILT_IN_PURPOSES, PURPOSES, purposes, definition, startLevels, purposeDefinition, levelPlan, profileCache, cached, purposeNamed, purposeOf, profileOf, countsAsReview, reportProfile, runReportProfile, reviewReportProfile;
 var init_profiles = __esm({
   "scripts/review/profiles.ts"() {
     "use strict";
@@ -16925,6 +16925,8 @@ var init_profiles = __esm({
         codeFindings: false,
         history: { countsAsReview: false },
         startsAt: ["standard", "deep"],
+        defaultLevel: "standard",
+        flag: TESTING_FLAG,
         plan: { stages: ["plan", "execute", "report", "handoff", "finish"], absentReason: TESTING_SKIP_REASON, followsStageSettings: false },
         inputs: TESTING_INPUTS,
         instruction: TESTING_INSTRUCTION,
@@ -16939,6 +16941,7 @@ var init_profiles = __esm({
       return found;
     };
     startLevels = (purpose) => definition(purpose).startsAt;
+    purposeDefinition = (purpose) => definition(purpose);
     levelPlan = (level) => level ? { ...reviewStages(level), followsStageSettings: level !== "lite" } : { stages: STAGES, absentReason: "none", followsStageSettings: true };
     profileCache = /* @__PURE__ */ new Map();
     cached = (purpose, level) => {
@@ -19107,10 +19110,10 @@ function unitsTouched(candidates, workspaces, rules) {
   return { units, shared };
 }
 function routeRun(input) {
-  const { changes, riskPaths, patterns, renames, units, shared, unstated, testing, override } = input;
-  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? "lite" : override ?? (testing ? "standard" : void 0), renames, units, shared);
+  const { changes, riskPaths, patterns, renames, units, shared, unstated, defaultLevel, override } = input;
+  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? UNSTATED_LEVEL : override ?? defaultLevel, renames, units, shared);
   const automatic = chooseDepth(changes, riskPaths, patterns, void 0, renames, units, shared);
-  const routing2 = { source: unstated || override || testing ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
+  const routing2 = { source: unstated || override || defaultLevel ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
   return { depth, routing: routing2 };
 }
 function startSkips(input) {
@@ -19138,7 +19141,7 @@ function findEscalation(input) {
     return void 0;
   }
 }
-var coverageAt;
+var UNSTATED_LEVEL, coverageAt;
 var init_start_routing = __esm({
   "scripts/review/start-routing.ts"() {
     "use strict";
@@ -19147,6 +19150,7 @@ var init_start_routing = __esm({
     init_runs();
     init_shared_paths();
     init_workspaces();
+    UNSTATED_LEVEL = "lite";
     coverageAt = (lite, head, diffFrom) => lite.head === head ? lite.coverage : moveCoverage(lite.coverage, diffFrom(lite.head));
   }
 });
@@ -19804,7 +19808,7 @@ function main14(args) {
     if (!local || positionals.length || [commit !== void 0, range !== void 0, uncommitted].filter(Boolean).length > 1) usageError(usage);
     if (explicitSinceLast) usageError("reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base");
     if (full) usageError("reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it");
-    if (uncommitted && intent === void 0 && override.level && override.level !== "lite") {
+    if (uncommitted && intent === void 0 && override.level && override.level !== UNSTATED_LEVEL) {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`);
     }
   }
@@ -20056,10 +20060,10 @@ function startReview(db, repo, root, subject, options) {
     patterns,
     override: options.level,
     unstated,
-    testing,
     renames: mechanical.groups,
     units,
-    shared
+    shared,
+    defaultLevel: testing ? purposeDefinition(TESTING_PURPOSE).defaultLevel : void 0
   });
   const coverage = depth.level === "lite" ? coverageOf(shownDiff(diff, base, head, capture)) : void 0;
   const escalates = testing ? void 0 : findEscalation({

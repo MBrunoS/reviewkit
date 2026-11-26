@@ -50,7 +50,7 @@ import { coverageOf } from './lite-misses'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
 import { overriddenSettings, parseRunId, plannedSkips } from './runs'
-import { countsAsReview, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
+import { countsAsReview, purposeDefinition, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
 import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
 import { assessScope, scopeFromIntent } from './scope'
@@ -68,7 +68,7 @@ import {
   type LocalRequest, type LocalTarget, type PrView, type Sh,
 } from './start-target'
 import { captureDiff, changedLines, chooseBaseline, gitDiff, ofKind, plainDiffOf, shownDiff, type DiffCapture } from './start-diff'
-import { coverageAt, findEscalation, routeRun, startSkips, unitsTouched, workspacesTouched, type Depth } from './start-routing'
+import { coverageAt, findEscalation, routeRun, startSkips, UNSTATED_LEVEL, unitsTouched, workspacesTouched, type Depth } from './start-routing'
 import { writeWorkspace, type WorkspaceInput } from './start-workspace'
 
 export { HeadChanged, HeadUnreachable, TargetUnresolved, type LocalRequest } from './start-target'
@@ -99,7 +99,7 @@ export function main(args: Args): void {
     if (!local || positionals.length || [commit !== undefined, range !== undefined, uncommitted].filter(Boolean).length > 1) usageError(usage)
     if (explicitSinceLast) usageError('reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base')
     if (full) usageError('reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it')
-    if (uncommitted && intent === undefined && override.level && override.level !== 'lite') {
+    if (uncommitted && intent === undefined && override.level && override.level !== UNSTATED_LEVEL) {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`)
     }
   }
@@ -402,7 +402,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
   const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules)
   const { depth, routing } = routeRun({
-    changes, riskPaths: mechanical.riskPaths, patterns, override: options.level, unstated, testing, renames: mechanical.groups, units, shared,
+    changes, riskPaths: mechanical.riskPaths, patterns, override: options.level, unstated, renames: mechanical.groups, units, shared,
+    defaultLevel: testing ? purposeDefinition(TESTING_PURPOSE).defaultLevel : undefined,
   })
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const coverage = depth.level === 'lite' ? coverageOf(shownDiff(diff, base, head, capture)) : undefined

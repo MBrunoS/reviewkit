@@ -151,7 +151,7 @@ describe('diff', () => {
 describe('routing', () => {
   const small = { files: 1, regions: 1, renames: 0, lines: 2, capped: 0 }
   const route = (over: Partial<Parameters<typeof routeRun>[0]> = {}) =>
-    routeRun({ changes: small, riskPaths: ['src/task.ts'], patterns: [], override: undefined, unstated: false, testing: false, renames: [], units: [], shared: [], ...over })
+    routeRun({ changes: small, riskPaths: ['src/task.ts'], patterns: [], override: undefined, unstated: false, defaultLevel: undefined, renames: [], units: [], shared: [], ...over })
 
   it('records routing as automatic only when nothing overrode it', () => {
     expect(route()).toMatchObject({ depth: { level: 'lite' }, routing: { source: 'automatic', automatic: 'lite' } })
@@ -161,8 +161,8 @@ describe('routing', () => {
 
   it('runs unstated uncommitted work at Lite, and a QA run at Standard unless overridden', () => {
     expect(route({ unstated: true, override: 'deep', riskPaths: ['src/auth/session.ts'] })).toMatchObject({ depth: { level: 'lite' }, routing: { source: 'override', automatic: 'deep' } })
-    expect(route({ testing: true })).toMatchObject({ depth: { level: 'standard' }, routing: { source: 'override' } })
-    expect(route({ testing: true, override: 'deep' }).depth.level).toBe('deep')
+    expect(route({ defaultLevel: 'standard' })).toMatchObject({ depth: { level: 'standard' }, routing: { source: 'override' } })
+    expect(route({ defaultLevel: 'standard', override: 'deep' }).depth.level).toBe('deep')
   })
 
   it("skips the stages a run's profile doesn't have, and what a headless run never does", () => {

@@ -25,7 +25,7 @@ import { isOptInStage, STAGES, type Stage, type StagePlan } from './runs'
 import type { Host, InvestigationLimits } from './settings'
 import { COMMENTS_FILE, NON_FINDINGS_FILE } from './settled'
 import type { Db, Run } from './state'
-import { TESTING_NAME, TESTING_PURPOSE, TESTING_SKIP_REASON } from './testing'
+import { TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, TESTING_SKIP_REASON } from './testing'
 import { TESTING_REPORT } from './testing-report'
 
 /** A purpose's name: a key of `BUILT_IN_PURPOSES` below, or one `registerPurpose` added. */
@@ -418,6 +418,10 @@ export interface PurposeDefinition {
   history: { countsAsReview: boolean }
   /** The levels `run start` starts it at. */
   startsAt: readonly ReviewLevel[]
+  /** The level it starts at without a level flag, in place of routing's choice. */
+  defaultLevel?: ReviewLevel
+  /** The `run start` flag that asks for it, without dashes. The code review needs none. */
+  flag?: string
   /** Its stages at every level, when they aren't the level's own (a code review's). */
   plan?: StagePlan
   /** The inputs it reads at a stage in place of the code review's. */
@@ -429,7 +433,7 @@ export interface PurposeDefinition {
 }
 
 /** The purpose a run that records none has: the code review. */
-export const DEFAULT_PURPOSE = 'review'
+export const DEFAULT_PURPOSE = 'review' as const
 
 /** Every purpose that ships, by name. The name is the data contract: `RunConfig.purpose` and review.json's `purpose` (spec/review.schema.json). */
 const BUILT_IN_PURPOSES = {
@@ -438,7 +442,7 @@ const BUILT_IN_PURPOSES = {
   // has execute and hand-off, whatever the settings say. It looks for no findings, leaves no reviewed head, and is
   // nobody's baseline or estimate sample.
   [TESTING_PURPOSE]: {
-    label: TESTING_NAME, codeFindings: false, history: { countsAsReview: false }, startsAt: ['standard', 'deep'],
+    label: TESTING_NAME, codeFindings: false, history: { countsAsReview: false }, startsAt: ['standard', 'deep'], defaultLevel: 'standard', flag: TESTING_FLAG,
     plan: { stages: ['plan', 'execute', 'report', 'handoff', 'finish'], absentReason: TESTING_SKIP_REASON, followsStageSettings: false },
     inputs: TESTING_INPUTS, instruction: TESTING_INSTRUCTION, view: () => TESTING_REPORT,
   },
@@ -474,6 +478,9 @@ const definition = (purpose: Purpose): PurposeDefinition => {
 
 /** The levels `run start` starts a purpose at. */
 export const startLevels = (purpose: Purpose): readonly ReviewLevel[] => definition(purpose).startsAt
+
+/** What a purpose is, for `run start` and its front ends: its label, flag, levels and the level it starts at. */
+export const purposeDefinition = (purpose: Purpose): Readonly<PurposeDefinition> => definition(purpose)
 
 /** The stages a code review has at a level, or at no known level (all of them). Lite's pass replaces the settings' stages. */
 const levelPlan = (level: StoredLevel | undefined): StagePlan =>

@@ -13,7 +13,8 @@ import { parseRunId } from '../review/runs'
 import { formatAmount } from '../review/rates'
 import { parseRange } from '../review/start-target'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from '../review/testing'
-import { startLevels } from '../review/profiles'
+import { DEFAULT_PURPOSE, PURPOSES, purposeDefinition, startLevels, type BuiltInPurpose } from '../review/profiles'
+import { UNSTATED_LEVEL } from '../review/start-routing'
 import { safeText } from './model'
 import type { LevelEstimate } from './start-preview'
 
@@ -24,7 +25,8 @@ export type TargetChoice =
   | { kind: 'range'; range: string }
   | { kind: 'uncommitted'; staged: boolean; intent?: string }
 
-export type Purpose = 'review' | 'qa'
+/** What the run is for: a purpose's name, as profiles.ts has it. */
+export type Purpose = BuiltInPurpose
 /** What to do when a run is already going for the same head: refuse (run start's default), join it, or replace it. */
 export type Existing = 'refuse' | 'join' | 'replace'
 
@@ -90,11 +92,12 @@ export function excludeGlobProblem(value: string): Problem {
 
 const isUnstated = (target: TargetChoice) => target.kind === 'uncommitted' && !target.intent
 
-/** Why this level can't be picked for this target and purpose, or undefined. */
+/** Why this level can't be picked for this target and purpose, or undefined: the levels run start takes for them (profiles.ts, start-routing.ts). */
 export function levelProblem(level: 'auto' | ReviewLevel, target: TargetChoice, purpose: Purpose): Problem {
   if (level === 'auto') return undefined
-  if (purpose === 'qa' && !startLevels(TESTING_PURPOSE).includes(level)) return `${TESTING_NAME} runs at Standard, or Deep`
-  if (isUnstated(target) && level !== 'lite') return 'uncommitted work without an intent runs at Lite only: give a one-line intent with the target'
+  const levels = startLevels(purpose)
+  if (!levels.includes(level)) return `${purposeText(purpose)} runs at ${levels.map(levelName).join(', or ')}`
+  if (isUnstated(target) && level !== UNSTATED_LEVEL) return `uncommitted work without an intent runs at ${levelName(UNSTATED_LEVEL)} only: give a one-line intent with the target`
   return undefined
 }
 
@@ -105,13 +108,38 @@ export function qaProblem(runsApp: boolean, target: TargetChoice | undefined): P
   return undefined
 }
 
+/** Why a purpose can't be picked for this target in this project, or undefined. */
+export function purposeProblem(purpose: Purpose, runsApp: boolean, target: TargetChoice | undefined): Problem {
+  return purpose === TESTING_PURPOSE ? qaProblem(runsApp, target) : undefined
+}
+
+/** What the wizard says about each purpose. */
+const PURPOSE_DETAILS: Record<Purpose, { label: string; details: string }> = {
+  [DEFAULT_PURPOSE]: { label: 'Code review', details: 'Problems in the code: findings ready to paste as PR comments.' },
+  [TESTING_PURPOSE]: { label: TESTING_NAME, details: 'Plans test cases, tries the riskiest on a private copy of the app, and leaves a checklist for what only a person can check. No code review.' },
+}
+
+/** The purposes the wizard offers, in order, each disabled with why when it can't be picked. */
+export function purposeOptions(runsApp: boolean, target: TargetChoice | undefined): { id: Purpose; label: string; details: string[]; disabled?: string }[] {
+  return PURPOSES.map((purpose) => {
+    const problem = purposeProblem(purpose, runsApp, target)
+    return { id: purpose, label: PURPOSE_DETAILS[purpose].label, details: [PURPOSE_DETAILS[purpose].details], ...(problem ? { disabled: problem } : {}) }
+  })
+}
+
+/** The purpose to fall back to when the chosen one can't be picked for a new target. */
+export const purposeFor = (purpose: Purpose, runsApp: boolean, target: TargetChoice): Purpose =>
+  purposeProblem(purpose, runsApp, target) ? DEFAULT_PURPOSE : purpose
+
 export const fullProblem = (target: TargetChoice): Problem =>
   target.kind === 'pr' ? undefined : 'commits, ranges and uncommitted work are always reviewed whole'
 
-/** The level automatic routing gives this choice, before the diff is known: Lite for unstated uncommitted work, Standard for QA. */
+/** The level run start gives this choice without a flag, before the diff is known: Lite for unstated uncommitted work, a purpose's own (QA's Standard). */
 export function fixedLevel(target: TargetChoice, purpose: Purpose): { level: ReviewLevel; why: string } | undefined {
-  if (isUnstated(target)) return { level: 'lite', why: 'uncommitted work without an intent' }
-  if (purpose === 'qa') return { level: 'standard', why: `${TESTING_NAME} runs at Standard unless you pick Deep` }
+  if (isUnstated(target)) return { level: UNSTATED_LEVEL, why: 'uncommitted work without an intent' }
+  const level = purposeDefinition(purpose).defaultLevel
+  const others = startLevels(purpose).filter((other) => other !== level)
+  if (level) return { level, why: `${purposeText(purpose)} runs at ${levelName(level)}${others.length ? ` unless you pick ${others.map(levelName).join(' or ')}` : ''}` }
   return undefined
 }
 
@@ -154,11 +182,12 @@ export function startArgv(choice: StartChoice): string[] {
     check(levelProblem(level, target, purpose))
     argv.push(`--${level}`)
   }
-  if (purpose === 'qa') {
+  const { flag } = purposeDefinition(purpose)
+  if (purpose === TESTING_PURPOSE) {
     const intent = target.kind === 'uncommitted' ? target.intent?.trim() || undefined : undefined
     check(testingOptionProblem({ level: level === 'auto' ? undefined : level, startsAt: startLevels(TESTING_PURPOSE), uncommitted: target.kind === 'uncommitted', intent }))
-    argv.push(`--${TESTING_FLAG}`)
   }
+  if (flag) argv.push(`--${flag}`)
   if (full) {
     check(fullProblem(target))
     argv.push('--full')
@@ -214,7 +243,7 @@ export function targetText(target: TargetChoice): string {
 }
 
 export const levelText = (level: 'auto' | ReviewLevel): string => (level === 'auto' ? 'Automatic' : levelName(level))
-export const purposeText = (purpose: Purpose): string => (purpose === 'qa' ? TESTING_NAME : 'code review')
+export const purposeText = (purpose: Purpose): string => purposeDefinition(purpose).label ?? 'code review'
 
 /**
  * What to do once `run start` has made the run. It only sets the run up: an

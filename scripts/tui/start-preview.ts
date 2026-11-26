@@ -179,7 +179,8 @@ export function previewStart(input: PreviewInput): StartPreview {
     const output = execFileSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
     return trim ? output.trim() : output
   }
-  const testing = input.purpose === 'qa'
+  // A QA run builds on no review and always covers the whole change, as run start's.
+  const qa = input.purpose === TESTING_PURPOSE
   const local: LocalRequest | undefined = target.kind === 'commit' ? { commit: target.rev }
     : target.kind === 'range' ? { range: target.range }
       : target.kind === 'uncommitted' ? { uncommitted: true, staged: target.staged } : undefined
@@ -236,7 +237,7 @@ export function previewStart(input: PreviewInput): StartPreview {
   // ── what this run builds on: run start's choice, read from the database ──
   const opened = readOnlyDb(root)
   try {
-    const sinceLast = !local && !input.full && !testing
+    const sinceLast = !local && !input.full && !qa
     const last: Run | undefined = sinceLast && opened ? lastFinished(opened.db, opened.repo, Number(key.slice(3))) : undefined
     const hasReport = last !== undefined && ((() => {
       const record = opened && reviewRecordOf(opened.db, last.key)
@@ -274,7 +275,7 @@ export function previewStart(input: PreviewInput): StartPreview {
     for (const e of sharedRules.errors) note(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
     const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules)
     const { depth } = routeRun({
-      changes, riskPaths: mechanical.riskPaths, patterns: risk.patterns, override: undefined, unstated: false, testing: false,
+      changes, riskPaths: mechanical.riskPaths, patterns: risk.patterns, override: undefined, unstated: false, defaultLevel: undefined,
       renames: mechanical.groups, units, shared,
     })
 
@@ -293,7 +294,7 @@ export function previewStart(input: PreviewInput): StartPreview {
     const effective = effectiveStages(settings, projectRunsApp(root))
     const estimates = LEVELS.map((level): LevelEstimate => {
       // The run's profile, as run start resolves it: its layout and the stages it has.
-      const profile = resolveProfile(testing ? TESTING_PURPOSE : 'review', level)
+      const profile = resolveProfile(input.purpose, level)
       const layout = profile.layout({ subagents: settings.subagents, headless: false })
       const skip = startSkips({ plan: profile, effective, headless: false })
       const config = {
