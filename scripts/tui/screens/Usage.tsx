@@ -10,7 +10,7 @@
  */
 import { useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
-import { LEVELS } from '../../review/depth'
+import { inLevelOrder } from '../../review/profiles'
 import type { RepoOverview, RunCounts, TokenCount } from '../../review/overview'
 import { formatTokens } from '../../review/usage'
 import { copiedMessage } from '../clipboard'
@@ -55,13 +55,6 @@ const count = (n: number) => n.toLocaleString('en-US')
 const plural = (n: number, word: string) => `${count(n)} ${word}${n === 1 ? '' : 's'}`
 const percent = (share: number | undefined) => (share === undefined ? '' : `${Math.round(share * 100)}%`)
 const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0)
-const title = (level: string) => level.charAt(0).toUpperCase() + level.slice(1)
-
-/** Levels lite → standard → deep → ultra, then any other level by name. */
-export function levelOrder(a: string, b: string): number {
-  const at = (level: string) => { const i = (LEVELS as readonly string[]).indexOf(level); return i < 0 ? LEVELS.length : i }
-  return at(a) - at(b) || a.localeCompare(b)
-}
 
 function tokensTab(overview: RepoOverview): TabView {
   const { tokens } = overview
@@ -83,17 +76,17 @@ function tokensTab(overview: RepoOverview): TabView {
     tokenLine('Every level', `Tokens, every level (${plural(measured, 'run')})`, tokens.total, tokens.total.inputTokens, 0),
     ...tokens.stages.map((stage) => tokenLine(stage.stage, `Tokens, every level, ${stage.stage}`, stage, tokens.total.inputTokens, 1)),
   ]
-  for (const level of [...tokens.levels].sort((a, b) => levelOrder(a.level, b.level))) {
-    const runs = level.runs.measured
-      ? `${plural(level.runs.measured, 'run')}${level.runs.unmeasured ? `, ${count(level.runs.unmeasured)} unmeasured` : ''}`
-      : `${plural(level.runs.unmeasured, 'run')}, unmeasured`
+  for (const row of inLevelOrder(tokens.levels)) {
+    const runs = row.runs.measured
+      ? `${plural(row.runs.measured, 'run')}${row.runs.unmeasured ? `, ${count(row.runs.unmeasured)} unmeasured` : ''}`
+      : `${plural(row.runs.unmeasured, 'run')}, unmeasured`
     entries.push({ kind: 'gap' })
-    if (!level.runs.measured) {
-      entries.push({ kind: 'row', label: title(level.level), depth: 0, value: '-', extra: runs, copy: `Tokens, ${level.level}: not measured (${runs})` })
+    if (!row.runs.measured) {
+      entries.push({ kind: 'row', label: row.levelLabel, depth: 0, value: '-', extra: runs, copy: `Tokens, ${row.level}: not measured (${runs})` })
       continue
     }
-    entries.push({ ...tokenLine(title(level.level), `Tokens, ${level.level} (${runs})`, level.total, tokens.total.inputTokens, 0), extra: runs })
-    for (const stage of level.stages) entries.push(tokenLine(stage.stage, `Tokens, ${level.level}, ${stage.stage}`, stage, level.total.inputTokens, 1))
+    entries.push({ ...tokenLine(row.levelLabel, `Tokens, ${row.level} (${runs})`, row.total, tokens.total.inputTokens, 0), extra: runs })
+    for (const stage of row.stages) entries.push(tokenLine(stage.stage, `Tokens, ${row.level}, ${stage.stage}`, stage, row.total.inputTokens, 1))
   }
   return { notes, entries }
 }
@@ -131,13 +124,13 @@ function runsTab(overview: RepoOverview): TabView {
     { kind: 'gap' },
     { kind: 'heading', text: 'By level' },
   ]
-  for (const { level, runs } of [...levels].sort((a, b) => levelOrder(a.level, b.level))) {
+  for (const { level: name, levelLabel, runs } of inLevelOrder(levels)) {
     const stopped = runs.interrupted.total + runs.abandoned.total
     const going = runs.active + runs.preparing
     const parts = [`${count(runs.finished)} finished`, ...(going ? [`${count(going)} going`] : []), ...(stopped ? [`${count(stopped)} stopped`] : [])]
     entries.push({
-      kind: 'row', label: title(level), depth: 0, value: count(runs.total), share: share(runs.total, total.total), extra: parts.join(' · '),
-      copy: `Runs, ${level}: ${count(runs.total)} (${parts.join(', ')}; ${count(runs.interrupted.total)} interrupted, ${count(runs.abandoned.total)} abandoned)`,
+      kind: 'row', label: levelLabel, depth: 0, value: count(runs.total), share: share(runs.total, total.total), extra: parts.join(' · '),
+      copy: `Runs, ${name}: ${count(runs.total)} (${parts.join(', ')}; ${count(runs.interrupted.total)} interrupted, ${count(runs.abandoned.total)} abandoned)`,
     })
   }
   return { notes, entries }
